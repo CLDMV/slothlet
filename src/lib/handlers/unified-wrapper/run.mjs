@@ -4708,16 +4708,23 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {boolean|undefined} Whether the record holds the member writable; undefined when the record has
 		 *   nothing that decides for the member — the next run out, or the member's own sources, deciding then.
 		 */
-		const recordWritableOf = (prop) => {
+		const recordDecidingOf = (prop) => {
 			for (let entry = own(prop); entry !== undefined; entry = entry.prior) {
-				if (entry.op === "delete" || entry.op === "set") return true;
+				if (entry.op === "delete" || entry.op === "set") return entry;
 				if (entry.op === "define") {
 					const described = entry.descriptor;
-					if ("writable" in described) return described.writable === true;
-					if ("get" in described || "set" in described) return typeof described.set === "function";
+					if ("writable" in described || "get" in described || "set" in described) return entry;
 				}
 			}
 			return undefined;
+		};
+		const recordWritableOf = (prop) => {
+			const entry = recordDecidingOf(prop);
+			if (entry === undefined) return undefined;
+			if (entry.op !== "define") return true;
+			const described = entry.descriptor;
+			if ("writable" in described) return described.writable === true;
+			return typeof described.set === "function";
 		};
 		/**
 		 * What decides a write of a member through this view (#1493): what the run's own record holds the member
@@ -5912,17 +5919,28 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// A definition the record holds that names neither a value nor an accessor half is the data member the
 				// changes before it left (see recordWritableOf): its write is decided as a data write, not as an
 				// accessor's, and the writability it names decides it (#1493).
+				// The change that decides is found by the walk that decides writability (see recordDecidingOf): a definition
+				// after it that names only an attribute leaves the member as it was, an accessor still.
+				const deciding = recordDecidingOf(prop);
 				if (
-					recorded !== undefined &&
-					recorded.op === "define" &&
-					!("value" in recorded.descriptor) &&
-					("get" in recorded.descriptor || "set" in recorded.descriptor)
+					deciding !== undefined &&
+					deciding.op === "define" &&
+					!("value" in deciding.descriptor) &&
+					("get" in deciding.descriptor || "set" in deciding.descriptor)
 				) {
-					if (typeof recorded.descriptor.set !== "function") return false;
+					if (typeof deciding.descriptor.set !== "function") return false;
 					mayWriteSetter(prop, payload);
-					runSetter(recorded.descriptor.set, view, payload);
+					runSetter(deciding.descriptor.set, view, payload);
 					return true;
 				}
+				// A definition that names `writable: false` makes the member read-only to the write, as on a plain object.
+				if (
+					deciding !== undefined &&
+					deciding.op === "define" &&
+					"writable" in deciding.descriptor &&
+					deciding.descriptor.writable !== true
+				)
+					return false;
 				if (recorded === undefined || recorded.op === "delete") {
 					// A run opened in this one writes through the outer run's view of the node, which is the receiver's own
 					// chain: what that view reports the member as decides the write, as a write on a receiver is — an
