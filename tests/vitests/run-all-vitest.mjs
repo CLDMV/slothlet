@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T10:15:07-08:00 (1797790507)
+ *	@Last modified time: 2026-12-21T03:12:04-08:00 (1797851524)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -203,10 +203,7 @@ const PER_FILE_HEAP_OVERRIDES = [
 	// proper afterEach shutdown) and peaks ~1.2 GB heap. It is already solo (SOLO_RUN_PATTERNS), but
 	// under coverage instrumentation it sits at the default-heap edge and intermittently OOM-flakes
 	// its LAZY_LIVE config (passes 176/176 in isolation). Headroom is the remaining lever.
-	{ pattern: "metadata/metadata-edge-cases", heapMb: 6144 },
-	// The emitter node-route files compose one instance per row (276 rows in the eager/async file, 1015 in the plain one), and their heap grows
-	// with the row count: it reached the default limit (about 2 GB) at row 211 there.
-	{ pattern: "permissions-emitter-listeners-node-route", heapMb: 6144 }
+	{ pattern: "metadata/metadata-edge-cases", heapMb: 6144 }
 ];
 
 /**

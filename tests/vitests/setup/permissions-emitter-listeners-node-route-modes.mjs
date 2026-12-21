@@ -30,8 +30,8 @@
  * where the emitter is is refused each change.
  *
  * The cases are spread over the `suites/permissions/permissions-emitter-listeners-node-route-modes-*.test.vitest.mjs`
- * files by mode and runtime (see the exported `describe…` function) so each file finishes in a few minutes; together
- * they run every case.
+ * files by mode, runtime and attribution (see the exported `describe…` function) so each file finishes in a few
+ * minutes; together they run every case.
  * @module tests/vitests/setup/permissions-emitter-listeners-node-route-modes
  */
 
