@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:53:43-08:00 (1797702823)
+ *	@Last modified time: 2026-12-20T15:46:06-08:00 (1797810366)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1651,6 +1651,8 @@ class UnifiedWrapper extends TrapsLayer(
 				____wrapperRef: this,
 				source: "initial",
 				moduleID,
+				// The add that is building this node, for the place its entry takes once the node loads.
+				addMark: slothlet.handlers.ownership?.openMarkFor?.(moduleID, apiPath) ?? null,
 				filePath,
 				exportPath: internal.exportPath,
 				memberExportPaths: internal.memberExportPaths,

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:42:42-08:00 (1797806562)
+ *	@Last modified time: 2026-12-20T15:46:05-08:00 (1797810365)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -530,7 +530,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @example
 	 * const { mark } = ownership.beginAdd("tools", "util", "replace");
 	 */
-	beginAdd(moduleID, mount, mode) {
+	beginAdd(moduleID, mount, mode, folder = null) {
 		let marks = MapMethods.get(this.moduleAdds, moduleID);
 		if (!marks) {
 			marks = new Map();
@@ -538,7 +538,7 @@ export class OwnershipManager extends ComponentBase {
 		}
 		const previous = MapMethods.get(marks, mount) ?? null;
 		const replacing = mode === "replace" || mode === "merge-replace";
-		const mark = previous && !replacing ? previous : { seq: this.nextSeq(), mode: replacing ? mode : "merge" };
+		const mark = previous && !replacing ? previous : { seq: this.nextSeq(), mode: replacing ? mode : "merge", folder };
 		// Open while the add places its members.
 		mark.open = true;
 		MapMethods.set(marks, mount, mark);
@@ -577,6 +577,48 @@ export class OwnershipManager extends ComponentBase {
 			if (mark) this.dropAdd(mark.seq);
 		}
 		if (MapMethods.get(this.moduleAdds, moduleID) === marks && MapMethods.size(marks) === 0) MapMethods.delete(this.moduleAdds, moduleID);
+	}
+
+	/**
+	 * The place and mode of the add that is building at `apiPath` for `moduleID`, to be carried to the registration of what the
+	 * add's build made, which a lazy node makes after the add ends.
+	 * @param {string} moduleID - The module being added.
+	 * @param {string} apiPath - The path of the node being built.
+	 * @returns {{seq: number, mode: string, mount: string}|null} The open add's mark, or null when no add of the module is open there.
+	 * @public
+	 */
+	openMarkFor(moduleID, apiPath) {
+		const marks = MapMethods.get(this.moduleAdds, moduleID);
+		if (!marks) return null;
+		let found = null;
+		for (const ofEntry of mapEntries(marks)) {
+			const mount = ofEntry[0];
+			const covers = mount === "" || apiPath === mount || StringMethods.startsWith(apiPath, `${mount}.`);
+			if (covers && ofEntry[1].open === true && (found === null || mount.length > found.mount.length)) {
+				found = { seq: ofEntry[1].seq, mode: ofEntry[1].mode, mount };
+			}
+		}
+		return found;
+	}
+
+	/**
+	 * The mark of the add whose build made what a registration is for, when no earlier add of the module brought the same file.
+	 * @param {string} moduleID - The registering module.
+	 * @param {{seq: number, mode: string, mount: string}|null} addMark - The mark the node was built under, if it carries one.
+	 * @param {string|null} filePath - The file the registration is for.
+	 * @returns {{seq: number, mode: string, mount: string}|null} The mark, or null to place the entry by the module's first add.
+	 * @private
+	 */
+	#addMarkFor(moduleID, addMark, filePath) {
+		if (addMark === null || addMark === undefined) return null;
+		const marks = MapMethods.get(this.moduleAdds, moduleID);
+		if (marks && typeof filePath === "string") {
+			for (const ofEntry of mapEntries(marks)) {
+				const folder = ofEntry[1].folder;
+				if (ofEntry[1].seq < addMark.seq && typeof folder === "string" && StringMethods.startsWith(filePath, `${folder}/`)) return null;
+			}
+		}
+		return addMark;
 	}
 
 	/**
@@ -1219,7 +1261,8 @@ export class OwnershipManager extends ComponentBase {
 		collisionMode = "error",
 		filePath = null,
 		exportPath = null,
-		memberExportPaths = null
+		memberExportPaths = null,
+		addMark = null
 	}) {
 		// Validate inputs
 		if (!moduleID || typeof moduleID !== "string") {
@@ -1431,7 +1474,7 @@ export class OwnershipManager extends ComponentBase {
 				(isLeafValue(currentOwner.value) && typeof value === "object" && value !== null) ||
 				(isLeafValue(value) && typeof value !== "function" && typeof currentOwner.value === "object" && currentOwner.value !== null));
 
-		const mark = this.#markFor(moduleID, apiPath, collisionMode, source);
+		const mark = this.#addMarkFor(moduleID, addMark, filePath) ?? this.#markFor(moduleID, apiPath, collisionMode, source);
 		const entry = {
 			moduleID,
 			source,
@@ -1866,8 +1909,8 @@ export class OwnershipManager extends ComponentBase {
 	 *   puts the key as it was (see {@link OwnershipManager#clearDelete}).
 	 * @param {string|null} [write.onModule=null] - The module of the add layer the write was made on, when it was made on one.
 	 * @param {string|null} [write.onMount=null] - The mount that add took.
-	 * @param {object[]|null} [write.replaced=null] - A list that takes the layers this one replaced, for a write that may
-	 *   not stand to give them back (see {@link OwnershipManager#undoWrite}).
+	 * @param {boolean} [write.pending=false] - The write waits to land on a node that has not loaded: the layer stands beside the
+	 *   ones it will replace, which stay where they are until it lands (see {@link OwnershipManager#landWrite}).
 	 * @returns {object|null} The layer: `{ seq, write: true, writer, on, descriptor }`; `null` for a delete of a key nothing
 	 *   is recorded under.
 	 * @public
@@ -1880,43 +1923,136 @@ export class OwnershipManager extends ComponentBase {
 	 * @example
 	 * ownership.recordWrite({ container: "math", key: "pi", writer: null, on: 1, descriptor: { value: 3, writable: true } });
 	 */
-	recordWrite({ container, key, writer = null, on = null, onModule = null, onMount = null, descriptor, was = null, replaced = null }) {
+	recordWrite({ container, key, writer = null, on = null, onModule = null, onMount = null, descriptor, was = null, pending = false }) {
 		const at = containerKey(container);
 		const list = this.#writeList(at, key);
-		let took = was === null || was === undefined ? null : new WeakRef(was);
-		let reshaped = descriptor === null || writeShapes(descriptor);
-		let replacedWrite = false;
-		if (list) {
-			for (let index = list.length - 1; index >= 0; index--) {
-				if (list[index].writer !== writer || list[index].on !== on) continue;
-				// A change over a key holding nothing took nothing off: what the layer it replaces took off stays what this one did.
-				if (took === null && list[index].was) took = list[index].was;
-				replacedWrite = true;
-				if (list[index].descriptor === null || writeShapes(list[index].descriptor)) reshaped = true;
-				if (replaced !== null) listPush(replaced, list[index]);
-				listSplice(list, index, 1);
-			}
-		}
-		// A delete that only takes away this writer's own write, over a key nothing else brought, leaves the key as it was before.
-		if (descriptor === null && replacedWrite && !this.#holdsBeneath(containerSegments(container), key, list)) {
-			this.#pruneWrites(at, key);
-			if (reshaped) this._touch();
-			return null;
-		}
-		const layer = { seq: this.nextSeq(), write: true, writer, on, descriptor };
+		const layer = { seq: 0, write: true, writer, on, descriptor };
 		// The add the write was made on, so a full reload can find that add again under the number it takes then.
 		if (onModule !== null) {
 			layer.onModule = onModule;
 			layer.onMount = onMount;
 		}
-		if (took !== null) layer.was = took;
+		if (was !== null && was !== undefined) layer.was = new WeakRef(was);
+		if (pending) {
+			layer.seq = this.nextSeq();
+			layer.pending = true;
+			// The layers it will replace stay in the table, out of sight, until it lands: a removal or a refusal in the
+			// meantime finds them where they were.
+			let shadowed = false;
+			const kept = [];
+			for (let ofIndex = 0, ofList = list ?? []; ofIndex < ofList.length; ofIndex++) {
+				const older = ofList[ofIndex];
+				if (older.writer === writer && older.on === on && older.shadowedBy === undefined) {
+					older.shadowedBy = layer;
+					shadowed = true;
+				} else if (older.shadowedBy === undefined) listPush(kept, older);
+			}
+			if (descriptor === null && shadowed && !this.#holdsBeneath(containerSegments(container), key, kept)) layer.hidden = true;
+			listPush(this.#writeList(at, key, true), layer);
+			this._touch();
+			return layer;
+		}
+		// The same writer's layer, the newest of all and the newest at the key, written again over a value no container is
+		// built from: it keeps its place, and holds the new descriptor.
+		if (list !== undefined && descriptor !== null) {
+			const last = list[list.length - 1];
+			if (
+				last !== undefined &&
+				last.seq === this._seq - 1 &&
+				last.writer === writer &&
+				last.on === on &&
+				last.descriptor !== null &&
+				!writeShapes(descriptor) &&
+				!writeShapes(last.descriptor)
+			) {
+				last.descriptor = descriptor;
+				if (last.was === undefined && layer.was !== undefined) last.was = layer.was;
+				return last;
+			}
+		}
+		const found = this.#replaceOlder(list ?? [], layer, Infinity);
+		// A delete that only takes away this writer's own write, over a key nothing else brought, leaves the key as it was before.
+		if (layer.descriptor === null && found.replaced && !this.#holdsBeneath(containerSegments(container), key, list)) {
+			this.#pruneWrites(at, key);
+			if (found.reshaped) this._touch();
+			return null;
+		}
+		layer.seq = this.nextSeq();
 		listPush(this.#writeList(at, key, true), layer);
-		if (reshaped || (typeof key === "string" && MapMethods.has(this._holders, escapeSegment(key, at)))) this._touch();
+		if (
+			found.reshaped ||
+			layer.descriptor === null ||
+			writeShapes(layer.descriptor) ||
+			(typeof key === "string" && MapMethods.has(this._holders, escapeSegment(key, at)))
+		)
+			this._touch();
 		return layer;
 	}
 
 	/**
-	 * Take one write layer off a key: the write it stood for did not stand.
+	 * Take the older write layers of the layer's writer on the same value out of their list: the layer replaces them, and
+	 * keeps what the first of them took off.
+	 * @param {object[]} list - The write layers at the key.
+	 * @param {object} layer - The layer that replaces them.
+	 * @param {number} below - Only the layers placed before this `seq` go.
+	 * @returns {{replaced: boolean, reshaped: boolean}} Whether any went, and whether any of them changed what a container may hold.
+	 * @private
+	 */
+	#replaceOlder(list, layer, below) {
+		let reshaped = false;
+		let replaced = false;
+		for (let index = list.length - 1; index >= 0; index--) {
+			const older = list[index];
+			if (older === layer || older.seq >= below || older.writer !== layer.writer || older.on !== layer.on) continue;
+			// A change over a key holding nothing took nothing off: what the layer it replaces took off stays what this one did.
+			if (layer.was === undefined && older.was) layer.was = older.was;
+			replaced = true;
+			if (older.descriptor === null || writeShapes(older.descriptor)) reshaped = true;
+			older.gone = true;
+			listSplice(list, index, 1);
+		}
+		return { replaced, reshaped };
+	}
+
+	/**
+	 * A write that waited for its node to load has landed: it replaces the older writes of the same writer on the same value,
+	 * as a write made at once does, and keeps the place it was recorded in.
+	 * @param {string|string[]} container - The api path of the container, or its segments.
+	 * @param {string|symbol} key - The key.
+	 * @param {object} layer - The layer {@link OwnershipManager#recordWrite} returned for the pending write.
+	 * @returns {boolean} Whether the layer stands: false when it was replaced meanwhile, or is a delete that took away the
+	 *   write it deleted and stands for nothing.
+	 * @public
+	 */
+	landWrite(container, key, layer) {
+		const at = containerKey(container);
+		const list = this.#writeList(at, key);
+		if (!list || ArrayMethods.indexOf(list, layer) === -1) return false;
+		layer.pending = false;
+		delete layer.hidden;
+		const found = this.#replaceOlder(list, layer, layer.seq);
+		if (layer.descriptor === null && found.replaced) {
+			const without = filterList(list, (other) => other !== layer);
+			if (!this.#holdsBeneath(containerSegments(container), key, without)) {
+				layer.gone = true;
+				listSplice(list, ArrayMethods.indexOf(list, layer), 1);
+				this.#pruneWrites(at, key);
+				if (found.reshaped) this._touch();
+				return false;
+			}
+		}
+		if (
+			found.reshaped ||
+			layer.descriptor === null ||
+			writeShapes(layer.descriptor) ||
+			(typeof key === "string" && MapMethods.has(this._holders, escapeSegment(key, at)))
+		)
+			this._touch();
+		return true;
+	}
+
+	/**
+	 * Take one write layer off a key, as far as it was recorded.
 	 * @param {string|string[]} container - The api path of the container, or its segments.
 	 * @param {string|symbol} key - The key.
 	 * @param {object} layer - The layer {@link OwnershipManager#recordWrite} returned.
@@ -1931,6 +2067,8 @@ export class OwnershipManager extends ComponentBase {
 		const index = list ? ArrayMethods.indexOf(list, layer) : -1;
 		if (index === -1) return false;
 		listSplice(list, index, 1);
+		// The layers it was to replace are the key's again.
+		for (let ofIndex = 0; ofIndex < list.length; ofIndex++) if (list[ofIndex].shadowedBy === layer) delete list[ofIndex].shadowedBy;
 		this.#pruneWrites(at, key);
 		this._touch();
 		return true;
@@ -1981,26 +2119,6 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
-	 * Take a write layer off a key, and give back the layers it replaced and the deletes it took off: the write did not stand.
-	 * @param {string|string[]} container - The api path of the container, or its segments.
-	 * @param {string|symbol} key - The key.
-	 * @param {object|null} layer - The layer {@link OwnershipManager#recordWrite} returned; `null` for a write that recorded none.
-	 * @param {object[]} given - The layers to give back, as `recordWrite` (`replaced`) and `clearDelete` (`taken`) collected them.
-	 * @returns {void}
-	 * @public
-	 */
-	undoWrite(container, key, layer, given) {
-		const at = containerKey(container);
-		if (layer) this.dropWrite(container, key, layer);
-		const back = filterList(given, (earlier) => earlier.gone !== true);
-		if (back.length === 0) return;
-		const list = this.#writeList(at, key, true);
-		for (let ofIndex = 0; ofIndex < back.length; ofIndex++) listPush(list, back[ofIndex]);
-		ArrayMethods.sort(list, (a, b) => a.seq - b.seq);
-		this._touch();
-	}
-
-	/**
 	 * Take off a key what a writer's change took off it, because that very node was written back.
 	 * @param {string|string[]} container - The api path of the container, or its segments.
 	 * @param {string|symbol} key - The key.
@@ -2008,7 +2126,6 @@ export class OwnershipManager extends ComponentBase {
 	 * @param {object|Function} [node] - The node written back. Without one, every delete layer of the writer goes.
 	 * @param {boolean} [byPath=false] - A layer that did not record which node it took off goes too: the caller has seen that the
 	 *   node written back stands at this key's own path.
-	 * @param {object[]|null} [taken=null] - A list that takes the layers removed, to give back with {@link OwnershipManager#undoWrite}.
 	 * @returns {number} How many layers were removed.
 	 * @public
 	 *
@@ -2019,7 +2136,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @example
 	 * ownership.clearDelete("pair", "second", null, node);
 	 */
-	clearDelete(container, key, writer = null, node = undefined, byPath = false, taken = null) {
+	clearDelete(container, key, writer = null, node = undefined, byPath = false) {
 		const at = containerKey(container);
 		const list = this.#writeList(at, key);
 		if (!list) return 0;
@@ -2032,7 +2149,6 @@ export class OwnershipManager extends ComponentBase {
 			} else if (layer.was) {
 				if (WeakRefMethods.deref(layer.was) !== node) continue;
 			} else if (!byPath || layer.descriptor !== null) continue;
-			if (taken !== null) listPush(taken, layer);
 			listSplice(list, index, 1);
 			removed++;
 		}
@@ -2074,7 +2190,10 @@ export class OwnershipManager extends ComponentBase {
 			}
 		}
 		const writes = this.#writeList(containerKey(container), key) ?? [];
-		for (let ofIndex = 0, ofList = writes; ofIndex < ofList.length; ofIndex++) listPush(out, ofList[ofIndex]);
+		for (let ofIndex = 0, ofList = writes; ofIndex < ofList.length; ofIndex++) {
+			// A layer a waiting write is to replace, and a waiting delete that is to leave nothing, stand for nothing until it lands.
+			if (ofList[ofIndex].shadowedBy === undefined && ofList[ofIndex].hidden !== true) listPush(out, ofList[ofIndex]);
+		}
 		return ArrayMethods.sort(out, (a, b) => a.seq - b.seq);
 	}
 
@@ -2137,18 +2256,25 @@ export class OwnershipManager extends ComponentBase {
 	/**
 	 * The layer whose value a node is: what a write made on that node is made `on`, whatever the node's key holds now.
 	 * @param {object|Function} node - The node's raw wrapper.
-	 * @returns {object|null} The layer that brought the node, or `null` when the node was not brought by a layer still
-	 *   recorded (a node a write built, or one whose module is gone).
+	 * @returns {object|null} The layer that brought the node: the add that did, or the write that made it. `null` when no layer
+	 *   still recorded brought it (a node whose module is gone).
 	 * @public
 	 *
 	 * @example
 	 * ownership.holderOfNode(rawWrapper)?.seq;
 	 */
 	holderOfNode(node) {
-		const path = node.____slothletInternal?.apiPath;
+		const internal = node.____slothletInternal;
+		const path = internal?.apiPath;
 		if (typeof path !== "string") return null;
+		// A node a write made is that write's: the layer that holds the key now is the node's holder when it holds this node.
+		const holder = this.holderOf(internal.apiSegments ?? path);
+		if (holder !== null && holder.write === true && holder.descriptor !== null && "value" in holder.descriptor) {
+			if (resolveWrapper(holder.descriptor.value) === node) return holder;
+		}
 		const stack = MapMethods.get(this.pathToModule, path);
-		return stack === undefined ? null : (ArrayMethods.find(stack, (entry) => entry.node === node) ?? null);
+		// An entry module code created is no layer (see layersAt); the node it stands for belongs to the write that made it.
+		return stack === undefined ? null : (ArrayMethods.find(stack, (entry) => entry.node === node && entry.source !== "created") ?? null);
 	}
 
 	/**
@@ -2486,6 +2612,11 @@ export class OwnershipManager extends ComponentBase {
 	 * @private
 	 */
 	#confirm(moduleID, apiPath, value, claim) {
+		// A replacing add claims the entries its nodes already have; the node's own construction registers it, so the walk makes none
+		// (an entry made here would hold the node strongly).
+		if (claim && value !== null && (typeof value === "object" || typeof value === "function")) {
+			if (ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath) ?? [], (entry) => entry.moduleID === moduleID) === undefined) return;
+		}
 		this._touch();
 		const entry = this.register({
 			moduleID,

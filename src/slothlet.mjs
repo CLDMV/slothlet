@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:42:45-08:00 (1797806565)
+ *	@Last modified time: 2026-12-20T15:46:07-08:00 (1797810367)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1358,6 +1358,16 @@ class Slothlet {
 			// The api node a public impl:created / impl:changed is about. A subscriber a module subscribed is
 			// handed its module's view of it instead of the implementation (#625).
 			const nodeOf = (data) => ({ impl: data.____wrapperRef?.____slothletInternal?.proxy ?? null });
+			// A node an inline add at the root built under the `synthetic:` sentinel stands at the sentinel's own namespace, which is
+			// no key of the api: the members it brings are recorded at their paths when the add confirms them.
+			const underRootSentinel = (data) => {
+				if (typeof data.filePath !== "string" || !StringMethods.startsWith(data.filePath, "synthetic:")) return false;
+				const name = StringMethods.slice(data.filePath, "synthetic:".length);
+				const apiPath = String(data.apiPath);
+				if (apiPath !== name && !StringMethods.startsWith(apiPath, `${name}.`)) return false;
+				const marks = this.handlers.ownership ? MapMethods.get(this.handlers.ownership.moduleAdds, data.moduleID) : undefined;
+				return marks !== undefined && MapMethods.has(marks, "");
+			};
 			// What ownership records for a contribution that is an object: the node itself, as the load's subtree
 			// confirmation records it in eager mode. The node adopts the object's members as its own, which leaves
 			// the object empty, so a record of the object would hold nothing to restore once another module's add
@@ -1410,6 +1420,7 @@ class Slothlet {
 				// adoption makes give way to the ones the restore places: they record nothing (see the api manager's restoreInto).
 				const restoring = this.handlers.apiManager?._restoringBelow ?? null;
 				if (restoring !== null && typeof data.apiPath === "string" && StringMethods.startsWith(data.apiPath, restoring)) return;
+				if (underRootSentinel(data)) return;
 				// RoutineManager#rebuildStacks() installs a stacked callable directly onto the live
 				// tree (`target[key] = ...`), guarding only ITS OWN raw capture via `recording = false`
 				// — this subscriber has no equivalent guard, so without this check the write is
@@ -1430,6 +1441,7 @@ class Slothlet {
 					// Where the value sits in its file's module namespace (#484), resolved by the wrapper.
 					exportPath: data.exportPath ?? null,
 					memberExportPaths: data.memberExportPaths ?? null,
+					addMark: data.addMark ?? null,
 					collisionMode: collisionMode
 				});
 				// #398: ownership has now decided placement — surface the PUBLIC, post-placement
@@ -1473,6 +1485,7 @@ class Slothlet {
 				// adopted again from it: they keep the owners they have (see the api manager's restoreInto).
 				const restoring = this.handlers.apiManager?._restoringBelow ?? null;
 				if (restoring !== null && typeof data.apiPath === "string" && StringMethods.startsWith(data.apiPath, restoring)) return;
+				if (underRootSentinel(data)) return;
 				// Get collision mode from config or use default
 				// config.api.collision.mode.api is always set after normalization; "merge" fallback never reached.
 				/* v8 ignore next */
@@ -1501,7 +1514,7 @@ class Slothlet {
 						apiPath: data.apiPath,
 						value: recordedValue(data, implValue),
 						node: data.____wrapperRef,
-						source: data.source,
+						source: data.created === true ? "created" : data.source,
 						filePath: data.filePath,
 						exportPath: data.exportPath ?? null,
 						memberExportPaths: data.memberExportPaths ?? null,

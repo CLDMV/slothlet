@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T12:36:15-08:00 (1797798975)
+ *	@Last modified time: 2026-12-20T15:46:07-08:00 (1797810367)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,6 +23,7 @@
 
 import { util } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
+import { memberChanged } from "#helpers/member-change";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isCompositionLayer, layerForwards, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
@@ -451,22 +452,9 @@ function recordRootWrite(slothlet, api, prop, written, before) {
 	if (written && descriptor === null) return;
 	// A member left as it was (a node written over itself, an equal value) and a deletion of a member the root did not hold
 	// change nothing.
-	if (written ? rootMemberUnchanged(before, descriptor) : before === undefined) return;
+	if (written ? !memberChanged(before, descriptor) : before === undefined) return;
 	const was = before !== undefined && "value" in before && isNodeValue(before.value) ? resolveWrapper(before.value) : null;
 	apiManager.recordWrite("", prop, descriptor, rootChangeWriter(slothlet), null, was);
-}
-
-/**
- * Whether a change left a member of the api root as it was: the same value, or the same getter and setter.
- * @param {PropertyDescriptor|undefined} before - The member before the change.
- * @param {PropertyDescriptor} after - The member after it.
- * @returns {boolean} True when the member is as it was.
- * @private
- */
-function rootMemberUnchanged(before, after) {
-	if (before === undefined) return false;
-	if ("value" in before !== "value" in after) return false;
-	return "value" in before ? Objects.is(before.value, after.value) : before.get === after.get && before.set === after.set;
 }
 
 /**

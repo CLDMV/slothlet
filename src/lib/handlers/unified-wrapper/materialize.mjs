@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:42:43-08:00 (1797806563)
+ *	@Last modified time: 2026-12-20T15:46:06-08:00 (1797810366)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1663,6 +1663,8 @@ export function MaterializeLayer(Base) {
 						wrapper: Objects.freeze({ ____impl: this.____slothletInternal.impl }),
 						____wrapperRef: this,
 						source: "hot-reload",
+						// A node a write built for a value is a member code created: its entry is no add (see ApiManager#setOwnedProperty).
+						created: this.____slothletInternal.createdByWrite === true,
 						moduleID: extractedModuleId,
 						filePath: wrapperMetadata?.filePath,
 						exportPath: this.____slothletInternal.exportPath ?? null,

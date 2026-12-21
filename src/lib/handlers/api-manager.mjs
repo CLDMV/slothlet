@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:42:41-08:00 (1797806561)
+ *	@Last modified time: 2026-12-20T15:46:05-08:00 (1797810365)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -980,7 +980,10 @@ export class ApiManager extends ComponentBase {
 				isCallable: typeof value === "function",
 				sourceFolder: callerSourceFolder
 			});
+			// A member this write creates is no add of the writing module: its entry is the write's own (see recordCreated).
+			if (callerModuleID !== null && (placed === null || placed.created)) wrapper.____slothletInternal.createdByWrite = true;
 			wrapper.___setImpl(value, callerModuleID);
+			wrapper.____slothletInternal.createdByWrite = false;
 			stored = wrapper.___createProxy();
 		}
 
@@ -1673,8 +1676,8 @@ export class ApiManager extends ComponentBase {
 	 * @param {object|null} [node=null] - The raw wrapper of the node written on. The write is made on the layer that brought
 	 *   that node, even when the key holds another value by now; without it, on the layer whose value the container holds now.
 	 * @param {object|null} [was=null] - The raw wrapper of the node the member held before the write.
-	 * @param {object[]|null} [given=null] - A list that takes the layers the write replaced or took off, for a write that may not
-	 *   stand (see {@link OwnershipManager#undoWrite}).
+	 * @param {boolean} [pending=false] - The write waits to land on a node that has not loaded: it is recorded beside what it will
+	 *   replace, which stays until it lands (see {@link OwnershipManager#landWrite}).
 	 * @returns {object|null} The layer recorded; `null` when the write put a deleted node back, or nothing could record it.
 	 * @public
 	 *
@@ -1685,13 +1688,13 @@ export class ApiManager extends ComponentBase {
 	 * @example
 	 * apiManager.recordWrite("tools.math", "pi", { value: 3, writable: true, enumerable: true, configurable: true }, null);
 	 */
-	recordWrite(container, key, descriptor, writer = null, node = null, was = null, given = null) {
+	recordWrite(container, key, descriptor, writer = null, node = null, was = null, pending = false) {
 		const ownership = this.slothlet.handlers.ownership;
 		if (!ownership) return null;
 		const writerID = this.#writerID(writer);
 		// A node written back where it was taken off is a put-back, not a new write: what took it off is undone, and nothing
 		// else here changes the node (see putBack).
-		if (descriptor !== null && typeof key === "string" && "value" in descriptor && isNodeValue(descriptor.value)) {
+		if (!pending && descriptor !== null && typeof key === "string" && "value" in descriptor && isNodeValue(descriptor.value)) {
 			const stored = resolveWrapper(descriptor.value);
 			if (stored !== null) {
 				// A node that stands at this member's own path and was taken off by a change that did not record which node it was
@@ -1702,7 +1705,7 @@ export class ApiManager extends ComponentBase {
 							? key
 							: `${container}.${key}`
 						: ArrayMethods.join(concatLists(container, [key]), ".");
-				if (this.putBack(container, key, stored, writer, descriptor, stored.___nodePathOf(descriptor.value) === own, given)) return null;
+				if (this.putBack(container, key, stored, writer, descriptor, stored.___nodePathOf(descriptor.value) === own)) return null;
 			}
 		}
 		const holder = (node === null ? null : ownership.holderOfNode(node)) ?? ownership.holderOf(container);
@@ -1715,7 +1718,7 @@ export class ApiManager extends ComponentBase {
 			onMount: (holder?.entry ?? holder)?.mount ?? null,
 			descriptor,
 			was,
-			replaced: given
+			pending
 		});
 	}
 
@@ -1733,17 +1736,16 @@ export class ApiManager extends ComponentBase {
 	 *   write of its own, and records as one.
 	 * @param {boolean} [byPath=false] - A change that did not record the node it took off is undone too: the caller has seen
 	 *   that the node written back stands at this member's own path (a node that had not loaded when it was taken off).
-	 * @param {object[]|null} [given=null] - A list that takes the layers the put-back removed, for a write that may not stand.
 	 * @returns {boolean} Whether the put-back undid what took the node off.
 	 * @public
 	 *
 	 * @example
 	 * apiManager.putBack("pair", "second", rawNode, null);
 	 */
-	putBack(container, key, node, writer = null, descriptor = null, byPath = false, given = null) {
+	putBack(container, key, node, writer = null, descriptor = null, byPath = false) {
 		if (!DELETE_KEEPS_NODE) return false;
 		if (descriptor !== null && (descriptor.writable === false || descriptor.enumerable === false)) return false;
-		return (this.slothlet.handlers.ownership?.clearDelete(container, key, this.#writerID(writer), node, byPath, given) ?? 0) > 0;
+		return (this.slothlet.handlers.ownership?.clearDelete(container, key, this.#writerID(writer), node, byPath) ?? 0) > 0;
 	}
 
 	/**
@@ -5036,7 +5038,12 @@ export class ApiManager extends ComponentBase {
 		const priorPlacementMode = this.slothlet.handlers.ownership.setPlacementMode(moduleID, effectivePath, collisionMode);
 		// The place this add takes in the order, before it builds: every entry it registers carries it. A module added again
 		// at this mount under a merging mode keeps its earlier place.
-		const { mark: addMark, previous: priorAddMark } = this.slothlet.handlers.ownership.beginAdd(moduleID, effectivePath, collisionMode);
+		const { mark: addMark, previous: priorAddMark } = this.slothlet.handlers.ownership.beginAdd(
+			moduleID,
+			effectivePath,
+			collisionMode,
+			isDirectory ? resolvedPath : null
+		);
 		const restorePlacementMode = () => {
 			this.slothlet.handlers.ownership.setPlacementMode(moduleID, effectivePath, priorPlacementMode);
 			this.slothlet.handlers.ownership.restoreAdd(moduleID, effectivePath, priorAddMark);

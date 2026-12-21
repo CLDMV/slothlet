@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T12:30:00-08:00 (1797798600)
+ *	@Last modified time: 2026-12-20T15:46:08-08:00 (1797810368)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -265,6 +265,8 @@ describe.each(getMatrixConfigs().filter(({ name }) => name === "EAGER" || name =
 			expect(writesAt(ownership, "core.alpha", "once")).toHaveLength(1);
 			delete api.core.alpha.once;
 			expect(writesAt(ownership, "core.alpha", "once")).toHaveLength(0);
+			// A write that waits for its node to load leaves the layers it replaces in the table until it lands.
+			await api.core.alpha.ping();
 			expect(ownership.writes.has("core.alpha")).toBe(false);
 		});
 
