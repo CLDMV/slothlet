@@ -5595,17 +5595,15 @@ export function TrapsLayer(Base) {
 							return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
 						}
 						// A member the layer over a module's own Proxy forwards from it is the Proxy's own: the write reaches the
-						// Proxy's own `set` trap, as an assignment to the Proxy would (#1436). The member is the assignment through
-						// the node besides that: the node holds it as any assignment does, so a reload keeps the value as it was
-						// written, and the module's object holds it too, as the same assignment to the object would. A member the
-						// node already holds as an assigned one (a mount, a value assigned through the node) is the node's own
-						// alone, and the blocks below write it where it stands.
+						// Proxy's own `set` trap, as an assignment to the Proxy would (#1436), one the member already holds as an
+						// assigned one included, as an assignment to the Proxy is. The member is the assignment through the node
+						// besides that: the node holds it as any assignment does, so a reload keeps the value as it was written,
+						// and the module's object holds it too, as the same assignment to the object would.
 						let routedToProxy = false;
 						if (
 							!runTreeNode &&
 							wrapper.____slothlet.____buildDepth === 0 &&
 							!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
-							!(wrapper.____slothletInternal.userAssignedKeys && SetMethods.has(wrapper.____slothletInternal.userAssignedKeys, prop)) &&
 							layerOverModuleProxy(wrapper.____slothletInternal.impl) &&
 							layerForwards(wrapper.____slothletInternal.impl, prop)
 						) {
@@ -5872,13 +5870,12 @@ export function TrapsLayer(Base) {
 					};
 					if (!Arrays.isArray(arrayImpl) || arrayImpl === target) {
 						// A member the layer over a module's own Proxy forwards from it is the Proxy's own: the definition reaches
-						// the Proxy's own `defineProperty` trap, as a definition on the Proxy would (#1436), and the shell holds it
-						// as any definition through the node does. A member the node already holds as an assigned one (a mount, a
-						// value assigned through the node) is the node's own alone, and the definition below lands on the target.
+						// the Proxy's own `defineProperty` trap, as a definition on the Proxy would (#1436), one the member already
+						// holds as an assigned one included, as a definition on the Proxy is. The shell holds it as any definition
+						// through the node does.
 						if (
 							wrapper.____slothlet.____buildDepth === 0 &&
 							!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
-							!(wrapper.____slothletInternal.userAssignedKeys && SetMethods.has(wrapper.____slothletInternal.userAssignedKeys, prop)) &&
 							layerOverModuleProxy(arrayImpl) &&
 							layerForwards(arrayImpl, prop)
 						) {
@@ -6764,14 +6761,13 @@ export function TrapsLayer(Base) {
 								return true;
 							}
 							// A member the layer over a module's own Proxy forwards from it is the Proxy's own: the definition
-							// reaches the Proxy's own `defineProperty` trap, as a definition on the Proxy would (#1436), and the
-							// shell holds it as any definition through the node does. A member the node already holds as an
-							// assigned one (a mount, a value assigned through the node) is the node's own alone, defined below.
+							// reaches the Proxy's own `defineProperty` trap, as a definition on the Proxy would (#1436), one the
+							// member already holds as an assigned one included, as a definition on the Proxy is. The shell holds
+							// it as any definition through the node does.
 							if (
 								wrapper.____slothlet.____buildDepth === 0 &&
 								!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
 								!inRunTree(wrapper) &&
-								!(internal.userAssignedKeys && SetMethods.has(internal.userAssignedKeys, prop)) &&
 								layerOverModuleProxy(internal.impl) &&
 								layerForwards(internal.impl, prop)
 							) {

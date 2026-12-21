@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T13:05:03-08:00 (1797800703)
+ *	@Last modified time: 2026-12-20T19:04:26-08:00 (1797822266)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1453,6 +1453,10 @@ export class ApiManager extends ComponentBase {
 		const impl = internal.impl;
 		if (impl === null || impl === undefined || typeof impl === "function") return false;
 		if (typeof impl !== "object") return true;
+		// A Proxy impl (a module's own Proxy, held as it is or through the stand-in and the layer over it) fronts live
+		// members the Proxy answers, so slothlet holds it as it holds a namespace: nothing about it is asked, since its
+		// traps are that module's code (#1436).
+		if (util.types.isProxy(impl)) return false;
 		return resolveWrapper(impl) === null && !Arrays.isArray(impl) && !this.#isPlainObject(impl);
 	}
 

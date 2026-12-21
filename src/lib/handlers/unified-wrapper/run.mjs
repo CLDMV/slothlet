@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:32:08-08:00 (1797741128)
+ *	@Last modified time: 2026-12-20T19:04:26-08:00 (1797822266)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3612,8 +3612,11 @@ function fillPrototype(wrapper) {
 	internal.prototypeOf = impl;
 	internal.prototypeGiven = false;
 	if (typeof impl !== "function") internal.prototype = impl !== null && typeof impl === "object" ? Objects.prototype : null;
-	// A module's own Proxy answers for itself, through its traps, whenever it is asked.
-	else internal.prototype = util.types.isProxy(impl) && !isCompositionLayer(impl) ? null : Reflect.getPrototypeOf(impl);
+	// A module's own Proxy answers for itself, through its traps, whenever it is asked — held as it is, or through the
+	// stand-in its maker reads it through and the layer over that (#1436). Nothing of it is asked here.
+	else
+		internal.prototype =
+			layerOverModuleProxy(impl) || (util.types.isProxy(impl) && !isCompositionLayer(impl)) ? null : Reflect.getPrototypeOf(impl);
 }
 
 /**

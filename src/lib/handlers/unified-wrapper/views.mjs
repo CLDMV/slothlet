@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T02:14:19-08:00 (1797761659)
+ *	@Last modified time: 2026-12-20T19:04:25-08:00 (1797822265)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3381,6 +3381,19 @@ function heldPrototypeOf(node) {
 }
 
 /**
+ * A plain function named as the node's own name is: the print shape for a node whose value is a module's own
+ * Proxy, where nothing of the value is asked and the name the node holds is its api path's own.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {Function} A plain function of the node's name.
+ * @private
+ */
+function namedRecordFunction(wrapper) {
+	const path = String(wrapper.____slothletInternal.apiPath ?? "");
+	const name = StringMethods.slice(path, StringMethods.lastIndexOf(path, ".") + 1);
+	return { [name]: function () {} }[name];
+}
+
+/**
  * An empty function named as `fn` is: what `util.inspect` shows of a function, to hold the members a reader may read.
  * @param {Function} fn - The function.
  * @returns {Function} An empty function of the same name.
@@ -3544,12 +3557,26 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		};
 		// A function is shown by the name the module gave it, not the name of the api path it sits at.
 		const impl = shownInner.____slothletInternal.impl;
-		// An instance of a class keeps its class's prototype, so it shows as one; any other object shows as plain.
-		const proto = impl !== null && typeof impl === "object" ? Reflect.getPrototypeOf(impl) : null;
+		// An instance of a class keeps its class's prototype, so it shows as one; any other object shows as plain. A
+		// Proxy impl fronts live members the Proxy answers, so nothing about it is asked — its traps are that module's
+		// code (#1436) — and it shows as plain, as the members the reader may read print.
+		const proto = impl !== null && typeof impl === "object" && !util.types.isProxy(impl) ? Reflect.getPrototypeOf(impl) : null;
+		// A reader the node's read refuses is shown what slothlet holds: nothing of the value is asked, since its
+		// traps are that module's code (#1436). A module's own Proxy's print shape answers from the node's own
+		// records then — a plain function of the node's own name.
+		const printShape =
+			shownInner.___holdsModuleProxy() &&
+			!readGateDecision(shownInner, String(shownInner.____slothletInternal.apiPath ?? ""), {
+				currentWrapper: capturedCaller,
+				ceiling,
+				context: shownInner.____slothlet.contextManager?.tryGetContext?.()?.context ?? null
+			}).allowed;
 		const out = Arrays.isArray(shownChild)
 			? []
 			: typeof shownChild === "function"
-				? namedFunction(typeof impl === "function" ? impl : shownChild)
+				? printShape
+					? namedFunction(namedRecordFunction(shownInner))
+					: namedFunction(typeof impl === "function" ? impl : shownChild)
 				: proto !== null && proto !== Objects.prototype
 					? Objects.create(proto)
 					: {};
@@ -3723,7 +3750,24 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			value: function (depth, options, inspect = util.inspect) {
 				try {
 					return asKept(() => {
-						const hook = shownInner.___valueInspectHook();
+						// The call gate is decided before the value's own hook is asked: asking a module's own Proxy for
+						// its hook is a read of it, and a reader that may not call the node runs nothing of it (#1436).
+						const callAllowed = shownInner.___holdsModuleProxy()
+							? readGateDecision(
+									shownInner,
+									String(shownInner.____slothletInternal.apiPath ?? ""),
+									{
+										currentWrapper: capturedCaller,
+										ceiling,
+										context: shownInner.____slothlet.contextManager?.tryGetContext?.()?.context ?? null
+									},
+									null,
+									null,
+									null,
+									"call"
+								).allowed
+							: true;
+						const hook = callAllowed ? shownInner.___valueInspectHook() : null;
 						if (hook !== null) {
 							// The value's own hook runs once, with the receiver the reader's hold of the value answers
 							// it with (#1400 #1401): the node for the file's whole value and for a plain object's
