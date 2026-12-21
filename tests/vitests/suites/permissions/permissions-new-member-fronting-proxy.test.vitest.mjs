@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:02:34-08:00 (1797735754)
+ *	@Last modified time: 2026-12-21T14:31:21-08:00 (1797892281)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,6 +30,10 @@
  * node, with the owner grant on or off. One whose namespace merged its
  * members onto the function that kept the place still creates there, once a rule lets it read that function.
  *
+ * A reload keeps which module won the top-level key `wn`, by path or by either module's id, so the record and the api
+ * agree after it: the module whose value is live is the key's owner, and the primitive that lost is recorded as the
+ * primitive (#1772).
+ *
  * Fixture: base `api_tests/api_test_1627_merged_proxy_owner/api` (the root module's Proxy at `owner.store.conn`, holding
  * `mark`; `owner.write.conn.fresh` creates `brandNew` on it). `api_tests/api_test_1690_new_member_fronting_proxy`:
  * `x/` lands `owner.store.conn.xw` (`write(key, value)` on the Proxy's node); `loss/` merges a primitive at
@@ -43,6 +47,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { resolveWrapper } from "#handlers/unified-wrapper";
 
 // Resolved directly, as the suites that keep a fixture of their own do (see reload-leaf-file-registry).
 const BASE = path.resolve(__dirname, "../../../../api_tests/api_test_1627_merged_proxy_owner/api");
@@ -57,6 +62,21 @@ const CONFIGS = [
 
 /** Every default denied, the owner grant on, and no rules. */
 const DENY = { mode: "on", policy: "deny", owner: true, rules: [] };
+
+/** The deny policy with and without the owner grant. */
+const POLICIES = [
+	["with the owner grant", DENY],
+	["without the owner grant", { mode: "on", policy: "deny", rules: [] }]
+];
+
+/**
+ * The instance's ownership registry.
+ * @param {object} api - The composed api.
+ * @returns {object} The registry.
+ */
+function ownershipOf(api) {
+	return resolveWrapper(api.owner).____slothlet.handlers.ownership;
+}
 
 describe.each(CONFIGS)("new members on a node fronting a module's own Proxy — $mode / $runtime", ({ mode, runtime }) => {
 	let api;
@@ -141,5 +161,58 @@ describe.each(CONFIGS)("new members on a node fronting a module's own Proxy — 
 		expect(typeof api.owner.write.conn.fresh.extra).toBe("function");
 		expect(await api.cw.write("made", 1)).toBe("done");
 		expect(api.owner.write.conn.fresh.made).toBe(1);
+	});
+	describe.each([
+		["the namespace first", ["topw", "topp"]],
+		["the primitive first", ["topp", "topw"]]
+	])("a reload of the top-level key two modules merged at, %s", (_order, order) => {
+		const live = order[0];
+		const reloads = [
+			["by its path", (api) => api.slothlet.api.reload("wn")],
+			["by the primitive's module id", (api) => api.slothlet.api.reload("topp")],
+			["by the namespace's module id", (api) => api.slothlet.api.reload("topw")]
+		];
+
+		it.each(reloads)("keeps the value that kept the key when reloaded %s", async (_how, reload) => {
+			await load(DENY, order);
+			await reload(api);
+			if (live === "topp") {
+				expect(api.wn).toBe(5);
+			} else {
+				expect(typeof api.wn.wops.op).toBe("function");
+				expect(api.wn.wops.op()).toBe("wops");
+			}
+		});
+
+		it.each(reloads)("names the module whose value is live as the key's owner when reloaded %s", async (_how, reload) => {
+			await load(DENY, order);
+			await reload(api);
+			const ownership = ownershipOf(api);
+			expect(ownership.getCurrentOwner("wn")?.moduleID).toBe(live);
+			// The primitive is recorded as the primitive, whether it kept the key or lost it.
+			const primitive = ownership.getPathHistory("wn").find((entry) => entry.moduleID === "topp");
+			expect(primitive?.value).toBe(5);
+		});
+
+		it.each(POLICIES.flatMap(([label, permissions]) => reloads.map(([how, reload]) => [`${how}, ${label}`, permissions, reload])))(
+			"leaves the primitive's module creating nothing on the namespace when reloaded %s",
+			async (_label, permissions, reload) => {
+				await load(permissions, order);
+				// The write before any reload: a reload leaves what was there, so it answers the same afterwards.
+				const control = await api.pw.write("m", 1);
+				await reload(api);
+				const answer = await api.pw.write("m", 1);
+				// Where the primitive kept the key the write is one on a number: a TypeError once the owner grant lets the module
+				// read it, a refusal without the grant. Where the namespace kept the key the module owns nothing there: refused.
+				expect(answer).toBe(live === "topp" && permissions.owner ? "TypeError" : "PERMISSION_DENIED");
+				expect(answer).toBe(control);
+				if (live === "topp") {
+					// The primitive kept the key: the write makes no member of a number.
+					expect(api.wn).toBe(5);
+				} else {
+					expect(Object.hasOwn(api.wn, "m")).toBe(false);
+				}
+			}
+		);
 	});
 });
