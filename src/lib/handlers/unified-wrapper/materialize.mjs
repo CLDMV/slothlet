@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:46:15-08:00 (1797630375)
+ *	@Last modified time: 2026-12-21T08:03:59-08:00 (1797869039)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -117,6 +117,7 @@ let trustedRootOwn,
 	registerProxy,
 	captureNode,
 	runTreeHides,
+	inRunTree,
 	heldMemberDescriptor,
 	memberUnchanged,
 	noteRuntimeChange,
@@ -950,6 +951,7 @@ export function MaterializeLayer(Base) {
 					registerProxy = methods.values.registerProxy;
 					captureNode = methods.run.captureNode;
 					runTreeHides = methods.run.treeHides;
+					inRunTree = methods.run.inRunTree;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					memberUnchanged = methods.traps.memberUnchanged;
 					noteRuntimeChange = methods.traps.noteRuntimeChange;
@@ -2621,18 +2623,33 @@ export function MaterializeLayer(Base) {
 						Reflect.defineProperty(this, key, member);
 						continue;
 					}
+					let takenOff = false;
 					if (current !== undefined) {
 						const child = "value" in current ? resolveWrapper(current.value) : null;
 						if (child !== null && child.____slothlet === this.____slothlet) child.___invalidate();
 						delete this[key];
+						takenOff = true;
 					}
 					if (
 						impl !== null &&
 						(typeof impl === "object" || typeof impl === "function") &&
 						!util.types.isProxy(impl) &&
 						Objects.hasOwn(impl, key)
-					)
+					) {
 						Reflect.deleteProperty(impl, key);
+						takenOff = true;
+					}
+					// A kept delete that took the member off again is the host's delete made again (#1710): the absent
+					// entry (a tombstone) goes back on the member path's stack, above what the rebuild registered, so
+					// the member stays as the host left it and a later removal unwinds to the delete. The delete
+					// bypassed the node's own traps (the replay defines and deletes directly, as eager mode keeps kept
+					// writes on the reused nodes), so the record is made here. A node of a run's tree is the run's,
+					// and leaves the instance's stack alone. A kept delete that found the member already absent
+					// records nothing: the tombstone the delete first pushed is still on the stack.
+					if (takenOff && !inRunTree(this)) {
+						const absentPath = String(this.____slothletInternal.apiPath ?? "");
+						this.____slothlet.handlers?.ownership?.recordHostDelete?.(absentPath === "" ? String(key) : `${absentPath}.${String(key)}`);
+					}
 				}
 				if (length !== undefined && length !== null) Reflect.defineProperty(array, "length", length);
 			}

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T14:22:35-08:00 (1797632555)
+ *	@Last modified time: 2026-12-21T08:03:58-08:00 (1797869038)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,7 +45,9 @@ import {
 	SetMethods,
 	setToArray,
 	setValues,
+	String,
 	StringMethods,
+	Symbol,
 	WeakMap,
 	WeakMapMethods,
 	WeakSet,
@@ -123,6 +125,16 @@ function isIndexable(value) {
 function isLeafValue(value) {
 	return value !== undefined && (typeof value === "function" || typeof value !== "object" || value === null);
 }
+
+/**
+ * The moduleID a host-absent entry carries (#1710): what a host delete removed is nobody's, so the entry is no
+ * module's — a symbol, which never equals a real moduleID in any comparison (`String(entry.moduleID)` reads
+ * `Symbol(host absent)`). The entry joins no module's records either: it is pushed on the path's stack alone,
+ * and `moduleToPath` is left alone.
+ * @type {symbol}
+ * @private
+ */
+const HOST_ABSENT_MODULE = Symbol("host absent");
 
 /**
  * Own enumerable string keys of `value` whose descriptor is a plain data property — an accessor is
@@ -281,7 +293,13 @@ export class OwnershipManager extends ComponentBase {
 		/** @type {Map<string, Set<string>>} */
 		this.moduleToPath = new Map(); // moduleID → Set<apiPath>
 		/** @type {Map<string, Array<object>>} */
-		this.pathToModule = new Map(); // apiPath → Array<{moduleID, source, timestamp, value}>
+		this.pathToModule = new Map(); // apiPath → Array<{moduleID, source, timestamp, seq, value}>
+		// Monotonic registration counter, stamped on every entry as `seq` (#1710): the host-absent entry a host
+		// delete pushes retires the entries registered before it, on its own path and on the paths under it, and
+		// `seq` is what tells an entry registered before the delete from one registered after. The instance clock
+		// cannot serve here — a host may hand the instance a frozen clock, whose every read is the same stamp.
+		// Never reset: entries imported back (importState) must stay older than any tombstone pushed after them.
+		this._entrySeq = 0;
 		this._unregisteredModules = new Set(); // moduleIDs that have been explicitly unregistered
 		this.moduleEndpoints = new Map(); // moduleID → mount endpoint (e.g. ".", "lib.config")
 		/** @type {Map<string, Set<string>>} */
@@ -806,6 +824,13 @@ export class OwnershipManager extends ComponentBase {
 			// Update existing entry instead of creating duplicate
 			existingEntry.source = source;
 			existingEntry.timestamp = this.clock.now();
+			// A re-registration places the module's content live again now (#1710): the entry reads as
+			// registered after any host-absent entry pushed since it last registered (a newer `seq`; the
+			// entry keeps its place in the stack — every reader here orders by `seq`), so a removal of what
+			// stacks over it unwinds to this content, not to the delete. A confirming re-touch
+			// (registerSubtree()'s walk) carries no fresh placement — see REGISTRATION_SOURCE_CONFIRM — and
+			// never re-dates the entry.
+			if (source !== REGISTRATION_SOURCE_CONFIRM) existingEntry.seq = ++this._entrySeq;
 			// Do not downgrade a known value to `undefined`: the same path is registered more than
 			// once for a leaf (a namespace/marker registration omits the value while the leaf's own
 			// registration carries the callable), and under lazy the value-less one can arrive last.
@@ -951,6 +976,7 @@ export class OwnershipManager extends ComponentBase {
 			moduleID,
 			source,
 			timestamp: this.clock.now(),
+			seq: ++this._entrySeq,
 			value,
 			filePath,
 			exportPath,
@@ -983,6 +1009,10 @@ export class OwnershipManager extends ComponentBase {
 	 *
 	 * An entry a cross-module `replace` took off the api ({@link OwnershipManager#shadowSubtree}) is never
 	 * current: its value is not live anywhere. A stack holding only such entries has no current entry.
+	 *
+	 * A host-absent entry (a tombstone, #1710) is never current either: it owns nothing and holds nothing. The
+	 * entries it retired below it stay retired while it is where a reader lands, and what stands above it is
+	 * current as usual.
 	 */
 	#currentEntry(stack) {
 		// Unreachable: every caller passes a non-empty stack — getCurrentOwner() returns early on an
@@ -993,6 +1023,10 @@ export class OwnershipManager extends ComponentBase {
 		let fallback;
 		for (let i = stack.length - 1; i >= 0; i--) {
 			if (stack[i].shadowedBy) continue;
+			// A host-absent entry (a tombstone, #1710) is nobody's and holds nothing: it never reads as current.
+			// What the delete it records retired sits below it and stays retired while it is the topmost entry;
+			// what a re-add or a host write-back registered above it is.
+			if (stack[i].absent === true) continue;
 			if (!stack[i].isMergeLoss) return stack[i];
 			if (fallback === undefined) fallback = stack[i];
 		}
@@ -1169,7 +1203,10 @@ export class OwnershipManager extends ComponentBase {
 	 *
 	 * @description
 	 * Removes a module owner from a specific API path. If the current owner is removed and
-	 * previous owners exist, the path is restored to the previous owner.
+	 * previous owners exist, the path is restored to the previous owner — unless a host delete stands over
+	 * what remains (#1710, see {@link OwnershipManager#isHostAbsent}): the delete retired it, so the answer is
+	 * `"delete"` (the path stays absent) while the tombstone and what the delete retired stay recorded. The
+	 * empty-stack `"delete"` is the same answer with nothing left recorded at all.
 	 *
 	 * @example
 	 * const result = ownership.removePath("plugins.tools", "module-a");
@@ -1216,6 +1253,14 @@ export class OwnershipManager extends ComponentBase {
 		// lost a collision earlier doesn't accidentally resurface as "current" just because
 		// whichever module beat it is the one being removed now (#372).
 		const previous = this.#currentEntry(stack);
+		// A host delete standing over the remaining current entry retired what it records (#1710): restoring to
+		// it would bring the member the host deleted back, so the path stays absent instead — the tombstone and
+		// what the delete retired stay recorded, for the adds that may stack over them later. The same goes for
+		// no live entry left at all under a tombstone: what the removed module put there goes off the api with it.
+		const cover = this.#coveringHostAbsent(apiPath);
+		if (cover !== null && (previous === undefined || previous.seq < cover.seq)) {
+			return { action: "delete", removedModuleId, restoreModuleId: null, wasCurrent };
+		}
 		// Every remaining entry is off the api under a cross-module replace: nothing is live to restore to.
 		if (!previous) return { action: "none", removedModuleId, restoreModuleId: null, wasCurrent };
 		return {
@@ -1290,6 +1335,100 @@ export class OwnershipManager extends ComponentBase {
 			if (SetMethods.size(pathSet) === 0) MapMethods.delete(this.moduleToPath, ofList[ofIndex].moduleID);
 		}
 		MapMethods.delete(this.pathToModule, apiPath);
+	}
+
+	/**
+	 * The newest host-absent entry (a tombstone) that covers `apiPath`, or null (#1710).
+	 * @param {string} apiPath - The api path a lookup decides for.
+	 * @returns {object|null} The covering tombstone entry, or null when no host delete stands over the path.
+	 * @private
+	 *
+	 * @description
+	 * A host delete pushes its tombstone on the deleted member's own path, and one at a container covers every
+	 * path under it. The walk climbs from the path itself through its ancestors — the same nearest-registered-
+	 * ancestor walk a path's own-stack readers make — reading each level's stack top-down, where a tombstone
+	 * pushed later sits higher. The newest one found decides: an entry registered before it (a lower `seq`) was
+	 * retired by the delete; one registered after it stands above it. A tombstone a cross-module replace took
+	 * off the api answers for nothing while it stays shadowed — removing the replacing module clears the flag
+	 * and the tombstone with it.
+	 */
+	#coveringHostAbsent(apiPath) {
+		let best = null;
+		let at = String(apiPath);
+		for (;;) {
+			const stack = MapMethods.get(this.pathToModule, at);
+			if (stack !== undefined) {
+				// The topmost tombstone of a level is its newest (seq grows with push order), and none below it
+				// can be newer — one per level is enough.
+				for (let i = stack.length - 1; i >= 0; i--) {
+					const entry = stack[i];
+					if (entry.absent !== true || entry.shadowedBy) continue;
+					if (best === null || entry.seq > best.seq) best = entry;
+					break;
+				}
+			}
+			const cut = StringMethods.lastIndexOf(at, ".");
+			if (cut <= 0) break;
+			at = StringMethods.slice(at, 0, cut);
+		}
+		return best;
+	}
+
+	/**
+	 * Whether the host's delete of a member stands over `apiPath` above everything still live there (#1710).
+	 * @param {string} apiPath - The api path a removal or a lookup decides for.
+	 * @returns {boolean} True when a tombstone covers the path above its current entry: the path is absent,
+	 *   whatever its stack still records below the delete.
+	 * @public
+	 *
+	 * @description
+	 * Reads the stack order: the path's current entry is what a removal would restore to, and a tombstone pushed
+	 * after it — on the path itself or on an ancestor — retired it. Entries registered after the tombstone (a
+	 * re-add, a host write-back) stand above it and keep the path live.
+	 *
+	 * @example
+	 * ownership.isHostAbsent("pair.second"); // true after `delete api.pair.second`, false once something is added there again
+	 */
+	isHostAbsent(apiPath) {
+		const cover = this.#coveringHostAbsent(apiPath);
+		if (cover === null) return false;
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		const current = stack === undefined ? undefined : this.#currentEntry(stack);
+		return current === undefined || current.seq < cover.seq;
+	}
+
+	/**
+	 * Record a host delete of the member at `apiPath` as an absent entry (a tombstone) on the path's ownership
+	 * stack (#1710).
+	 * @param {string} apiPath - The deleted member's api path.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @description
+	 * The tombstone is a normal stack entry that owns nothing and holds nothing, and stack order decides
+	 * everything that follows: a host write-back or a re-add registers above it; a removal that unwinds to it
+	 * leaves the path absent (see {@link OwnershipManager#removePath}); removing everything above it never
+	 * resurrects what was below it. One delete of a container covers the paths under it — lookups climb to it
+	 * (see {@link OwnershipManager#isHostAbsent}). A delete a permission refused, one a run made in its own
+	 * tree, and a framework removal never reach here.
+	 *
+	 * @example
+	 * ownership.recordHostDelete("pair.second"); // an absent entry stacks over what the delete retired
+	 */
+	recordHostDelete(apiPath) {
+		if (!MapMethods.has(this.pathToModule, apiPath)) MapMethods.set(this.pathToModule, apiPath, []);
+		listPush(MapMethods.get(this.pathToModule, apiPath), {
+			moduleID: HOST_ABSENT_MODULE,
+			source: "core",
+			timestamp: this.clock.now(),
+			seq: ++this._entrySeq,
+			value: undefined,
+			filePath: null,
+			exportPath: null,
+			memberExportPaths: null,
+			isMergeLoss: false,
+			absent: true
+		});
 	}
 
 	/**
