@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T03:44:42-08:00 (1796557482)
+ *	@Last modified time: 2026-12-21T03:11:24-08:00 (1797851484)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -957,6 +957,43 @@ function runtime_plainOnce(emitter, event, listener) {
 }
 
 /**
+ * How to take slothlet's own layers off a tracked emitter (see {@link rawEmitterOf}): recorded once, by the wrapper (see
+ * `resourceBehind` in `handlers/unified-wrapper/views`), so the shutdown sweep reads each emitter's own state and never
+ * a read the rules hold to whoever is reading — at a shutdown no module is.
+ * @type {function(*): *|null}
+ * @private
+ */
+let emitterUnderlying = null;
+
+/**
+ * Record how to take slothlet's own layers off a tracked emitter (see {@link emitterUnderlying}).
+ * @param {function(*): *} fn - The unwrapper.
+ * @returns {void}
+ * @internal
+ */
+function setEmitterUnderlying(fn) {
+	if (typeof fn === "function" && emitterUnderlying === null) emitterUnderlying = fn;
+}
+
+/**
+ * The emitter a tracked emitter stands for once slothlet's own layers are taken off it (see {@link emitterUnderlying}):
+ * the emitter itself, when it is no node or layer of slothlet's. Reading the layers' own state is refused or held to the
+ * rules of whoever reads, and at a shutdown no module is reading, so the sweep works on the emitter's own state.
+ * @param {*} emitter - The tracked emitter.
+ * @returns {*} The emitter itself.
+ * @private
+ */
+function rawEmitterOf(emitter) {
+	if (emitterUnderlying === null || emitter === null || (typeof emitter !== "object" && typeof emitter !== "function")) return emitter;
+	try {
+		return emitterUnderlying(emitter) ?? emitter;
+	} catch {
+		// Nothing of slothlet's is known about it: it is the emitter itself, as far as the sweep is concerned.
+		return emitter;
+	}
+}
+
+/**
  * Release the EventEmitter state slothlet holds, when the last instance shuts down (#605).
  *
  * No listener is removed: an emitter a module created can outlive slothlet (undici keeps a `fetch`
@@ -969,7 +1006,10 @@ function runtime_plainOnce(emitter, event, listener) {
  * slothlet. The swap edits the listener table directly, so no `removeListener` / `newListener` event
  * fires; a table the emitter keeps read-only is left as it is, its wrappers released. Every wrapper
  * drops its captured context (its AsyncResource and pinned caller) first, so one left on such a table
- * keeps no instance alive.
+ * keeps no instance alive. The sweep works on the emitter's own state, never through a layer of
+ * slothlet's over it (see {@link rawEmitterOf}), and one emitter whose own state cannot be read or
+ * written is left as it is: the others are still released, and the tracked set is cleared whatever
+ * happens, so a shutdown never fails and none after it in the process fails either.
  *
  * @public
  */
@@ -985,23 +1025,25 @@ function cleanupEventEmitterResources() {
 		// Collected, with its listeners and their wrappers: nothing of it is left to release. The finalizer
 		// that drops such a ref runs some time after the collection, so the sweep can still meet one.
 		if (emitter === undefined) continue;
-		WeakMapMethods.delete(trackedEmitterRefs, emitter);
-		const emitterTracking = WeakMapMethods.get(wrappedListeners, emitter);
-		// Every wrapper drops its captured context first, so one the listener table keeps (a table that
-		// cannot be written) holds no instance state either (#605 review).
-		if (emitterTracking) {
-			for (const byOriginal of mapValues(emitterTracking)) {
-				for (const wrappers of mapValues(byOriginal)) {
-					for (let ofIndex = 0, ofList = wrappers; ofIndex < ofList.length; ofIndex++) {
-						const wrapper = ofList[ofIndex];
-						wrapper.____slothletRelease();
+		try {
+			WeakMapMethods.delete(trackedEmitterRefs, emitter);
+			const emitterTracking = WeakMapMethods.get(wrappedListeners, emitter);
+			// Every wrapper drops its captured context first, so one the listener table keeps (a table that
+			// cannot be written) holds no instance state either (#605 review).
+			if (emitterTracking) {
+				for (const byOriginal of mapValues(emitterTracking)) {
+					for (const wrappers of mapValues(byOriginal)) {
+						for (let ofIndex = 0, ofList = wrappers; ofIndex < ofList.length; ofIndex++) {
+							const wrapper = ofList[ofIndex];
+							wrapper.____slothletRelease();
+						}
 					}
 				}
 			}
-		}
-		const events = emitter._events;
-		if (emitterTracking && events) {
-			try {
+			// The emitter's own table, read off the emitter itself (see {@link rawEmitterOf}): a tracked node's reads
+			// are held to the rules of whoever reads, and at a shutdown no module is.
+			const events = rawEmitterOf(emitter)?._events;
+			if (emitterTracking && events) {
 				for (const ofEntry of mapEntries(emitterTracking)) {
 					const event = ofEntry[0],
 						byOriginal = ofEntry[1];
@@ -1014,7 +1056,11 @@ function cleanupEventEmitterResources() {
 							// A once wrapper is replaced by a plain one-shot wrapper that holds nothing of slothlet's (no
 							// captured resource, no pinned caller), so one that never fires keeps no instance alive; it
 							// reports the listener as Node's own once wrapper does.
-							MapMethods.set(restore, wrapper, wrapper.____slothletOnce === true ? runtime_plainOnce(emitter, event, original) : original);
+							MapMethods.set(
+								restore,
+								wrapper,
+								wrapper.____slothletOnce === true ? runtime_plainOnce(rawEmitterOf(emitter), event, original) : original
+							);
 						}
 					}
 					const entry = events[event];
@@ -1026,11 +1072,11 @@ function cleanupEventEmitterResources() {
 						}
 					}
 				}
-			} catch (____error) {
-				// A listener table the emitter keeps read-only cannot be edited; its wrappers stay, released and
-				// holding no captured context, so they run their listeners as plain code. The other emitters are
-				// still released.
 			}
+		} catch (____error) {
+			// An emitter whose own state cannot be read or written is left as it is, its wrappers released and
+			// holding no captured context, so they run their listeners as plain code. The other emitters are
+			// still released, and the tracked set is cleared below whatever happened here.
 		}
 		// Drop this emitter's tracking entry, so a tracked emitter still referenced after shutdown does not
 		// keep the wrappers alive through the WeakMap value (#335 review).
@@ -1051,10 +1097,19 @@ function cleanupEventEmitterResources() {
  * @internal
  */
 export function internals(consumer) {
-	if (!mayTakeInternals(consumer, ["lib/handlers/context-async", "lib/handlers/context-live", "slothlet", "lib/patches/event-emitter"]))
+	if (
+		!mayTakeInternals(consumer, [
+			"lib/handlers/context-async",
+			"lib/handlers/context-live",
+			"lib/handlers/unified-wrapper/views",
+			"slothlet",
+			"lib/patches/event-emitter"
+		])
+	)
 		throw ownBindingsRefusal("lib/helpers/eventemitter-context", import.meta.url);
 	if (consumer === "lib/patches/event-emitter")
 		return { cleanupEventEmitterResources, disableEventEmitterPatching, enableEventEmitterPatching };
+	if (consumer === "lib/handlers/unified-wrapper/views") return { setEmitterUnderlying };
 	return { cleanupEventEmitterResources, disableEventEmitterPatching, enableEventEmitterPatching, setApiContextChecker, setListenerFlow };
 }
 

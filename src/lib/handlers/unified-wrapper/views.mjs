@@ -74,12 +74,12 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { anyRunOpen, builtinKind, builtinOrigin, rawBehind } from "#helpers/run-snapshot";
-import { readStack } from "#helpers/stack-read";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { internals as callerPinningInternals } from "#helpers/caller-pinning";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
 import { internals as asyncResourceInternals } from "#helpers/async-resource-context";
+import { internals as eventEmitterInternals } from "#helpers/eventemitter-context";
 import { absorbsFrameworkName, isFrameworkInternal } from "#handlers/framework-internals";
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
@@ -105,6 +105,9 @@ const { markCallerLocked, isCallerLocked, registeredOwnerOf } = callerPinningInt
 // A resource a module's call returned reaches its holders behind a layer of slothlet's own (a run's view of it among
 // them): its pin is read off the resource the layer stands for (see `underlyingOf` in `helpers/async-resource-context`).
 asyncResourceInternals("lib/handlers/unified-wrapper/views").setUnderlying(resourceBehind);
+// The shutdown sweep of the emitters the instance tracked reads each emitter's own state, never a layer of slothlet's
+// over it (see `rawEmitterOf` in `helpers/eventemitter-context`).
+eventEmitterInternals("lib/handlers/unified-wrapper/views").setEmitterUnderlying(resourceBehind);
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
