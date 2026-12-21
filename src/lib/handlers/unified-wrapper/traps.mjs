@@ -379,7 +379,8 @@ let reservedKeysOwn,
 	ordinaryKeyOrder,
 	runMirrored,
 	readOnBehalf,
-	isModuleProxy;
+	isModuleProxy,
+	STAND_IN_RECORDS;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -532,6 +533,19 @@ function readNodeMember(node, key) {
 function isFileExport(internal) {
 	const exportPath = internal.exportPath;
 	return !Arrays.isArray(exportPath) || exportPath.length <= (exportPath[0] === "default" ? 1 : 0);
+}
+
+/**
+ * Whether a composition layer stands over a module's own Proxy, held as it is or through the stand-in its maker reads
+ * it through: its members are the Proxy's to answer, as a module's own Proxy's are. Nothing of the module runs.
+ * @param {*} impl - A node's value.
+ * @returns {boolean} True for a layer over a module's own Proxy.
+ * @private
+ */
+function layerOverModuleProxy(impl) {
+	if (!isCompositionLayer(impl)) return false;
+	const underlying = layerUnderlying(impl);
+	return isModuleProxy(underlying) || isModuleProxy(WeakMapMethods.get(STAND_IN_RECORDS, underlying)?.original);
 }
 
 /**
@@ -2412,6 +2426,7 @@ export function TrapsLayer(Base) {
 				});
 				Base.linkLayer(this, (methods, registered) => {
 					isModuleProxy = methods.is.moduleProxy;
+					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
 					runMirrored = methods.membrane.runMirrored;
 					readOnBehalf = methods.read.onBehalf;
 					ordinaryKeyOrder = methods.ordinary.keyOrder;
@@ -5580,22 +5595,22 @@ export function TrapsLayer(Base) {
 							return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
 						}
 						// A member the layer over a module's own Proxy forwards from it is the Proxy's own: the write reaches the
-						// Proxy's own `set` trap, as an assignment to the Proxy would, and the node reports what the Proxy answers
-						// from then on (#1436). A member the node holds beside it (a mount, a value assigned through the node) is
-						// the node's own, written where it stands below; a member the Proxy answers is never held on the wrapper.
+						// Proxy's own `set` trap, as an assignment to the Proxy would (#1436). The member is the assignment through
+						// the node besides that: the node holds it as any assignment does, so a reload keeps the value as it was
+						// written, and the module's object holds it too, as the same assignment to the object would. A member the
+						// node already holds as an assigned one (a mount, a value assigned through the node) is the node's own
+						// alone, and the blocks below write it where it stands.
+						let routedToProxy = false;
 						if (
 							!runTreeNode &&
 							wrapper.____slothlet.____buildDepth === 0 &&
 							!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
 							!(wrapper.____slothletInternal.userAssignedKeys && SetMethods.has(wrapper.____slothletInternal.userAssignedKeys, prop)) &&
-							isCompositionLayer(wrapper.____slothletInternal.impl) &&
+							layerOverModuleProxy(wrapper.____slothletInternal.impl) &&
 							layerForwards(wrapper.____slothletInternal.impl, prop)
 						) {
-							const written = Reflect.set(layerUnderlying(wrapper.____slothletInternal.impl), prop, value);
-							if (!written) return false;
-							if (hasOwn(wrapper, prop)) delete wrapper[prop];
-							landed();
-							return true;
+							if (!Reflect.set(layerUnderlying(wrapper.____slothletInternal.impl), prop, value)) return false;
+							routedToProxy = true;
 						}
 						const isObjectOrFunctionValue = value !== null && (typeof value === "object" || typeof value === "function");
 
@@ -5619,7 +5634,7 @@ export function TrapsLayer(Base) {
 						// wrapper isn't a live-identity one (e.g. the root api tree, an ordinary namespace, or
 						// a wrapper not yet materialized), fall through unchanged to the original static-value
 						// behavior below.
-						if (!isObjectOrFunctionValue) {
+						if (!isObjectOrFunctionValue && !routedToProxy) {
 							const liveImpl = wrapper.____slothletInternal.impl;
 							// A node the impl fronts is checked first and answers the question alone: the write delegates
 							// to it (see below), and the checks after it — an EventEmitter's, a class instance's — would
@@ -5685,6 +5700,7 @@ export function TrapsLayer(Base) {
 								return true;
 							}
 						} else if (
+							!routedToProxy &&
 							!runTreeNode &&
 							(wrapper.____slothletInternal.deferChildAdopt ||
 								// A node the impl fronts is live the same way: an object write delegates to it, as the same
@@ -5856,21 +5872,19 @@ export function TrapsLayer(Base) {
 					};
 					if (!Arrays.isArray(arrayImpl) || arrayImpl === target) {
 						// A member the layer over a module's own Proxy forwards from it is the Proxy's own: the definition reaches
-						// the Proxy's own `defineProperty` trap, as a definition on the Proxy would, and the node reports what the
-						// Proxy answers from then on (#1436). A member the node holds beside it (a mount, a value assigned through
-						// the node) is the node's own, defined on the target as anywhere.
+						// the Proxy's own `defineProperty` trap, as a definition on the Proxy would (#1436), and the shell holds it
+						// as any definition through the node does. A member the node already holds as an assigned one (a mount, a
+						// value assigned through the node) is the node's own alone, and the definition below lands on the target.
 						if (
 							wrapper.____slothlet.____buildDepth === 0 &&
 							!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
 							!(wrapper.____slothletInternal.userAssignedKeys && SetMethods.has(wrapper.____slothletInternal.userAssignedKeys, prop)) &&
-							isCompositionLayer(arrayImpl) &&
+							layerOverModuleProxy(arrayImpl) &&
 							layerForwards(arrayImpl, prop)
 						) {
-							const defined = Reflect.defineProperty(layerUnderlying(arrayImpl), prop, descriptor);
-							if (!defined) return false;
-							if (hasOwn(wrapper, prop)) delete wrapper[prop];
-							landed();
-							return true;
+							// Both are checked before either changes, so a refusal by one leaves the other as it was.
+							if (!canDefine(target, prop, descriptor)) return false;
+							if (!Reflect.defineProperty(layerUnderlying(arrayImpl), prop, descriptor)) return false;
 						}
 						if (!Reflect.defineProperty(target, prop, descriptor)) return false;
 						landed();
@@ -6750,22 +6764,21 @@ export function TrapsLayer(Base) {
 								return true;
 							}
 							// A member the layer over a module's own Proxy forwards from it is the Proxy's own: the definition
-							// reaches the Proxy's own `defineProperty` trap, as a definition on the Proxy would, and the node
-							// reports what the Proxy answers from then on (#1436). A member the node holds beside it (a mount,
-							// a value assigned through the node) is the node's own, defined below as anywhere.
+							// reaches the Proxy's own `defineProperty` trap, as a definition on the Proxy would (#1436), and the
+							// shell holds it as any definition through the node does. A member the node already holds as an
+							// assigned one (a mount, a value assigned through the node) is the node's own alone, defined below.
 							if (
 								wrapper.____slothlet.____buildDepth === 0 &&
 								!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
 								!inRunTree(wrapper) &&
 								!(internal.userAssignedKeys && SetMethods.has(internal.userAssignedKeys, prop)) &&
-								isCompositionLayer(internal.impl) &&
+								layerOverModuleProxy(internal.impl) &&
 								layerForwards(internal.impl, prop)
 							) {
 								// The shell's own fixed key takes no definition the engine would refuse, as on any node.
 								if (!canDefine(target, prop, descriptor)) return false;
-								const defined = Reflect.defineProperty(layerUnderlying(internal.impl), prop, descriptor);
-								if (!defined) return false;
-								if (hasOwn(wrapper, prop)) delete wrapper[prop];
+								if (!Reflect.defineProperty(layerUnderlying(internal.impl), prop, descriptor)) return false;
+								if (!Reflect.defineProperty(target, prop, descriptor)) return false;
 								if (internal.mode === "lazy" && !internal.state.materialized && hasQueuedDelete(prop)) {
 									SetMethods.add((internal.writtenAfterDelete ??= new Set()), prop);
 									wrapper.___dropQueuedChange("deleteProperty", prop);
