@@ -26,7 +26,7 @@
 
 import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
 
@@ -61,6 +61,28 @@ for (const { config, name } of getMatrixConfigs()) {
 			});
 			await api.slothlet.api.add("h", path.join(ROOT, "add", "h"), { id: "x" });
 			expect(count()).toEqual({});
+			// The members the added module's getters define are on the node as accessors, the shape Object.defineProperty copies give a plain object.
+			const shapeOf = (descriptor) => ({
+				getter: typeof descriptor?.get === "function",
+				value: descriptor !== undefined && "value" in descriptor,
+				enumerable: descriptor?.enumerable,
+				configurable: descriptor?.configurable
+			});
+			const added = (await import(pathToFileURL(path.join(ROOT, "add", "h", "box.mjs")).href)).default;
+			const twin = { nested: {} };
+			Object.defineProperty(twin, "live2", Object.getOwnPropertyDescriptor(added, "live2"));
+			Object.defineProperty(twin.nested, "deep2", Object.getOwnPropertyDescriptor(added.nested, "deep2"));
+			expect(shapeOf(Object.getOwnPropertyDescriptor(api.h.box, "live2"))).toEqual(shapeOf(Object.getOwnPropertyDescriptor(twin, "live2")));
+			expect(shapeOf(Object.getOwnPropertyDescriptor(api.h.box.nested, "deep2"))).toEqual(
+				shapeOf(Object.getOwnPropertyDescriptor(twin.nested, "deep2"))
+			);
+			expect(shapeOf(Object.getOwnPropertyDescriptor(api.h.box, "live2")).getter).toBe(true);
+			expect(shapeOf(Object.getOwnPropertyDescriptor(api.h.box, "live2")).value).toBe(false);
+			expect(count()).toEqual({});
+			// A read of the accessor follows the rules of the setup: the rule that names it applies to module callers, so the host's read is answered by the getter, once.
+			expect(api.h.box.live2).toBe("a");
+			expect(count()["add.live2"]).toBe(1);
+			delete globalThis[COUNTS];
 			await api.slothlet.api.remove("x");
 			expect(count()).toEqual({});
 			// What the base held stays, and a read afterwards runs the getter once, as a read of a plain object's accessor does.
