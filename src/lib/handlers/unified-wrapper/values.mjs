@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:44:50-08:00 (1797745490)
+ *	@Last modified time: 2026-12-21T01:59:33-08:00 (1797847173)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3249,6 +3249,15 @@ function ownHookShown(wrapper, hook, receiver, args) {
  * @private
  */
 function membersOnInstance(members, impl) {
+	// An object with no prototype shows as one, as plain JS labels it: the members show on a form of their own that has none either.
+	if (impl !== null && typeof impl === "object" && !util.types.isProxy(impl) && Reflect.getPrototypeOf(impl) === null) {
+		const bare = Objects.create(null);
+		for (let ofIndex = 0, ofList = Reflect.ownKeys(members); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			Reflect.defineProperty(bare, key, { __proto__: null, ...Reflect.getOwnPropertyDescriptor(members, key), configurable: true });
+		}
+		return bare;
+	}
 	if (impl === null || typeof impl !== "object" || util.types.isProxy(impl) || !isClassInstance(impl)) return members;
 	const proto = Reflect.getPrototypeOf(impl);
 	if (proto === null || proto === Objects.prototype) return members;
