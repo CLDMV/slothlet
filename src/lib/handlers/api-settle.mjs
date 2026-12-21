@@ -126,11 +126,13 @@ export class ApiSettle {
 	 * Take a module's layers out of the record and make the api match what the layers left give.
 	 * @param {string} moduleID - The module.
 	 * @param {string|null} scope - Limit to this path and below; `null` for the whole module.
+	 * @param {object} [options] - Options.
+	 * @param {boolean} [options.close] - Close the module to registration; defaults to `scope === null`.
 	 * @returns {Promise<number>} How many paths the module held in the scope.
 	 * @example
 	 * await settle.remove("plugin", null);
 	 */
-	async remove(moduleID, scope) {
+	async remove(moduleID, scope, { close = scope === null } = {}) {
 		const own = this.#own;
 		const paths = filterList(setToArray(MapMethods.get(own.moduleToPath, moduleID)), (path) => scope === null || under(path, scope));
 		const touched = setFrom(paths);
@@ -151,11 +153,11 @@ export class ApiSettle {
 		this.#gone = new Set();
 		this.#fresh = new Set();
 		const note = this.#own.noteModule(moduleID);
-		this.#rehome(seqs);
+		this.#rehome(moduleID, scope);
 		// The module is gone from the record before anything is awaited, as a removal always was. A whole module is also closed
 		// to registration, so the loads below, which can reach its own lazy nodes, record nothing more for it.
 		this.#take(moduleID, scope);
-		if (scope === null) this.#own.markUnregistered(moduleID);
+		if (close) this.#own.markUnregistered(moduleID);
 		try {
 			await this.#load(tops, seen, unloaded);
 		} catch (thrown) {
@@ -203,25 +205,16 @@ export class ApiSettle {
 	}
 
 	/**
-	 * Take off the writes made on the values the module brought: they were made on what the module's layers gave, and go
-	 * with it.
-	 * @param {Set<number>} seqs - The `seq` of the module's add layers.
+	 * Hand the writes made on the values the module brought to the layer after it, or take them off with it (C2).
+	 * @param {string} moduleID - The module.
+	 * @param {string|null} scope - The scope, or `null`.
 	 * @returns {void}
 	 * @private
 	 */
-	#rehome(seqs) {
-		const own = this.#own;
-		for (let ofIndex = 0, ofList = mapEntriesToArray(own.writes); ofIndex < ofList.length; ofIndex++) {
-			const container = ofList[ofIndex][0];
-			for (let ofKey = 0, keyList = mapEntriesToArray(ofList[ofIndex][1]); ofKey < keyList.length; ofKey++) {
-				const list = copyList(keyList[ofKey][1]);
-				for (let at = 0; at < list.length; at++) {
-					if (!SetMethods.has(seqs, list[at].on)) continue;
-					own.dropWrite(container, keyList[ofKey][0], list[at]);
-					SetMethods.add(this.#gone, pathOf(container, keyList[ofKey][0]));
-				}
-			}
-		}
+	#rehome(moduleID, scope) {
+		const dropped = this.#own.rehome(moduleID, scope);
+		for (let ofIndex = 0; ofIndex < dropped.length; ofIndex++)
+			SetMethods.add(this.#gone, pathOf(dropped[ofIndex].container, dropped[ofIndex].key));
 	}
 
 	/**
@@ -560,6 +553,9 @@ export class ApiSettle {
 			if (this.#deps.isCallable(impl)) {
 				internal.isCallable = internal.isCallableLocked = true;
 				if (internal.proxyTraps !== null) node.___upgradeToCallableProxy();
+			} else if (internal.isCallable) {
+				// A node that held a function and holds none now: a proxy's callability cannot change, so it takes a shell of its kind.
+				node.___downgradeToObjectProxy();
 			}
 		}
 		const from = (call?.entry ?? holder).node?.____slothletInternal;

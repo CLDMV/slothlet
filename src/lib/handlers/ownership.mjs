@@ -2367,7 +2367,7 @@ export class OwnershipManager extends ComponentBase {
 					container: ofList[ofIndex][0],
 					key: keyList[ofKey][0],
 					layers,
-					flags: mapList(layers, (layer) => [layer, layer.gone, layer.replacedBy])
+					flags: mapList(layers, (layer) => [layer, layer.gone, layer.replacedBy, layer.on, layer.onModule, layer.onMount])
 				});
 			}
 		const adds = MapMethods.get(this.moduleAdds, moduleID);
@@ -2429,6 +2429,11 @@ export class OwnershipManager extends ComponentBase {
 				layer.gone = flags[at][1];
 				if (flags[at][2] === undefined) delete layer.replacedBy;
 				else layer.replacedBy = flags[at][2];
+				layer.on = flags[at][3];
+				if (flags[at][4] !== undefined) {
+					layer.onModule = flags[at][4];
+					layer.onMount = flags[at][5];
+				}
 			}
 		}
 		if (note.adds !== null) MapMethods.set(this.moduleAdds, moduleID, note.adds);
@@ -2436,6 +2441,141 @@ export class OwnershipManager extends ComponentBase {
 		if (note.mounts !== null) MapMethods.set(this.moduleMounts, moduleID, note.mounts[0]);
 		if (note.placement !== null) MapMethods.set(this.placementModes, moduleID, note.placement[0]);
 		if (!note.unregistered) SetMethods.delete(this._unregisteredModules, moduleID);
+	}
+
+	/**
+	 * Hand the writes made on the values a module's adds brought to the layer that holds the node after it, or drop them,
+	 * before the module's own layers are taken out (see {@link OwnershipManager#dropModule}).
+	 * @param {string} moduleID - The module.
+	 * @param {string|null} [underPath=null] - Limit to adds at this path and below; `null` for every path.
+	 * @returns {Array<{container: string, key: string|symbol}>} The keys whose write layers were dropped.
+	 * @public
+	 *
+	 * @description
+	 * A write belongs to the value it was made on and leaves with it, with one exception: when the module's value took a key
+	 * that held nothing, the module did not replace, and the next layer at the key joined it, the node stays the api's and the
+	 * write stays on it, made on that next layer. The writes the module made itself are not looked at here; `dropModule`
+	 * takes them.
+	 *
+	 * @example
+	 * const gone = ownership.rehome("plugin", "tools");
+	 */
+	rehome(moduleID, underPath = null) {
+		const under = (path) => underPath === null || underPath === "" || path === underPath || StringMethods.startsWith(path, `${underPath}.`);
+		// For each add layer of the module in scope: the layer that takes its place, or null when its writes go with it.
+		const next = new Map();
+		const owned = MapMethods.get(this.moduleToPath, moduleID);
+		for (let ofIndex = 0, ofList = setToArray(owned); ofIndex < ofList.length; ofIndex++) {
+			const path = ofList[ofIndex];
+			if (!under(path)) continue;
+			const stack = MapMethods.get(this.pathToModule, path) ?? [];
+			const own = ArrayMethods.find(stack, (entry) => entry.moduleID === moduleID);
+			if (own === undefined) continue;
+			MapMethods.set(next, `${path}\u0000${own.seq}`, this.#successorOf(path, own, stack, moduleID));
+		}
+		const dropped = [];
+		let moved = false;
+		for (let ofIndex = 0, ofList = mapEntriesToArray(this.writes); ofIndex < ofList.length; ofIndex++) {
+			const container = ofList[ofIndex][0];
+			const segments = containerSegments(container);
+			for (let ofKey = 0, keyList = mapEntriesToArray(ofList[ofIndex][1]); ofKey < keyList.length; ofKey++) {
+				const list = copyList(keyList[ofKey][1]);
+				for (let at = 0; at < list.length; at++) {
+					const layer = list[at];
+					if (layer.writer === moduleID || layer.on === null || layer.on === undefined) continue;
+					// The add layer the write was made on: the deepest path at or above the container where the module has it.
+					let found = null;
+					for (let depth = segments.length; depth >= 0 && found === null; depth--) {
+						const path = ArrayMethods.join(copyList(segments, 0, depth), ".");
+						if (MapMethods.has(next, `${path}\u0000${layer.on}`)) found = path;
+					}
+					if (found === null) continue;
+					const heir = MapMethods.get(next, `${found}\u0000${layer.on}`);
+					if (heir === null) {
+						this.dropWrite(container, keyList[ofKey][0], layer);
+						listPush(dropped, { container, key: keyList[ofKey][0] });
+						continue;
+					}
+					layer.on = heir.seq;
+					if (layer.onModule !== undefined) {
+						layer.onModule = heir.moduleID;
+						layer.onMount = heir.mount;
+					}
+					moved = true;
+				}
+			}
+		}
+		if (moved) this._touch();
+		return dropped;
+	}
+
+	/**
+	 * The add layer that holds a node once the module's layer at the path is gone, when the writes made on the module's value
+	 * stay on it (see {@link OwnershipManager#rehome}).
+	 * @param {string} path - The path.
+	 * @param {object} own - The module's entry at the path.
+	 * @param {object[]} stack - The path's stack.
+	 * @param {string} moduleID - The module.
+	 * @returns {object|null} The next entry, or `null` when the writes go with the module.
+	 * @private
+	 */
+	#successorOf(path, own, stack, moduleID) {
+		if (own.mode === "replace") return null;
+		const later = ArrayMethods.find(stack, (entry) => entry.seq > own.seq && entry.moduleID !== moduleID && entry.source !== "created");
+		if (later === undefined) return null;
+		const at = StringMethods.lastIndexOf(path, ".");
+		const container = at === -1 ? "" : StringMethods.slice(path, 0, at);
+		const key = StringMethods.slice(path, at + 1);
+		const layers = this.layersAt(container, key);
+		// The module's value took a key that held nothing.
+		const before = foldLayers(
+			filterList(layers, (layer) => layer.seq < own.seq),
+			0
+		);
+		if (before.kind !== "nothing") return null;
+		// The next layer joined it: it stands, and the module's layer is still the holder.
+		const after = foldLayers(
+			filterList(layers, (layer) => layer.seq <= later.seq),
+			0
+		);
+		if (!ArrayMethods.includes(after.standing, later.seq) || after.holder === null || after.holder.entry !== own) return null;
+		return later;
+	}
+
+	/**
+	 * Forget what is recorded at a path and below it for every module and every write: the path left the api whole, as
+	 * `remove(path)` takes it, and nothing it held stays on record.
+	 * @param {string} apiPath - The path.
+	 * @returns {Array<{container: string, key: string|symbol}>} The keys whose write layers were dropped.
+	 * @public
+	 *
+	 * @description
+	 * The module that holds the path itself is left to {@link OwnershipManager#dropModule}; this takes the entries below the
+	 * path, and the writes at the path's key and under it.
+	 *
+	 * @example
+	 * ownership.dropPath("tools.math");
+	 */
+	dropPath(apiPath) {
+		this.removeSubtree(apiPath);
+		const at = StringMethods.lastIndexOf(apiPath, ".");
+		const parent = at === -1 ? "" : StringMethods.slice(apiPath, 0, at);
+		const last = StringMethods.slice(apiPath, at + 1);
+		const prefix = `${apiPath}.`;
+		const dropped = [];
+		for (let ofIndex = 0, ofList = mapEntriesToArray(this.writes); ofIndex < ofList.length; ofIndex++) {
+			const container = ofList[ofIndex][0];
+			const inside = container === apiPath || StringMethods.startsWith(container, prefix);
+			for (let ofKey = 0, keyList = mapEntriesToArray(ofList[ofIndex][1]); ofKey < keyList.length; ofKey++) {
+				if (!inside && !(container === parent && keyList[ofKey][0] === last)) continue;
+				const list = copyList(keyList[ofKey][1]);
+				for (let index = 0; index < list.length; index++) {
+					this.dropWrite(container, keyList[ofKey][0], list[index]);
+					listPush(dropped, { container, key: keyList[ofKey][0] });
+				}
+			}
+		}
+		return dropped;
 	}
 
 	/**

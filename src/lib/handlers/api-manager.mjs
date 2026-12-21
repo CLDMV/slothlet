@@ -79,7 +79,6 @@ import {
 	mapList,
 	MapMethods,
 	mapValues,
-	mapValuesToArray,
 	Math,
 	NumberMethods,
 	objectFromEntries,
@@ -3109,24 +3108,6 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Take the members off a node that are noted as written for a module that is gone (see _replacingModuleAt): the node
-	 * stays, and the writes go with the module whose spot it was when they were made (#1446).
-	 * @param {object} node - The raw node.
-	 * @returns {void}
-	 * @private
-	 */
-	#dropWritesOfGone(node) {
-		const internal = node.____slothletInternal;
-		if (internal.writtenOn == null) return;
-		const modules = this.slothlet.handlers.ownership.moduleToPath;
-		const gone = filterList(
-			mapEntriesToArray(internal.writtenOn),
-			(entry) => !MapMethods.has(modules, splitText(String(entry[1]), MODULE_ID_SEPARATOR)[0])
-		);
-		if (gone.length > 0) frameworkWrite(node, () => ArrayMethods.forEach(gone, (entry) => this.#takeWriteOff(node, entry[0])));
-	}
-
-	/**
 	 * Take one member code wrote off a node, with its notes.
 	 * @param {object} node - The raw node.
 	 * @param {string|symbol} key - The member.
@@ -5827,57 +5808,6 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * The wrappers the modules still owning `apiPath` contributed there, other than the live one (#531).
-	 * @param {string} apiPath - A rolled-back path.
-	 * @param {object} live - The live (raw) wrapper at `apiPath`.
-	 * @returns {object[]} Raw wrappers, in ownership order; empty when the live wrapper is the only one.
-	 * @private
-	 *
-	 * @description
-	 * A cross-module `replace` swaps a namespace's colliding children for the overwriting module's, which
-	 * detaches the overwritten module's wrappers from the live tree with their own children intact. They stay
-	 * reachable through the ownership stack, so a removal can restore their content from them. Merge-loss
-	 * entries are included: a namespace merged into another is flagged a loss against a lazy (callable)
-	 * wrapper, yet its children are live; the impl restored at the path still comes from the current owner.
-	 */
-	#survivingContributions(apiPath, live) {
-		const contributions = [];
-		for (let ofIndex = 0, ofList = this.slothlet.handlers.ownership.getPathHistory(apiPath); ofIndex < ofList.length; ofIndex++) {
-			const entry = ofList[ofIndex];
-			const wrapper = resolveWrapper(entry.value) ?? this.#pinnedNodeOf(entry, apiPath);
-			if (wrapper && wrapper !== live && !ArrayMethods.includes(contributions, wrapper)) listPush(contributions, wrapper);
-		}
-		return contributions;
-	}
-
-	/**
-	 * Collect the live wrapper of every rolled-back path and snapshot the function of each that has one,
-	 * before a removal restores into them (#533).
-	 * @param {Array<{apiPath: string}>} rollbacks - The removal's rolled-back paths.
-	 * @returns {Array<[string, object]>} `[apiPath, live raw wrapper]` for each path still in the tree.
-	 * @private
-	 *
-	 * @description
-	 * A module that created a namespace records the namespace's own wrapper as its ownership value, so its
-	 * contribution reads through to the wrapper's current impl. The restore replaces that impl with the
-	 * current owner's contribution — for a namespace, often a plain object from a module merged in later —
-	 * so those entries are pinned to the function they hold now, for `#restoreNamespaceFunction` to read.
-	 */
-	#collectRolledBackNodes(rollbacks) {
-		const callable = [];
-		for (let ofIndex = 0, ofList = rollbacks; ofIndex < ofList.length; ofIndex++) {
-			const { apiPath } = ofList[ofIndex];
-			const live = resolveWrapper(this.#memberAtPath(this.slothlet.api, this.normalizeApiPath(apiPath).parts));
-			if (!live) continue;
-			const impl = live.____slothletInternal.impl;
-			if (unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(impl))
-				this.slothlet.handlers.ownership.pinLiveEntries(apiPath, live, impl, resolveWrapper);
-			listPush(callable, [apiPath, live]);
-		}
-		return callable;
-	}
-
-	/**
 	 * The order each node listed its members in before a module's add first merged into it, by the module: a removal of
 	 * the module puts what comes back in those places (see {@link ApiManager#orderAsBefore}).
 	 * @type {Map<string, WeakMap<object, string[]>>}
@@ -5951,57 +5881,6 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Hand the order a node listed its members in before `fromID`'s add to `toID`, whose add came later: a member
-	 * `fromID`'s add took off the node that stays off it under `toID`'s node comes back, when `toID` goes, in the place it
-	 * had before `fromID`'s add.
-	 * @param {object} node - The raw node.
-	 * @param {string} fromID - The module removed.
-	 * @param {string} toID - The module that holds the member off the node now.
-	 * @returns {void}
-	 * @private
-	 */
-	#handOrderBefore(node, fromID, toID) {
-		const from = MapMethods.get(this.#orderBefore, splitText(String(fromID), MODULE_ID_SEPARATOR)[0]);
-		const before = from === undefined ? undefined : WeakMapMethods.get(from, node);
-		if (before === undefined) return;
-		const id = splitText(String(toID), MODULE_ID_SEPARATOR)[0];
-		let nodes = MapMethods.get(this.#orderBefore, id);
-		if (nodes === undefined) {
-			nodes = new WeakMap();
-			MapMethods.set(this.#orderBefore, id, nodes);
-		}
-		WeakMapMethods.set(nodes, node, before);
-	}
-
-	/**
-	 * Give the orders noted on a node before the adds made after a removed module's the members that came back with the
-	 * removal, in the places they have now: those adds met the node without them.
-	 * @param {object} node - The raw node.
-	 * @param {string} moduleID - The removed module.
-	 * @returns {void}
-	 * @private
-	 */
-	#addToLaterOrders(node, moduleID) {
-		const removed = MapMethods.get(this.#orderBefore, splitText(String(moduleID), MODULE_ID_SEPARATOR)[0]);
-		const before = removed === undefined ? undefined : WeakMapMethods.get(removed, node);
-		if (before === undefined) return;
-		const rank = this.#addRank(moduleID);
-		for (const ofEntry of mapEntries(this.#orderBefore)) {
-			const noted = WeakMapMethods.get(ofEntry[1], node);
-			if (noted === undefined || ofEntry[1] === removed || this.#addRank(ofEntry[0]) <= rank) continue;
-			const first = setFrom(before);
-			WeakMapMethods.set(
-				ofEntry[1],
-				node,
-				concatLists(
-					before,
-					filterList(noted, (key) => !SetMethods.has(first, key))
-				)
-			);
-		}
-	}
-
-	/**
 	 * Forget the orders noted before a removed module's adds (see {@link ApiManager#noteOrderBefore}).
 	 * @param {string} moduleID - The removed module.
 	 * @returns {void}
@@ -6009,78 +5888,6 @@ export class ApiManager extends ComponentBase {
 	 */
 	#forgetOrderBefore(moduleID) {
 		MapMethods.delete(this.#orderBefore, splitText(String(moduleID), MODULE_ID_SEPARATOR)[0]);
-	}
-
-	/**
-	 * Put back on the api what `overwriterID`'s cross-module `replace` took off it (#3), at or under `underPath`.
-	 * @param {string} overwriterID - The module whose replace hid the members.
-	 * @param {?string} [underPath=null] - Only the members at or under this path; every one when null.
-	 * @returns {void}
-	 * @private
-	 */
-	#reattachShadows(overwriterID, underPath = null) {
-		this.#reattachMembers(overwriterID, underPath);
-		this.#putBackWrites(overwriterID, underPath);
-	}
-
-	/**
-	 * Put the members `overwriterID`'s `replace` hid back on their nodes (see reattachShadows).
-	 * @param {string} overwriterID - The module whose replace hid the members.
-	 * @param {?string} underPath - Only the members at or under this path; every one when null.
-	 * @returns {void}
-	 * @private
-	 */
-	#reattachMembers(overwriterID, underPath) {
-		const shadows = MapMethods.get(this.state.replaceShadows, overwriterID);
-		if (!shadows) return;
-		const kept = [];
-		const reattached = [];
-		for (let ofIndex = 0, ofList = shadows; ofIndex < ofList.length; ofIndex++) {
-			const shadow = ofList[ofIndex];
-			const shadowPath = `${shadow.container.____slothletInternal.apiPath}.${shadow.key}`;
-			if (underPath !== null && shadowPath !== underPath && !StringMethods.startsWith(shadowPath, `${underPath}.`)) {
-				listPush(kept, shadow);
-				continue;
-			}
-			// Skip if the key was already reinstated (e.g. a later module re-provided it) — don't
-			// clobber a live member with a stale shadow.
-			if (Objects.hasOwn(shadow.container, shadow.key)) continue;
-			// A later add that put a node of its own at the container still stands there: the member stays off the api,
-			// held by the lowest such add's node now (the next one over the removed module's), and comes back when that
-			// module goes, in the place it had before the removed module's add.
-			const containerPath = shadow.container.____slothletInternal.apiPath;
-			const standing = this.#replacingModuleAbove(containerPath, overwriterID);
-			if (standing !== null) {
-				let list = MapMethods.get(this.state.replaceShadows, standing);
-				if (!list) {
-					list = [];
-					MapMethods.set(this.state.replaceShadows, standing, list);
-				}
-				listPush(list, shadow);
-				this.slothlet.handlers.ownership.shadowSubtree(shadowPath, standing);
-				this.#handOrderBefore(shadow.container, overwriterID, standing);
-				continue;
-			}
-			if (!ArrayMethods.includes(reattached, shadow.container)) listPush(reattached, shadow.container);
-			frameworkWrite(shadow.container, () =>
-				Objects.defineProperty(shadow.container, shadow.key, {
-					__proto__: null,
-					value: shadow.child,
-					writable: false,
-					enumerable: true,
-					configurable: true
-				})
-			);
-			// Back on the surface, so what of it is unloaded counts again.
-			this._setShadowParked(shadow.child, false);
-		}
-		// Each member put back takes the place it had before the add took it off.
-		for (let index = 0; index < reattached.length; index++) {
-			this.#orderAsBefore(reattached[index], overwriterID);
-			this.#addToLaterOrders(reattached[index], overwriterID);
-		}
-		if (kept.length > 0) MapMethods.set(this.state.replaceShadows, overwriterID, kept);
-		else MapMethods.delete(this.state.replaceShadows, overwriterID);
 	}
 
 	/**
@@ -6214,103 +6021,6 @@ export class ApiManager extends ComponentBase {
 				if (!MapMethods.has(this.slothlet.handlers.ownership.moduleToPath, record.by)) this.#putBackWrites(record.by);
 			}
 		}
-	}
-
-	/**
-	 * Forget the members of `ownerID` that another module's `replace` holds off the api, at or under `atPath`: the
-	 * owner removed them while they were hidden, so removing the replacing module must not bring them back.
-	 * @param {string} ownerID - The module the hidden members belong to.
-	 * @param {?string} [atPath=null] - Only the members at or under this path; every one when null.
-	 * @returns {void}
-	 * @private
-	 */
-	#dropShadowsOf(ownerID, atPath = null) {
-		for (const ofEntry of mapEntries(this.state.replaceShadows)) {
-			const overwriter = ofEntry[0];
-			const kept = filterList(ofEntry[1], (shadow) => {
-				if (shadow.ownerModuleID !== ownerID) return true;
-				const shadowPath = `${shadow.container.____slothletInternal.apiPath}.${shadow.key}`;
-				return atPath !== null && shadowPath !== atPath && !StringMethods.startsWith(shadowPath, `${atPath}.`);
-			});
-			if (kept.length > 0) MapMethods.set(this.state.replaceShadows, overwriter, kept);
-			else MapMethods.delete(this.state.replaceShadows, overwriter);
-		}
-	}
-
-	/**
-	 * Take a member a scoped removal deleted out of what another module's `replace` holds off the api: the detached
-	 * contributions at its parent path (which a removal of the replacing module restores from) and the hidden members
-	 * recorded for re-attach.
-	 * @param {string} target - The removed member's api path.
-	 * @param {string} moduleID - The module it was removed from.
-	 * @returns {void}
-	 * @private
-	 */
-	#forgetHiddenMember(target, moduleID) {
-		this.#dropShadowsOf(moduleID, target);
-		const lastDot = StringMethods.lastIndexOf(target, ".");
-		if (lastDot === -1) return;
-		const parentPath = StringMethods.slice(target, 0, lastDot);
-		const key = StringMethods.slice(target, lastDot + 1);
-		const holders = [];
-		for (let ofIndex = 0, ofList = this.slothlet.handlers.ownership.getPathHistory(parentPath); ofIndex < ofList.length; ofIndex++) {
-			const holder = resolveWrapper(ofList[ofIndex].value);
-			if (holder && !ArrayMethods.includes(holders, holder)) listPush(holders, holder);
-		}
-		// A hidden member's own subtree is held by its shadow record, not by an ownership value.
-		for (const ofEntry of mapEntries(this.state.replaceShadows)) {
-			for (let ofIndex = 0, ofList = ofEntry[1]; ofIndex < ofList.length; ofIndex++) {
-				const shadow = ofList[ofIndex];
-				const shadowPath = `${shadow.container.____slothletInternal.apiPath}.${shadow.key}`;
-				if (parentPath !== shadowPath && !StringMethods.startsWith(parentPath, `${shadowPath}.`)) continue;
-				let node = resolveWrapper(shadow.child);
-				const rest = parentPath === shadowPath ? [] : splitText(StringMethods.slice(parentPath, shadowPath.length + 1), ".");
-				for (let i = 0; node && i < rest.length; i++) node = resolveWrapper(Objects.getOwnPropertyDescriptor(node, rest[i])?.value);
-				if (node && !ArrayMethods.includes(holders, node)) listPush(holders, node);
-			}
-		}
-		for (let ofIndex = 0, ofList = holders; ofIndex < ofList.length; ofIndex++) {
-			const holder = ofList[ofIndex];
-			if (Objects.hasOwn(holder, key)) {
-				frameworkWrite(holder, () => Reflect.deleteProperty(holder, key));
-			}
-			const impl = holder.____slothletInternal.impl;
-			if (impl && typeof impl === "object" && resolveWrapper(impl) === null) Reflect.deleteProperty(impl, key);
-		}
-	}
-
-	/**
-	 * Give a namespace the function its remaining contributors resolve to, after a removal (#533).
-	 * @param {object} live - The live (raw) namespace wrapper.
-	 * @param {string} apiPath - Its api path.
-	 * @returns {void}
-	 * @private
-	 *
-	 * @description
-	 * The function is resolved the way the adds resolved it: in ownership order, the first contributor
-	 * that supplies a function takes the slot, and a later one replaces it only when it was placed under
-	 * `merge-replace` / `replace`; a merge loser never does. With no function left, the namespace keeps
-	 * the impl the restore gave it (a call then throws `API_PATH_NOT_CALLABLE`).
-	 */
-	#restoreNamespaceFunction(live, apiPath) {
-		// Only a namespace: a rolled-back leaf already holds the value its current owner resolves to.
-		if (!ArrayMethods.some(Objects.keys(live), (key) => !isFrameworkReservedKey(key))) return;
-		const ownership = this.slothlet.handlers.ownership;
-		// In the order the modules were added, from the add whose node stands there (see restoreInto): the function of a
-		// node it replaced went with that node, and the node that stands holds its own whatever order the entries were
-		// recorded in.
-		const history = this.#inAddOrder(ownership.getPathHistory(apiPath));
-		const floor = this.#layerFloor(history, apiPath);
-		let fn = null;
-		for (let ofIndex = floor, ofList = history; ofIndex < ofList.length; ofIndex++) {
-			const entry = ofList[ofIndex];
-			if (entry.isMergeLoss && ofIndex > floor) continue;
-			const raw = resolveWrapper(entry.value);
-			const impl = raw ? raw.____slothletInternal.impl : entry.value;
-			if (!unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(impl)) continue;
-			if (fn === null || ownership.getPlacementMode(entry.moduleID, apiPath) !== null) fn = impl;
-		}
-		if (fn !== null) live.___adoptCallableImpl(fn, true);
 	}
 
 	/**
@@ -7145,146 +6855,55 @@ export class ApiManager extends ComponentBase {
 			if (!ownedPaths || !SetMethods.has(ownedPaths, normalizedScoped)) {
 				return false;
 			}
-			// Scoped two-argument removal is recursive but pinned to THIS module: walk every path this
-			// module owns at or under scopedApiPath and, for each, remove it (when this module was its sole
-			// owner) or revert it to the module that owned it before (when the node is shared). A node still
-			// owned by another module is left in place. A container node is deleted only once nothing remains
-			// under it — so it survives as long as it still holds another module's descendants. It never
-			// blanket-deletes the subtree; that is what remove(apiPath) (path as the first argument) is for.
+			// The module's layers at the path and below come out of the record, and the api is settled from the layers that
+			// remain: a node another module holds stays, a node nothing holds is gone, and a container stays while it holds
+			// another module's members.
 			const scopedModuleIDKey = String(moduleID);
 			const scopedPrefix = `${normalizedScoped}.`;
-			// Deepest-first so a container is reached only after its own leaves are gone.
-			const targets = ArrayMethods.sort(
-				filterList(setToArray(ownedPaths), (p) => p === normalizedScoped || StringMethods.startsWith(p, scopedPrefix)),
-				(a, b) => b.length - a.length
-			);
-			// When this scoped removal empties the module (it owns nothing outside scopedApiPath), block it
-			// from further registration BEFORE the walk. Tearing down a lazy node materializes it to delete it,
-			// and that materialization can register previously-unregistered descendants (a lazy submodule's
-			// leaves — e.g. shop.a.interop's) AFTER `targets` was computed; on a reload replay those late
-			// registrations leak back and resurrect the removed subtree. Marking the module unregistered up
-			// front makes ownership.register() reject them, so the removal is complete and stays gone across a
-			// reload. Only for a full removal — a partial one keeps sibling paths outside scopedApiPath that
-			// must still be able to materialize, so it is not blocked.
+			const targets = filterList(setToArray(ownedPaths), (p) => p === normalizedScoped || StringMethods.startsWith(p, scopedPrefix));
 			const isFullRemoval = ArrayMethods.every(
 				setToArray(ownedPaths),
 				(p) => p === normalizedScoped || StringMethods.startsWith(p, scopedPrefix)
 			);
 			if (isFullRemoval) {
-				// As a removal by moduleID does: what another module wrote on this one's hidden nodes goes on with that module.
-				this.#handOnWrites(this.#nodesOfModule(scopedModuleIDKey), scopedModuleIDKey);
 				MapMethods.delete(this.#pinnedNodes, splitText(scopedModuleIDKey, MODULE_ID_SEPARATOR)[0]);
-				ownership?.markUnregistered?.(scopedModuleIDKey);
 				// The module is going away entirely: its principals (#459), rules (#625), and event listeners (#497) with it.
 				this.#forgetRemovedModule(scopedModuleIDKey, recordHistory);
 			}
-			const restoreContext = {
-				restored: new Set(),
-				removedPaths: setFrom(targets),
-				moduleID: scopedModuleIDKey,
-				settled: new Set(),
-				replaced: []
-			};
-			for (let ofIndex = 0, ofList = targets; ofIndex < ofList.length; ofIndex++) {
-				const target = ofList[ofIndex];
-				const targetParts = this.normalizeApiPath(target).parts;
-				// Whether the live node at the path is this module's own: a cross-module replace swapped its wrapper in
-				// and detached the earlier owner's, with that owner's members still on it.
-				const liveNodes = mapList([this.slothlet.api, this.slothlet.boundApi], (tree) =>
-					resolveWrapper(this.#memberAtPath(tree, targetParts))
-				);
-				const ownLive = ArrayMethods.some(
-					ownership.getPathHistory(target),
-					(entry) =>
-						entry.moduleID === scopedModuleIDKey && resolveWrapper(entry.value) !== null && resolveWrapper(entry.value) === liveNodes[0]
-				);
-				const scopedResult = ownership.removePath(target, scopedModuleIDKey);
-				// A merge-loser's raw routine contribution at this exact path is never pruned by
-				// impl:removed on a "restore" outcome (the live tree already showed the current
-				// owner's value, unchanged) — prune it explicitly, matching the whole-module
-				// removal path above (#372). Reuses onImplRemoved()'s own (apiPath, moduleID)
-				// filter; harmless no-op when impl:removed already pruned it via a real "delete".
-				this.slothlet.handlers.routineManager?.onImplRemoved?.({ apiPath: target, moduleID: scopedModuleIDKey });
-				if (scopedResult.action === "restore") {
-					// What this module's replace took off the api under the node comes back with the revert.
-					ownership.unshadowSubtree(target, scopedModuleIDKey);
-					// Shared node: revert the tree value to the owner it fell back to.
-					const revertValue = ownership.getCurrentValue?.(target);
-					const revertOwner = ownership.getCurrentOwner?.(target)?.moduleID;
-					const sources = ownLive ? this.#survivingContributions(target, liveNodes[0]) : [];
-					if (sources.length > 0) {
-						// This module's node was the live one, so the earlier owner's node is detached with its members on it.
-						// Restore those into the live node, exactly as removing the whole module does: setting the earlier
-						// owner's impl alone leaves out every member it had that this module does not provide.
-						const rolledBackNodes = this.#collectRolledBackNodes([{ apiPath: target }]);
-						for (let i = 0; i < liveNodes.length; i++) {
-							const live = liveNodes[i];
-							if (!live || SetMethods.has(restoreContext.restored, live)) continue;
-							await this.#restoreInto(live, this.#survivingContributions(target, live), target, restoreContext, {
-								impl: revertValue,
-								moduleID: revertOwner
-							});
-						}
-						for (let i = 0; i < rolledBackNodes.length; i++)
-							if (!SetMethods.has(restoreContext.settled, rolledBackNodes[i][1]))
-								this.#restoreNamespaceFunction(rolledBackNodes[i][1], target);
-					} else {
-						/* v8 ignore else */
-						if (revertValue !== undefined && revertOwner) {
-							const revertOptions = { mutateExisting: true, allowOverwrite: true, collisionMode: "replace", moduleID: revertOwner };
-							await this.setValueAtPath(this.slothlet.api, targetParts, revertValue, revertOptions);
-							await this.setValueAtPath(this.slothlet.boundApi, targetParts, revertValue, revertOptions);
-						} else {
-							// Unreachable defensive mirror of the single-node restore path: removePath only returns
-							// "restore" when an owner remains on the node's stack, and every ownership entry carries a
-							// concrete value (a leaf's callable, or a container's object), so getCurrentValue above is
-							// never undefined for a restored node — revertValue is always defined and this else never
-							// runs. Kept so the scoped path degrades the same way the single-node path would if that
-							// invariant were ever broken.
-							await this.restoreApiPath(target, scopedResult.restoreModuleId);
-						}
-					}
-				} else {
-					// action "delete": this module was the node's last owner (an owned target never resolves
-					// to "none"). Remove the node from the tree ONLY when nothing is registered under it. A
-					// container is often owned solely by whichever module created it, so another module's
-					// descendant can still live under a node this module was the last owner of — deleting it
-					// would take that foreign node with it. Leave such a container standing (now unowned) for
-					// its remaining descendants; a childless leaf/container is deleted.
-					const stillHasChild = ArrayMethods.some(mapValuesToArray(ownership.moduleToPath), (set) => {
-						for (const owned of setValues(set)) if (StringMethods.startsWith(owned, `${target}.`)) return true;
-						return false;
-					});
-					if (!stillHasChild) {
-						await this.deletePath(this.slothlet.api, targetParts);
-						await this.deletePath(this.slothlet.boundApi, targetParts);
-					}
-					// A member another module's replace held off the api is removed there too, or removing that module
-					// would bring it back.
-					this.#forgetHiddenMember(target, scopedModuleIDKey);
-				}
+			// The levels above the path that the module owns only as the way to what it brings there are left with nothing: they
+			// leave with it, or their layer would still stand over what the other modules hold below.
+			let settleScope = normalizedScoped;
+			for (let depth = scopedParts.length - 1; depth > 0; depth--) {
+				const level = ArrayMethods.join(copyList(scopedParts, 0, depth), ".");
+				if (!SetMethods.has(ownedPaths, level)) break;
+				const levelPrefix = `${level}.`;
+				if (
+					!ArrayMethods.every(
+						setToArray(ownedPaths),
+						(p) =>
+							p === level ||
+							(StringMethods.startsWith(p, levelPrefix) && (p === settleScope || StringMethods.startsWith(p, `${settleScope}.`)))
+					)
+				)
+					break;
+				settleScope = level;
 			}
+			await this.#settle.remove(scopedModuleIDKey, settleScope, { close: isFullRemoval });
+			for (let ofIndex = 0; ofIndex < targets.length; ofIndex++)
+				this.slothlet.handlers.routineManager?.onImplRemoved?.({ apiPath: targets[ofIndex], moduleID: scopedModuleIDKey });
+			ownership.unshadowSubtree(isFullRemoval ? "" : normalizedScoped, scopedModuleIDKey);
 			if (isFullRemoval) {
-				for (let index = 0; index < targets.length; index++) {
-					const left = resolveWrapper(this.#memberAtPath(this.slothlet.api, this.normalizeApiPath(targets[index]).parts));
-					if (left) this.#dropWritesOfGone(left);
-				}
+				MapMethods.delete(this.state.replaceShadows, scopedModuleIDKey);
+				MapMethods.delete(this.state.replacedMembers, scopedModuleIDKey);
+				this.#forgetOrderBefore(scopedModuleIDKey);
 			}
-			// What this module's replace took off the api under the path comes back now that its share there is gone
-			// (all of it when the module is gone).
-			this.#reattachShadows(scopedModuleIDKey, isFullRemoval ? null : normalizedScoped);
-			if (isFullRemoval) this.#forgetOrderBefore(scopedModuleIDKey);
 			// A mount of this module at or below the path goes with its share; the last one takes the module (#625).
 			if (!isFullRemoval) this.#releaseMountsUnder(normalizedScoped, recordHistory, scopedModuleIDKey);
-			// The apiPath branch (unlike the moduleID branch) does not call ownership.unregister(), so sweep
-			// any cache entry the removed nodes orphaned. A module that keeps paths outside the scoped one stays
-			// loaded even when the removal pruned its endpoint: a reload or a later add there brings the endpoint back.
+			// A module that keeps paths outside the scoped one stays loaded even when the removal pruned its endpoint: a
+			// reload or a later add there brings the endpoint back.
 			this.#sweepOrphanedCaches(isFullRemoval ? ownerless : concatLists(ownerless, [scopedModuleIDKey]));
-			// Record a SCOPED remove for reload replay — carrying both the moduleID and the apiPath so the
-			// replay re-runs it as the two-argument form, not a whole-path removal. This is safe because a
-			// module's id survives a reload: the "add" op records `options.moduleID` and it is reused on
-			// re-add (user-supplied ids AND auto-generated `<path>_<hash>` ids alike), so the same id exists
-			// when this op replays. `scopedModuleID` is what distinguishes it from a plain apiPath remove.
+			// Record a SCOPED remove for reload replay: both the moduleID and the apiPath, so the replay re-runs it as the
+			// two-argument form, not a whole-path removal (`scopedModuleID` is what tells them apart).
 			if (recordHistory) {
 				listPush(this.state.operationHistory, { type: "remove", apiPath: normalizedScoped, scopedModuleID: scopedModuleIDKey });
 			}
@@ -7304,22 +6923,15 @@ export class ApiManager extends ComponentBase {
 			if (ArrayMethods.some(history, (entry) => entry.moduleID !== moduleIDKey)) {
 				return this.removeApiComponent(moduleIDKey, { ...options, scopedApiPath: normalizedPath, writer: null });
 			}
-			// moduleID is the path's only owner (a shared path took the scoped form above), so this drops the path's entry.
-			this.slothlet.handlers.ownership.removePath(normalizedPath, moduleIDKey);
-			// Harmless no-op when impl:removed prunes it on the delete below; kept as the scoped loop above keeps it (#372).
+			// moduleID is the path's only owner (a shared path took the scoped form above). The path leaves the api whole, as
+			// remove(path) takes it, whoever owns what is below it: what every module and every write recorded there goes
+			// (#799), and the api is settled from what remains outside the path.
+			this.slothlet.handlers.ownership.dropPath(normalizedPath);
+			await this.#settle.remove(moduleIDKey, normalizedPath);
+			// Prune the routine captures of the module at the path and of everything below it, which impl:removed does not
+			// reach for the descendants carried away with the node (#372/#373).
 			this.slothlet.handlers.routineManager?.onImplRemoved?.({ apiPath: normalizedPath, moduleID: moduleIDKey });
-			const pathParts = this.normalizeApiPath(apiPath).parts;
-			// deletePath() below removes the WHOLE live subtree rooted at normalizedPath, but
-			// impl:removed (and therefore the onImplRemoved() call above) only ever fires for the
-			// exact property deleted — never for descendants carried away with it. Prune those too,
-			// or a nested routine capture (e.g. "auth.initialize" under a removed "auth") outlives
-			// its own subtree (#372/#373 review, suppressed finding).
 			this.slothlet.handlers.routineManager?.pruneSubtree?.(normalizedPath, moduleIDKey);
-			await this.deletePath(this.slothlet.api, pathParts);
-			await this.deletePath(this.slothlet.boundApi, pathParts);
-			// The subtree left the api whoever owned its nodes, so nothing below the path stays recorded: a later add
-			// there is then its only owner, and removing it removes its members instead of reverting them (#799).
-			this.slothlet.handlers.ownership.removeSubtree(normalizedPath);
 			// Clean up user metadata (use root segment only)
 			// Without a metadata handler there is no user metadata to clean up.
 			if (this.slothlet.handlers.metadata) {
