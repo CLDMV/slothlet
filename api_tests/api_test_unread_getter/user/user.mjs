@@ -15,11 +15,15 @@
 
 /**
  * @fileoverview The module the rows deny: it takes what the getters' module hands out, calls it, reads the members,
- * and passes functions on.
+ * passes functions on, and puts what it holds where another module reaches it.
  * @module api_tests/api_test_unread_getter/user/user
  */
 
 import { self } from "@cldmv/slothlet/runtime";
+import { state } from "../lib/state.mjs";
+
+/** The key on the global object a stashed function is kept under. */
+const HELD = Symbol.for("slothlet.test.unreadGetterHeld");
 
 /** What the module was handed, by a label the rows give. */
 const kept = new Map();
@@ -127,6 +131,63 @@ export const passOn = async (label) => {
 export const passNested = async (label) => {
 	try {
 		return await self.who.runNested({ cb: kept.get(label) });
+	} catch (error) {
+		return error?.code ?? String(error);
+	}
+};
+
+/**
+ * Pass a kept function on to `user2`, which calls what it is handed.
+ * @param {string} label - Its label.
+ * @returns {Promise<string>} What the call answered, or the code of what it threw.
+ */
+export const passToUser2 = async (label) => {
+	try {
+		return await self.user2.runFn(kept.get(label));
+	} catch (error) {
+		return error?.code ?? String(error);
+	}
+};
+
+/**
+ * Put a kept function on the global object, under the key the rows read it back from.
+ * @param {string} label - Its label.
+ * @returns {Promise<boolean>} True once put there.
+ */
+export const stash = async (label) => {
+	globalThis[HELD] = kept.get(label);
+	return true;
+};
+
+/**
+ * Put a kept function in the record the fixture's modules share.
+ * @param {string} label - Its label.
+ * @returns {Promise<boolean>} True once put there.
+ */
+export const share = async (label) => {
+	state.stashed = kept.get(label);
+	return true;
+};
+
+/**
+ * Call the function the global object holds under the rows' key.
+ * @returns {Promise<string>} What it answered, or the code of what it threw.
+ */
+export const callStashed = async () => {
+	try {
+		return await globalThis[HELD]();
+	} catch (error) {
+		return error?.code ?? String(error);
+	}
+};
+
+/**
+ * Call the function the fixture's shared record holds.
+ * @returns {Promise<string>} What it answered, or the code of what it threw.
+ */
+export const callShared = async () => {
+	try {
+		return await state.stashed();
 	} catch (error) {
 		return error?.code ?? String(error);
 	}
