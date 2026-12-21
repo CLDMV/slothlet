@@ -1642,9 +1642,8 @@ function gateLeafCopy(slothlet, original, args, thisArg, ownToo = false, state =
 	if (leaf === undefined && ownToo && state !== null) {
 		// A function slothlet cannot name (#1606): the unread getters of the module that handed it out, which the
 		// caller may be refused, run once, as their own module and not through the caller's check, and what one
-		// answers is what the call is decided by. The hand-out's reader names the caller the memo is asked for
-		// first: every call of the stand-in runs for the module it was handed to.
-		const decided = unresolvedLeafOf(slothlet, original, state.from, null, state.reader ?? null);
+		// answers is what the call is decided by.
+		const decided = unresolvedLeafOf(slothlet, original, state.from);
 		if (decided !== undefined && decided.refuse !== undefined) throw unreadGetterRefusal(slothlet, decided.refuse);
 		leaf = decided?.leaf;
 	}
@@ -1842,14 +1841,11 @@ function pushUnreadGetter(wrapper, key, path, records, held, descriptor) {
  * @param {object|null} from - The module that handed it out, or null when none is known.
  * @param {Array<object>|null} [readers=null] The callers to decide for, resolved already, when the call's own gate
  *   has them; resolved here when not.
- * @param {object|null} [hint=null] The caller the memo is asked for first, when the gate names it: the hand-out's
- *   reader, whose stand-in every call of it runs for. The running code's identity is looked up only when nothing
- *   was told yet and the module's getters could refuse an answer.
  * @returns {object|string|undefined} The node the use is decided by, the path of the getter whose throw refuses the
  *   caller's unidentified functions of the module, or undefined when nothing decides it.
  * @private
  */
-function unresolvedLeafOf(slothlet, original, from, readers = null, hint = null) {
+function unresolvedLeafOf(slothlet, original, from, readers = null) {
 	const permissionManager = slothlet.handlers.permissionManager;
 	if (!permissionManager.isEnabled() || !permissionManager.unreadGettersPossible()) return undefined;
 	const raw = madeOriginal(original);
