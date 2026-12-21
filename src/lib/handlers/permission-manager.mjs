@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T11:06:22-08:00 (1797793582)
+ *	@Last modified time: 2026-12-20T23:58:34-08:00 (1797839914)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2931,13 +2931,12 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether any rule, for any caller, could refuse an unread getter's answer at `path` (#1606), read from the rule
-	 * set alone: a deny `policy`, or a deny or conditional rule whose target pattern reaches the path. The cheap
-	 * first question of a resolution: no rule of the kind means no getter of any module is ever run for one, and the
-	 * caller is never resolved. Hook-target rules decide no read.
+	 * Whether any rule, for any caller, could refuse an unread getter's answer (#1606), read from the rule set alone:
+	 * a deny `policy`, or a deny or conditional rule whose target pattern reaches some path. The cheap first question
+	 * of a resolution: no rule of the kind means no getter of any module is ever run for one, and the caller is never
+	 * resolved. Hook-target rules decide no read.
 	 *
-	 * @param {string} path - Api path of the getter (`"ns.go"`).
-	 * @returns {boolean} True when some rule could refuse the answer.
+	 * @returns {boolean} True when some rule could refuse some answer.
 	 */
 	unreadGettersPossible() {
 		if (this.#unreadPossible.epoch === this.#ruleEpoch) return this.#unreadPossible.value;
@@ -2958,6 +2957,15 @@ export class PermissionManager extends ComponentBase {
 		return possible;
 	}
 
+	/**
+	 * Whether any rule, for any caller, could refuse the answer of the unread getter at `path` (#1606), read from the
+	 * rule set alone: a deny `policy`, or a deny or conditional rule whose target pattern reaches the path. The
+	 * per-getter question of a derivation: no rule of the kind means the getter is not listed as one that matters.
+	 * Hook-target rules decide no read.
+	 *
+	 * @param {string} path - Api path of the getter (`"ns.go"`).
+	 * @returns {boolean} True when some rule could refuse the answer.
+	 */
 	unreadGetterMayRefuse(path) {
 		if (!this.#enabled) return false;
 		if (this.#defaultPolicy !== "allow") return true;
@@ -3026,29 +3034,20 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
-	 * The generation of a module's unread-getter record (#1606): the newest touch the ownership stack holds for the
-	 * module's mounts. A reload keeps a module's nodes and replaces their code, so what a getter ran, or what a
-	 * caller was told, holds only for the generation its module's records were touched in — the getter the node
-	 * holds now has not run, whatever its predecessor did.
+	 * The generation of a module's unread-getter record (#1606): the count of the loads of the module's own
+	 * registrations, kept in the ownership stack and moved when the module's own registration is replaced — a
+	 * reload, a cross-module `replace` taking its entries off the api, or a removal (see
+	 * `moduleLoadCount` in `handlers/ownership`). Another module merging onto one of the module's paths moves no
+	 * generation, and a host `clock` option freezes no count. A reload keeps a module's nodes and replaces their
+	 * code, so what a getter ran, or what a caller was told, holds only for the generation its module's records
+	 * were touched in — the getter the node holds now has not run, whatever its predecessor did.
 	 *
 	 * @param {string} moduleID - The module's id.
 	 * @returns {number} The generation.
 	 */
 	unreadModuleGeneration(moduleID) {
-		let generation = 0;
 		const ownership = this.slothlet?.handlers?.ownership;
-		const byPath = ownership === undefined || ownership === null ? undefined : ownership.moduleToPath;
-		const paths = byPath === undefined ? undefined : MapMethods.get(byPath, moduleID);
-		const list = paths === undefined ? null : setToArray(paths);
-		for (let index = 0; list !== null && index < list.length; index++) {
-			const entries = MapMethods.get(ownership.pathToModule, list[index]);
-			if (entries === undefined) continue;
-			for (let ofIndex = 0; ofIndex < entries.length; ofIndex++) {
-				const stamp = entries[ofIndex]?.timestamp;
-				if (typeof stamp === "number" && stamp > generation) generation = stamp;
-			}
-		}
-		return generation;
+		return ownership === undefined || ownership === null ? 0 : ownership.moduleLoadCount(moduleID);
 	}
 
 	/**

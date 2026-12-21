@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:58:34-08:00 (1797807514)
+ *	@Last modified time: 2026-12-20T23:58:36-08:00 (1797839916)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1642,8 +1642,9 @@ function gateLeafCopy(slothlet, original, args, thisArg, ownToo = false, state =
 	if (leaf === undefined && ownToo && state !== null) {
 		// A function slothlet cannot name (#1606): the unread getters of the module that handed it out, which the
 		// caller may be refused, run once, as their own module and not through the caller's check, and what one
-		// answers is what the call is decided by.
-		const decided = unresolvedLeafOf(slothlet, original, state.from);
+		// answers is what the call is decided by. The hand-out's reader names the caller the memo is asked for
+		// first: every call of the stand-in runs for the module it was handed to.
+		const decided = unresolvedLeafOf(slothlet, original, state.from, null, state.reader ?? null);
 		if (decided !== undefined && decided.refuse !== undefined) throw unreadGetterRefusal(slothlet, decided.refuse);
 		leaf = decided?.leaf;
 	}
@@ -1841,11 +1842,14 @@ function pushUnreadGetter(wrapper, key, path, records, held, descriptor) {
  * @param {object|null} from - The module that handed it out, or null when none is known.
  * @param {Array<object>|null} [readers=null] The callers to decide for, resolved already, when the call's own gate
  *   has them; resolved here when not.
+ * @param {object|null} [hint=null] The caller the memo is asked for first, when the gate names it: the hand-out's
+ *   reader, whose stand-in every call of it runs for. The running code's identity is looked up only when nothing
+ *   was told yet and the module's getters could refuse an answer.
  * @returns {object|string|undefined} The node the use is decided by, the path of the getter whose throw refuses the
  *   caller's unidentified functions of the module, or undefined when nothing decides it.
  * @private
  */
-function unresolvedLeafOf(slothlet, original, from, readers = null) {
+function unresolvedLeafOf(slothlet, original, from, readers = null, hint = null) {
 	const permissionManager = slothlet.handlers.permissionManager;
 	if (!permissionManager.isEnabled() || !permissionManager.unreadGettersPossible()) return undefined;
 	const raw = madeOriginal(original);
@@ -1855,6 +1859,18 @@ function unresolvedLeafOf(slothlet, original, from, readers = null) {
 	if (typeof moduleID !== "string" || moduleID === "") return undefined;
 	const epoch = permissionManager.ruleEpoch;
 	const version = permissionManager.unreadModuleVersion(moduleID);
+	// What a caller was told is asked before anything of the module's unread getters is derived (#1606): the caller
+	// to ask for is the one the gate names — the hand-out's reader, whose stand-in every call of it runs for — or,
+	// when the gate holds none, the caller the readers name. The running code's identity, with the ceilings its
+	// call resolves, is looked up only when nothing was told yet and the module's getters could refuse an answer:
+	// what it was told decides without them.
+	const told = hint ?? (readers === null ? null : readers[0]) ?? null;
+	if (told !== null) {
+		const toldID = String(told.____slothletInternal?.moduleID ?? "");
+		if (toldID === moduleID) return undefined;
+		const memo = permissionManager.unreadMemoGet(toldID, moduleID, epoch, version);
+		if (memo !== undefined) return memo.refuse === null ? undefined : { refuse: memo.refuse };
+	}
 	const unread = unreadGettersOf(slothlet, from, moduleID, epoch, version);
 	if (unread.records.length === 0 || !unread.matters) return undefined;
 	const identity = readers === null ? slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID) : null;
@@ -1883,6 +1899,7 @@ function unresolvedLeafOf(slothlet, original, from, readers = null) {
  *
  * @param {object} slothlet - The instance.
  * @param {object|Function} raw - The function being used.
+ * @param {object|null} from - The module that handed the function out, as the resolution was given it.
  * @param {string} moduleID - The handing module's id.
  * @param {number} epoch - The current rule epoch.
  * @param {number} version - The module's current unread-getter version.
@@ -1904,7 +1921,20 @@ function resolveUnreadGetters(slothlet, raw, from, moduleID, epoch, version, rec
 		let recorded = false;
 		for (let index = 0; index < records.length; index++) {
 			const record = records[index];
-			if (permissionManager.unreadGetterState(record.wrapper, record.key) !== undefined) continue;
+			const state = permissionManager.unreadGetterState(record.wrapper, record.key);
+			if (state !== undefined) {
+				// A getter that threw answers nothing and is not run again (#1606): its throw refuses a reader who
+				// may be refused it still, whoever asked before. The memo only caches what a resolution told one
+				// caller — the getter's own throw is the refusal's record, so a rule added after it, and a second
+				// denied module's call, are decided by it the same way.
+				if (state === "threw") {
+					let refuses = false;
+					for (let ofIndex = 0; ofIndex < readers.length && !refuses; ofIndex++)
+						refuses = permissionManager.unreadGetterRefuses(String(readers[ofIndex]?.____slothletInternal?.apiPath ?? ""), record.path);
+					if (refuses) refused ??= record.path;
+				}
+				continue;
+			}
 			let refuses = false;
 			for (let ofIndex = 0; ofIndex < readers.length && !refuses; ofIndex++)
 				refuses = permissionManager.unreadGetterRefuses(String(readers[ofIndex]?.____slothletInternal?.apiPath ?? ""), record.path);
@@ -1946,15 +1976,6 @@ function resolveUnreadGetters(slothlet, raw, from, moduleID, epoch, version, rec
 }
 
 /**
- * The refusal a resolution's thrown getter asks for (#1606): the caller's unidentified functions of the module are
- * refused until a read answers, and the getter that threw names itself.
- *
- * @param {object} slothlet - The instance.
- * @param {string} getterPath - The api path of the getter that threw.
- * @returns {SlothletError} The error to throw.
- * @private
- */
-/**
  * The module that handed a function out (#1606): the one the caller's view of it crossed out as from, or the maker
  * of the stand-in that stands for it. Null when none of the instance's modules handed it over.
  *
@@ -1966,6 +1987,15 @@ function handedFrom(value) {
 	return WeakMapMethods.get(CROSSINGS, value)?.from ?? WeakMapMethods.get(STAND_IN_RECORDS, value)?.owner ?? null;
 }
 
+/**
+ * The refusal a resolution's thrown getter asks for (#1606): the caller's unidentified functions of the module are
+ * refused until a read answers, and the getter that threw names itself.
+ *
+ * @param {object} slothlet - The instance.
+ * @param {string} getterPath - The api path of the getter that threw.
+ * @returns {SlothletError} The error to throw.
+ * @private
+ */
 function unreadGetterRefusal(slothlet, getterPath) {
 	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 	const callerPath = String(identity?.currentWrapper?.____slothletInternal?.apiPath ?? "");
@@ -2382,14 +2412,7 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 	if (unresolvedHanded !== null && unresolvedHanded.length > 0) {
 		for (let u = 0; u < unresolvedHanded.length; u++) {
 			const decided = unresolvedLeafOf(wrapper.____slothlet, unresolvedHanded[u], handedFrom(unresolvedHanded[u]), handedReaders);
-			if (decided !== undefined && decided.refuse !== undefined) {
-				const callerPath = String(callerWrapper?.____slothletInternal?.apiPath ?? "");
-				throw new SlothletError(
-					"PERMISSION_DENIED",
-					{ caller: callerPath, target: segmentsOf(decided.refuse) },
-					{ hint: "HINT_UNREAD_GETTER_REFUSED" }
-				);
-			}
+			if (decided !== undefined && decided.refuse !== undefined) throw unreadGetterRefusal(wrapper.____slothlet, decided.refuse);
 			// The answer recorded, the function is a leaf of the module that handed it out now: gated as one is, for
 			// the caller and every ceiling of its (#597).
 			const leaf = decided?.leaf;
