@@ -386,5 +386,21 @@ describe.each(getMatrixConfigs().filter(({ name }) => name === "EAGER"))(
 				await api.shutdown();
 			}
 		});
+
+		it("a delete that takes away the host's own write of a primitive leaves the holder as a fresh one reads it", async () => {
+			const { api, ownership } = await boot(config);
+			try {
+				await api.slothlet.api.add("ld", dirs.ld, { id: "LD" });
+				const leaf = api.ld.deep.a.b.leaf;
+				leaf.p = 5;
+				expect(ownership.holderOf("ld.deep.a.b.leaf.p")).not.toBeNull();
+				delete leaf.p;
+				const cached = ownership.holderOf("ld.deep.a.b.leaf.p");
+				ownership._touch();
+				expect(cached).toEqual(ownership.holderOf("ld.deep.a.b.leaf.p"));
+			} finally {
+				await api.shutdown();
+			}
+		});
 	}
 );

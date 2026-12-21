@@ -88,5 +88,34 @@ describe.each(getMatrixConfigs().filter(({ name }) => name === "EAGER" || name =
 				await api.shutdown();
 			}
 		});
+
+		it("records nothing at `synthetic` when the inline add's key is `synthetic` holding an object", async () => {
+			const api = await slothlet({ ...config, base: BASE, silent: true });
+			try {
+				const ownership = resolveWrapper(api.core).____slothlet.handlers.ownership;
+				await api.slothlet.api.add("", { synthetic: { a: 1, f: () => 2 } }, { id: "ir4" });
+				expect(api.a).toBe(1);
+				expect(api.f()).toBe(2);
+				const recorded = recordedPaths(ownership);
+				expect(recorded.filter((at) => at === "synthetic" || at.startsWith("synthetic."))).toEqual([]);
+			} finally {
+				await api.shutdown();
+			}
+		});
+
+		it("leaves the owner of a real key named `synthetic` as it was when the inline add's key is `synthetic`", async () => {
+			const api = await slothlet({ ...config, base: realKeyBase, silent: true });
+			try {
+				await api.synthetic;
+				const ownership = resolveWrapper(api.synthetic).____slothlet.handlers.ownership;
+				const owners = (at) => (ownership.getPathHistory(at) ?? []).map((entry) => String(entry.moduleID));
+				const before = [owners("synthetic"), owners("synthetic.s")];
+				await api.slothlet.api.add("", { synthetic: { a: 1 } }, { id: "ir4" });
+				expect([owners("synthetic"), owners("synthetic.s")]).toEqual(before);
+				expect(await api.synthetic.s()).toBe("s");
+			} finally {
+				await api.shutdown();
+			}
+		});
 	}
 );
