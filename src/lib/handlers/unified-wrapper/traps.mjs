@@ -5936,6 +5936,16 @@ export function TrapsLayer(Base) {
 										configurable: member.configurable,
 										...descriptor
 									};
+								} else if (member && !("value" in member)) {
+									// An accessor keeps its getter and setter: a definition that names neither changes the rest only.
+									shellDescriptor = {
+										__proto__: null,
+										get: member.get,
+										set: member.set,
+										enumerable: member.enumerable,
+										configurable: member.configurable,
+										...descriptor
+									};
 								}
 							}
 							// A node built from a copy of a module's own object defines the member on that object too, as the same
