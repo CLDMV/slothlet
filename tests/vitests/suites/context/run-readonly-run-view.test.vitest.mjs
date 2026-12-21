@@ -128,9 +128,10 @@ beforeAll(() => {
 		path.join(BASE, "m.mjs"),
 		[
 			'import { self } from "@cldmv/slothlet/runtime";',
-			"/** The module's own member of `self`: `w`, a primitive. */",
+			"/** The module's own members of `self`: `w`, a primitive, and `ns`, a namespace holding `x`. */",
 			"export function seed() {",
 			"\tself.w = 1;",
+			"\tself.ns = { x: 1 };",
 			"\treturn true;",
 			"}",
 			"function walk(base, parts) {",
@@ -237,7 +238,7 @@ describe.each(CONFIGS)("Context > a member the run made writable again takes the
 	});
 });
 
-describe.each(CONFIGS)("Context > a nested run takes the write the outer run unlocked (#1601) — $name", ({ config }) => {
+describe.each(CONFIGS)("Context > a nested run takes the write the outer run unlocked (#1493) — $name", ({ config }) => {
 	let api;
 
 	beforeAll(async () => {
@@ -277,7 +278,7 @@ describe.each(CONFIGS)("Context > a nested run takes the write the outer run unl
 	});
 });
 
-describe.each(CONFIGS)("Context > the inner run of three takes the write the middle run unlocked (#1601) — $name", ({ config }) => {
+describe.each(CONFIGS)("Context > the inner run of three takes the write the middle run unlocked (#1493) — $name", ({ config }) => {
 	let api;
 
 	beforeAll(async () => {
@@ -308,5 +309,95 @@ describe.each(CONFIGS)("Context > the inner run of three takes the write the mid
 	it("the instance keeps the member as it holds it after the taken writes", async () => {
 		expect(api.w).toBe(1);
 		expect(Object.getOwnPropertyDescriptor(api, "w")?.writable).toBe(false);
+	});
+});
+
+/**
+ * Make each definition in order on the member at `memberPath`, then assign to it, all in one flow.
+ * @param {Function} flow - The flow taking the function.
+ * @param {object} api - The instance.
+ * @param {string[]} memberPath - The member's path.
+ * @param {object[]} descriptors - The definitions, in order.
+ * @param {*} value - The value assigned.
+ * @returns {Promise<{outcome: string}>} What the flow made.
+ */
+const defineEachAndWrite = (flow, api, memberPath, descriptors, value) =>
+	flow(api, async () => {
+		for (const descriptor of descriptors) {
+			const defined = await api.m.def(memberPath, descriptor);
+			if (defined !== "ok") return { outcome: defined };
+		}
+		const wrote = await api.m.set(memberPath, value);
+		return { outcome: wrote.outcome };
+	});
+
+/**
+ * The same steps on a plain object, which is what the flow's answer is held to.
+ * @param {string[]} memberPath - The member's path.
+ * @param {object[]} descriptors - The definitions, in order.
+ * @param {*} value - The value assigned.
+ * @returns {{outcome: string}} What plain JavaScript answers.
+ */
+const plainTwin = (memberPath, descriptors, value) => {
+	const holder = { w: 1, ns: { x: 1 } };
+	let at = holder;
+	for (const key of memberPath.slice(0, -1)) at = at[key];
+	const key = memberPath[memberPath.length - 1];
+	for (const descriptor of descriptors) Object.defineProperty(at, key, descriptor);
+	try {
+		at[key] = value;
+		return { outcome: "ok" };
+	} catch (error) {
+		return { outcome: error.constructor.name };
+	}
+};
+
+const MEMBER_PATHS = [
+	["root", ["w"]],
+	["namespace", ["ns", "x"]]
+];
+
+describe.each(CONFIGS)("Context > a write a run makes follows what its definitions of the member hold (#1493) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	describe.each(Object.entries(FLOWS))("in %s", (flowName, flow) => {
+		it.each(MEMBER_PATHS)("a definition naming writable: false refuses the assignment to the %s member", async (_shape, memberPath) => {
+			const descriptors = [{ writable: false }];
+			expect(await defineEachAndWrite(flow, api, memberPath, descriptors, 9)).toEqual(plainTwin(memberPath, descriptors, 9));
+		});
+
+		// A single run's write at the root does not run an accessor's setter at all, with or without the definition that
+		// follows (filed apart); the nested runs' do, and so does a namespace member's in every flow.
+		it.each(flowName.endsWith("InRun") ? MEMBER_PATHS : MEMBER_PATHS.filter(([shape]) => shape !== "root"))(
+			"an accessor followed by a definition naming only enumerable still runs the setter for the %s member",
+			async (_shape, memberPath) => {
+				const run = [];
+				const twin = [];
+				const make = (calls) => [
+					{
+						get: () => 5,
+						set: (value) => {
+							calls.push(value);
+						},
+						configurable: true
+					},
+					{ enumerable: true }
+				];
+				const made = await defineEachAndWrite(flow, api, memberPath, make(run), 9);
+				expect(made).toEqual(plainTwin(memberPath, make(twin), 9));
+				expect(run).toEqual(twin);
+				expect(run).toEqual([9]);
+			}
+		);
 	});
 });
