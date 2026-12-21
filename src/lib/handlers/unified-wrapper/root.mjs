@@ -81,6 +81,7 @@ let trustedRootOwn,
 	selfRootView,
 	rootViewWriter,
 	takeRunWrite,
+	pendingRunWriteRecord,
 	hostOnInstance,
 	hostChange,
 	hostFront,
@@ -1109,9 +1110,26 @@ function rootAssign(slothlet, target, prop, value) {
 	const arriving = resolveWrapper(value);
 	const own = arriving !== null && typeof prop === "string" && arriving.____slothletInternal.apiPath === prop;
 	const stored = own ? value : (rootMemberNode(slothlet, prop, value) ?? value);
-	// A full-isolation run's `self` keeps what it writes on the root in its own record (see runWrite).
+	// A full-isolation run's `self` keeps what it writes on the root in its own record (see runWrite). What the
+	// run's own record holds the member with decides the refusal first (#1493), as `setOwnedProperty` decides the
+	// write at a path: a member the record holds read-only, or as an accessor with no setter, takes no write, and
+	// the instance's root decides for a member the record has nothing that decides for, as the same assignment to
+	// the api object does — one it holds read-only, or as an accessor with no setter, and a new key on a closed
+	// root, take no write. The record keeps none of a refused write, and the refusal comes back as false.
 	const runSink = takeRunWrite(slothlet.boundApi, prop);
-	if (runSink !== null) return runSink({ op: "set", value: stored });
+	if (runSink !== null) {
+		const recordWritable = pendingRunWriteRecord(slothlet.boundApi, prop);
+		if (recordWritable === false) return false;
+		if (recordWritable !== true && typeof prop === "string") {
+			const apiObject = slothlet.api;
+			const held = apiObject == null ? undefined : Reflect.getOwnPropertyDescriptor(apiObject, prop);
+			const refused =
+				(held !== undefined && ("value" in held ? !held.writable : held.set === undefined)) ||
+				(held === undefined && apiObject != null && !Reflect.isExtensible(apiObject) && !Objects.hasOwn(apiObject, prop));
+			if (refused) return false;
+		}
+		return runSink({ op: "set", value: stored });
+	}
 	const api = slothlet.api;
 	if (!Reflect.set(api, prop, stored)) return false;
 	noteRootWrite(slothlet, api, prop, true);
@@ -1565,6 +1583,7 @@ export function RootLayer(Base) {
 					pinnedCodeMember = methods.rules.pinnedCodeMember;
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
 					takeRunWrite = methods.run.takeRunWrite;
+					pendingRunWriteRecord = methods.run.pendingRunWriteRecord;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
 					hostFront = methods.run.hostFront;

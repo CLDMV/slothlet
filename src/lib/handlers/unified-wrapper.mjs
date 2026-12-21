@@ -906,6 +906,19 @@ function takeRunWrite(node, prop) {
 }
 
 /**
+ * Forwards to the Run layer's `pendingRunWriteRecord`: this file hands it out (see {@link internals}) before the chain
+ * may exist. What the pending {@link runWrite} holds for the write being made, read before `takeRunWrite` consumes
+ * the pending (#1493).
+ * @param {object} node - The wrapper (or bound api) whose trap the change reaches.
+ * @param {string|symbol|null} prop - The member changed; null for a change to the node itself.
+ * @returns {boolean|undefined} The record's decision for the write, or undefined.
+ * @internal
+ */
+function pendingRunWriteRecord(node, prop) {
+	return M.run.pendingRunWriteRecord(node, prop);
+}
+
+/**
  * Forwards to the Run layer's `nodeVersion`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2266,6 +2279,7 @@ export function internals(consumer) {
 				selfModuleCeilings,
 				selfModuleReader,
 				takeRunWrite,
+				pendingRunWriteRecord,
 				asFrameworkOp,
 				asRunView,
 				asInstance,
