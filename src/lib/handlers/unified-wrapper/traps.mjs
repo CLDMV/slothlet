@@ -6083,9 +6083,10 @@ export function TrapsLayer(Base) {
 							// A partial definition binding the shell (`{ configurable: false }`) keeps the member as it is: the shell
 							// takes the rest of its descriptor from the member, its value as the node holds it (#603 review).
 							let shellDescriptor = descriptor;
-							if (bindsTarget && !hasOwn(target, prop) && !("get" in descriptor) && !("set" in descriptor)) {
+							if (bindsTarget && !hasOwn(target, prop)) {
 								const member = getOwnPropertyDescriptorTrap(target, prop, false);
-								if (member && "value" in member) {
+								const names = "get" in descriptor || "set" in descriptor;
+								if (member && !names && "value" in member) {
 									// The member's own writability is taken with the rest of its descriptor: a member already
 									// read-only stays so, as the same partial definition of the plain object leaves it (#2147).
 									shellDescriptor = {
@@ -6096,6 +6097,22 @@ export function TrapsLayer(Base) {
 										configurable: member.configurable,
 										...descriptor
 									};
+								} else if (member && !("value" in member) && ("get" in member || "set" in member)) {
+									// An accessor the node holds keeps the halves and the enumerability the definition leaves out: the shell
+									// takes them from the member and the caller's fields go on top. A definition naming a value or
+									// `writable` makes the member data, which keeps the accessor's `enumerable` and `configurable` and is
+									// read-only unless it says otherwise (#1379).
+									const makesData = "value" in descriptor || "writable" in descriptor;
+									if (!names && makesData)
+										shellDescriptor = {
+											__proto__: null,
+											writable: false,
+											enumerable: member.enumerable,
+											configurable: member.configurable,
+											...descriptor
+										};
+									else if (!makesData)
+										shellDescriptor = { __proto__: null, get: member.get, set: member.set, enumerable: member.enumerable, ...raw };
 								}
 							}
 							// A node built from a copy of a module's own object defines the member on that object too, as the same
