@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:00:00-08:00 (1796198400)
+ *	@Last modified time: 2026-12-20T22:11:27-08:00 (1797833487)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -83,12 +83,13 @@ describe.each(configs)("a reload in a run keeps the tree's net state > $name", (
 	/**
 	 * The reload a run makes, with the `data` module's values read before and after it.
 	 * @param {function(object): Promise<*>} body - What the run does around the reload.
+	 * @param {string} [target="other"] - The path the run reloads.
 	 * @returns {Promise<*>} What the body returns.
 	 */
-	async function runReload(body) {
+	async function runReload(body, target = "other") {
 		return api.slothlet.context.run({}, async () => {
 			const first = await body(async () => {
-				await api.slothlet.api.reload("other");
+				await api.slothlet.api.reload(target);
 				await loaded();
 			});
 			return first;
@@ -416,6 +417,17 @@ describe.each(configs)("a reload in a run keeps the tree's net state > $name", (
 		});
 	}
 
+	it("a prototype given to a member in the run is kept by a reload of another path, which leaves the node as it is", async () => {
+		await load();
+		const seen = await runReload(async (reload) => {
+			Object.setPrototypeOf(api.data.cfg, { inherited: 1 });
+			await api.slothlet.api.add("extra", EXTRA, { id: "extra" });
+			await reload();
+			return api.data.cfg.inherited;
+		});
+		expect(seen).toBe(1);
+	});
+
 	if (mode === "eager") {
 		it("a prototype given to a member in the run is not kept by the reload, as outside one", async () => {
 			await load();
@@ -424,7 +436,7 @@ describe.each(configs)("a reload in a run keeps the tree's net state > $name", (
 				await api.slothlet.api.add("extra", EXTRA, { id: "extra" });
 				await reload();
 				return api.data.cfg.inherited;
-			});
+			}, ".");
 			expect(seen).toBeUndefined();
 			// The instance's own tree is untouched by the run's reload: the prototype the host gave it before the run is
 			// still there, as it is after a reload outside a run.
@@ -439,7 +451,7 @@ describe.each(configs)("a reload in a run keeps the tree's net state > $name", (
 				await api.slothlet.api.add("extra", EXTRA, { id: "extra" });
 				await reload();
 				return api.data.list.inherited;
-			});
+			}, ".");
 			expect(seen).toBeUndefined();
 			await loaded();
 			expect(api.data.list.inherited).toBe(1);
