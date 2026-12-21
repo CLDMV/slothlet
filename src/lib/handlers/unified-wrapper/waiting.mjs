@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T03:51:39-08:00 (1797940299)
+ *	@Last modified time: 2026-12-22T09:50:31-08:00 (1797961831)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -119,6 +119,7 @@ let trustedRootOwn,
 	WAITING_CHAINS,
 	isFixedOnTarget,
 	canDefine,
+	refuseFixedAccessorDefinition,
 	definitionBindsTarget,
 	isFixedReadOnly,
 	STAND_IN_UNLOADED,
@@ -761,6 +762,7 @@ export function WaitingLayer(Base) {
 					withKeptAccessorRead = methods.rules.withKeptAccessorRead;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
 					canDefine = methods.rules.canDefine;
+					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceUnloadedCall = methods.rules.enforceUnloadedCall;
 					enforceRead = methods.rules.enforceRead;
@@ -1209,6 +1211,16 @@ export function WaitingLayer(Base) {
 						// that would change its value, writability, enumerability or kind is refused before
 						// anything is queued or landed, as the loaded folder's fixed member refuses it.
 						const seen = memberAsSeen(prop);
+						// A definition that supplies a function and fixes the member (a missing `configurable` keeps the member's and is
+						// `false` for a new one) is refused as a loaded node refuses it, before anything is queued.
+						if (typeof descriptor.get === "function" || typeof descriptor.set === "function") {
+							const fixes = "configurable" in descriptor ? !descriptor.configurable : seen === undefined || seen.configurable === false;
+							// A definition the language refuses anyway (a fixed member described differently) gets the language's answer
+							// below, not the named refusal; a node that is not open answers any definition as it does without this rule.
+							const plainRefuses = seen !== undefined && seen.configurable === false && !definitionApplies(seen, descriptor);
+							if (!plainRefuses && Reflect.isExtensible(target))
+								refuseFixedAccessorDefinition(wrapper.____slothlet, nodePath(), prop, descriptor, fixes);
+						}
 						if (seen !== undefined && seen.configurable === false && !definitionApplies(seen, descriptor)) {
 							assertChange(prop);
 							return false;
