@@ -297,10 +297,94 @@ describe.each(getMatrixConfigs().filter(({ name }) => name === "LAZY"))("a write
 			await api.slothlet.reload();
 			const now = resolveWrapper(api.core).____slothlet.handlers.ownership;
 			await api.ld.deep.a.b.leaf.list;
-			expect(writesAt(now, "ld.deep.a.b.leaf", "x").length).toBeLessThanOrEqual(1);
+			const layers = writesAt(now, "ld.deep.a.b.leaf", "x");
+			expect(layers).toHaveLength(1);
+			expect(layers[0].descriptor.value.n).toBe(2);
 			expect(api.ld.deep.a.b.leaf.x.n).toBe(2);
 		} finally {
 			await api.shutdown();
 		}
 	});
+
+	it("two writes waiting on the node leave one visible layer, and one layer in the table once the node loads", async () => {
+		const { api, ownership } = await boot(config);
+		try {
+			await api.slothlet.api.add("ld", dirs.ld, { id: "LD" });
+			const leaf = api.ld.deep.a.b.leaf;
+			leaf.x = 1;
+			leaf.x = { n: 2 };
+			const table = () => ownership.writes.get("ld.deep.a.b.leaf")?.get("x") ?? [];
+			expect(table()).toHaveLength(2);
+			const [older, newer] = table();
+			expect(newer.pending).toBe(true);
+			expect(older.replacedBy).toBe(newer);
+			expect(older.shadowedBy).toBeUndefined();
+			expect(writesAt(ownership, "ld.deep.a.b.leaf", "x")).toEqual([newer]);
+			await api.ld.deep.a.b.leaf.list;
+			expect(table()).toEqual([newer]);
+			expect(newer.pending).toBe(false);
+			expect(newer.replacedBy).toBeUndefined();
+			expect(newer.descriptor.value.n).toBe(2);
+		} finally {
+			await api.shutdown();
+		}
+	});
+
+	it("a write made at once by the writer of a waiting write takes its place and leaves the waiting one as it was", async () => {
+		const { api, ownership } = await boot(config);
+		try {
+			await api.slothlet.api.add("ld", dirs.ld, { id: "LD" });
+			const base = { container: "ld.deep.a.b.leaf", key: "y", writer: null, on: 1 };
+			const waiting = ownership.recordWrite({
+				...base,
+				descriptor: { value: 1, writable: true, enumerable: true, configurable: true },
+				pending: true
+			});
+			const direct = ownership.recordWrite({ ...base, descriptor: { value: 2, writable: true, enumerable: true, configurable: true } });
+			expect(direct).not.toBe(waiting);
+			expect(waiting.descriptor.value).toBe(1);
+			expect(waiting.gone).toBe(true);
+			expect(ownership.landWrite("ld.deep.a.b.leaf", "y", waiting)).toBe(false);
+			expect(writesAt(ownership, "ld.deep.a.b.leaf", "y").map((layer) => layer.descriptor.value)).toEqual([2]);
+		} finally {
+			await api.shutdown();
+		}
+	});
 });
+
+describe.each(getMatrixConfigs().filter(({ name }) => name === "EAGER"))(
+	"a host delete and the holders worked out ($name)",
+	({ config }) => {
+		it("a delete of a primitive member a module brought keeps the holders already worked out", async () => {
+			const { api, ownership } = await boot(config);
+			try {
+				await api.slothlet.api.add("ld", dirs.ld, { id: "LD" });
+				const leaf = api.ld.deep.a.b.leaf;
+				expect(ownership.holderOf("ld.deep.a.b.leaf")).not.toBeNull();
+				const held = ownership._holders.size;
+				expect(held).toBeGreaterThan(0);
+				delete leaf.x;
+				expect(leaf.x).toBeUndefined();
+				expect(ownership._holders.size).toBe(held);
+			} finally {
+				await api.shutdown();
+			}
+		});
+
+		it("a delete of a member holding a node forgets the holders", async () => {
+			const { api, ownership } = await boot(config);
+			try {
+				await api.slothlet.api.add("ld", dirs.ld, { id: "LD" });
+				const leaf = api.ld.deep.a.b.leaf;
+				leaf.o = { a: 1 };
+				expect(ownership.holderOf("ld.deep.a.b.leaf.o")).not.toBeNull();
+				expect(ownership._holders.size).toBeGreaterThan(0);
+				delete leaf.o;
+				expect(leaf.o).toBeUndefined();
+				expect(ownership._holders.size).toBe(0);
+			} finally {
+				await api.shutdown();
+			}
+		});
+	}
+);
