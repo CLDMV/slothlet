@@ -167,7 +167,6 @@ let trustedRootOwn,
 	viewAccessor,
 	unwrapSelfView,
 	FRAMEWORK_SERIALIZERS,
-	accessorAnswerView,
 	answerNode,
 	accessorGetterOf,
 	forgetAnswerNode,
@@ -8273,7 +8272,6 @@ export function RunLayer(Base) {
 					unwrapSelfView = methods.views.unwrapSelfView;
 					behindMemberView = methods.views.behindMemberView;
 					FRAMEWORK_SERIALIZERS = methods.views.FRAMEWORK_SERIALIZERS;
-					accessorAnswerView = methods.views.accessorAnswerView;
 					answerNode = methods.values.answerNode;
 					accessorGetterOf = methods.values.accessorGetterOf;
 					forgetAnswerNode = methods.values.forgetAnswerNode;
