@@ -119,5 +119,66 @@ for (const { config, name } of CONFIGS) {
 			expect(api.d1.d2.g).toBeUndefined();
 			await expect(Promise.resolve().then(() => kept.g())).rejects.toThrow();
 		});
+
+		describe("a replace-mode add made while a path reloads", () => {
+			/**
+			 * Build the tree with a module mounted at `m` holding two files, then replace it with one holding the first only,
+			 * with or without a reload of another path running at the same time.
+			 * @param {number|null} withReload - When a number, `d1.d2.f` reloads and the add starts after that many turns of the event loop; null for the add alone.
+			 * @returns {Promise<{a: boolean, b: boolean}>} Whether a reference held to each member of `m` still answers afterwards.
+			 */
+			async function replaceAdd(withReload) {
+				root = makeTestTmpDirSync("reload-path-removed-node");
+				for (const [rel, text] of Object.entries(FILES)) {
+					mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+					writeFileSync(path.join(root, rel), text);
+				}
+				const first = path.join(root, "..", `${path.basename(root)}-m1`);
+				const second = path.join(root, "..", `${path.basename(root)}-m2`);
+				mkdirSync(first, { recursive: true });
+				mkdirSync(second, { recursive: true });
+				writeFileSync(path.join(first, "a.mjs"), 'export function a() { return "a1"; }\n');
+				writeFileSync(path.join(first, "b.mjs"), 'export function b() { return "b1"; }\n');
+				writeFileSync(path.join(second, "a.mjs"), 'export function a() { return "a2"; }\n');
+				try {
+					const apiConfig = {
+						...config.api,
+						collision: { mode: { initial: "merge", api: "replace" } },
+						mutations: { add: true, remove: true, reload: true }
+					};
+					api = await slothlet({ ...config, base: root, silent: true, api: apiConfig });
+					await api.slothlet.api.add("m", first, { id: "m1" });
+					expect(await api.m.b()).toBe("b1");
+					const heldA = api.m.a;
+					const heldB = api.m.b;
+					rmSync(path.join(root, "d1/d2/g.mjs"));
+					const reloading = withReload === null ? Promise.resolve() : api.slothlet.api.reload("d1.d2.f");
+					for (let turn = 0; turn < (withReload ?? 0); turn++) await new Promise((resolve) => setImmediate(resolve));
+					await Promise.all([api.slothlet.api.add("m", second, { id: "m2" }), reloading]);
+					const answers = async (held) =>
+						Promise.resolve()
+							.then(() => held())
+							.then(
+								() => true,
+								() => false
+							);
+					return { a: await answers(heldA), b: await answers(heldB) };
+				} finally {
+					rmSync(first, { recursive: true, force: true });
+					rmSync(second, { recursive: true, force: true });
+				}
+			}
+
+			it.each([0, 1, 2, 4])(
+				"takes off no more of the other module's replaced members than the add alone does, the add starting %i turns after the reload",
+				async (turns) => {
+					const alone = await replaceAdd(null);
+					await api.shutdown();
+					api = null;
+					const together = await replaceAdd(turns);
+					expect(together).toEqual(alone);
+				}
+			);
+		});
 	});
 }
