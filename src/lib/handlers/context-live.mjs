@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T14:03:42-08:00 (1797890622)
+ *	@Last modified time: 2026-12-22T03:53:39-0800 (1797940419)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2114,65 +2114,106 @@ export class LiveContextManager {
 	 * callback is left unpinned, as before.
 	 *
 	 * @param {object} store - Instance context store.
-	 * @returns {{wrapper: object|null, inFlight: boolean, ambiguous?: boolean}} The module to pin to (null
-	 *   for the host), whether any call of the store is in flight — with none, a host registration needs
-	 *   no pin — and whether the registration could not be attributed.
+	 * @returns {{wrapper: object|null, caller: object|null, inFlight: boolean, ambiguous?: boolean}} The module to pin
+	 *   to (null for the host), the module whose call made the resolved call execute — the registrar when the resolved
+	 *   call is one of an emitter node's own registering methods (`self.bus.on(...)`, #700) — whether any call of the
+	 *   store is in flight — with none, a host registration needs no pin — and whether the registration could not be
+	 *   attributed.
 	 * @private
 	 */
 	#registrationIdentity(store) {
 		const suspended = this.#suspendedFor(store);
 		const entered = this.#enteredFor(store);
 		const inFlight = SetMethods.size(suspended) > 0 || entered.length > 0;
+		const caller = store.callerWrapper ?? null;
+		const callerCeiling = store.callerCeiling ?? null;
 		if (store.__authoritativeWrapper) {
 			const identity = this.#authoritativeIdentity(store, null, null);
-			if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
-			return { wrapper: identity.currentWrapper, ceiling: identity.ceiling ?? null, inFlight };
+			if (identity.unresolved) return { wrapper: null, caller, inFlight, ambiguous: true };
+			return {
+				wrapper: identity.currentWrapper,
+				caller: identity.callerWrapper ?? caller,
+				callerCeiling: identity.callerCeiling ?? callerCeiling,
+				ceiling: identity.ceiling ?? null,
+				inFlight
+			};
 		}
 		for (let index = entered.length - 1; index >= 0; index--) {
 			// A host callback a module's call set off registers as that call: what its code starts runs as far as the call may.
 			const by = startedBy(entered[index]);
-			if (by === null && isHostEntry(entered[index])) return { wrapper: null, inFlight };
-			if (entered[index] === UNATTRIBUTED_ENTRY) return { wrapper: null, inFlight, ambiguous: true };
+			if (by === null && isHostEntry(entered[index])) return { wrapper: null, caller, inFlight };
+			if (entered[index] === UNATTRIBUTED_ENTRY) return { wrapper: null, caller, inFlight, ambiguous: true };
 			if (by !== null) {
 				const identity = this.#recordIdentity(by, null, null);
-				if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
-				return { wrapper: by.wrapper, ceiling: identity.ceiling ?? null, inFlight };
+				if (identity.unresolved) return { wrapper: null, caller, inFlight, ambiguous: true };
+				return {
+					wrapper: by.wrapper,
+					caller: identity.callerWrapper ?? caller,
+					callerCeiling: identity.callerCeiling ?? callerCeiling,
+					ceiling: identity.ceiling ?? null,
+					inFlight
+				};
 			}
 			if (entered[index]) {
 				// Code a caller handed the entered call registers as that caller, under the call's ceiling (#597): the call
 				// executing is what the registration belongs to, whoever wrote the code that registers — a then getter the
 				// engine runs while it resolves the call's promise registers for the call it resolves (#1455).
 				const identity = this.#recordIdentity(entered[index], null, null);
-				if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
+				if (identity.unresolved) return { wrapper: null, caller, inFlight, ambiguous: true };
 				// The file's own code in a flow its load started registers for that load again, as the async runtime's store
 				// for the load carries on (see runModuleLoad).
 				const loading = entered[index].topLevel && identity.currentWrapper === entered[index].wrapper ? entered[index].loading : null;
-				return { wrapper: entered[index].wrapper, ceiling: identity.ceiling ?? null, inFlight, loading };
+				return {
+					wrapper: entered[index].wrapper,
+					caller: identity.callerWrapper ?? caller,
+					callerCeiling: identity.callerCeiling ?? callerCeiling,
+					ceiling: identity.ceiling ?? null,
+					inFlight,
+					loading
+				};
 			}
 		}
 		if (SetMethods.size(suspended) === 0) {
 			// The host's own code a module's call started registers as that call (after an `await`, as before it).
 			const identity = this.#restingIdentity(store);
-			if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
-			return { wrapper: identity.currentWrapper ?? null, ceiling: identity.ceiling ?? null, inFlight };
+			if (identity.unresolved) return { wrapper: null, caller, inFlight, ambiguous: true };
+			return {
+				wrapper: identity.currentWrapper ?? null,
+				caller: identity.callerWrapper ?? caller,
+				callerCeiling: identity.callerCeiling ?? callerCeiling,
+				ceiling: identity.ceiling ?? null,
+				inFlight
+			};
 		}
 		const resolved = this.#resolveSuspendedFromStack(suspended);
 		// One of several calls, the stack not saying which, is no one call to pin to: left unpinned too.
 		if (resolved === AMBIGUOUS || resolved === UNACCOUNTED || resolved?.tied || resolved?.orphan)
-			return { wrapper: null, inFlight, ambiguous: true };
+			return { wrapper: null, caller, inFlight, ambiguous: true };
 		// Code running as no module registers as no one, never as the host (#597).
 		if (!resolved) {
-			if (this.#unattributedOnStack(suspended)) return { wrapper: null, inFlight, ambiguous: true };
+			if (this.#unattributedOnStack(suspended)) return { wrapper: null, caller, inFlight, ambiguous: true };
 			// No call in flight names the code: the host's own code a module's call started registers as that call.
 			const resting = this.#restingIdentity(store);
 			return resting.currentWrapper && !resting.unresolved
-				? { wrapper: resting.currentWrapper, ceiling: resting.ceiling ?? null, inFlight }
-				: { wrapper: null, inFlight };
+				? {
+						wrapper: resting.currentWrapper,
+						caller: resting.callerWrapper ?? caller,
+						callerCeiling: resting.callerCeiling ?? callerCeiling,
+						ceiling: resting.ceiling ?? null,
+						inFlight
+					}
+				: { wrapper: null, caller, inFlight };
 		}
-		if (resolved.unattributed) return { wrapper: null, inFlight, ambiguous: true };
+		if (resolved.unattributed) return { wrapper: null, caller, inFlight, ambiguous: true };
 		const identity = this.#entryIdentity(resolved);
-		if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
-		return { wrapper: identity.currentWrapper ?? null, ceiling: identity.ceiling ?? null, inFlight };
+		if (identity.unresolved) return { wrapper: null, caller, inFlight, ambiguous: true };
+		return {
+			wrapper: identity.currentWrapper ?? null,
+			caller: identity.callerWrapper ?? caller,
+			callerCeiling: identity.callerCeiling ?? callerCeiling,
+			ceiling: identity.ceiling ?? null,
+			inFlight
+		};
 	}
 
 	/**
@@ -2663,22 +2704,30 @@ export class LiveContextManager {
 			// file's: its scope is kept for that file's code, and for the host's as the host keeps the run the code runs in
 			// (#1524; see makerOfResource).
 			const maker = callOfAnother && this.#pinSource !== null ? this.#makerOfResource(store) : null;
+			// What the listener runs for is recorded on the function the code registered, so what the emitter's
+			// `listeners()` hands back is held to the rules of the module that registered each listener (#700). When the
+			// registration went through an emitter node's own registering method (`self.bus.on(...)`), the module that made
+			// that call is the registrar, not the node the method belongs to: the listener is pinned to, and recorded for,
+			// that module, on both runtimes. The registering call is the innermost entered call, so the flow's caller
+			// field is the answer the registrar's question has: the same wrapper the caller identity would resolve, read
+			// off the store as a thunk, with no stack read at the registration.
+			const registrar = registrarOf(wrapper, () => store.callerWrapper);
+			// Pinned as the registrar, the listener runs under the registrar's standing, not the node call's: its ceiling
+			// is the ceiling the registering call ran under. A registration through the node with no module behind it is
+			// the host's: the listener runs as the host (see HOST_ENTRY), under no ceiling, whoever sets it off, as the
+			// async runtime's corrected flow runs it (#1588). A registration no call accounts for keeps the host-callback
+			// pin: it runs as far as the call that sets it off may (#595).
+			const pinCeiling = registrar === wrapper ? (ceiling ?? null) : (registration.callerCeiling ?? null);
 			return mapList(listeners, (listener) => {
 				if (typeof listener !== "function") return listener;
-				// What the listener runs for is recorded on the function the code registered, so what the emitter's
-				// `listeners()` hands back is held to the rules of the module that registered each listener (#700). When
-				// the registration went through an emitter node's own registering method (`self.bus.on(...)`), the module
-				// that made that call is the registrar, not the node the method belongs to. The caller the registration
-				// already resolved answers that question too: it is the module whose call is executing, resolved at this
-				// same synchronous extent. Only an ambiguous registration re-asks, and then the answer is unresolved
-				// rather than guessed.
-				recordRegisteredOwner(
-					listener,
-					registrarOf(wrapper, () =>
-						registration.ambiguous ? this.getCallerIdentity(store.instanceID)?.callerWrapper : (registration.wrapper ?? null)
-					)
+				recordRegisteredOwner(listener, registrar);
+				const pinnedListener = carryFlow(
+					wrapper !== null && registrar === null
+						? pinListener(listener, store.instanceID, null, null, HOST_ENTRY)
+						: pinListener(listener, store.instanceID, registrar, pinCeiling),
+					store,
+					!registrar
 				);
-				const pinnedListener = carryFlow(pinListener(listener, store.instanceID, wrapper, ceiling ?? null), store, !wrapper);
 				if (callOfAnother && this.#pinSource !== null && this.#pinSource !== false) {
 					this.#pinSource.hostKeeps = maker !== null ? maker.hostKeeps : false;
 					if (maker !== null) this.#pinSource.maker = maker;
@@ -2743,9 +2792,12 @@ export class LiveContextManager {
 		 * @param {string} instanceID - Instance it was registered on.
 		 * @param {object|null} wrapper - The module that registered it, or null for the host.
 		 * @param {object|null} ceiling - The call the registering code ran inside, when that call was not its own (#597).
+		 * @param {symbol} [entry] - The host's entry the callback runs under when no module registered it, where the
+		 *   registration says which one: the host's own (see HOST_ENTRY) for a registration the host made through an
+		 *   emitter node's own method, the call that sets it off (see HostCallback) where nothing says who will.
 		 * @returns {Function} The pinned callback.
 		 */
-		const pinListener = (listener, instanceID, wrapper, ceiling) => {
+		const pinListener = (listener, instanceID, wrapper, ceiling, entry) => {
 			if (this.#pinSource !== null) this.#pinSource = { instanceID, wrapper, ceiling, loading: null };
 			return function slothlet_pinnedEventListener(...args) {
 				// The instance can be gone by the time a deferred callback runs: a listener registered
@@ -2767,7 +2819,7 @@ export class LiveContextManager {
 						listener,
 						this,
 						args,
-						new HostCallback(liveContextManagerRef.#callRunning(instanceID))
+						entry ?? new HostCallback(liveContextManagerRef.#callRunning(instanceID))
 					);
 				// A promise the callback returns is the callback's own, handed back as it is (#597): followed to settle the
 				// call, never reacted to, so a rejection its code leaves unhandled is reported and one it handles is not.

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T03:44:42-08:00 (1796557482)
+ *	@Last modified time: 2026-12-22T03:50:34-0800 (1797940234)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -48,6 +48,7 @@ import {
 	mapEntries,
 	MapMethods,
 	mapValues,
+	Objects,
 	Set,
 	SetMethods,
 	setValues,
@@ -57,7 +58,9 @@ import {
 	WeakRefMethods
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
+import { internals as trustedRootInternals } from "#handlers/trusted-root";
 const { recordSharedExports } = sharedValuesInternals("lib/helpers/eventemitter-context");
+const { TRUSTED_ROOT } = trustedRootInternals("lib/helpers/eventemitter-context");
 
 /**
  * Callback to check if we're currently in a slothlet API context
@@ -232,12 +235,32 @@ function runtime_wrapEventListener(listener) {
 	// emits, whoever wrote the listener, as a function the run calls itself does; one a module's code registers from a
 	// flow it entered by itself runs outside that flow, as that code did.
 	let flow = listenerFlow !== null ? listenerFlow.capture() : undefined;
+	// A registration made through an emitter node's own registering method (`self.bus.on(...)`): the flow the
+	// registering code acts in carries that call as its executing one, so left as captured the listener would run as
+	// the node the method belongs to (#700). The flow is corrected once, here, to the module that made the call,
+	// under the ceiling that call ran under — or, when no module made the call, to the host: the store is left with
+	// no module on it and marked as the host's own is (see `TRUSTED_ROOT` in `handlers/trusted-root`), so the
+	// listener runs as the host with no rules applied, and the dispatch runs it with no per-dispatch resolution, the
+	// way a registration made on a module's own emitter does.
+	if (flow !== undefined && flow !== null && typeof flow === "object") {
+		const registrar = registrarOf(flow.currentWrapper, flow.callerWrapper);
+		if (registrar !== flow.currentWrapper)
+			flow =
+				registrar !== null && registrar !== undefined
+					? { ...flow, currentWrapper: registrar, currentCeiling: flow.callerCeiling ?? null, record: null }
+					: Objects.defineProperty(
+							{ ...flow, currentWrapper: null, callerWrapper: null, callerCeiling: null, currentCeiling: null, record: null },
+							TRUSTED_ROOT,
+							{ __proto__: null, value: true, configurable: true }
+						);
+	}
 	// What the listener runs for (#700): the store the registering code acts in carries the module whose call is
 	// registering it, recorded on the function the code registered, which is what every table entry answers through
 	// (a wrapped listener's `____slothletOriginal`, a once wrapper's alike), so what the emitter's `listeners()` and
 	// `rawListeners()` hand back is held to the rules of the module that registered each listener. The live runtime
 	// has no store to read; its pinner (see `pinManyFor` in `handlers/context-live`) has recorded the registering
-	// module on the function during the pin above.
+	// module on the function during the pin above. A flow corrected above carries the module that made the call as
+	// its executing one, so the record reads that module off it directly.
 	recordRegisteredOwner(
 		listener,
 		flow !== undefined && flow !== null && typeof flow === "object" ? (registrarOf(flow.currentWrapper, flow.callerWrapper) ?? null) : null

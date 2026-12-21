@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T08:43:35-08:00 (1797785015)
+ *	@Last modified time: 2026-12-22T03:50:34-0800 (1797940234)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -694,6 +694,7 @@ export function internals(consumer) {
 			"lib/handlers/context-live",
 			"lib/handlers/frame-placement",
 			"lib/handlers/unified-wrapper",
+			"lib/helpers/eventemitter-context",
 			"lib/runtime/runtime-livebindings",
 			"slothlet"
 		])
