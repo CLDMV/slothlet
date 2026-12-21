@@ -1,18 +1,3 @@
-<!--
-
-	@Project: @cldmv/slothlet
-	@Filename: docs/PERMISSIONS.md
-	@Date: 2026-04-22T06:41:45-07:00 (1776865305)
-	@Author: Nate Corcoran <CLDMV>
-	@Email: <Shinrai@users.noreply.github.com>
-	-----
-	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
-	@Last modified time: 2026-12-20T10:55:59-08:00 (1797792959)
-	-----
-	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
-
--->
-
 # Permission System
 
 The Permission System provides path-based access control for inter-module API calls. Rules use glob pattern matching (same syntax as hooks) to declare which callers may invoke which targets. Enforcement happens in the unified wrapper's `applyTrap` — before hooks or function execution — so denied calls produce zero side effects.
