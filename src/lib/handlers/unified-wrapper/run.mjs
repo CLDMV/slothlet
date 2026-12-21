@@ -340,10 +340,11 @@ function refuseRunProxyChange(node) {
  * @param {object} slothlet - The instance.
  * @param {string} apiPath - The node's api path.
  * @param {string|symbol} prop - The member.
+ * @param {PropertyDescriptor} [held] - The descriptor the node itself holds for the member, which a partial define the run kept is merged into.
  * @returns {boolean} Whether the running run holds the member as data of its own.
  * @internal
  */
-function runKeptMemberWrite(slothlet, apiPath, prop) {
+function runKeptMemberWrite(slothlet, apiPath, prop, held) {
 	const record = runningRecord(slothlet);
 	const run = record === null || record === undefined ? undefined : record[RUN_SELF];
 	if (run === undefined || run === null) return false;
@@ -351,9 +352,15 @@ function runKeptMemberWrite(slothlet, apiPath, prop) {
 	if (members === undefined) return false;
 	const entry = MapMethods.get(members, prop);
 	if (entry === undefined) return false;
-	// A set or a delete is data of the run's view. A define is data only when its descriptor holds no getter: a
-	// getter-bearing define is an accessor the node still holds, and the delete of it answers its gate (#1624).
-	return entry.op === "set" || entry.op === "delete" || (entry.op === "define" && !("get" in entry.descriptor));
+	// A set or a delete is data of the run's view. A define is judged by the member as the run's view holds it once the
+	// define is applied, as plain JS merges a partial descriptor into the one already there: a descriptor that names a
+	// getter function keeps one, `get: undefined` drops it, a value drops it, and one that names neither (a `set` alone)
+	// leaves the getter the node holds. A member with a getter is an accessor, and the delete of it answers its gate (#1624).
+	if (entry.op !== "define") return true;
+	const descriptor = entry.descriptor;
+	const keepsGetter =
+		"get" in descriptor ? typeof descriptor.get === "function" : "value" in descriptor ? false : typeof held?.get === "function";
+	return !keepsGetter;
 }
 
 /**

@@ -5127,8 +5127,8 @@ export function TrapsLayer(Base) {
 						// would run the old accessor's gate against a member the run no longer holds as the node does (see
 						// `runKeptMemberWrite`). A getter-bearing define the run kept is an accessor still, so the delete
 						// answers the holder's call rule as outside a run (#1624).
-						if (!runKeptMemberWrite(wrapper.____slothlet, wrapper.____slothletInternal.apiPath, prop)) {
-							const held = Objects.getOwnPropertyDescriptor(wrapper, prop);
+						const held = Objects.getOwnPropertyDescriptor(wrapper, prop);
+						if (!runKeptMemberWrite(wrapper.____slothlet, wrapper.____slothletInternal.apiPath, prop, held)) {
 							// The read alone is for the getter's gate: its answer is discarded (#1391).
 							if (held !== undefined && !("value" in held)) void wrapper[prop];
 						}
