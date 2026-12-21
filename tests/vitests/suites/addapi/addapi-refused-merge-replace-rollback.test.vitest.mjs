@@ -14,16 +14,12 @@
  */
 
 /**
- * @fileoverview A merge-replace `api.add` that is refused leaves the tree exactly as it was.
+ * @fileoverview A merge-replace `api.add` over a module with accessors composes with permissions on or off, and its removal restores the first module.
  *
  * @description
- * A merge-replace add copies the incoming module's members into the surviving nodes member by
- * member. A copy that reads an accessor runs the module's own getter, and a getter run during the
- * add is refused with permissions on (`PERMISSION_DENIED`) — after the members copied before the
- * read were already written. The refused add must roll those members back, so nothing is
- * half-applied and the removal that follows is a no-op that reads the first module's value.
- * With permissions off the same add is not refused: it composes, and the removal takes the second
- * module's contribution back.
+ * A merge-replace add copies the incoming module's members into the surviving nodes by descriptor, so no getter of either module runs
+ * during the add and permissions on do not refuse it. The second module's members win while it is mounted, and the removal that follows
+ * reads the first module's value again, with the owner of each member in step with its value.
  *
  * Runs across eager/lazy × async/live × permissions on/off.
  *
@@ -37,6 +33,7 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import slothlet from "@cldmv/slothlet";
+import { resolveWrapper } from "#handlers/unified-wrapper";
 
 // Instance creation plus an add and a remove can exceed the default hook/test timeout on a loaded machine.
 vi.setConfig({ hookTimeout: 60000, testTimeout: 60000 });
@@ -94,9 +91,9 @@ const CONFIGS = ["eager", "lazy"].flatMap((mode) =>
 );
 
 describe.each(CONFIGS)(
-	"a refused merge-replace add leaves nothing half-applied > $mode / $runtime / permissions $perm",
+	"a merge-replace add composes and its removal restores the first module > $mode / $runtime / permissions $perm",
 	({ mode, runtime, perm }) => {
-		it("the members the refused add copied are put back, and the removal reads the first module's value", async () => {
+		it("the add composes, and the removal reads the first module's value", async () => {
 			const api = await slothlet({
 				base: baseDir,
 				mode,
@@ -113,17 +110,90 @@ describe.each(CONFIGS)(
 				} catch (error) {
 					refused = error?.code ?? error?.name ?? "threw";
 				}
-				if (perm === "on") {
-					expect(refused).toBe("PERMISSION_DENIED");
-					// The refused add rolled the members it copied back: the box is the first module's.
-					expect(api.h.box.data).toBe("a");
-				} else {
-					// With permissions off the same add is not refused: the second module's member wins.
-					expect(refused).toBeNull();
-					expect(api.h.box.data).toBe("b");
-				}
+				// No getter runs during the add, so permissions on do not refuse it: it composes as it does with them off.
+				expect(refused).toBeNull();
+				expect(api.h.box.data).toBe("b");
 				await api.slothlet.api.remove("x");
 				expect(api.h.box.data).toBe("a");
+			} finally {
+				await api.shutdown();
+			}
+		});
+	}
+);
+
+// The second suite: the same two modules with a member only the incoming one has (`extra`) ahead of the accessor.
+const stateDir = path.join(__dirname, "temp-1602-merge-state");
+const stateBase = path.join(stateDir, "base");
+const stateOther = path.join(stateDir, "other");
+
+/**
+ * The box one module carries in the second suite.
+ * @param {string} v - The value the box holds.
+ * @param {boolean} extra - Whether the box also holds the member only the incoming module has.
+ * @returns {string} The file's source.
+ */
+const stateBox = (v, extra) =>
+	[
+		"export default {",
+		...(extra ? [`\textra: ${JSON.stringify(`${v}x`)},`] : []),
+		`\t_v: ${JSON.stringify(v)},`,
+		`\tdata: ${JSON.stringify(v)},`,
+		"\tget v() { return this._v; },",
+		"\tget nested() { return { deep: this._v }; }",
+		"};",
+		""
+	].join("\n");
+
+describe.each(CONFIGS.filter(({ perm }) => perm === "on"))(
+	"an add in each in-place arm leaves value and owner in step, and the removal restores both > $mode / $runtime",
+	({ mode, runtime }) => {
+		beforeAll(async () => {
+			await fs.rm(stateDir, { recursive: true, force: true });
+			for (const [root, value, extra] of [
+				[stateBase, "a", false],
+				[stateOther, "b", true]
+			]) {
+				await fs.mkdir(path.join(root, "h"), { recursive: true });
+				await fs.writeFile(path.join(root, "h", "d1.mjs"), 'export const d1 = () => "d1";\n');
+				await fs.writeFile(path.join(root, "h", "box.mjs"), stateBox(value, extra));
+			}
+		});
+		afterAll(async () => {
+			await fs.rm(stateDir, { recursive: true, force: true });
+		});
+
+		it.each(["merge-replace", "merge"])("%s", async (arm) => {
+			const api = await slothlet({
+				base: stateBase,
+				mode,
+				runtime,
+				silent: true,
+				permissions: { mode: "on", policy: "allow", rules: [] },
+				api: { collision: { mode: { initial: "merge", api: arm } }, mutations: { add: true, remove: true } }
+			});
+			try {
+				await api.h;
+				// The host's own view of the tree: reads are not checked for it, and the owner of a member comes from the stack.
+				const ownership = resolveWrapper(api.h).____slothlet.handlers.ownership;
+				const owner = (member) => ownership?.getCurrentOwner(`h.box.${member}`)?.moduleID ?? null;
+				const base = { _v: owner("_v"), data: owner("data") };
+				try {
+					await api.slothlet.api.add([], stateOther, { id: "x" });
+				} catch {
+					// A refusal is allowed to end the add; what is left is checked the same way below.
+				}
+				// Whatever the add left, a member's value and owner agree: the second module owns what holds its value.
+				expect(owner("data") === "x").toBe(api.h.box.data === "b");
+				expect(owner("_v") === "x").toBe(api.h.box.data === "b");
+				expect(api.h.box.extra).toBe("bx");
+				expect(owner("extra")).toBe("x");
+				await api.slothlet.api.remove("x");
+				expect(api.h.box.data).toBe("a");
+				expect(owner("_v")).toBe(base._v);
+				expect(owner("data")).toBe(base.data);
+				expect(api.h.box.extra).toBeUndefined();
+				expect(owner("extra")).toBeNull();
 			} finally {
 				await api.shutdown();
 			}
