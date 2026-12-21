@@ -79,6 +79,8 @@ export class Builder extends ComponentBase {
 	 * @param {boolean} [options.rootUnwrap] - The mount exposes the single root entry's exports directly at the
 	 *   mount path, so that entry creates no api level and contributes no path segment. True when not given for a
 	 *   build from one root entry (a file filter or synthetic exports).
+	 * @param {{files: Array, directories: Array}|null} [options.structure=null] - A scan of `dir` the caller already
+	 *   made, and narrowed, to build from instead of scanning `dir` again (a reload of a path).
 	 * @param {boolean} [options.noBase=false] - Build the empty root of an instance with no base directory
 	 *   (#471); requires `dir === null`. Without it a null `dir` is still rejected.
 	 * @returns {Promise<Object>} Raw API object (unwrapped)
@@ -120,7 +122,8 @@ export class Builder extends ComponentBase {
 			// "synthetic" for a mount at the root. An empty prefix is a root mount — no parts at all, not a
 			// one-piece split of an empty string, which would name the build "" and fail the check below.
 			syntheticName = (apiPathPrefix === "" ? undefined : ArrayMethods.pop(splitText(apiPathPrefix, "."))) ?? "synthetic",
-			noBase = false
+			noBase = false,
+			structure = null
 		} = options;
 
 		// Synthetic / in-memory build (#117): build the API from supplied exports rather than a
@@ -185,6 +188,10 @@ export class Builder extends ComponentBase {
 				folder: dir
 			});
 		}
+
+		// A scan the caller already made and narrowed (a reload of a path builds only the part of the folder it names):
+		// built as a scan of the folder would be, with no second scan.
+		if (structure !== null && preloadedStructure === null) preloadedStructure = structure;
 
 		if (mode !== "eager" && mode !== "lazy") {
 			throw new this.SlothletError("INVALID_CONFIG_MODE_INVALID", {
