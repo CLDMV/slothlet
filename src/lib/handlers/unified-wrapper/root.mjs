@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T01:31:34-08:00 (1797759094)
+ *	@Last modified time: 2026-12-20T23:52:32-08:00 (1797839552)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1548,6 +1548,10 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	let held;
 	if (op === "set") {
 		if (!Reflect.set(api, prop, stored)) return false;
+		// The api holds the key as its own once the write stands, as on a plain object. A set an inherited setter
+		// answers (a `__proto__` set on any object, a member's own setter on a prototype) changes what the setter
+		// changes and places no member the api holds, so it records no writer and announces nothing (#1717).
+		held = Reflect.getOwnPropertyDescriptor(api, prop);
 	} else {
 		if (!Reflect.defineProperty(api, prop, descriptor)) return false;
 		held = Reflect.getOwnPropertyDescriptor(api, prop);
@@ -1575,7 +1579,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// An assignment over an accessor member runs its setter and replaces nothing, as on a plain object: the accessor's
 	// writer stays the member's.
 	const throughSetter = op === "set" && before !== null && before !== undefined && !("value" in before);
-	if (named && !own && !unchanged && !throughSetter) {
+	if (named && !own && !unchanged && !throughSetter && held !== undefined) {
 		const node = op === "set" ? heldNode(stored) : "value" in held ? heldNode(held.value) : null;
 		let added = null;
 		if (writerModule !== null && entriesBefore !== null && !ArrayMethods.includes(entriesBefore, writerModule))
@@ -1587,7 +1591,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// none), which is never called, whichever half the definition named.
 	// A member a delete left empty is created again by whatever is put there, as on a plain object: a node module code puts
 	// back at its own path is announced as a creation, as the host's put-back is.
-	if (announce) {
+	if (announce && held !== undefined) {
 		const impl = op === "set" ? stored : "value" in held ? held.value : (held.get ?? held.set);
 		emitRootMember(slothlet, before === undefined ? "impl:created" : "impl:changed", prop, impl, writerModule);
 	}
