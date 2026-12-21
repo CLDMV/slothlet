@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:17:13-08:00 (1797751033)
+ *	@Last modified time: 2026-12-21T06:25:52-08:00 (1797863152)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -133,6 +133,7 @@ let runtime_unwrapClassInstance,
 	readGateDecision,
 	readGateFor,
 	GIVEN_VIEWS,
+	LISTENER_STAND_IN_TARGETS,
 	prototypeGiven,
 	ownsPrototype,
 	MAKERS,
@@ -3131,7 +3132,8 @@ function crossPromise(promise, reader, slothlet, from) {
 /**
  * Whether a value another module hands on is seen by its reader through a crossing view while the permission system is
  * on: any object or function that holds, or can later be given, a reference to another object. Primitives, the
- * language's own objects and functions, packages' and slothlet's own values, slothlet's views, and objects whose
+ * language's own objects and functions, packages' and slothlet's own values, slothlet's views (a listener's stand-in
+ * among them), and objects whose
  * internal data holds no references and that hold nothing else (dates, regular expressions, buffers, typed arrays, boxed
  * primitives, see {@link isPristineData}) pass as they are. A stand-in of another module's code is viewed like
  * the code it stands for.
@@ -3149,7 +3151,10 @@ function needsCrossing(value, slothlet = null) {
 		WeakMapMethods.has(SELF_MEMBER_VIEWS, value) ||
 		WeakMapMethods.has(SELF_VIEW_NODES, value) ||
 		WeakSetMethods.has(GUARD_VIEWS, value) ||
-		WeakMapMethods.has(INBOUND_VIEWS, value)
+		WeakMapMethods.has(INBOUND_VIEWS, value) ||
+		// A listener's stand-in decides every access itself (see `heldListener`): it crosses as it is, never as a
+		// crossing view, which would read what it stands for to describe it (#1761).
+		WeakMapMethods.has(LISTENER_STAND_IN_TARGETS, value)
 	)
 		return false;
 	if (resolveWrapper(value) !== null || WeakMapMethods.has(capturedViewChildren, value) || isFrameworkInternal(value)) return false;
@@ -4140,6 +4145,7 @@ export function MembraneLayer(Base) {
 					runsNoModuleCode = methods.run.runsNoModuleCode;
 					capturedViewChildren = methods.captured.viewChildren;
 					GIVEN_VIEWS = methods.views.GIVEN_VIEWS;
+					LISTENER_STAND_IN_TARGETS = methods.views.LISTENER_STAND_IN_TARGETS;
 					GUARD_VIEWS = methods.views.GUARD_VIEWS;
 					HOST_READER = methods.views.HOST_READER;
 					PROTOTYPE_HANDLE_READER = methods.views.PROTOTYPE_HANDLE_READER;

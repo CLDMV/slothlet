@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T03:11:21-08:00 (1797851481)
+ *	@Last modified time: 2026-12-21T06:25:53-08:00 (1797863153)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4098,6 +4098,9 @@ function nodeEventsWrite(wrapper, prop, value, descriptor) {
 function heldListenerAnswer(record, result) {
 	const { slothlet } = record;
 	const answer = mapList(result, (entry) => {
+		// A stand-in the table holds is answered as it is: a use of it is checked as any other, and nothing of it is
+		// read here (a read of what it stands for is a use of it).
+		if (WeakMapMethods.has(LISTENER_STAND_IN_TARGETS, entry)) return entry;
 		const held = heldListener(slothlet, entry);
 		if (held !== entry || typeof entry !== "function") return held;
 		// A listener the reader may have is the function itself, read through the view `self` hands out of the list too.
@@ -5308,6 +5311,7 @@ export function ViewsLayer(Base) {
 					STAND_INS,
 					viewsShared,
 					GIVEN_VIEWS,
+					LISTENER_STAND_IN_TARGETS,
 					PINNED_CODE_MEMBERS,
 					RUNTIME_SELVES,
 					RUNTIME_CALLABLE_SELVES,
