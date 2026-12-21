@@ -14,8 +14,8 @@
  */
 
 /**
- * @fileoverview The state the unread-getter fixture's modules share: what each getter ran, which throw, and the
- * promise one answers.
+ * @fileoverview The state the unread-getter fixture's modules share: what each getter ran, which throw, the promise
+ * one answers, and the function a row stashed for another module.
  * @module api_tests/api_test_unread_getter/lib/state
  */
 
@@ -28,5 +28,6 @@ export const state = (globalThis[Symbol.for("slothlet.test.unreadGetter")] ??= {
 	throwing: {},
 	flip: true,
 	promise: null,
-	fail: null
+	fail: null,
+	stashed: null
 });
