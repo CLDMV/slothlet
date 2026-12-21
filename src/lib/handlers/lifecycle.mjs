@@ -30,6 +30,7 @@ import {
 	ArrayMethods,
 	copyList,
 	listPush,
+	listSplice,
 	Map,
 	mapEntries,
 	mapEntriesToArray,
@@ -45,7 +46,8 @@ import {
 	SetMethods,
 	settledWith,
 	setToArray,
-	setValues
+	setValues,
+	StringMethods
 } from "#helpers/intrinsics";
 const { selfModuleReader, selfView } = unifiedWrapperInternals("lib/handlers/lifecycle");
 
@@ -150,6 +152,23 @@ export class Lifecycle extends ComponentBase {
 		forkingFrom = this;
 		return new Lifecycle(this.slothlet);
 	}
+
+	/**
+	 * The public-event holds an add has open (#1705): each add holds its own placement events from its first
+	 * placement to just before it settles, keyed to the module the add mounts under — an `impl:*` event carries
+	 * that module's id — and an add of several folders nests each folder's own hold inside its own.
+	 * @type {Array<{events: Array<{event: string, data: object, nodes: {impl?: object|null}|undefined}>, moduleID: string|undefined}>}
+	 * @private
+	 */
+	#publicHolds = [];
+
+	/**
+	 * How many commits are announcing their events past holds still open (#1705): a commit lands past a hold it
+	 * does not belong to, so its events announce even though an outer add still holds its own.
+	 * @type {number}
+	 * @private
+	 */
+	#publicHoldsFlushing = 0;
 
 	/**
 	 * Subscribe to lifecycle event
@@ -296,11 +315,88 @@ export class Lifecycle extends ComponentBase {
 			if (this.slothlet?.[SILENT_BUILD]?.() === true) return new SafePromise((resolve) => resolve());
 			if (data && typeof data.source === "string" && PUBLIC_SOURCE[data.source] !== undefined)
 				data = { ...data, source: PUBLIC_SOURCE[data.source] };
+			// An add holds its public events until it commits (#1705): the add's own placement events wait in the
+			// hold keyed to the module the add mounts under, and a refused add — which drops its hold — announces
+			// nothing. Events nobody about the add caused are announced while it runs: the hold matches the module
+			// the event is about, and a placement event of another add's, of the host's work, or of anything else
+			// lands in no hold here. The audit events the rules always announce are never held at all — a module
+			// cannot hide a denied call behind an add it knows will fail — and a commit announcing past a hold still
+			// holding its own lands here outside every hold, so its events go out even then.
+			if (
+				this.#publicHolds.length > 0 &&
+				this.#publicHoldsFlushing === 0 &&
+				typeof event === "string" &&
+				StringMethods.startsWith(event, "impl:")
+			) {
+				const eventModule = data?.moduleID ?? data?.module;
+				if (eventModule !== undefined && eventModule !== null) {
+					for (let ofIndex = this.#publicHolds.length - 1; ofIndex >= 0; ofIndex--) {
+						const hold = this.#publicHolds[ofIndex];
+						if (hold.moduleID === eventModule) {
+							listPush(hold.events, { event, data, nodes });
+							return new SafePromise((resolve) => resolve());
+						}
+					}
+				}
+			}
 			this.#logEvent(event, data);
 			return this.#notify(MapMethods.get(this.subscribers, event), event, data, MapMethods.get(this.subscriberReaders, event), nodes);
 		} catch (error) {
 			return new SafePromise((resolve, reject) => reject(error));
 		}
+	}
+
+	/**
+	 * Hold the public lifecycle events an add announces until it commits (#1705): an `api.slothlet.api.add()` holds
+	 * its own placement events from its first placement to just before it settles, and commits them then, so an add
+	 * that refuses — and drops its hold — announces nothing, the api staying as it was. The hold is keyed to the
+	 * module the add mounts under: only the placement events naming that module wait in it, so the host's own work,
+	 * another add's placements, and every audit event the rules always announce are announced while the add runs.
+	 * Events an add of several folders' inner adds announce at their own commits, each past the outer add's hold,
+	 * which still holds its own.
+	 * @returns {{events: Array<{event: string, data: object, nodes: {impl?: object|null}|undefined}>, moduleID: string|undefined, commit: function(): void, drop: function(): void}} The hold: the add keys it to its module once
+	 *   it knows the id (`hold.moduleID = moduleID`), and commits or drops it as it settles.
+	 * @internal
+	 */
+	holdPublicEvents() {
+		const hold = { events: [], moduleID: undefined };
+		listPush(this.#publicHolds, hold);
+		/**
+		 * Announce the events the hold kept, in the order they were emitted, and take the hold off.
+		 * @returns {void}
+		 */
+		hold.commit = () => {
+			const index = ArrayMethods.indexOf(this.#publicHolds, hold);
+			if (index === -1) return;
+			listSplice(this.#publicHolds, index, 1);
+			this.#publicHoldsFlushing++;
+			try {
+				for (let ofIndex = 0, ofList = hold.events; ofIndex < ofList.length; ofIndex++) {
+					const held = ofList[ofIndex];
+					this.#logEvent(held.event, held.data);
+					this.#notify(
+						MapMethods.get(this.subscribers, held.event),
+						held.event,
+						held.data,
+						MapMethods.get(this.subscriberReaders, held.event),
+						held.nodes
+					);
+				}
+			} finally {
+				this.#publicHoldsFlushing--;
+			}
+		};
+		/**
+		 * Take the hold off and discard the events it kept: the add they belonged to refused, and the api is
+		 * as it was.
+		 * @returns {void}
+		 */
+		hold.drop = () => {
+			const index = ArrayMethods.indexOf(this.#publicHolds, hold);
+			if (index === -1) return;
+			listSplice(this.#publicHolds, index, 1);
+		};
+		return hold;
 	}
 
 	/**
