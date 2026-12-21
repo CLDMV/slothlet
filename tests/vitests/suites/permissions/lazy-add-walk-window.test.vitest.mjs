@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T18:14:47-08:00 (1797819287)
+ *	@Last modified time: 2026-12-20T18:33:53-08:00 (1797820433)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -35,7 +35,9 @@
  *   lazy mounts and the combined promise's rejection reports unhandled, as it does on next, where eager refuses.
  * - Two adds made by module code each get their own walk window: the one whose walk made the refused call refuses,
  *   and the other mounts, whoever's code made them and in whichever order they finish.
- * - A call its maker reacted to that was never applied is neutralized with the rest of a refused walk's queue.
+ * - A call its maker reacted to that the walk refused before its body ran neither keeps the add from being
+ *   refused nor masks the walk's own refusal: the maker's reaction records its own, and the walk's refusal — a
+ *   second call's — is the add's answer.
  *
  * @module tests/vitests/suites/permissions/lazy-add-walk-window
  */
@@ -258,14 +260,14 @@ describe.each(MODES)("Permissions > a maker's own reaction decides what a refusa
 		expect(floats).toEqual([]);
 	});
 
-	it("a call its maker reacted to that was never applied is neutralized with the refused walk's queue", async () => {
+	it("a maker-held call the walk refused before its body ran neither keeps the add mounted nor masks the walk's refusal", async () => {
 		await open(config);
 		arm("reactedRefused", config);
 		const { resolved, rejected, floats } = await answer(api.slothlet.api.add("walker.probed.mod", MODS));
 		expect(resolved).toBeUndefined();
-		// The walk's own refusal is the add's answer — the maker-held call neither keeps the add mounted (as a
-		// maker-held refusal alone would) nor is left to apply after the rollback: it is neutralized like every
-		// never-applied entry of a refused window, and its maker's reaction records the refusal, so nothing reports.
+		// The walk's own refusal is the add's answer: the maker-held call neither keeps the add mounted (as a
+		// maker-held refusal alone would) nor masks the walk's own refusal — the maker's reaction records its
+		// own, and the second call's refusal is what the add rejects with, so nothing reports.
 		expect(rejected?.code).toBe(DENIED);
 		expect(rejected?.details.caller).toBe("walker");
 		expect(rejected?.details.target).toEqual(["secret", "peek"]);
@@ -309,9 +311,9 @@ describe.each(MODES)("Permissions > two adds each get their own walk window > $n
 		await paused;
 		const refusedAnswer = await a;
 		expect(refusedAnswer.rejected?.code).toBe(DENIED);
-		// The refusal names the module that made the add: the add's flow is its own for its walk windows only, and
-		// its resting flow answers as the flow it was asked from's (#597) — the walk's calls answer as the asking
-		// module's, not as the instance's resting host's and not as the walked module's.
+		// The refusal names the module whose code the walk's read ran: the walked Proxy is maker1's own, so its
+		// trap is that module's code, and the call it makes answers as the code that made it (#726) — here also
+		// the module that made the add, and never the instance's resting host.
 		expect(refusedAnswer.rejected?.details.caller).toBe("maker1");
 		// The refused add has had its answer; nothing later needs the trap, and a read the framework's
 		// own tree walks make after it must not make the call outside every walk window.
@@ -334,8 +336,8 @@ describe.each(MODES)("Permissions > two adds each get their own walk window > $n
 		const a = settled(refused);
 		const refusedAnswer = await a;
 		expect(refusedAnswer.rejected?.code).toBe(DENIED);
-		// The refusal names the module that made the add, as the first row's does: the add asked for by module code
-		// rests as the flow it was asked from's (#597), and the caller its denial names is that module's.
+		// The refusal names the module whose code the walk's read ran, as the first row's does: the walked
+		// Proxy is maker2's own, so its trap is that module's code — here also the module that made the add.
 		expect(refusedAnswer.rejected?.details.caller).toBe("maker2");
 		// The refused add has had its answer; nothing later needs the trap, and a read the framework's
 		// own tree walks make after it must not make the call outside every walk window.
@@ -344,6 +346,21 @@ describe.each(MODES)("Permissions > two adds each get their own walk window > $n
 		const plainAnswer = await b;
 		expect(plainAnswer.rejected).toBeUndefined();
 		expect(typeof plainAnswer.resolved).toBe("string");
+	});
+
+	it("a module asks for an add whose walk reads another module's Proxy: the refusal names the Proxy's module", async () => {
+		await open(config);
+		arm("denied", config);
+		// maker3 asks for the add, and the walk's read runs maker1's Proxy's trap, whose code makes the denied
+		// call. The call answers as the code that made it (#726) — maker1, not the module that asked for the add
+		// and not the instance's resting host: the build a module asked for rests as the flow it was asked
+		// from's (#597) for its own reads, and a call the read ran is still the code that made it.
+		const refused = (await api.maker3.startRefusedUnder(REFUSED_DIR)).add;
+		const refusedAnswer = await settled(refused);
+		expect(refusedAnswer.rejected?.code).toBe(DENIED);
+		expect(refusedAnswer.rejected?.details.caller).toBe("maker1");
+		expect(refusedAnswer.rejected?.details.target).toEqual(["secret", "peek"]);
+		expect(taken()).toEqual([]);
 	});
 
 	it("a host add inside a run next to one outside: the run's add refuses with its own denial", async () => {
@@ -362,6 +379,12 @@ describe.each(MODES)("Permissions > two adds each get their own walk window > $n
 		const a = settled(refused);
 		const refusedAnswer = await a;
 		expect(refusedAnswer.rejected?.code).toBe(DENIED);
+		// The refusal names the walked code's own, and the run's add names it differently by mode: eager's
+		// inline read attributes the trap's code to the node the Proxy answers as (`walker.probed`), lazy's
+		// windowed read's capture names the module (`walker`). Either way it is the walker's own — never the
+		// run's context and never the instance's resting host — where the same arm outside a run names the
+		// module in both modes.
+		expect(refusedAnswer.rejected?.details.caller).toBe(config.mode === "eager" ? "walker.probed" : "walker");
 		// The run's add has had its answer; nothing later needs the trap, and a read the framework's own
 		// tree walks make after it must not make the call outside every walk window.
 		globalThis.__walkArmed = false;
@@ -384,7 +407,7 @@ describe.each(MODES)("Permissions > two adds each get their own walk window > $n
 		const a = settled(refused);
 		const refusedAnswer = await a;
 		expect(refusedAnswer.rejected?.code).toBe(DENIED);
-		// The refusal names the module that made the add, as the first row's does.
+		// The refusal names the module whose code the walk's read ran, as the first row's does.
 		expect(refusedAnswer.rejected?.details.caller).toBe("maker2");
 		// The refused add has had its answer; nothing later needs the trap, and a read the framework's
 		// own tree walks make after it must not make the call outside every walk window.

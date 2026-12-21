@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T13:24:14-08:00 (1797801854)
+ *	@Last modified time: 2026-12-20T18:33:53-08:00 (1797820433)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,5 +28,25 @@ export default {
 	 */
 	startPlain(plainDir) {
 		return { add: self.slothlet.api.add("maker3.b", plainDir) };
+	},
+
+	/**
+	 * Start the refused shape's add under another module's Proxy, from this module's own code: the walk's
+	 * read runs maker1's trap, while the add itself is the one this module asked for.
+	 * @param {string} refusedDir - The folder the add mounts from.
+	 * @returns {{add: Promise<string>}} The add's promise, unawaited.
+	 */
+	startRefusedUnder(refusedDir) {
+		// The read the add's own path resolution makes of `maker1.deep.mod` runs inside this call's
+		// application, before the add's walk window opens: a call queued there is nobody's to collect until
+		// an application of it happens to land in a window. While the row holds the trap (lazy), the walk's
+		// own windowed read is the one that fires it.
+		const hold = globalThis.__walkHoldMaker === true;
+		if (hold) globalThis.__walkHoldActive = true;
+		try {
+			return { add: self.slothlet.api.add("maker1.deep.mod", refusedDir) };
+		} finally {
+			if (hold) globalThis.__walkHoldActive = false;
+		}
 	}
 };
