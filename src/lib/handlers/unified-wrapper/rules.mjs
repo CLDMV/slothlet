@@ -165,6 +165,7 @@ let trustedRootOwn,
 	heldMemberDescriptor,
 	noteMemberChange,
 	madeOriginal,
+	runtime_unwrapClassInstance,
 	answerNode,
 	answerNodesBelow,
 	STAND_IN_RECORDS,
@@ -1930,7 +1931,9 @@ function resolveUnreadGetters(slothlet, raw, from, moduleID, epoch, version, rec
 				// A promise the getter answered is not followed: the run of the getter no reader asked for leaves its
 				// rejection handled, so it never ends a process (#1606).
 				if (answer !== null && typeof answer === "object" && util.types.isPromise(answer)) PromiseMethods.catch(answer, () => {});
-				const value = madeOriginal(answer);
+				// Under fast attribution with the async runtime a class instance arrives inside the context wrapper that runtime
+				// puts on it; the check looks at the instance behind it, and the node records that instance.
+				const value = runtime_unwrapClassInstance(madeOriginal(answer));
 				if (
 					value !== null &&
 					(typeof value === "object" || typeof value === "function") &&
@@ -3255,6 +3258,7 @@ export function RulesLayer(Base) {
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					noteMemberChange = methods.traps.noteMemberChange;
 					madeOriginal = methods.membrane.madeOriginal;
+					runtime_unwrapClassInstance = methods.uw.runtime_unwrapClassInstance;
 					answerNode = methods.values.answerNode;
 					answerNodesBelow = methods.values.answerNodesBelow;
 					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
