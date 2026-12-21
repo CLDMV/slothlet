@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T10:55:48-08:00 (1797792948)
+ *	@Last modified time: 2026-12-20T19:04:26-08:00 (1797822266)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,7 +53,7 @@ import { resolve } from "node:path";
 import v8 from "node:v8";
 import vm from "node:vm";
 import slothlet from "@cldmv/slothlet";
-import { armSwitching, makers } from "../../../../api_tests/api_test_module_proxy_allowed_values/lib/shapes.mjs";
+import { armSwitching, disarmSwitching, makers } from "../../../../api_tests/api_test_module_proxy_allowed_values/lib/shapes.mjs";
 import { READS } from "../../../../api_tests/api_test_module_proxy_allowed_values/lib/probe.mjs";
 
 const BASE = resolve("api_tests/api_test_module_proxy_allowed_values/api");
@@ -257,15 +257,16 @@ describe.each(CONFIGS)(
 			// The `ps` Proxy answers `m` as a primitive and as an object on alternate reads only once this row arms it;
 			// every other reader of the fixture — the api-structures sweep among them — sees the primitive.
 			armSwitching();
-			const api = await slothlet({
-				base: BASE,
-				mode,
-				runtime,
-				silent: true,
-				hook: { enabled: hooks },
-				permissions: { mode: "on", policy: "allow", rules: [deny("ps.m.secret")] }
-			});
+			let api;
 			try {
+				api = await slothlet({
+					base: BASE,
+					mode,
+					runtime,
+					silent: true,
+					hook: { enabled: hooks },
+					permissions: { mode: "on", policy: "allow", rules: [deny("ps.m.secret")] }
+				});
 				// The Proxy answers `m` as 1 and as `{ secret, ok }` on alternate reads: one read per serialization, as plain JS
 				// makes, alternates the two, the object always without `secret`.
 				const got = [];
@@ -273,7 +274,9 @@ describe.each(CONFIGS)(
 					for (let turn = 0; turn < 4; turn++) got.push(await api.user.serialize("ps", isolation));
 				expect(got).toEqual(Array.from({ length: 12 }, (_, index) => (index % 2 === 0 ? '{"m":1}' : '{"m":{"ok":1}}')));
 			} finally {
-				await api.shutdown().catch(() => {});
+				// The alternation is the row's alone: disarmed whatever the row did, so no later reader sees it.
+				disarmSwitching();
+				await api?.shutdown().catch(() => {});
 			}
 		});
 	}

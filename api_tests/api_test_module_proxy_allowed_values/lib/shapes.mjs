@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T10:55:48-08:00 (1797792948)
+ *	@Last modified time: 2026-12-20T19:04:26-08:00 (1797822266)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -258,7 +258,7 @@ export const makers = { a, b, c, d, e, g, h, i, j };
  * serialization rows that hold the alternation to plain JS (module-proxy-allowed-reader-values), which call
  * {@link armSwitching} before they build the api; every other reader — the api-structures sweep among them —
  * sees it answer the primitive, so the member's shape is its own on every load.
- * @type {boolean}
+ * @type {symbol}
  * @private
  */
 const SWITCHING_KEY = Symbol.for("slothlet.test.module-proxy-allowed-values.switching");
@@ -266,11 +266,21 @@ const SWITCHING_KEY = Symbol.for("slothlet.test.module-proxy-allowed-values.swit
 /**
  * Arm the `ps` Proxy's alternation for the api instances this process builds after the call: the instance's
  * copy of this module reaches the same flag through the registered symbol, whether slothlet loaded its own
- * instance of the file or not.
+ * instance of the file or not. The row that arms it disarms it in its own `finally` ({@link disarmSwitching}).
  * @returns {void}
  */
 export function armSwitching() {
 	(globalThis[SWITCHING_KEY] ??= { alternate: false }).alternate = true;
+}
+
+/**
+ * Disarm the `ps` Proxy's alternation, so every reader after the row that armed it sees it answer the
+ * primitive again.
+ * @returns {void}
+ */
+export function disarmSwitching() {
+	const flag = globalThis[SWITCHING_KEY];
+	if (flag !== undefined) flag.alternate = false;
 }
 
 /**
