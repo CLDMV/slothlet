@@ -1615,6 +1615,12 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.lazyProxyTraps = null;
 		// A settled lazy node's lazy proxy, kept by ___settleLazyProxy() for ___unsettleLazyProxy(); null otherwise.
 		internal.settledFrom = null;
+		// The handler and installed traps of whichever proxy the node holds now, for ___downgradeToObjectProxy() (#1449).
+		internal.shellHandler = null;
+		internal.shellTraps = null;
+		// Set by a reload of a path that resets a callable node to unloaded: the value it loads next decides whether the node
+		// stays callable (#1449).
+		internal.downgradeOnLoad = false;
 
 		// No clone WITHIN a wrap-on-set-grafted subtree (`deferChildAdopt`, #340): initialImpl
 		// becomes the wrapper's live impl reference verbatim, so a `self.X = obj` assignment (and
