@@ -364,18 +364,27 @@ export function forEachConfig(define) {
 		}
 
 		/**
+		 * The steps made when the row is set up: all but the ones that wait for a removal (`before`).
+		 * @param {object[]} steps - The steps.
+		 * @returns {object[]} The steps to make first.
+		 */
+		const upFront = (steps) => steps.filter((step) => step.before === undefined);
+
+		/**
 		 * Read the twin: a fresh instance that makes the steps the removed modules leave standing, with no reload.
 		 * @param {object[]} steps - The steps of the row.
 		 * @param {string[]} removed - The modules removed.
 		 * @returns {Promise<object>} The reading.
 		 */
-		async function twin(steps, removed) {
+		async function twin(steps, removed, twinSteps) {
 			const api = await make();
 			try {
-				await play(
-					api,
-					steps.filter((step) => !step.reloads && !removed.includes(step.of))
-				);
+				// A step with `before` is made only once the removal it waits for has come.
+				const standing = (list) =>
+					list.filter(
+						(step) => !step.reloads && !removed.includes(step.of) && (step.before === undefined || removed.includes(step.before))
+					);
+				await play(api, standing(twinSteps ?? steps));
 				return await readAll(api);
 			} finally {
 				await api.slothlet.shutdown();
@@ -388,19 +397,32 @@ export function forEachConfig(define) {
 		 * @param {object[]} steps - The steps.
 		 * @param {string[]} order - The modules to remove, in order; an ID ending in `*` is removed by the path and the ID.
 		 * @param {{finalOnly?: boolean, sortFirst?: boolean}} [options] - `finalOnly`: compare after the last removal only;
-		 *   `sortFirst`: compare what `tree.first` lists without its order. `lazy`: `"skip"` runs the row in eager mode only, `"only"` in lazy mode only.
+		 *   `sortFirst`: compare what `tree.first` lists without its order; `sortKeys`: compare the members of `cns` without their order; `twinSteps`: the steps the twin makes instead. `lazy`: `"skip"` runs the row in eager mode only, `"only"` in lazy mode only.
 		 * @returns {void}
 		 */
-		function row(title, steps, order, { finalOnly = false, sortFirst = false, lazy = "both" } = {}) {
-			if ((lazy === "skip" && name.startsWith("lazy")) || (lazy === "only" && !name.startsWith("lazy"))) return;
-			const shape = (reading) => (sortFirst ? { ...reading, first: [...reading.first].sort() } : reading);
+		function row(title, steps, order, { finalOnly = false, sortFirst = false, sortKeys = false, lazy = "both", twinSteps } = {}) {
+			// A row that is not for this configuration stays in the suite as skipped, so a group of such rows is not an empty suite.
+			if ((lazy === "skip" && name.startsWith("lazy")) || (lazy === "only" && !name.startsWith("lazy"))) {
+				it.skip(`${title}, removing ${order.join(" then ")}`, () => {});
+				return;
+			}
+			const shape = (reading) => {
+				let out = sortFirst ? { ...reading, first: [...reading.first].sort() } : reading;
+				if (sortKeys && out.cns?.keys) out = { ...out, cns: { ...out.cns, keys: [...out.cns.keys].sort() } };
+				return out;
+			};
 			it(`${title}, removing ${order.join(" then ")}`, async () => {
 				const api = await make();
 				globalThis[GETTER_RUNS] = 0;
 				try {
-					await play(api, steps);
+					await play(api, upFront(steps));
 					const removed = [];
 					for (const id of order) {
+						// A step with `before` is made when the removal of that module is next.
+						await play(
+							api,
+							steps.filter((step) => step.before === id.replace(/\*$/, ""))
+						);
 						const before = globalThis[GETTER_RUNS];
 						// "m2*" removes the module by its path and ID: `remove("tree.first", "m2")`.
 						const byPath = id.endsWith("*");
@@ -411,7 +433,7 @@ export function forEachConfig(define) {
 						if (finalOnly && removed.length < order.length) continue;
 						expect({ after: [...removed], reading: shape(await readAll(api)) }).toEqual({
 							after: [...removed],
-							reading: shape(await twin(steps, removed))
+							reading: shape(await twin(steps, removed, twinSteps))
 						});
 					}
 				} finally {
