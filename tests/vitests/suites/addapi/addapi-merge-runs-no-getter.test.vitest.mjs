@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T00:10:17-08:00 (1797840617)
+ *	@Last modified time: 2026-12-21T03:01:53-08:00 (1797850913)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -79,9 +79,15 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(shapeOf(Object.getOwnPropertyDescriptor(api.h.box, "live2")).getter).toBe(true);
 			expect(shapeOf(Object.getOwnPropertyDescriptor(api.h.box, "live2")).value).toBe(false);
 			expect(count()).toEqual({});
-			// A read of the accessor follows the rules of the setup: the rule that names it applies to module callers, so the host's read is answered by the getter, once.
+			// The host's read is not checked by the rules and the getter answers it once. A module's read is checked: refused where a rule names the accessor, answered where none does.
 			expect(api.h.box.live2).toBe("a");
 			expect(count()["add.live2"]).toBe(1);
+			delete globalThis[COUNTS];
+			if (_label.includes("gated")) {
+				await expect((async () => api.r.read.live2())()).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+			} else {
+				expect(await api.r.read.live2()).toBe("a");
+			}
 			delete globalThis[COUNTS];
 			await api.slothlet.api.remove("x");
 			expect(count()).toEqual({});
