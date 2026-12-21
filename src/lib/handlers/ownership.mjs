@@ -1942,10 +1942,10 @@ export class OwnershipManager extends ComponentBase {
 			const kept = [];
 			for (let ofIndex = 0, ofList = list ?? []; ofIndex < ofList.length; ofIndex++) {
 				const older = ofList[ofIndex];
-				if (older.writer === writer && older.on === on && older.shadowedBy === undefined) {
-					older.shadowedBy = layer;
+				if (older.writer === writer && older.on === on && older.replacedBy === undefined) {
+					older.replacedBy = layer;
 					shadowed = true;
-				} else if (older.shadowedBy === undefined) listPush(kept, older);
+				} else if (older.replacedBy === undefined) listPush(kept, older);
 			}
 			if (descriptor === null && shadowed && !this.#holdsBeneath(containerSegments(container), key, kept)) layer.hidden = true;
 			listPush(this.#writeList(at, key, true), layer);
@@ -1959,6 +1959,7 @@ export class OwnershipManager extends ComponentBase {
 			if (
 				last !== undefined &&
 				last.seq === this._seq - 1 &&
+				last.pending !== true &&
 				last.writer === writer &&
 				last.on === on &&
 				last.descriptor !== null &&
@@ -1979,10 +1980,11 @@ export class OwnershipManager extends ComponentBase {
 		}
 		layer.seq = this.nextSeq();
 		listPush(this.#writeList(at, key, true), layer);
+		// A delete only changes a holder already worked out at the key or below it, and a holder below a key is only worked out
+		// together with the key's own path, so a delete with none cached there leaves the cache as it is.
 		if (
 			found.reshaped ||
-			layer.descriptor === null ||
-			writeShapes(layer.descriptor) ||
+			(layer.descriptor !== null && writeShapes(layer.descriptor)) ||
 			(typeof key === "string" && MapMethods.has(this._holders, escapeSegment(key, at)))
 		)
 			this._touch();
@@ -2043,8 +2045,7 @@ export class OwnershipManager extends ComponentBase {
 		}
 		if (
 			found.reshaped ||
-			layer.descriptor === null ||
-			writeShapes(layer.descriptor) ||
+			(layer.descriptor !== null && writeShapes(layer.descriptor)) ||
 			(typeof key === "string" && MapMethods.has(this._holders, escapeSegment(key, at)))
 		)
 			this._touch();
@@ -2068,7 +2069,7 @@ export class OwnershipManager extends ComponentBase {
 		if (index === -1) return false;
 		listSplice(list, index, 1);
 		// The layers it was to replace are the key's again.
-		for (let ofIndex = 0; ofIndex < list.length; ofIndex++) if (list[ofIndex].shadowedBy === layer) delete list[ofIndex].shadowedBy;
+		for (let ofIndex = 0; ofIndex < list.length; ofIndex++) if (list[ofIndex].replacedBy === layer) delete list[ofIndex].replacedBy;
 		this.#pruneWrites(at, key);
 		this._touch();
 		return true;
@@ -2192,7 +2193,7 @@ export class OwnershipManager extends ComponentBase {
 		const writes = this.#writeList(containerKey(container), key) ?? [];
 		for (let ofIndex = 0, ofList = writes; ofIndex < ofList.length; ofIndex++) {
 			// A layer a waiting write is to replace, and a waiting delete that is to leave nothing, stand for nothing until it lands.
-			if (ofList[ofIndex].shadowedBy === undefined && ofList[ofIndex].hidden !== true) listPush(out, ofList[ofIndex]);
+			if (ofList[ofIndex].replacedBy === undefined && ofList[ofIndex].hidden !== true) listPush(out, ofList[ofIndex]);
 		}
 		return ArrayMethods.sort(out, (a, b) => a.seq - b.seq);
 	}

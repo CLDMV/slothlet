@@ -2042,8 +2042,9 @@ export class ModesProcessor extends ComponentBase {
 						);
 
 						// Register ownership. Gated on modes_categoryAssigned so a skip/warn-rejected
-						// assignment isn't recorded as owned (#366 review — see #373).
-						if (modes_categoryAssigned && this.slothlet.handlers.ownership) {
+						// assignment isn't recorded as owned (#366 review — see #373). The level a root add's single entry is
+						// named after is never on the api (its exports are placed on the root), so it records no owner.
+						if (modes_categoryAssigned && this.slothlet.handlers.ownership && !(rootUnwrap && isRoot && !apiPathPrefix)) {
 							const apiPath = modes_categoryApiPath;
 							this.slothlet.handlers.ownership.register({
 								moduleID: moduleID || file.moduleID,
