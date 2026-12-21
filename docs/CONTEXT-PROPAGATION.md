@@ -295,7 +295,7 @@ Await or handle the run's promise; a call dropped _inside_ the callback follows 
 - **In Node, `for await (const x of [p])` and `Array.fromAsync([p])`** in the file, which react to the promise without making one V8 can report.
 - **A handler attached after the last instance shut down** is not seen.
 
-A hand-written thenable (an object with a `then` method that is not a promise) is unchanged: slothlet calls its `then` once on the call, as `await` would.
+A hand-written thenable (an object with a `then` method that is not a promise) is handed on as it is, and none of what runs at its `then` is seen: as in plain JS its `then` is read and called at the `await` — a hooked call defers its reactions to that await too — and only a call that is already asynchronous (a promise result, or an asynchronous handler) calls it on the call.
 
 ---
 

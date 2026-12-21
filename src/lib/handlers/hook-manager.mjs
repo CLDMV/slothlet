@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:35:28-08:00 (1796816128)
+ *	@Last modified time: 2026-12-21T11:10:36-08:00 (1797880236)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,7 +20,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
-import { joinClass, ownAwaitable, ownDerive, ownReaction, ownThen, rejectsWith } from "#helpers/promise-context";
+import { joinClass, ownAwaitable, ownDerive, ownReaction, ownThen, pinnedThen, rejectsWith } from "#helpers/promise-context";
 import { util, inheritsFrom } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { compilePattern, unsafeSegmentOf } from "#helpers/pattern-matcher";
@@ -198,6 +198,251 @@ export function settleThenable(thenable, onFulfilled, onRejected, then) {
 		return adopted;
 	}
 	return isThenable(observed) ? observed : adopted;
+}
+
+/**
+ * Whether an object is shaped like a thenable, without reading its `then`: a `then` that is a getter runs
+ * when it is read, and plain JS reads it at the `await`, so a leaf's result is classified without running
+ * it (#1369). An own or inherited data `then` decides exactly; an accessor `then` might be one — the
+ * deferred hand-out settles with the object itself when its `then` turns out not to be callable. A Proxy
+ * is classified by what its descriptors answer, so one whose `get` alone makes a `then` appear is handed
+ * back as it is, and the caller's `await` reads it there, as plain JS does.
+ * @param {*} value - Any value.
+ * @returns {boolean} True when the value may be a thenable.
+ * @public
+ */
+export function isThenableShape(value) {
+	if (value === null || typeof value !== "object") return false;
+	for (let at = value; at !== null && at !== undefined; at = Reflect.getPrototypeOf(at)) {
+		const descriptor = Reflect.getOwnPropertyDescriptor(at, "then");
+		if (descriptor === undefined) continue;
+		if ("value" in descriptor) return typeof descriptor.value === "function";
+		return true;
+	}
+	return false;
+}
+
+/**
+ * The view a pipeline hands back for a thenable whose settlement a stage acts on: the thenable itself, with
+ * its methods run on it (a method that returns it chains on the view, as plain JS chains on the object),
+ * and its `then` answered by what `onThen` builds from the `then` the read ran — the hook that runs at
+ * whoever settles on it.
+ *
+ * A Proxy must answer a read of a non-writable, non-configurable own property with its own value (the
+ * engine's invariant), so such a member is handed out as it is; when it is `then`, no view can be put on
+ * the thenable at all: `onUnviewable` is called and undefined returned, and the caller falls back to
+ * reacting to it as it is. The same invariant is why every other such member is handed out as it is too.
+ * @param {object} thenable - The thenable, kept as is: its kind, prototype and members.
+ * @param {function(): void} onUnviewable - Called instead when no view can replace its `then`.
+ * @param {function(*, object, boolean): *} onThen - Builds what a read of `then` answers with, from the
+ *   `then` the read answered with — or, when the read threw, from the error it threw — the thenable, and
+ *   whether the read threw.
+ * @param {function(function, object, string|symbol, object): function} [onMember] - Builds what a read of a
+ *   function member answers with, from the member, the thenable, its name and the view; absent, the member
+ *   is bound to the thenable, once each, so a method read twice is the same function.
+ * @returns {object|undefined} The view, or undefined when `onUnviewable` was called.
+ * @private
+ */
+function thenableView(thenable, onUnviewable, onThen, onMember) {
+	const descriptor = Reflect.getOwnPropertyDescriptor(thenable, "then");
+	if (descriptor !== undefined && !descriptor.configurable && (!("value" in descriptor) || !descriptor.writable)) {
+		onUnviewable();
+		return undefined;
+	}
+	const bound = new Map();
+	const fixed = (key) => {
+		const own = Reflect.getOwnPropertyDescriptor(thenable, key);
+		return own !== undefined && !own.configurable && (!("value" in own) || !own.writable);
+	};
+	const memberOf =
+		onMember ??
+		((value, target, key) => {
+			if (!MapMethods.has(bound, key)) MapMethods.set(bound, key, FunctionMethods.bind(value, target));
+			return MapMethods.get(bound, key);
+		});
+	// The view is what a member's read answers with once it exists, so the trap reads it at call time — the
+	// member builder that chains on the view needs it, and the proxy does not exist until it is made.
+	const view = markSlothletProxy(
+		new NativeProxy(thenable, {
+			get(target, key) {
+				if (key === "then") {
+					let value;
+					try {
+						value = Reflect.get(target, key, target);
+					} catch (error) {
+						return onThen(error, target, true);
+					}
+					return onThen(value, target, false);
+				}
+				const value = Reflect.get(target, key, target);
+				if (typeof value !== "function" || fixed(key)) return value;
+				return memberOf(value, target, key, view);
+			}
+		})
+	);
+	return view;
+}
+
+/**
+ * What a synchronous call hands back for a hand-written thenable its target returned (#1369): a view of the
+ * thenable whose members are the thenable's own — its methods run on it, so private fields still resolve and
+ * a method that returns it chains on the view — and whose `then` — the one `await` calls — reacts to the
+ * thenable's own `then` at that moment, settling with what the call's reactions make of it. The view's `then`
+ * is built from the `then` each read answers with, so a member the object changes after the hand-out is read
+ * live, and the reactions fire once per hand-out: the first settlement runs them, and every later one settles
+ * with what the thenable's own `then` gives, as plain JS's second `await` does.
+ *
+ * The view is a Proxy, so a `then` that is a getter is read when it is asked for — as plain JS reads `then`
+ * at the `await`, and one job before it calls it. The view's `then` settles the way `await` would, once, and
+ * hands back what the caller's own callbacks make of it, as a Promise's `then` does: what a callback returns,
+ * the value or the error passed through when a callback is missing, and a rejection when only the reaction
+ * throws. A `then` that is a non-writable, non-configurable own property cannot be answered by a Proxy with
+ * anything but its own value (the engine's invariant), so no view can defer it: `onUnviewable` is called and
+ * undefined returned, and the caller reacts to the thenable as it is.
+ *
+ * @param {object} thenable - A thenable that is not a Promise of any kind.
+ * @param {function(*): *} onFulfilled - The call's fulfilled reaction; its return settles the await, a throw
+ *   rejects it. Runs once, at the first settlement.
+ * @param {function(*): *} onRejected - The call's rejected reaction; its return recovers, a throw rejects.
+ *   Runs once, at the first settlement.
+ * @param {function(): void} onUnviewable - Called when no view can defer the `then`.
+ * @returns {object|undefined} The view, or undefined when `onUnviewable` was called.
+ * @public
+ */
+export function deferThenableHandout(thenable, onFulfilled, onRejected, onUnviewable) {
+	// The call's reactions run once per hand-out: the first settlement of the view — the await that made it,
+	// or a contract of it — carries them, and every later one passes through. An object whose `then` turns
+	// out not to be callable has no `then` to run them at, so the read that answers the real value runs the
+	// fulfilled one instead, once.
+	let reactionsFired = false;
+	// The members handed back running on the object, kept with the function each was built from.
+	const bound = new Map();
+
+	/**
+	 * React to the thenable's own `then` once, the way `await` would: the first settlement wins, a later call
+	 * or a throw after one is ignored, and the reactions' outcome settles what the caller awaits.
+	 * @param {function} rawThen - The `then` the read answered with, as the read ran.
+	 * @param {object} target - The thenable the view fronts.
+	 * @param {function} resolve - Settles what the caller awaits.
+	 * @param {function} reject - Rejects what the caller awaits.
+	 * @param {function(*): *|undefined} reactionFulfilled - The call's fulfilled reaction, or undefined when
+	 *   this settlement runs after the call's reactions have fired once, and the value passes through.
+	 * @param {function(*): *|undefined} reactionRejected - The call's rejected reaction, or undefined when this
+	 *   settlement runs after the call's reactions have fired once, and the error is rethrown.
+	 * @returns {*} What the thenable's own `then` returned.
+	 * @private
+	 */
+	const runReaction = (rawThen, target, resolve, reject, reactionFulfilled, reactionRejected) => {
+		let settled = false;
+		const settle = (reaction) => (value) => {
+			if (settled) return;
+			settled = true;
+			try {
+				resolve(reaction(value));
+			} catch (error) {
+				reject(error);
+			}
+		};
+		// A settlement after the call's reactions have fired passes the value through and rethrows the error,
+		// as plain JS's second `await` settles with what the thenable's own `then` gives it.
+		const fulfilled = reactionFulfilled ?? ((value) => value);
+		const rejected =
+			reactionRejected ??
+			((error) => {
+				throw error;
+			});
+		try {
+			return FunctionMethods.call(rawThen, target, settle(fulfilled), settle(rejected));
+		} catch (error) {
+			// A throw from `then` after it settled is ignored, as `await` ignores it.
+			if (settled) return;
+			settled = true;
+			try {
+				resolve(rejected(error));
+			} catch (mapped) {
+				reject(mapped);
+			}
+		}
+	};
+
+	const view = thenableView(
+		thenable,
+		onUnviewable,
+		(value, target, threw) => {
+			if (threw) {
+				// The thenable's own `then` getter threw: the rejected reaction decides what the await settles
+				// with — its return recovers, and only its own throw rejects, as the then-throws path below does.
+				// The settlement goes to the caller's own resolve and reject as they come, the way the react
+				// below hands them on. It runs once per hand-out: a later await that reads a throwing getter
+				// again rejects with the error, as plain JS's second `await` does, without the reaction again.
+				return (resolve, reject) => {
+					if (reactionsFired) {
+						reject(value);
+						return;
+					}
+					reactionsFired = true;
+					try {
+						resolve(onRejected(value));
+					} catch (mapped) {
+						reject(mapped);
+					}
+				};
+			}
+			if (typeof value !== "function") {
+				// A `then` that is not callable settles the caller's await with the object itself, as plain JS
+				// does — the engine answers the read with the real value and resolves with the view. The call's
+				// fulfilled reaction runs once, here at the read, before that resolution: the after and always
+				// hooks it runs fire once, with the object.
+				if (!reactionsFired) {
+					reactionsFired = true;
+					onFulfilled(target);
+				}
+				return value;
+			}
+			return (thenFulfilled, thenRejected) => {
+				const reactionFulfilled = reactionsFired ? undefined : onFulfilled;
+				const reactionRejected = reactionsFired ? undefined : onRejected;
+				reactionsFired = true;
+				let observed;
+				const reacted = new Promise((resolve, reject) => {
+					observed = runReaction(value, target, resolve, reject, reactionFulfilled, reactionRejected);
+				});
+				// What the thenable's own `then` returned, when that is a thenable, is what a caller contracting
+				// the view's `then` settles through, as settleThenable hands it on (#607's kind preservation: a
+				// `then` that returns its own kind keeps it). Otherwise the reactions' outcome, registered through
+				// the promise's own registration — never read off `Promise.prototype`, so a `then` module code put
+				// there is never called.
+				return isThenable(observed) ? observed : pinnedThen(reacted, thenFulfilled, thenRejected);
+			};
+		},
+		(value, target, key, view) => {
+			// The constructor is handed on as it is: a view of it is not constructible, where plain
+			// JavaScript constructs the class. So is a class or a constructor function — anything with a
+			// `prototype` of its own that is no generator.
+			if (key === "constructor") return value;
+			const isMethod = Reflect.getOwnPropertyDescriptor(value, "prototype") === undefined || util.types.isGeneratorFunction(value);
+			if (!isMethod) return value;
+			// A method is handed back as a view of it whose `apply` calls it on the object — its own
+			// properties, its `name` and its `length` answer as plain JavaScript reads them on the method, and
+			// private fields still resolve — and a method that returns the object itself chains on the view,
+			// as plain JavaScript chains on the object. The view is kept with the function it was built from:
+			// an object that replaces one of its methods between the hand-out's reads is answered with the
+			// replacement.
+			const cached = MapMethods.get(bound, key);
+			if (cached && cached.raw === value) return cached.wrapped;
+			const wrapped = markSlothletProxy(
+				new NativeProxy(value, {
+					apply(method, ___thisArg, args) {
+						const out = Reflect.apply(method, target, args);
+						return out === target ? view : out;
+					}
+				})
+			);
+			MapMethods.set(bound, key, { raw: value, wrapped });
+			return wrapped;
+		}
+	);
+	return view;
 }
 
 /**
@@ -1794,7 +2039,8 @@ export class HookManager extends ComponentBase {
 	 * given, so the stage that called it cannot see that rejection. Whoever later settles on the thenable — an
 	 * outer hook, the wrapper, the caller's `await` — calls its `then` once, as it would without slothlet; the
 	 * view adds the record to that call. Its other members are the thenable's own, methods bound to it (once
-	 * each, so a method read twice is the same function) so private fields still resolve.
+	 * each, so a method read twice is the same function) so private fields still resolve. Built on
+	 * {@link thenableView}, the view maker {@link deferThenableHandout} shares.
 	 *
 	 * A Proxy must answer a read of a non-writable, non-configurable own property (a frozen object's) with its
 	 * own value. Such a member is handed out as it is; when it is `then`, no view is made at all, the thenable is
@@ -1802,36 +2048,21 @@ export class HookManager extends ComponentBase {
 	 * nothing recorded.
 	 */
 	recordRejections(thenable, record, onUnviewable) {
-		const fixed = (key) => {
-			const descriptor = Reflect.getOwnPropertyDescriptor(thenable, key);
-			return descriptor !== undefined && !descriptor.configurable && (!("value" in descriptor) || !descriptor.writable);
-		};
-		if (fixed("then")) {
-			onUnviewable();
-			return thenable;
-		}
-		const bound = new Map();
-		return markSlothletProxy(
-			new NativeProxy(thenable, {
-				get(target, key) {
-					const value = Reflect.get(target, key, target);
-					if (typeof value !== "function" || fixed(key)) return value;
-					if (key === "then") {
-						return (onFulfilled, onRejected) =>
-							Reflect.apply(value, target, [
-								onFulfilled,
-								(error) => {
-									record(error);
-									if (typeof onRejected === "function") return onRejected(error);
-									throw error;
-								}
-							]);
+		const view = thenableView(thenable, onUnviewable, (value, target, threw) => {
+			// A read of `then` that threw is rethrown, as every read of the view's members is.
+			if (threw) throw value;
+			if (typeof value !== "function") return value;
+			return (onFulfilled, onRejected) =>
+				Reflect.apply(value, target, [
+					onFulfilled,
+					(error) => {
+						record(error);
+						if (typeof onRejected === "function") return onRejected(error);
+						throw error;
 					}
-					if (!MapMethods.has(bound, key)) MapMethods.set(bound, key, FunctionMethods.bind(value, target));
-					return MapMethods.get(bound, key);
-				}
-			})
-		);
+				]);
+		});
+		return view === undefined ? thenable : view;
 	}
 
 	/**
