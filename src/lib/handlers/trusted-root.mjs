@@ -896,6 +896,7 @@ export function internals(consumer) {
 			"lib/handlers/context-live",
 			"lib/handlers/frame-placement",
 			"lib/handlers/unified-wrapper",
+			"lib/helpers/eventemitter-context",
 			"lib/runtime/runtime-livebindings",
 			"slothlet"
 		])
