@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:06:14-08:00 (1797703574)
+ *	@Last modified time: 2026-12-21T00:09:21-08:00 (1797840561)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -282,6 +282,51 @@ const MOUNTED_BY = Symbol("mountedBy");
  * @property {string|null} [created] - The module that created the member, when the run's module created it.
  * @private
  */
+
+/**
+ * What a node holds at a member, read from its own descriptor so that an accessor member runs no module code.
+ * @param {object} wrapper - The node.
+ * @param {string} key - The member's name.
+ * @returns {*} The member's value when it is a data member, otherwise undefined.
+ * @private
+ * @example
+ * heldMember(wrapper, "a"); // the node held at `a`, or undefined when `a` is an accessor
+ */
+function heldMember(wrapper, key) {
+	const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
+	return descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
+}
+
+/**
+ * Give a node the member another node holds: the accessor itself when it holds one, as a data member otherwise.
+ * @param {object} target - The node to give it to.
+ * @param {object} source - The node that holds it.
+ * @param {string} key - The member's name.
+ * @returns {void}
+ * @private
+ * @example
+ * carryMember(existingWrapper, nextWrapper, "a");
+ */
+function carryMember(target, source, key) {
+	const descriptor = Objects.getOwnPropertyDescriptor(source, key);
+	if (descriptor !== undefined && !("value" in descriptor)) {
+		Objects.defineProperty(target, key, {
+			__proto__: null,
+			get: descriptor.get,
+			set: descriptor.set,
+			enumerable: true,
+			configurable: true
+		});
+		return;
+	}
+	Objects.defineProperty(target, key, {
+		__proto__: null,
+		value: descriptor === undefined ? source[key] : descriptor.value,
+		writable: false,
+		enumerable: true,
+		configurable: true
+	});
+}
 
 /**
  * Manages runtime API component lifecycle (add/remove/reload).
@@ -2424,7 +2469,7 @@ export class ApiManager extends ComponentBase {
 		const userAssignedKeys = new Set();
 		for (let ofIndex = 0, ofList = existingChildKeys; ofIndex < ofList.length; ofIndex++) {
 			const k = ofList[ofIndex];
-			const w = resolveWrapper(existingWrapper[k]);
+			const w = resolveWrapper(heldMember(existingWrapper, k));
 			if (w?.____slothletInternal?.userAssigned) SetMethods.add(userAssignedKeys, k);
 		}
 
@@ -2537,14 +2582,7 @@ export class ApiManager extends ComponentBase {
 				// _recordReplaceShadows kept for a later restore stays as it is, records included.
 				const displacedDescriptor = Objects.getOwnPropertyDescriptor(existingWrapper, key);
 				const displaced = displacedDescriptor !== undefined && "value" in displacedDescriptor ? displacedDescriptor.value : undefined;
-				const childValue = nextWrapper[key];
-				Objects.defineProperty(existingWrapper, key, {
-					__proto__: null,
-					value: childValue,
-					writable: false,
-					enumerable: true,
-					configurable: true
-				});
+				carryMember(existingWrapper, nextWrapper, key);
 				const displacedWrapper = displaced === undefined ? null : resolveWrapper(displaced);
 				if (displacedWrapper !== null && !SetMethods.has(keptShadows, displacedWrapper)) releaseReplacedSubtree(displaced, keptShadows);
 			}
@@ -2559,19 +2597,12 @@ export class ApiManager extends ComponentBase {
 				const key = ofList[ofIndex];
 				const isInternal = isFrameworkReservedKey(key);
 				if (!isInternal && !Objects.hasOwn(existingWrapper, key)) {
-					const childValue = nextWrapper[key];
-					Objects.defineProperty(existingWrapper, key, {
-						__proto__: null,
-						value: childValue,
-						writable: false,
-						enumerable: true,
-						configurable: true
-					});
+					carryMember(existingWrapper, nextWrapper, key);
 				} else if (!isInternal) {
 					// Both existing and next have this key - recursively merge if both are wrappers
 					// Only recurse if the next child has children to merge (skip leaf wrappers)
-					const existingChild = existingWrapper[key];
-					const nextChild = nextWrapper[key];
+					const existingChild = heldMember(existingWrapper, key);
+					const nextChild = heldMember(nextWrapper, key);
 					if (this.isWrapperProxy(existingChild) && this.isWrapperProxy(nextChild)) {
 						// resolveWrapper always returns a wrapper for isWrapperProxy-validated proxies; ?? fallback is unreachable.
 						const syncWrapper_nextChildWrapper = /* v8 ignore next */ resolveWrapper(nextChild) ?? nextChild;
@@ -2662,11 +2693,11 @@ export class ApiManager extends ComponentBase {
 			existingWrapper.___adoptCallableImpl(nextWrapper.____slothletInternal.impl, true);
 			for (let ofIndex = 0, ofList = nextChildKeys; ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
-				const childValue = nextWrapper[key];
+				const childValue = heldMember(nextWrapper, key);
 				// Use hasOwnProperty to avoid matching ComponentBase prototype getters
 				if (Objects.hasOwn(existingWrapper, key)) {
 					// Both exist - recursively sync if both are wrappers (preserves wrapper identity)
-					const existingChild = existingWrapper[key];
+					const existingChild = heldMember(existingWrapper, key);
 					if (this.isWrapperProxy(existingChild) && this.isWrapperProxy(childValue)) {
 						// A namespace both modules contribute to merges RECURSIVELY (children coexist, deeper conflicts
 						// resolve the same way); a terminal leaf is replaced by the second module's wrapper. Replacing
@@ -2701,35 +2732,17 @@ export class ApiManager extends ComponentBase {
 							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID);
 						} else {
 							delete existingWrapper[key];
-							Objects.defineProperty(existingWrapper, key, {
-								__proto__: null,
-								value: childValue,
-								writable: false,
-								enumerable: true,
-								configurable: true
-							});
+							carryMember(existingWrapper, nextWrapper, key);
 						}
 					} else {
 						// A child that is not a wrapper on either side (a primitive a host write stored as it is) is
 						// overwritten outright.
 						delete existingWrapper[key];
-						Objects.defineProperty(existingWrapper, key, {
-							__proto__: null,
-							value: childValue,
-							writable: false,
-							enumerable: true,
-							configurable: true
-						});
+						carryMember(existingWrapper, nextWrapper, key);
 					}
 				} else {
 					// New key - add it
-					Objects.defineProperty(existingWrapper, key, {
-						__proto__: null,
-						value: childValue,
-						writable: false,
-						enumerable: true,
-						configurable: true
-					});
+					carryMember(existingWrapper, nextWrapper, key);
 				}
 			}
 		}
@@ -2799,7 +2812,7 @@ export class ApiManager extends ComponentBase {
 			// module's while it is live, though: what another module had under it is off the api, so that
 			// module owns none of it until the rollback puts it back.
 			if (SetMethods.has(nextSet, key)) {
-				const existingOwner = resolveWrapper(existingWrapper[key])?.____slothletInternal?.moduleID;
+				const existingOwner = resolveWrapper(heldMember(existingWrapper, key))?.____slothletInternal?.moduleID;
 				if (existingOwner != null && splitText(String(existingOwner), MODULE_ID_SEPARATOR)[0] !== moduleIDKey) {
 					ownership.shadowSubtree(`${containerPath}.${key}`, moduleIDKey);
 				}
@@ -2811,7 +2824,7 @@ export class ApiManager extends ComponentBase {
 			// A module replacing itself (a same-moduleID re-add / reload) genuinely drops the export —
 			// do not shadow it, or the removed export would wrongly reappear.
 			if (String(owner.moduleID) === moduleIDKey) continue;
-			const child = existingWrapper[key];
+			const child = heldMember(existingWrapper, key);
 			// A primitive stored by a write has no subtree to preserve.
 			if (!this.isWrapperProxy(child)) continue;
 			let list = MapMethods.get(this.state.replaceShadows, moduleIDKey);
@@ -5666,12 +5679,15 @@ export class ApiManager extends ComponentBase {
 		if (impl !== undefined) live.___setImpl(impl, moduleID);
 
 		const candidates = new Map();
+		// What the last source holds at each key by descriptor, so an accessor is carried as one and never read.
+		const candidateDescriptors = new Map();
 		for (let ofIndex = 0, ofList = sources; ofIndex < ofList.length; ofIndex++) {
 			const source = ofList[ofIndex];
 			for (let ofIndex = 0, ofList = childKeys(source); ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
 				if (!MapMethods.has(candidates, key)) MapMethods.set(candidates, key, []);
-				listPush(MapMethods.get(candidates, key), source[key]);
+				listPush(MapMethods.get(candidates, key), heldMember(source, key));
+				MapMethods.set(candidateDescriptors, key, Objects.getOwnPropertyDescriptor(source, key));
 			}
 		}
 		const readOnly = (value) => ({ __proto__: null, value, writable: false, enumerable: true, configurable: true });
@@ -5683,7 +5699,11 @@ export class ApiManager extends ComponentBase {
 			const liveChild = MapMethods.get(liveChildren, key)?.value;
 			const liveChildRaw = resolveWrapper(liveChild);
 			if (!liveChildRaw) {
-				listPush(layout, [key, readOnly(values[values.length - 1])]);
+				const lastDescriptor = MapMethods.get(candidateDescriptors, key);
+				listPush(layout, [
+					key,
+					lastDescriptor !== undefined && !("value" in lastDescriptor) ? lastDescriptor : readOnly(values[values.length - 1])
+				]);
 				continue;
 			}
 			const childSources = [];
@@ -7532,6 +7552,9 @@ export class ApiManager extends ComponentBase {
 		for (let ofIndex = 0, ofList = ownKeys; ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
 			try {
+				// An accessor member is the module's own, and is never read here: reading it runs module code.
+				const described = Objects.getOwnPropertyDescriptor(wrapper, key);
+				if (described !== undefined && !("value" in described)) continue;
 				// Read value from wrapper
 				const val = wrapper[key];
 
