@@ -149,6 +149,7 @@ const { isCallerLocked } = callerPinningInternals("lib/handlers/unified-wrapper/
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let trustedRootOwn,
+	refuseFixedAccessorDefinition,
 	fileNodes,
 	outerCallerCeiling,
 	hasOwn,
@@ -4412,6 +4413,24 @@ function borrowHostGate(slothlet, wrapper, depth = 1) {
 }
 
 /**
+ * Whether the language refuses a definition against a member a run holds fixed: the member is put on a plain object as the
+ * run holds it, and the definition is made there.
+ * @param {PropertyDescriptor|undefined} held - The member as the run holds it.
+ * @param {PropertyDescriptor} definition - The definition.
+ * @returns {boolean} True when the language refuses it.
+ * @private
+ *
+ * @example
+ * refusedAgainstHeld({ get() {}, enumerable: true, configurable: false }, { get() {} }); // true: a different getter
+ */
+function refusedAgainstHeld(held, definition) {
+	if (held === undefined || held.configurable || definition === null || typeof definition !== "object") return false;
+	const probe = {};
+	Reflect.defineProperty(probe, "held", held);
+	return !Reflect.defineProperty(probe, "held", definition);
+}
+
+/**
  * Build a full-isolation run's `self` (`run()` / `scope()` with `isolation: "full"`): the run's own api, as the run sees
  * it, before and after the run has a tree of its own.
  *
@@ -6146,6 +6165,31 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							: { op }
 				);
 			}
+			// The refusal of a definition that supplies a function and fixes the member is made here, on the definition as it was given
+			// (a missing `configurable` is taken as the node takes it), before anything is kept: the node is handed a definition that
+			// does not fix the member.
+			if (
+				op === "define" &&
+				!atInstanceRoot &&
+				payload !== null &&
+				typeof payload === "object" &&
+				node !== null &&
+				node !== undefined &&
+				nodeOpen(real)
+			)
+				refuseFixedAccessorDefinition(
+					slothlet,
+					ArrayMethods.join(parts, "."),
+					prop,
+					payload,
+					(typeof payload.get === "function" || typeof payload.set === "function") &&
+						// A definition the language refuses against the member as it is held (fixed and described differently) gets the
+						// language's answer, not the named refusal.
+						!refusedAgainstHeld(Reflect.getOwnPropertyDescriptor(shell, prop) ?? Reflect.getOwnPropertyDescriptor(real, prop), payload) &&
+						(node.___definitionFixes(real, prop, { __proto__: null, ...payload, writable: false }) ||
+							// A member the run's own view holds fixed keeps its `configurable` when the definition leaves it out.
+							(!("configurable" in payload) && Reflect.getOwnPropertyDescriptor(shell, prop)?.configurable === false))
+				);
 			if (op === "define" && !atInstanceRoot && payload !== null && typeof payload === "object" && payload.configurable === false) {
 				return runWrite(
 					node,
@@ -6873,6 +6917,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									}
 								}
 							}
+							// A definition that supplies a function and fixes the member is refused by name on a node that is open, also on a
+							// member the run already holds fixed, where a missing `configurable` is the one the member has.
+							if (
+								!closed() &&
+								descriptor !== null &&
+								typeof descriptor === "object" &&
+								(typeof descriptor.get === "function" || typeof descriptor.set === "function") &&
+								// A definition the language refuses against a member the run holds fixed gets the language's answer below.
+								!refusedAgainstHeld(Reflect.getOwnPropertyDescriptor(shell, prop), descriptor) &&
+								("configurable" in descriptor
+									? !descriptor.configurable
+									: Reflect.getOwnPropertyDescriptor(shell, prop)?.configurable === false)
+							)
+								refuseFixedAccessorDefinition(slothlet, ArrayMethods.join(parts, "."), prop, descriptor, true);
 							// A member the run fixed (`configurable: false`, held on the shell) takes only a definition an object would take
 							// there: a refused one changes nothing, so the view and what it reports stay as they were (#936).
 							if (!closed() && !fixedTakes(prop, descriptor)) return false;
@@ -8248,6 +8306,7 @@ export function RunLayer(Base) {
 					makerOf = methods.nodes.makerOf;
 					moduleObjectOf = methods.module.objectOf;
 					nodeOpen = methods.node.open;
+					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
 					nodeWrapperOf = methods.node.wrapperOf;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					assertOwnedWrite = methods.rules.assertOwnedWrite;

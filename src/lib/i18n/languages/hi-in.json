@@ -77,6 +77,8 @@
 		"HINT_RUN_LIFECYCLE_REFUSED": "यह कॉल इंस्टेंस की कॉपी को फिर से बनाएगा, उसे फिर से शुरू करेगा या उसे समाप्त करेगा, जो एक स्नैपशॉट नहीं करता। इसे किसी भी run() / scope() के बाहर चलने वाले कोड से माँगें; run द्वारा छोड़ा गया काम (टाइमर, प्रॉमिस़ श्रंखलाएँ, लिसनर) भीतर का ही गिना जाता है।",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "अनुमतियाँ चालू रहते हुए '{path}' को किसी ऑब्जेक्ट या फ़ंक्शन के साथ एक ही चरण में केवल-पठन और अपरिवर्तनीय रूप से परिभाषित नहीं किया जा सकता: उसे बिना जाँच के वैसे ही सौंपना पड़ेगा।",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "पहले सदस्य असाइन करें, फिर उसे लॉक करें: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
+		"PERMISSION_MEMBER_FIXED_ACCESSOR": "'{path}' को गेटर या सेटर के साथ और अपरिवर्तनीय रूप में एक ही चरण में परिभाषित नहीं किया जा सकता: उसके फ़ंक्शन बिना जाँच के वैसे ही सौंपने पड़ेंगे।",
+		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "पहले एक्सेसर परिभाषित करें, फिर उसे लॉक करें: Object.defineProperty(node, key, { get, set }); Object.defineProperty(node, key, { configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "मॉड्यूल निर्यात '{name}' एक आरक्षित नाम का उपयोग करता है और इसे लोड नहीं किया जा सकता।",
 		"HINT_MODULE_RESERVED_EXPORT": "आरक्षित निर्यात नाम फ़्रेमवर्क के अपने रैपर हैंडल हैं (___materialize, ____impl, ...), जिनसे ऐसा निर्यात हमेशा छिप जाएगा। निर्यात का नाम बदलें।",
 		"MODULE_THENABLE_EXPORT": "'{location}' में एक कॉल करने योग्य 'then' है, जिससे उसका API नोड await करने योग्य बन जाएगा, इसलिए इसे लोड नहीं किया जा सकता।",
