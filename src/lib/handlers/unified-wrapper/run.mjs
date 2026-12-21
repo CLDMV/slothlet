@@ -6444,6 +6444,36 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (parts.length !== 0) enforceCallAtPath(anchor, ArrayMethods.join(parts, "."), [value]);
 		};
 		/**
+		 * The receiver a node-held setter runs with, when the write's receiver is neither the view nor a node of its own
+		 * (#1516): the setter's `this` writes land on that receiver, where no trap of the node's sees them, so the
+		 * receiver the setter runs on stands in for one whose writes the node decides. A write on it meets the node's
+		 * write decision on the member's own path — the same check a write the node's own receiver makes meets when it
+		 * re-enters the run — and one it refuses throws from inside the setter, leaving the receiver as it was. A write
+		 * that passes lands on the receiver as the language's own write does, and a read answers through the receiver
+		 * untouched. A member the receiver deletes is not judged: a deletion reaches no member the receiver inherits, so
+		 * nothing of the node's changes and the language's own answer stands. The call itself is never refused here.
+		 * @param {object} receiver - The receiver the write was made on.
+		 * @returns {object} The receiver the setter runs with.
+		 */
+		const nodeWriteDecidedReceiver = (receiver) => {
+			if (receiver === view || resolveWrapper(receiver) !== null) return receiver;
+			const gate = real === undefined ? null : nodeWrapperOf(instanceNodeOf(real));
+			const anchor = gate ?? rootGate(slothlet);
+			// The path is this view's own: a node not loaded yet is held by its parent's wrapper, whose path is another member's.
+			const decide = (prop) => assertOwnedWriteAt(anchor, typeof prop === "string" ? concatLists(parts, [prop]) : parts);
+			return new NativeProxy(receiver, {
+				__proto__: null,
+				set(target, prop, value) {
+					decide(prop);
+					return Reflect.set(target, prop, value);
+				},
+				defineProperty(target, prop, descriptor) {
+					decide(prop);
+					return Reflect.defineProperty(target, prop, descriptor);
+				}
+			});
+		};
+		/**
 		 * Run a setter on a receiver as a node's accessor runs: as the module it belongs to, with the call check the node makes.
 		 * @param {Function} set - The setter.
 		 * @param {object} receiver - Its `this`.
@@ -6540,7 +6570,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					const holder = real === undefined ? null : nodeWrapperOf(instanceNodeOf(real));
 					if (holder !== null) assertOwnedWrite(holder, prop);
 					mayWriteSetter(prop, value);
-					runViewAccessor(node, node.set, receiver, [value]);
+					// The setter runs with the receiver as `this`, whose write no trap of the node's sees, so the writes it
+					// makes are decided as writes on the node as well (#1516).
+					runViewAccessor(node, node.set, nodeWriteDecidedReceiver(receiver), [value]);
 					return true;
 				}
 				const inherited = from === null ? undefined : inheritedAccessor(from, prop);
@@ -6571,7 +6603,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const holder = real === undefined ? null : nodeWrapperOf(instanceNodeOf(real));
 				if (holder !== null) assertOwnedWrite(holder, prop);
 				mayWriteSetter(prop, value);
-				runSetter(started.set, receiver, value);
+				// The setter runs with the receiver as `this`, whose write no trap of the node's sees, so the writes it
+				// makes are decided as writes on the node as well (#1516).
+				runSetter(started.set, nodeWriteDecidedReceiver(receiver), value);
 				return true;
 			}
 			const accessor = real === undefined || atInstanceRoot ? null : (viewAccessor(real, prop) ?? nodeHolds(prop));
@@ -6581,7 +6615,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const holder = real === undefined ? null : nodeWrapperOf(instanceNodeOf(real));
 				if (holder !== null) assertOwnedWrite(holder, prop);
 				mayWriteSetter(prop, value);
-				runViewAccessor(accessor, accessor.set, receiver, [value]);
+				// The setter runs with the receiver as `this`, whose write no trap of the node's sees, so the writes it
+				// makes are decided as writes on the node as well (#1516).
+				runViewAccessor(accessor, accessor.set, nodeWriteDecidedReceiver(receiver), [value]);
 				return true;
 			}
 			if (real !== undefined) return asUserCode(slothlet, () => forwardedTo(real, () => Reflect.set(real, prop, value, receiver)));
