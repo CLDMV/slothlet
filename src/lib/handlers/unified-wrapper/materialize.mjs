@@ -2063,6 +2063,9 @@ export function MaterializeLayer(Base) {
 				dropRefusedChanges(this);
 				// The records keyed by the module's own object (#1041) go with what it loaded: the next load records its own.
 				releaseModuleObjectNodes(this);
+				// The file index's references to what it loaded go with it too (#1236): the next load indexes its own, and a
+				// re-armed node left holding them grew the index by a reference per reload.
+				releaseLeafFileRefs(this);
 				this.___rearmChildren(freshNames);
 
 				// Clear implementation and reset state
@@ -2330,6 +2333,14 @@ export function MaterializeLayer(Base) {
 									replayStandInChanges(this, changeGeneration);
 									return;
 								}
+								// Invalidating the node moves its generation on, which hands the end of this load's bookkeeping to a
+								// load that will not come: the node is invalid, so the load ends here.
+								const invalidateHeld = () => {
+									this.___invalidate();
+									this.____slothletInternal.state.inFlight = false;
+									if (this.____slothletInternal.materializationPromise === ownPromise)
+										this.____slothletInternal.materializationPromise = null;
+								};
 								const segments = filterList(splitText(String(this.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== "");
 								const key = segments[segments.length - 1];
 								if (key !== undefined) {
@@ -2350,7 +2361,7 @@ export function MaterializeLayer(Base) {
 										// The holder's slot no longer holds this node and its scan does not name the key: the new file
 										// no longer exports this member, and the node reads as removed (#1302).
 										if (held !== this && (names === null || !SetMethods.has(names, key))) {
-											this.___invalidate();
+											invalidateHeld();
 											return;
 										}
 									}

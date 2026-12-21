@@ -270,6 +270,23 @@ function readWithoutMaterializing(proxy, inner, key) {
  */
 
 /**
+ * Invalidate the node a parked entry still holds (#1446): an entry a reload parked answers a live node, and a removal that
+ * drops the entry takes the node off the api with it, so a reference held to the node reads as removed as it does after
+ * a removal of a node the tree held.
+ * @param {object} entry - A record dropped by a removal.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * invalidateParkedEntry(removedEntry);
+ */
+function invalidateParkedEntry(entry) {
+	const descriptor = Objects.getOwnPropertyDescriptor(entry, "value");
+	if (descriptor === undefined || typeof descriptor.get !== "function") return;
+	resolveWrapper(entry.value)?.___invalidate();
+}
+
+/**
  * Tracks which modules own which API paths for hot reload and rollback
  * @class OwnershipManager
  * @extends ComponentBase
@@ -621,7 +638,10 @@ export class OwnershipManager extends ComponentBase {
 	parkLiveEntries(apiPath, node, plain, resolve) {
 		for (let ofIndex = 0, ofList = MapMethods.get(this.pathToModule, apiPath) ?? []; ofIndex < ofList.length; ofIndex++) {
 			const entry = ofList[ofIndex];
-			if (resolve(entry.value) !== node) continue;
+			// The record holds the node, or a shell another build of the path registered while the tree kept the node (a
+			// reload of the path itself): either way the path's node is the one the record answers from now on.
+			const recorded = resolve(entry.value);
+			if (recorded !== node && recorded?.____slothletInternal.apiPath !== apiPath) continue;
 			const ref = new WeakRef(node);
 			Objects.defineProperty(entry, "value", {
 				__proto__: null,
@@ -898,8 +918,10 @@ export class OwnershipManager extends ComponentBase {
 			// reference held to the node would read as replaced before its load ever ran. A collected
 			// node's record answers the plain value, and the registration writes the new one over it.
 			const parkedDescriptor = Objects.getOwnPropertyDescriptor(existingEntry, "value");
-			const parkedAlive =
-				parkedDescriptor !== undefined && typeof parkedDescriptor.get === "function" && resolveWrapper(existingEntry.value) !== null;
+			// A node the new file dropped is invalid: its record is stale, and the registration writes over it.
+			const parkedNode =
+				parkedDescriptor !== undefined && typeof parkedDescriptor.get === "function" ? resolveWrapper(existingEntry.value) : null;
+			const parkedAlive = parkedNode !== null && parkedNode.____slothletInternal.invalid !== true;
 			if (value !== undefined && !parkedAlive) {
 				existingEntry.value = value;
 			}
@@ -1316,6 +1338,7 @@ export class OwnershipManager extends ComponentBase {
 		const wasCurrent = stack[index] === this.#currentEntry(stack);
 		const unpacked1 = listSplice(stack, index, 1),
 			removed = unpacked1[0];
+		invalidateParkedEntry(removed);
 		const removedModuleId = removed.moduleID;
 		// The removal is a load of the removed module's own registrations: what its getters ran, or what a caller was
 		// told, holds no more (#1606).
@@ -1377,6 +1400,7 @@ export class OwnershipManager extends ComponentBase {
 			if (!StringMethods.startsWith(path, prefix)) continue;
 			for (let ofIndex = 0, ofList = stack; ofIndex < ofList.length; ofIndex++) {
 				const entry = ofList[ofIndex];
+				invalidateParkedEntry(entry);
 				const pathSet = MapMethods.get(this.moduleToPath, entry.moduleID);
 				// register(), removePath() and unregister() update pathToModule and moduleToPath together, so a module listed
 				// at a path has that path in its set; the check guards maps left out of step.
