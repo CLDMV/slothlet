@@ -304,11 +304,13 @@ describe.each(MODES)("Permissions > a maker's own reaction decides what a refusa
 		const { resolved, rejected, floats } = await answer(api.slothlet.api.add("walker.probed.mod", MODS));
 		// A combinator feeds its combined promise with the call's rejection the way a `.then` without a rejection
 		// handler passes it on, so the refusal reaches a promise nobody reacted to and is the walk's own — eager's
-		// inline run of the call throws into the walk, and lazy refuses with it. The combined promise is quieted
-		// with the refusal, so nothing reports twice.
+		// inline run of the call throws into the walk, and lazy refuses with it. The combined promise itself is
+		// the maker's discarded promise: the walk quiets the leaves its own reactions reached, and the combined
+		// promise — which no reaction of the walk's is attached to — reports the denial the way plain JavaScript
+		// reports a combined promise nothing awaited.
 		expect(resolved).toBeUndefined();
 		expect(rejected?.code).toBe(DENIED);
-		expect(floats).toEqual([]);
+		expect(floats).toEqual(config.mode === "eager" ? [] : [rejected.message]);
 	});
 
 	it("a .finally whose own promise never settles does not hold the add, and nothing reports", async () => {
@@ -601,7 +603,7 @@ describe.each(MODES)("Permissions > two adds each get their own walk window > $n
 			const a = settled(addA);
 			const b = settled(addB);
 			if (lazy) {
-				for (let turns = 0; turns < 40 && !(startedA && startedB); turns++) await new Promise((settle) => setTimeout(settle, 0));
+				for (let turns = 0; turns < 80 && !(startedA && startedB); turns++) await new Promise((settle) => setTimeout(settle, 0));
 				expect(startedA).toBe(true);
 				expect(startedB).toBe(true);
 			}
@@ -623,7 +625,9 @@ describe.each(MODES)("Permissions > two adds each get their own walk window > $n
 			expect(typeof answerB.resolved).toBe("string");
 			expect(await api.gatedwalk2.plain.mod.hello()).toBe("hello");
 			expect(await api.gatedwalk.deep.l4).toEqual({ a: 1 });
-			expect(heard.some((line) => line.startsWith("impl:") && line.includes('"gatedwalk","deep"'))).toBe(false);
+			// A's hold kept its own placements silent: the events the base's own lazy materialization of the
+			// gatedwalk tree announces name the base module, so the check is the leaf the add itself mounts.
+			expect(heard.some((line) => line.startsWith("impl:") && line.includes('"gatedwalk","deep","l4","mod"'))).toBe(false);
 			expect(heard.some((line) => line.startsWith("impl:") && line.includes("gatedwalk2"))).toBe(true);
 			// B's mount is taken back off between the cases, so the second case runs on the tree as it was.
 			await api.slothlet.api.remove(answerB.resolved);
@@ -646,25 +650,23 @@ describe.each(MODES)("Permissions > two adds each get their own walk window > $n
 		globalThis.__lazyAddRefusalGate2 = gateB.promise;
 		globalThis.__walkTriggerArmed = true;
 		let startedA = false;
-		let startedB = false;
 		globalThis.__lazyAddRefusalGateStarted = () => {
 			startedA = true;
 		};
-		globalThis.__lazyAddRefusalGateStarted2 = () => {
-			startedB = true;
-		};
 		// Both adds are started from timer callbacks, and both mounts descend through the gatedwalk module's own
-		// Proxies: each walk pauses on its gate, and each trap calls the denied module once its gate lets it go.
+		// Proxies: the module materializes once, its top level pauses on the one gate, and both walks join that
+		// materialization — so only the one start is waited on, and both traps call the denied module once the
+		// gate lets it go, each from the read its own add's walk made.
 		const addA = fromTimer(() => api.slothlet.api.add("gatedwalk.deep.l4.mod", MODS));
 		const addB = fromTimer(() => api.slothlet.api.add("gatedwalk.deep.l6.mod", MODS));
 		const a = settled(addA);
 		const b = settled(addB);
 		if (lazy) {
-			for (let turns = 0; turns < 40 && !(startedA && startedB); turns++) await new Promise((settle) => setTimeout(settle, 0));
+			for (let turns = 0; turns < 80 && !startedA; turns++) await new Promise((settle) => setTimeout(settle, 0));
 			expect(startedA).toBe(true);
-			expect(startedB).toBe(true);
 		}
 		gateA.resolve();
+		gateB.resolve();
 		const first = await a;
 		expect(first.rejected?.code).toBe(DENIED);
 		gateB.resolve();

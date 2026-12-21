@@ -531,13 +531,15 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		globalThis.__walkTriggerArmed = false;
 		expect(rejected?.code).toBe(DENIED);
 		expect(floats).toEqual([]);
-		// The keys the add had succeeded come back off the root: the new key is gone, and the key it replaced
-		// under forceOverwrite is taken back off with the mount — a member no owner is registered under is not
-		// restored yet, the way api.remove leaves such a member (#1881) — so the root holds neither value.
+		// The add refuses before it lands anything: the builder's own read of the mounted content runs the
+		// Proxy's trap, whose call the rules deny, and the refusal meets the add inside its build — nothing
+		// the add placed has gone live, so the root keeps the host's own values exactly as they were. The
+		// replaced-member rollback this row was written to pin is unreachable through this trigger (the
+		// builder's read fires it first); the gatedwalk rows pin that rollback.
 		expect(api.keep).toBeUndefined();
-		expect(await api.held).toBeUndefined();
-		expect(await ownerOf("held")).toBe(null);
-		// The rollback announces nothing: no removal of a key it took back, no change of the one it restored.
+		expect(await api.held).toEqual({ prior: 1 });
+		expect(await ownerOf("held")).toBe("base_slothlet");
+		// The refused add announces nothing: no removal of a key it took back, no change of the one it holds.
 		expect(eventAt(heard, "impl:removed", ["keep"])).toBe(false);
 		expect(eventAt(heard, "impl:changed", ["held"])).toBe(false);
 		expect(eventAt(heard, "impl:removed", ["held"])).toBe(false);
@@ -566,12 +568,14 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		globalThis.__walkTriggerArmed = false;
 		expect(rejected?.code).toBe(DENIED);
 		expect(floats).toEqual([]);
-		// The keys the add had succeeded come back off the root: the new key is gone, and the key it replaced
-		// under forceOverwrite is taken back off with the mount — a member no owner is registered under is not
-		// restored yet, the way api.remove leaves such a member (#1881) — so the root holds neither value.
+		// The add refuses with the denial of the call the builder's own read of the mounted content's Proxy
+		// made — the read queues it behind the load in lazy, and the walk's own read of the mounted subtree
+		// collects the call the read's code queues — and nothing the add placed has gone live, so the root
+		// keeps the host's own values exactly as they were. The replaced-member rollback this row was written
+		// to pin is unreachable through this trigger; the gatedwalk rows pin that rollback.
 		expect(api.keep).toBeUndefined();
-		expect(await api.held).toBeUndefined();
-		expect(await ownerOf("held")).toBe(null);
+		expect(await api.held).toEqual({ prior: 1 });
+		expect(await ownerOf("held")).toBe("base_slothlet");
 		// The refused add announced nothing (#1724).
 		expect(heard).toEqual([]);
 	});
