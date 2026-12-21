@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T15:54:34-08:00 (1797810874)
+ *	@Last modified time: 2026-12-21T00:04:02-08:00 (1797840242)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,7 +27,8 @@
  * answers a class instance whose `code` accessor answers it, `flicker` answers one of two functions by a flip) beside
  * the hands (`hand`, `hand2`, `bound`); `nsd` holds the same function and promise as data members, beside its own
  * hands; `nsdn` holds the function as data beneath data; `nsdi` holds a class instance whose accessor answers it;
- * `user` is the module the rows deny; `other` reads what no rule names; `who` calls what it is handed. The holder's
+ * `user` is the module the rows deny, `user2` the second one some rows deny beside it; `other` reads what no rule
+ * names; `who` calls what it is handed; `extra` is what a row merges onto the getters' mount between two calls. The holder's
  * functions are no member of any module's api, so a handed-out one is a function slothlet cannot name.
  *
  * @module tests/vitests/suites/permissions/unread-getter-resolution
@@ -128,6 +129,45 @@ describe.each(getMatrixConfigs({}))("a denied module's unread getters > Config: 
 		}
 	);
 
+	it.each(TWINS)("%s: a second denied module's call is refused by the getter's own throw", async (_twin, denied, mount, hand, member) => {
+		await load(
+			{
+				mode: "on",
+				policy: "allow",
+				rules: [
+					{ caller: "user.**", target: denied, effect: "deny" },
+					{ caller: "user2.**", target: denied, effect: "deny" }
+				]
+			},
+			mount,
+			"user",
+			"user2"
+		);
+		state().throwing.go = true;
+		await api.user.take("kept", mount, hand);
+		expect(await api.user.call("kept")).toBe(DENIED);
+		expect(runs(member)).toBe(mount === "ns" ? 1 : 0);
+		// The throw is the getter's own record, not one caller's memory of it: the second denied module's call
+		// of the same hand is refused by it, and the getter is not run again.
+		await api.user2.take("kept", mount, hand);
+		expect(await api.user2.call("kept")).toBe(DENIED);
+		expect(runs(member)).toBe(mount === "ns" ? 1 : 0);
+	});
+
+	it.each(TWINS)("%s: a rule added between calls never lifts the getter's own throw", async (_twin, denied, mount, hand, member) => {
+		await load({ mode: "on", policy: "allow", rules: [{ caller: "user.**", target: denied, effect: "deny" }] }, mount, "user");
+		state().throwing.go = true;
+		await api.user.take("kept", mount, hand);
+		expect(await api.user.call("kept")).toBe(DENIED);
+		expect(runs(member)).toBe(mount === "ns" ? 1 : 0);
+		// A rule that names neither the caller nor the module moves the rule epoch alone: the throw still refuses,
+		// and the getter is not run again.
+		api.slothlet.permissions.rules.add({ caller: "other.**", target: "base.**", effect: "deny" });
+		await api.user.take("kept2", mount, hand);
+		expect(await api.user.call("kept2")).toBe(DENIED);
+		expect(runs(member)).toBe(mount === "ns" ? 1 : 0);
+	});
+
 	it("a promise a getter answers is not followed, and its rejection is handled", async () => {
 		await load({ mode: "on", policy: "allow", rules: [{ caller: "user.**", target: "ns.pgo", effect: "deny" }] }, "ns", "user");
 		await api.user.take("kept", "ns", "hand");
@@ -194,6 +234,40 @@ describe.each(getMatrixConfigs({}))("a denied module's unread getters > Config: 
 			expect(runs(member)).toBe(mount === "ns" ? 2 : 0);
 		}
 	);
+
+	it.each(TWINS)("%s: a merge add onto the mount between calls runs the getter no more", async (_twin, denied, mount, hand, member) => {
+		await load({ mode: "on", policy: "allow", rules: [{ caller: "user.**", target: denied, effect: "deny" }] }, mount, "user");
+		await api.user.take("kept", mount, hand);
+		expect(await api.user.call("kept")).toBe(DENIED);
+		expect(runs(member)).toBe(mount === "ns" ? 1 : 0);
+		// Another module merging onto the same mount is no load of the getter's module's own registrations: the
+		// getter's answer stands, and the refusal with it.
+		await api.slothlet.api.add(mount, path.join(FIXTURE, "extra"), { id: "extra", collision: "merge" });
+		await api.user.take("kept2", mount, hand);
+		expect(await api.user.call("kept2")).toBe(DENIED);
+		expect(runs(member)).toBe(mount === "ns" ? 1 : 0);
+	});
+
+	it.each(TWINS)("%s: a reload under a frozen clock counts the new getter", async (_twin, denied, mount, hand, member) => {
+		api = await slothlet({
+			...config,
+			base: path.join(FIXTURE, "base"),
+			silent: true,
+			clock: { now: () => 1000 },
+			permissions: { mode: "on", policy: "allow", rules: [{ caller: "user.**", target: denied, effect: "deny" }] }
+		});
+		await api.slothlet.api.add(mount, path.join(FIXTURE, mount), { id: mount });
+		await api.slothlet.api.add("user", path.join(FIXTURE, "user"), { id: "user" });
+		await api.user.take("kept", mount, hand);
+		expect(await api.user.call("kept")).toBe(DENIED);
+		expect(runs(member)).toBe(mount === "ns" ? 1 : 0);
+		// The reload replaced the module's own registrations: the getter the node holds now ran once, whatever the
+		// frozen clock says, and what it answers decides the call.
+		await api.slothlet.api.reload(mount);
+		await api.user.take("kept2", mount, hand);
+		expect(await api.user.call("kept2")).toBe(DENIED);
+		expect(runs(member)).toBe(mount === "ns" ? 2 : 0);
+	});
 
 	it("a getter beneath another getter runs both, and the call is refused", async () => {
 		await load({ mode: "on", policy: "allow", rules: [{ caller: "user.**", target: "ns.outer.inner", effect: "deny" }] }, "ns", "user");
