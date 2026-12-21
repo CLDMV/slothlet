@@ -167,7 +167,8 @@ let trustedRootOwn,
 	madeOriginal,
 	answerNode,
 	answerNodesBelow,
-	STAND_IN_RECORDS;
+	STAND_IN_RECORDS,
+	moduleHandedOf;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -1855,18 +1856,6 @@ function unresolvedLeafOf(slothlet, original, from, readers = null) {
 	if (typeof moduleID !== "string" || moduleID === "") return undefined;
 	const epoch = permissionManager.ruleEpoch;
 	const version = permissionManager.unreadModuleVersion(moduleID);
-	// What a caller was told is asked before anything of the module's unread getters is derived (#1606): the caller
-	// to ask for is the one the gate names — the hand-out's reader, whose stand-in every call of it runs for — or,
-	// when the gate holds none, the caller the readers name. The running code's identity, with the ceilings its
-	// call resolves, is looked up only when nothing was told yet and the module's getters could refuse an answer:
-	// what it was told decides without them.
-	const told = hint ?? (readers === null ? null : readers[0]) ?? null;
-	if (told !== null) {
-		const toldID = String(told.____slothletInternal?.moduleID ?? "");
-		if (toldID === moduleID) return undefined;
-		const memo = permissionManager.unreadMemoGet(toldID, moduleID, epoch, version);
-		if (memo !== undefined) return memo.refuse === null ? undefined : { refuse: memo.refuse };
-	}
 	const unread = unreadGettersOf(slothlet, from, moduleID, epoch, version);
 	if (unread.records.length === 0 || !unread.matters) return undefined;
 	const identity = readers === null ? slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID) : null;
@@ -1972,15 +1961,17 @@ function resolveUnreadGetters(slothlet, raw, from, moduleID, epoch, version, rec
 }
 
 /**
- * The module that handed a function out (#1606): the one the caller's view of it crossed out as from, or the maker
- * of the stand-in that stands for it. Null when none of the instance's modules handed it over.
+ * The module that handed a function out (#1606): the one the caller's view of it crossed out as from, the maker of
+ * the stand-in that stands for it, or — under `permissions.caller.attribution: "fast"`, where no stand-in is made —
+ * the module the hand-out of the function was recorded as (see `moduleHandedOf`). Null when none of the instance's
+ * modules handed it over.
  *
  * @param {*} value - The function as the caller holds it.
  * @returns {object|null} The module's wrapper, or null.
  * @private
  */
 function handedFrom(value) {
-	return WeakMapMethods.get(CROSSINGS, value)?.from ?? WeakMapMethods.get(STAND_IN_RECORDS, value)?.owner ?? null;
+	return WeakMapMethods.get(CROSSINGS, value)?.from ?? WeakMapMethods.get(STAND_IN_RECORDS, value)?.owner ?? moduleHandedOf(value) ?? null;
 }
 
 /**
@@ -3267,6 +3258,7 @@ export function RulesLayer(Base) {
 					answerNode = methods.values.answerNode;
 					answerNodesBelow = methods.values.answerNodesBelow;
 					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
+					moduleHandedOf = methods.membrane.moduleHandedOf;
 					capturedViewShadows = methods.captured.viewShadows;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
 					hasOwn = methods.has.own;
