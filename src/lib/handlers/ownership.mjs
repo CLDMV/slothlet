@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T23:58:33-08:00 (1797839913)
+ *	@Last modified time: 2026-12-21T14:31:21-08:00 (1797892281)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1835,8 +1835,8 @@ export class OwnershipManager extends ComponentBase {
 	/**
 	 * Snapshot the ownership stacks at and under an api path, before a reload rebuilds a module there.
 	 * @param {string} apiPath - The reloaded module's endpoint ("" or "." for the root).
-	 * @returns {Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} Each path's stack, in order,
-	 *   with every entry's merge-loss flag as it was.
+	 * @returns {Map<string, Array<{entry: Object, isMergeLoss: boolean, value: *}>>} Each path's stack, in order,
+	 *   with every entry's merge-loss flag and value as they were.
 	 * @public
 	 *
 	 * @description
@@ -1855,7 +1855,7 @@ export class OwnershipManager extends ComponentBase {
 				MapMethods.set(
 					snapshot,
 					path,
-					mapList(stack, (entry) => ({ entry, isMergeLoss: entry.isMergeLoss }))
+					mapList(stack, (entry) => ({ entry, isMergeLoss: entry.isMergeLoss, value: entry.value }))
 				);
 			}
 		}
@@ -1897,8 +1897,11 @@ export class OwnershipManager extends ComponentBase {
 		for (const ofEntry of mapEntries(snapshot)) {
 			const path = ofEntry[0],
 				prior = ofEntry[1];
-			if (SetMethods.has(moduleIDs, this.snapshotOwner(prior))) continue;
 			const stack = MapMethods.get(this.pathToModule, path);
+			// A path a reloaded module owned is left as the rebuild registered it, unless the rebuilt modules still hold the
+			// kind of value they held: then the same modules still win it, and a rebuild that registered each module afresh
+			// must not decide it again.
+			if (SetMethods.has(moduleIDs, this.snapshotOwner(prior)) && !(stack && this.#holdsSameKinds(prior, moduleIDs))) continue;
 			if (!stack) continue;
 			const kept = filterList(prior, ({ entry }) => ArrayMethods.includes(stack, entry));
 			const keptEntries = setFrom(mapList(kept, ({ entry }) => entry));
@@ -1920,6 +1923,38 @@ export class OwnershipManager extends ComponentBase {
 				)
 			);
 		}
+	}
+
+	/**
+	 * Whether every rebuilt module's entry at a path holds the kind of value (function, object, or one value with no
+	 * members) it held in a {@link OwnershipManager#snapshotStacks} snapshot.
+	 * @param {Array<{entry: Object, isMergeLoss: boolean, value: *}>} prior - One path's snapshotted stack.
+	 * @param {Set<string>} moduleIDs - The modules rebuilt in this reload cycle.
+	 * @returns {boolean} True when none of them changed kind.
+	 * @private
+	 */
+	#holdsSameKinds(prior, moduleIDs) {
+		const kindOf = (value) => (typeof value === "function" ? "function" : value !== null && typeof value === "object" ? "object" : "leaf");
+		return ArrayMethods.every(prior, ({ entry, value }) => {
+			if (!SetMethods.has(moduleIDs, entry.moduleID) || value === undefined || entry.value === undefined) return true;
+			return kindOf(value) === kindOf(entry.value);
+		});
+	}
+
+	/**
+	 * Set the value a module's entry holds at a path, as the module's own build or the module's own write left it.
+	 * @param {string} moduleID - The module.
+	 * @param {string} apiPath - The path.
+	 * @param {*} value - The value the entry holds.
+	 * @returns {void}
+	 * @public
+	 */
+	setEntryValue(moduleID, apiPath, value) {
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		const entry = stack == null ? undefined : ArrayMethods.find(stack, (candidate) => candidate.moduleID === moduleID);
+		if (!entry) return;
+		entry.value = value;
+		entry.frontsUserProxy = value !== undefined && value !== null && typeof value === "object" && frontsUserProxy(value);
 	}
 
 	/**
