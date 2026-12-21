@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:51:58-08:00 (1797713518)
+ *	@Last modified time: 2026-12-21T08:03:56-08:00 (1797869036)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1863,7 +1863,10 @@ export class ApiManager extends ComponentBase {
 			const at = ArrayMethods.join(copyList(parts, 0, length), ".");
 			const stack = filterList(
 				ownership.getPathHistory(at),
-				(entry) => inFlight === null || String(entry.moduleID) !== inFlight.moduleID || MapMethods.has(inFlight.prior, at)
+				(entry) =>
+					// A host-absent entry (a tombstone, #1710) is nobody's and holds nothing: it is no registration,
+					// so the walk climbs past its path to the ancestor that answers for it, as for an empty stack.
+					entry.absent !== true && (inFlight === null || String(entry.moduleID) !== inFlight.moduleID || MapMethods.has(inFlight.prior, at))
 			);
 			if (length < parts.length) {
 				const fronting = filterList(stack, (entry) => entry.frontsUserProxy === true && !entry.isMergeLoss && !entry.shadowedBy);
@@ -6226,8 +6229,11 @@ export class ApiManager extends ComponentBase {
 								return childOwner && childOwner.moduleID !== moduleIDKey;
 							}));
 
-				// Only rollback if there's an owner AND it's not the module being removed
-				if (currentOwner && currentOwner.moduleID !== moduleIDKey) {
+				// Only rollback if there's an owner AND it's not the module being removed, and what it records is
+				// still live: a host delete standing over the path retired it (#1710), and the path stays absent
+				// (its tree member is already gone, or goes with the deletions below) instead of restoring to the
+				// delete. The ownership stacks keep the tombstone and the retired entries for later adds.
+				if (currentOwner && currentOwner.moduleID !== moduleIDKey && this.slothlet.handlers.ownership?.isHostAbsent?.(path) !== true) {
 					// Has different owner → rollback to current owner
 					listPush(pathsToRollback, {
 						apiPath: path,

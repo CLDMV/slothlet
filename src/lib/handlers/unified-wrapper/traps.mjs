@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T06:19:00-08:00 (1797689940)
+ *	@Last modified time: 2026-12-21T08:04:01-08:00 (1797869041)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5284,6 +5284,23 @@ export function TrapsLayer(Base) {
 						if (descriptor?.configurable) {
 							delete wrapper[prop];
 						}
+					}
+
+					// The host's delete leaves the member absent on the ownership stack (#1710): an absent entry (a
+					// tombstone) stacks over what the delete retired, so a removal unwinding to it leaves the path
+					// absent instead of restoring the retired entries, and a re-add or a host write-back stacks above
+					// it. A delete a permission refused was thrown out above; the framework's own removals (a mount
+					// taken off the node) and a run's tree leave the stack alone. A removal the framework makes
+					// through the root proxy holds the proxy, not this node (see noteRootWrite), so the root proxy's
+					// own record is checked with the node's.
+					if (
+						isOwnMember &&
+						!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+						!MapMethods.has(FRAMEWORK_WRITES, wrapper.____slothlet.boundApi) &&
+						!inRunTree(wrapper)
+					) {
+						const nodePath = String(wrapper.____slothletInternal.apiPath ?? "");
+						wrapper.____slothlet.handlers?.ownership?.recordHostDelete?.(nodePath === "" ? String(prop) : `${nodePath}.${String(prop)}`);
 					}
 
 					// A function impl's own fixed property (a function's `prototype`, a class's `prototype`) cannot
