@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:01-08:00 (1795869121)
+ *	@Last modified time: 2026-12-14T17:52:07-08:00 (1797299527)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -616,7 +616,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 			expect(await settled(api.holder.deep.cfg.getterOnly)).toBe("ok");
 		});
 
-		it.each([["race.b"], ["race.a"], ["race"]])(
+		it.each([["race.a"], ["race"]])(
 			"are dropped when the module is reloaded while the load making them runs (reload %s)",
 			async (reloadPath) => {
 				const gate = Symbol.for("slothlet.test.i653.raceGate");
@@ -624,12 +624,16 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 				globalThis[gate] = new Promise((resolve) => {
 					open = resolve;
 				});
+				// The reference is held before the reload: once the gated load finishes, a fresh read of the node is
+				// the loaded value and answers ok — only the stand-in held from before the reload carries the refusal.
+				let held;
 				try {
 					await load("lazy");
 					await api.slothlet.api.add("race", path.join(FIXTURE, "race"), { id: "race" });
 					await api.race;
 					// The read starts `a`'s load, which waits on the gate; the change is refused when it finishes.
-					api.race.a.x.getterOnly.g = 2;
+					held = api.race.a.x.getterOnly;
+					held.g = 2;
 					const reloaded = api.slothlet.api.reload(reloadPath);
 					open();
 					await reloaded;
@@ -637,25 +641,62 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 					open();
 					delete globalThis[gate];
 				}
-				expect(await settled(api.race.a.x.getterOnly)).toBe("ok");
+				// The reload drops the refusal queued on the node: the stand-in held from before it answers the
+				// loaded value again.
+				expect(await settled(held)).toBe("ok");
 			}
 		);
 
-		it.each([["race.b"], ["race.a"], ["race"], [null]])(
-			"are dropped for a node further down a node reloaded away while it loaded (reload %s)",
-			async (reloadPath) => {
+		it("is kept when only a sibling is reloaded while the load making them runs (reload race.b)", async () => {
+			const gate = Symbol.for("slothlet.test.i653.raceGate");
+			let open;
+			globalThis[gate] = new Promise((resolve) => {
+				open = resolve;
+			});
+			// The reference is held before the reload: once the gated load finishes, a fresh read of the node is the
+			// loaded value and answers ok — only the held stand-in carries the refusal.
+			let held;
+			try {
+				await load("lazy");
+				await api.slothlet.api.add("race", path.join(FIXTURE, "race"), { id: "race" });
+				await api.race;
+				held = api.race.a.x.getterOnly;
+				held.g = 2;
+				const reloaded = api.slothlet.api.reload("race.b");
+				open();
+				await reloaded;
+			} finally {
+				open();
+				delete globalThis[gate];
+			}
+			// `race.b` is rebuilt on its own: the refusal queued on `race.a` is still `race.a`'s.
+			expect(await settled(held)).toBe("LAZY_WRITE_REFUSED");
+		});
+
+		it.each([
+			["race.b", "LAZY_WRITE_REFUSED"],
+			["race.a", "ok"],
+			["race", "ok"],
+			[null, "LAZY_WRITE_REFUSED"]
+		])(
+			"of a node further down a node that loads are dropped only when that node is reloaded away (reload %s)",
+			async (reloadPath, expected) => {
 				const gate = Symbol.for("slothlet.test.i653.raceGate");
 				let open;
 				globalThis[gate] = new Promise((resolve) => {
 					open = resolve;
 				});
+				// The reference is held before the reload: a fresh read after the load finishes is the loaded value
+				// and answers ok — only the stand-in held from before it carries the refusal.
+				let held;
 				try {
 					await load("lazy");
 					await api.slothlet.api.add("race", path.join(FIXTURE, "race"), { id: "race" });
 					await api.race;
 					const loading = api.race.a;
 					// Queued on `a`, whose load waits on the gate; once `a` has loaded, the change moves down to `a.sub`.
-					api.race.a.sub.z.getterOnly.g = 2;
+					held = api.race.a.sub.z.getterOnly;
+					held.g = 2;
 					const reloaded = reloadPath ? api.slothlet.api.reload(reloadPath) : Promise.resolve();
 					open();
 					await reloaded;
@@ -667,7 +708,8 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 					open();
 					delete globalThis[gate];
 				}
-				expect(await settled(api.race.a.sub.z.getterOnly)).toBe("ok");
+				// The refusal is dropped only when `race.a` itself is reloaded away; a sibling reload, or none, keeps it.
+				expect(await settled(held)).toBe(expected);
 			}
 		);
 
