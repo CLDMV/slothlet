@@ -2288,7 +2288,9 @@ export function MaterializeLayer(Base) {
 								// catches invalidation BEFORE materialization starts, not while it's in flight.
 								// Re-checking here stops a rejected candidate's materializeFunc from applying
 								// its result at all, even when it calls this setter synchronously (#372 review).
-								if (this.____slothletInternal.invalid) {
+								// A reload that re-armed the node while it loaded moves the generation on (#653):
+								// the old file's value is not this node's any more (#1446).
+								if (this.____slothletInternal.invalid || this.____slothletInternal.changeGeneration !== changeGeneration) {
 									UnifiedWrapper._uncountUnappliedImpl(value);
 									return false;
 								}
@@ -2301,6 +2303,12 @@ export function MaterializeLayer(Base) {
 
 							// Same in-flight invalidation as lazy_setImpl above — re-check after the await in
 							// case invalidation happened while materializeFunc was running (#372 review).
+							// A reload that re-armed the node while it loaded moves the generation on (#653): the old
+							// load's value is refused, and the await follows the node's new load instead (#1446).
+							if (this.____slothletInternal.changeGeneration !== changeGeneration) {
+								UnifiedWrapper._uncountUnappliedImpl(result);
+								return followLoad();
+							}
 							if (this.____slothletInternal.invalid) {
 								UnifiedWrapper._uncountUnappliedImpl(result);
 								return;
@@ -2396,6 +2404,11 @@ export function MaterializeLayer(Base) {
 							}
 						}
 					} catch (error) {
+						// A reload that re-armed the node while it loaded moves the generation on (#653): the old load's
+						// failure is not this node's, and the await follows the node's new load instead of throwing (#1446).
+						if (this.____slothletInternal.changeGeneration !== changeGeneration) {
+							return followLoad();
+						}
 						if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
 							this.____slothlet.debug("wrapper", {
 								key: "DEBUG_MODE_MATERIALIZE_ERROR",
@@ -2408,32 +2421,34 @@ export function MaterializeLayer(Base) {
 						loadEnded?.();
 						// A reload that re-armed the node while it loaded owns these fields from its re-arm on: its next
 						// load runs with them, and the old one touches nothing (#1446).
-						// Changes queued for a node that did not load are dropped with it: what failed the load fails the awaits (#653).
-						if (!this.____slothletInternal.state.materialized) {
-							this.____slothletInternal.pendingChanges = null;
-							WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
-								? undefined
-								: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
-						}
-						// A re-point waiting for this load is spent whether the load ended or failed (#1486): after a failed load it runs with
-						// nothing to carry, so a reference held to the node still follows the node now at its path.
-						const waitingRepoint = this.____slothletInternal.repointAfterLoad ?? null;
-						this.____slothletInternal.repointAfterLoad = null;
-						// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs
-						this.____slothletInternal.state.inFlight = false;
-						this.____slothletInternal.materializationPromise = null;
-						// A reload that replaced this node while it loaded re-points it now that its changes have replayed and the flags are
-						// clear (#1486). After a failed load it runs with nothing to carry. A failure of the re-point is reported, not thrown:
-						// the load itself ended.
-						if (waitingRepoint !== null) {
-							try {
-								waitingRepoint(this.____slothletInternal.state.materialized === true);
-							} catch (error) {
-								new this.____SlothletWarning(
-									"WARNING_LAZY_REPOINT_FAILED",
-									{ path: filterList(splitText(String(this.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== "") },
-									{ cause: error }
-								);
+						if (this.____slothletInternal.changeGeneration === changeGeneration) {
+							// Changes queued for a node that did not load are dropped with it: what failed the load fails the awaits (#653).
+							if (!this.____slothletInternal.state.materialized) {
+								this.____slothletInternal.pendingChanges = null;
+								WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
+									? undefined
+									: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
+							}
+							// A re-point waiting for this load is spent whether the load ended or failed (#1486): after a failed load it runs with
+							// nothing to carry, so a reference held to the node still follows the node now at its path.
+							const waitingRepoint = this.____slothletInternal.repointAfterLoad ?? null;
+							this.____slothletInternal.repointAfterLoad = null;
+							// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs
+							this.____slothletInternal.state.inFlight = false;
+							this.____slothletInternal.materializationPromise = null;
+							// A reload that replaced this node while it loaded re-points it now that its changes have replayed and the flags are
+							// clear (#1486). After a failed load it runs with nothing to carry. A failure of the re-point is reported, not thrown:
+							// the load itself ended.
+							if (waitingRepoint !== null) {
+								try {
+									waitingRepoint(this.____slothletInternal.state.materialized === true);
+								} catch (error) {
+									new this.____SlothletWarning(
+										"WARNING_LAZY_REPOINT_FAILED",
+										{ path: filterList(splitText(String(this.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== "") },
+										{ cause: error }
+									);
+								}
 							}
 						}
 					}
@@ -3378,8 +3393,6 @@ export function MaterializeLayer(Base) {
 					// own properties, prototype getters (e.g. ComponentBase's '____config', 'debug')
 					// shadow the lookup - this[key] returns the prototype getter result (truthy
 					// but not a wrapper), preventing the || fallback from reaching savedChildren.
-					let wrapped;
-
 					let existingChild = MapMethods.get(savedChildren, key) || this[key];
 					// A value member a reload parked and took off the tree comes back here when it is still alive (#1446):
 					// the folder's load treats it as the child at its key again, instead of building over it.
@@ -3392,6 +3405,8 @@ export function MaterializeLayer(Base) {
 								: null;
 						if (reclaimed !== null) existingChild = reclaimed;
 					}
+					let wrapped;
+
 					// LAZY REFERENCE CONTRACT: In lazy+replace mode (reload), do NOT reuse
 					// existing child wrappers - create fresh ones so references break. What was written onto the old ones at runtime
 					// is carried onto the new ones below, as an eager reload keeps it (#707).
@@ -3399,10 +3414,14 @@ export function MaterializeLayer(Base) {
 					// the current reload cycle so keys from prior modules aren't lost.
 					const existingChildRaw = existingChild !== undefined && existingChild != null ? resolveWrapper(existingChild) : null;
 					const skipChildReuse =
+						// A reload rebuilds one module's contribution where it stands, so its adoption reuses the children there
+						// (a re-armed child above all, which loads through its holders, #1446); the lazy clause is for the
+						// replaces a reload does not make — a hot reload's, where lazy refs intentionally break.
 						(!forceReuseChildren &&
 							this.____slothletInternal.mode === "lazy" &&
 							storedCollisionMode === "replace" &&
-							this.____slothletInternal.adoptOwner == null) ||
+							this.____slothletInternal.adoptOwner == null &&
+							existingChildRaw?.____slothletInternal.materializeFunc !== loadThroughHolders) ||
 						// A sealed or frozen child cannot take the reloaded value under its fixed shell; the api gets a new node,
 						// and a reference still held to the old one keeps the object it was, as it would in plain JS.
 						(existingChild !== undefined && existingChildRaw !== null && !Reflect.isExtensible(existingChild));
