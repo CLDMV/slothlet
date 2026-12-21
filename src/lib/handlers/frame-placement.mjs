@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:58:33-08:00 (1797807513)
+ *	@Last modified time: 2026-12-21T02:22:24-08:00 (1797848544)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,6 +30,7 @@ import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { fromQueryTag } from "#helpers/query-tag";
 import { DEFAULT_SEARCH_DEPTH, DEFAULT_SEARCH_PROPERTIES } from "#helpers/defaults";
 import { AsyncResource, isNode, util } from "#helpers/platform";
+import FRAMEWORK_HASH_LIST from "#helpers/framework-hashes";
 import {
 	rememberNewest,
 	LOADED_BY_SPECIFIER,
@@ -58,6 +59,7 @@ import {
 	listSteps,
 	Map,
 	mapEntries,
+	mapEntriesToArray,
 	mapKeys,
 	mapKeysToArray,
 	mapList,
@@ -857,7 +859,9 @@ function runtime_captureBudget(capture, budget) {
 /**
  * V8 call sites as frames, innermost first, each converted as it is reached.
  * @param {Array<object>} callSites - V8 call sites, innermost first.
- * @param {boolean} lean - Describe a frame located in slothlet's own folder by its `path` and `enter` alone.
+ * @param {boolean} lean - Describe a frame of slothlet's own — one the file's own code runs in — by its `path` and
+ *   `enter` alone; code compiled under a file name of slothlet's, eval'd code naming one included, is described in
+ *   full (#1756).
  * @param {number} [skip=0] - How many of the first frames to pass over unconverted: the frames from there are the same
  *   frames, with the same `gap`, as a walk from the start yields at those places.
  * @param {number} [stop=Infinity] - The site to stop at: sites from there on are not read, so the walk holds the
@@ -893,17 +897,22 @@ function* runtime_siteFrames(callSites, lean, skip = 0, stop = Infinity) {
 			gap = true;
 			continue;
 		}
-		// Only code loaded from a file of slothlet's own is slothlet's: evaluated code naming one in a `//# sourceURL` is
-		// read as evaluated code below.
-		if (lean && location && fileName !== null && (sourceURL === null || sourceURL === fileName) && !site.isEval?.()) {
+		// Only code loaded from a file of slothlet's own is slothlet's: evaluated code naming one in a `//# sourceURL`
+		// is read as evaluated code below, and so is code compiled under a file name of slothlet's (#1756).
+		const evaluated = Boolean(site.isEval?.());
+		if (lean && location && fileName !== null && (sourceURL === null || sourceURL === fileName) && !evaluated) {
 			const described = runtime_comparableLocation(location);
 			if (isFrameworkPath(described.path) && !runtime_compiledUnder(site, described.path)) {
-				yield { path: described.path, enter: runtime_entryKind(site.getFunctionName?.() ?? site.getMethodName?.() ?? "") };
-				gap = false;
-				continue;
+				// A frame of slothlet's own is one the file's own code runs in (#1756): code compiled under a file
+				// name of slothlet's runs in a script of its own, and is read below as the evaluated code it is.
+				const hash = site.getScriptHash?.() ?? null;
+				if (hash === null || !runtime_frameworkScriptForeign({ path: described.path, hash, key: described.key })) {
+					yield { path: described.path, enter: runtime_entryKind(site.getFunctionName?.() ?? site.getMethodName?.() ?? "") };
+					gap = false;
+					continue;
+				}
 			}
 		}
-		const evaluated = Boolean(site.isEval?.());
 		const origin = evaluated ? String(site.getEvalOrigin?.() ?? "") : "";
 		if (!location && !origin) {
 			gap = true;
@@ -913,6 +922,7 @@ function* runtime_siteFrames(callSites, lean, skip = 0, stop = Infinity) {
 		const name = site.getFunctionName?.() ?? site.getMethodName?.() ?? "";
 		const head = `at ${site.isAsync?.() ? "async " : ""}${typeName && name ? `${typeName}.` : ""}${name}`;
 		const described = runtime_comparableLocation(location ?? origin);
+		const hash = evaluated ? null : (site.getScriptHash?.() ?? null);
 		yield {
 			head,
 			// The function's own name, as the head gives it.
@@ -922,15 +932,19 @@ function* runtime_siteFrames(callSites, lean, skip = 0, stop = Infinity) {
 			line: `${head} (${location ?? ""}) ${origin}`,
 			async: Boolean(site.isAsync?.()),
 			// Evaluated code, or code naming a source it was not loaded from (a `//# sourceURL`): its location
-			// is whatever the evaluating code chose, so it cannot attribute anything to anyone (#597).
-			// So is code compiled under the name of the file whose wrappers stand for a built-in member (see
-			// runtime_compiledUnder).
+			// is whatever the evaluating code chose, so it cannot attribute anything to anyone (#597). So is code
+			// compiled under the name of the file whose wrappers stand for a built-in member (see
+			// runtime_compiledUnder), and code compiled under a file name of slothlet's own: its script is not one
+			// the file's own code runs in (#1756).
 			evaluated:
-				evaluated || (sourceURL !== null && fileName !== null && sourceURL !== fileName) || runtime_compiledUnder(site, described.path),
+				evaluated ||
+				(sourceURL !== null && fileName !== null && sourceURL !== fileName) ||
+				runtime_compiledUnder(site, described.path) ||
+				(isFrameworkPath(described.path) && runtime_frameworkScriptForeign({ path: described.path, hash, key: described.key })),
 			// The script the frame runs in — the SHA-256 of the source it was compiled from, on every Node slothlet
 			// supports: code compiled under another module's location runs in a script of its own, with its
 			// own hash (#597).
-			hash: evaluated ? null : (site.getScriptHash?.() ?? null),
+			hash,
 			key: described.key,
 			enter: runtime_entryKind(name),
 			gap,
@@ -957,6 +971,20 @@ function runtime_isBuiltinSite(site) {
 	const location = site.getScriptNameOrSourceURL?.() ?? site.getFileName?.();
 	if (location) return runtime_wrapsBuiltin(site);
 	return !site.isEval?.();
+}
+
+/**
+ * Whether a raw call site at a file of slothlet's own runs in a script that file's own code is known not to run in
+ * (#1756): code compiled under the file's name.
+ * @param {object} site - A V8 call site.
+ * @param {string} path - The comparable path of the file it names.
+ * @returns {boolean} True when it is code compiled under that name.
+ * @private
+ */
+function runtime_siteForeign(site, path) {
+	const hash = site.getScriptHash?.() ?? null;
+	if (hash === null) return false;
+	return runtime_frameworkScriptForeign({ path, hash, key: runtime_comparableLocation(site.getFileName()).key });
 }
 
 /**
@@ -1348,6 +1376,49 @@ function runtime_runsFileSource(frame) {
 }
 
 /**
+ * Whether a frame at a file of slothlet's own runs in a script that file's own code is known not to run in (#1756):
+ * code compiled under a file name of slothlet's (`vm.runInThisContext`, `new vm.Script`) runs in a script of its
+ * own, and is read as the evaluated code it is — its location is whatever the evaluating code chose (#597) — never
+ * as a frame of slothlet's own. The scripts a location's code runs in are the ones the loader recorded and those
+ * learned (see {@link runtime_knowsScript}), and, under vitest, the compiles of the file its runner had made when
+ * slothlet loaded (#714, see {@link RUNNER_SNAPSHOT}); under plain Node the hashes the build wrote of the files of slothlet's
+ * own (see {@link FRAMEWORK_SOURCE_HASHES}) decide, and nothing read later does (#1756). A frame with
+ * no script hash, and a file nothing records — under vitest one the runner compiled after slothlet loaded, whose
+ * code the file on disk does not hold (#714) — cannot be told, and is taken as slothlet's own by its path, as
+ * before.
+ * @param {{path: string, hash: string|null, key: string|null}} frame - A frame.
+ * @returns {boolean} True when the frame cannot be slothlet's own code.
+ * @private
+ */
+function runtime_frameworkScriptForeign(frame) {
+	if (!frame.hash || !frame.key) return false;
+	const { known, has } = runtime_knowsScript(frame.key, frame.hash);
+	if (known) return !has;
+	// The runner's compiles of the file are the file's own code; a script of its that is none of them is someone
+	// else's, compiled under its name. (A compile the runner made after the snapshot is not read: one record added
+	// later is data any code in the process can add, as #714 reads them.)
+	const compiled = MapMethods.get(RUNNER_SNAPSHOT.scripts, frame.path);
+	if (compiled !== undefined) return !SetMethods.has(compiled, frame.hash);
+	// Under vitest the file's own source is not what runs — the runner compiles the transform, which the file on
+	// disk does not hold — so nothing pinned decides either, and a file the runner has no record of loading before
+	// slothlet loaded is taken as slothlet's own by its path, as before (#714).
+	if (RUNNER_MODULES) return false;
+	// A loader that transformed the source of slothlet's own on its way in runs every file's code in a script no
+	// pinned source hashes to, and the pinned comparison would read every frame of slothlet's own as evaluated code:
+	// the frames are taken by their path then, as under vitest's runner (#1756).
+	if (FRAMEWORK_TRANSFORMED) return false;
+	// A CommonJS file's script is the file's source as the module wrapper wraps it, which no pinned source hash
+	// holds: the pinned comparison is an ES module file's alone.
+	if (StringMethods.endsWith(frame.path, ".cjs")) return false;
+	// The hashes the build wrote decide, and nothing read later does (#1756): a file changed, moved away or written over
+	// afterwards puts nothing in the way, and code compiled under the file's name from what the disk holds is foreign.
+	// A file of slothlet's own the list holds nothing for was added after the build, or is no file of slothlet's, and
+	// is foreign too: it fails closed.
+	const pinned = MapMethods.get(FRAMEWORK_SOURCE_HASHES, frame.path);
+	return pinned === undefined ? MapMethods.size(FRAMEWORK_SOURCE_HASHES) > 0 : !SetMethods.has(pinned, frame.hash);
+}
+
+/**
  * Whether a frame the frame placer placed by its plain path alone (a module's folder, a CommonJS file) does not run
  * that file's own source (#597, #691): code compiled under a file name in a module's folder that is not there, or
  * whose source is something else. Such code is no module's, wherever it is read.
@@ -1565,7 +1636,9 @@ function runtime_learnEntered(frames) {
 	let depth = 0;
 	for (let index = 0; index < frames.length; index++) {
 		const frame = frames[index];
-		if (frame.enter !== "leaf" || !isFrameworkPath(frame.path)) continue;
+		// Code compiled under a file name of slothlet's own is read as the evaluated code it is, and learns nothing
+		// (#1756): the script it was compiled from is no file of slothlet's own.
+		if (frame.enter !== "leaf" || !isFrameworkPath(frame.path) || frame.evaluated) continue;
 		const entering = ENTERING[ENTERING.length - 1 - depth++];
 		const own = frames[index - 1];
 		if (!entering?.learnable || frame.gap || !own?.hash || !own.key || isFrameworkPath(own.path)) continue;
@@ -2369,7 +2442,7 @@ function stackHoldsInstanceCode(sources) {
 	}
 	const holds = (frames) => {
 		for (const frame of framesOf(frames)) {
-			if (isFrameworkPath(frame.path)) continue;
+			if (isFrameworkPath(frame.path) && !frame.evaluated) continue;
 			const tag = runtime_frameInstanceTag(frame.line);
 			if (tag && SetMethods.has(families, tag)) return true;
 			if (ArrayMethods.some(locations, (set) => SetMethods.has(set, frame.path))) return true;
@@ -2980,7 +3053,8 @@ function resolveSupplier(record, capture = null) {
 		const range = [];
 		for (const frame of framesOf(frames)) {
 			listPush(range, frame);
-			if ((frame.enter && isFrameworkPath(frame.path)) || frame.async || isRunnerFrame(frame)) return { range, complete: true };
+			if ((frame.enter && isFrameworkPath(frame.path) && !frame.evaluated) || frame.async || isRunnerFrame(frame))
+				return { range, complete: true };
 		}
 		return { range, complete: !frames.truncated };
 	};
@@ -2994,7 +3068,7 @@ function resolveSupplier(record, capture = null) {
 		let leafSeen = false;
 		for (let index = 0; index < range.length; index++) {
 			const frame = range[index];
-			if (isFrameworkPath(frame.path)) continue;
+			if (isFrameworkPath(frame.path) && !frame.evaluated) continue;
 			if (frame.async || isRunnerFrame(frame)) break;
 			// Code compiled by someone, under whatever location it chose: it cannot be anyone's own.
 			if (frame.evaluated || isForeignScript(frame) || (conflicts == null ? undefined : SetMethods.has(conflicts, frame.key)))
@@ -3122,7 +3196,7 @@ function runtime_outerCallers(frames, index, slothlet = null, throughOwnEntry = 
 			continue;
 		}
 		skip = 0;
-		if (isFrameworkPath(frame.path)) {
+		if (isFrameworkPath(frame.path) && !frame.evaluated) {
 			if (frame.enter) {
 				if (!throughOwnEntry || passedCode) break;
 				throughOwnEntry = false;
@@ -3222,7 +3296,7 @@ function runtime_topLevelChain(frames, index, slothlet) {
 	let throughOwnEntry = true;
 	for (const frame of framesOf(runtime_framesAfter(frames, index))) {
 		position++;
-		if (isFrameworkPath(frame.path)) {
+		if (isFrameworkPath(frame.path) && !frame.evaluated) {
 			if (frame.enter) {
 				if (!throughOwnEntry || passedCode) break;
 				throughOwnEntry = false;
@@ -3348,7 +3422,7 @@ function runtime_topLevelRunning(record) {
 		let helper = null;
 		for (const frame of framesOf(frames)) {
 			index++;
-			if (isFrameworkPath(frame.path)) {
+			if (isFrameworkPath(frame.path) && !frame.evaluated) {
 				if (frame.enter) {
 					// The load-pinned job's own flow entry (#1175): a listener a load's helper registered runs in the
 					// flow the pin made, so the first entry outward of its code is that flow's own, passed over once
@@ -3497,7 +3571,7 @@ function runtime_outerHelperModules(frames, index, slothlet) {
 	for (const frame of framesOf(frames)) {
 		position++;
 		if (position <= index) continue;
-		if (isFrameworkPath(frame.path)) {
+		if (isFrameworkPath(frame.path) && !frame.evaluated) {
 			if (frame.enter) {
 				if (passedOwnEntry || passedCode) break;
 				passedOwnEntry = true;
@@ -3535,10 +3609,10 @@ function runtime_madeCodeDefiner(record) {
 	const recorded = record.wrapper;
 	const frames = runtime_captureFrames(24);
 	let index = -1;
-	// Slothlet's own frames are passed over by their path and what they enter alone, so they are read no further.
+	// Slothlet's own frames are passed over by their path, the script they run in, and what they enter, so they are read no further.
 	for (const frame of framesOf(!Arrays.isArray(frames) && typeof frames.lean === "function" ? frames.lean() : frames)) {
 		index++;
-		if (isFrameworkPath(frame.path)) {
+		if (isFrameworkPath(frame.path) && !frame.evaluated) {
 			if (frame.enter) return undefined;
 			continue;
 		}
@@ -3897,7 +3971,11 @@ function recordInstanceOwner(slothlet) {
 	placementEpoch++;
 	if (!isNode) return;
 	for (const frame of framesOf(runtime_captureFrames(32))) {
-		if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:") || SetMethods.has(PACKAGE_ENTRIES, frame.path))
+		if (
+			(isFrameworkPath(frame.path) && !frame.evaluated) ||
+			StringMethods.startsWith(frame.path, "node:") ||
+			SetMethods.has(PACKAGE_ENTRIES, frame.path)
+		)
 			continue;
 		if (frame.evaluated) return;
 		const root = runtime_packageRootOf(frame.path);
@@ -4030,7 +4108,7 @@ function runtime_registeredScript(entry, called = false) {
 	let runner = null;
 	for (const frame of framesOf(frames)) {
 		if (!own) {
-			if (called && isFrameworkPath(frame.path)) continue;
+			if (called && isFrameworkPath(frame.path) && !frame.evaluated) continue;
 			own = frame;
 			continue;
 		}
@@ -4300,6 +4378,30 @@ const RUNNER_PARAMETERS = Objects.freeze(
 const RUNNER_SNAPSHOT = runtime_snapshotRunner();
 
 /**
+ * The SHA-256 hashes of the source of every file of slothlet's own, by comparable path (#1756): the list the build
+ * wrote (see `#helpers/framework-hashes`), taken once when this file loads. It holds the raw bytes, the text decoded
+ * as UTF-8 and the byte-order-mark-stripped form of each file, the set a script compiled from the file hashes to.
+ * Nothing is read from the disk to make it, so a file changed, moved away or written over afterwards puts nothing in
+ * the walk's way, and code compiled under the file's name from what the disk holds is read as the evaluated code it
+ * is. A file the list holds nothing for — one added after the build — is no file of slothlet's own. The list is empty
+ * in a browser build, where there is no script hash to compare with.
+ * @type {Map<string, Set<string>>}
+ * @private
+ */
+const FRAMEWORK_SOURCE_HASHES = runtime_frameworkHashes();
+
+/**
+ * Whether the source of slothlet's own was transformed on its way in (#1756): the script this file's own code runs
+ * in hashes as none the files held when slothlet loaded, so a loader — or a hook registered before it loaded —
+ * compiles the framework's files from another source, and the pinned comparison would read every frame of
+ * slothlet's own as evaluated code. The frames of slothlet's own are taken by their path then, as under vitest's
+ * runner. Read once, when slothlet loads.
+ * @type {boolean}
+ * @private
+ */
+const FRAMEWORK_TRANSFORMED = runtime_frameworkSourceTransformed();
+
+/**
  * The records of who loaded each file vite transformed (#714), kept on the global object under {@link VITE_LOADED_BY}:
  * read as each is pushed, so none waits where code could take it away, and only what {@link runtime_loadedRecord}
  * accepts is kept. Made after {@link RUNNER_SNAPSHOT}, which reading a record consults.
@@ -4335,6 +4437,54 @@ function runtime_snapshotRunner() {
 		if (ids.length) MapMethods.set(importers, path, concatLists(MapMethods.get(importers, path) ?? [], ids));
 	}
 	return { scripts, importers };
+}
+
+/**
+ * Read the hashes {@link FRAMEWORK_SOURCE_HASHES} holds from the list the build wrote, keyed by comparable path.
+ * @returns {Map<string, Set<string>>} The hashes, by comparable path.
+ * @private
+ */
+function runtime_frameworkHashes() {
+	const hashes = new Map();
+	if (!isNode) return hashes;
+	for (let ofIndex = 0, ofList = mapEntriesToArray(FRAMEWORK_HASH_LIST); ofIndex < ofList.length; ofIndex++) {
+		MapMethods.set(hashes, `${FRAMEWORK_DIR}/${ofList[ofIndex][0]}`, setFrom(ofList[ofIndex][1]));
+	}
+	return hashes;
+}
+
+/**
+ * Whether the source of slothlet's own was transformed on its way in (see {@link FRAMEWORK_TRANSFORMED}) (#1756):
+ * the script this file's own code runs in is read from the raw call sites this reading makes, and compared with the
+ * hash its pinned source holds. The walk's frames are not read here: a frame of this file's own whose script no
+ * pinned hash holds — the transformed case this reading is deciding — is the very frame the walk marks as evaluated
+ * code, and an evaluated frame's hash is dropped, so the walk could never hand back the hash this comparison needs.
+ * An engine without the engine's call sites, a file the pinning holds nothing for, and one that reports no hash, say
+ * nothing, and the pinned comparison stays.
+ * @returns {boolean} True when the source was transformed.
+ * @private
+ */
+function runtime_frameworkSourceTransformed() {
+	if (!isNode) return false;
+	const pinned = MapMethods.get(FRAMEWORK_SOURCE_HASHES, OWN_FILE);
+	if (pinned === undefined) return false;
+	let hash = null;
+	try {
+		const capture = runtime_captureFrames(8);
+		const sites = capture?.structured === true ? capture.callSites : null;
+		if (sites === null) return false;
+		for (let index = 0; index < sites.length; index++) {
+			const fileName = sites[index].getFileName?.() ?? null;
+			if (fileName !== null && runtime_comparableLocation(fileName).path === OWN_FILE) {
+				hash = sites[index].getScriptHash?.() ?? null;
+				break;
+			}
+		}
+	} catch {
+		// The stack cannot be read here: nothing is known, and the pinned comparison stays.
+		return false;
+	}
+	return hash != null && !SetMethods.has(pinned, hash);
 }
 
 /**
@@ -5022,7 +5172,7 @@ function runtime_narrowMatches(matches, frame, range, index, helper = false) {
 	// through them) are not another file's code: the walk looks past them.
 	const outer = [];
 	for (const further of framesOf(runtime_framesAfter(range, index))) {
-		if (!isFrameworkPath(further.path)) listPush(outer, further);
+		if (!isFrameworkPath(further.path) || further.evaluated) listPush(outer, further);
 	}
 	const narrowed = helper ? runtime_helperHolding(wrappers, frame, outer) : runtime_narrowToLeaf(wrappers, frame, outer);
 	if (narrowed.length !== 1) return matches;
@@ -5296,7 +5446,7 @@ function runtime_loadIsAtPath(loading, path) {
  */
 function loadOnStack(loads) {
 	for (const frame of framesOf(runtime_captureFrames(32))) {
-		if (isFrameworkPath(frame.path)) {
+		if (isFrameworkPath(frame.path) && !frame.evaluated) {
 			// A call slothlet entered is running: its code is the call's, not a load's.
 			if (frame.enter) return null;
 			continue;
@@ -5721,7 +5871,7 @@ function runtime_resumedCall(calls, running = null) {
 	};
 	for (const frame of framesOf(frames)) {
 		index++;
-		if (isFrameworkPath(frame.path)) continue;
+		if (isFrameworkPath(frame.path) && !frame.evaluated) continue;
 		// The job's synchronous part only: the frames past it are the flows awaiting it, which are not the code that
 		// resumed, and cannot place a waiting call's leaf.
 		if (frame.async) break;
@@ -5781,7 +5931,7 @@ function makingLeaf(instanceID) {
 	const slothlet = reference ? WeakRefMethods.deref(reference) : null;
 	if (!slothlet) return null;
 	for (const frame of framesOf(runtime_captureFrames(24))) {
-		if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:")) continue;
+		if ((isFrameworkPath(frame.path) && !frame.evaluated) || StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated || isForeignScript(frame) || runtime_leafFileCopyOf(frame) !== null) return null;
 		const leaves = runtime_leavesAtLocation(frame.path, frame.line, instanceID, frame.location ?? null, frame);
 		if (leaves?.length) return leaves[0];
@@ -5915,7 +6065,7 @@ function hostCodeStart(instanceID, stack = null) {
 			if (calling) {
 				// A call slothlet entered ends the code that called the host's: a leaf further out is that call's caller, not
 				// the code that called the host's.
-				if (isFrameworkPath(frame.path)) {
+				if (isFrameworkPath(frame.path) && !frame.evaluated) {
 					if (frame.enter) return none;
 					continue;
 				}
@@ -5925,7 +6075,7 @@ function hostCodeStart(instanceID, stack = null) {
 				if (leaves?.length) continue;
 				return none;
 			}
-			if (isFrameworkPath(frame.path)) {
+			if (isFrameworkPath(frame.path) && !frame.evaluated) {
 				// Code inside a call slothlet entered is that call's. Further out, a call slothlet entered for whoever runs the
 				// code (a pinned resource's scope, say) says nothing of who that is: the frames below it do.
 				if (frame.enter && !host) return none;
@@ -6082,7 +6232,7 @@ function runtime_classOfFile(site, instanceID, slothlet) {
 	const frame = generatorSteps(runtime_siteFrames([site], false, 0, 1)).next().value;
 	// A frame the walk does not see, or code compiled under another script's name.
 	if (frame === undefined) return SITE_TOLD;
-	if (isFrameworkPath(frame.path)) return SITE_FRAMEWORK;
+	if (isFrameworkPath(frame.path) && !frame.evaluated) return SITE_FRAMEWORK;
 	if (StringMethods.startsWith(frame.path, "node:")) return runtime_isNodeScript(frame) ? SITE_PASS : SITE_TOLD;
 	if (frame.evaluated || isForeignScript(frame) || runtime_leafFileCopyOf(frame) !== null) return SITE_TOLD;
 	if (runtime_frameInstanceTag(frame.line) !== null) return SITE_TOLD;
@@ -6162,7 +6312,7 @@ function calledByHost(instanceID) {
 	if (!slothlet) return false;
 	let module = false;
 	for (const frame of framesOf(runtime_captureFrames(FAR_FRAMES))) {
-		if (isFrameworkPath(frame.path)) {
+		if (isFrameworkPath(frame.path) && !frame.evaluated) {
 			if (frame.enter) return false;
 			continue;
 		}
@@ -6311,7 +6461,7 @@ function runningOutsideFlow(instanceID, owners, making = false, hostOwns = true,
 		// flow's, see hostOwns).
 		let host;
 		for (const frame of framesOf(runtime_walkOf(frames))) {
-			if (isFrameworkPath(frame.path)) {
+			if (isFrameworkPath(frame.path) && !frame.evaluated) {
 				if (pastHook) leading = false;
 				if (frame.enter) {
 					ended = true;
@@ -6473,7 +6623,8 @@ function microtaskMadeByNode() {
 		const name = sites[index].getFileName?.();
 		if (name === "node:internal/async_hooks" || name === "node:async_hooks") continue;
 		const path = runtime_loadedPath(sites[index]);
-		if (path !== null && isFrameworkPath(path)) continue;
+		// A file of slothlet's own, whose script is the file's own code: code compiled under its name is no frame of it.
+		if (path !== null && isFrameworkPath(path) && !runtime_siteForeign(sites[index], path)) continue;
 		return name === "node:internal/process/task_queues" && sites[index].getFunctionName?.() === "queueMicrotask";
 	}
 	return false;
@@ -6508,7 +6659,7 @@ function runtime_definerAt(frames, running, trace = null, withCallers = true) {
 	let helper = null;
 	for (const frame of framesOf(runtime_walkOf(frames))) {
 		index++;
-		if (isFrameworkPath(frame.path)) continue;
+		if (isFrameworkPath(frame.path) && !frame.evaluated) continue;
 		// A helper's code with no leaf's code calling it (the helper's function handed out as it is): the modules of the
 		// files that import it stand for it, all of them.
 		if (frame.async || isRunnerFrame(frame)) return helper ? (runtime_leafOfHelper(helper) ?? null) : null;
@@ -6622,7 +6773,7 @@ function runtime_loadingFileRunning(slothlet, importer = null) {
 	if (typeof loader?.loadingFile !== "function") return null;
 	if (importer !== null) return loader.loadingFile(toComparablePath(importer), runtime_frameModuleTag(importer));
 	for (const frame of framesOf(runtime_captureFrames(24))) {
-		if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:")) continue;
+		if ((isFrameworkPath(frame.path) && !frame.evaluated) || StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated || isForeignScript(frame)) return null;
 		const mount = runtime_frameModuleTag(frame.line);
 		return (
@@ -6767,7 +6918,7 @@ function runtime_jobLetGo(frames, slothlet) {
 			if (!syncEnded) {
 				// Slothlet's own code running the instance's (a trap it reads while it builds or settles something) began
 				// the job: it is no flow a module let go of.
-				if (isFrameworkPath(frame.path)) {
+				if (isFrameworkPath(frame.path) && !frame.evaluated) {
 					if (!frame.async) {
 						outermostOwn = false;
 						continue;
@@ -6783,7 +6934,8 @@ function runtime_jobLetGo(frames, slothlet) {
 				}
 			}
 			// The flows awaiting it: the innermost one that is someone's code says whose flow this is.
-			if (!frame.async || !frame.path || StringMethods.startsWith(frame.path, "node:") || isFrameworkPath(frame.path)) continue;
+			if (!frame.async || !frame.path || StringMethods.startsWith(frame.path, "node:") || (isFrameworkPath(frame.path) && !frame.evaluated))
+				continue;
 			if (instanceCode(frame)) return true;
 			// A package a module loaded awaits it for that module; any other file's code is the host's.
 			return SetMethods.size(runtime_packageImportingLeaves(slothlet, frame.path)) > 0;
@@ -7906,7 +8058,7 @@ function runtime_codeWritersOnStack(slothlet) {
 	const store = slothlet.contextManager?.als?.getStore?.();
 	const hostWork = store !== undefined && WeakMapMethods.get(HOST_WORK_STORES, store) === slothlet;
 	for (const frame of framesOf(runtime_captureFrames(48))) {
-		if (isFrameworkPath(frame.path)) {
+		if (isFrameworkPath(frame.path) && !frame.evaluated) {
 			if (hostWork && runtime_isHostWorkFrame(frame)) return [];
 			continue;
 		}
@@ -7999,10 +8151,10 @@ function runtime_foreignCodeRunning(record, capture = null) {
 		// since, which are only Node's own: Node's code calling a builtin acts for no one more than the builtin does.
 		let builtinSince = false;
 		let index = -1;
-		// Slothlet's own frames are passed over by their path and what they enter alone, so they are read no further.
+		// Slothlet's own frames are passed over by their path, the script they run in, and what they enter, so they are read no further.
 		for (const frame of framesOf(!Arrays.isArray(frames) && typeof frames.lean === "function" ? frames.lean() : frames)) {
 			index++;
-			if (isFrameworkPath(frame.path)) {
+			if (isFrameworkPath(frame.path) && !frame.evaluated) {
 				if (frame.enter) return null;
 				builtinSince = false;
 				continue;
@@ -8087,7 +8239,7 @@ function runtime_unaccountedInside(record) {
 	// The frames that decide sit near the top of the stack: the capture is widened only when it was cut short first.
 	const decide = (frames) => {
 		for (const frame of framesOf(frames)) {
-			if (isFrameworkPath(frame.path)) {
+			if (isFrameworkPath(frame.path) && !frame.evaluated) {
 				if (frame.enter) return null;
 				continue;
 			}
