@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:44:51-08:00 (1797745491)
+ *	@Last modified time: 2026-12-20T03:31:28-08:00 (1797766288)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -241,6 +241,27 @@ export const COPY_SOURCE_URL = Symbol("slothlet.copySourceURL");
  * @internal
  */
 export const RUN_BUILD_SEAL = Symbol("slothlet.runBuildSeal");
+
+/**
+ * The key an add's own flow carries on its context store (#1724): the walk windows the add has open, innermost last,
+ * as an array. The waiting layer reads it to collect a call a walk of the build queues behind a load into that build's
+ * window — not into another build's — and a load the build starts apart runs in a flow that carries the same array, so
+ * the calls the load's module code queues collect into the same window. Held per flow: two builds running at once each
+ * carry their own, and flows with no mark (reload replays, module code, the host) use the waiting layer's own stack.
+ * @type {symbol}
+ * @internal
+ */
+export const WALK_FLOW_MARK = Symbol("slothlet.walkFlow");
+
+/**
+ * The key a build flow's store carries to say it is one (#1724): a host-asked add runs in a flow of its own, and a
+ * second host-asked add asked while that flow is active takes a flow of its own too, instead of the plain no-module
+ * run a build asked from inside a run's or a module's flow takes. The context managers read it to tell a build
+ * flow's store from any other flow's.
+ * @type {symbol}
+ * @internal
+ */
+export const BUILD_FLOW_MARK = Symbol("slothlet.buildFlow");
 
 /**
  * The record of the run whose view is answering now for an instance, while one of that view's traps runs (the instance's

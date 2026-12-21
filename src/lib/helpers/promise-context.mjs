@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T00:13:48-08:00 (1797063228)
+ *	@Last modified time: 2026-12-20T17:38:24-08:00 (1797817104)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,6 +45,7 @@ import { openLayer, closeLayer, holdsValue, markLayer } from "#helpers/boundary-
 import {
 	builtinsRegistry,
 	FunctionMethods,
+	listPush,
 	Objects,
 	Processes,
 	Promise,
@@ -269,6 +270,38 @@ class ForeignReaction extends Adopt {
 	static stamp(promise) {
 		if (!(#seen in promise)) new ForeignReaction(promise);
 	}
+}
+
+/**
+ * Whether a promise carries a foreign reaction — something other than slothlet has attached a handler to it, through
+ * the patched `then` or the engine's hook. For a queued walk call this is the maker's own reaction: the maker holds
+ * the call's settle, the way eager's caller does, and a refusal of the call is the maker's to record.
+ * @param {object} promise - The promise.
+ * @returns {boolean} True once a foreign reaction was seen on it.
+ */
+export function foreignReactionSeen(promise) {
+	return promise !== null && typeof promise === "object" && ForeignReaction.seen(promise);
+}
+
+/**
+ * The observers a foreign `then` reaction is told to, with the promise it was registered on and the promise it
+ * derived (#1724): the waiting layer follows the promises derived from a walk's queued calls, to tell a refusal the
+ * maker records from one the maker's reactions left unhandled. Empty but for what the layer registered; the wrapper
+ * reads only its length.
+ * @type {Array<function(object, object): void>}
+ * @private
+ */
+const derivedObservers = [];
+
+/**
+ * Tell `observer` every foreign `then` reaction from now on, with the promise it was registered on and the promise
+ * it derived. Observers see reactions of every promise in the realm; each tells its own by what it holds.
+ * @param {function(object, object): void} observer - Called as `observer(promise, derived)`.
+ * @returns {void}
+ * @internal
+ */
+export function onDerivedReaction(observer) {
+	listPush(derivedObservers, observer);
 }
 
 /**
@@ -957,6 +990,13 @@ function holdHandledPromises() {
 				// Not a reaction (a promise made by `new Promise`, `async` code, a combinator), or one of slothlet's own.
 				if (parent === undefined || OWN_REACTIONS !== 0) return;
 				runtime_sawReaction(parent);
+				// A foreign reaction is followed (#1724): the waiting layer watches the promises derived from a walk's
+				// queued calls, to tell a refusal the maker records from one the maker's reactions left unhandled. The
+				// hook is where a runtime without the `then` patch (the async one, whose registration patch installs
+				// under the live runtime alone) is told of the derivations its maker's reactions make.
+				if (derivedObservers.length > 0) {
+					for (let ofIndex = 0; ofIndex < derivedObservers.length; ofIndex++) derivedObservers[ofIndex](parent, promise);
+				}
 			}
 		});
 	} catch {
@@ -1005,6 +1045,24 @@ export function ownThen(promise, onFulfilled, onRejected) {
 	// are (see `pinManyFor` in `handlers/context-live`). Captured before any patch installs, this works with the patch
 	// off or not yet installed too.
 	return FunctionMethods.apply(NATIVE_THEN, promise, [onFulfilled, onRejected]);
+}
+
+/**
+ * Attach a no-op rejection reaction to a promise as one of slothlet's own, and mark its class handled: the promise is
+ * held by work of slothlet's, so its settlement never reports, and neither does the class it joined — but it does not
+ * read as reacted to by whoever it came from (see {@linkcode ForeignReaction}), so a maker's own reaction on it later
+ * still reads as the first one there. A walk's window quiets the calls it queued with this (#1724): its close tells a
+ * queued call whose maker reacted to it apart from one nobody holds, and takes only the latter's refusal.
+ * @param {Promise<*>} promise - The promise.
+ * @returns {void}
+ * @internal
+ * @example
+ * ownQuiet(queued);
+ */
+export function ownQuiet(promise) {
+	ownReaction(NATIVE_THEN, promise, undefined, NOOP_REACTION);
+	const state = PromiseClassMember.of(promise);
+	if (state !== undefined) runtime_classHandled(runtime_record(state), promise);
 }
 
 /**
@@ -1143,7 +1201,14 @@ function enablePromisePatching() {
 			const unpacked1 = pinManyToCurrentCaller([onFulfilled, onRejected]),
 				fulfilled = unpacked1[0],
 				rejected = unpacked1[1];
-			return FunctionMethods.call(original, this, fulfilled, rejected);
+			const derived = FunctionMethods.call(original, this, fulfilled, rejected);
+			// A foreign reaction is followed (#1724): the waiting layer watches the promises derived from a walk's
+			// queued calls, to tell a refusal the maker records from one the maker's reactions left unhandled. Only
+			// a foreign reaction is followed, as only its derivations are the maker's own.
+			if (OWN_REACTIONS === 0 && derivedObservers.length > 0) {
+				for (let ofIndex = 0; ofIndex < derivedObservers.length; ofIndex++) derivedObservers[ofIndex](this, derived);
+			}
+			return derived;
 		}
 	}.then;
 	if (builtinsRegistry !== null && builtinsRegistry.isOriginal(Promise.prototype, "then", original))

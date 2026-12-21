@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T17:46:22-08:00 (1796003182)
+ *	@Last modified time: 2026-12-20T18:14:47-08:00 (1797819287)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,12 +24,13 @@
 import { ComponentBase } from "#factories/component-base";
 import { segmentsOf } from "#helpers/segments";
 import { getInstanceToken } from "#handlers/lifecycle-token";
-import { FORK, SILENT_BUILD, writeTarget } from "#helpers/flow-stores";
+import { FORK, SILENT_BUILD, WALK_FLOW_MARK, writeTarget } from "#helpers/flow-stores";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import {
 	ArrayMethods,
 	copyList,
 	listPush,
+	listSplice,
 	Map,
 	mapEntries,
 	mapEntriesToArray,
@@ -45,7 +46,8 @@ import {
 	SetMethods,
 	settledWith,
 	setToArray,
-	setValues
+	setValues,
+	StringMethods
 } from "#helpers/intrinsics";
 const { selfModuleReader, selfView } = unifiedWrapperInternals("lib/handlers/lifecycle");
 
@@ -150,6 +152,22 @@ export class Lifecycle extends ComponentBase {
 		forkingFrom = this;
 		return new Lifecycle(this.slothlet);
 	}
+
+	/**
+	 * The public-event holds an add has open, innermost last (#1724): each add holds its events from its first
+	 * placement to just before it settles, and an add of several folders nests its own folders' holds inside its own.
+	 * @type {Array<{events: Array<{event: string, data: object, nodes: {impl?: object|null}|undefined}>}>}
+	 * @private
+	 */
+	#publicHolds = [];
+
+	/**
+	 * How many commits are announcing their events past holds still open (#1724): a commit lands past a hold it
+	 * does not belong to, so its events announce even though an outer add still holds its own.
+	 * @type {number}
+	 * @private
+	 */
+	#publicHoldsFlushing = 0;
 
 	/**
 	 * Subscribe to lifecycle event
@@ -296,11 +314,106 @@ export class Lifecycle extends ComponentBase {
 			if (this.slothlet?.[SILENT_BUILD]?.() === true) return new SafePromise((resolve) => resolve());
 			if (data && typeof data.source === "string" && PUBLIC_SOURCE[data.source] !== undefined)
 				data = { ...data, source: PUBLIC_SOURCE[data.source] };
+			// An add holds its public events until it commits (#1724): the add's own placement events wait in the
+			// hold keyed to the add's flow, and a refused add — which drops its hold — announces nothing. Events
+			// nobody about the add caused are announced while it runs: the hold matches the flow the event was
+			// emitted in, and a placement event of another add's, of the host's work, or of anything else in a
+			// different flow lands in no hold here. The audit events the rules always announce are never held at
+			// all — a module cannot hide a denied call behind an add it knows will fail — and a commit announcing
+			// past a hold still holding its own lands here outside every hold, so its events go out even then.
+			if (
+				this.#publicHolds.length > 0 &&
+				this.#publicHoldsFlushing === 0 &&
+				typeof event === "string" &&
+				StringMethods.startsWith(event, "impl:")
+			) {
+				const mark = this.#activeWalkMark();
+				for (let ofIndex = this.#publicHolds.length - 1; ofIndex >= 0; ofIndex--) {
+					const hold = this.#publicHolds[ofIndex];
+					if (hold.mark === mark) {
+						listPush(hold.events, { event, data, nodes });
+						return new SafePromise((resolve) => resolve());
+					}
+				}
+			}
 			this.#logEvent(event, data);
 			return this.#notify(MapMethods.get(this.subscribers, event), event, data, MapMethods.get(this.subscriberReaders, event), nodes);
 		} catch (error) {
 			return new SafePromise((resolve, reject) => reject(error));
 		}
+	}
+
+	/**
+	 * The walk-window mark of the flow running now (#1724): the array of walk windows the flow that emitted an
+	 * event carries, or undefined for a flow that carries none — the host's own work, a run's, a reload's. The same
+	 * read the waiting layer's walk-window lookup makes, so an event emitted while an add's flow runs names that
+	 * add's hold and no other's.
+	 * @returns {Array<{queued: Promise<*>}>|undefined} The flow's walk-window mark, or undefined.
+	 * @private
+	 */
+	#activeWalkMark() {
+		const contextManager = this.slothlet?.contextManager;
+		if (contextManager === undefined || contextManager === null) return undefined;
+		// The live runtime's mark, as the active field names it, not as the stack resolves it — the same read the
+		// waiting layer's walk-window lookup makes (see flowWindowsOf there).
+		if (typeof contextManager.markOf === "function") return contextManager.markOf(this.slothlet.instanceID, WALK_FLOW_MARK);
+		// The async runtime's flow store, held active while the flow runs.
+		const store = typeof contextManager.tryGetContext === "function" ? contextManager.tryGetContext() : undefined;
+		return store !== undefined && store !== null ? store[WALK_FLOW_MARK] : undefined;
+	}
+
+	/**
+	 * Hold the public lifecycle events an add announces until it commits (#1724): an `api.slothlet.api.add()` holds
+	 * its own placement events from its first placement to just before it settles, and commits them then, so an add
+	 * that refuses — and drops its hold — announces nothing, the api staying as it was. The hold is keyed to the
+	 * add's flow: only the placement events emitted while that flow runs wait in it, so the host's own work, another
+	 * add's placements, and every audit event the rules always announce are announced while the add runs. Events an
+	 * add of several folders' inner adds announce at their own commits, each past the outer add's hold, which still
+	 * holds its own.
+	 * @returns {{commit: function(): void, drop: function(): void}} What commits the hold — announcing the events it
+	 *   held — or drops them.
+	 * @internal
+	 */
+	holdPublicEvents() {
+		const hold = { events: [], mark: this.#activeWalkMark() };
+		listPush(this.#publicHolds, hold);
+		return {
+			/**
+			 * Announce the events the hold kept, in the order they were emitted, and take the hold off.
+			 * @returns {void}
+			 */
+			commit: () => {
+				const index = ArrayMethods.indexOf(this.#publicHolds, hold);
+				if (index === -1) return;
+				listSplice(this.#publicHolds, index, 1);
+				this.#publicHoldsFlushing++;
+				try {
+					for (let ofIndex = 0, ofList = hold.events; ofIndex < ofList.length; ofIndex++) {
+						const held = ofList[ofIndex];
+						this.#logEvent(held.event, held.data);
+						this.#notify(
+							MapMethods.get(this.subscribers, held.event),
+							held.event,
+							held.data,
+							MapMethods.get(this.subscriberReaders, held.event),
+							held.nodes
+						);
+					}
+				} finally {
+					this.#publicHoldsFlushing--;
+				}
+			},
+			/**
+			 * Take the hold off and discard the events it kept: the add they belonged to refused, and the api is
+			 * as it was.
+			 * @returns {void}
+			 */
+			drop: () => {
+				const index = ArrayMethods.indexOf(this.#publicHolds, hold);
+				if (index === -1) return;
+				listSplice(this.#publicHolds, index, 1);
+			}
+		};
 	}
 
 	/**

@@ -458,6 +458,8 @@
 		"DEBUG_VERSION_UNREGISTERED": "版本 {version} 已从 {logicalPath} 注销",
 		"PERMISSION_DENIED": "访问被拒绝：调用方 '{caller}' 无权访问 '{target}'",
 		"HINT_PERMISSION_DENIED": "请检查此调用方/目标对的权限规则。使用 api.slothlet.permissions.global.rules.path('{target}') 检查活动规则。",
+		"WALK_WINDOW_AMBIGUOUS": "在 {walks} 个 add 正在挂载时发起的调用无法判断属于哪一个 add 的遍历，因此它们全部拒绝，而不是由其中一个将其据为己有。",
+		"HINT_WALK_WINDOW_AMBIGUOUS": "先让一个 add 稳定完成，再执行那些调用无法与其遍历区分开的工作，或者在没有 add 正在挂载时进行调用。",
 		"PERMISSION_CAPABILITY_REFUSED": "权限系统开启时，内置能力 '{capability}'（{route}）对 '{caller}' 被拒绝：{reason}。",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "主机通过 target 为 'capability:{capability}'、effect 为 'allow'，并指定 '{caller}' 或与之匹配的模式的规则来开放它。",
 		"PERMISSION_CAPABILITY_REASON_NOT_OPENED": "没有规则为该调用方开放它",

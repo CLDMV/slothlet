@@ -458,6 +458,8 @@
 		"DEBUG_VERSION_UNREGISTERED": "Versão {version} removida de {logicalPath}",
 		"PERMISSION_DENIED": "Acesso negado: o chamador '{caller}' não tem permissão para acessar '{target}'",
 		"HINT_PERMISSION_DENIED": "Verifique as regras de permissão para este par chamador/alvo. Use api.slothlet.permissions.global.rules.path('{target}') para inspecionar as regras ativas.",
+		"WALK_WINDOW_AMBIGUOUS": "Uma chamada feita enquanto {walks} adds estavam sendo montados não pôde ser atribuída ao percurso de um add específico, então todos recusam em vez de um a atribuir a si mesmo.",
+		"HINT_WALK_WINDOW_AMBIGUOUS": "Deixe um add concluir antes de um trabalho cujas chamadas não possam ser distinguidas das do seu percurso, ou faça a chamada quando nenhum add estiver sendo montado.",
 		"PERMISSION_CAPABILITY_REFUSED": "A capacidade interna '{capability}' ({route}) é recusada a '{caller}' enquanto o sistema de permissões está ativo: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "O host a libera com uma regra cujo target é 'capability:{capability}' e effect 'allow', nomeando '{caller}' ou um padrão que o inclua.",
 		"PERMISSION_CAPABILITY_REASON_NOT_OPENED": "nenhuma regra a libera para este chamador",

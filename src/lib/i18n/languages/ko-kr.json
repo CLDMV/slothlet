@@ -458,6 +458,8 @@
 		"DEBUG_VERSION_UNREGISTERED": "버전 {version}이(가) {logicalPath}에서 등록 취소됨",
 		"PERMISSION_DENIED": "접근 거부: 호출자 '{caller}'은(는) '{target}'에 접근할 권한이 없습니다",
 		"HINT_PERMISSION_DENIED": "이 호출자/대상 쌍의 권한 규칙을 확인하세요. api.slothlet.permissions.global.rules.path('{target}')를 사용하여 활성 규칙을 검사할 수 있습니다.",
+		"WALK_WINDOW_AMBIGUOUS": "{walks}개의 add가 마운트되는 동안 이루어진 호출은 어느 add의 워크에 속하는지 판별할 수 없어, 어느 하나가 자신의 것으로 삼는 대신 모두 거부합니다.",
+		"HINT_WALK_WINDOW_AMBIGUOUS": "자신의 워크와 구별할 수 없는 호출을 포함하는 작업을 하기 전에 한 add가 완료되도록 하거나, 어떤 add도 마운트되지 않은 때에 호출을 실행하세요.",
 		"PERMISSION_CAPABILITY_REFUSED": "권한 시스템이 켜져 있는 동안 기본 제공 기능 '{capability}' ({route})은(는) '{caller}'에게 거부됩니다: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "호스트는 target이 'capability:{capability}'이고 effect가 'allow'이며 '{caller}' 또는 이와 일치하는 패턴을 지정하는 규칙으로 이를 허용합니다.",
 		"PERMISSION_CAPABILITY_REASON_NOT_OPENED": "이 호출자에게 이를 허용하는 규칙이 없습니다",

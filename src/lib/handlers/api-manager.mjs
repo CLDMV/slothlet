@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:06:14-08:00 (1797703574)
+ *	@Last modified time: 2026-12-20T17:38:23-08:00 (1797817103)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -46,6 +46,8 @@ import {
 	isWrapperAnsweredName,
 	isLazyStandIn,
 	isFrameworkReservedKey,
+	beginWalkCalls,
+	endWalkCalls,
 	internals as unifiedWrapperInternals
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
@@ -1947,6 +1949,115 @@ export class ApiManager extends ComponentBase {
 			}
 		}
 		return { found: false, value: undefined, accessor: false };
+	}
+
+	/**
+	 * Whether the member a path held before an add placed anything there is another node stored there, whose own
+	 * api path is not the path it was reached at (#625): the add then merged into the node the alias stands for,
+	 * and a rollback leaves the member, with the ownership revert taking back what the add registered inside.
+	 * @param {*} value - The member's value.
+	 * @param {string} path - The api path the member was reached at.
+	 * @returns {boolean} Whether it is an alias.
+	 * @private
+	 */
+	#isAliasNode(value, path) {
+		const wrapper = resolveWrapper(value);
+		return wrapper !== null && String(wrapper.____slothletInternal.apiPath ?? "") !== path;
+	}
+
+	/**
+	 * The node `parts` of the live api reaches, read the way a removal's walk reads: member reads, never an
+	 * accessor's getter, and never a member a module's own Proxy would answer from its traps (#597) — those run
+	 * module code.
+	 * @param {string[]} parts - Path segments from the api root.
+	 * @returns {undefined|*} The node, or undefined when a segment on the way holds nothing.
+	 * @private
+	 */
+	#nodeAt(parts) {
+		let node = this.slothlet.api;
+		for (let index = 0; index < parts.length; index++) {
+			if (!node || (typeof node !== "object" && typeof node !== "function")) return undefined;
+			node = readApiMember(node, parts[index]);
+		}
+		return node;
+	}
+
+	/**
+	 * Take the member `parts` holds back off the live tree, the way a removal's detach does — from the wrapper,
+	 * its impl and the node itself — without reading the member: a module's own Proxy answers a read of it from
+	 * its traps, which are module code, and a refused add's cleanup runs none (#1705). A frozen or sealed holder
+	 * answers `false` rather than throwing (#485).
+	 * @param {string[]} parts - Path segments from the api root.
+	 * @returns {void}
+	 * @private
+	 */
+	#detachMember(parts) {
+		let parent = this.slothlet.api;
+		for (let index = 0; index < parts.length - 1; index++) {
+			const member = readApiMember(parent, parts[index]);
+			if (!member || (typeof member !== "object" && typeof member !== "function")) return;
+			parent = member;
+		}
+		const key = parts[parts.length - 1];
+		const wrapper = resolveWrapper(parent);
+		if (wrapper && !isFrameworkReservedKey(key) && Objects.hasOwn(wrapper, key)) delete wrapper[key];
+		const impl = wrapper?.____slothletInternal?.impl;
+		if (impl && typeof impl === "object") Reflect.deleteProperty(impl, key);
+		this.#beforeRootChange(parent);
+		frameworkWrite(parent, () => Reflect.deleteProperty(parent, key));
+	}
+
+	/**
+	 * Take a member a refused add placed back off the live tree (#1705), and prune the ancestors the add created
+	 * with it, deepest first, each only once nothing holds it any more — the way a removal's detach and prune do.
+	 * @param {string[]} parts - Path segments of the member, from the api root.
+	 * @param {string[][]} absentAncestors - The ancestor paths the add created, shallowest first.
+	 * @returns {void}
+	 * @private
+	 */
+	#detachMemberAt(parts, absentAncestors) {
+		this.#detachMember(parts);
+		for (let index = absentAncestors.length - 1; index >= 0; index--) {
+			const ancestorParts = absentAncestors[index];
+			const node = this.#nodeAt(ancestorParts);
+			const raw = resolveWrapper(node);
+			const callable = Boolean(raw) && unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(raw.____slothletInternal?.impl);
+			if (node && (typeof node === "object" || typeof node === "function") && !holdsApiMembers(node) && !callable) {
+				this.#detachMember(ancestorParts);
+			}
+		}
+	}
+
+	/**
+	 * Put a prior member back on the live tree the framework's own write takes (#1705): the write a removal's
+	 * restore makes through the tree, with no registration of its own — for a prior value no owner is registered
+	 * under, where a restore through setValueAtPath would have no module to register it for. The value is put on
+	 * the wrapper and its impl directly first, the way a removal's detach takes the member off them, so the
+	 * member is back whatever the write through the tree meets; the write itself runs the same traps a mount's
+	 * write runs — a module's own Proxy answers it from its set trap, as it answers the mount's own assignment.
+	 * @param {string[]} parts - Path segments of the member, from the api root.
+	 * @param {*} value - The prior value.
+	 * @returns {void}
+	 * @private
+	 */
+	#writeMemberBack(parts, value) {
+		let parent = this.slothlet.api;
+		for (let index = 0; index < parts.length - 1; index++) {
+			const member = readApiMember(parent, parts[index]);
+			if (!member || (typeof member !== "object" && typeof member !== "function")) return;
+			parent = member;
+		}
+		const key = parts[parts.length - 1];
+		const wrapper = resolveWrapper(parent);
+		if (wrapper && !isFrameworkReservedKey(key)) {
+			wrapper[key] = value;
+			const impl = wrapper.____slothletInternal?.impl;
+			if (impl && (typeof impl === "object" || typeof impl === "function")) impl[key] = value;
+		}
+		this.#beforeRootChange(parent);
+		frameworkWrite(parent, () => {
+			parent[key] = value;
+		});
 	}
 
 	/**
@@ -4092,10 +4203,21 @@ export class ApiManager extends ComponentBase {
 	 * @param {string[]} effectiveParts - The mount path as placed (a versioned add's first segment is its tag).
 	 * @param {string[]} rootKeys - The keys a root-level add merged at the root.
 	 * @param {string} apiPath - The mount path as normalized, for the drain's debug line.
-	 * @returns {Promise<void>} Once every pending materialization has settled.
+	 * @param {Array<{queued: Promise<*>}>} walk - The walk window the add opened (#1705): the calls its reads
+	 *   queued behind their loads are collected into it, and so are the calls the materializations the add's
+	 *   own mount and this drain started queue — they run in flows that carry the add's walk-window mark
+	 *   (#1724). The drain closes the window around the collected calls first and waits for their
+	 *   applications, then waits for the materializations; a refusal of any collected call is thrown to the
+	 *   add, which rolls its mount back and rejects with it, the way eager's inline run of the same call
+	 *   throws into the walk. A replayed add drops the refusal (#1724): the calls its build queues are the
+	 *   reloaded module's own, a refusal of one is the module's to record, and the window quiets them so the
+	 *   reload succeeds where the original add did.
+	 * @param {boolean} [replaying=false] - Whether the add is a reload's replay, whose refusal is dropped.
+	 * @returns {Promise<void>} Once every pending materialization has settled, and the walk window's calls with
+	 *   them.
 	 * @private
 	 */
-	async #drainPendingMaterializations(effectiveParts, rootKeys, apiPath) {
+	async #drainPendingMaterializations(effectiveParts, rootKeys, apiPath, walk, replaying = false) {
 		const pendingMaterializations = [];
 		const seenWrappers = new Set();
 
@@ -4157,35 +4279,72 @@ export class ApiManager extends ComponentBase {
 		// This ensures we catch any fire-and-forget materializations that were triggered.
 		// Use effectiveParts (the actual mount path) — for versioned adds this is e.g. ["v1","auth"];
 		// for non-versioned adds effectiveParts === parts, so both cases are handled correctly.
-		if (effectiveParts.length === 0) {
-			// Root level - check each key we just added. Use rootKeys (the keys actually merged at
-			// root) rather than Object.keys(newApi): for a synthetic add newApi holds only the
-			// placeholder key, so iterating it would skip the real root wrappers and miss their
-			// in-flight materializations in lazy mode (#136 review).
-			for (let ofIndex = 0, ofList = rootKeys; ofIndex < ofList.length; ofIndex++) {
-				const key = ofList[ofIndex];
-				// A falsy root member (a primitive 0 / "") has nothing to materialize.
-				if (this.slothlet.api[key]) {
-					collectPendingMaterializations(this.slothlet.api[key]);
+		// The pass's own reads run module code too (a member whose value is the module's own Proxy, #597):
+		// eager's inline run of a call one makes throws out of the read — held here so the window below
+		// closes first, and the add refuses with it after (#1705).
+		let walkFailure = null;
+		try {
+			if (effectiveParts.length === 0) {
+				// Root level - check each key we just added. Use rootKeys (the keys actually merged at
+				// root) rather than Object.keys(newApi): for a synthetic add newApi holds only the
+				// placeholder key, so iterating it would skip the real root wrappers and miss their
+				// in-flight materializations in lazy mode (#136 review).
+				for (let ofIndex = 0, ofList = rootKeys; ofIndex < ofList.length; ofIndex++) {
+					const key = ofList[ofIndex];
+					// A falsy root member (a primitive 0 / "") has nothing to materialize.
+					if (this.slothlet.api[key]) {
+						collectPendingMaterializations(this.slothlet.api[key]);
+					}
+				}
+			} else {
+				// Nested path - check the container we just modified
+				let current = this.slothlet.api;
+				for (let ofIndex = 0, ofList = effectiveParts; ofIndex < ofList.length; ofIndex++) {
+					const part = ofList[ofIndex];
+					// A part with nothing at it ends the walk at the container reached so far.
+					if (current && current[part]) {
+						current = current[part];
+					} else {
+						break;
+					}
+				}
+				// When all parts resolve, current is always truthy; the falsy fallback is unreachable.
+				/* v8 ignore else */
+				if (current) {
+					collectPendingMaterializations(current);
 				}
 			}
-		} else {
-			// Nested path - check the container we just modified
-			let current = this.slothlet.api;
-			for (let ofIndex = 0, ofList = effectiveParts; ofIndex < ofList.length; ofIndex++) {
-				const part = ofList[ofIndex];
-				// A part with nothing at it ends the walk at the container reached so far.
-				if (current && current[part]) {
-					current = current[part];
-				} else {
-					break;
+		} catch (error) {
+			walkFailure = error;
+		}
+
+		// Close the walk window before the wait (#1705): the calls the walk queued settle here, oldest
+		// first, and a refusal of one is thrown to the add. A window already closed takes nothing. The
+		// materializations the add's own mount and this drain started run in flows that carry the add's
+		// walk-window mark (#1724), so the calls their module code queues behind their loads collect into
+		// the same window the walk's own calls are in — collected here, or, once the window has closed,
+		// into the window the wait below runs under.
+		const walkRefusal = await endWalkCalls(this.slothlet, walk);
+		// A replayed add drops the refusal (#1724): the calls its build queues are the reloaded module's own, a
+		// refusal of one is the module's to record — as the original build's refusal was — not the reload's to
+		// fail on. The window still quiets the calls, so none of their settlements reports unhandled. A failure
+		// the collect pass itself threw is a failure of the replay's own reads, and still fails the reload.
+		const walkAnswer = replaying ? walkFailure : (walkFailure ?? walkRefusal);
+		if (walkAnswer !== undefined) {
+			// The add is refusing (#1705): the materializations the collect pass found still land before
+			// the rollback reverts their registrations — one that landed after it would leave an owner
+			// behind for a member the add never kept. Their calls run under their own window, and a refusal of one is
+			// ignored: the add is already rejecting with `walkAnswer`.
+			if (pendingMaterializations.length > 0) {
+				const refusalWalk = beginWalkCalls(this.slothlet);
+				try {
+					await promiseAll(pendingMaterializations);
+				} catch {
+					/* The add rejects with `walkAnswer`. */
 				}
+				await endWalkCalls(this.slothlet, refusalWalk);
 			}
-			// When all parts resolve, current is always truthy; the falsy fallback is unreachable.
-			/* v8 ignore else */
-			if (current) {
-				collectPendingMaterializations(current);
-			}
+			throw walkAnswer;
 		}
 
 		// Wait for all pending materializations to complete
@@ -4206,6 +4365,47 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	async #addApiComponentNow(params) {
+		// The add announces nothing until it has committed (#1724): its public lifecycle events wait in a hold
+		// from its first placement to just before it settles, and a refused add drops them — the api it refused
+		// to change announces nothing. An add of several folders commits each folder's own at its own commit,
+		// nested inside this one.
+		const hold = this.slothlet.handlers.lifecycle?.holdPublicEvents?.();
+		// Every add keeps a walk window: it is open from before anything of the add runs to after its drain
+		// (#1705), the calls its build, its walk and its drain queue behind loads collect into the add's own
+		// flow's window (#1724), the way eager's inline run of the same calls throws into the add, and none of
+		// their settlements reports unhandled. A call anything else queues while the add runs — a host call,
+		// another module's — runs in a flow with no window of this one's on it, and stays its caller's. A
+		// reload's replay of an add keeps a window too (#1724): the calls its build queues are the reloaded
+		// module's own, and a refusal of one is the module's to record, as the original build's refusal was —
+		// not the reload's to fail on. The replay's window quiets its calls and the refusal is dropped, so the
+		// reload succeeds where the original add did; a failure the replay's own reads threw still fails it.
+		const walk = beginWalkCalls(this.slothlet);
+		try {
+			const moduleID = await this.#addApiComponentBody(params, walk);
+			hold?.commit();
+			return moduleID;
+		} catch (error) {
+			hold?.drop();
+			throw error;
+		} finally {
+			// A window the drain already closed takes nothing: this close is the one for a body that never
+			// reached the drain. A refusal it settles with is dropped here as it always was for a body that
+			// never reached the drain's own refusal check — an add completing with nothing mounted, as a
+			// skip/warn one does, or already rejecting with the failure that brought it here.
+			await endWalkCalls(this.slothlet, walk);
+		}
+	}
+
+	/**
+	 * The body of {@link ApiManager#addApiComponent} — everything the add does but the event hold and the walk
+	 * window that wrap it (see {@link ApiManager#addApiComponentNow}).
+	 * @param {object} params - The add's parameters.
+	 * @param {Array<{queued: Promise<*>}>} walk - The walk window the add opened (#1705), which the drain closes
+	 *   around the calls it collected; a replayed add's window quiets its calls and drops the refusal (#1724).
+	 * @returns {Promise<string|string[]>} The module id(s) the add mounted under.
+	 * @private
+	 */
+	async #addApiComponentBody(params, walk) {
 		// A call with no params is refused by the path validation below, as one with an empty apiPath is.
 		const { apiPath, folderPath, options = {}, versionConfig = null } = params || {};
 		// The module code making the add, when an entry point captured it before an await lost it: the live runtime
@@ -4853,6 +5053,98 @@ export class ApiManager extends ComponentBase {
 			}
 		}
 
+		// What the mount paths held before this add placed anything there (#1705): a refusal the walk's reads meet
+		// after the assignments — the walk's own, or one of the calls it queued — rolls the mount back, so a refused
+		// add changes nothing, the way the collision decisions above leave the tree holding the PRIOR value. The
+		// members are read by the raw member read the tree walk answers: a module's own Proxy answers a read from its
+		// traps, which are module code, and the snapshot runs none of it.
+		const mountPriors = new Map();
+		if (parts.length === 0) {
+			const rootSourcePrior = isSynthetic ? apiToMerge : newApi;
+			for (let ofIndex = 0, ofList = Objects.keys(rootSourcePrior); ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				const member = this.#rawMember(this.slothlet.api, key);
+				MapMethods.set(mountPriors, key, {
+					parts: [key],
+					path: key,
+					existed: member.found,
+					alias: member.found && this.#isAliasNode(member.value, key),
+					value: member.value,
+					owner: this.slothlet.handlers.ownership?.getCurrentOwner?.(key)?.moduleID ?? null
+				});
+			}
+		} else {
+			// The ancestors the walk created: a segment with nothing at it before the add is a container the mount
+			// path needed, and a refused add takes it back off the api with the mount.
+			const absentAncestors = [];
+			let node = this.slothlet.api;
+			let reachable = true;
+			for (let index = 0; index < effectiveParts.length - 1; index++) {
+				const ancestor = this.#rawMember(node, effectiveParts[index]);
+				if (ancestor.accessor || !ancestor.found) {
+					for (let rest = index; rest < effectiveParts.length - 1; rest++) listPush(absentAncestors, copyList(effectiveParts, 0, rest + 1));
+					reachable = false;
+					break;
+				}
+				node = ancestor.value;
+			}
+			const member = reachable ? this.#rawMember(node, effectiveParts[effectiveParts.length - 1]) : { found: false, value: undefined };
+			MapMethods.set(mountPriors, null, {
+				parts: effectiveParts,
+				path: effectivePath,
+				existed: member.found,
+				alias: member.found && this.#isAliasNode(member.value, effectivePath),
+				value: member.value,
+				absentAncestors,
+				owner: this.slothlet.handlers.ownership?.getCurrentOwner?.(effectivePath)?.moduleID ?? null
+			});
+		}
+
+		// Roll the mount the add placed back off the instance (#1705): the ownership and routine registrations the
+		// add made for moduleID go back to what it owned before it (revertSpeculativeState, which restores the
+		// placement mode with them), the mounted subtree's wrappers are invalidated, and the tree member the add
+		// placed — or the prior value a replace took off the api — is put back, so a refused add changes nothing.
+		// The walk to the member runs the reads a removal's walk runs; the member itself is put back or detached
+		// on the wrapper and its impl directly, without being read, and the framework's own write or removal that
+		// lands it runs the same traps a mount's write runs — a module's own Proxy answers those from its traps,
+		// as it answers the mount's own assignment.
+		const rollbackMount = async () => {
+			revertSpeculativeState();
+			for (const ofEntry of mapEntries(mountPriors)) {
+				const key = ofEntry[0];
+				const prior = ofEntry[1];
+				if (parts.length === 0 ? !SetMethods.has(rootSucceededKeys, key) : !anyAssignmentSucceeded) continue;
+				const mounted = parts.length === 0 ? rootSource[key] : apiToMerge;
+				if (mounted !== undefined) this.invalidateSpeculativeWrappers(mounted);
+				// The mount ran through an alias and merged into the node it stands for (#625): the member at the
+				// path was there before, and stays — the ownership revert above takes back what the add registered
+				// inside it.
+				if (prior.alias) continue;
+				if (prior.existed) {
+					// The mount replaced a member: put the prior value back under its owner, the way a removal's
+					// restore does — unshadowing what the replace held off the api first.
+					this.slothlet.handlers.ownership?.unshadowSubtree(prior.path, moduleID);
+					if (prior.owner) {
+						const restoreOptions = { mutateExisting: true, allowOverwrite: true, collisionMode: "replace", moduleID: prior.owner };
+						await this.setValueAtPath(this.slothlet.api, prior.parts, prior.value, restoreOptions);
+						await this.setValueAtPath(this.slothlet.boundApi, prior.parts, prior.value, restoreOptions);
+					} else {
+						this.#writeMemberBack(prior.parts, prior.value);
+					}
+				} else {
+					this.#detachMemberAt(prior.parts, prior.absentAncestors ?? []);
+				}
+			}
+		};
+
+		// The add's walk reads the tree it mounts into — down to the mount path in setValueAtPath's collision
+		// probe, and over the mounted subtree in the collect pass below — and a read that runs module code, the
+		// code of a member whose value is the module's own Proxy (#597), runs that module's outbound calls with
+		// it. Eager runs such a call inline, so a rule refusing it throws out of the read and out of the add.
+		// Lazy queues the call behind the target's materialization, and the add would finish first, the refusal
+		// landing on a promise nothing awaits (#1705). The window the add opened is the one those calls collect
+		// into, and the add settles them before it settles — a refusal of one refuses the add, as eager's throw
+		// does, and none of their settlements reports afterwards.
 		try {
 			if (parts.length === 0) {
 				// Root level - merge each key from newApi directly into api
@@ -5005,6 +5297,19 @@ export class ApiManager extends ComponentBase {
 				this.invalidateSpeculativeWrappers(apiToMerge);
 			}
 			restorePlacementMode();
+			// A failed add changes nothing (#1705): whatever the add throws — a collision throw of the
+			// assignment's own, an import that failed partway through the walk, or a permission refusal the
+			// walk's read met — the mount a succeeded assignment placed comes back off the instance before the
+			// add rejects, in both modes.
+			// The rollback's own reads run module code too (a member whose value is the module's own Proxy,
+			// #597): their calls run under the rollback's own window and settle with it, and a refusal of
+			// one is ignored — the add is already rejecting with the failure that brought it here (#1705).
+			const rollbackWalk = beginWalkCalls(this.slothlet);
+			try {
+				await rollbackMount();
+			} finally {
+				await endWalkCalls(this.slothlet, rollbackWalk);
+			}
 			throw err;
 		}
 
@@ -5018,7 +5323,34 @@ export class ApiManager extends ComponentBase {
 		// (see readApiMember), so a member a module's own Proxy answers is not refused as a call by the
 		// walk that carries no caller (#1548). Code the answers themselves run resolves its own caller.
 		if (anyAssignmentSucceeded) {
-			await unifiedWrapperOwn.asBookRead(() => this.#drainPendingMaterializations(effectiveParts, rootKeys, normalizedPath));
+			// The walk window closes at the drain, around the synchronous collect pass and before its wait
+			// (#1705): the calls the walk queued settle there, oldest first, and a refusal of one is the
+			// add's — the add rolls its mount back and rejects with it.
+			let drainFailure = null;
+			try {
+				await unifiedWrapperOwn.asBookRead(() =>
+					this.#drainPendingMaterializations(effectiveParts, rootKeys, normalizedPath, walk, replaying)
+				);
+			} catch (error) {
+				drainFailure = error;
+			}
+			// A window the drain already closed takes nothing; one a throw left open closes here.
+			const refusal = await endWalkCalls(this.slothlet, walk);
+			const failure = drainFailure ?? refusal;
+			if (failure !== undefined) {
+				// A failed add changes nothing (#1705): whatever the add throws — the walk's own refusal, or
+				// anything its reads met — the mount the add placed comes back off the instance before it
+				// rejects, in both modes. The rollback's own reads run module code too (#597): their calls
+				// run under the rollback's own window and settle with it, and a refusal of one is ignored —
+				// the add is already rejecting with `failure`.
+				const rollbackWalk = beginWalkCalls(this.slothlet);
+				try {
+					await rollbackMount();
+				} finally {
+					await endWalkCalls(this.slothlet, rollbackWalk);
+				}
+				throw failure;
+			}
 		}
 
 		// Only register user metadata if the API was actually set (not skipped due to collision)

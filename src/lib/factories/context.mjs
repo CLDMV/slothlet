@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:37-08:00 (1795869037)
+ *	@Last modified time: 2026-12-20T17:38:23-08:00 (1797817103)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -51,7 +51,12 @@ export function internals(consumer) {
 		])
 	)
 		throw ownBindingsRefusal("lib/factories/context", import.meta.url);
-	return { getContextManager, asyncRuntime: contextAsyncOwn.asyncContextManager, liveRuntime: contextLiveOwn.liveContextManager };
+	return {
+		getContextManager,
+		asyncRuntime: contextAsyncOwn.asyncContextManager,
+		liveRuntime: contextLiveOwn.liveContextManager,
+		buildAskFlow: contextLiveOwn.buildAskFlow
+	};
 }
 
 /**

@@ -458,6 +458,8 @@
 		"DEBUG_VERSION_UNREGISTERED": "Версия {version} удалена из {logicalPath}",
 		"PERMISSION_DENIED": "Доступ запрещён: вызывающий '{caller}' не имеет права доступа к '{target}'",
 		"HINT_PERMISSION_DENIED": "Проверьте правила разрешений для этой пары вызывающий/цель. Используйте api.slothlet.permissions.global.rules.path('{target}') для просмотра активных правил.",
+		"WALK_WINDOW_AMBIGUOUS": "Вызов, сделанный пока монтировались сразу {walks} add, не удалось соотнести с обходом конкретного add, поэтому все отказывают, а не один присваивает его себе.",
+		"HINT_WALK_WINDOW_AMBIGUOUS": "Позвольте одному add завершиться, прежде чем запускать работу, вызовы которой неотличимы от вызовов его обхода, или выполняйте вызов, когда ни один add не монтируется.",
 		"PERMISSION_CAPABILITY_REFUSED": "Встроенная возможность '{capability}' ({route}) запрещена для '{caller}', пока система разрешений включена: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "Хост открывает её правилом с target 'capability:{capability}' и effect 'allow', называющим '{caller}' или подходящий шаблон.",
 		"PERMISSION_CAPABILITY_REASON_NOT_OPENED": "ни одно правило не открывает её для этого вызывающего",

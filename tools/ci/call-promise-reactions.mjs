@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T08:00:45-08:00 (1796572845)
+ *	@Last modified time: 2026-12-20T18:58:25-08:00 (1797821905)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -120,6 +120,14 @@ export const ALLOWED = {
 		{
 			line: /^PromiseMethods\.then\(___queuedSignal, resolve, reject\);$/,
 			why: "the instance's shutdown signal, not a call's (#1132)"
+		},
+		{
+			line: /^await ___awaitEndedLoad\(slothlet, entry\.done\);$/,
+			why: "the close's own wait on a walk-queued call's settle promise, registered with the instance's shutdown (#1132, #1724); entry.done is not a call's promise"
+		},
+		{
+			line: /^await ___followed;$/,
+			why: "the close's own follow wait, bridged from the promise the maker's reactions derived with the native `then` and registered with the instance's shutdown (#1724); ___followed is not a call's promise"
 		}
 	],
 	"handlers/unified-wrapper/run.mjs": [

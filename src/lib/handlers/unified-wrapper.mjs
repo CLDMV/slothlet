@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T08:43:35-08:00 (1797785015)
+ *	@Last modified time: 2026-12-19T10:59:31-08:00 (1797706771)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -198,6 +198,41 @@ export function isWrapperRegistryProxy(value) {
  */
 export function isLazyStandIn(value) {
 	return WeakSetMethods.has(STAND_INS, value);
+}
+
+/**
+ * Open a walk's window on an instance (#1705): the calls the walk queues behind their targets' loads while it runs —
+ * the outbound calls of the module code its reads run through — are collected into it, for the work that opened the
+ * window to settle them before it settles, as eager's inline run of the same calls settles with it. Windows nest, and
+ * each close takes the window its own open answered.
+ * @param {object} slothlet - The instance the walk runs on.
+ * @returns {Array<{queued: Promise<*>}>} The window opened, the token its close takes.
+ * @internal
+ *
+ * @example
+ * const walk = beginWalkCalls(slothlet);
+ * try {
+ * 	await walkTheTree();
+ * } finally {
+ * 	await endWalkCalls(slothlet, walk);
+ * }
+ */
+export function beginWalkCalls(slothlet) {
+	return walkCallsBegin(slothlet);
+}
+
+/**
+ * Close a walk's window and settle the calls it collected, oldest first (#1705). A refusal of one is the close's
+ * answer, the way eager's inline run of the same call throws into the walk; every one of them is reacted to from the
+ * moment it was queued, so none of their settlements reports unhandled whatever the work that opened the window
+ * decides. A window already closed takes nothing, so an error path and a finally can both hold the close.
+ * @param {object} slothlet - The instance the walk ran on.
+ * @param {Array<{queued: Promise<*>}>} window - The window {@link beginWalkCalls} answered.
+ * @returns {Promise<*>} The first refusal the window's calls settled with, or undefined when they all answered.
+ * @internal
+ */
+export function endWalkCalls(slothlet, walk) {
+	return walkCallsEnd(slothlet, walk);
 }
 
 /**
@@ -732,6 +767,8 @@ let isPrototypeHandle,
 	REFUSED_CHANGES,
 	PENDING_CHANGES,
 	PENDING_CALLS,
+	walkCallsBegin,
+	walkCallsEnd,
 	standInPath,
 	fillPrototype,
 	moduleObjectFor,
@@ -1319,6 +1356,8 @@ class UnifiedWrapper extends TrapsLayer(
 			PENDING_CHANGES = methods.waiting.PENDING_CHANGES;
 			PENDING_CALLS = methods.waiting.PENDING_CALLS;
 			REFUSED_CHANGES = methods.waiting.REFUSED_CHANGES;
+			walkCallsBegin = methods.waiting.beginWalkCalls;
+			walkCallsEnd = methods.waiting.endWalkCalls;
 			standInPath = methods.stand.inPath;
 			implToAdopt = methods.impl.toAdopt;
 			registeredWrapper = methods.values.registeredWrapper;
