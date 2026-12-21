@@ -2112,7 +2112,8 @@ export class ModesProcessor extends ComponentBase {
 				// ownership handler is always registered. Gated on
 				// modes_propertyAssigned so a skip/warn-rejected assignment isn't recorded as owned
 				// (#366 review — see #373).
-				if (modes_propertyAssigned && this.slothlet.handlers.ownership) {
+				// The level a root add's single entry is named after is never on the api, so a key named like it records no owner.
+				if (modes_propertyAssigned && this.slothlet.handlers.ownership && !(rootUnwrap && isRoot && !apiPathPrefix)) {
 					// Mirror the wrapper's apiPath (line ~935): fold in apiPathPrefix so a
 					// deep `api.add("a.b.c", folder)` registers ownership at the full mount
 					// path ("a.b.c.<leaf>"), not the folder-relative leaf name. Without this,

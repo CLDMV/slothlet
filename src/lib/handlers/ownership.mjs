@@ -1975,7 +1975,7 @@ export class OwnershipManager extends ComponentBase {
 		// A delete that only takes away this writer's own write, over a key nothing else brought, leaves the key as it was before.
 		if (layer.descriptor === null && found.replaced && !this.#holdsBeneath(containerSegments(container), key, list)) {
 			this.#pruneWrites(at, key);
-			if (found.reshaped) this._touch();
+			if (found.reshaped || (typeof key === "string" && MapMethods.has(this._holders, escapeSegment(key, at)))) this._touch();
 			return null;
 		}
 		layer.seq = this.nextSeq();
@@ -2009,7 +2009,7 @@ export class OwnershipManager extends ComponentBase {
 			// A change over a key holding nothing took nothing off: what the layer it replaces took off stays what this one did.
 			if (layer.was === undefined && older.was) layer.was = older.was;
 			replaced = true;
-			if (older.descriptor === null || writeShapes(older.descriptor)) reshaped = true;
+			if (older.descriptor !== null && writeShapes(older.descriptor)) reshaped = true;
 			older.gone = true;
 			listSplice(list, index, 1);
 		}
