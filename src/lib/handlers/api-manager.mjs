@@ -116,6 +116,8 @@ const {
 	nodeBehind,
 	settleStandInChanges,
 	frameworkWrite,
+	noteRuntimeChange,
+	noteRootRuntimeDelete,
 	selfModuleCeilings,
 	selfModuleReader,
 	unwrapSelfView,
@@ -3695,6 +3697,11 @@ export class ApiManager extends ComponentBase {
 	 * Delete a value at a path and prune empty parents.
 	 * @param {function|object} root - API root object.
 	 * @param {string[]} parts - Path segments.
+	 * @param {object} [options] - Options.
+	 * @param {boolean} [options.prune=true] - Whether emptied parents are pruned off the api, each forgetting its
+	 *   ownership. A caller that must leave the tree and the ownership records as a runtime delete leaves them
+	 *   passes `false` (#1711): a runtime delete takes a member off its node without pruning the namespace above
+	 *   it or forgetting anyone's records there, and a take-off made for a reload's replay stands for one.
 	 * @returns {Promise<boolean>} True when a value was deleted.
 	 * @private
 	 *
@@ -3704,7 +3711,7 @@ export class ApiManager extends ComponentBase {
 	 * @example
 	 * const deleted = await await this.deletePath(api, ["plugins", "tools"]);
 	 */
-	async deletePath(root, parts) {
+	async deletePath(root, parts, options = {}) {
 		let current = root;
 		const stack = [];
 		const walked = [];
@@ -3831,6 +3838,9 @@ export class ApiManager extends ComponentBase {
 			}
 			return false;
 		};
+		// A take-off made for a reload's replay (see deletePathForReplay) leaves the namespaces above the member as
+		// a runtime delete leaves them: nothing pruned, nobody's records forgotten.
+		if (options.prune === false) return true;
 		for (let i = stack.length - 1; i >= 0; i -= 1) {
 			const { parent, key } = stack[i];
 			// The node itself, and whether it still holds anything, as the node holds it: never a listing made through the
@@ -3858,6 +3868,66 @@ export class ApiManager extends ComponentBase {
 
 		return true;
 	}
+
+	/**
+	 * Take a member off the api the way the runtime change an add mounted over left it, for a reload to replay
+	 * the add against what it originally found (#1711, #1733): the member's node is invalidated and its path's
+	 * ownership entries stay, as a delete leaves them, and every lazy, not yet loaded namespace above it is
+	 * loaded first, so the take-off reaches the member a lazy tree holds behind its stand-ins. The emptied
+	 * namespaces above the member are not pruned, and their ownership is not forgotten (see `deletePath`'s
+	 * `prune` option). The member's own delete is then noted on the node the way code's own delete is (see
+	 * `noteRuntimeChange` and `noteRootRuntimeDelete`), so the state reads as the delete it stands for: the
+	 * rebuilt member's own registration reads it, and the next reload's replay finds the take-off again.
+	 * @param {string} apiPath - The api path of the member.
+	 * @returns {Promise<boolean>} True when a member was taken off.
+	 * @public
+	 *
+	 * @example
+	 * await this.deletePathForReplay("pair.second");
+	 */
+	async deletePathForReplay(apiPath) {
+		const parts = splitText(String(apiPath), ".");
+		// A member below a lazy namespace that has not loaded is not on the tree yet: load what the path runs
+		// through first, so the take-off reaches it (#1711).
+		await this.#materializeAlong(parts);
+		const key = parts[parts.length - 1];
+		// What the member is as the node was built with, for the note below (#1132): the rebuild just placed it.
+		const holder = parts.length > 1 ? this.#rawNodeAtPath(copyList(parts, 0, -1)) : null;
+		const built = holder !== null ? Reflect.getOwnPropertyDescriptor(holder, key) : undefined;
+		const deleted = await this.deletePath(this.slothlet.api, parts, { prune: false });
+		if (!deleted) return false;
+		await this.deletePath(this.slothlet.boundApi, parts, { prune: false });
+		// The take-off stands for the delete the add mounted over: note it the way code's own delete is noted, so
+		// the state reads as deleted and the next reload's replay finds the take-off again (#1711).
+		if (holder !== null) {
+			noteRuntimeChange(holder, key, built ?? undefined);
+		} else {
+			noteRootRuntimeDelete(this.slothlet.api, key);
+		}
+		// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand
+		// for by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
+		this.slothlet?._bumpFrontEpoch();
+		return true;
+	}
+
+	/**
+	 * The node at an api path of the instance, walked from its root through the nodes' own members by descriptor,
+	 * so no trap of a node runs and nothing loads (see `nodeAtPath` in `unified-wrapper/nodes`).
+	 * @param {string[]} parts - The path's segments.
+	 * @returns {object|null} The node's wrapper, or null when no node is there.
+	 * @private
+	 */
+	#rawNodeAtPath(parts) {
+		let current = this.slothlet?.api;
+		for (let ofIndex = 0; current != null && ofIndex < parts.length; ofIndex++) {
+			if (typeof current !== "object" && typeof current !== "function") return null;
+			const descriptor = Reflect.getOwnPropertyDescriptor(current, parts[ofIndex]);
+			if (descriptor === undefined || !("value" in descriptor)) return null;
+			current = resolveWrapper(descriptor.value) ?? descriptor.value;
+		}
+		return current != null && (typeof current === "object" || typeof current === "function") ? (resolveWrapper(current) ?? null) : null;
+	}
+
 	/**
 	 * Restore a path from api.slothlet.api.add history or core load.
 	 * @param {string} apiPath - API path to restore.
@@ -6512,6 +6582,22 @@ export class ApiManager extends ComponentBase {
 			const ownerlessLoaded =
 				!MapMethods.has(this.slothlet.handlers.ownership.moduleToPath, moduleIDKey) &&
 				this.slothlet.handlers.apiCacheManager.has(moduleIDKey);
+			// The paths this module mounted where a delete had taken the member off (#1711): the spot stays gone
+			// when the module goes — its nodes there come off the tree and nothing is restored into them, whoever
+			// the records still list under the path. Read before unregister() takes the entries off.
+			const spotsGone = setFrom(
+				filterList(
+					mapList(setToArray(MapMethods.get(this.slothlet.handlers.ownership.moduleToPath, moduleIDKey) ?? new Set()), (ownedPath) =>
+						ArrayMethods.some(
+							this.slothlet.handlers.ownership.getPathHistory(ownedPath) ?? [],
+							(entry) => entry.moduleID === moduleIDKey && entry.met === "deleted"
+						)
+							? ownedPath
+							: null
+					),
+					(path) => path !== null
+				)
+			);
 			let mountRoot = isRootMount ? "" : mountEndpoint;
 			// Every mount of the module: a host may mount one moduleID at several paths, and a removal by moduleID takes
 			// them all (#625).
@@ -6580,8 +6666,13 @@ export class ApiManager extends ComponentBase {
 								return childOwner && childOwner.moduleID !== moduleIDKey;
 							}));
 
-				// Only rollback if there's an owner AND it's not the module being removed
-				if (currentOwner && currentOwner.moduleID !== moduleIDKey) {
+				// A spot the module mounted where a delete had taken the member off (#1711) stays gone: its node is
+				// deleted, not rolled back to an owner the delete already emptied. Where another module's content
+				// still lives under it, the node stays for that content, and nothing is restored into it either.
+				const spotGone = SetMethods.has(spotsGone, path);
+				if (spotGone && !hasChildrenWithOtherOwners) {
+					listPush(pathsToDelete, path);
+				} else if (!spotGone && currentOwner && currentOwner.moduleID !== moduleIDKey) {
 					// Has different owner → rollback to current owner
 					listPush(pathsToRollback, {
 						apiPath: path,
@@ -8297,6 +8388,15 @@ export class ApiManager extends ComponentBase {
 			if (SetMethods.has(reloadGroup, id)) continue;
 			const entry = cacheManager.get(id);
 			listPush(mounts, entry.endpoint);
+			if (ownership) {
+				const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, entry.endpoint);
+				const owner = prior ? ownership.snapshotOwnerEntry(prior) : ownership.getCurrentOwner(entry.endpoint);
+				// An add that mounted where a delete had taken the member off (#1711): the member stays gone, so the
+				// rebuild of another module there does not put it back — the add's mount keeps the spot as it stands.
+				// The shallowest ancestor the delete retired covers the subtree the delete emptied with the member,
+				// so nothing the rebuild brings under it comes back either.
+				if (owner?.met === "deleted") SetMethods.add(held, this.#deletedSpotOf(entry.endpoint, ownershipBefore, ownership));
+			}
 			if (entry.collisionMode !== "replace") continue;
 			if (ownership) {
 				const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, entry.endpoint);
@@ -8311,6 +8411,34 @@ export class ApiManager extends ComponentBase {
 			if (!retaken) SetMethods.add(held, entry.endpoint);
 		}
 		return { held, mounts };
+	}
+
+	/**
+	 * The shallowest path at or above `apiPath` that a delete took the member off at, read from the ownership
+	 * records as they stood before a rebuild (#1711): an entry whose value is a node the delete retired (an
+	 * invalidated wrapper) is how the records hold it. The path itself when no record holds a retired node —
+	 * a primitive member leaves none — so the add's own mount path is what stays as the add left it.
+	 * @param {string} apiPath - The add's mount path.
+	 * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} ownershipBefore - Ownership stacks from
+	 *   before the rebuild, or null to read the live ones.
+	 * @param {object} ownership - The ownership handler.
+	 * @returns {string} The path the delete emptied.
+	 * @private
+	 */
+	#deletedSpotOf(apiPath, ownershipBefore, ownership) {
+		const parts = splitText(apiPath, ".");
+		for (let depth = 1; depth <= parts.length; depth++) {
+			const path = ArrayMethods.join(copyList(parts, 0, depth), ".");
+			const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, path);
+			const history = prior ? mapList(prior, ({ entry }) => entry) : (ownership.getPathHistory?.(path) ?? []);
+			const retired = ArrayMethods.some(history, (entry) => {
+				if (entry.shadowedBy != null) return false;
+				const node = resolveWrapper(entry.value);
+				return node !== null && node.____slothletInternal?.invalid === true;
+			});
+			if (retired) return path;
+		}
+		return apiPath;
 	}
 
 	/**

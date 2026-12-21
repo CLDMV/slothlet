@@ -200,6 +200,8 @@ await api.slothlet.api.remove("shop", "modA"); // → true; api.shop.a gone, api
 
 A path removed whole is gone for every module that held something under it: a later `add()` at that path is then its only owner, so removing that add removes the path again rather than bringing back what the first removal took.
 
+Removing an add that mounted where a delete had taken the member off leaves the spot gone: the member was not on the api before the add, so nothing is restored to the path's earlier owner, and a reload after the removal keeps it gone.
+
 In v3 the scoped form took its arguments the other way round (`remove(moduleID, apiPath)`); v4 puts the path first, as every other form does. A v3 call such as `remove("modA", "shop")` is now read as path `"modA"` scoped to module `"shop"`, and returns `false` when nothing matches; `npx @cldmv/slothlet-migrate audit` flags these calls.
 
 The scoped `remove(apiPath, id)` form is a **recursive per-node detach pinned to one module**: it walks every path that module owns at or under `apiPath` and, per node, removes it when the module was the sole owner or reverts it to the previous owner when the node is shared. A node still owned by another module is left in place, and a container is deleted only once nothing remains under it — so it survives while it still holds another module's descendants. It never blanket-deletes the subtree; that is what `remove(apiPath)` (the path as the first argument) is for. It returns `true` when it removed something, `false` when the module doesn't own the requested path (or the moduleID is unknown), and rejects a non-string `id` with `INVALID_ARGUMENT`.
@@ -407,6 +409,7 @@ The replay reproduces the full runtime state, including operations that are not 
 
 - **Scoped removals** (`remove(apiPath, id)`) are recorded with their module id and replayed as the two-argument form, so a scoped removal stays applied after `api.slothlet.reload()` instead of the module reappearing. A module's id survives an instance reload — the `add` op records `options.id` and it is reused on re-add — which is what lets the scoped remove resolve the same module on replay.
 - **Synthetic / in-memory adds** (an inline function, an export map, or the `{ exports, … }` shorthand) record their original inline value as the replay source, so `api.slothlet.reload()` re-runs the identical synthetic add; the mount is not lost on a base reload and stays removable by its `moduleID` afterward.
+- **An add that mounted where a delete had taken the member off** records what it found on its own ownership entry, and the replay takes the rebuilt member off before it mounts, so the add stands on its own after `api.slothlet.reload()` — the member the host deleted stays gone, and what the add brought is all that answers at its path. A base reload that rebuilds the base's tree in place keeps the same answer: the rebuild does not put the deleted member back under the add's mount.
 
 Targeted reloads (by path or moduleID) rebuild only the affected cache entries and do not replay operation history - they operate on the existing namespace tree in-place.
 

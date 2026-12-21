@@ -701,6 +701,22 @@ class Slothlet {
 	#copyEpochs = 0;
 
 	/**
+	 * The ownership handler the replay's take-offs (see {@link Slothlet#replayOperation}) were read for: a new
+	 * reload carries a different one, which starts its replay's take-offs afresh.
+	 * @type {object|null}
+	 * @private
+	 */
+	#replayTakeOffsFor = null;
+
+	/**
+	 * The paths the replay's take-offs already emptied (see {@link Slothlet#replayOperation}): a later operation
+	 * whose records point at one of them takes nothing off there again.
+	 * @type {Set<string>|null}
+	 * @private
+	 */
+	#replayTakeOffsDone = null;
+
+	/**
 	 * The copy that owns each api tree built for one (see {@link Slothlet#ownTree}).
 	 * @type {WeakMap<object, object>}
 	 * @private
@@ -3843,7 +3859,7 @@ class Slothlet {
 			const operation = history[ofIndex];
 			if (operation.type === "add" || operation.type === "remove") {
 				countTreeCopy(this, 1);
-				await this.#replayOperation(operation);
+				await this.#replayOperation(operation, oldHandlers.ownership ?? null);
 			}
 		}
 		// _initializeComponents() above always registers apiManager, whose state always exists; the false arm is unreachable.
@@ -4376,13 +4392,13 @@ class Slothlet {
 			while (operationHistory.length < recorded().length) {
 				const operation = recorded()[operationHistory.length];
 				listPush(operationHistory, operation);
-				await this.#replayOperation(operation);
+				await this.#replayOperation(operation, oldHandlers.ownership ?? null);
 			}
 		} else {
 			operationHistory = carried.history;
 			for (let ofIndex = 0, ofList = operationHistory; ofIndex < ofList.length; ofIndex++) {
 				const operation = ofList[ofIndex];
-				if (operation.type === "add" || operation.type === "remove") await this.#replayOperation(operation);
+				if (operation.type === "add" || operation.type === "remove") await this.#replayOperation(operation, oldHandlers.ownership ?? null);
 			}
 		}
 
@@ -4565,13 +4581,120 @@ class Slothlet {
 	}
 
 	/**
+	 * The paths a replayed add takes the rebuilt members off at, read from the ownership records the reload
+	 * carried over (#1711, #1733): every path the add's module owns at or below its mount path whose entry
+	 * records what it met — a member that was deleted, or one a write had displaced. An add whose entries the
+	 * live removal of it already took off the records reads the delete from the spot's records instead: an
+	 * entry there whose value is a node the delete retired is how they hold it. Each resolves to the
+	 * shallowest deleted ancestor the old records hold, so an add mounted under a deleted ancestor takes the
+	 * ancestor's whole rebuilt subtree off (the members beside its mount never come back), and to the path
+	 * itself when no ancestor was deleted. A path beneath another take-off collapses into it.
+	 * @param {object} oldOwnership - The ownership handler the reload carried over.
+	 * @param {{apiPath: string, moduleID: string}} operation - The add's history entry.
+	 * @returns {string[]} The paths to take off, shallowest first.
+	 * @private
+	 */
+	#replayTakeOffPaths(oldOwnership, operation) {
+		const prefix = operation.apiPath === "" ? "" : `${operation.apiPath}.`;
+		const takeOffs = [];
+		const owned = oldOwnership.getModulePaths?.(operation.moduleID) ?? [];
+		for (let ofIndex = 0; ofIndex < owned.length; ofIndex++) {
+			const ownedPath = owned[ofIndex];
+			// The add's own registrations at its mount path and below, and at the namespaces above it that its
+			// mount went through: one of those recorded the delete the add mounted into, at the depth it stood at.
+			const atOrBelow = operation.apiPath === "" || ownedPath === operation.apiPath || StringMethods.startsWith(ownedPath, prefix);
+			const above = operation.apiPath !== "" && StringMethods.startsWith(`${operation.apiPath}.`, `${ownedPath}.`);
+			if (!atOrBelow && !above) continue;
+			const own = ArrayMethods.find(oldOwnership.getPathHistory?.(ownedPath) ?? [], (entry) => entry.moduleID === operation.moduleID);
+			if (own === undefined || (own.met !== "deleted" && own.met !== "written")) continue;
+			const at = this.#deletedSpotOf(oldOwnership, ownedPath, true);
+			if (!ArrayMethods.some(takeOffs, (taken) => taken === at || StringMethods.startsWith(`${at}.`, `${taken}.`))) listPush(takeOffs, at);
+		}
+		// The add's entries are gone from the records — the live removal of the add took them off — so its own
+		// record of what it met is gone with them. The delete it mounted over is still on the records at the
+		// spot itself, as an entry whose value is a node the delete retired (#1711): the replayed add takes the
+		// rebuilt member there off, so it stands where the delete left the spot, and the replayed removal of
+		// the add reads its own entry's record as it replays.
+		if (takeOffs.length === 0) {
+			const at = this.#deletedSpotOf(oldOwnership, operation.apiPath, false);
+			if (at !== null) listPush(takeOffs, at);
+		}
+		// A take-off at a path beneath another one is covered by it: the ancestor's take-off took the whole
+		// subtree off, so the deeper one would find nothing and note nothing.
+		return filterList(
+			takeOffs,
+			(taken) => !ArrayMethods.some(takeOffs, (other) => other !== taken && StringMethods.startsWith(`${taken}.`, `${other}.`))
+		);
+	}
+
+	/**
+	 * The shallowest path at or above `path` that a delete took the member off at, read from the ownership
+	 * records (#1711): an entry whose value is a node the delete retired — an invalidated wrapper, and no
+	 * member a cross-module replace had taken off the api — is how the records hold it. The path itself when
+	 * no record holds a retired node and `fallbackToPath` is set (a primitive member leaves none), and null
+	 * when it is not: there is no delete on the records to read.
+	 * @param {object} oldOwnership - The ownership handler the records are read from.
+	 * @param {string} path - The path to scan up from.
+	 * @param {boolean} fallbackToPath - Whether the path itself answers when no record holds a retired node.
+	 * @returns {string|null} The path the delete emptied, or null.
+	 * @private
+	 */
+	#deletedSpotOf(oldOwnership, path, fallbackToPath) {
+		const parts = splitText(path, ".");
+		for (let depth = 1; depth <= parts.length; depth++) {
+			const at = ArrayMethods.join(copyList(parts, 0, depth), ".");
+			const retired = ArrayMethods.some(oldOwnership.getPathHistory?.(at) ?? [], (entry) => {
+				if (entry.shadowedBy != null) return false;
+				const node = resolveWrapper(entry.value);
+				return node !== null && node.____slothletInternal?.invalid === true;
+			});
+			if (retired) return at;
+		}
+		return fallbackToPath ? path : null;
+	}
+
+	/**
 	 * Replay one recorded operation onto the new copy's components (see {@link Slothlet#reloadOnto}).
 	 * @param {object} operation - The recorded operation.
+	 * @param {object|null} [oldOwnership] - The ownership handler the reload carried over, read for an add that
+	 *   mounted where a member was deleted or written over (#1711, #1733).
 	 * @returns {Promise<void>}
 	 * @private
 	 */
-	async #replayOperation(operation) {
+	async #replayOperation(operation, oldOwnership = null) {
 		if (operation.type === "add") {
+			// The replayed add stands over the paths that were empty, or held no module's member, when it ran
+			// (see the api manager's replayEmptyAt) (#1733). An add that mounted where a delete had taken the
+			// member off, or where a write had displaced it, records what it met on its own ownership entry (see
+			// `OwnershipManager#register`). The reload's rebuild puts the base member back, which the replayed
+			// add would otherwise merge into, bringing what the host took away back under the add. Take the
+			// rebuilt member off the way the runtime change left it — the node invalidated, the path's ownership
+			// entries kept, the delete noted — so the add replays against what it originally found and stands on
+			// its own, as the same steps give without the reload (#1711, #1733). A replace-mode add (a forced add
+			// included) overwrites whatever stands at the path anyway, so it takes nothing off first: the
+			// take-off is for the merging modes, which the old flow (and the no-reload flow) never preceded with
+			// a removal. The add's own mode is read the way the mount resolved it: a per-call mode the instance's
+			// collision policy locks was stripped before the add was recorded, so the instance's api mode answers
+			// for it.
+			const addMode =
+				operation.options?.forceOverwrite === true ? "replace" : (operation.options?.collisionMode ?? this.config.api.collision.mode.api);
+			if (oldOwnership !== null && (addMode === "merge" || addMode === "merge-replace")) {
+				// The take-offs the replay runs are shared across its operations: a later add whose records point at
+				// a spot an earlier operation's take-off already emptied takes nothing off again — the rebuilt member
+				// there is gone, and what stands there now is a mount an earlier replayed operation just made (#1711).
+				if (this.#replayTakeOffsFor !== oldOwnership) {
+					this.#replayTakeOffsFor = oldOwnership;
+					this.#replayTakeOffsDone = setFrom([]);
+				}
+				const done = this.#replayTakeOffsDone;
+				const fresh = filterList(this.#replayTakeOffPaths(oldOwnership, operation), (taken) =>
+					ArrayMethods.every(setToArray(done), (finished) => finished !== taken && !StringMethods.startsWith(`${taken}.`, `${finished}.`))
+				);
+				for (let ofIndex = 0, ofList = fresh; ofIndex < ofList.length; ofIndex++) {
+					await this.handlers.apiManager.deletePathForReplay(ofList[ofIndex]);
+					SetMethods.add(done, ofList[ofIndex]);
+				}
+			}
 			// The replayed add stands over the paths that were empty, or held no module's member, when it ran
 			// (see the api manager's replayEmptyAt) (#1733).
 			this.handlers.apiManager.replayEmptyAt = operation.emptyAt ? setFrom(operation.emptyAt) : null;
