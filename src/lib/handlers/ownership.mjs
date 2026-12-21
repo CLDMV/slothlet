@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T14:22:35-08:00 (1797632555)
+ *	@Last modified time: 2026-12-20T23:58:33-08:00 (1797839913)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -282,6 +282,13 @@ export class OwnershipManager extends ComponentBase {
 		this.moduleToPath = new Map(); // moduleID → Set<apiPath>
 		/** @type {Map<string, Array<object>>} */
 		this.pathToModule = new Map(); // apiPath → Array<{moduleID, source, timestamp, value}>
+		// moduleID → the count of the loads of the module's own registrations (#1606): bumped when the module's own
+		// registration is replaced — a reload, a cross-module `replace` taking its entries off the api, or a removal —
+		// and never when another module merges onto its paths. What a getter of the module ran, and what a caller was
+		// told about its unread getters, hold for the load they were decided in. Kept across clear(): the count never
+		// goes back, so a decision never holds for a load it was not made in.
+		/** @type {Map<string, number>} */
+		this.moduleLoads = new Map();
 		this._unregisteredModules = new Set(); // moduleIDs that have been explicitly unregistered
 		this.moduleEndpoints = new Map(); // moduleID → mount endpoint (e.g. ".", "lib.config")
 		/** @type {Map<string, Set<string>>} */
@@ -969,6 +976,35 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * The count of the loads of a module's own registrations (#1606): bumped when the module's own registration is
+	 * replaced — a reload, a cross-module `replace` taking its entries off the api, or a removal — and never when
+	 * another module merges onto its paths. What a getter of the module ran, and what a caller was told about its
+	 * unread getters, hold for the load they were decided in: the getter the node holds after the next load has not
+	 * run, whatever its predecessor did.
+	 * @param {string} moduleID - The module's id.
+	 * @returns {number} The load count, 0 before the module's first replacement.
+	 * @public
+	 *
+	 * @example
+	 * ownership.moduleLoadCount("module-a"); // 2 after two reloads
+	 */
+	moduleLoadCount(moduleID) {
+		return MapMethods.get(this.moduleLoads, moduleID) ?? 0;
+	}
+
+	/**
+	 * Count one more load of a module's own registrations (#1606), as a reload of it does
+	 * (see {@link OwnershipManager#moduleLoadCount}).
+	 * @param {string} moduleID - The module's id.
+	 * @returns {void}
+	 * @public
+	 */
+	noteModuleLoad(moduleID) {
+		if (typeof moduleID !== "string" || moduleID === "") return;
+		MapMethods.set(this.moduleLoads, moduleID, (MapMethods.get(this.moduleLoads, moduleID) ?? 0) + 1);
+	}
+
+	/**
 	 * Find the entry a stack's readers should treat as "current": the last entry, in registration
 	 * order, that isn't flagged `isMergeLoss`.
 	 * @param {Array<{moduleID: string, isMergeLoss?: boolean}>} stack - A path's ownership stack.
@@ -1022,7 +1058,12 @@ export class OwnershipManager extends ComponentBase {
 				path = ofEntry[0];
 			if (apiPath !== "" && path !== apiPath && !StringMethods.startsWith(path, prefix)) continue;
 			for (let i = 0, stack = ofEntry[1]; i < stack.length; i++) {
-				if (stack[i].moduleID !== byModuleID && !stack[i].shadowedBy) stack[i].shadowedBy = byModuleID;
+				if (stack[i].moduleID !== byModuleID && !stack[i].shadowedBy) {
+					stack[i].shadowedBy = byModuleID;
+					// While the entry is shadowed its module's registration is off the api: the replace is a load of
+					// its own, and what its getters ran, or what a caller was told, holds no more (#1606).
+					this.noteModuleLoad(stack[i].moduleID);
+				}
 			}
 		}
 	}
@@ -1194,6 +1235,9 @@ export class OwnershipManager extends ComponentBase {
 		const unpacked1 = listSplice(stack, index, 1),
 			removed = unpacked1[0];
 		const removedModuleId = removed.moduleID;
+		// The removal is a load of the removed module's own registrations: what its getters ran, or what a caller was
+		// told, holds no more (#1606).
+		this.noteModuleLoad(removedModuleId);
 		// What the removed module's replace had taken off the api at this path is eligible again.
 		for (let i = 0; i < stack.length; i++) {
 			if (stack[i].shadowedBy === removedModuleId) delete stack[i].shadowedBy;
