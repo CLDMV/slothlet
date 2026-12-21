@@ -145,6 +145,7 @@ const { isCallerLocked } = callerPinningInternals("lib/handlers/unified-wrapper/
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let trustedRootOwn,
+	refuseFixedAccessorDefinition,
 	fileNodes,
 	outerCallerCeiling,
 	hasOwn,
@@ -6067,6 +6068,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				);
 			}
 			if (op === "define" && !atInstanceRoot && payload !== null && typeof payload === "object" && payload.configurable === false) {
+				// The node is handed the definition as one that does not fix the member, so the refusal of a fixing one that supplies a
+				// function is made here, on the definition as it was given, before anything is kept.
+				refuseFixedAccessorDefinition(slothlet, ArrayMethods.join(parts, "."), prop, payload);
 				return runWrite(
 					node,
 					prop,
@@ -8179,6 +8183,7 @@ export function RunLayer(Base) {
 					makerOf = methods.nodes.makerOf;
 					moduleObjectOf = methods.module.objectOf;
 					nodeOpen = methods.node.open;
+					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
 					nodeWrapperOf = methods.node.wrapperOf;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					assertOwnedWrite = methods.rules.assertOwnedWrite;

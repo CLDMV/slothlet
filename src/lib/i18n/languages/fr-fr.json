@@ -75,6 +75,8 @@
 		"HINT_RUN_PROXY_WRITE_REFUSED": "Une exécution lit les membres du Proxy d'un module en direct, donc une écriture via lui ne peut pas rester dans l'exécution. Modifier le membre depuis l'extérieur de l'exécution, ou appeler une fonction exportée par le module, atteint l'application.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "Impossible de définir '{path}' en lecture seule et non configurable avec un objet ou une fonction en une seule étape lorsque les permissions sont actives : la valeur devrait être transmise telle quelle, sans contrôle.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Affectez d'abord le membre, puis verrouillez-le : {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
+		"PERMISSION_MEMBER_FIXED_ACCESSOR": "Impossible de définir '{path}' avec un getter ou un setter et comme non configurable en une seule étape lorsque les permissions sont actives : ses fonctions devraient être transmises telles quelles, sans contrôle.",
+		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "Définissez d'abord l'accesseur, puis verrouillez-le : Object.defineProperty(node, key, { get, set }); Object.defineProperty(node, key, { configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "L'export de module '{name}' utilise un nom réservé et ne peut pas être chargé.",
 		"HINT_MODULE_RESERVED_EXPORT": "Les noms d'export réservés sont les propres poignées de wrapper du framework (___materialize, ____impl, ...), par lesquelles un tel export serait toujours masqué. Renommez l'export.",
 		"MODULE_THENABLE_EXPORT": "'{location}' a un 'then' appelable, qui rendrait son nœud d'API awaitable, et ne peut pas être chargé.",

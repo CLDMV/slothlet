@@ -287,6 +287,8 @@
 		"modules",
 		"Object",
 		"defineProperty",
+		"getter",
+		"setter",
 		"key",
 		"node",
 		"value",
