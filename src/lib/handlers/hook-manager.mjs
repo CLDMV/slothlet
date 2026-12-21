@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T11:10:36-08:00 (1797880236)
+ *	@Last modified time: 2026-12-21T14:31:29-08:00 (1797892289)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,7 +20,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
-import { joinClass, ownAwaitable, ownDerive, ownReaction, ownThen, pinnedThen, rejectsWith } from "#helpers/promise-context";
+import { joinClass, ownAwaitable, ownDerive, ownReaction, ownThen, rejectsWith } from "#helpers/promise-context";
 import { util, inheritsFrom } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { compilePattern, unsafeSegmentOf } from "#helpers/pattern-matcher";
@@ -286,17 +286,17 @@ function thenableView(thenable, onUnviewable, onThen, onMember) {
 /**
  * What a synchronous call hands back for a hand-written thenable its target returned (#1369): a view of the
  * thenable whose members are the thenable's own — its methods run on it, so private fields still resolve and
- * a method that returns it chains on the view — and whose `then` — the one `await` calls — reacts to the
- * thenable's own `then` at that moment, settling with what the call's reactions make of it. The view's `then`
- * is built from the `then` each read answers with, so a member the object changes after the hand-out is read
- * live, and the reactions fire once per hand-out: the first settlement runs them, and every later one settles
- * with what the thenable's own `then` gives, as plain JS's second `await` does.
+ * a method that returns it chains on the view — and whose `then` is the thenable's own, called on it with the
+ * call's reactions put in front of the caller's callbacks. The view's `then` is built from the `then` each
+ * read answers with, so a member the object changes after the hand-out is read live, and the reactions fire
+ * once per hand-out: the first settlement runs them, and every later one settles with what the thenable's
+ * own `then` gives, as plain JS's second `await` does.
  *
  * The view is a Proxy, so a `then` that is a getter is read when it is asked for — as plain JS reads `then`
- * at the `await`, and one job before it calls it. The view's `then` settles the way `await` would, once, and
- * hands back what the caller's own callbacks make of it, as a Promise's `then` does: what a callback returns,
- * the value or the error passed through when a callback is missing, and a rejection when only the reaction
- * throws. A `then` that is a non-writable, non-configurable own property cannot be answered by a Proxy with
+ * at the `await`, and one job before it calls it. The view's `then` returns what the object's `then` returns,
+ * as plain JS's `obj.then(cb)` does — a reaction's throw goes to the caller's rejection callback, and a `then`
+ * that throws before it settles rejects the await, once. A `then` that is a non-writable, non-configurable
+ * own property cannot be answered by a Proxy with
  * anything but its own value (the engine's invariant), so no view can defer it: `onUnviewable` is called and
  * undefined returned, and the caller reacts to the thenable as it is.
  *
@@ -317,53 +317,6 @@ export function deferThenableHandout(thenable, onFulfilled, onRejected, onUnview
 	let reactionsFired = false;
 	// The members handed back running on the object, kept with the function each was built from.
 	const bound = new Map();
-
-	/**
-	 * React to the thenable's own `then` once, the way `await` would: the first settlement wins, a later call
-	 * or a throw after one is ignored, and the reactions' outcome settles what the caller awaits.
-	 * @param {function} rawThen - The `then` the read answered with, as the read ran.
-	 * @param {object} target - The thenable the view fronts.
-	 * @param {function} resolve - Settles what the caller awaits.
-	 * @param {function} reject - Rejects what the caller awaits.
-	 * @param {function(*): *|undefined} reactionFulfilled - The call's fulfilled reaction, or undefined when
-	 *   this settlement runs after the call's reactions have fired once, and the value passes through.
-	 * @param {function(*): *|undefined} reactionRejected - The call's rejected reaction, or undefined when this
-	 *   settlement runs after the call's reactions have fired once, and the error is rethrown.
-	 * @returns {*} What the thenable's own `then` returned.
-	 * @private
-	 */
-	const runReaction = (rawThen, target, resolve, reject, reactionFulfilled, reactionRejected) => {
-		let settled = false;
-		const settle = (reaction) => (value) => {
-			if (settled) return;
-			settled = true;
-			try {
-				resolve(reaction(value));
-			} catch (error) {
-				reject(error);
-			}
-		};
-		// A settlement after the call's reactions have fired passes the value through and rethrows the error,
-		// as plain JS's second `await` settles with what the thenable's own `then` gives it.
-		const fulfilled = reactionFulfilled ?? ((value) => value);
-		const rejected =
-			reactionRejected ??
-			((error) => {
-				throw error;
-			});
-		try {
-			return FunctionMethods.call(rawThen, target, settle(fulfilled), settle(rejected));
-		} catch (error) {
-			// A throw from `then` after it settled is ignored, as `await` ignores it.
-			if (settled) return;
-			settled = true;
-			try {
-				resolve(rejected(error));
-			} catch (mapped) {
-				reject(mapped);
-			}
-		}
-	};
 
 	const view = thenableView(
 		thenable,
@@ -399,20 +352,44 @@ export function deferThenableHandout(thenable, onFulfilled, onRejected, onUnview
 				}
 				return value;
 			}
+			// The view's `then` is the object's own, called on it with the call's reactions put in front of the
+			// caller's callbacks; it returns what the object's `then` returns, as plain JS does.
 			return (thenFulfilled, thenRejected) => {
-				const reactionFulfilled = reactionsFired ? undefined : onFulfilled;
-				const reactionRejected = reactionsFired ? undefined : onRejected;
-				reactionsFired = true;
-				let observed;
-				const reacted = new Promise((resolve, reject) => {
-					observed = runReaction(value, target, resolve, reject, reactionFulfilled, reactionRejected);
-				});
-				// What the thenable's own `then` returned, when that is a thenable, is what a caller contracting
-				// the view's `then` settles through, as settleThenable hands it on (#607's kind preservation: a
-				// `then` that returns its own kind keeps it). Otherwise the reactions' outcome, registered through
-				// the promise's own registration — never read off `Promise.prototype`, so a `then` module code put
-				// there is never called.
-				return isThenable(observed) ? observed : pinnedThen(reacted, thenFulfilled, thenRejected);
+				const pass = (callback, settledWith) => (typeof callback === "function" ? callback(settledWith) : settledWith);
+				const fail = (error) => {
+					if (typeof thenRejected === "function") return thenRejected(error);
+					throw error;
+				};
+				const composedFulfilled = (resolved) => {
+					if (reactionsFired) return pass(thenFulfilled, resolved);
+					reactionsFired = true;
+					let mapped;
+					try {
+						mapped = onFulfilled(resolved);
+					} catch (error) {
+						return fail(error);
+					}
+					return pass(thenFulfilled, mapped);
+				};
+				const composedRejected = (error) => {
+					if (reactionsFired) return fail(error);
+					reactionsFired = true;
+					let recovered;
+					try {
+						recovered = onRejected(error);
+					} catch (mapped) {
+						return fail(mapped);
+					}
+					return pass(thenFulfilled, recovered);
+				};
+				try {
+					return FunctionMethods.call(value, target, composedFulfilled, composedRejected);
+				} catch (error) {
+					// A `then` that throws before it settled rejects the await, as plain JS's does; the call's
+					// rejected reaction runs for it once.
+					if (reactionsFired) throw error;
+					return composedRejected(error);
+				}
 			};
 		},
 		(value, target, key, view) => {
