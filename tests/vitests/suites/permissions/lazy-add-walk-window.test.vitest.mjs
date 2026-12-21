@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T17:38:25-08:00 (1797817105)
+ *	@Last modified time: 2026-12-20T18:14:47-08:00 (1797819287)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -258,6 +258,21 @@ describe.each(MODES)("Permissions > a maker's own reaction decides what a refusa
 		expect(floats).toEqual([]);
 	});
 
+	it("a call its maker reacted to that was never applied is neutralized with the refused walk's queue", async () => {
+		await open(config);
+		arm("reactedRefused", config);
+		const { resolved, rejected, floats } = await answer(api.slothlet.api.add("walker.probed.mod", MODS));
+		expect(resolved).toBeUndefined();
+		// The walk's own refusal is the add's answer — the maker-held call neither keeps the add mounted (as a
+		// maker-held refusal alone would) nor is left to apply after the rollback: it is neutralized like every
+		// never-applied entry of a refused window, and its maker's reaction records the refusal, so nothing reports.
+		expect(rejected?.code).toBe(DENIED);
+		expect(rejected?.details.caller).toBe("walker");
+		expect(rejected?.details.target).toEqual(["secret", "peek"]);
+		expect(taken()).toEqual([]);
+		expect(floats).toEqual([]);
+	});
+
 	it("a Promise.all of the call is the boundary of the follow: lazy mounts and the combined promise reports", async () => {
 		await open(config);
 		arm("all", config);
@@ -294,6 +309,10 @@ describe.each(MODES)("Permissions > two adds each get their own walk window > $n
 		await paused;
 		const refusedAnswer = await a;
 		expect(refusedAnswer.rejected?.code).toBe(DENIED);
+		// The refusal names the module that made the add: the add's flow is its own for its walk windows only, and
+		// its resting flow answers as the flow it was asked from's (#597) — the walk's calls answer as the asking
+		// module's, not as the instance's resting host's and not as the walked module's.
+		expect(refusedAnswer.rejected?.details.caller).toBe("maker1");
 		// The refused add has had its answer; nothing later needs the trap, and a read the framework's
 		// own tree walks make after it must not make the call outside every walk window.
 		globalThis.__walkArmed = false;
@@ -315,6 +334,9 @@ describe.each(MODES)("Permissions > two adds each get their own walk window > $n
 		const a = settled(refused);
 		const refusedAnswer = await a;
 		expect(refusedAnswer.rejected?.code).toBe(DENIED);
+		// The refusal names the module that made the add, as the first row's does: the add asked for by module code
+		// rests as the flow it was asked from's (#597), and the caller its denial names is that module's.
+		expect(refusedAnswer.rejected?.details.caller).toBe("maker2");
 		// The refused add has had its answer; nothing later needs the trap, and a read the framework's
 		// own tree walks make after it must not make the call outside every walk window.
 		globalThis.__walkArmed = false;
@@ -362,6 +384,8 @@ describe.each(MODES)("Permissions > two adds each get their own walk window > $n
 		const a = settled(refused);
 		const refusedAnswer = await a;
 		expect(refusedAnswer.rejected?.code).toBe(DENIED);
+		// The refusal names the module that made the add, as the first row's does.
+		expect(refusedAnswer.rejected?.details.caller).toBe("maker2");
 		// The refused add has had its answer; nothing later needs the trap, and a read the framework's
 		// own tree walks make after it must not make the call outside every walk window.
 		globalThis.__walkArmed = false;
