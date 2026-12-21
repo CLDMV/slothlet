@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:00:00-08:00 (1797804000)
+ *	@Last modified time: 2026-12-20T15:46:07-08:00 (1797810367)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -115,7 +115,7 @@ function writesAt(ownership, container, key) {
 	return ownership.layersAt(container, key).filter((layer) => layer.write === true);
 }
 
-describe("finding 10: decide follows what an add does", () => {
+describe("decide follows what an add does", () => {
 	it("null held keeps its place against a merge, and a function merged onto a primitive takes it", () => {
 		expect(decide("null", { kind: "namespace", mode: "merge" }).takes).toBe(false);
 		expect(decide("null", { kind: "primitive", mode: "merge" }).takes).toBe(false);
@@ -128,7 +128,7 @@ describe("finding 10: decide follows what an add does", () => {
 	});
 });
 
-describe("finding 11: the mount flag is worked out for each layer, and the key's place stays with what placed it", () => {
+describe("the mount flag is worked out for each layer, and the key's place stays with what placed it", () => {
 	it("one key can be a mount for one add and an inner member of another", () => {
 		const held = add(1, "merge", "function", { atMount: false });
 		const members = add(2, "merge-replace", "function", { members: false, atMount: true });
@@ -155,7 +155,7 @@ describe("finding 11: the mount flag is worked out for each layer, and the key's
 	});
 });
 
-describe("finding 6: an abandoned add gives back what it moved", () => {
+describe("an abandoned add gives back what it moved", () => {
 	it("a replacing add that is abandoned leaves the place, mode and mount of the entries it replaced as they were", () => {
 		const ownership = new OwnershipManager(makeMock());
 		const first = ownership.beginAdd("m", "t", "merge");
@@ -186,7 +186,7 @@ describe("finding 6: an abandoned add gives back what it moved", () => {
 });
 
 describe.each(getMatrixConfigs().filter(({ name }) => /^(EAGER|LAZY)$/.test(name)))("the add record ($name)", ({ config }) => {
-	it("finding 7: members of an inline root add are registered, whatever they are", async () => {
+	it("members of an inline root add are registered, whatever they are", async () => {
 		const { api, ownership } = await boot(config);
 		try {
 			const fn = () => 1;
@@ -217,7 +217,7 @@ describe.each(getMatrixConfigs().filter(({ name }) => /^(EAGER|LAZY)$/.test(name
 		}
 	});
 
-	it("finding 7: a function at its own mount carries its members as entries, and the entry holds its node", async () => {
+	it("a function at its own mount carries its members as entries, and the entry holds its node", async () => {
 		const { api, ownership } = await boot(config);
 		try {
 			const fn = () => 1;
@@ -233,7 +233,7 @@ describe.each(getMatrixConfigs().filter(({ name }) => /^(EAGER|LAZY)$/.test(name
 		}
 	});
 
-	it("finding 6: an add that fails leaves no place, no mark and no entry behind", async () => {
+	it("an add that fails leaves no place, no mark and no entry behind", async () => {
 		const { api, ownership } = await boot(config);
 		try {
 			await expect(api.slothlet.api.add("t6b", dirs.ok, { id: "B6" })).rejects.toBeDefined();
@@ -244,7 +244,7 @@ describe.each(getMatrixConfigs().filter(({ name }) => /^(EAGER|LAZY)$/.test(name
 		}
 	});
 
-	it("finding 13: a second mount by the same module keeps the first add's place for what the first brought", async () => {
+	it("a second mount by the same module keeps the first add's place for what the first brought", async () => {
 		const { api, ownership } = await boot(config);
 		try {
 			await api.slothlet.api.add("ld", dirs.ld, { id: "LD" });
@@ -258,7 +258,7 @@ describe.each(getMatrixConfigs().filter(({ name }) => /^(EAGER|LAZY)$/.test(name
 		}
 	});
 
-	it("finding 12: a member a module creates at the root from a mount takes no place of its own at the root", async () => {
+	it("a member a module creates at the root from a mount takes no place of its own at the root", async () => {
 		const { api, ownership } = await boot(config);
 		try {
 			await api.slothlet.api.add("ext", dirs.w, { id: "M" });
@@ -274,7 +274,7 @@ describe.each(getMatrixConfigs().filter(({ name }) => /^(EAGER|LAZY)$/.test(name
 		}
 	});
 
-	it("finding 4: a write that lands on an array position or on length leaves no layer", async () => {
+	it("a write that lands on an array position or on length leaves no layer", async () => {
 		const { api, ownership } = await boot(config);
 		try {
 			await api.slothlet.api.add("ld", dirs.ld, { id: "LD" });
@@ -289,7 +289,7 @@ describe.each(getMatrixConfigs().filter(({ name }) => /^(EAGER|LAZY)$/.test(name
 		}
 	});
 
-	it("finding 15: a queued write the node refuses on landing gives back the write it replaced", async () => {
+	it("a queued write the node refuses on landing gives back the write it replaced", async () => {
 		const { api, ownership } = await boot(config);
 		try {
 			await api.slothlet.api.add("ld", dirs.ld, { id: "LD" });
@@ -310,7 +310,7 @@ describe.each(getMatrixConfigs().filter(({ name }) => /^(EAGER|LAZY)$/.test(name
 		}
 	});
 
-	it("finding 15: a queued write the node refuses on landing leaves no layer", async () => {
+	it("a queued write the node refuses on landing without a prior write leaves no layer", async () => {
 		const { api, ownership } = await boot(config);
 		try {
 			await api.slothlet.api.add("ld", dirs.ld, { id: "LD" });
@@ -327,7 +327,7 @@ describe.each(getMatrixConfigs().filter(({ name }) => /^(EAGER|LAZY)$/.test(name
 		}
 	});
 
-	it("finding 17: the writes stay on record through a full reload, on the add they were made on", async () => {
+	it("the writes stay on record through a full reload, on the add they were made on", async () => {
 		const { api, ownership } = await boot(config);
 		try {
 			await api.slothlet.api.add("t17", dirs.w, { id: "W17" });
@@ -349,7 +349,7 @@ describe.each(getMatrixConfigs().filter(({ name }) => /^(EAGER|LAZY)$/.test(name
 });
 
 describe.each(getMatrixConfigs().filter(({ name }) => name === "LAZY"))("what a lazy node queues ($name)", ({ config }) => {
-	it("finding 4: a write made on a node that has not loaded keeps its place when the node loads, and records the member whole", async () => {
+	it("a write made on a node that has not loaded keeps its place when the node loads, and records the member whole", async () => {
 		const { api, ownership } = await boot(config);
 		try {
 			await api.slothlet.api.add("ld", dirs.ld, { id: "LD" });
@@ -369,7 +369,7 @@ describe.each(getMatrixConfigs().filter(({ name }) => name === "LAZY"))("what a 
 		}
 	});
 
-	it("finding 4: a write queued for a node that is taken off before it loads leaves no layer", async () => {
+	it("a write queued for a node that is taken off before it loads leaves no layer", async () => {
 		const { api, ownership } = await boot(config);
 		try {
 			await api.slothlet.api.add("ld", dirs.ld, { id: "LD" });
@@ -382,7 +382,7 @@ describe.each(getMatrixConfigs().filter(({ name }) => name === "LAZY"))("what a 
 	});
 });
 
-describe("finding 18: an exported copy shares no list with the record", () => {
+describe("an exported copy shares no list with the record", () => {
 	it("a write and an entry recorded after the copy show up only in the record", () => {
 		const ownership = new OwnershipManager(makeMock());
 		ownership.beginAdd("m", "", "merge");
