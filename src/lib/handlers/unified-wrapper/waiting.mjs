@@ -593,11 +593,15 @@ async function endWalkCalls(slothlet, window) {
 					// holding the add past the instance's end (#1724). The bridge is the native `then`, as
 					// slothlet's own: a reaction the waiting layer's own registry does not follow, so following
 					// a promise it tracks does not hand it the promise this wait itself derives (#1724).
+					let ___followResolve = null;
 					let ___followReject = null;
 					const ___followed = new Promise((resolve, reject) => {
+						___followResolve = resolve;
 						___followReject = reject;
-						ownReaction(PrototypeFunctions.Promise.then, derived, resolve, reject);
 					});
+					// The bridge is attached before the wait registers with the instance, so a bridge that
+					// cannot attach leaves no waiter behind for a shutdown to settle (#1724).
+					ownReaction(PrototypeFunctions.Promise.then, derived, ___followResolve, ___followReject);
 					const ___unregister = slothlet.___registerEndedWaiter({ promise: ___followed, reject: ___followReject });
 					ownReaction(PrototypeFunctions.Promise.then, ___followed, ___unregister, ___unregister);
 					try {
