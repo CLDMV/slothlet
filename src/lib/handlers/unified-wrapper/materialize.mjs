@@ -2129,6 +2129,7 @@ export function MaterializeLayer(Base) {
 			___rearmChildren(freshNames) {
 				const internal = this.____slothletInternal;
 				const oldNames = internal.memberNames;
+				const ownership = this.____slothlet.handlers?.ownership ?? null;
 				// A node that keeps its object (frozen, sealed) holds the children it has: none of them is re-armed.
 				const selfKept = keepsItsObject(this);
 				for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
@@ -2159,6 +2160,11 @@ export function MaterializeLayer(Base) {
 							// stop counting too, and invalidating the top clears them without a word.
 							discardLazyTree(childRaw);
 							childRaw.___invalidate();
+						} else if (ownership !== null && typeof ownership.parkLiveEntries === "function") {
+							// A value member is parked on the ownership entries that record it (#1446).
+							const plain = childRaw.____slothletInternal.impl;
+							ownership.parkLiveEntries(childRaw.____slothletInternal.apiPath, childRaw, plain, resolveWrapper);
+							childRaw.___rearm(loadThroughHolders, null);
 						} else {
 							// No ownership handler: the value member takes the forwarding stub a reload gave it before (#1302),
 							// when the fresh build still scans it; one it lost keeps the removal semantics. The negative epoch
@@ -3375,6 +3381,17 @@ export function MaterializeLayer(Base) {
 					let wrapped;
 
 					let existingChild = MapMethods.get(savedChildren, key) || this[key];
+					// A value member a reload parked and took off the tree comes back here when it is still alive (#1446):
+					// the folder's load treats it as the child at its key again, instead of building over it.
+					if ((existingChild === undefined || existingChild == null) && typeof key === "string") {
+						const parkedChildPath = ArrayMethods.join(filterList(concatLists([this.____slothletInternal.apiPath, key]), Boolean), ".");
+						const parkedOwnership = this.____slothlet.handlers?.ownership ?? null;
+						const reclaimed =
+							parkedOwnership && typeof parkedOwnership.reclaimParked === "function"
+								? parkedOwnership.reclaimParked(parkedChildPath, loadThroughHolders)
+								: null;
+						if (reclaimed !== null) existingChild = reclaimed;
+					}
 					// LAZY REFERENCE CONTRACT: In lazy+replace mode (reload), do NOT reuse
 					// existing child wrappers - create fresh ones so references break. What was written onto the old ones at runtime
 					// is carried onto the new ones below, as an eager reload keeps it (#707).
