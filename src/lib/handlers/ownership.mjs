@@ -892,7 +892,15 @@ export class OwnershipManager extends ComponentBase {
 			// registration carries the callable), and under lazy the value-less one can arrive last.
 			// Overwriting unconditionally erased the function value, so kindOf misclassified the leaf
 			// as data and leaves() dropped it. Guard it exactly as filePath below already is.
-			if (value !== undefined) {
+			// A record parked by a reload keeps answering the node it holds until the node is gone or
+			// its folder's load has taken it back (#1446): a registration of a build whose nodes have
+			// not loaded yet — the reload's own — writes the fresh shell over a live parked node, and a
+			// reference held to the node would read as replaced before its load ever ran. A collected
+			// node's record answers the plain value, and the registration writes the new one over it.
+			const parkedDescriptor = Objects.getOwnPropertyDescriptor(existingEntry, "value");
+			const parkedAlive =
+				parkedDescriptor !== undefined && typeof parkedDescriptor.get === "function" && resolveWrapper(existingEntry.value) !== null;
+			if (value !== undefined && !parkedAlive) {
 				existingEntry.value = value;
 			}
 			// The origin (#484) is a (filePath, exportPath) pair: a registration from a DIFFERENT file

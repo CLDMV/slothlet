@@ -1724,7 +1724,9 @@ class UnifiedWrapper extends TrapsLayer(
 					keySample: copyList(implKeys, 0, 5)
 				});
 			}
-			this.___adoptImplChildren();
+			// A fresh shell's construction adopts no parked value member (#1446): the shells the reload's
+			// fresh build makes are dropped, and one that took a parked node back would hold it for nothing.
+			this.___adoptImplChildren(false, false);
 			if (
 				(wrapperDebugEnabled || this.____config?.debug?.wrapper) &&
 				apiPath &&
