@@ -4772,7 +4772,14 @@ function loadInstanceModule(url, context, nextLoad) {
 	const params = new URLSearchParams(query);
 	// A CommonJS file's source is recorded as it is loaded, as an ES module's is below (#597) — but not a package's
 	// under `node_modules` as written: frame placement hashes such a file from disk when it needs to.
-	if (shouldRecordCommonJS(base, result)) recordLoadedSource(url, result);
+	// A `.js` CommonJS file `require()`d in a scope is sealed below under its plain path, as a `.cjs` file is: the unsealed
+	// record under the query URL would leave its frames unplaced.
+	const sealedBelow =
+		URLSearchParamsMethods.has(params, REQUIRE_PARAM) &&
+		!URLSearchParamsMethods.has(params, MODULE_REQUIRE_PARAM) &&
+		isCommonJSLoad(result) &&
+		scopeLoadKind(url) !== null;
+	if (!sealedBelow && shouldRecordCommonJS(base, result)) recordLoadedSource(url, result);
 	if (URLSearchParamsMethods.has(params, MODULE_REQUIRE_PARAM)) {
 		// require() made by an instance's ES module: the instance's copy, from a stub that leaves Node's cache (#755).
 		URLSearchParamsMethods.delete(params, MODULE_REQUIRE_PARAM);
@@ -4788,7 +4795,12 @@ function loadInstanceModule(url, context, nextLoad) {
 	if (URLSearchParamsMethods.has(params, REQUIRE_PARAM)) {
 		// require() of a file in an instance scope: an ES module is served the instance's copy;
 		// anything else is CommonJS (or JSON/addon) and already served by the scope's private cache.
-		if (result?.format !== "module") return result;
+		if (result?.format !== "module") {
+			const kind = scopeLoadKind(url);
+			if (kind !== null && shouldRecordCommonJS(base, result))
+				return sealLoadedSource(base, result, kind === "helper", kind === "leaf" ? (ACTIVE?.seal ?? null) : null);
+			return result;
+		}
 		URLSearchParamsMethods.delete(params, REQUIRE_PARAM);
 		const target = `${base}?${params}`;
 		const ticket = mintTicket(URLSearchParamsMethods.get(params, "slothlet_instance"), () => requireESM(target));

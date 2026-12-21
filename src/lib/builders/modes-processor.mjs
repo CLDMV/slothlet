@@ -2925,6 +2925,8 @@ export class ModesProcessor extends ComponentBase {
 		collisionMode = "merge",
 		collisionContext = "initial"
 	) {
+		// The add that builds this folder, which places what the folder registers once it loads.
+		const lazy_addMark = this.slothlet.handlers.ownership?.openMarkFor?.(moduleID, apiPath) ?? null;
 		// Create materialization function (POC pattern: returns implementation, doesn't take wrapper param)
 		/**
 		 * Materialize a lazy subdirectory into a concrete implementation object.
@@ -3101,6 +3103,7 @@ export class ModesProcessor extends ComponentBase {
 										source: "lazy-materialization",
 										moduleID: moduleID,
 										filePath: file.path,
+										addMark: lazy_addMark,
 										exportPath: this.slothlet.handlers.ownership?.resolveExportPath(file.path, value) ?? null,
 										sourceFolder: sourceFolder || this.slothlet.config?.base
 									});

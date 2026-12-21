@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:53:41-08:00 (1797702821)
+ *	@Last modified time: 2026-12-20T12:36:15-08:00 (1797798975)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -147,7 +147,7 @@ let trustedRootOwn,
 	inherits,
 	isPrivateFunctionMember,
 	hostOnInstance,
-	runShared,
+	hostOnKeptTree,
 	hostChange,
 	asHostInstanceChange,
 	noteInstanceChange,
@@ -644,56 +644,13 @@ const NO_STORED_VALUE = Symbol("slothlet.noStoredValue");
  * @param {object} wrapper - The node whose trap it is.
  * @param {function(...*): boolean} trap - The `set`, `defineProperty` or `deleteProperty` trap.
  * @param {?function(Array<*>): *} valueOf - The value the trap's arguments store; null for a deletion.
- * @param {string} kind - What the trap writes: `set`, `define` or `delete`, as the write journal names it (#1486).
  * @returns {function(...*): boolean} The wrapped trap.
  * @private
  *
  * @example
- * const set = placingTrap(wrapper, setTrap, (args) => args[2], "set");
+ * const set = placingTrap(wrapper, setTrap, (args) => args[2]);
  */
-function placingTrap(wrapper, trap, valueOf, kind) {
-	const place = placingTrapOf(wrapper, trap, valueOf);
-	return (...args) => {
-		const journal = wrapper.____slothlet.____writeJournal;
-		if (journal == null || journal.open <= 0 || journal.replaying) return FunctionMethods.apply(place, undefined, args);
-		const prop = args[1];
-		if ((typeof prop !== "string" && typeof prop !== "symbol") || isFrameworkReservedKey(prop) || receiverIsForeign(wrapper, args[3]))
-			return FunctionMethods.apply(place, undefined, args);
-		// A write made in a run's own tree is no write to the instance: only the instance's live nodes are journaled.
-		const internal = wrapper.____slothletInternal;
-		if ((internal.epoch ?? 0) < 0 || wrapper.____slothlet.api !== wrapper.____slothlet[INSTANCE_FIELD]("api"))
-			return FunctionMethods.apply(place, undefined, args);
-		// A full-isolation run's write through a node of the instance is kept in the run's own record: the node's trap hands it to
-		// the run, and the instance's node is not written (see takeRunWrite).
-		const heldForRun = runShared.RUN_WRITE;
-		if (heldForRun !== null && heldForRun.node === wrapper && heldForRun.prop === prop)
-			return FunctionMethods.apply(place, undefined, args);
-		// A node not loaded yet loads first, so whether the member was there is known.
-		if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
-		const existed = Reflect.getOwnPropertyDescriptor(wrapper, prop) !== undefined;
-		const done = FunctionMethods.apply(place, undefined, args);
-		if (done) {
-			const entry = { wrapper, key: prop, kind, existed };
-			if (kind === "set") entry.value = args[2];
-			else if (kind === "define") entry.descriptor = args[2];
-			listPush(journal.list, entry);
-		}
-		return done;
-	};
-}
-
-/**
- * The ownership-following write `placingTrap` wraps (see there).
- * @param {object} wrapper - The node whose trap it is.
- * @param {function(...*): boolean} trap - The trap.
- * @param {?function(Array<*>): *} valueOf - The value the trap's arguments store; null for a deletion.
- * @returns {function(...*): boolean} The wrapped trap.
- * @private
- *
- * @example
- * const place = placingTrapOf(wrapper, setTrap, (args) => args[2]);
- */
-function placingTrapOf(wrapper, trap, valueOf) {
+function placingTrap(wrapper, trap, valueOf) {
 	return (...args) => {
 		// A write the language hands a receiver of its own (#1278) lands on that receiver: the node's paths are not
 		// what is written, so nothing is recorded for anyone on them.
@@ -723,10 +680,10 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
 		if (writer === null) return FunctionMethods.apply(trap, undefined, args);
-		// An accessor defined on the node stores no value: it is read by running its getter, which no gate checks, and
-		// nothing is created for anyone to own.
-		const stored = valueOf(args);
-		if (stored === NO_STORED_VALUE) return FunctionMethods.apply(trap, undefined, args);
+		// An accessor defined on the node stores no value, so no node is built for it, but a new one is a member the
+		// module created as a value it assigned is: it is the module's own, and goes when the module is removed.
+		const defined = valueOf(args);
+		const stored = defined === NO_STORED_VALUE ? undefined : defined;
 		// The node loads first, as the trap would load it, so what it already holds is known and adopted as its own.
 		if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
 		const placed = apiManager.writeOwnerOf(parts, writer);
@@ -766,7 +723,7 @@ function assertOwnedWrite(wrapper, prop) {
 	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
 	const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), Boolean);
 	if (typeof prop === "string") listPush(parts, prop);
-	assertOwnedWriteAt(wrapper, parts);
+	assertOwnedWriteAt(wrapper, parts, prop);
 }
 
 /**
@@ -800,17 +757,25 @@ function enforceCallAtPath(wrapper, targetPath, args) {
  *
  * @param {object} wrapper - A wrapper of the instance the change is made in.
  * @param {string[]} parts - Segments of the api path changed.
+ * @param {string|symbol|null} [prop] - The member changed, when the check is one a node trap makes: the identity found is then
+ *   kept for the record of the change.
  * @returns {void}
  * @throws {SlothletError} `LOOSE_SET_NOT_OWNED`, `LOOSE_SET_UNATTRIBUTED`, or `PERMISSION_DENIED`, as
  *   {@link assertOwnedWrite}.
  * @private
  */
-function assertOwnedWriteAt(wrapper, parts) {
+function assertOwnedWriteAt(wrapper, parts, prop = undefined) {
 	const slothlet = wrapper.____slothlet;
 	if (!slothlet.handlers.apiManager.writeChecked(parts)) return;
 	// The executing call's identity, never the store's own caller field: under the live runtime that field
 	// names whichever call entered last, which is not who is running once calls overlap.
 	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	// The record of the change this check is part of finds who made it here, as it finds nothing it did not make.
+	if (prop !== undefined) {
+		rulesShared.writeNode = wrapper;
+		rulesShared.writeProp = prop;
+		rulesShared.writeIdentity = identity;
+	}
 	// Code the live runtime cannot attribute to one of several suspended calls is module code with no
 	// owner to check against: refused, rather than handed the host's standing.
 	if (identity?.unresolved) {
@@ -842,7 +807,12 @@ const rulesShared = {
 	__proto__: null,
 	capturedAccess: null,
 	describingAsHeld: null,
-	handedEntry: null
+	handedEntry: null,
+	// Who the write checks of one node trap found making the change, handed to the record of it: the node, the member
+	// and the identity, set by the checks and taken by the record in the same trap call (see `recordWriteLayer`).
+	writeNode: null,
+	writeProp: null,
+	writeIdentity: null
 };
 
 /**
@@ -2341,6 +2311,62 @@ function hostChangeNode(wrapper) {
 }
 
 /**
+ * The traps that change one member of a node.
+ * @type {Set<string>}
+ * @private
+ */
+const MEMBER_CHANGE_TRAPS = setFrom(["set", "defineProperty", "deleteProperty"]);
+
+/**
+ * The instance's node at the path of a node of a tree a run kept from before a full reload, for the host's change on it
+ * in the run to reach the instance's tree too, or null: outside a run, for a change that is not the host's, and for a
+ * node that is the instance's, is of a tree of the run's own, or has no node of the instance at its path.
+ * @param {UnifiedWrapper} wrapper - The node changed.
+ * @returns {object|null} The instance's node (its proxy), or null.
+ * @private
+ */
+function instanceNodeFor(wrapper) {
+	if (!anyRunOpen()) return null;
+	const slothlet = wrapper.____slothlet;
+	const internal = wrapper.____slothletInternal;
+	const instanceRoot = slothlet[INSTANCE_FIELD]("api");
+	if (instanceRoot === null || (typeof instanceRoot !== "object" && typeof instanceRoot !== "function")) return null;
+	if (instanceRoot === slothlet.api || internal.invalid === true || internal.removed === true || internal.repointed === true) return null;
+	// Only a node of a tree the instance had (an instance's tree has an epoch of 0 or more): a tree of the run's own (a
+	// copy, with a negative epoch) keeps the run's changes to itself.
+	const epoch = internal.epoch;
+	if (typeof epoch !== "number" || epoch < 0) return null;
+	const apiPath = internal.apiPath;
+	if (typeof apiPath !== "string" || apiPath === "" || apiPath === "slothlet" || StringMethods.startsWith(apiPath, "slothlet."))
+		return null;
+	// Only the host's change through its `api`: not the framework's, a build's, module code's, or one made through a run's
+	// view (the run's `self`, the view `run.self()` and `scope({ self: true })` hand), which keeps to the run's tree (see
+	// `hostOnKeptTree` in the run layer). The run's own record is the copy's, so the caller is read off the flow too, as a
+	// write rule reads it.
+	if (MapMethods.has(FRAMEWORK_WRITES, wrapper) || slothlet.____buildDepth > 0) return null;
+	if (!hostOnKeptTree(slothlet, wrapper)) return null;
+	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	if (identity && !identity.unresolved && identity.currentWrapper != null) return null;
+	let node = instanceRoot;
+	for (let index = 0, parts = splitText(apiPath, "."); index < parts.length; index++) {
+		const held = resolveWrapper(node);
+		const descriptor = Reflect.getOwnPropertyDescriptor(held ?? node, parts[index]);
+		// A lazy node that has not loaded holds no child yet: its stand-in for the member queues the change for the load.
+		if (
+			descriptor === undefined &&
+			held !== null &&
+			held.____slothletInternal.mode === "lazy" &&
+			!held.____slothletInternal.state.materialized
+		)
+			node = Reflect.get(node, parts[index]);
+		else node = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
+		if (node === null || (typeof node !== "object" && typeof node !== "function")) return null;
+	}
+	const held = resolveWrapper(node);
+	return held === wrapper ? null : node;
+}
+
+/**
  * Hand a change made to a node of the instance's tree, while a run is open, to the run layer, which keeps it for a run
  * that has no tree of its own yet (see `noteInstanceChange` there): a tree the run gets later is copied as of the run's
  * start and gets the change written in (#1129).
@@ -2597,6 +2623,14 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 			// The host's change through `api` in a run that has a tree of its own reaches the instance and is made in the
 			// run's tree too, at the node's path (see hostChange): the host reads what it changed in the run as well.
 			const slothlet = wrapper.____slothlet;
+			// A run open across a full reload reads the tree the instance had when it started, whose nodes are no longer the
+			// instance's: the host's change there reaches the instance's tree too, at the node's path.
+			const onInstance = propChain.length === 0 && SetMethods.has(MEMBER_CHANGE_TRAPS, trap) ? instanceNodeFor(wrapper) : null;
+			if (onInstance !== null) {
+				const done = changed(a, b, c, d);
+				if (done !== false) Reflect[trap](onInstance, b, c);
+				return done;
+			}
 			if (slothlet._treeCopies === 0) return changed(a, b, c, d);
 			const kind = hostChangeNode(wrapper);
 			if (kind === 0) {
@@ -2789,7 +2823,7 @@ export function RulesLayer(Base) {
 					prototypeGiven = methods.prototype.given;
 					runAsMaker = methods.run.asMaker;
 					hostOnInstance = methods.run.hostOnInstance;
-					runShared = methods.run.shared;
+					hostOnKeptTree = methods.run.hostOnKeptTree;
 					hostChange = methods.run.hostChange;
 					asHostInstanceChange = methods.run.asHostInstanceChange;
 					noteInstanceChange = methods.run.noteInstanceChange;

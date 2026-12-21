@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T22:33:43-08:00 (1797230023)
+ *	@Last modified time: 2026-12-20T15:46:07-08:00 (1797810367)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -54,6 +54,7 @@ import {
 	MapMethods,
 	NativeObject,
 	NativeProxy,
+	Number,
 	Objects,
 	Promise,
 	PromiseMethods,
@@ -74,6 +75,7 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { pinToCurrentCaller } from "#helpers/caller-pinning";
+import { memberChanged } from "#helpers/member-change";
 import { anyRunOpen, builtinCopy, builtinKind, handOutRaw } from "#helpers/run-snapshot";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
@@ -261,6 +263,83 @@ function changeAuthor(identity) {
  * @private
  */
 let replayHolders = null;
+
+/**
+ * The write layer a change being replayed recorded when it was made, while it is handed to the stand-in of a node further
+ * down that has not loaded: the change that stand-in queues carries it on, so it is recorded once and settled where it lands.
+ * @type {{recorded: boolean, layer: object|undefined, container: string|undefined, late: object|undefined}|null}
+ * @private
+ */
+let replayRecord = null;
+
+/**
+ * What a queued change carries of the write layer it recorded.
+ * @param {object} change - The change.
+ * @returns {{recorded: boolean, layer: object|undefined, container: string|undefined, late: object|undefined}|null} The record, or `null` for
+ *   a change that recorded nothing.
+ * @private
+ */
+function recordedOf(change) {
+	return change.recorded === true ? { recorded: true, layer: change.layer, container: change.container, late: change.late } : null;
+}
+
+/**
+ * The trap operation a queued change makes, as the node's traps name it for a write that is not to record.
+ * @type {Record<string, string>}
+ * @private
+ */
+const TRAP_OPERATIONS = { __proto__: null, set: "set", defineProperty: "define", deleteProperty: "delete" };
+
+/**
+ * Whether a key is a position of an array: a canonical index below 2^32 - 1.
+ * @param {string|symbol|null} key - The key.
+ * @returns {boolean} True for a position.
+ * @private
+ */
+function arrayPosition(key) {
+	if (typeof key !== "string") return false;
+	const index = Number(key);
+	return index >= 0 && index < 4294967295 && index % 1 === 0 && String(index) === key;
+}
+
+/**
+ * Settle the write layer a queued change recorded when it was made, now that it has landed on its node (or was refused).
+ * The layer was made before the node's members were known, so what it holds is the change as it was asked: the node's own
+ * answer replaces it. A node that is gone, an array position, and a change that left the member as it was record nothing.
+ * @param {object|null} holder - The wrapper the change landed on, or `null` when no node took it.
+ * @param {object} change - The change, with the layer it recorded.
+ * @param {PropertyDescriptor|null} before - The member before the change.
+ * @param {PropertyDescriptor|null} after - The member after it.
+ * @param {boolean} changed - Whether the change left the member other than it was.
+ * @returns {void}
+ * @private
+ */
+function settleQueuedWrite(holder, change, before, after, changed) {
+	const ownership = (holder ?? change.owner)?.____slothlet?.handlers?.ownership;
+	if (!ownership) return;
+	const gone = holder === null || holder.____slothletInternal.invalid === true;
+	const internal = holder?.____slothletInternal;
+	const element = internal !== undefined && Arrays.isArray(internal.impl) && (change.prop === "length" || arrayPosition(change.prop));
+	// A node written back where it was deleted was no write when it was queued: it is recorded as it lands, which puts the
+	// deleted node back when it is that node.
+	if (change.late !== undefined && change.layer == null) {
+		if (gone || element || !changed || after === null) return;
+		const manager = holder.____slothlet.handlers?.apiManager;
+		manager?.recordWrite(change.container, change.prop, { __proto__: null, ...after }, change.writer ?? null);
+		return;
+	}
+	if (!change.layer) return;
+	if (gone || element || !changed) {
+		// The write did not stand: the layer goes, and the ones it was to replace stay as they were.
+		ownership.dropWrite(change.container, change.prop, change.layer);
+		return;
+	}
+	// The member as the node reports it now is the layer's descriptor. A queued definition may be partial (the rest is the member's
+	// own or the defaults); resolveDescriptor (plain JavaScript's define rules plus assignment) will work that out from the
+	// definition and replace this read of the whole member off the node.
+	if (change.op !== "deleteProperty" && after !== null) change.layer.descriptor = { __proto__: null, ...after };
+	ownership.landWrite(change.container, change.prop, change.layer);
+}
 
 /**
  * Keep only the refusals whose nodes are all still the nodes the change was queued on (#653).
@@ -651,9 +730,20 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 			// The change keeps its place in the order it was made in (#1132): what it waits for goes with it, so a change
 			// that was waiting for a call still does at the node it lands on. One made now, not off the queue, carries no
 			// `after` and is placed by the queue it lands on.
-			nodeWrapper.___queueStandInChange({ chain: [], op, prop, payload, after: change.after });
+			nodeWrapper.___queueStandInChange({
+				chain: [],
+				op,
+				prop,
+				payload,
+				after: change.after,
+				recorded: change.recorded,
+				layer: change.layer,
+				container: change.container,
+				late: change.late
+			});
 		} finally {
 			replayHolders = null;
+			replayRecord = null;
 		}
 		// ownThen, not the patch: the reaction only suppresses the load's rejection — no user code, no
 		// self/context/caller read.
@@ -662,7 +752,10 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 	}
 	// Handed to a stand-in, the change is queued, or made at once through applyStandInChange if its node loaded
 	// since: either keeps the holders. Made on the node, it runs the node's code, which hands nothing on.
-	if (standIn) replayHolders = holders;
+	if (standIn) {
+		replayHolders = holders;
+		replayRecord = recordedOf(change);
+	}
 	if (op === "lock") {
 		lockAsStandIn(node, payload);
 		return true;
@@ -698,13 +791,32 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 			prop !== null &&
 			prop !== undefined &&
 			!isFrameworkReservedKey(prop);
-		const before = noted ? memberState() : null;
-		if (op === "set") node[prop] = payload;
-		else if (op === "defineProperty") Objects.defineProperty(node, prop, payload);
-		else if (op === "deleteProperty") delete node[prop];
-		else Objects.setPrototypeOf(node, payload);
+		// A change that recorded a write layer when it was queued settles it here, once the node it landed on answers: what the
+		// node holds is the layer, and a change that left the member as it was is no write. One handed to a node further down
+		// that has not loaded is that node's to settle.
+		const tracked =
+			!standIn &&
+			((change.layer !== undefined && change.layer !== null) || change.late !== undefined) &&
+			prop !== null &&
+			prop !== undefined;
+		const before = noted || tracked ? memberState() : null;
+		// A change recorded as a write layer when it was queued is not recorded again as it lands (see ___queueStandInChange): the
+		// node's traps leave out that one member and operation, and whatever a setter it runs writes on the same node is recorded.
+		const quiet = change.recorded === true && holder !== null;
+		if (quiet) holder.____slothletInternal.quietWrite = { prop, op: TRAP_OPERATIONS[op] };
+		try {
+			if (op === "set") node[prop] = payload;
+			else if (op === "defineProperty") Objects.defineProperty(node, prop, payload);
+			else if (op === "deleteProperty") delete node[prop];
+			else Objects.setPrototypeOf(node, payload);
+		} finally {
+			if (quiet) holder.____slothletInternal.quietWrite = null;
+		}
+		const after = noted || tracked ? memberState() : null;
+		const left = noted || tracked ? changed(before, after) : false;
 		// The change is noted with the state the node was built with, read before it lands (#1132).
-		if (noted && changed(before, memberState())) noteRuntimeChange(holder, prop, before ?? undefined);
+		if (noted && left) noteRuntimeChange(holder, prop, before ?? undefined);
+		if (tracked) settleQueuedWrite(holder, change, before, after, memberChanged(before, after));
 		return true;
 	}
 	if (op === "set") return Reflect.set(node, prop, payload);
@@ -2695,12 +2807,27 @@ export function WaitingLayer(Base) {
 
 				// No code the walk or the change runs (a getter, a setter, a trap of the module's) hands a change on as this one.
 				const outer = replayHolders;
+				const outerRecord = replayRecord;
 				replayHolders = null;
+				replayRecord = null;
 				try {
 					return makeStandInChange(wrapper, change, replayed, holders);
 				} finally {
 					replayHolders = outer;
+					replayRecord = outerRecord;
 				}
+			}
+
+			/**
+			 * The api path of the node a value stands for: the wrapper's own path, then the chain a stand-in of an unloaded node
+			 * waits at below it. A value that is the node itself answers the node's path.
+			 * @param {*} value - A node, or a stand-in of one.
+			 * @returns {string} The dotted path.
+			 * @private
+			 */
+			___nodePathOf(value) {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/waiting", import.meta.url);
+				return standInPath(this, WeakMapMethods.get(WAITING_CHAINS, value) ?? []);
 			}
 
 			/**
@@ -2757,6 +2884,9 @@ export function WaitingLayer(Base) {
 				} catch (error) {
 					const apiPath = standInPath(wrapper, change.chain);
 					const operation = change.op === "lock" ? "preventExtensions" : change.op;
+					// A change the node refused made no write: its layer goes.
+					if (change.recorded === true && change.layer)
+						wrapper.____slothlet.handlers?.ownership?.dropWrite(change.container, change.prop, change.layer);
 					new wrapper.____SlothletWarning("WARNING_LAZY_WRITE_REFUSED", { path: segmentsOf(apiPath), operation }, { cause: error });
 					const refused = new wrapper.____SlothletError("LAZY_WRITE_REFUSED", { path: segmentsOf(apiPath), operation }, { cause: error });
 					if (!WeakMapMethods.has(REFUSED_CHANGES, wrapper.____slothlet)) WeakMapMethods.set(REFUSED_CHANGES, wrapper.____slothlet, []);
@@ -2780,6 +2910,41 @@ export function WaitingLayer(Base) {
 				const wrapper = this;
 				if (!wrapper.____slothletInternal.pendingChanges) wrapper.____slothletInternal.pendingChanges = [];
 				const captured = wrapper.___captureChange(change);
+				// A write made on a node that has not loaded is a write layer when it is made, by the code that made it, not when the
+				// node loads (the change lands as that code, but on whatever the node holds by then). A change handed on from another
+				// stand-in carries the layer it recorded; it is settled where it lands.
+				const handed = replayRecord;
+				if (handed !== null) {
+					captured.recorded = true;
+					captured.layer = handed.layer;
+					captured.container = handed.container;
+					captured.late = handed.late;
+				} else if (change.recorded !== true && change.prop !== null && change.prop !== undefined && !isFrameworkReservedKey(change.prop)) {
+					const container = standInPath(wrapper, change.chain);
+					const manager = wrapper.____slothlet.handlers?.apiManager;
+					let descriptor;
+					if (change.op === "set")
+						descriptor = { __proto__: null, value: change.payload, writable: true, enumerable: true, configurable: true };
+					else if (change.op === "defineProperty") descriptor = change.payload;
+					else if (change.op === "deleteProperty") descriptor = null;
+					// A node written where it may be one that was deleted is recorded where it lands: it undoes the delete then, if it is
+					// that node (see ApiManager#putBack). Until then the delete layer stays as it is.
+					if (descriptor !== undefined && change.op === "set" && change.payload !== null && typeof change.prop === "string") {
+						if (resolveWrapper(change.payload) !== null) {
+							captured.layer = null;
+							captured.container = container;
+							captured.late = descriptor;
+							captured.recorded = true;
+							descriptor = undefined;
+						}
+					}
+					if (descriptor !== undefined) {
+						// The write waits to land: the layers it will replace stay where they are until it does.
+						captured.layer = manager?.recordWrite(container, change.prop, descriptor, captured.writer, null, null, true) ?? null;
+						captured.container = container;
+						captured.recorded = true;
+					}
+				}
 				// A replayed change that moves down to a node further down keeps the nodes it was queued on before.
 				if (replayHolders) captured.holders = replayHolders;
 				// A change made while calls through stand-ins of unloaded nodes are still waiting applies once they have
@@ -2815,6 +2980,7 @@ export function WaitingLayer(Base) {
 				if (!pending) return;
 				const kept = filterList(pending, (change) => !(change.op === op && change.prop === prop && (change.chain ?? []).length === 0));
 				if (kept.length === pending.length) return;
+				// What the dropped change recorded stays on record: the write behind it records itself over it (or puts the node back).
 				if (kept.length > 0) wrapper.____slothletInternal.pendingChanges = kept;
 				else {
 					wrapper.____slothletInternal.pendingChanges = null;

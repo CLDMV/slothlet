@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:06:14-08:00 (1797703574)
+ *	@Last modified time: 2026-12-20T15:46:05-08:00 (1797810365)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -38,6 +38,7 @@
  */
 import { segmentsOf, UNSAFE_PATH_SEGMENTS } from "#helpers/segments";
 import { translate } from "#i18n";
+import { copyForComposition, holdMember } from "#helpers/composition";
 import { ComponentBase } from "#factories/component-base";
 import {
 	readApiMember,
@@ -49,7 +50,7 @@ import {
 	internals as unifiedWrapperInternals
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
-import { dataMemberOf, isFrameworkName } from "#helpers/reserved-keys";
+import { dataMemberOf, isFrameworkName, memberNamesInOrder as orderedMemberKeys } from "#helpers/reserved-keys";
 import { builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
@@ -65,7 +66,6 @@ import {
 	Boolean,
 	concatLists,
 	copyList,
-	Dates,
 	filterList,
 	FunctionMethods,
 	listPush,
@@ -96,10 +96,31 @@ import {
 	String,
 	StringMethods,
 	Symbol,
+	WeakRef,
+	WeakMap,
+	WeakMapMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { GENERATION_EPOCH, GENERATION_REPLACED } from "#helpers/flow-stores";
+/**
+ * Whether a value can be a node of the api: an object or a function.
+ * @param {*} value - The value.
+ * @returns {boolean} True for an object or a function.
+ * @private
+ */
+function isNodeValue(value) {
+	return value !== null && (typeof value === "object" || typeof value === "function");
+}
+
+/**
+ * What a held reference to a deleted member answers (an open ruling): whether a node written back where a change took it
+ * off puts the member as it was. `false` makes every write of a node a new write, and the delete traps as they are are
+ * then the whole of what a delete does to the node.
+ * @type {boolean}
+ * @private
+ */
+const DELETE_KEEPS_NODE = true;
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/handlers/api-manager");
 const {
 	resolveWrapper,
@@ -315,7 +336,7 @@ export class ApiManager extends ComponentBase {
 	 */
 	constructor(slothlet) {
 		super(slothlet);
-		/** @type {{ addHistory: object[], initialConfig: object|null, operationHistory: object[], replaceShadows: Map<string, object[]> }} */
+		/** @type {{ addHistory: object[], initialConfig: object|null, operationHistory: object[], replaceShadows: Map<string, object[]>, replacedMembers: Map<string, object[]>, replacedWrites: Map<string, object[]> }} */
 		this.state = {
 			addHistory: [],
 			// An instance always carries its config; one built without (a stripped-down instance) records none.
@@ -323,7 +344,13 @@ export class ApiManager extends ComponentBase {
 			operationHistory: [], // Chronological log of all add/remove operations
 			// #3: overriding moduleID → the first module's exclusive child wrappers a cross-module
 			// `replace` shadowed off the live surface, kept so removing the overrider restores its FULL mount.
-			replaceShadows: new Map()
+			replaceShadows: new Map(),
+			// A `merge-replace` add's moduleID → the nodes of other modules it took the place of at a member it brings (a
+			// leaf onto a node with a function), kept with what code wrote on them, so removing the add gives each back.
+			replacedMembers: new Map(),
+			// A `replace` add's moduleID → what code wrote on the nodes it took over, each with the node, so removing the add
+			// gives it back (see setAsideWrites).
+			replacedWrites: new Map()
 		};
 		/**
 		 * The module whose code performed each `api.add`, by the mount it made (moduleID and mount point, see
@@ -344,18 +371,35 @@ export class ApiManager extends ComponentBase {
 	#builtModules = { instanceID: null, ids: new Set() };
 
 	/**
-	 * The last stamp a re-add was given, so two re-adds within one millisecond still differ.
-	 * @type {number}
-	 * @private
-	 */
-	#lastReAddStamp = 0;
-
-	/**
 	 * The existing nodes {@link ApiManager#syncWrapper} is merging into right now. A node that holds itself, or a node
 	 * above it, as a member (a function's `fn.me = fn`) is reached again through that member while it is being merged.
 	 * @type {WeakSet<object>}
 	 */
 	#syncing = new WeakSet();
+
+	/**
+	 * Whether this api manager is replaying a reload's `add()` / `remove()` history onto the copy the reload builds. A
+	 * lazy node of that copy has not loaded yet where the node the add first met may have: a `merge-replace` add loads
+	 * such a node before it decides whether its function replaces the node or merges into it, when the add met it
+	 * loaded (see {@link ApiManager#replayBrought}), so the replay decides as the add did.
+	 * @type {boolean}
+	 */
+	replaying = false;
+
+	/**
+	 * The add a replay runs (see {@link ApiManager#replaying}): its module's ID and what the add did at each member its
+	 * module brought (see {@link ApiManager#noteBrought}), or null.
+	 * @type {{moduleID: string, members: Map<string, object>}|null}
+	 */
+	replayBrought = null;
+
+	/**
+	 * The operations a reload has replayed so far (see {@link ApiManager#replaying}), the one under way included, or null
+	 * when no replay runs: the history a replayed `remove()` reads what each earlier add did from, as the instance's own
+	 * history is carried over only once the replay is done.
+	 * @type {object[]|null}
+	 */
+	replayedOperations = null;
 
 	/**
 	 * The ids of the modules built under the current instance ID.
@@ -382,9 +426,7 @@ export class ApiManager extends ComponentBase {
 		const id = splitText(String(moduleID), MODULE_ID_SEPARATOR)[0];
 		if (!SetMethods.has(this.#builtModuleIDs(), id)) return null;
 		if (this.slothlet.handlers.ownership.getModuleMounts(moduleID).length > 0) return null;
-		const now = Dates.now();
-		this.#lastReAddStamp = now > this.#lastReAddStamp ? now : this.#lastReAddStamp + 1;
-		return this.#lastReAddStamp;
+		return this.slothlet.handlers.apiCacheManager.nextStamp();
 	}
 
 	/**
@@ -941,7 +983,10 @@ export class ApiManager extends ComponentBase {
 				isCallable: typeof value === "function",
 				sourceFolder: callerSourceFolder
 			});
+			// A member this write creates is no add of the writing module: its entry is the write's own (see recordCreated).
+			if (callerModuleID !== null && (placed === null || placed.created)) wrapper.____slothletInternal.createdByWrite = true;
 			wrapper.___setImpl(value, callerModuleID);
+			wrapper.____slothletInternal.createdByWrite = false;
 			stored = wrapper.___createProxy();
 		}
 
@@ -1623,6 +1668,101 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Record a write layer: code assigned, defined or deleted a member of a node. The node traps and the root traps call it
+	 * for what code changes at runtime, never for a write the framework makes.
+	 *
+	 * @param {string|string[]} container - The api path of the node written on, or its segments when a key holds a dot; `""` for the root.
+	 * @param {string|symbol} key - The member.
+	 * @param {PropertyDescriptor|null} descriptor - The member as the node holds it after the write, read as a descriptor and
+	 *   never through a getter; `null` for a delete.
+	 * @param {object|null} [writer=null] - The wrapper of the module whose code wrote; `null` for host code.
+	 * @param {object|null} [node=null] - The raw wrapper of the node written on. The write is made on the layer that brought
+	 *   that node, even when the key holds another value by now; without it, on the layer whose value the container holds now.
+	 * @param {object|null} [was=null] - The raw wrapper of the node the member held before the write.
+	 * @param {boolean} [pending=false] - The write waits to land on a node that has not loaded: it is recorded beside what it will
+	 *   replace, which stays until it lands (see {@link OwnershipManager#landWrite}).
+	 * @returns {object|null} The layer recorded; `null` when the write put a deleted node back, or nothing could record it.
+	 * @public
+	 *
+	 * @description
+	 * A node's value is the root module's at the root; below it the write is made on the layer whose value the node holds
+	 * (see {@link OwnershipManager#holderOfNode} and {@link OwnershipManager#holderOf}), so it goes with that value.
+	 *
+	 * @example
+	 * apiManager.recordWrite("tools.math", "pi", { value: 3, writable: true, enumerable: true, configurable: true }, null);
+	 */
+	recordWrite(container, key, descriptor, writer = null, node = null, was = null, pending = false) {
+		const ownership = this.slothlet.handlers.ownership;
+		if (!ownership) return null;
+		const writerID = this.#writerID(writer);
+		// A node written back where it was taken off is a put-back, not a new write: what took it off is undone, and nothing
+		// else here changes the node (see putBack).
+		if (!pending && descriptor !== null && typeof key === "string" && "value" in descriptor && isNodeValue(descriptor.value)) {
+			const stored = resolveWrapper(descriptor.value);
+			if (stored !== null) {
+				// A node that stands at this member's own path and was taken off by a change that did not record which node it was
+				// (it had not loaded) is the one that change took off.
+				const own =
+					typeof container === "string"
+						? container === ""
+							? key
+							: `${container}.${key}`
+						: ArrayMethods.join(concatLists(container, [key]), ".");
+				if (this.putBack(container, key, stored, writer, descriptor, stored.___nodePathOf(descriptor.value) === own)) return null;
+			}
+		}
+		const holder = (node === null ? null : ownership.holderOfNode(node)) ?? ownership.holderOf(container);
+		return ownership.recordWrite({
+			container,
+			key,
+			writer: writerID,
+			on: holder === null ? 0 : holder.seq,
+			onModule: (holder?.entry ?? holder)?.moduleID ?? null,
+			onMount: (holder?.entry ?? holder)?.mount ?? null,
+			descriptor,
+			was,
+			pending
+		});
+	}
+
+	/**
+	 * A node written back where it was taken off a member: what took it off is undone. This is the one place the answer to
+	 * what a held reference to a deleted member holds goes: when {@link DELETE_KEEPS_NODE} is true, a put-back takes off
+	 * the layers of the writer that took that node off (compared by identity), and nothing else here changes the node; when
+	 * it is false, a write of a node is always a new write.
+	 *
+	 * @param {string|string[]} container - The api path of the node written on, or its segments; `""` for the root.
+	 * @param {string|symbol} key - The member.
+	 * @param {object} node - The raw wrapper of the node written back.
+	 * @param {object|null} [writer=null] - The wrapper of the module whose code wrote; `null` for the host.
+	 * @param {PropertyDescriptor|null} [descriptor=null] - What the write defines. One that hides the member or fixes it is a
+	 *   write of its own, and records as one.
+	 * @param {boolean} [byPath=false] - A change that did not record the node it took off is undone too: the caller has seen
+	 *   that the node written back stands at this member's own path (a node that had not loaded when it was taken off).
+	 * @returns {boolean} Whether the put-back undid what took the node off.
+	 * @public
+	 *
+	 * @example
+	 * apiManager.putBack("pair", "second", rawNode, null);
+	 */
+	putBack(container, key, node, writer = null, descriptor = null, byPath = false) {
+		if (!DELETE_KEEPS_NODE) return false;
+		if (descriptor !== null && (descriptor.writable === false || descriptor.enumerable === false)) return false;
+		return (this.slothlet.handlers.ownership?.clearDelete(container, key, this.#writerID(writer), node, byPath) ?? 0) > 0;
+	}
+
+	/**
+	 * The module id a write is recorded under: the module the writing wrapper belongs to, `null` for host code.
+	 * @param {object|null} writer - The wrapper of the module whose code wrote.
+	 * @returns {string|null} The id.
+	 * @private
+	 */
+	#writerID(writer) {
+		const moduleID = writer?.____slothletInternal?.moduleID;
+		return typeof moduleID === "string" ? splitText(moduleID, MODULE_ID_SEPARATOR)[0] : null;
+	}
+
+	/**
 	 * Keep, after a full reload, the owner a module had for the members it created at runtime that the reload keeps
 	 * (#707): each `created` ownership entry the replaced tree's ownership held at one of `paths`, or below one, is
 	 * registered again, so the member stays its creator's as it was before the reload. A lazy node that has not loaded
@@ -1645,7 +1785,11 @@ export class ApiManager extends ComponentBase {
 			for (let at = 0; at < history.length; at++) {
 				const entry = history[at];
 				if (entry?.source !== CREATED_SOURCE || typeof entry.moduleID !== "string") continue;
-				ownership.register({ moduleID: entry.moduleID, apiPath, value: entry.value, source: CREATED_SOURCE, collisionMode: "merge" });
+				// A record that holds its node weakly is kept the same way (see OwnershipManager#keepHold).
+				ownership.keepHold(
+					entry,
+					ownership.register({ moduleID: entry.moduleID, apiPath, value: entry.value, source: CREATED_SOURCE, collisionMode: "merge" })
+				);
 			}
 		}
 	}
@@ -2262,10 +2406,43 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Note what a `merge-replace` add did at a member its module brings, the first time the add reaches it (the boundApi
+	 * mirror runs the merge again, and finds what the first run left): whether it replaced what stood there or merged
+	 * into it, whether the node it met there had loaded, the module ID of that node, and what the member holds after it.
+	 * @param {Map<string, object>} bringing - What the add did, by member path: the map the add carries down to here (see
+	 *   {@link ApiManager#syncWrapper}), its own, so two adds under one module ID at once never note into each other's.
+	 * @param {string} memberPath - The member's api path.
+	 * @param {{replaced: boolean, took?: boolean, loaded: boolean, met: string|null, value: *}} record - What it did there:
+	 *   `took` when it brought a function over one standing there, whether it put its own node in place or merged into
+	 *   the one there (defaults to `replaced`).
+	 * @returns {void}
+	 * @private
+	 */
+	#noteBrought(bringing, memberPath, record) {
+		if (MapMethods.has(bringing, memberPath)) return;
+		const value = record.value;
+		// Held weakly: the history keeps the record for as long as the instance runs, and the node is the tree's to keep.
+		const held = value !== null && (typeof value === "object" || typeof value === "function") ? new WeakRef(value) : null;
+		MapMethods.set(bringing, memberPath, {
+			__proto__: null,
+			replaced: record.replaced,
+			took: record.took ?? record.replaced,
+			loaded: record.loaded,
+			met: record.met,
+			value: held
+		});
+	}
+
+	/**
 	 * Synchronize an existing wrapper proxy with a new wrapper.
 	 * @param {function|object} existingProxy - Existing wrapper proxy.
 	 * @param {function|object} nextProxy - New wrapper proxy.
 	 * @param {object} config - Configuration object for debug logging.
+	 * @param {string} [collisionMode] - The collision mode of the add.
+	 * @param {string|null} [moduleID] - The add's module ID.
+	 * @param {boolean} [emitCollisions] - Announce the collisions it resolves.
+	 * @param {Map<string, object>|null} [bringing] - Where a `merge-replace` add notes what it does at each member its
+	 *   module brings (see {@link ApiManager#noteBrought}), or null.
 	 * @returns {Promise<boolean>} True when a wrapper update occurred.
 	 * @private
 	 *
@@ -2276,7 +2453,7 @@ export class ApiManager extends ComponentBase {
 	 * @example
 	 * await this.syncWrapper(existingProxy, nextProxy, this.____config);
 	 */
-	async syncWrapper(existingProxy, nextProxy, config, collisionMode = "replace", moduleID = null, emitCollisions = false) {
+	async syncWrapper(existingProxy, nextProxy, config, collisionMode = "replace", moduleID = null, emitCollisions = false, bringing = null) {
 		// A node reached again through a member that refers back to it, or to a node above it, is being merged already:
 		// the member closes the cycle, as it does in plain JS, and has nothing more to merge.
 		const syncing = resolveWrapper(existingProxy);
@@ -2284,11 +2461,11 @@ export class ApiManager extends ComponentBase {
 		// none left to copy back. A version dispatcher mounted over a node writes the same member twice, once on each
 		// of the api's two views, and the second write reaches the node the first one put there (#1188).
 		if (syncing !== null && syncing === resolveWrapper(nextProxy)) return false;
-		if (syncing === null) return this.#syncWrapperOnce(existingProxy, nextProxy, config, collisionMode, moduleID, emitCollisions);
+		if (syncing === null) return this.#syncWrapperOnce(existingProxy, nextProxy, config, collisionMode, moduleID, emitCollisions, bringing);
 		if (WeakSetMethods.has(this.#syncing, syncing)) return false;
 		WeakSetMethods.add(this.#syncing, syncing);
 		try {
-			return await this.#syncWrapperOnce(existingProxy, nextProxy, config, collisionMode, moduleID, emitCollisions);
+			return await this.#syncWrapperOnce(existingProxy, nextProxy, config, collisionMode, moduleID, emitCollisions, bringing);
 		} finally {
 			WeakSetMethods.delete(this.#syncing, syncing);
 		}
@@ -2302,10 +2479,20 @@ export class ApiManager extends ComponentBase {
 	 * @param {string} [collisionMode="replace"] - Collision mode.
 	 * @param {string|null} [moduleID=null] - Module the new wrapper belongs to.
 	 * @param {boolean} [emitCollisions=false] - Announce collisions.
+	 * @param {Map<string, object>|null} [bringing=null] - Where a `merge-replace` add notes what it does at each member its
+	 *   module brings (see {@link ApiManager#noteBrought}), or null.
 	 * @returns {Promise<boolean>} True when a wrapper update occurred.
 	 * @private
 	 */
-	async #syncWrapperOnce(existingProxy, nextProxy, config, collisionMode = "replace", moduleID = null, emitCollisions = false) {
+	async #syncWrapperOnce(
+		existingProxy,
+		nextProxy,
+		config,
+		collisionMode = "replace",
+		moduleID = null,
+		emitCollisions = false,
+		bringing = null
+	) {
 		if (config?.debug?.api) {
 			this.slothlet.debug("api", {
 				key: "DEBUG_MODE_SYNC_WRAPPER_ENTRY_EXISTING",
@@ -2386,6 +2573,7 @@ export class ApiManager extends ComponentBase {
 		// Transfer children from wrapper properties
 		const existingChildKeys = filterList(Objects.keys(existingWrapper), (k) => !isFrameworkReservedKey(k));
 		const nextChildKeys = filterList(Objects.keys(nextWrapper), (k) => !isFrameworkReservedKey(k));
+		if (moduleID !== null) this.#noteOrderBefore(existingWrapper, moduleID);
 
 		// User-assigned overrides (wrap-on-set, tagged `userAssigned`) must survive selective reload
 		// verbatim — not be deleted or have the reloaded module's content merged back into them. Capture
@@ -2427,6 +2615,8 @@ export class ApiManager extends ComponentBase {
 		if (collisionMode === "replace") {
 			// #3: capture the first module's exclusive members BEFORE ___setImpl detaches them, so
 			// removing the overriding module restores its FULL mount (see _recordReplaceShadows).
+			this.#pinReplacedFunction(existingWrapper, moduleID);
+			this.#setAsideWrites(existingWrapper, nextChildKeys, moduleID);
 			this._recordReplaceShadows(existingWrapper, existingChildKeys, nextChildKeys, moduleID);
 			// CRITICAL: Use ___setImpl to trigger lifecycle events for ownership tracking
 			// This ensures impl:changed fires with the correct moduleID
@@ -2573,7 +2763,7 @@ export class ApiManager extends ComponentBase {
 									collisionMode: "merge"
 								});
 							}
-							await this.syncWrapper(existingChild, nextChild, config, collisionMode, moduleID, emitCollisions);
+							await this.syncWrapper(existingChild, nextChild, config, collisionMode, moduleID, emitCollisions, bringing);
 						} else if (syncWrapper_nextIsDeferredNamespace && existingChild !== nextChild) {
 							// A namespace both modules contribute, but the incoming side is a still-lazy folder:
 							// the nodes merge (both retained).
@@ -2592,7 +2782,7 @@ export class ApiManager extends ComponentBase {
 							// dropped every child it contributes (#525). The recursive call materializes both sides
 							// before comparing their keys. (The same wrapper on both sides — the boundApi pass over a
 							// child the api pass already copied across — has nothing to merge and stays lazy.)
-							await this.syncWrapper(existingChild, nextChild, config, collisionMode, moduleID, emitCollisions);
+							await this.syncWrapper(existingChild, nextChild, config, collisionMode, moduleID, emitCollisions, bringing);
 						} else if (
 							existingChild !== nextChild &&
 							unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(syncWrapper_nextChildWrapper.____slothletInternal.impl) &&
@@ -2605,7 +2795,7 @@ export class ApiManager extends ComponentBase {
 							// once both sides are materialized (a lazy namespace must load first: an impl adopted
 							// before its materialization makes the loader discard the folder's content, #1159). The
 							// recursion then adds the incoming node's own members on top, as for any merged namespace.
-							await this.syncWrapper(existingChild, nextChild, config, collisionMode, moduleID, emitCollisions);
+							await this.syncWrapper(existingChild, nextChild, config, collisionMode, moduleID, emitCollisions, bringing);
 						} else if (emitCollisions) {
 							// A terminal leaf both modules define — under `merge` the FIRST writer wins, so the
 							// incoming leaf is silently dropped. impl:created fired only for the winner, so
@@ -2629,9 +2819,12 @@ export class ApiManager extends ComponentBase {
 			// per-key internal guard is needed. Add new keys and replace existing.
 			// The incoming module's function fills the namespace's function slot, replacing an existing one (#533).
 			existingWrapper.___adoptCallableImpl(nextWrapper.____slothletInternal.impl, true);
+			const replayed = this.replaying && this.replayBrought?.moduleID === moduleID ? this.replayBrought.members : null;
+			const nodePath = String(existingWrapper.____slothletInternal.apiPath ?? "");
 			for (let ofIndex = 0, ofList = nextChildKeys; ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
 				const childValue = nextWrapper[key];
+				const memberPath = nodePath === "" ? key : `${nodePath}.${key}`;
 				// Use hasOwnProperty to avoid matching ComponentBase prototype getters
 				if (Objects.hasOwn(existingWrapper, key)) {
 					// Both exist - recursively sync if both are wrappers (preserves wrapper identity)
@@ -2651,8 +2844,42 @@ export class ApiManager extends ComponentBase {
 							existingChild !== childValue &&
 							!!nextChildWrapper.____slothletInternal.materializeFunc &&
 							!nextChildWrapper.____slothletInternal.state?.materialized;
+						const existingChildWrapper = resolveWrapper(existingChild);
+						const metUnloaded =
+							existingChildWrapper?.____slothletInternal.mode === "lazy" && !existingChildWrapper.____slothletInternal.state?.materialized;
+						// A replay loads the existing node first when the add met its node loaded (see replaying): an unloaded node
+						// reads as no function, and would take the incoming one as a namespace does, keeping members the add dropped
+						// with the node. A node the add met unloaded took its function so, and is left unloaded.
+						const replayedMember = replayed === null ? undefined : MapMethods.get(replayed, memberPath);
+						if (this.replaying && existingChild !== childValue && metUnloaded && (replayedMember === undefined || replayedMember.loaded))
+							await existingChildWrapper.___materialize();
+						let replacedMember = false;
+						// Whether a function stood at the member before the add: one the add brings over it takes its place.
+						const hadFunction = unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(existingChildWrapper?.____slothletInternal.impl);
+						// An incoming folder that has not loaded reads as no function: the merge below loads it, so it is loaded first.
+						if (bringing !== null && hadFunction && nextIsDeferredNamespace) await nextChildWrapper.___materialize();
+						// A `merge-replace` add that brings a function over the one there merges into the node and gives it its
+						// function: the entries that hold the node keep the function they brought, which a removal of the add gives
+						// back (see restoreInto).
+						if (
+							bringing !== null &&
+							hadFunction &&
+							existingChild !== childValue &&
+							(hasGrandChildren || nextIsDeferredNamespace) &&
+							unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(nextChildWrapper.____slothletInternal.impl)
+						) {
+							for (let index = 0, entries = this.slothlet.handlers.ownership.getPathHistory(memberPath); index < entries.length; index++)
+								if (resolveWrapper(entries[index].value) === existingChildWrapper)
+									this.#notePinnedNode(entries[index].moduleID, memberPath, existingChildWrapper);
+							this.slothlet.handlers.ownership.pinLiveEntries(
+								memberPath,
+								existingChildWrapper,
+								existingChildWrapper.____slothletInternal.impl,
+								resolveWrapper
+							);
+						}
 						if (hasGrandChildren || nextIsDeferredNamespace) {
-							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID);
+							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID, false, bringing);
 						} else if (
 							existingChild !== childValue &&
 							unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(nextChildWrapper.____slothletInternal.impl) &&
@@ -2667,8 +2894,10 @@ export class ApiManager extends ComponentBase {
 							// already gave the function (the boundApi mirror re-runs it, and the adoption is
 							// recognizable by the raw impl it took) merges again as a no-op rather than being
 							// swapped out, which would drop the children it kept.
-							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID);
+							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID, false, bringing);
 						} else {
+							replacedMember = true;
+							this.#recordReplacedMember(existingWrapper, key, existingChild, moduleID);
 							delete existingWrapper[key];
 							Objects.defineProperty(existingWrapper, key, {
 								__proto__: null,
@@ -2678,6 +2907,16 @@ export class ApiManager extends ComponentBase {
 								configurable: true
 							});
 						}
+						if (bringing !== null)
+							this.#noteBrought(bringing, memberPath, {
+								replaced: replacedMember,
+								took:
+									replacedMember ||
+									(hadFunction && unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(nextChildWrapper.____slothletInternal.impl)),
+								loaded: !metUnloaded,
+								met: existingChildWrapper?.____slothletInternal.moduleID ?? null,
+								value: existingWrapper[key]
+							});
 					} else {
 						// A child that is not a wrapper on either side (a primitive a host write stored as it is) is
 						// overwritten outright.
@@ -2689,6 +2928,7 @@ export class ApiManager extends ComponentBase {
 							enumerable: true,
 							configurable: true
 						});
+						if (bringing !== null) this.#noteBrought(bringing, memberPath, { replaced: true, loaded: true, met: null, value: null });
 					}
 				} else {
 					// New key - add it
@@ -2699,6 +2939,7 @@ export class ApiManager extends ComponentBase {
 						enumerable: true,
 						configurable: true
 					});
+					if (bringing !== null) this.#noteBrought(bringing, memberPath, { replaced: true, loaded: true, met: null, value: null });
 				}
 			}
 		}
@@ -2798,6 +3039,192 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Set the entries that hold a node to the function it has, as another module's `replace` add takes the node over: the
+	 * add swaps the node's value in place, and removing it gives the node its function back (#1446).
+	 * @param {object} node - The raw node the add takes over.
+	 * @param {string|null} moduleID - The add's module.
+	 * @returns {void}
+	 * @private
+	 */
+	#pinReplacedFunction(node, moduleID) {
+		const ownership = this.slothlet.handlers.ownership;
+		const { impl, apiPath } = node.____slothletInternal;
+		if (!ownership || !moduleID || !unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(impl)) return;
+		const id = splitText(String(moduleID), MODULE_ID_SEPARATOR)[0];
+		const held = filterList(ownership.getPathHistory(apiPath), (entry) => resolveWrapper(entry.value) === node);
+		// A module adding over its own node (a reload of it) brings the function the node has from then on.
+		if (held.length === 0 || ArrayMethods.every(held, (entry) => String(entry.moduleID) === id)) return;
+		for (let index = 0; index < held.length; index++)
+			if (String(held[index].moduleID) !== id) this.#notePinnedNode(held[index].moduleID, apiPath, node);
+		ownership.pinLiveEntries(apiPath, node, impl, resolveWrapper);
+	}
+
+	/**
+	 * Take what code wrote on a node off it as another module's `replace` add takes the node over (#1446), and keep it under
+	 * the add's module: the writes are the module's that held the node before, and come back with it when the add is
+	 * removed (see putBackWrites). A member the add brings itself, and one _recordReplaceShadows keeps, stay to those.
+	 * @param {object} node - The raw node the add takes over.
+	 * @param {string[]} nextKeys - The members the add brings.
+	 * @param {string|null} moduleID - The add's module.
+	 * @returns {void}
+	 * @private
+	 */
+	#setAsideWrites(node, nextKeys, moduleID) {
+		const ownership = this.slothlet.handlers.ownership;
+		const internal = node.____slothletInternal;
+		if (!ownership || !moduleID || (internal.userAssignedKeys == null && internal.runtimeKeys == null)) return;
+		const id = splitText(String(moduleID), MODULE_ID_SEPARATOR)[0];
+		const apiPath = String(internal.apiPath);
+		const holder = ownership.getCurrentOwner(apiPath);
+		// A module adding over its own node (a reload of it) keeps what was written there.
+		if (holder && String(holder.moduleID) === id && ownership.getPathHistory(apiPath).length === 1) return;
+		const writes = node.___runtimeWrites();
+		if (writes === null) return;
+		const brings = setFrom(nextKeys);
+		const owners = new Map();
+		const taken = (map) =>
+			mapFrom(
+				filterList(mapEntriesToArray(map), (entry) => {
+					const key = entry[0];
+					if (entry[1] === null || SetMethods.has(brings, key)) return false;
+					const owner = typeof key === "string" ? ownership.getCurrentOwner(`${apiPath}.${key}`) : null;
+					if (owner && resolveWrapper(dataMemberOf(node, key)) !== null) return false;
+					if (owner) MapMethods.set(owners, key, String(owner.moduleID));
+					return true;
+				})
+			);
+		const own = taken(writes.own);
+		const changed = taken(writes.changed);
+		if (own.size === 0 && changed.size === 0) return;
+		let list = MapMethods.get(this.state.replacedWrites, id);
+		if (!list) {
+			list = [];
+			MapMethods.set(this.state.replacedWrites, id, list);
+		}
+		listPush(list, { container: node, owners, writes: { ...writes, own, changed, children: new Map() } });
+		frameworkWrite(node, () => {
+			for (let index = 0, keys = concatLists(mapKeysToArray(own), mapKeysToArray(changed)); index < keys.length; index++) {
+				const key = keys[index];
+				this.#takeWriteOff(node, key);
+				if (MapMethods.has(owners, key)) ownership.shadowSubtree(`${apiPath}.${key}`, id);
+			}
+		});
+	}
+
+	/**
+	 * Take the members off a node that are noted as written for a module that is gone (see _replacingModuleAt): the node
+	 * stays, and the writes go with the module whose spot it was when they were made (#1446).
+	 * @param {object} node - The raw node.
+	 * @returns {void}
+	 * @private
+	 */
+	#dropWritesOfGone(node) {
+		const internal = node.____slothletInternal;
+		if (internal.writtenOn == null) return;
+		const modules = this.slothlet.handlers.ownership.moduleToPath;
+		const gone = filterList(
+			mapEntriesToArray(internal.writtenOn),
+			(entry) => !MapMethods.has(modules, splitText(String(entry[1]), MODULE_ID_SEPARATOR)[0])
+		);
+		if (gone.length > 0) frameworkWrite(node, () => ArrayMethods.forEach(gone, (entry) => this.#takeWriteOff(node, entry[0])));
+	}
+
+	/**
+	 * Take one member code wrote off a node, with its notes.
+	 * @param {object} node - The raw node.
+	 * @param {string|symbol} key - The member.
+	 * @returns {void}
+	 * @private
+	 */
+	#takeWriteOff(node, key) {
+		const internal = node.____slothletInternal;
+		Reflect.deleteProperty(node, key);
+		if (internal.userAssignedKeys != null) SetMethods.delete(internal.userAssignedKeys, key);
+		if (internal.runtimeKeys != null) SetMethods.delete(internal.runtimeKeys, key);
+		if (internal.runtimeBuilt != null) MapMethods.delete(internal.runtimeBuilt, key);
+		if (internal.readOnlyKeys != null) SetMethods.delete(internal.readOnlyKeys, key);
+		if (internal.writtenOn != null) MapMethods.delete(internal.writtenOn, key);
+	}
+
+	/**
+	 * Put back on its node what code wrote there before `moduleID`'s `replace` add took the node over (see setAsideWrites).
+	 * While a later replacing add stands over the node, it stays off it under that add. What a module that is gone wrote
+	 * or created there went with that module.
+	 * @param {string} moduleID - The module removed.
+	 * @param {?string} [underPath=null] - Only the nodes at or under this path; every one when null.
+	 * @returns {void}
+	 * @private
+	 */
+	#putBackWrites(moduleID, underPath = null) {
+		const id = splitText(String(moduleID), MODULE_ID_SEPARATOR)[0];
+		const list = MapMethods.get(this.state.replacedWrites, id);
+		if (!list) return;
+		const modules = this.slothlet.handlers.ownership.moduleToPath;
+		const stands = (module) => module === undefined || MapMethods.has(modules, splitText(String(module), MODULE_ID_SEPARATOR)[0]);
+		const kept = [];
+		for (let index = 0; index < list.length; index++) {
+			const item = list[index];
+			const apiPath = String(item.container.____slothletInternal.apiPath);
+			if (underPath !== null && apiPath !== underPath && !StringMethods.startsWith(apiPath, `${underPath}.`)) {
+				listPush(kept, item);
+				continue;
+			}
+			if (!this.#isLiveWrapper(item.container)) continue;
+			const standing = this.#replacingModuleAbove(apiPath, id);
+			if (standing !== null) {
+				let above = MapMethods.get(this.state.replacedWrites, standing);
+				if (!above) {
+					above = [];
+					MapMethods.set(this.state.replacedWrites, standing, above);
+				}
+				listPush(above, item);
+				continue;
+			}
+			const still = (map) =>
+				mapFrom(
+					filterList(
+						mapEntriesToArray(map),
+						(entry) => stands(MapMethods.get(item.writes.writtenOn, entry[0])) && stands(MapMethods.get(item.owners, entry[0]))
+					)
+				);
+			const writes = { ...item.writes, own: still(item.writes.own), changed: still(item.writes.changed) };
+			frameworkWrite(item.container, () => item.container.___keepRuntimeWrites(writes));
+		}
+		if (kept.length > 0) MapMethods.set(this.state.replacedWrites, id, kept);
+		else MapMethods.delete(this.state.replacedWrites, id);
+	}
+
+	/**
+	 * Keep the node a `merge-replace` add took the place of at a member its module brings (a leaf onto a node with a
+	 * function), under the add's module, for {@link ApiManager#restoreInto} to give back when that module is removed.
+	 * @param {object} container - The node holding the member.
+	 * @param {string} key - The member's key.
+	 * @param {unknown} child - The node standing at the member before the add.
+	 * @param {string|null} moduleID - The add's module.
+	 * @returns {void}
+	 * @private
+	 *
+	 * @description
+	 * The node another module's entry at the member records is its function, not its node, so what code wrote on the node
+	 * would go with it. A module replacing its own node (a reload of it) keeps nothing, and only the first node replaced at
+	 * the member is kept: the one the module's node stands on.
+	 */
+	#recordReplacedMember(container, key, child, moduleID) {
+		const node = resolveWrapper(child);
+		if (!node || !moduleID) return;
+		const moduleIDKey = String(moduleID);
+		const owner = node.____slothletInternal.moduleID;
+		if (owner == null || splitText(String(owner), MODULE_ID_SEPARATOR)[0] === moduleIDKey) return;
+		let list = MapMethods.get(this.state.replacedMembers, moduleIDKey);
+		if (!list) {
+			list = [];
+			MapMethods.set(this.state.replacedMembers, moduleIDKey, list);
+		}
+		if (ArrayMethods.some(list, (record) => record.container === container && record.key === key)) return;
+		listPush(list, { container, key, child: node, ownerModuleID: String(owner) });
+	}
+
+	/**
 	 * Park or unpark the lazy wrappers of a member a forced replace hides, so the materialization count
 	 * leaves out what is off the api surface (#588).
 	 * @param {unknown} node - The hidden member, or one of its descendants.
@@ -2847,6 +3274,8 @@ export class ApiManager extends ComponentBase {
 	 *   apiPath is left alone (with everything beneath it) and pushed here instead. A removed module's
 	 *   captured wrapper can be the very namespace other modules merged their children into, so a removal
 	 *   invalidates only what its restore/delete pass actually detached (#555).
+	 * @param {?string} [removedModule=null] - The module a removal takes off: a node of another module below its node (one a
+	 *   `merge-replace` add merged into it) is that module's, and is left alone with everything beneath it.
 	 * @returns {void}
 	 * @private
 	 *
@@ -2865,13 +3294,17 @@ export class ApiManager extends ComponentBase {
 	 * @example
 	 * this.invalidateSpeculativeWrappers(rootSource[key]);
 	 */
-	invalidateSpeculativeWrappers(api, visited = new WeakSet(), liveKept = null) {
+	invalidateSpeculativeWrappers(api, visited = new WeakSet(), liveKept = null, removedModule = null) {
 		if (!api || (typeof api !== "object" && typeof api !== "function")) return;
 		if (WeakSetMethods.has(visited, api)) return;
 		WeakSetMethods.add(visited, api);
 		if (liveKept && this.#isLiveWrapper(resolveWrapper(api))) {
 			listPush(liveKept, api);
 			return;
+		}
+		if (removedModule !== null) {
+			const owner = resolveWrapper(api)?.____slothletInternal.moduleID;
+			if (owner != null && splitText(String(owner), MODULE_ID_SEPARATOR)[0] !== removedModule) return;
 		}
 
 		// Children FIRST, parent LAST: ___invalidate() deletes every one of its own child
@@ -2887,7 +3320,7 @@ export class ApiManager extends ComponentBase {
 			if (ArrayMethods.includes(skipProps, key)) continue;
 			const value = dataMemberOf(api, key);
 			if (typeof value === "function" || (value && typeof value === "object")) {
-				this.invalidateSpeculativeWrappers(value, visited, liveKept);
+				this.invalidateSpeculativeWrappers(value, visited, liveKept, removedModule);
 			}
 		}
 
@@ -2945,7 +3378,15 @@ export class ApiManager extends ComponentBase {
 					key: "DEBUG_MODE_MUTATE_API_VALUE_SYNC_WRAPPERS"
 				});
 			}
-			await this.syncWrapper(existingValue, nextValue, config, options.collisionMode, options.moduleID, options.emitCollisions);
+			await this.syncWrapper(
+				existingValue,
+				nextValue,
+				config,
+				options.collisionMode,
+				options.moduleID,
+				options.emitCollisions,
+				options.bringing ?? null
+			);
 			return;
 		}
 
@@ -2973,7 +3414,8 @@ export class ApiManager extends ComponentBase {
 					allowOverwrite: true,
 					syncWrapper: FunctionMethods.bind(this.syncWrapper, this),
 					collisionMode: options.collisionMode,
-					moduleID: options.moduleID
+					moduleID: options.moduleID,
+					bringing: options.bringing ?? null
 				});
 				return;
 			}
@@ -3009,7 +3451,8 @@ export class ApiManager extends ComponentBase {
 				allowOverwrite: true,
 				syncWrapper: FunctionMethods.bind(this.syncWrapper, this),
 				collisionMode: options.collisionMode,
-				moduleID: options.moduleID
+				moduleID: options.moduleID,
+				bringing: options.bringing ?? null
 			});
 			return existingValue;
 		}
@@ -3242,7 +3685,7 @@ export class ApiManager extends ComponentBase {
 					const mutated = await this.mutateApiValue(
 						existing,
 						value,
-						{ removeMissing: false, allowOverwrite: true, collisionMode, moduleID, emitCollisions },
+						{ removeMissing: false, allowOverwrite: true, collisionMode, moduleID, emitCollisions, bringing: options.bringing ?? null },
 						this.____config
 					);
 					if (mutated !== undefined) {
@@ -3339,8 +3782,11 @@ export class ApiManager extends ComponentBase {
 			return false;
 		}
 
-		// Get the impl being removed and its metadata before deletion
-		const removedImpl = readApiMember(current, finalKey);
+		// Get the impl being removed and its metadata before deletion. An accessor is removed as the member it is, and never
+		// read: its getter is code of whoever defined it, and what it answers (another module's node, say) is not removed.
+		const removedDescriptor = Objects.getOwnPropertyDescriptor(resolveWrapper(current) ?? current, finalKey);
+		const isAccessor = removedDescriptor !== undefined && !("value" in removedDescriptor);
+		const removedImpl = isAccessor ? undefined : readApiMember(current, finalKey);
 		const apiPath = ArrayMethods.join(parts, ".");
 		// An alias removed is only the member holding it: the node it stands for is another node, left whole (#625).
 		const removesAlias = isAlias(current, finalKey, apiPath);
@@ -3452,6 +3898,7 @@ export class ApiManager extends ComponentBase {
 			for (const shadows of mapValues(this.state.replaceShadows)) {
 				if (ArrayMethods.some(shadows, (shadow) => shadow.container === raw)) return true;
 			}
+			for (const list of mapValues(this.state.replacedWrites)) if (ArrayMethods.some(list, (item) => item.container === raw)) return true;
 			return false;
 		};
 		for (let i = stack.length - 1; i >= 0; i -= 1) {
@@ -4041,9 +4488,13 @@ export class ApiManager extends ComponentBase {
 	 * });
 	 */
 	async addApiComponent(params) {
+		// What a `merge-replace` add notes at the members its module brings (see noteBrought). The map travels with the add,
+		// never under its module ID, so two adds under one module ID at once each note only what they did themselves; an
+		// add that throws before it records its history drops it with the add.
+		const noting = { members: null };
 		try {
 			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
-			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
+			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params, noting));
 		} finally {
 			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
 			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
@@ -4172,9 +4623,13 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * The body of {@link ApiManager#addApiComponent}.
+	 * @param {object} params - The add's parameters (see {@link ApiManager#addApiComponent}).
+	 * @param {{members: (Map<string, object>|null)}} noting - Where the add keeps the map it notes the members its module
+	 *   brings into (see {@link ApiManager#noteBrought}), which it carries down to each merge it makes.
+	 * @returns {Promise<string|string[]>} The module ID, or one per folder for an array of folders.
 	 * @private
 	 */
-	async #addApiComponentNow(params) {
+	async #addApiComponentNow(params, noting) {
 		// A call with no params is refused by the path validation below, as one with an empty apiPath is.
 		const { apiPath, folderPath, options = {}, versionConfig = null } = params || {};
 		// The module code making the add, when an entry point captured it before an await lost it: the live runtime
@@ -4530,6 +4985,9 @@ export class ApiManager extends ComponentBase {
 		// markUnregistered()) leaves it permanently blocked from registering again otherwise (#372
 		// review — see OwnershipManager#clearUnregistered's own doc comment for the full reasoning).
 		this.slothlet.handlers.ownership?.clearUnregistered?.(moduleID);
+		// What a `merge-replace` add does at each member its module brings, kept on its history entry for a reload under way
+		// to read (see noteBrought).
+		if (restOptions.recordHistory !== false && collisionMode === "merge-replace") noting.members = new Map();
 		// buildDefaultModuleId always returns a non-empty "<prefix>_<random>" string, but a truthy moduleID can still
 		// stringify to "" (an empty array does): a forced add then has no id to record ownership under.
 		if (restOptions.forceOverwrite && !moduleID) {
@@ -4581,7 +5039,18 @@ export class ApiManager extends ComponentBase {
 		// the default "merge" recorded it as a merge loser wherever another module's function already sat
 		// (#524). Restored if the add is abandoned.
 		const priorPlacementMode = this.slothlet.handlers.ownership.setPlacementMode(moduleID, effectivePath, collisionMode);
-		const restorePlacementMode = () => this.slothlet.handlers.ownership.setPlacementMode(moduleID, effectivePath, priorPlacementMode);
+		// The place this add takes in the order, before it builds: every entry it registers carries it. A module added again
+		// at this mount under a merging mode keeps its earlier place.
+		const { mark: addMark, previous: priorAddMark } = this.slothlet.handlers.ownership.beginAdd(
+			moduleID,
+			effectivePath,
+			collisionMode,
+			isDirectory ? resolvedPath : null
+		);
+		const restorePlacementMode = () => {
+			this.slothlet.handlers.ownership.setPlacementMode(moduleID, effectivePath, priorPlacementMode);
+			this.slothlet.handlers.ownership.restoreAdd(moduleID, effectivePath, priorAddMark);
+		};
 		// Revert whatever speculative ownership/raw state this candidate build has created for
 		// moduleID so far. Unlike the skip/warn cleanup calls elsewhere in this function (which walk
 		// a concrete apiToMerge value), this is also the recovery path for buildAPI()/setValueAtPath()
@@ -4857,6 +5326,7 @@ export class ApiManager extends ComponentBase {
 						mutateExisting,
 						collisionMode,
 						moduleID,
+						bringing: noting.members,
 						sourceFolder: resolvedFolderPath
 					});
 
@@ -4864,6 +5334,7 @@ export class ApiManager extends ComponentBase {
 						mutateExisting,
 						collisionMode,
 						moduleID,
+						bringing: noting.members,
 						sourceFolder: resolvedFolderPath
 					});
 
@@ -4919,6 +5390,7 @@ export class ApiManager extends ComponentBase {
 				const result1 = await this.setValueAtPath(this.slothlet.api, effectiveParts, apiToMerge, {
 					mutateExisting,
 					collisionMode,
+					bringing: noting.members,
 					moduleID, // Pass moduleID for lifecycle events
 					sourceFolder: resolvedFolderPath // Pass sourceFolder for wrapper creation
 				});
@@ -4926,6 +5398,7 @@ export class ApiManager extends ComponentBase {
 				const result2 = await this.setValueAtPath(this.slothlet.boundApi, effectiveParts, apiToMerge, {
 					mutateExisting,
 					collisionMode,
+					bringing: noting.members,
 					moduleID, // Pass moduleID for lifecycle events (boundApi container needs it too)
 					sourceFolder: resolvedFolderPath // Pass sourceFolder for wrapper creation
 				});
@@ -5088,6 +5561,8 @@ export class ApiManager extends ComponentBase {
 		}
 		// Nothing of this add went live (skip/warn), so the placement it recorded does not apply (#524).
 		if (!anyAssignmentSucceeded) restorePlacementMode();
+		// The add has placed its members: a node of the module that loads later is placed by where it hangs.
+		else this.slothlet.handlers.ownership.endAdd(addMark);
 
 		// Store API in cache (PRIMARY STORAGE). Gated on anyAssignmentSucceeded — the same guard the
 		// ownership registration above uses — and, for a root-level add, filtered to only the keys
@@ -5128,6 +5603,7 @@ export class ApiManager extends ComponentBase {
 		// The history entries this add records, so a rollback scrubs these and no other entry of the same module (#986).
 		let recordedAdd = null;
 		let recordedOperation = null;
+		const brought = noting.members;
 		if (anyAssignmentSucceeded && this.slothlet.handlers.ownership) {
 			if (restOptions.recordHistory !== false) {
 				// For a synthetic / in-memory add there is no file to re-read: record the ORIGINAL inline
@@ -5163,7 +5639,12 @@ export class ApiManager extends ComponentBase {
 					folderPath: historyFolderPath,
 					options: { ...restOptions, metadata, moduleID, [PERMISSION_RULE_LAYERS]: ruleLayers, [MOUNTED_BY]: mountedBy },
 					moduleID,
-					versionConfig: versionConfig || null
+					versionConfig: versionConfig || null,
+					// The add's place in the order: a full reload gives the replayed add its old place back.
+					seq: addMark.seq,
+					// What the add did at each member its module brought, for a reload under way to drop the changes it
+					// replaced and replay it as it ran (null for any add but a `merge-replace` one).
+					brought
 				};
 				listPush(history.operationHistory, recordedOperation);
 			}
@@ -5387,7 +5868,7 @@ export class ApiManager extends ComponentBase {
 		const contributions = [];
 		for (let ofIndex = 0, ofList = this.slothlet.handlers.ownership.getPathHistory(apiPath); ofIndex < ofList.length; ofIndex++) {
 			const entry = ofList[ofIndex];
-			const wrapper = resolveWrapper(entry.value);
+			const wrapper = resolveWrapper(entry.value) ?? this.#pinnedNodeOf(entry, apiPath);
 			if (wrapper && wrapper !== live && !ArrayMethods.includes(contributions, wrapper)) listPush(contributions, wrapper);
 		}
 		return contributions;
@@ -5421,6 +5902,140 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * The order each node listed its members in before a module's add first merged into it, by the module: a removal of
+	 * the module puts what comes back in those places (see {@link ApiManager#orderAsBefore}).
+	 * @type {Map<string, WeakMap<object, string[]>>}
+	 * @private
+	 */
+	#orderBefore = new Map();
+
+	/**
+	 * The path, with a trailing `.`, below which a removal is putting a node back (see {@link ApiManager#restoreInto}): the
+	 * nodes there that the node's function is adopted onto again keep the owners they have, or null.
+	 * @type {string|null}
+	 * @package
+	 */
+	_restoringBelow = null;
+
+	/**
+	 * Note the order a node lists its members in before `moduleID`'s add first merges into it.
+	 * @param {object} node - The raw node.
+	 * @param {string} moduleID - The add's module.
+	 * @returns {void}
+	 * @private
+	 */
+	#noteOrderBefore(node, moduleID) {
+		const id = splitText(String(moduleID), MODULE_ID_SEPARATOR)[0];
+		let nodes = MapMethods.get(this.#orderBefore, id);
+		if (nodes === undefined) {
+			nodes = new WeakMap();
+			MapMethods.set(this.#orderBefore, id, nodes);
+		}
+		if (!WeakMapMethods.has(nodes, node)) WeakMapMethods.set(nodes, node, orderedMemberKeys(node));
+	}
+
+	/**
+	 * Put a node's members back in the places they had before `moduleID`'s add merged into it, or else in the order of
+	 * `fallback`: the members it had then first, in that order, then the others in the order of `rest`, and the ones
+	 * `rest` does not list in the order the node lists them now.
+	 * @param {object} node - The raw node.
+	 * @param {string|null} moduleID - The removed module.
+	 * @param {string[]|null} [fallback=null] - The order to follow when the add left no note on the node.
+	 * @param {string[]|null} [rest=null] - The order the other members stood in (the node's before a removal changed it).
+	 * @returns {void}
+	 * @private
+	 */
+	#orderAsBefore(node, moduleID, fallback = null, rest = null) {
+		const noted = moduleID == null ? undefined : MapMethods.get(this.#orderBefore, splitText(String(moduleID), MODULE_ID_SEPARATOR)[0]);
+		const before = (noted === undefined ? undefined : WeakMapMethods.get(noted, node)) ?? fallback;
+		if (!before || before.length === 0) return;
+		const current = orderedMemberKeys(node);
+		const present = setFrom(current);
+		const wanted = filterList(before, (key) => SetMethods.has(present, key));
+		const placed = setFrom(wanted);
+		let others = filterList(current, (key) => !SetMethods.has(placed, key));
+		if (rest !== null && rest.length > 0) {
+			const listed = setFrom(rest);
+			others = concatLists(
+				filterList(rest, (key) => SetMethods.has(present, key) && !SetMethods.has(placed, key)),
+				filterList(others, (key) => !SetMethods.has(listed, key))
+			);
+		}
+		const desired = concatLists(wanted, others);
+		let start = 0;
+		while (start < current.length && desired[start] === current[start]) start++;
+		if (start >= current.length) return;
+		const moved = mapList(copyList(desired, start), (key) => [key, Reflect.getOwnPropertyDescriptor(node, key)]);
+		// A member that cannot be deleted keeps its place, and so do the ones after it.
+		if (ArrayMethods.some(moved, (entry) => entry[1].configurable !== true)) return;
+		frameworkWrite(node, () => {
+			for (let index = 0; index < moved.length; index++) Reflect.deleteProperty(node, moved[index][0]);
+			for (let index = 0; index < moved.length; index++) Objects.defineProperty(node, moved[index][0], moved[index][1]);
+		});
+	}
+
+	/**
+	 * Hand the order a node listed its members in before `fromID`'s add to `toID`, whose add came later: a member
+	 * `fromID`'s add took off the node that stays off it under `toID`'s node comes back, when `toID` goes, in the place it
+	 * had before `fromID`'s add.
+	 * @param {object} node - The raw node.
+	 * @param {string} fromID - The module removed.
+	 * @param {string} toID - The module that holds the member off the node now.
+	 * @returns {void}
+	 * @private
+	 */
+	#handOrderBefore(node, fromID, toID) {
+		const from = MapMethods.get(this.#orderBefore, splitText(String(fromID), MODULE_ID_SEPARATOR)[0]);
+		const before = from === undefined ? undefined : WeakMapMethods.get(from, node);
+		if (before === undefined) return;
+		const id = splitText(String(toID), MODULE_ID_SEPARATOR)[0];
+		let nodes = MapMethods.get(this.#orderBefore, id);
+		if (nodes === undefined) {
+			nodes = new WeakMap();
+			MapMethods.set(this.#orderBefore, id, nodes);
+		}
+		WeakMapMethods.set(nodes, node, before);
+	}
+
+	/**
+	 * Give the orders noted on a node before the adds made after a removed module's the members that came back with the
+	 * removal, in the places they have now: those adds met the node without them.
+	 * @param {object} node - The raw node.
+	 * @param {string} moduleID - The removed module.
+	 * @returns {void}
+	 * @private
+	 */
+	#addToLaterOrders(node, moduleID) {
+		const removed = MapMethods.get(this.#orderBefore, splitText(String(moduleID), MODULE_ID_SEPARATOR)[0]);
+		const before = removed === undefined ? undefined : WeakMapMethods.get(removed, node);
+		if (before === undefined) return;
+		const rank = this.#addRank(moduleID);
+		for (const ofEntry of mapEntries(this.#orderBefore)) {
+			const noted = WeakMapMethods.get(ofEntry[1], node);
+			if (noted === undefined || ofEntry[1] === removed || this.#addRank(ofEntry[0]) <= rank) continue;
+			const first = setFrom(before);
+			WeakMapMethods.set(
+				ofEntry[1],
+				node,
+				concatLists(
+					before,
+					filterList(noted, (key) => !SetMethods.has(first, key))
+				)
+			);
+		}
+	}
+
+	/**
+	 * Forget the orders noted before a removed module's adds (see {@link ApiManager#noteOrderBefore}).
+	 * @param {string} moduleID - The removed module.
+	 * @returns {void}
+	 * @private
+	 */
+	#forgetOrderBefore(moduleID) {
+		MapMethods.delete(this.#orderBefore, splitText(String(moduleID), MODULE_ID_SEPARATOR)[0]);
+	}
+
+	/**
 	 * Put back on the api what `overwriterID`'s cross-module `replace` took off it (#3), at or under `underPath`.
 	 * @param {string} overwriterID - The module whose replace hid the members.
 	 * @param {?string} [underPath=null] - Only the members at or under this path; every one when null.
@@ -5428,9 +6043,22 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	#reattachShadows(overwriterID, underPath = null) {
+		this.#reattachMembers(overwriterID, underPath);
+		this.#putBackWrites(overwriterID, underPath);
+	}
+
+	/**
+	 * Put the members `overwriterID`'s `replace` hid back on their nodes (see reattachShadows).
+	 * @param {string} overwriterID - The module whose replace hid the members.
+	 * @param {?string} underPath - Only the members at or under this path; every one when null.
+	 * @returns {void}
+	 * @private
+	 */
+	#reattachMembers(overwriterID, underPath) {
 		const shadows = MapMethods.get(this.state.replaceShadows, overwriterID);
 		if (!shadows) return;
 		const kept = [];
+		const reattached = [];
 		for (let ofIndex = 0, ofList = shadows; ofIndex < ofList.length; ofIndex++) {
 			const shadow = ofList[ofIndex];
 			const shadowPath = `${shadow.container.____slothletInternal.apiPath}.${shadow.key}`;
@@ -5441,6 +6069,23 @@ export class ApiManager extends ComponentBase {
 			// Skip if the key was already reinstated (e.g. a later module re-provided it) — don't
 			// clobber a live member with a stale shadow.
 			if (Objects.hasOwn(shadow.container, shadow.key)) continue;
+			// A later add that put a node of its own at the container still stands there: the member stays off the api,
+			// held by the lowest such add's node now (the next one over the removed module's), and comes back when that
+			// module goes, in the place it had before the removed module's add.
+			const containerPath = shadow.container.____slothletInternal.apiPath;
+			const standing = this.#replacingModuleAbove(containerPath, overwriterID);
+			if (standing !== null) {
+				let list = MapMethods.get(this.state.replaceShadows, standing);
+				if (!list) {
+					list = [];
+					MapMethods.set(this.state.replaceShadows, standing, list);
+				}
+				listPush(list, shadow);
+				this.slothlet.handlers.ownership.shadowSubtree(shadowPath, standing);
+				this.#handOrderBefore(shadow.container, overwriterID, standing);
+				continue;
+			}
+			if (!ArrayMethods.includes(reattached, shadow.container)) listPush(reattached, shadow.container);
 			frameworkWrite(shadow.container, () =>
 				Objects.defineProperty(shadow.container, shadow.key, {
 					__proto__: null,
@@ -5453,8 +6098,186 @@ export class ApiManager extends ComponentBase {
 			// Back on the surface, so what of it is unloaded counts again.
 			this._setShadowParked(shadow.child, false);
 		}
+		// Each member put back takes the place it had before the add took it off.
+		for (let index = 0; index < reattached.length; index++) {
+			this.#orderAsBefore(reattached[index], overwriterID);
+			this.#addToLaterOrders(reattached[index], overwriterID);
+		}
 		if (kept.length > 0) MapMethods.set(this.state.replaceShadows, overwriterID, kept);
 		else MapMethods.delete(this.state.replaceShadows, overwriterID);
+	}
+
+	/**
+	 * Take the nodes `moduleID`'s `merge-replace` add took the place of (see {@link ApiManager#recordReplacedMember}) for
+	 * its removal to give back, once its entries are off the ownership records.
+	 * @param {string} moduleID - The module being removed.
+	 * @returns {object[]} The nodes to give back, each with the node and member it stood at.
+	 * @private
+	 *
+	 * @description
+	 * A node stays off the api while a later add that put a node of its own at the member still stands there: it is kept
+	 * under that add's module, and comes back when that module goes. The nodes of the removed module that another add
+	 * took the place of go with it.
+	 */
+	#takeReplacedMembers(moduleID) {
+		const taken = [];
+		for (let ofIndex = 0, ofList = mapEntriesToArray(this.state.replacedMembers); ofIndex < ofList.length; ofIndex++) {
+			const ofEntry = ofList[ofIndex];
+			const kept = filterList(ofEntry[1], (record) => record.ownerModuleID !== moduleID);
+			if (kept.length > 0) MapMethods.set(this.state.replacedMembers, ofEntry[0], kept);
+			else MapMethods.delete(this.state.replacedMembers, ofEntry[0]);
+		}
+		const records = MapMethods.get(this.state.replacedMembers, moduleID) ?? [];
+		MapMethods.delete(this.state.replacedMembers, moduleID);
+		for (let index = 0; index < records.length; index++) {
+			const record = records[index];
+			const memberPath = `${record.container.____slothletInternal.apiPath}.${record.key}`;
+			const standing = this.#replacingModuleAbove(memberPath, moduleID);
+			if (standing !== null) {
+				let list = MapMethods.get(this.state.replacedMembers, standing);
+				if (!list) {
+					list = [];
+					MapMethods.set(this.state.replacedMembers, standing, list);
+				}
+				listPush(list, record);
+				continue;
+			}
+			listPush(taken, record);
+		}
+		return taken;
+	}
+
+	/**
+	 * The nodes at a path that stand under another add's node instead of on the api: a node an entry at the path records
+	 * that is not the one standing there (a node a replacing add took the place of), and a node a `merge-replace` add took
+	 * the place of at a member it brought (see {@link ApiManager#recordReplacedMember}), each with the module it is of.
+	 * @param {string} apiPath - The path.
+	 * @param {object|null} live - The node standing at the path.
+	 * @returns {Array<{moduleID: string, node: object}>} The nodes, in the order they are recorded.
+	 * @private
+	 */
+	#hiddenNodesAt(apiPath, live) {
+		const hidden = [];
+		const add = (moduleID, node) => {
+			if (node !== null && node !== live) listPush(hidden, { moduleID: String(moduleID), node });
+		};
+		for (let index = 0, entries = this.slothlet.handlers.ownership.getPathHistory(apiPath); index < entries.length; index++)
+			add(entries[index].moduleID, resolveWrapper(entries[index].value) ?? this.#pinnedNodeOf(entries[index], apiPath));
+		for (const ofList of mapValues(this.state.replacedMembers)) {
+			for (let index = 0; index < ofList.length; index++) {
+				const record = ofList[index];
+				if (`${record.container.____slothletInternal.apiPath}.${record.key}` === apiPath) add(record.ownerModuleID, record.child);
+			}
+		}
+		return hidden;
+	}
+
+	/**
+	 * What code wrote on the nodes that stand under another add's node (see {@link ApiManager#hiddenNodesAt}), for a full
+	 * reload to put back on the nodes it builds in their place (see {@link ApiManager#_keepHiddenNodeWrites}): removing the
+	 * add that stands over one gives it back as it was written.
+	 * @returns {Array<{apiPath: string, moduleID: string, nth: number, writes: object}>} The writes, by the path, module and
+	 *   place among that module's nodes at the path.
+	 * @package
+	 */
+	_hiddenNodeWrites() {
+		const records = [];
+		for (const ofEntry of mapEntries(this.slothlet.handlers.ownership.pathToModule)) {
+			const apiPath = ofEntry[0];
+			const live = resolveWrapper(this.#memberAtPath(this.slothlet.api, splitText(apiPath, ".")));
+			const hidden = this.#hiddenNodesAt(apiPath, live);
+			const counts = new Map();
+			for (let index = 0; index < hidden.length; index++) {
+				const { moduleID, node } = hidden[index];
+				const nth = MapMethods.get(counts, moduleID) ?? 0;
+				MapMethods.set(counts, moduleID, nth + 1);
+				const writes = this.#ownHiddenWrites(node, apiPath);
+				if (writes !== null) listPush(records, { apiPath, moduleID, nth, writes });
+			}
+		}
+		return records;
+	}
+
+	/**
+	 * What code wrote on the nodes a `replace` add took over in place (see setAsideWrites), for a full reload to keep under
+	 * the add's module (see _keepHiddenNodeWrites).
+	 * @returns {Array<{apiPath: string, moduleID: null, nth: number, writes: object, by: string, owners: Map<string, string>}>} The
+	 *   writes, each with the path of its node and the add's module.
+	 * @package
+	 */
+	_replacedNodeWrites() {
+		const records = [];
+		for (const ofEntry of mapEntries(this.state.replacedWrites)) {
+			for (let index = 0, list = ofEntry[1]; index < list.length; index++) {
+				const { container, writes, owners } = list[index];
+				listPush(records, {
+					apiPath: String(container.____slothletInternal.apiPath),
+					moduleID: null,
+					nth: 0,
+					writes,
+					by: ofEntry[0],
+					owners
+				});
+			}
+		}
+		return records;
+	}
+
+	/**
+	 * What code wrote on a node that stands under another add's node, without what it wrote on the nodes below it that
+	 * stand on the api or under another add's node at their own path: those carry their own writes, and a module's node
+	 * built for an add holds the nodes the add put on the api as its children.
+	 * @param {object} node - The hidden node.
+	 * @param {string} apiPath - Its path.
+	 * @returns {object|null} Its writes, or null for none.
+	 * @private
+	 */
+	#ownHiddenWrites(node, apiPath) {
+		const writes = node.___runtimeWrites();
+		if (writes === null || writes.children.size === 0) return writes;
+		const children = new Map();
+		for (const ofEntry of mapEntries(writes.children)) {
+			const key = ofEntry[0];
+			const descriptor = typeof key === "string" ? Reflect.getOwnPropertyDescriptor(node, key) : undefined;
+			const child = descriptor && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+			if (child !== null) {
+				const childPath = `${apiPath}.${key}`;
+				if (this.#isLiveWrapper(child)) continue;
+				const live = resolveWrapper(this.#memberAtPath(this.slothlet.api, splitText(childPath, ".")));
+				if (ArrayMethods.some(this.#hiddenNodesAt(childPath, live), (item) => item.node === child)) continue;
+			}
+			MapMethods.set(children, key, ofEntry[1]);
+		}
+		if (children.size === writes.children.size) return writes;
+		if (writes.own.size === 0 && writes.changed.size === 0 && children.size === 0) return null;
+		return { ...writes, children };
+	}
+
+	/**
+	 * Put what {@link ApiManager#_hiddenNodeWrites} read back on the nodes a full reload built in their place: the node of
+	 * the same module, in the same place among its nodes at the path, that stands under another add's node.
+	 * @param {Array<{apiPath: string, moduleID: string|null, nth: number, writes: object, by?: string, owners?: Map<string, string>}>} records - The writes.
+	 * @returns {void}
+	 * @package
+	 */
+	_keepHiddenNodeWrites(records) {
+		for (let index = 0; index < records.length; index++) {
+			const record = records[index];
+			const live = resolveWrapper(this.#memberAtPath(this.slothlet.api, splitText(record.apiPath, ".")));
+			const nodes = filterList(this.#hiddenNodesAt(record.apiPath, live), (item) => item.moduleID === record.moduleID);
+			// The module's node at the path can be gone with what the reload read (its file no longer gives it).
+			if (record.nth < nodes.length) nodes[record.nth].node.___keepRuntimeWrites(record.writes);
+			else if (record.by != null && live !== null) {
+				// What was written on a node a replacing add took over, which keeps its place: the add's module holds it still.
+				let list = MapMethods.get(this.state.replacedWrites, record.by);
+				if (!list) {
+					list = [];
+					MapMethods.set(this.state.replacedWrites, record.by, list);
+				}
+				listPush(list, { container: live, owners: record.owners ?? new Map(), writes: { ...record.writes, children: new Map() } });
+				if (!MapMethods.has(this.slothlet.handlers.ownership.moduleToPath, record.by)) this.#putBackWrites(record.by);
+			}
+		}
 	}
 
 	/**
@@ -5570,10 +6393,15 @@ export class ApiManager extends ComponentBase {
 		// Only a namespace: a rolled-back leaf already holds the value its current owner resolves to.
 		if (!ArrayMethods.some(Objects.keys(live), (key) => !isFrameworkReservedKey(key))) return;
 		const ownership = this.slothlet.handlers.ownership;
+		// In the order the modules were added, from the add whose node stands there (see restoreInto): the function of a
+		// node it replaced went with that node, and the node that stands holds its own whatever order the entries were
+		// recorded in.
+		const history = this.#inAddOrder(ownership.getPathHistory(apiPath));
+		const floor = this.#layerFloor(history, apiPath);
 		let fn = null;
-		for (let ofIndex = 0, ofList = ownership.getPathHistory(apiPath); ofIndex < ofList.length; ofIndex++) {
+		for (let ofIndex = floor, ofList = history; ofIndex < ofList.length; ofIndex++) {
 			const entry = ofList[ofIndex];
-			if (entry.isMergeLoss) continue;
+			if (entry.isMergeLoss && ofIndex > floor) continue;
 			const raw = resolveWrapper(entry.value);
 			const impl = raw ? raw.____slothletInternal.impl : entry.value;
 			if (!unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(impl)) continue;
@@ -5583,12 +6411,271 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * The module that holds the spot at `apiPath` now: the last remaining add that put a node of its own there in place of
+	 * the one there (see {@link ApiManager#replacedNodeAt}), or brought a function over the one there under `merge-replace`
+	 * though it merged into that node; null while the node the first add made holds it (the base node, with any merging
+	 * adds in it). A write code makes on the node is that module's, and goes when the module is removed (#1446): the node
+	 * reads then as the remaining adds left it.
+	 * @param {string} apiPath - The path.
+	 * @returns {string|null} The module's ID, or null.
+	 * @private
+	 */
+	_replacingModuleAt(apiPath) {
+		const entries = this.slothlet.handlers.ownership.getPathHistory(apiPath);
+		if (entries.length < 2) return null;
+		const history = this.#inAddOrder(entries);
+		for (let index = history.length - 1; index >= 1; index--)
+			if (this.#replacedNodeAt(history[index].moduleID, apiPath, true)) return history[index].moduleID;
+		return null;
+	}
+
+	/**
+	 * The first add made after `moduleID`'s that put a node of its own at `apiPath` in place of the one standing there (see
+	 * {@link ApiManager#replacedNodeAt}) and still stands: the node that stands right over the one `moduleID`'s add put
+	 * there, which holds what that node held off the api once `moduleID` is removed. Null when no such add stands.
+	 * @param {string} apiPath - The path.
+	 * @param {string} moduleID - The module whose add the one asked for comes after.
+	 * @returns {string|null} The module's ID, or null.
+	 * @private
+	 */
+	#replacingModuleAbove(apiPath, moduleID) {
+		const rank = this.#addRank(moduleID);
+		const history = this.#inAddOrder(this.slothlet.handlers.ownership.getPathHistory(apiPath));
+		for (let index = 0; index < history.length; index++) {
+			const entryModule = String(history[index].moduleID);
+			if (entryModule === String(moduleID) || this.#addRank(entryModule) <= rank) continue;
+			if (this.#replacedNodeAt(entryModule, apiPath)) return entryModule;
+		}
+		return null;
+	}
+
+	/**
+	 * Whether a module's add put a node of its own at `apiPath` in place of the one standing there, rather than merging into
+	 * it: an add placed under `replace` (a forced add included), or a `merge-replace` add that brought a function onto a
+	 * node with one (see {@link ApiManager#noteBrought}).
+	 * @param {string} moduleID - The module.
+	 * @param {string} apiPath - The path.
+	 * @param {boolean} [took=false] - Count a `merge-replace` add that brought a function over the one there too, though it
+	 *   merged into that node.
+	 * @returns {boolean} True when the module's node replaced the one below it.
+	 * @private
+	 */
+	#replacedNodeAt(moduleID, apiPath, took = false) {
+		const placement = this.slothlet.handlers.ownership.getPlacementMode(moduleID, apiPath);
+		if (placement === "replace") return true;
+		if (placement !== "merge-replace") return false;
+		const operations = this.replayedOperations ?? this._historyState().operationHistory;
+		for (let index = operations.length - 1; index >= 0; index--) {
+			const operation = operations[index];
+			if (operation.type !== "add" || operation.moduleID !== moduleID || !operation.brought) continue;
+			const record = MapMethods.get(operation.brought, apiPath);
+			if (record !== undefined) return record.replaced === true || (took && record.took === true);
+		}
+		return false;
+	}
+
+	/**
+	 * The entry a path's node stands on: the last whose add put a node of its own there in place of the one standing there
+	 * (see {@link ApiManager#replacedNodeAt}), else the first, whose add made the node.
+	 * @param {object[]} history - The path's ownership entries in add order (see {@link ApiManager#inAddOrder}).
+	 * @param {string} apiPath - The path.
+	 * @returns {number} The entry's index.
+	 * @private
+	 */
+	#layerFloor(history, apiPath) {
+		let floor = 0;
+		for (let index = 1; index < history.length; index++) if (this.#replacedNodeAt(history[index].moduleID, apiPath)) floor = index;
+		return floor;
+	}
+
+	/**
+	 * Where a module's last add stands in the operation history (the history a reload replays, while it runs), or -1 for a
+	 * module with no add there (the instance's own build).
+	 * @param {string} moduleID - The module.
+	 * @returns {number} The index of its last add, or -1.
+	 * @private
+	 */
+	#addRank(moduleID) {
+		const operations = this.replayedOperations ?? this._historyState().operationHistory;
+		const last = operations.length > 0 ? operations[operations.length - 1] : null;
+		let cache = this.#addRanks;
+		if (cache === null || cache.operations !== operations || cache.length !== operations.length || cache.last !== last) {
+			const ranks = new Map();
+			for (let index = 0; index < operations.length; index++)
+				if (operations[index].type === "add") MapMethods.set(ranks, operations[index].moduleID, index);
+			cache = this.#addRanks = { operations, length: operations.length, last, ranks };
+		}
+		const rank = MapMethods.get(cache.ranks, moduleID);
+		return rank === undefined ? -1 : rank;
+	}
+
+	/**
+	 * The ranks {@link ApiManager#addRank} answers from, with the history they were read from: read again once the history
+	 * is another list, or its length or last operation changed.
+	 * @type {{operations: object[], length: number, last: (object|null), ranks: Map<string, number>}|null}
+	 * @private
+	 */
+	#addRanks = null;
+
+	/**
+	 * A path's ownership entries in the order the modules were added: the instance's own build first, then each add in
+	 * the order it was made. A lazy node records its entry when it loads, which can come after an add that merged into it
+	 * (a reload replays the adds onto nodes not loaded yet), while the node was there first.
+	 * @param {object[]} entries - The path's ownership entries, in the order they were recorded.
+	 * @returns {object[]} The entries in add order; entries of one module keep the order they were recorded in.
+	 * @private
+	 */
+	#inAddOrder(entries) {
+		const ranked = mapList(entries, (entry, index) => ({ entry, index, rank: this.#addRank(entry.moduleID) }));
+		ArrayMethods.sort(ranked, (a, b) => a.rank - b.rank || a.index - b.index);
+		return mapList(ranked, (item) => item.entry);
+	}
+
+	/**
+	 * The node each module's entry held at a path before a later `merge-replace` add merged its function into it and the
+	 * entry was set to the function it brought (see syncWrapper), by the module's base ID and the path.
+	 * @type {Map<string, Map<string, object>>}
+	 * @private
+	 */
+	#pinnedNodes = new Map();
+
+	/**
+	 * Note the node a module's entry held at a path, before the entry is set to the function it brought.
+	 * @param {string} moduleID - The entry's module.
+	 * @param {string} apiPath - The path.
+	 * @param {object} node - The node.
+	 * @returns {void}
+	 * @private
+	 */
+	#notePinnedNode(moduleID, apiPath, node) {
+		const id = splitText(String(moduleID), MODULE_ID_SEPARATOR)[0];
+		let paths = MapMethods.get(this.#pinnedNodes, id);
+		if (paths === undefined) {
+			paths = new Map();
+			MapMethods.set(this.#pinnedNodes, id, paths);
+		}
+		MapMethods.set(paths, apiPath, node);
+	}
+
+	/**
+	 * The node an entry held at a path before it was set to the function its module brought (see notePinnedNode), or null.
+	 * @param {object} entry - The ownership entry.
+	 * @param {string} apiPath - Its path.
+	 * @returns {object|null} The node, or null.
+	 * @private
+	 */
+	#pinnedNodeOf(entry, apiPath) {
+		if (resolveWrapper(entry.value) !== null) return null;
+		const paths = MapMethods.get(this.#pinnedNodes, splitText(String(entry.moduleID), MODULE_ID_SEPARATOR)[0]);
+		const node = paths === undefined ? undefined : MapMethods.get(paths, apiPath);
+		return node === undefined || node.____slothletInternal.invalid === true ? null : node;
+	}
+
+	/**
+	 * The nodes a module's entries hold, by path.
+	 * @param {string} moduleID - The module.
+	 * @returns {Array<{apiPath: string, node: object}>} The nodes.
+	 * @private
+	 */
+	#nodesOfModule(moduleID) {
+		const ownership = this.slothlet.handlers.ownership;
+		const paths = ownership ? MapMethods.get(ownership.moduleToPath, moduleID) : undefined;
+		const nodes = [];
+		if (!paths) return nodes;
+		for (const apiPath of setValues(paths)) {
+			for (let index = 0, entries = ownership.getPathHistory(apiPath); index < entries.length; index++) {
+				const entry = entries[index];
+				const node = String(entry.moduleID) === moduleID ? (resolveWrapper(entry.value) ?? this.#pinnedNodeOf(entry, apiPath)) : null;
+				if (node !== null && !ArrayMethods.some(nodes, (item) => item.node === node)) listPush(nodes, { apiPath, node });
+			}
+		}
+		return nodes;
+	}
+
+	/**
+	 * Hand what a later add's module wrote on a removed module's node that stood under another add's node to that module's
+	 * node at the path (#1446): a `merge-replace` add that brought a function over the removed node's merged into it, and
+	 * what was written after it is that module's, which stays on the api while it does. Each member goes with its own
+	 * descriptor, noted as written by that module.
+	 * @param {Array<{apiPath: string, node: object}>} nodes - The removed module's nodes (see nodesOfModule).
+	 * @param {string} moduleID - The removed module.
+	 * @returns {void}
+	 * @private
+	 */
+	#handOnWrites(nodes, moduleID) {
+		const ownership = this.slothlet.handlers.ownership;
+		for (let index = 0; index < nodes.length; index++) {
+			const { apiPath, node } = nodes[index];
+			const notes = node.____slothletInternal.writtenOn;
+			if (notes == null || notes.size === 0 || this.#isLiveWrapper(node)) continue;
+			// In the order the node lists them, so they list so on the node they go to.
+			const keys = orderedMemberKeys(node);
+			for (let at = 0; at < keys.length; at++) {
+				const key = keys[at];
+				if (!MapMethods.has(notes, key)) continue;
+				const writer = String(MapMethods.get(notes, key));
+				if (writer === moduleID || !MapMethods.has(ownership.moduleToPath, splitText(writer, MODULE_ID_SEPARATOR)[0])) continue;
+				const descriptor = Reflect.getOwnPropertyDescriptor(node, key);
+				if (descriptor === undefined) continue;
+				const entry = ArrayMethods.find(
+					ownership.getPathHistory(apiPath),
+					(item) => String(item.moduleID) === writer && resolveWrapper(item.value) !== null && resolveWrapper(item.value) !== node
+				);
+				const target = entry === undefined ? null : resolveWrapper(entry.value);
+				if (target === null || Objects.hasOwn(target, key)) continue;
+				frameworkWrite(target, () => Objects.defineProperty(target, key, descriptor));
+				const targetInternal = target.____slothletInternal;
+				const nodeInternal = node.____slothletInternal;
+				if (node.___isUserAssignedKey(key)) SetMethods.add((targetInternal.userAssignedKeys ??= new Set()), key);
+				if (nodeInternal.runtimeKeys != null && SetMethods.has(nodeInternal.runtimeKeys, key)) {
+					SetMethods.add((targetInternal.runtimeKeys ??= new Set()), key);
+					if (nodeInternal.runtimeBuilt != null && MapMethods.has(nodeInternal.runtimeBuilt, key))
+						MapMethods.set((targetInternal.runtimeBuilt ??= new Map()), key, MapMethods.get(nodeInternal.runtimeBuilt, key));
+				}
+				if (nodeInternal.readOnlyKeys != null && SetMethods.has(nodeInternal.readOnlyKeys, key))
+					SetMethods.add((targetInternal.readOnlyKeys ??= new Set()), key);
+				MapMethods.set((targetInternal.writtenOn ??= new Map()), key, writer);
+			}
+		}
+	}
+
+	/**
+	 * Put what code wrote on a reloaded module's nodes that stand under another add's node on the nodes the rebuild
+	 * recorded in their place (#1446), and hand what a later add's module wrote on them to that module's node (see
+	 * handOnWrites), as the rebuilt node no longer has that module's members in it.
+	 * @param {Array<{apiPath: string, node: object}>} nodes - The nodes from before the rebuild.
+	 * @param {string} moduleID - The reloaded module.
+	 * @returns {void}
+	 * @private
+	 */
+	#keepWritesOnRebuilt(nodes, moduleID) {
+		this.#handOnWrites(nodes, moduleID);
+		const ownership = this.slothlet.handlers.ownership;
+		for (let index = 0; index < nodes.length; index++) {
+			const { apiPath, node } = nodes[index];
+			const entry = ArrayMethods.find(ownership.getPathHistory(apiPath), (item) => String(item.moduleID) === moduleID);
+			const rebuilt = entry === undefined ? null : resolveWrapper(entry.value);
+			if (rebuilt === null || rebuilt === node || this.#isLiveWrapper(rebuilt)) continue;
+			const writes = this.#ownHiddenWrites(node, apiPath);
+			if (writes === null) continue;
+			const own = (map) =>
+				mapFrom(
+					filterList(mapEntriesToArray(map), (item) => {
+						const writer = MapMethods.get(writes.writtenOn, item[0]);
+						return writer === undefined || String(writer) === moduleID;
+					})
+				);
+			rebuilt.___keepRuntimeWrites({ ...writes, own: own(writes.own), changed: own(writes.changed) });
+		}
+	}
+
+	/**
 	 * Restore surviving contributions' content into a live wrapper, keeping the live wrapper itself (#531).
 	 * @param {object} live - The live (raw) wrapper at `apiPath`.
 	 * @param {object[]} sources - Surviving contributions at `apiPath` (raw wrappers), in ownership order.
 	 * @param {string} apiPath - The path being restored.
-	 * @param {{restored: Set<object>, removedPaths: Set<string>}} context - Live wrappers already restored
-	 *   during this removal, and every path the removed module owned.
+	 * @param {{restored: Set<object>, removedPaths: Set<string>, moduleID: (string|null)}} context - Live wrappers
+	 *   already restored during this removal, every path the removed module owned, and the removed module's ID.
 	 * @param {{impl: *, moduleID: (string|null)}} [target] - The impl and owner to restore at `apiPath`;
 	 *   defaults to the last source's.
 	 * @returns {Promise<void>}
@@ -5606,39 +6693,224 @@ export class ApiManager extends ComponentBase {
 	 * the namespace by hand (a selective reload's custom property) is kept verbatim, whatever its key. Keys
 	 * are laid out in the sources' order, then the kept live keys, then the hand-set values, so the namespace
 	 * reads as it did before the overwrite.
+	 *
+	 * The node comes back as the module adds left it (#1446). It stands on the last surviving add that put a node of its
+	 * own at the path in place of the one there (see {@link ApiManager#replacedNodeAt}), or on the node the first add made:
+	 * the members of the layers below that add went with the node it replaced, and the members of the adds from it on are
+	 * merged in. A node of those layers that a removed module's node had replaced comes back from the ownership history,
+	 * though no layer of the path above holds it any more. Each member code wrote on those nodes comes back as it was
+	 * written, with its own descriptor and still noted as written, so a reload keeps it; it stays the write of the module
+	 * whose node it was made on, and goes when that module is removed, as the node it was written on goes.
 	 */
 	async #restoreInto(live, sources, apiPath, context, target = null) {
 		SetMethods.add(context.restored, live);
-		for (let ofIndex = 0, ofList = concatLists([live], sources); ofIndex < ofList.length; ofIndex++) {
+		// A node a removed module's add took the place of at this member comes back here, however the restore reached it.
+		for (let index = 0, replaced = context.replaced ?? []; index < replaced.length; index++) {
+			const record = replaced[index];
+			if (ArrayMethods.includes(sources, record.child)) continue;
+			if (resolveWrapper(Objects.getOwnPropertyDescriptor(record.container, record.key)?.value) === live)
+				sources = concatLists(sources, [record.child]);
+		}
+		const ownership = this.slothlet.handlers.ownership;
+		const history = this.#inAddOrder(ownership.getPathHistory(apiPath));
+		// The function the node held, which a callable node's entries were pinned to before the restore (see collectRolledBackNodes).
+		const heldImpl = live.____slothletInternal.impl;
+		// The node an entry recorded: its wrapper, the live node for an entry pinned to the function the live node held, or
+		// null for a value that is no node.
+		const entryNode = (entry) =>
+			resolveWrapper(entry.value) ??
+			this.#pinnedNodeOf(entry, apiPath) ??
+			(typeof heldImpl === "function" && entry.value === heldImpl ? live : null);
+		const floor = this.#layerFloor(history, apiPath);
+		// The module a node is of, by its base ID.
+		const moduleOf = (node) => {
+			const id = node.____slothletInternal.moduleID;
+			return id == null ? null : splitText(String(id), MODULE_ID_SEPARATOR)[0];
+		};
+		// Whether a module is still on the api: what a removed one wrote or brought, on a node that stays, went with it.
+		const stands = (id) => id == null || MapMethods.has(ownership.moduleToPath, splitText(String(id), MODULE_ID_SEPARATOR)[0]);
+		// The node the floor's entry stands for. An entry can hold the function a node held instead of the node (pinned when
+		// another add's function took the node's slot), or a function that is now the live node's: the node of the entry's
+		// module among the sources is then the one, and the live node when it is that module's own.
+		let floorNode = history.length > 0 ? entryNode(history[floor]) : null;
+		if (history.length > 0 && (floorNode === null || (floorNode === live && moduleOf(live) !== String(history[floor].moduleID)))) {
+			const floorModule = String(history[floor].moduleID);
+			const match = ArrayMethods.find(sources, (source) => source !== live && moduleOf(source) === floorModule) ?? null;
+			if (match !== null) floorNode = match;
+			else if (moduleOf(live) === floorModule) floorNode = live;
+		}
+		const below = [];
+		const layers = floorNode !== null && floorNode !== live ? [floorNode] : [];
+		for (let index = 0; index < history.length; index++) {
+			const node = index === floor ? floorNode : entryNode(history[index]);
+			if (node === null || node === live) continue;
+			if (index >= floor) {
+				if (!ArrayMethods.includes(layers, node)) listPush(layers, node);
+			} else if (!ArrayMethods.includes(below, node) && node !== floorNode) listPush(below, node);
+		}
+		// The layers in ownership order, then any source no entry at the path records (a member of a layer of the path
+		// above), leaving out the nodes the floor's add replaced.
+		// The modules whose only entries are below the floor: their nodes went with the node the floor's add replaced, also
+		// one an entry holds by the function it held.
+		const belowModules = new Set();
+		for (let index = 0; index < floor; index++) SetMethods.add(belowModules, String(history[index].moduleID));
+		for (let index = floor; index < history.length; index++) SetMethods.delete(belowModules, String(history[index].moduleID));
+		const ordered = copyList(layers, 0);
+		for (let index = 0; index < sources.length; index++) {
+			const source = sources[index];
+			if (ArrayMethods.includes(ordered, source) || ArrayMethods.includes(below, source)) continue;
+			if (SetMethods.has(belowModules, moduleOf(source) ?? "")) continue;
+			listPush(ordered, source);
+		}
+		for (let ofIndex = 0, ofList = concatLists([live], ordered); ofIndex < ofList.length; ofIndex++) {
 			const wrapper = ofList[ofIndex];
 			if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
 				await wrapper.___materialize();
 			}
 		}
 		const childKeys = (wrapper) => filterList(Objects.keys(wrapper), (key) => !isFrameworkReservedKey(key));
+		// The order the live node listed its members in before the restore.
+		const liveOrder = orderedMemberKeys(live);
 		// Snapshot the live children first: ___setImpl re-adopts children from an impl that still carries
 		// them (a lazily materialized namespace's), building NEW child wrappers that would replace the live
 		// ones and drop any child another module merged in.
 		const liveChildren = mapFrom(mapList(childKeys(live), (key) => [key, Objects.getOwnPropertyDescriptor(live, key)]));
+		const liveInternal = live.____slothletInternal;
+		// Which members the node holds read-only, which ___setImpl forgets for the members it did not take from the user.
+		const liveReadOnly = liveInternal.readOnlyKeys != null ? setFrom(setToArray(liveInternal.readOnlyKeys)) : new Set();
 		// Values set on the namespace by hand belong to neither module, so they are kept verbatim — detected
 		// exactly as a selective reload detects the custom properties it carries across (an empty fresh api:
 		// every plain or user-assigned value counts).
 		const customKeys = setFrom(Objects.keys(this._collectCustomProperties(live, {})));
-		const last = sources[sources.length - 1];
-		const impl = target ? target.impl : last.____slothletInternal.impl;
-		const moduleID = target ? target.moduleID : last.____slothletInternal.moduleID;
+		// What code wrote on a node the removed module's node stood on: it goes with that module's node.
+		const writtenOn = liveInternal.writtenOn ?? null;
+		const dropped = new Set();
+		// The members of those the removed module's code created, which no layer brings back.
+		const createdGone = new Set();
+		if (writtenOn !== null && context.moduleID != null) {
+			for (const ofEntry of mapEntries(writtenOn))
+				if (ofEntry[1] === context.moduleID || !stands(ofEntry[1])) SetMethods.add(dropped, ofEntry[0]);
+		}
+		// A member the removed module's code created goes with the module, as its other paths do (see recordCreated).
+		if (context.moduleID != null) {
+			for (let index = 0, holders = concatLists([live], ordered); index < holders.length; index++) {
+				const holder = holders[index];
+				for (let at = 0, keys = orderedMemberKeys(holder); at < keys.length; at++) {
+					const key = keys[at];
+					const memberPath = `${apiPath}.${key}`;
+					if (SetMethods.has(dropped, key) || !SetMethods.has(context.removedPaths, memberPath) || ownership.getCurrentOwner(memberPath))
+						continue;
+					// Only a member held as written, not a node of the module's below it, which the layout settles.
+					const descriptor = Reflect.getOwnPropertyDescriptor(holder, key);
+					const node = descriptor && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+					if (node === null || node.____slothletInternal.userAssigned === true) {
+						SetMethods.add(dropped, key);
+						SetMethods.add(createdGone, key);
+					}
+				}
+			}
+		}
+		// The node the path falls back to, when it is not the live one: its file, folder and mode are the node's again.
+		const last = ordered.length > 0 ? ordered[ordered.length - 1] : null;
+		const standing = floorNode === live ? null : (floorNode ?? last);
+		const standingOrder = standing !== null && standing === floorNode ? orderedMemberKeys(standing) : null;
+		let impl = target ? target.impl : last === null ? undefined : last.____slothletInternal.impl;
+		let moduleID = target ? target.moduleID : last === null ? null : last.____slothletInternal.moduleID;
+		// A node that comes back from under the removed module's takes the function the adds left it: its own, or one a later
+		// add placed under `replace` or `merge-replace` brought; a merging add's function never took the slot. It is set as the
+		// function of the module that brought it.
+		if (standing !== null && standing === floorNode) {
+			// The function the floor's module brought, which its entry holds once a later `merge-replace` add merged its own
+			// into the node (see syncWrapper), else the node's own.
+			const floorValue = history[floor].value;
+			let fn =
+				typeof floorValue === "function" && resolveWrapper(floorValue) === null
+					? floorValue
+					: unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(standing.____slothletInternal.impl)
+						? standing.____slothletInternal.impl
+						: null;
+			let fnModuleID = history[floor].moduleID;
+			for (let index = floor + 1; index < history.length; index++) {
+				const entry = history[index];
+				if (entry.isMergeLoss) continue;
+				// An entry that holds the function its module brought gives it as it is, also when the live node holds it now.
+				const node = resolveWrapper(entry.value);
+				if (node === live) continue;
+				const nodeImpl = node === null ? entry.value : node.____slothletInternal.impl;
+				if (!unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(nodeImpl)) continue;
+				if (fn === null || ownership.getPlacementMode(entry.moduleID, apiPath) !== null) {
+					fn = nodeImpl;
+					fnModuleID = entry.moduleID;
+				}
+			}
+			if (fn !== null && fn !== impl) {
+				impl = fn;
+				moduleID = fnModuleID;
+			}
+			// The function is the one the adds left the node: nothing after the restore resolves it again.
+			if (fn !== null && context.settled) SetMethods.add(context.settled, live);
+		}
+		// The members code wrote on the layers (assigned, defined or changed at runtime), by key, the later layer's winning,
+		// with the node that holds each.
+		const written = new Map();
+		for (let index = 0; index < ordered.length; index++) {
+			const source = ordered[index];
+			const sourceInternal = source.____slothletInternal;
+			for (let ofIndex = 0, keys = Reflect.ownKeys(source); ofIndex < keys.length; ofIndex++) {
+				const key = keys[ofIndex];
+				if (typeof key !== "string" || isFrameworkReservedKey(key)) continue;
+				if (SetMethods.has(createdGone, key)) continue;
+				const descriptor = Reflect.getOwnPropertyDescriptor(source, key);
+				// A write noted for a module that is gone went with that module.
+				if (
+					sourceInternal.writtenOn != null &&
+					MapMethods.has(sourceInternal.writtenOn, key) &&
+					!stands(MapMethods.get(sourceInternal.writtenOn, key))
+				)
+					continue;
+				const changed = sourceInternal.runtimeKeys != null && SetMethods.has(sourceInternal.runtimeKeys, key);
+				if (!source.___isUserAssignedKey(key)) {
+					if (!changed) continue;
+					// A module's node below a changed member is the module's, which the restore walks into instead.
+					const child = "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+					if (child !== null && child.____slothletInternal.userAssigned !== true && child.____slothletInternal.moduleID != null) continue;
+				}
+				MapMethods.set(written, key, { source, descriptor });
+			}
+		}
+		const writtenBy = (source, key) => MapMethods.get(written, key)?.source === source;
 		// The node is the surviving module's again: the file and folder it was composed from too, which the folder
 		// privacy rule and the self-call bypass compare (#815). Set before the impl, whose export path is read
-		// against the file.
-		live.____slothletInternal.filePath = last.____slothletInternal.filePath;
-		live.____slothletInternal.sourceFolder = last.____slothletInternal.sourceFolder;
-		if (impl !== undefined) live.___setImpl(impl, moduleID);
+		// against the file. A node built from a file loads as that node does, which a reload that resets it reads: a lazy
+		// one is lazy again. A layer built from values in memory has no file to give, and leaves the node's as they are.
+		if (standing !== null && standing.____slothletInternal.filePath) {
+			liveInternal.filePath = standing.____slothletInternal.filePath;
+			liveInternal.sourceFolder = standing.____slothletInternal.sourceFolder;
+			if (standing.____slothletInternal.mode === "lazy") liveInternal.mode = "lazy";
+		}
+		if (impl !== undefined) {
+			const restoring = this._restoringBelow;
+			this._restoringBelow = `${apiPath}.`;
+			try {
+				live.___setImpl(impl, moduleID);
+			} finally {
+				this._restoringBelow = restoring;
+			}
+		}
 
 		const candidates = new Map();
-		for (let ofIndex = 0, ofList = sources; ofIndex < ofList.length; ofIndex++) {
+		for (let ofIndex = 0, ofList = ordered; ofIndex < ofList.length; ofIndex++) {
 			const source = ofList[ofIndex];
 			for (let ofIndex = 0, ofList = childKeys(source); ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
+				if (writtenBy(source, key) || SetMethods.has(createdGone, key)) continue;
+				// A write noted for a module that is gone went with it, and so did a node such a module brought into the layer
+				// (a `merge-replace` add merged into it).
+				const sourceNotes = source.____slothletInternal.writtenOn;
+				if (sourceNotes != null && MapMethods.has(sourceNotes, key) && !stands(MapMethods.get(sourceNotes, key))) continue;
+				const brought = resolveWrapper(dataMemberOf(source, key));
+				if (brought !== null && brought.____slothletInternal.userAssigned !== true && !stands(brought.____slothletInternal.moduleID))
+					continue;
 				if (!MapMethods.has(candidates, key)) MapMethods.set(candidates, key, []);
 				listPush(MapMethods.get(candidates, key), source[key]);
 			}
@@ -5648,7 +6920,8 @@ export class ApiManager extends ComponentBase {
 		for (const ofEntry of mapEntries(candidates)) {
 			const key = ofEntry[0],
 				values = ofEntry[1];
-			if (SetMethods.has(customKeys, key)) continue;
+			if (SetMethods.has(customKeys, key) && !SetMethods.has(dropped, key)) continue;
+			if (MapMethods.has(written, key)) continue;
 			const liveChild = MapMethods.get(liveChildren, key)?.value;
 			const liveChildRaw = resolveWrapper(liveChild);
 			if (!liveChildRaw) {
@@ -5666,29 +6939,95 @@ export class ApiManager extends ComponentBase {
 			listPush(layout, [key, readOnly(liveChild)]);
 		}
 		// Any other live child is kept unless ownership records it as the removed module's and no surviving
-		// module owns it; hand-set values go last, in their own order, with their own descriptors.
-		const ownership = this.slothlet.handlers.ownership;
+		// module owns it; hand-set values go last, in their own order, with their own descriptors. What code wrote on the
+		// layers goes before them, a value set on the live node by hand winning over one written on a layer.
 		const custom = [];
+		const keptCustom = [];
+		for (const ofEntry of mapEntries(written)) {
+			const key = ofEntry[0];
+			if (SetMethods.has(customKeys, key) && !SetMethods.has(dropped, key)) continue;
+			listPush(custom, [key, ofEntry[1].descriptor]);
+		}
 		for (const ofEntry of mapEntries(liveChildren)) {
 			const key = ofEntry[0],
 				descriptor = ofEntry[1];
+			if (SetMethods.has(dropped, key)) continue;
 			if (SetMethods.has(customKeys, key)) {
 				listPush(custom, [key, descriptor]);
+				listPush(keptCustom, key);
 				continue;
 			}
-			if (MapMethods.has(candidates, key)) continue;
+			if (MapMethods.has(candidates, key) || MapMethods.has(written, key)) continue;
 			const childPath = `${apiPath}.${key}`;
 			if (SetMethods.has(context.removedPaths, childPath) && !ownership.getCurrentOwner(childPath)) continue;
 			listPush(layout, [key, descriptor]);
+			listPush(keptCustom, key);
 		}
 		frameworkWrite(live, () => {
 			for (let ofIndex = 0, ofList = childKeys(live); ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
 				delete live[key];
 			}
+			// A member that does not list is no child the layout knows of: one the restore puts back is defined again.
+			for (let ofIndex = 0, ofList = setToArray(dropped); ofIndex < ofList.length; ofIndex++)
+				if (Objects.hasOwn(live, ofList[ofIndex])) delete live[ofList[ofIndex]];
+			for (let ofIndex = 0, ofList = mapKeysToArray(written); ofIndex < ofList.length; ofIndex++)
+				if (Objects.hasOwn(live, ofList[ofIndex])) delete live[ofList[ofIndex]];
 			for (let i = 0, entries = concatLists(layout, custom); i < entries.length; i++)
 				Objects.defineProperty(live, entries[i][0], entries[i][1]);
 		});
+		// The members the removed module's node took with it lose their notes.
+		const forget = (key) => {
+			if (liveInternal.userAssignedKeys != null) SetMethods.delete(liveInternal.userAssignedKeys, key);
+			if (liveInternal.runtimeKeys != null) SetMethods.delete(liveInternal.runtimeKeys, key);
+			if (liveInternal.runtimeBuilt != null) MapMethods.delete(liveInternal.runtimeBuilt, key);
+			if (liveInternal.readOnlyKeys != null) SetMethods.delete(liveInternal.readOnlyKeys, key);
+			if (liveInternal.writtenOn != null) MapMethods.delete(liveInternal.writtenOn, key);
+		};
+		for (let index = 0, keys = setToArray(dropped); index < keys.length; index++)
+			if (!Objects.hasOwn(live, keys[index])) forget(keys[index]);
+		// A member the live node keeps (one set by hand, or one code changed there) keeps the attributes it had.
+		for (let index = 0; index < keptCustom.length; index++) {
+			if (SetMethods.has(liveReadOnly, keptCustom[index])) SetMethods.add((liveInternal.readOnlyKeys ??= new Set()), keptCustom[index]);
+		}
+		// Each member written on a layer comes back noted as it was there, as the write of the module whose node it was made on.
+		for (const ofEntry of mapEntries(written)) {
+			const key = ofEntry[0];
+			if (SetMethods.has(customKeys, key) && !SetMethods.has(dropped, key)) continue;
+			const source = ofEntry[1].source;
+			const sourceInternal = source.____slothletInternal;
+			forget(key);
+			if (source.___isUserAssignedKey(key)) SetMethods.add((liveInternal.userAssignedKeys ??= new Set()), key);
+			if (sourceInternal.runtimeKeys != null && SetMethods.has(sourceInternal.runtimeKeys, key)) {
+				SetMethods.add((liveInternal.runtimeKeys ??= new Set()), key);
+				if (sourceInternal.runtimeBuilt != null && MapMethods.has(sourceInternal.runtimeBuilt, key))
+					MapMethods.set((liveInternal.runtimeBuilt ??= new Map()), key, MapMethods.get(sourceInternal.runtimeBuilt, key));
+			}
+			if (sourceInternal.readOnlyKeys != null && SetMethods.has(sourceInternal.readOnlyKeys, key))
+				SetMethods.add((liveInternal.readOnlyKeys ??= new Set()), key);
+			// The module the write is noted for on its node (one whose add merged into the node and took its spot), else the
+			// node's own module.
+			const noted = sourceInternal.writtenOn != null ? MapMethods.get(sourceInternal.writtenOn, key) : undefined;
+			if (noted !== undefined) MapMethods.set((liveInternal.writtenOn ??= new Map()), key, noted);
+			else if (sourceInternal.moduleID != null) MapMethods.set((liveInternal.writtenOn ??= new Map()), key, sourceInternal.moduleID);
+		}
+		// A member code deleted on the node that comes back stays deleted, noted as it was there.
+		if (standing !== null && standing === floorNode) {
+			const standingInternal = standing.____slothletInternal;
+			for (
+				let index = 0, keys = standingInternal.runtimeKeys ? setToArray(standingInternal.runtimeKeys) : [];
+				index < keys.length;
+				index++
+			) {
+				const key = keys[index];
+				if (typeof key !== "string" || Objects.hasOwn(standing, key) || SetMethods.has(customKeys, key)) continue;
+				SetMethods.add((liveInternal.runtimeKeys ??= new Set()), key);
+				if (standingInternal.runtimeBuilt != null && MapMethods.has(standingInternal.runtimeBuilt, key))
+					MapMethods.set((liveInternal.runtimeBuilt ??= new Map()), key, MapMethods.get(standingInternal.runtimeBuilt, key));
+			}
+		}
+		// The members take the places they had before the removed module's add, or on the node the path falls back to.
+		this.#orderAsBefore(live, context.moduleID, standingOrder ?? liveOrder, liveOrder);
 	}
 
 	/**
@@ -5907,11 +7246,20 @@ export class ApiManager extends ComponentBase {
 				(p) => p === normalizedScoped || StringMethods.startsWith(p, scopedPrefix)
 			);
 			if (isFullRemoval) {
+				// As a removal by moduleID does: what another module wrote on this one's hidden nodes goes on with that module.
+				this.#handOnWrites(this.#nodesOfModule(scopedModuleIDKey), scopedModuleIDKey);
+				MapMethods.delete(this.#pinnedNodes, splitText(scopedModuleIDKey, MODULE_ID_SEPARATOR)[0]);
 				ownership?.markUnregistered?.(scopedModuleIDKey);
 				// The module is going away entirely: its principals (#459), rules (#625), and event listeners (#497) with it.
 				this.#forgetRemovedModule(scopedModuleIDKey, recordHistory);
 			}
-			const restoreContext = { restored: new Set(), removedPaths: setFrom(targets) };
+			const restoreContext = {
+				restored: new Set(),
+				removedPaths: setFrom(targets),
+				moduleID: scopedModuleIDKey,
+				settled: new Set(),
+				replaced: []
+			};
 			for (let ofIndex = 0, ofList = targets; ofIndex < ofList.length; ofIndex++) {
 				const target = ofList[ofIndex];
 				const targetParts = this.normalizeApiPath(target).parts;
@@ -5952,7 +7300,9 @@ export class ApiManager extends ComponentBase {
 								moduleID: revertOwner
 							});
 						}
-						for (let i = 0; i < rolledBackNodes.length; i++) this.#restoreNamespaceFunction(rolledBackNodes[i][1], target);
+						for (let i = 0; i < rolledBackNodes.length; i++)
+							if (!SetMethods.has(restoreContext.settled, rolledBackNodes[i][1]))
+								this.#restoreNamespaceFunction(rolledBackNodes[i][1], target);
 					} else {
 						/* v8 ignore else */
 						if (revertValue !== undefined && revertOwner) {
@@ -5989,9 +7339,16 @@ export class ApiManager extends ComponentBase {
 					this.#forgetHiddenMember(target, scopedModuleIDKey);
 				}
 			}
+			if (isFullRemoval) {
+				for (let index = 0; index < targets.length; index++) {
+					const left = resolveWrapper(this.#memberAtPath(this.slothlet.api, this.normalizeApiPath(targets[index]).parts));
+					if (left) this.#dropWritesOfGone(left);
+				}
+			}
 			// What this module's replace took off the api under the path comes back now that its share there is gone
 			// (all of it when the module is gone).
 			this.#reattachShadows(scopedModuleIDKey, isFullRemoval ? null : normalizedScoped);
+			if (isFullRemoval) this.#forgetOrderBefore(scopedModuleIDKey);
 			// A mount of this module at or below the path goes with its share; the last one takes the module (#625).
 			if (!isFullRemoval) this.#releaseMountsUnder(normalizedScoped, recordHistory, scopedModuleIDKey);
 			// The apiPath branch (unlike the moduleID branch) does not call ownership.unregister(), so sweep
@@ -6104,7 +7461,12 @@ export class ApiManager extends ComponentBase {
 			);
 			// getModuleMounts above already needs the ownership handler, and unregister() always returns a result object, so
 			// the fallback is unreachable.
+			// The module's nodes, read before its entries go: what another module's add wrote on one of them that stands under
+			// another add's node goes on with that module (see handOnWrites).
+			const ownNodes = this.#nodesOfModule(moduleIDKey);
 			const result = /* v8 ignore next */ this.slothlet.handlers.ownership?.unregister?.(moduleIDKey) || { removed: [], rolledBack: [] };
+			this.#handOnWrites(ownNodes, moduleIDKey);
+			MapMethods.delete(this.#pinnedNodes, splitText(moduleIDKey, MODULE_ID_SEPARATOR)[0]);
 			// A merge-loser's raw routine contribution is never pruned by impl:removed (it was never
 			// the live property at its path), so it must be pruned explicitly here alongside the
 			// ownership removal that just discarded every path this module owned (#372).
@@ -6195,7 +7557,15 @@ export class ApiManager extends ComponentBase {
 			// since the restores below replace the live impl with the current owner's contribution.
 			const rolledBackNodes = this.#collectRolledBackNodes(pathsToRollback);
 			const restoredWrappers = new Set();
-			const restoreContext = { restored: restoredWrappers, removedPaths: setFrom(uniquePaths) };
+			// The nodes the module's `merge-replace` add took the place of at the members it brought, which come back here.
+			const replacedMembers = this.#takeReplacedMembers(moduleIDKey);
+			const restoreContext = {
+				restored: restoredWrappers,
+				removedPaths: setFrom(uniquePaths),
+				moduleID: moduleIDKey,
+				settled: new Set(),
+				replaced: replacedMembers
+			};
 			const restoredRoots = [];
 			for (let ofIndex = 0, ofList = pathsToRollback; ofIndex < ofList.length; ofIndex++) {
 				const rollback = ofList[ofIndex];
@@ -6206,7 +7576,17 @@ export class ApiManager extends ComponentBase {
 					const live = resolveWrapper(this.#memberAtPath(tree, parts));
 					if (!live || SetMethods.has(restoredWrappers, live)) continue;
 					const sources = this.#survivingContributions(rollback.apiPath, live);
-					if (sources.length === 0) continue;
+					// A node an add took the place of is off the api from then on, and no entry records it: it is never the live
+					// node or a source already.
+					for (let index = 0; index < replacedMembers.length; index++) {
+						const record = replacedMembers[index];
+						if (resolveWrapper(Objects.getOwnPropertyDescriptor(record.container, record.key)?.value) === live)
+							listPush(sources, record.child);
+					}
+					if (sources.length === 0) {
+						this.#dropWritesOfGone(live);
+						continue;
+					}
 					await this.#restoreInto(live, sources, rollback.apiPath, restoreContext, { impl: previousImpl, moduleID: rollback.restoredTo });
 					listPush(restoredRoots, `${rollback.apiPath}.`);
 				}
@@ -6346,16 +7726,17 @@ export class ApiManager extends ComponentBase {
 			// What the removed module had under another module's replace is gone with it: removing that module later
 			// brings none of it back.
 			this.#dropShadowsOf(moduleIDKey);
+			this.#forgetOrderBefore(moduleIDKey);
 
 			for (let ofIndex = 0, ofList = rolledBackNodes; ofIndex < ofList.length; ofIndex++) {
 				const ofEntry = ofList[ofIndex],
 					apiPath = ofEntry[0],
 					live = ofEntry[1];
-				this.#restoreNamespaceFunction(live, apiPath);
+				if (!SetMethods.has(restoreContext.settled, live)) this.#restoreNamespaceFunction(live, apiPath);
 			}
 			// Now invalidate the removed module's captured wrappers that the passes above took off the tree; any
 			// still live (a namespace it created that other modules' children keep standing) stays usable (#555).
-			for (let i = 0; i < capturedLive.length; i++) this.invalidateSpeculativeWrappers(capturedLive[i], undefined, []);
+			for (let i = 0; i < capturedLive.length; i++) this.invalidateSpeculativeWrappers(capturedLive[i], undefined, [], moduleIDKey);
 
 			this.state.addHistory = filterList(this.state.addHistory, (entry) => String(entry.moduleID) !== moduleIDKey);
 
@@ -6673,6 +8054,10 @@ export class ApiManager extends ComponentBase {
 		// Where other modules are mounted, and which of those mounts replaced what was there (#530).
 		const placement = this._foreignPlacement(cycle, ownershipBefore);
 
+		// The module's nodes that stand under another add's node: the rebuild records new ones in their place, which take what
+		// code wrote on them (#1446).
+		const hiddenNodes = filterList(this.#nodesOfModule(String(moduleID)), (item) => !this.#isLiveWrapper(item.node));
+
 		const freshApi = await cacheManager.rebuildCache(moduleID);
 
 		// Update cache with fresh API
@@ -6724,6 +8109,7 @@ export class ApiManager extends ComponentBase {
 		});
 
 		if (ownershipBefore) ownership.restoreStacks(ownershipBefore, cycle);
+		this.#keepWritesOnRebuilt(hiddenNodes, String(moduleID));
 		// A later remove of a module that replaced part of this one re-attaches this module's members it
 		// shadowed: give them this reload's code, not the code from before it (#530).
 		await this._refreshReplaceShadows(moduleID, oldEntry.endpoint, freshMounted);
@@ -6768,7 +8154,8 @@ export class ApiManager extends ComponentBase {
 		});
 
 		// Find all caches that need to be rebuilt for this path
-		const moduleIDsToReload = this._findAffectedCaches(apiPath);
+		const match = this._matchAffectedCaches(apiPath);
+		const moduleIDsToReload = match.ids;
 
 		// No cache covers the path (no cache manager, or none at or above the path): restore it from existing data instead.
 		if (moduleIDsToReload.length === 0) {
@@ -6780,6 +8167,12 @@ export class ApiManager extends ComponentBase {
 			if (apiPath !== "." && apiPath !== "") {
 				await this.restoreApiPath(apiPath, "base");
 			}
+			return;
+		}
+
+		// A path inside one module rebuilds what a normal load of that path builds, not the whole module (#1449).
+		if (await this._reloadPathUnit(apiPath, match)) {
+			this.#applyReloadMetadata(apiPath, options);
 			return;
 		}
 
@@ -6829,9 +8222,25 @@ export class ApiManager extends ComponentBase {
 			}
 		}
 
-		// Apply metadata update from reload options AFTER all caches are rebuilt.
-		// This ensures the freshly-tagged wrappers inherit the updated path metadata
-		// the next time getMetadata() is called on them.
+		this.#applyReloadMetadata(apiPath, options);
+
+		this.slothlet.debug("reload", {
+			key: "DEBUG_MODE_API_PATH_RELOAD_COMPLETE",
+			apiPath,
+			reloadedModules: moduleIDsToReload.length,
+			loadOrder: moduleIDsToReload
+		});
+	}
+
+	/**
+	 * Apply the metadata a reload was given, after the caches it rebuilt are in place. The freshly-tagged wrappers
+	 * inherit the updated path metadata the next time `getMetadata()` is called on them.
+	 * @param {string} apiPath - The path that was reloaded.
+	 * @param {object} [options] - The reload's options.
+	 * @returns {void}
+	 * @private
+	 */
+	#applyReloadMetadata(apiPath, options) {
 		const reloadMetadata = options?.metadata;
 		if (reloadMetadata && typeof reloadMetadata === "object" && Objects.keys(reloadMetadata).length > 0) {
 			// metadata handler is always registered when a Slothlet instance loads; FALSE never fires.
@@ -6843,13 +8252,245 @@ export class ApiManager extends ComponentBase {
 				}
 			}
 		}
+	}
 
-		this.slothlet.debug("reload", {
-			key: "DEBUG_MODE_API_PATH_RELOAD_COMPLETE",
-			apiPath,
-			reloadedModules: moduleIDsToReload.length,
-			loadOrder: moduleIDsToReload
-		});
+	/**
+	 * Reload a path that lies inside one module by rebuilding what a normal load of that path builds (#1449): the folder at
+	 * the path, or for a file the files of its folder, and nothing else. What the rebuild makes of those files is applied
+	 * to the nodes already there, so the nodes outside it are left as they are.
+	 * @param {string} apiPath - The path being reloaded.
+	 * @param {{ids: string[], by: string}} match - What `_matchAffectedCaches` found.
+	 * @returns {Promise<boolean>} True when the path was reloaded this way; false when the whole module has to be (the path
+	 *   is the module's mount, a module is not a scan of a folder, or the node to rebuild is not there to apply to).
+	 * @private
+	 */
+	async _reloadPathUnit(apiPath, match) {
+		if (match.ids.length !== 1 || (match.by !== "parent" && match.by !== "ownership")) return false;
+		const cacheManager = this.slothlet.handlers.apiCacheManager;
+		const moduleID = match.ids[0];
+		const entry = cacheManager.get(moduleID);
+		const atRoot = entry.endpoint === "." || entry.endpoint === "";
+		const endpointParts = atRoot ? [] : splitText(entry.endpoint, ".");
+		const pathParts = splitText(apiPath, ".");
+		if (pathParts.length <= endpointParts.length) return false;
+		for (let index = 0; index < endpointParts.length; index++) if (pathParts[index] !== endpointParts[index]) return false;
+		const segments = copyList(pathParts, endpointParts.length);
+
+		let plan = await cacheManager.planUnit(moduleID, segments);
+		if (plan === null) return false;
+		// A folder on the route that nothing has loaded yet (lazy) holds nothing to apply the rebuild to: it is rebuilt whole,
+		// from the folder's own scan, so its next load reads the files again.
+		for (let index = 0; index < plan.target.length; index++) {
+			const live = resolveWrapper(this.#memberAtPath(this.slothlet.api, concatLists(endpointParts, copyList(plan.target, 0, index + 1))));
+			if (!live) return false;
+			const unloaded = live.____slothletInternal.mode === "lazy" && !live.____slothletInternal.state.materialized;
+			if (unloaded && (index < plan.target.length - 1 || plan.kind === "level")) {
+				plan = await cacheManager.planUnit(moduleID, copyList(plan.target, 0, index + 1));
+				if (plan === null) return false;
+				break;
+			}
+		}
+		const targetParts = concatLists(endpointParts, plan.target);
+		let liveTarget = targetParts.length === 0 ? this.slothlet.api : this.#memberAtPath(this.slothlet.api, targetParts);
+		if (targetParts.length > 0 && !resolveWrapper(liveTarget)) return false;
+
+		// The reload starts a new generation for this module's loads (#1041).
+		this.slothlet[GENERATION_EPOCH] = (this.slothlet[GENERATION_EPOCH] ?? 0) + 1;
+		const ownership = this.slothlet.handlers.ownership;
+		const unitPath =
+			plan.target.length > 0 ? ArrayMethods.join(concatLists(endpointParts, [plan.target[0]]), ".") : atRoot ? "." : entry.endpoint;
+		const ownershipBefore = ownership?.snapshotStacks(unitPath) ?? null;
+		const cycle = setFrom([moduleID]);
+		const placement = this._foreignPlacement(cycle, ownershipBefore);
+
+		// Only the files the rebuild runs again register their listeners and principals again: the module's other files'
+		// stay (#1449).
+		const files = this.#unitFiles(plan.structure);
+		this.slothlet.handlers.eventManager?.onModuleReloaded?.(moduleID, files);
+
+		const freshApi = await cacheManager.rebuildCache(moduleID, { structure: plan.structure });
+		cacheManager.set(moduleID, { ...entry, timestamp: this.clock.now() });
+
+		await this._restoreUnit(freshApi, plan, endpointParts, entry, moduleID, { reloadGroup: cycle, ownershipBefore, placement });
+
+		if (ownershipBefore) ownership.restoreStacks(ownershipBefore, cycle);
+		// A member a "replace" add shadowed gets this reload's code only where the unit rebuilt it: the narrowed build holds
+		// nothing at the others, which stay as they are.
+		await this._refreshReplaceShadows(moduleID, entry.endpoint, freshApi);
+		this.slothlet.handlers.permissionManager?.onModuleReloaded?.(moduleID, files);
+		if (this.slothlet.handlers.versionManager) await this.slothlet.handlers.versionManager.onVersionedModuleReload(moduleID);
+		return true;
+	}
+
+	/**
+	 * The paths of every file a narrowed scan holds.
+	 * @param {{files: Array<{path: string}>, directories: Array<{children: object}>}} structure - The scan.
+	 * @param {Set<string>} [into] - Where the paths are collected.
+	 * @returns {Set<string>} The paths.
+	 * @private
+	 */
+	#unitFiles(structure, into = new Set()) {
+		for (let index = 0; index < structure.files.length; index++) SetMethods.add(into, structure.files[index].path);
+		for (let index = 0; index < structure.directories.length; index++) this.#unitFiles(structure.directories[index].children, into);
+		return into;
+	}
+
+	/**
+	 * Put what a unit's rebuild made onto the nodes already on the api (#1449).
+	 * @param {*} freshApi - The module's rebuilt api (its narrowed scan, built as the module is).
+	 * @param {{kind: string, target: string[], keep: Set<string>}} plan - The unit.
+	 * @param {string[]} endpointParts - The module's mount path.
+	 * @param {object} entry - The module's cache entry.
+	 * @param {string} moduleID - The module.
+	 * @param {object} scope - Reload scope (`reloadGroup`, `ownershipBefore`, `placement`).
+	 * @returns {Promise<void>}
+	 * @private
+	 */
+	async _restoreUnit(freshApi, plan, endpointParts, entry, moduleID, scope) {
+		const atRoot = endpointParts.length === 0;
+		const targetParts = concatLists(endpointParts, plan.target);
+		// The module's own root, as the cache keeps it (a mount of a folder holds its build as is).
+		let fresh = freshApi;
+		for (let index = 0; index < plan.target.length; index++) {
+			const node = await this._namespaceImplOf(fresh);
+			fresh = node === null || node === undefined ? undefined : node[plan.target[index]];
+			if (fresh === undefined) break;
+		}
+		if (plan.kind === "level" && atRoot && plan.target.length === 0) {
+			// The root's own files: each root key the build made is put on the root, as a reload of the module does it.
+			await this._restoreApiTree(freshApi, ".", moduleID, entry.collisionMode, true, {
+				reloadGroup: scope.reloadGroup,
+				previousApi: null,
+				ownershipBefore: scope.ownershipBefore,
+				placement: scope.placement
+			});
+			return;
+		}
+		if (fresh === undefined) return;
+		const existing = targetParts.length === 0 ? this.slothlet.api : this.#memberAtPath(this.slothlet.api, targetParts);
+		const wrapper = resolveWrapper(existing);
+		if (!wrapper) return;
+		const path = ArrayMethods.join(targetParts, ".");
+		const freshWrapper = resolveWrapper(fresh);
+		const isLazyFresh =
+			freshWrapper &&
+			freshWrapper.____slothletInternal.mode === "lazy" &&
+			!freshWrapper.____slothletInternal.state.materialized &&
+			typeof freshWrapper.____slothletInternal.materializeFunc === "function";
+		// A rebuilt lazy folder the node takes over unloaded names its members already: reading its keys would load it here, and
+		// the node would load it again from its first read, so the files' top levels would run twice.
+		let freshKeys = fresh;
+		const heldNames = isLazyFresh && plan.kind === "folder" ? freshWrapper.____slothletInternal.memberNames : null;
+		if (heldNames) {
+			freshKeys = {};
+			for (const name of setValues(heldNames)) freshKeys[name] = true;
+		}
+		const customProps = this._collectCustomProperties(existing, freshKeys);
+		if (plan.kind === "folder" && isLazyFresh) {
+			wrapper.___resetLazy(
+				freshWrapper.____slothletInternal.materializeFunc,
+				freshWrapper.____slothletInternal.memberNames,
+				freshWrapper.____slothletInternal.entryFolders,
+				freshWrapper.____slothletInternal.soleEntry,
+				freshWrapper.____slothletInternal.selfFile
+			);
+			freshWrapper.___invalidate();
+			// The folder is not loaded here: what its files contributed to routines goes with the copy the reload left, and its
+			// next load contributes what the files give then. The ownership records below it stop holding the parked nodes.
+			this.slothlet.handlers.routineManager?.forgetSubtree?.(path, moduleID);
+			this.slothlet.handlers.ownership?.unpinBelow?.(path, moduleID);
+			// A callable node loads whatever the files give it now: a namespace takes the shell a fresh load builds (#1449).
+			if (wrapper.____slothletInternal.isCallable) wrapper.____slothletInternal.downgradeOnLoad = true;
+		} else {
+			let impl = fresh;
+			// The member nodes the apply takes over and drops the file references of itself, when the impl is handed on as them.
+			let keptNodes = null;
+			if (freshWrapper) {
+				if (freshWrapper.____slothletInternal.mode === "lazy" && !freshWrapper.____slothletInternal.state.materialized) {
+					await freshWrapper.___materialize();
+				}
+				impl = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper);
+				// A function holds the members the node has beside it (a folder's files next to a self-named file's function) on
+				// a layer over it, as the build holds them, so the module's own function is not written to.
+				if (typeof impl === "function") {
+					let layer = null;
+					for (let ofIndex = 0, ofList = Objects.keys(freshWrapper); ofIndex < ofList.length; ofIndex++) {
+						const key = ofList[ofIndex];
+						if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key) || Reflect.getOwnPropertyDescriptor(layer ?? impl, key)) continue;
+						const child = resolveWrapper(freshWrapper[key]);
+						layer ??= copyForComposition(impl, { addsMembers: true });
+						holdMember(layer, key, child ? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(child) : freshWrapper[key]);
+					}
+					if (layer !== null) impl = layer;
+				} else if (
+					impl !== null &&
+					typeof impl === "object" &&
+					(Objects.getPrototypeOf(impl) === Objects.prototype || Objects.getPrototypeOf(impl) === null)
+				) {
+					// A namespace is handed on as its member nodes, the way a module's build is: the apply takes each one's value and
+					// keeps the file it came from, which a lazy build does not tag on the value itself.
+					const members = {};
+					const memberNodes = new Set();
+					for (let ofIndex = 0, ofList = Objects.keys(freshWrapper); ofIndex < ofList.length; ofIndex++) {
+						const key = ofList[ofIndex];
+						if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key)) continue;
+						members[key] = freshWrapper[key];
+						const memberWrapper = resolveWrapper(members[key]);
+						if (memberWrapper) SetMethods.add(memberNodes, memberWrapper);
+					}
+					impl = members;
+					keptNodes = memberNodes;
+				}
+				dropLeafFileRefsSubtree(freshWrapper, keptNodes);
+			}
+			// A mount's own level takes what its folder named like the mount's last segment holds, as the add hoists it (Rule 13).
+			if (plan.kind === "level" && endpointParts.length > 0 && plan.target.length === 0 && impl && typeof impl === "object") {
+				const lastPart = endpointParts[endpointParts.length - 1];
+				const dup = Objects.hasOwn(impl, lastPart) ? resolveWrapper(impl[lastPart]) : null;
+				if (dup) {
+					const hoisted = {};
+					for (let ofIndex = 0, ofList = Objects.keys(impl); ofIndex < ofList.length; ofIndex++) {
+						if (ofList[ofIndex] !== lastPart) hoisted[ofList[ofIndex]] = impl[ofList[ofIndex]];
+					}
+					for (
+						let ofIndex = 0, ofList = filterList(Objects.keys(dup), (k) => !isFrameworkReservedKey(k));
+						ofIndex < ofList.length;
+						ofIndex++
+					) {
+						hoisted[ofList[ofIndex]] = dup[ofList[ofIndex]];
+					}
+					impl = hoisted;
+				}
+			}
+			const originalCollisionMode = wrapper.____slothletInternal.state.collisionMode;
+			wrapper.____slothletInternal.state.collisionMode = "replace";
+			this.slothlet.____unitReload = (this.slothlet.____unitReload ?? 0) + 1;
+			try {
+				const previousImpl = wrapper.____slothletInternal.impl;
+				await this._applyScopedImpl(wrapper, path, impl, moduleID, {
+					forceReplace: true,
+					reloadGroup: scope.reloadGroup,
+					previousApi: typeof previousImpl === "function" ? previousImpl : undefined,
+					ownershipBefore: scope.ownershipBefore,
+					placement: scope.placement,
+					keep: plan.keep,
+					// The nodes the unit rebuilds stay the nodes: a reference held to one still reaches the reloaded node, in lazy mode too.
+					reuse: true
+				});
+			} finally {
+				this.slothlet.____unitReload--;
+				wrapper.____slothletInternal.state.collisionMode = originalCollisionMode;
+			}
+			// A node that held a function and holds none now is a namespace (or an array): its proxy is the shell a fresh load
+			// builds it on, since a proxy's callability cannot change (#1449).
+			if (wrapper.____slothletInternal.isCallable && !unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(wrapper.____slothletInternal.impl)) {
+				wrapper.___downgradeToObjectProxy();
+			}
+		}
+		this._restoreCustomProperties(existing, customProps);
+		pruneDeadLeafRefs(this.slothlet);
+		pruneDeadFunctionNodes(this.slothlet);
+		this.slothlet[GENERATION_REPLACED](moduleID);
 	}
 
 	/**
@@ -6867,9 +8508,21 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	_findAffectedCaches(apiPath) {
+		return this._matchAffectedCaches(apiPath).ids;
+	}
+
+	/**
+	 * {@link ApiManager#_findAffectedCaches}, with how the path matched: `by` is `"parent"` when the path lies inside one
+	 * module (the module's scope covers it), and otherwise the path names a module's mount, mounts below it, or a path
+	 * modules registered (`"base"`, `"exact"`, `"children"`, `"ownership"`, `"none"`).
+	 * @param {string} apiPath - The API path to find caches for
+	 * @returns {{ids: string[], by: string}} The moduleIDs to reload and how they matched.
+	 * @private
+	 */
+	_matchAffectedCaches(apiPath) {
 		const cacheManager = this.slothlet.handlers.apiCacheManager;
 		// Without a cache manager there are no caches to reload.
-		if (!cacheManager) return [];
+		if (!cacheManager) return { ids: [], by: "none" };
 
 		const allModuleIDs = cacheManager.getAllModuleIDs();
 
@@ -6883,7 +8536,7 @@ export class ApiManager extends ComponentBase {
 					listPush(baseModules, moduleID);
 				}
 			}
-			return baseModules;
+			return { ids: baseModules, by: "base" };
 		}
 
 		// 1. Exact endpoint match
@@ -6895,7 +8548,7 @@ export class ApiManager extends ComponentBase {
 				listPush(exactMatches, moduleID);
 			}
 		}
-		if (exactMatches.length > 0) return exactMatches;
+		if (exactMatches.length > 0) return { ids: exactMatches, by: "exact" };
 
 		// 2. Child caches (caches mounted under this path)
 		const children = [];
@@ -6907,7 +8560,7 @@ export class ApiManager extends ComponentBase {
 				listPush(children, moduleID);
 			}
 		}
-		if (children.length > 0) return children;
+		if (children.length > 0) return { ids: children, by: "children" };
 
 		// 3. Ownership history (modules that registered this exact path)
 		const ownership = this.slothlet.handlers.ownership;
@@ -6922,7 +8575,7 @@ export class ApiManager extends ComponentBase {
 				}
 			}
 			// None of them cached: fall through to the parent cache.
-			if (owned.length > 0) return owned;
+			if (owned.length > 0) return { ids: owned, by: "ownership" };
 		}
 
 		// 4. Parent cache - most specific cache whose scope covers this path
@@ -6946,10 +8599,10 @@ export class ApiManager extends ComponentBase {
 				}
 			}
 		}
-		if (bestMatch) return [bestMatch];
+		if (bestMatch) return { ids: [bestMatch], by: "parent" };
 
 		// No base module cached and no cache covering the path: nothing to reload.
-		return [];
+		return { ids: [], by: "none" };
 	}
 
 	/**
@@ -7584,6 +9237,8 @@ export class ApiManager extends ComponentBase {
 	 *   stacks from before the rebuild (null when ownership tracking is off).
 	 * @param {{ held: Set<string>, mounts: string[] }} [scope.placement] - Other modules' mounts, and the ones that replaced what was there
 	 *   (from `_foreignPlacement`).
+	 * @param {Set<string>|null} [scope.keep] - Keys of this level a reload of a path does not rebuild (#1449): set aside whole.
+	 * @param {boolean} [scope.reuse=false] - Reuse the child nodes already there, in lazy mode too (a reload of a path, #1449).
 	 * @returns {Promise<void>}
 	 * @private
 	 */
@@ -7592,12 +9247,12 @@ export class ApiManager extends ComponentBase {
 		apiPath,
 		implForReload,
 		moduleID,
-		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement }
+		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement, keep = null, reuse = false }
 	) {
 		// Another module replaced this whole namespace (forceOverwrite / a "replace" add) and still holds it:
 		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
 		if (placement == null ? undefined : SetMethods.has(placement.held, apiPath)) return;
-		const split = forceReplace ? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) : null;
+		const split = forceReplace ? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement, keep) : null;
 		const freshContribution = implForReload;
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
 		// keys set aside (implForReload is never null here — the caller checked the build).
@@ -7656,7 +9311,7 @@ export class ApiManager extends ComponentBase {
 		// reload's set drops it and restored with the impl (the set's own clear drops what the node held, #1159).
 		const adoptedCallableBefore = wrapper.____slothletInternal.adoptedCallableFrom;
 
-		wrapper.___setImpl(implForReload, moduleID, false, true);
+		wrapper.___setImpl(implForReload, moduleID, reuse, true);
 
 		if (split) this._reattachSetAsideChildren(wrapper, split);
 		if (keepForeignCallable) {
@@ -7680,7 +9335,8 @@ export class ApiManager extends ComponentBase {
 					reloadGroup,
 					previousApi: previousChild,
 					ownershipBefore,
-					placement
+					placement,
+					reuse: child.____slothletInternal.mode === "lazy"
 				});
 			} finally {
 				child.____slothletInternal.state.collisionMode = originalCollisionMode;
@@ -7748,7 +9404,7 @@ export class ApiManager extends ComponentBase {
 			if (ownership) {
 				const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, entry.endpoint);
 				const owner = prior ? ownership.snapshotOwner(prior) : ownership.getCurrentOwner(entry.endpoint)?.moduleID;
-				if (owner === id) SetMethods.add(held, entry.endpoint);
+				if (owner === id || this.#standsOver(id, entry.endpoint, reloadGroup, prior)) SetMethods.add(held, entry.endpoint);
 				continue;
 			}
 			const retaken = ArrayMethods.some(setToArray(reloadGroup), (groupID) => {
@@ -7758,6 +9414,30 @@ export class ApiManager extends ComponentBase {
 			if (!retaken) SetMethods.add(held, entry.endpoint);
 		}
 		return { held, mounts };
+	}
+
+	/**
+	 * Whether a "replace" add stands over every module of a reload cycle at its endpoint, though a later `merge-replace`
+	 * add that merged into its node owns the path (#1449): the cycle's modules were added before it, so what they give
+	 * there stays off the api.
+	 * @param {string} id - The replacing add's module.
+	 * @param {string} endpoint - Its mount path.
+	 * @param {Set<string>} reloadGroup - The modules rebuilt in this reload cycle.
+	 * @param {Array<{entry: object, isMergeLoss: boolean}>|undefined} prior - The path's stack from before the rebuild.
+	 * @returns {boolean} True when it stands over all of them.
+	 * @private
+	 */
+	#standsOver(id, endpoint, reloadGroup, prior) {
+		const entries = prior ? mapList(prior, ({ entry }) => entry) : this.slothlet.handlers.ownership.getPathHistory(endpoint);
+		const order = mapList(this.#inAddOrder(entries), (entry) => entry.moduleID);
+		const at = ArrayMethods.lastIndexOf(order, id);
+		let below = false;
+		for (let index = 0; index < order.length; index++) {
+			if (!SetMethods.has(reloadGroup, order[index])) continue;
+			if (index > at) return false;
+			below = true;
+		}
+		return below;
 	}
 
 	/**
@@ -7841,6 +9521,7 @@ export class ApiManager extends ComponentBase {
 	 * @param {Set<string>} reloadGroup - moduleIDs being rebuilt at this endpoint in this cycle.
 	 * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} ownershipBefore - Ownership stacks
 	 *   from before the rebuild.
+	 * @param {Set<string>|null} [keep=null] - Keys a unit reload does not rebuild (#1449): set aside whole.
 	 * @param {{ held: Set<string>, mounts: string[] }} [placement] - Other modules' mounts, and the ones that replaced what was there. A
 	 *   child another module replaced is kept whole; a child with another module mounted inside it is
 	 *   rebuilt level by level (#530).
@@ -7849,7 +9530,7 @@ export class ApiManager extends ComponentBase {
 	 *   (`shared`), and the namespace's key order before they were set aside.
 	 * @private
 	 */
-	_partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) {
+	_partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement, keep = null) {
 		const foreign = new Map();
 		const shared = new Map();
 		const ownership = this.slothlet.handlers.ownership;
@@ -7861,6 +9542,12 @@ export class ApiManager extends ComponentBase {
 			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
 			const child = resolveWrapper(descriptor.value);
 			if (!child || child.____slothletInternal.userAssigned) continue;
+			// A unit reload leaves the folders it did not rebuild as they are (#1449).
+			if (keep !== null && SetMethods.has(keep, key)) {
+				MapMethods.set(foreign, key, descriptor);
+				Reflect.deleteProperty(wrapper, key);
+				continue;
+			}
 			const childPath = `${apiPath}.${key}`;
 			if (placement == null ? undefined : SetMethods.has(placement.held, childPath)) {
 				// Another module replaced this child and still holds it: keep its content as that add left it.
@@ -8322,7 +10009,9 @@ export class ApiManager extends ComponentBase {
 					reloadGroup,
 					previousApi,
 					ownershipBefore,
-					placement
+					placement,
+					// A lazy mount's nodes stay the nodes through its reload, as an eager mount's do (#1446).
+					reuse: wrapper.____slothletInternal.mode === "lazy"
 				});
 
 				// Restore original collision mode

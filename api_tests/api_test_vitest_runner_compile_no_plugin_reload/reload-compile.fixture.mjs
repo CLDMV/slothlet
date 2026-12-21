@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T00:00:00-08:00 (1797667200)
+ *	@Last modified time: 2026-12-19T17:36:48-08:00 (1797730608)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,14 +17,14 @@
  * @fileoverview Run by `permissions-vitest-runner-compile-no-plugin-reload` in a vitest of its own, with no slothlet
  * plugin: loads and reloads `d1.d2` with the permission system on and, from the `loader.import` option, has
  * `d1.m.compile` (the one leaf `capability:code` is opened for) compile under a name of the file being loaded. `Date` is
- * frozen before slothlet loads, so every reload imports under one stamp. Prints what each config gave as one JSON line.
+ * frozen before slothlet loads, so no two reloads' stamps differ by the clock. Prints what each config gave as one JSON line.
  *
  * - `repeat`: after vitest's runner compiled the loading file, a compile under the very name it compiled under.
- * - `renamed`: two reloads at once, which vitest compiles once; while the second load runs, a compile under the file's
+ * - `renamed`: two reloads at once, each compiled under a name of its own; while the second load runs, a compile under the file's
  *   name with the stamp dropped and a parameter added.
  * - `exact`: two reloads at once; while both loads run, a compile under the exact name the second load imports.
  * - `stamped`: two reloads at once; while both loads run, a compile under the second load's name with a parameter added.
- * - `after`: one reload, then another under the same stamp; while the second runs, a compile under its exact name.
+ * - `after`: one reload, then another with the clock unmoved; while the second runs, a compile under its exact name.
  * - `first` (lazy, live): with `d1.m` loaded, the first load of the file; before it imports, a compile under its name with a
  *   parameter added.
  * @module api_test_vitest_runner_compile_no_plugin_reload.reload-compile
@@ -33,7 +33,7 @@ import { it, vi } from "vitest";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Every stamp slothlet takes comes from `Date.now` as it was when slothlet loaded.
+// `Date.now` stays where it was when slothlet loaded, so any two stamps differ only because slothlet makes them differ.
 vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-01T00:00:00.000Z") });
 const { default: slothlet } = await import("@cldmv/slothlet");
 
@@ -164,7 +164,7 @@ async function pair(mode, runtime, nameFor) {
 }
 
 /**
- * One reload of `d1.d2`, then a second under the same stamp whose import compiles under its exact name.
+ * One reload of `d1.d2`, then a second with the clock unmoved whose import compiles under its exact name.
  * @param {string} mode - The mode.
  * @param {string} runtime - The runtime.
  * @returns {Promise<object>} The stamps, what the reloads answered and what the compile gave.

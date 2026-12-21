@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:45-08:00 (1795869045)
+ *	@Last modified time: 2026-12-20T09:01:47-08:00 (1797786107)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,7 +31,9 @@ import {
 	ArrayMethods,
 	concatLists,
 	listPush,
+	Number,
 	Objects,
+	Reflect,
 	RegExpMethods,
 	setFrom,
 	SetMethods,
@@ -103,6 +105,39 @@ const IMPL_METADATA_KEYS = setFrom(["____childFilePaths", "____filePath", "____c
 export function isFrameworkReservedKey(key) {
 	if (typeof key !== "string") return false;
 	return SetMethods.has(WRAPPER_INTERNAL_KEYS, key) || SetMethods.has(IMPL_METADATA_KEYS, key);
+}
+
+/**
+ * Whether a key is an array index as the language reads one: a canonical integer below 2^32 - 1. An object lists such
+ * keys first, in ascending order, whatever order they were defined in; "4294967295" and above are ordinary names that
+ * keep the order they were defined in.
+ * @param {string|symbol} key - The key.
+ * @returns {boolean} True for an array index.
+ * @package
+ *
+ * @example
+ * isIndexKey("3"); // true
+ * isIndexKey("4294967295"); // false
+ */
+export function isIndexKey(key) {
+	return typeof key === "string" && RegExpMethods.exec(/^(?:0|[1-9][0-9]*)$/, key) !== null && Number(key) < 4294967295;
+}
+
+/**
+ * The members a node lists by name, in its own order, leaving out the framework's own and the array indices the
+ * language always lists first (see {@link isIndexKey}).
+ * @param {object} node - The raw node.
+ * @returns {string[]} The names.
+ * @package
+ */
+export function memberNamesInOrder(node) {
+	const names = [];
+	for (let index = 0, keys = Reflect.ownKeys(node); index < keys.length; index++) {
+		const key = keys[index];
+		if (typeof key !== "string" || isFrameworkReservedKey(key) || isIndexKey(key)) continue;
+		listPush(names, key);
+	}
+	return names;
 }
 
 /**

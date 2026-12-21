@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:53:43-08:00 (1797702823)
+ *	@Last modified time: 2026-12-20T15:46:06-08:00 (1797810366)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1576,6 +1576,7 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.waitingProxyCacheByContext = new WeakMap(); // context object → inner Map of cache key → waiting proxy
 		internal.pendingChanges = null; // Changes made through stand-ins while it has not loaded, made once it has (#653)
 		internal.changeGeneration = 0; // Bumped when the node is reloaded or removed, so its old refusals are not its own (#653)
+		internal.loadMark = null; // The load in flight, so a load a reload overtook leaves the next load's state alone (#1693)
 		internal.proxy = null;
 		// The module's own object this node was built from a copy of, which a write through the node reaches (#746).
 		internal.moduleObject = null;
@@ -1590,6 +1591,16 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.lazyProxyTraps = null;
 		// A settled lazy node's lazy proxy, kept by ___settleLazyProxy() for ___unsettleLazyProxy(); null otherwise.
 		internal.settledFrom = null;
+		// The proxy a reset node settled on, kept for its next load of the same kind (#1446).
+		internal.settledKept = null;
+		// Children a reload of their folder parked, by key, as weak references to what something outside the tree holds (#1446).
+		internal.parkedChildren = null;
+		// The handler and installed traps of whichever proxy the node holds now, for ___downgradeToObjectProxy() (#1449).
+		internal.shellHandler = null;
+		internal.shellTraps = null;
+		// Set by a reload of a path that resets a callable node to unloaded: the value it loads next decides whether the node
+		// stays callable (#1449).
+		internal.downgradeOnLoad = false;
 
 		// No clone WITHIN a wrap-on-set-grafted subtree (`deferChildAdopt`, #340): initialImpl
 		// becomes the wrapper's live impl reference verbatim, so a `self.X = obj` assignment (and
@@ -1649,6 +1660,8 @@ class UnifiedWrapper extends TrapsLayer(
 				____wrapperRef: this,
 				source: "initial",
 				moduleID,
+				// The add that is building this node, for the place its entry takes once the node loads.
+				addMark: slothlet.handlers.ownership?.openMarkFor?.(moduleID, apiPath) ?? null,
 				filePath,
 				exportPath: internal.exportPath,
 				memberExportPaths: internal.memberExportPaths,

@@ -184,7 +184,7 @@ describe.each(getMatrixConfigs())("remove() of a forceOverwrite module restores 
 		expect(await callLauncherLeaves(api)).toEqual(LAUNCHER_RESULTS);
 	});
 
-	it("keeps values set by hand on the overwritten namespace, after the restored keys", async () => {
+	it("drops values set by hand on the overwriting namespace when its module is removed", async () => {
 		api = await slothlet({ ...config, base: BASE, silent: true });
 		await api.slothlet.api.add("launcher", EXT, { id: "launcher" });
 		await api.slothlet.api.add("launcher.session", SHADOW, { id: "shadow", collision: { force: true } });
@@ -196,9 +196,9 @@ describe.each(getMatrixConfigs())("remove() of a forceOverwrite module restores 
 
 		expect(await api.slothlet.api.remove("shadow")).toBe(true);
 
-		expect(api.launcher.session.vault.note).toBe("x");
-		expect(api.launcher.session.vault.settings.retries).toBe(3);
-		expect(Object.keys(api.launcher.session.vault)).toEqual(["lock", "note", "settings"]);
+		expect(api.launcher.session.vault.note).toBeUndefined();
+		expect(api.launcher.session.vault.settings).toBeUndefined();
+		expect(Object.keys(api.launcher.session.vault)).toEqual(["lock"]);
 		expect(await callLauncherLeaves(api)).toEqual(LAUNCHER_RESULTS);
 	});
 });

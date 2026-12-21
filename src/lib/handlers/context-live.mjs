@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T07:38:50-08:00 (1797694730)
+ *	@Last modified time: 2026-12-20T09:01:45-08:00 (1797786105)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3274,7 +3274,15 @@ export class LiveContextManager {
 		if (nodeFamily !== undefined) {
 			base = MapMethods.get(this.instances, nodeFamily);
 			// The marks the asking flow carries reach the load only when the flow belongs to the node's instance.
-			if (base !== undefined && from !== undefined && (from.parentInstanceID ?? from.instanceID) === nodeFamily) marks = from;
+			// The flow of a run open across a full reload can still be under the ID the instance had before it, so the
+			// instance itself is compared too: without the marks, what the load builds for the run's tree would be the
+			// instance's.
+			if (
+				base !== undefined &&
+				from !== undefined &&
+				((from.parentInstanceID ?? from.instanceID) === nodeFamily || (from.slothlet != null && from.slothlet === base.slothlet))
+			)
+				marks = from;
 		} else {
 			// No loaded node's instance was given: the asking flow's own family, marks kept as they were.
 			let marked = false;

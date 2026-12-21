@@ -1427,6 +1427,7 @@ export class PermissionManager extends ComponentBase {
 	 * @param {function(Function, Array<*>): *} [invoke=null] - Runs the resolver as its registering
 	 *   module, so anything the resolver calls is attributed to that module rather than to whichever
 	 *   caller's call triggered the resolve. `null` (host registrations) calls `resolve` directly.
+	 * @param {string|null} [file=null] - The file of the code that registered it, for a reload of a path that runs only some files (#1449).
 	 * @returns {void}
 	 * @throws {SlothletError} PERMISSION_SEALED when the control surface is sealed.
 	 * @throws {SlothletError} INVALID_ARGUMENT when the name or definition is malformed.
@@ -1434,9 +1435,9 @@ export class PermissionManager extends ComponentBase {
 	 * @example
 	 * pm.registerPrincipal("roles", { key: (ctx) => ctx.user?.id, resolve: (id) => loadRoles(id), ttl: 30_000 }, "roles_mod");
 	 */
-	registerPrincipal(name, definition, ownerModuleID = null, invoke = null) {
+	registerPrincipal(name, definition, ownerModuleID = null, invoke = null, file = null) {
 		const written = writeTarget(this);
-		if (written !== this) return written.registerPrincipal(name, definition, ownerModuleID, invoke);
+		if (written !== this) return written.registerPrincipal(name, definition, ownerModuleID, invoke, file);
 		this.#assertNotSealed();
 		this.#validatePrincipal(name, definition);
 
@@ -1465,7 +1466,8 @@ export class PermissionManager extends ComponentBase {
 				definition.ttl ?? null,
 				// A replacement continues the epoch sequence so a value resolved by the previous resolver can
 				// never read as current for the new one.
-				existing ? existing.epoch + 1 : 0
+				existing ? existing.epoch + 1 : 0,
+				file
 			)
 		);
 
@@ -1596,13 +1598,18 @@ export class PermissionManager extends ComponentBase {
 	 * the module registers it again (typically from its `initialize` routine).
 	 *
 	 * @param {string} moduleID - The reloaded module's id.
+	 * @param {Set<string>|null} [files=null] - The files a reload of a path runs again (#1449): only principals registered by
+	 *   code of those files sleep. Null puts every one of the module's to sleep.
 	 * @returns {void}
 	 * @example
 	 * pm.onModuleReloaded("roles_mod");
 	 */
-	onModuleReloaded(moduleID) {
+	onModuleReloaded(moduleID, files = null) {
 		for (const record of mapValues(this.#principals)) {
 			if (record.ownerModuleID !== null && this.#sameOwner(record.ownerModuleID, moduleID)) {
+				// A reload of a path runs only the files it reads again (#1449): a principal a file outside them registered
+				// is not registered again, so it stays. So does one whose file is not known, as a listener of an unknown file does.
+				if (files !== null && !SetMethods.has(files, record.file)) continue;
 				this.#makeDormant(record);
 			}
 		}
@@ -1846,13 +1853,15 @@ export class PermissionManager extends ComponentBase {
 	 * @param {Function|null} invoke - Runs the resolver as its owner (see {@link registerPrincipal}).
 	 * @param {number|null} ttl - Time-to-live in ms, or `null` for none.
 	 * @param {number} epoch - Starting epoch.
+	 * @param {string|null} [file=null] - The file of the code that registered it.
 	 * @returns {object} The record.
 	 * @private
 	 */
-	#newPrincipalRecord(name, ownerModuleID, definition, invoke, ttl, epoch) {
+	#newPrincipalRecord(name, ownerModuleID, definition, invoke, ttl, epoch, file = null) {
 		return {
 			name,
 			ownerModuleID,
+			file,
 			key: definition?.key ?? null,
 			resolve: definition?.resolve ?? null,
 			invoke,

@@ -5770,13 +5770,20 @@ function runtime_importedUnder(wrapper, location) {
 function runtime_loadingFileRunning(slothlet, importer = null) {
 	const loader = slothlet?.processors?.loader;
 	if (typeof loader?.loadingFile !== "function") return null;
-	if (importer !== null) return loader.loadingFile(toComparablePath(importer), runtime_frameModuleTag(importer));
+	if (importer !== null) return loader.loadingFile(toComparablePath(importer), runtime_frameModuleTag(importer), importer);
 	for (const frame of framesOf(runtime_captureFrames(24))) {
 		if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated || isForeignScript(frame)) return null;
 		const mount = runtime_frameModuleTag(frame.line);
+		// A CommonJS frame carries no stamp in its location: its script, sealed for its load, tells the copy.
+		let scriptStamp;
+		if (frame.hash && frame.key && runtime_frameInstanceTag(frame.line) === null) {
+			const script = loadedScriptLookup(frame.key, frame.hash);
+			if (script.has && !script.helper) scriptStamp = script.stamp ?? null;
+		}
 		return (
-			loader.loadingFile(frame.path, mount) ?? (runtime_frameInstanceTag(frame.line) ? runtime_loadingHelper(slothlet, frame.path) : null)
+			loader.loadingFile(frame.path, mount, frame.line, scriptStamp) ??
+			(runtime_frameInstanceTag(frame.line) ? runtime_loadingHelper(slothlet, frame.path) : null)
 		);
 	}
 	return null;
