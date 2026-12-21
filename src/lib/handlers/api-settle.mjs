@@ -446,7 +446,6 @@ export class ApiSettle {
 			note("userAssignedKeys", item.key, item.write === true && item.d !== null);
 			note("runtimeKeys", item.key, item.write === true);
 			note("readOnlyKeys", item.key, item.write === true && item.d?.writable === false);
-			if (internal.writtenOn) MapMethods.delete(internal.writtenOn, item.key);
 		}
 	}
 
