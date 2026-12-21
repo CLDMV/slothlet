@@ -1708,15 +1708,20 @@ export class OwnershipManager extends ComponentBase {
 		}
 
 		// Recursively revert children
-		for (let ofIndex = 0, ofList = Objects.entries(api); ofIndex < ofList.length; ofIndex++) {
-			const ofEntry = ofList[ofIndex],
-				key = ofEntry[0],
-				value = ofEntry[1];
+		for (let ofIndex = 0, ofList = Reflect.ownKeys(api); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
 			// Skip internal properties
 			const skipProps = ["___materialize", "____impl", "____slothletInternal"];
 			if (ArrayMethods.includes(skipProps, key)) {
 				continue;
 			}
+			// The same members registerSubtree() walks: the enumerable own string keys, read by descriptor so no
+			// accessor runs module code (#1469) — the revert runs on a rejected candidate whose code must not run,
+			// and reading one through could also hide the error the add failed with behind the getter's own.
+			if (typeof key !== "string") continue;
+			const descriptor = Objects.getOwnPropertyDescriptor(api, key);
+			if (descriptor === undefined || !descriptor.enumerable || descriptor.get !== undefined || descriptor.set !== undefined) continue;
+			const value = descriptor.value;
 
 			const childPath = path ? `${path}.${key}` : key;
 			// Primitive members included, as registerSubtree() registers them.

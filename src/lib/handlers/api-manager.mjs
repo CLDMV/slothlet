@@ -2456,7 +2456,9 @@ export class ApiManager extends ComponentBase {
 		const userAssignedKeys = new Set();
 		for (let ofIndex = 0, ofList = existingChildKeys; ofIndex < ofList.length; ofIndex++) {
 			const k = ofList[ofIndex];
-			const w = resolveWrapper(existingWrapper[k]);
+			// Read the member by descriptor: an accessor member runs module code on a read (#1469), and an override
+			// kept as one is not a value to check.
+			const w = resolveWrapper(dataMemberOf(existingWrapper, k));
 			if (w?.____slothletInternal?.userAssigned) SetMethods.add(userAssignedKeys, k);
 		}
 
@@ -2549,7 +2551,13 @@ export class ApiManager extends ComponentBase {
 				const child = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
 				delete existingWrapper[key];
 				const childWrapper = child === undefined ? null : resolveWrapper(child);
-				if (childWrapper !== null && !SetMethods.has(keptShadows, childWrapper)) releaseReplacedSubtree(child, keptShadows);
+				// A child the incoming module holds at the same key as the same node is re-installed by the copy below,
+				// never displaced: the replace can run twice over one mount (the add, then the replay of its own queue),
+				// and the second pass would otherwise release the records of the live nodes it re-installs (#1469).
+				const nextDescriptor = childWrapper === null ? undefined : Objects.getOwnPropertyDescriptor(nextWrapper, key);
+				const nextChild = nextDescriptor !== undefined && "value" in nextDescriptor ? nextDescriptor.value : undefined;
+				if (childWrapper !== null && childWrapper !== resolveWrapper(nextChild) && !SetMethods.has(keptShadows, childWrapper))
+					releaseReplacedSubtree(child, keptShadows);
 			}
 			// The file index's dead references go with them (#1041): a module reload that never swept them grew the
 			// index by the nodes it replaced, the way a full reload would have before its own sweep.
@@ -2569,7 +2577,14 @@ export class ApiManager extends ComponentBase {
 				// _recordReplaceShadows kept for a later restore stays as it is, records included.
 				const displacedDescriptor = Objects.getOwnPropertyDescriptor(existingWrapper, key);
 				const displaced = displacedDescriptor !== undefined && "value" in displacedDescriptor ? displacedDescriptor.value : undefined;
-				const childValue = nextWrapper[key];
+				// Read the incoming member by descriptor: an accessor member is copied as the accessor it is, so
+				// composing runs no getter (#1469), and a data member as its value.
+				const nextDescriptor = Objects.getOwnPropertyDescriptor(nextWrapper, key);
+				if (nextDescriptor !== undefined && (nextDescriptor.get || nextDescriptor.set)) {
+					unifiedWrapperOwn.UnifiedWrapper._copyMember(nextWrapper, existingWrapper, key);
+					continue;
+				}
+				const childValue = nextDescriptor !== undefined && "value" in nextDescriptor ? nextDescriptor.value : nextWrapper[key];
 				Objects.defineProperty(existingWrapper, key, {
 					__proto__: null,
 					value: childValue,
@@ -2578,7 +2593,11 @@ export class ApiManager extends ComponentBase {
 					configurable: true
 				});
 				const displacedWrapper = displaced === undefined ? null : resolveWrapper(displaced);
-				if (displacedWrapper !== null && !SetMethods.has(keptShadows, displacedWrapper)) releaseReplacedSubtree(displaced, keptShadows);
+				// The copy that re-installs the node it found at the key displaces nothing: the replace can run twice over
+				// one mount (the add, then the replay of its own queue), and the second pass would otherwise release the
+				// records of the live nodes it re-installs (#1469).
+				if (displacedWrapper !== null && displacedWrapper !== resolveWrapper(childValue) && !SetMethods.has(keptShadows, displacedWrapper))
+					releaseReplacedSubtree(displaced, keptShadows);
 			}
 		} else if (collisionMode === "merge") {
 			// A plain namespace takes the function the incoming module supplies (#533); one that already
@@ -2591,7 +2610,14 @@ export class ApiManager extends ComponentBase {
 				const key = ofList[ofIndex];
 				const isInternal = isFrameworkReservedKey(key);
 				if (!isInternal && !Objects.hasOwn(existingWrapper, key)) {
-					const childValue = nextWrapper[key];
+					// Read the incoming member by descriptor: an accessor member is adopted as the accessor it is,
+					// so composing runs no getter (#1469), and a data member as its value.
+					const nextDescriptor = Objects.getOwnPropertyDescriptor(nextWrapper, key);
+					if (nextDescriptor !== undefined && (nextDescriptor.get || nextDescriptor.set)) {
+						unifiedWrapperOwn.UnifiedWrapper._copyMember(nextWrapper, existingWrapper, key);
+						continue;
+					}
+					const childValue = nextDescriptor !== undefined && "value" in nextDescriptor ? nextDescriptor.value : nextWrapper[key];
 					Objects.defineProperty(existingWrapper, key, {
 						__proto__: null,
 						value: childValue,
@@ -2601,9 +2627,11 @@ export class ApiManager extends ComponentBase {
 					});
 				} else if (!isInternal) {
 					// Both existing and next have this key - recursively merge if both are wrappers
-					// Only recurse if the next child has children to merge (skip leaf wrappers)
-					const existingChild = existingWrapper[key];
-					const nextChild = nextWrapper[key];
+					// Only recurse if the next child has children to merge (skip leaf wrappers).
+					// Read both by descriptor: an accessor member is no child to recurse into, and reading it
+					// through would run module code (#1469).
+					const existingChild = dataMemberOf(existingWrapper, key);
+					const nextChild = dataMemberOf(nextWrapper, key);
 					if (this.isWrapperProxy(existingChild) && this.isWrapperProxy(nextChild)) {
 						// resolveWrapper always returns a wrapper for isWrapperProxy-validated proxies; ?? fallback is unreachable.
 						const syncWrapper_nextChildWrapper = /* v8 ignore next */ resolveWrapper(nextChild) ?? nextChild;
@@ -2694,11 +2722,20 @@ export class ApiManager extends ComponentBase {
 			existingWrapper.___adoptCallableImpl(nextWrapper.____slothletInternal.impl, true);
 			for (let ofIndex = 0, ofList = nextChildKeys; ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
-				const childValue = nextWrapper[key];
+				// Read the incoming member by descriptor: an accessor member is adopted as the accessor it is,
+				// so composing runs no getter (#1469), and a data member as its value.
+				const nextDescriptor = Objects.getOwnPropertyDescriptor(nextWrapper, key);
+				if (nextDescriptor !== undefined && (nextDescriptor.get || nextDescriptor.set)) {
+					unifiedWrapperOwn.UnifiedWrapper._copyMember(nextWrapper, existingWrapper, key);
+					continue;
+				}
+				const childValue = nextDescriptor !== undefined && "value" in nextDescriptor ? nextDescriptor.value : nextWrapper[key];
 				// Use hasOwnProperty to avoid matching ComponentBase prototype getters
 				if (Objects.hasOwn(existingWrapper, key)) {
-					// Both exist - recursively sync if both are wrappers (preserves wrapper identity)
-					const existingChild = existingWrapper[key];
+					// Both exist - recursively sync if both are wrappers (preserves wrapper identity).
+					// Read the member held by descriptor: an accessor member is no child to recurse into, and
+					// reading it through would run module code (#1469).
+					const existingChild = dataMemberOf(existingWrapper, key);
 					if (this.isWrapperProxy(existingChild) && this.isWrapperProxy(childValue)) {
 						// A namespace both modules contribute to merges RECURSIVELY (children coexist, deeper conflicts
 						// resolve the same way); a terminal leaf is replaced by the second module's wrapper. Replacing
@@ -2831,7 +2868,8 @@ export class ApiManager extends ComponentBase {
 			// module's while it is live, though: what another module had under it is off the api, so that
 			// module owns none of it until the rollback puts it back.
 			if (SetMethods.has(nextSet, key)) {
-				const existingOwner = resolveWrapper(existingWrapper[key])?.____slothletInternal?.moduleID;
+				// Read the member by descriptor: an accessor member runs module code on a read (#1469).
+				const existingOwner = resolveWrapper(dataMemberOf(existingWrapper, key))?.____slothletInternal?.moduleID;
 				if (existingOwner != null && splitText(String(existingOwner), MODULE_ID_SEPARATOR)[0] !== moduleIDKey) {
 					ownership.shadowSubtree(`${containerPath}.${key}`, moduleIDKey);
 				}
@@ -2843,7 +2881,9 @@ export class ApiManager extends ComponentBase {
 			// A module replacing itself (a same-moduleID re-add / reload) genuinely drops the export —
 			// do not shadow it, or the removed export would wrongly reappear.
 			if (String(owner.moduleID) === moduleIDKey) continue;
-			const child = existingWrapper[key];
+			// Read the member by descriptor: an accessor member runs module code on a read (#1469), and holds no
+			// subtree of the module's to preserve.
+			const child = dataMemberOf(existingWrapper, key);
 			// A primitive stored by a write has no subtree to preserve.
 			if (!this.isWrapperProxy(child)) continue;
 			let list = MapMethods.get(this.state.replaceShadows, moduleIDKey);

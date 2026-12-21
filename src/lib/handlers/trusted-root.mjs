@@ -153,7 +153,46 @@ function instanceImplWrapper(impl, slothlet) {
 	if (WeakSetMethods.has(RELEASED, slothlet)) return undefined;
 	const byInstance = WeakMapMethods.get(implWrappersByInstance, impl);
 	const entry = byInstance === undefined ? undefined : WeakMapMethods.get(byInstance, slothlet);
-	return entry === undefined ? undefined : WeakRefMethods.deref(entry);
+	const wrapper = entry === undefined ? undefined : WeakRefMethods.deref(entry);
+	// A node whose module is gone decides no more (#1469): removed, or invalidated, its record is no record.
+	if (wrapper === undefined || recordWithoutStanding(wrapper)) return undefined;
+	return wrapper;
+}
+
+/**
+ * Whether a node recorded as a function's has no standing left (#1469): its module was removed, or the node was
+ * invalidated. A node standing for what a getter answered is unindexed and hangs off the node the getter belongs to
+ * (see `parentNode`), so the walk goes up it: the answer has no standing of its own once that node has none. Such a
+ * record answers for the function no more, so the module that answers it now decides instead.
+ * @param {object} wrapper - The recorded node.
+ * @returns {boolean} True when it has no standing.
+ * @private
+ */
+function recordWithoutStanding(wrapper) {
+	for (let current = wrapper, depth = 0; current !== undefined && current !== null && depth < 64; depth++) {
+		const internal = current.____slothletInternal;
+		if (internal === undefined || internal === null) return false;
+		if (internal.invalid === true || internal.removed === true) return true;
+		if (internal.unindexed !== true) return false;
+		// A node standing for what a getter answered decides no more once the getter is gone from the node it answered
+		// for (#1469): a reload without the member drops it while the answer hangs off the node unindexed, so the walk
+		// asks the parent for the member before it climbs.
+		const parent = internal.parentNode;
+		const answered = internal.answerOf;
+		if (parent !== undefined && parent !== null && typeof answered === "string") {
+			const descriptor = Objects.getOwnPropertyDescriptor(parent, answered);
+			const parentImpl = parent.____slothletInternal?.impl;
+			const fromImpl =
+				parentImpl !== null && typeof parentImpl === "object" ? Objects.getOwnPropertyDescriptor(parentImpl, answered) : undefined;
+			if (
+				(descriptor === undefined || typeof descriptor.get !== "function") &&
+				(fromImpl === undefined || typeof fromImpl.get !== "function")
+			)
+				return true;
+		}
+		current = parent;
+	}
+	return false;
 }
 
 /**
@@ -177,32 +216,41 @@ function recordStandInFunction(standIn, original) {
 }
 
 /**
- * The wrapper a leaf function is the function of (see {@link implWrappers}). Given an instance, the wrapper that instance
- * recorded for it first (see {@link implWrappersByInstance}): another instance's record never stands in for the asking
- * instance's own. Otherwise, or when the instance recorded none, the wrapper recorded last. A stand-in with no record of
- * its own answers for the function it stands for.
+ * The wrapper a leaf function is the function of (see {@link implWrappers}). Given an instance, the wrapper that
+ * instance recorded first, on the function itself and along the whole chain of the stand-ins made of it (see
+ * {@link STAND_IN_FUNCTIONS}): another instance's record never stands in for the asking instance's own, and a stand-in
+ * recorded under another instance's node when it was made (see `membrane`) must not answer for this one before its own
+ * record on the function it stands for does. Only when no record of the asking instance's is found anywhere on the
+ * chain does the wrapper recorded last answer, the asking function's own first and then the chain.
  * @param {*} impl - The function.
  * @param {object|null} [slothlet] - The instance asking.
  * @returns {object|undefined} The wrapper, or undefined when none is recorded or its instance is gone.
  * @internal
  */
 function implWrapperOf(impl, slothlet) {
-	if (slothlet !== undefined && slothlet !== null && (typeof slothlet === "object" || typeof slothlet === "function")) {
-		const own = instanceImplWrapper(impl, slothlet);
-		if (own !== undefined) return own;
+	const asking = slothlet !== undefined && slothlet !== null && (typeof slothlet === "object" || typeof slothlet === "function");
+	if (asking) {
+		for (let current = impl; current !== undefined; current = WeakMapMethods.get(STAND_IN_FUNCTIONS, current)) {
+			const own = instanceImplWrapper(current, slothlet);
+			if (own !== undefined) return own;
+		}
 	}
-	const entry = WeakMapMethods.get(implWrappers, impl);
-	let wrapper = entry;
-	if (entry !== undefined && WeakSetMethods.has(IMPL_REFS, entry)) {
-		wrapper = WeakRefMethods.deref(entry);
-		// A node standing for what a getter answered is not taken out as its instance shuts down (see recordImplWrapper): it
-		// has no standing after it.
-		if (wrapper !== undefined && WeakSetMethods.has(ANSWER_REFS, entry) && WeakSetMethods.has(RELEASED, wrapper.____slothlet))
-			wrapper = undefined;
+	for (let current = impl; current !== undefined; current = WeakMapMethods.get(STAND_IN_FUNCTIONS, current)) {
+		const entry = WeakMapMethods.get(implWrappers, current);
+		let wrapper = entry;
+		if (entry !== undefined && WeakSetMethods.has(IMPL_REFS, entry)) {
+			wrapper = WeakRefMethods.deref(entry);
+			// A node standing for what a getter answered is not taken out as its instance shuts down (see recordImplWrapper): it
+			// has no standing after it. A node whose module is gone decides no more either (#1469).
+			if (
+				wrapper !== undefined &&
+				((WeakSetMethods.has(ANSWER_REFS, entry) && WeakSetMethods.has(RELEASED, wrapper.____slothlet)) || recordWithoutStanding(wrapper))
+			)
+				wrapper = undefined;
+		}
+		if (wrapper !== undefined) return wrapper;
 	}
-	if (wrapper !== undefined) return wrapper;
-	const original = WeakMapMethods.get(STAND_IN_FUNCTIONS, impl);
-	return original === undefined ? undefined : implWrapperOf(original, slothlet);
+	return undefined;
 }
 
 /**
