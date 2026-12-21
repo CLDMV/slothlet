@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T02:28:02-08:00 (1797762482)
+ *	@Last modified time: 2026-12-21T03:04:33-08:00 (1797851073)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,10 +19,14 @@
  * `method` calls one of the emitter's methods, and `route` / `ownRoute` take each route to the table there is, outside
  * a run and inside one the leaf opens itself. The rest change the table: write lists and tables into it, put a setter,
  * getter or prototype of the reader's own on it, and add and take off listeners with the emitter's methods and Node's.
+ * `keepStandin`, `writeStandin`, `runWritten`, `emitWritten` and `registerStandinOnOwn` write what the reader was
+ * handed for the registrar's listener into an emitter of the reader's own; `plant` and `plantedOut` put a method of the
+ * reader's own where Node calls it with the listener it registers; `fixTable` and `fixedReads` fix the table in place.
  */
 import { EventEmitter, getEventListeners } from "node:events";
 import util from "node:util";
 import { self } from "@cldmv/slothlet/runtime";
+import { ownLay, ownPlain } from "../../lib/own-buses.mjs";
 
 /** How the reader reaches each emitter. */
 const EMITTERS = {
@@ -37,6 +41,10 @@ const EMITTERS = {
 	mixedLay: () => self.mixed.lay,
 	mixedPlain: () => self.mixed.plain
 };
+
+/** How the reader reaches each emitter of its own, raw in its module and through its node. */
+const OWN_RAW = { ownLay: () => ownLay, ownPlain: () => ownPlain };
+const OWN_NODE = { ownLay: () => self.own.lay, ownPlain: () => self.own.plain };
 
 /**
  * Run a function, reporting its result or the code it threw.
@@ -585,6 +593,272 @@ export function ownWriteBack(name) {
 	const read = emitter._events.ownw;
 	emitter._events.copied = read;
 	return read === listener;
+}
+
+/** What the reader kept of what it was handed for the registrar's listener, and the emitter it was handed by. */
+let keptStandin;
+let keptFrom;
+
+/**
+ * Keep what an emitter node's table hands for the registrar's listener, and give its emitter a table to write into.
+ * @param {string} name - Which emitter.
+ * @returns {string} What was handed.
+ */
+export function keepStandin(name) {
+	keptStandin = EMITTERS[name]()._events.evt;
+	keptFrom = name;
+	return typeof keptStandin;
+}
+
+/**
+ * Write what {@link keepStandin} kept into an emitter of the reader's own, through its node, by the way given, and
+ * give that emitter a table to write into.
+ * @param {string} name - Which own emitter.
+ * @param {string} how - `entry` for an assignment of it, `list` for a list holding it, `table` for the emitter's whole
+ *   table in place of the reader's own, `on` for Node's own `on` run with the node as `this`.
+ * @returns {string} A marker, or the code a refused write threw.
+ */
+export function writeStandin(name, how) {
+	const raw = OWN_RAW[name]();
+	if (raw._events === undefined) raw._events = { __proto__: null };
+	const node = OWN_NODE[name]();
+	try {
+		if (how === "entry") node._events.x = keptStandin;
+		else if (how === "list") node._events.x = [keptStandin];
+		else if (how === "table") node._events = EMITTERS[keptFrom]()._events;
+		else if (how === "on") EventEmitter.prototype.on.call(node, "y", keptStandin);
+		return "written";
+	} catch (error) {
+		return error?.code ?? error?.message;
+	}
+}
+
+/**
+ * Run what {@link writeStandin} stored, read back the way given.
+ * @param {string} name - Which own emitter.
+ * @param {string} how - The way it was written.
+ * @param {string} [via="raw"] - `raw` to read the emitter's own table in the reader's module, `node` to read it
+ *   through its node.
+ * @returns {*} What running it did, what it held when it is no function, or the code it threw.
+ */
+export function runWritten(name, how, via = "raw") {
+	const holder = via === "raw" ? OWN_RAW[name]() : OWN_NODE[name]();
+	try {
+		const read = how === "table" ? holder._events.evt : how === "on" ? holder._events.y : holder._events.x;
+		const entry = Array.isArray(read) ? read[0] : read;
+		return typeof entry === "function" ? attempt(() => entry()) : `no ${typeof entry}`;
+	} catch (error) {
+		return { refused: error?.code ?? error?.message };
+	}
+}
+
+/**
+ * Emit what {@link writeStandin} stored on the emitter of the reader's own.
+ * @param {string} name - Which own emitter.
+ * @returns {string} A marker, or the code the emit threw.
+ */
+export function emitWritten(name) {
+	try {
+		OWN_RAW[name]().emit("x");
+		return "emitted";
+	} catch (error) {
+		return { refused: error?.code ?? error?.message };
+	}
+}
+
+/**
+ * Register a listener of the reader's own on an emitter of its own, read it back through the table and write what was
+ * read under another key.
+ * @param {string} name - Which own emitter.
+ * @returns {boolean} Whether the table handed back the listener registered.
+ */
+export function ownWriteBackOn(name) {
+	const raw = OWN_RAW[name]();
+	if (raw._events === undefined) raw._events = { __proto__: null };
+	const node = OWN_NODE[name]();
+	const listener = function ownWrittenBack() {
+		return "own";
+	};
+	node.on("ownw", listener);
+	const read = node._events.ownw;
+	node._events.copied = read;
+	return read === listener;
+}
+
+/**
+ * Register what {@link keepStandin} kept on an emitter of the reader's own, with Node's own `on` run with the node as
+ * `this`, as a listener of the reader's own.
+ * @param {string} name - Which own emitter.
+ * @returns {string} A marker.
+ */
+export function registerStandinOnOwn(name) {
+	const raw = OWN_RAW[name]();
+	if (raw._events === undefined) raw._events = { __proto__: null };
+	EventEmitter.prototype.on.call(OWN_NODE[name](), "y", keptStandin);
+	return "registered";
+}
+
+/** What a hook the reader planted was handed, and whether it ran. */
+let plantedAt = { ran: false, value: undefined };
+
+/** Reset what a planted hook recorded. */
+function resetPlanted() {
+	plantedAt = { ran: false, value: undefined };
+}
+
+/**
+ * What {@link plant} planted: whether its hook ran, and what running what it was handed did.
+ * @returns {{ran: boolean, run: *}} The answer.
+ */
+export function plantedOut() {
+	return { ran: plantedAt.ran, run: plantedAt.ran ? attempt(() => plantedAt.value()) : undefined };
+}
+
+/**
+ * The hook the reader plants where Node calls it with the listener it registers: it records what it was handed and
+ * pushes it on, as a `push` of the reader's own does.
+ * @returns {Function} The hook.
+ */
+function hooked() {
+	return function plantedPush(value) {
+		plantedAt = { ran: true, value };
+		return Array.prototype.push.call(this, value);
+	};
+}
+
+/**
+ * Plant a hook of the reader's own where Node calls it with the listener it registers, by the way given: a list of the
+ * reader's own with a `push` of its own, written under an event by an assignment (`array`) or `Object.defineProperty`
+ * (`arrayDefine`), a table of the reader's own put in place of the emitter's holding that list (`table`), an array-like
+ * object of the reader's own (`object`), a `push` of the reader's own put on a list the table holds (`list`), and a
+ * prototype of the reader's own with a `push` on it given to a list the table holds (`proto`).
+ * @param {string} name - Which emitter.
+ * @param {string} how - The way given.
+ * @returns {string} A marker, or the code a refused write threw.
+ */
+export function plant(name, how) {
+	const emitter = EMITTERS[name]();
+	resetPlanted();
+	try {
+		const list = [function plantedFirst() {}, function plantedSecond() {}];
+		if (how === "array" || how === "arrayDefine") {
+			list.push = hooked();
+			if (how === "array") emitter._events.evt = list;
+			else Object.defineProperty(emitter._events, "evt", { value: list, writable: true, enumerable: true, configurable: true });
+		} else if (how === "table") {
+			list.push = hooked();
+			emitter._events = { evt: list };
+		} else if (how === "object") {
+			emitter._events.evt = { length: 0, push: hooked() };
+		} else if (how === "list" || how === "proto") {
+			// A list the table holds: the emitter holds two listeners for the event, the reader's own second among them.
+			emitter.on("evt", function plantedOwn() {});
+			const held = emitter._events.evt;
+			if (how === "list") held.push = hooked();
+			else Object.setPrototypeOf(held, { push: hooked() });
+		}
+		return "planted";
+	} catch (error) {
+		return error?.code ?? error?.message;
+	}
+}
+
+/**
+ * Fix the listener table of an emitter node in place of its reader, by the way given.
+ * @param {string} name - Which emitter.
+ * @param {string} how - `freeze` for `Object.freeze`, `seal` for `Object.seal`, `define` for `Object.defineProperty`
+ *   of the first listener read-only.
+ * @returns {*} What the fix gave, or the name of what it threw.
+ */
+export function fixTable(name, how) {
+	const table = EMITTERS[name]()._events;
+	try {
+		if (how === "freeze") return Object.freeze(table) === table;
+		if (how === "seal") return Object.seal(table) === table;
+		return Object.defineProperty(table, "evt", { value: table.evt, writable: false, enumerable: true, configurable: false }) === table;
+	} catch (error) {
+		return { refused: error?.name ?? error?.code ?? error?.message };
+	}
+}
+
+/**
+ * What the registrar's listener is as the reader reads it off the table, and whether the table and the read are views.
+ * @param {string} name - Which emitter.
+ * @returns {{tableProxy: boolean, readProxy: boolean, readName: string}} What the read gave.
+ */
+export function readInfo(name) {
+	const table = EMITTERS[name]()._events;
+	const read = table.evt;
+	return { tableProxy: util.types.isProxy(table), readProxy: util.types.isProxy(read), readName: read?.name ?? String(read) };
+}
+
+/**
+ * What defining the registrar's listener read-only on the table does for the reader: the descriptor before, what the
+ * define gave, and the descriptor after, each with whether its value is the one the reader read.
+ * @param {string} name - Which emitter.
+ * @returns {{before: *, result: string, after: *, again: string}} What the define did.
+ */
+export function fixTableInfo(name) {
+	const table = EMITTERS[name]()._events;
+	const read = table.evt;
+	const describe = (described) =>
+		described === undefined
+			? "none"
+			: {
+					configurable: described.configurable,
+					writable: described.writable,
+					sameAsRead: described.value === read,
+					isProxy: util.types.isProxy(described.value)
+				};
+	const before = describe(Object.getOwnPropertyDescriptor(table, "evt"));
+	let result = "took";
+	try {
+		Object.defineProperty(table, "evt", { value: read, writable: false, enumerable: true, configurable: false });
+	} catch (error) {
+		result = `${error.name}: ${error.message}`;
+	}
+	const after = describe(Object.getOwnPropertyDescriptor(table, "evt"));
+	let again = "took";
+	try {
+		Object.defineProperty(table, "evt", { value: read, writable: false, enumerable: true, configurable: false });
+	} catch (error) {
+		again = `${error.name}: ${error.message}`;
+	}
+	return { before, result, after, again };
+}
+
+/**
+ * The stack of what fixing the listener table of an emitter node throws, by the way given.
+ * @param {string} name - Which emitter.
+ * @param {string} how - `freeze` for `Object.freeze`, `seal` for `Object.seal`, `define` for `Object.defineProperty`.
+ * @returns {string|undefined} The throwing frames, or undefined when the fix took.
+ */
+export function fixTableStack(name, how) {
+	const table = EMITTERS[name]()._events;
+	try {
+		if (how === "freeze") Object.freeze(table);
+		else if (how === "seal") Object.seal(table);
+		else Object.defineProperty(table, "evt", { value: table.evt, writable: false, enumerable: true, configurable: false });
+		return undefined;
+	} catch (error) {
+		return error?.stack?.split("\n").slice(0, 8).join(" | ");
+	}
+}
+
+/**
+ * Read the registrar's listener off the table by a member read, a descriptor and `Object.values`, and run each.
+ * @param {string} name - Which emitter.
+ * @returns {{member: *, descriptor: *, values: *}} What each read and run gave.
+ */
+export function fixedReads(name) {
+	const table = EMITTERS[name]()._events;
+	const member = attempt(() => table.evt());
+	const descriptor = attempt(() => Object.getOwnPropertyDescriptor(table, "evt")?.value?.() ?? "none");
+	const values = attempt(() => {
+		const entry = Object.values(table).find((one) => typeof one === "function");
+		return typeof entry === "function" ? entry() : "none";
+	});
+	return { member, descriptor, values };
 }
 
 /** Each function a run this leaf opens can call. */
