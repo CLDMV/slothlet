@@ -71,6 +71,8 @@
 		"HINT_MODULE_THENABLE_NAME": "名为 then 的成员会使其命名空间成为 thenable：每次 await 该命名空间都会调用该成员，而不是解析命名空间。请重命名该文件或文件夹。",
 		"API_MEMBER_THEN_RESERVED": "无法在 '{path}' 上设置可调用的 'then'：它会使该 API 节点可被 await。",
 		"HINT_API_MEMBER_THEN_RESERVED": "API 节点上的 then 方法会在每次 await 该节点时被调用，而不是解析该节点。保存数据的 then 没有问题。请为该方法使用其他名称。",
+		"RUN_PROXY_WRITE_REFUSED": "无法在隔离运行中更改 '{path}'：它是其模块创建的 Proxy，而运行无法保留它的副本。请调用该模块导出的函数来更改它；该更改会到达应用。",
+		"HINT_RUN_PROXY_WRITE_REFUSED": "运行会实时读取模块 Proxy 的成员，因此通过它的写入无法留在运行内。在运行外更改该成员，或在运行内调用模块导出的函数，都会到达应用。",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "权限开启时，无法一步将 '{path}' 定义为持有对象或函数的只读且不可配置成员：该值将不得不原样交出，无法检查。",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "请先赋值该成员，再将其锁定：{path} = value; Object.defineProperty(node, key, { writable: false, configurable: false })。",
 		"MODULE_RESERVED_EXPORT": "模块导出 '{name}' 使用了保留名称，无法加载。",
@@ -573,7 +575,9 @@
 		"PERMISSION_BASELINE_REASON_VITEST_PLUGIN_ABSENT": "在 vitest 下运行，但 vitest 配置中没有 slothlet 的 @cldmv/slothlet/vite 插件。",
 		"PERMISSION_BASELINE_REASON_ASYNC_CONTEXT_FRAME_OFF_REMOVE_FLAG": "Node 的 AsyncContextFrame 已关闭，因此 Node 把 AsyncLocalStorage 保存的值放在模块代码可以触及的异步资源上。请从 Node 的启动参数和 {env} 中移除 {flag}。",
 		"INVALID_CONFIG_UNKNOWN_KEY": "{where} 中有未知的键 '{key}'。slothlet v4 没有这个选项。 [{path|list}]",
-		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "请检查键是否拼写错误。为 slothlet v3 编写的代码可以用 npx @cldmv/slothlet-migrate 迁移到 v4 的名称。"
+		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "请检查键是否拼写错误。为 slothlet v3 编写的代码可以用 npx @cldmv/slothlet-migrate 迁移到 v4 的名称。",
+		"API_DELEGATION_CYCLE_REFUSED": "无法更改 '{path}'：该节点又委派给再委派回它的节点，超过了相互容纳的节点链所能解析的深度。请在该成员所在的节点上更改它。",
+		"HINT_API_DELEGATION_CYCLE_REFUSED": "模块交给另一个键的节点，前置在它来自的节点上，而每个节点又前置在自己的值上；回到已经过的节点的链无法解析。请在该节点保存该成员的地方更改它。"
 	},
 	"metadata": {
 		"code": "zh-cn",

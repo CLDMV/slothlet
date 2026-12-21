@@ -1084,6 +1084,15 @@ function unwrapSelfView(value) {
 }
 
 /**
+ * Forwards to the Views layer's `unwrapStoredView`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function unwrapStoredView(value) {
+	return M.views.unwrapStoredView(value);
+}
+
+/**
  * Forwards to the Root layer's `treeWrites`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2229,7 +2238,8 @@ export function internals(consumer) {
 				selfModuleReader,
 				selfRootView,
 				selfView,
-				unwrapSelfView
+				unwrapSelfView,
+				unwrapStoredView
 			};
 		case "lib/builders/modes-processor":
 			return {
@@ -2265,6 +2275,7 @@ export function internals(consumer) {
 				asRunView,
 				asInstance,
 				unwrapSelfView,
+				unwrapStoredView,
 				settleStandInChanges,
 				treeWrites,
 				keepTreeWrites,

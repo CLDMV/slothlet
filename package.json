@@ -428,15 +428,15 @@
 	"devDependencies": {
 		"@cldmv/configs": "^1.8.0",
 		"@cldmv/fix-headers": "^2.7.1",
-		"@cldmv/vitest-runner": "^2.2.2",
+		"@cldmv/vitest-runner": "^2.2.3",
 		"@eslint/css": "^2.0.1",
 		"@eslint/js": "^10.0.1",
 		"@eslint/json": "^2.0.1",
 		"@eslint/markdown": "^9.0.0",
 		"@types/node": "^26.1.1",
-		"@vitest/browser": "^5.0.0",
-		"@vitest/browser-playwright": "^5.0.0",
-		"@vitest/coverage-v8": "^5.0.0",
+		"@vitest/browser": "^5.1.2",
+		"@vitest/browser-playwright": "^5.1.2",
+		"@vitest/coverage-v8": "^5.1.2",
 		"@vitest/istanbul-lib-coverage": "^2.1.0",
 		"acorn": "^8.18.0",
 		"chalk": "^6.0.0",
@@ -457,7 +457,7 @@
 		"sinon": "^22.1.0",
 		"slothlet-v3": "npm:@cldmv/slothlet@^3.24.0",
 		"typescript": "^6.0.3",
-		"vitest": "^5.0.0"
+		"vitest": "^5.1.2"
 	},
 	"overrides": {
 		"katex": ">=0.19.1 <1.0.0",

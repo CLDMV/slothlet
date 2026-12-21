@@ -81,7 +81,9 @@ import {
 	listUnshift,
 	String,
 	StringMethods,
-	splitText
+	splitText,
+	filterList,
+	Boolean
 } from "#helpers/intrinsics";
 import {
 	beforeChange,
@@ -157,6 +159,7 @@ let trustedRootOwn,
 	moduleObjectOf,
 	INTRINSICS,
 	isSlothletValue,
+	moduleProxyRoute,
 	makerOf,
 	makerInstanceID,
 	resolveWrapper,
@@ -286,16 +289,45 @@ function runWrite(node, prop, sink, change) {
 /**
  * The sink a change a trap is about to make goes to instead of the node (see {@link runWrite}): only for the
  * change the run's `self` is making on this very node and member, once. Null for every other change.
+ *
+ * A node whose impl is a module's own Proxy refuses the change instead (see {@link runWrite}): a run reads the
+ * Proxy's members live, so a change it keeps would have to come out of the run when it ends or reach the app the
+ * run never owned — the run cannot keep a copy of the Proxy. Thrown before anything is kept and before the
+ * Proxy's change traps run, for a set, a definition, a removal, a prototype set and a closing alike (#1394).
  * @param {object} node - The wrapper (or bound api) making the change.
  * @param {string|symbol|null} prop - The member; null for a change to the node itself.
  * @returns {function(object): boolean|null} The sink, or null.
+ * @throws {SlothletError} `RUN_PROXY_WRITE_REFUSED` when the node's impl is a module's own Proxy.
  * @internal
  */
 function takeRunWrite(node, prop) {
 	const pending = runShared.RUN_WRITE;
 	if (pending === null || pending.node !== node || pending.prop !== prop) return null;
 	runShared.RUN_WRITE = null;
+	const impl = node === null || node === undefined ? null : node.____slothletInternal?.impl;
+	// A write the Proxy answers is the run's to keep nothing of; a member a layer holds itself is the node's own,
+	// which the run keeps as it keeps any node write (#1394).
+	if (moduleProxyRoute(impl, prop) !== null)
+		throw new node.____SlothletError("RUN_PROXY_WRITE_REFUSED", { path: segmentsOf(node.____slothletInternal.apiPath) });
 	return pending.sink;
+}
+
+/**
+ * Refuse a change a run's view is about to make on a node without going through the node's own trap (the routes that
+ * make it on the run's tree, or on a node the run wrote): a node whose impl is a module's own Proxy cannot be kept by
+ * the run, its tree included — a tree copy of the Proxy would hold copies of members the Proxy answers live (#1394).
+ * Nothing to do for any other node.
+ * @param {*} node - The node the change would be made on.
+ * @returns {void}
+ * @throws {SlothletError} `RUN_PROXY_WRITE_REFUSED` when the node's impl is a module's own Proxy.
+ * @private
+ */
+function refuseRunProxyChange(node) {
+	if (node === null || node === undefined) return;
+	const wrapper = nodeWrapperOf(node);
+	if (wrapper === null) return;
+	if (moduleProxyRoute(wrapper.____slothletInternal?.impl, null) !== null)
+		throw new wrapper.____SlothletError("RUN_PROXY_WRITE_REFUSED", { path: segmentsOf(wrapper.____slothletInternal.apiPath) });
 }
 
 /**
@@ -510,6 +542,11 @@ function checkpointNodePrototypes(domain, node) {
 function runWriteSinceClosed(node, prop, op, payload, sink) {
 	const wrapper = nodeWrapperOf(node);
 	if (wrapper === null) return false;
+	// A node whose impl is a module's own Proxy is read live: the run cannot keep a change to it either when the node
+	// closed after the run started, so it is refused here as takeRunWrite refuses it while the node is open (#1394).
+	// A member a layer holds itself is the node's own, which the run keeps as it keeps any node write(#1394).
+	if (moduleProxyRoute(wrapper.____slothletInternal?.impl, prop) !== null)
+		throw new wrapper.____SlothletError("RUN_PROXY_WRITE_REFUSED", { path: segmentsOf(wrapper.____slothletInternal.apiPath) });
 	assertOwnedWrite(wrapper, prop);
 	if (op === "set") return sink({ op, value: wrapper.___wrapOnSet(prop, payload) });
 	if (op === "define") return sink({ op, descriptor: payload });
@@ -618,12 +655,69 @@ function runSelfAt(slothlet, parts, standsFor = undefined) {
 }
 
 /**
+ * The view of the run's `self` at an api path, for a change a node a full-isolation run stored delegates to the node
+ * it fronts (see {@link runSelfAt}): the change is the run's own wherever it is made from, so it goes to the run's
+ * view of the fronted node and stays in the run's record, never to the instance's node (#1394). Unlike
+ * {@link runSelfAt}, whoever makes the change answers here — the run's stored node is the run's own to change — while
+ * the host's writes through `api` never reach this path (a host change through `api` runs as one, see
+ * `HOST_CHANGE_DEPTH`). Null when no such run is answering, or its `self` reads nothing of the node's at the path.
+ * @param {object} slothlet - The instance.
+ * @param {string[]} parts - The api path of the fronted node.
+ * @returns {object|null} The run's `self` view at the path, or null.
+ * @internal
+ */
+function runStoredSelfAt(slothlet, parts) {
+	if (RUN_SELF_DELEGATION !== 0) return null;
+	// A view of a run answering is the run's own change delegating out of a node it fronts: it routes back here
+	// (see the delegation, #1394). A view of another run's answering does not answer for this one.
+	const record = runningRecord(slothlet);
+	if (record === null || record.frameworkOps > 0 || slothlet.____buildDepth > 0 || HOST_CHANGE_DEPTH !== 0 || HOST_INSTANCE_CHANGE !== 0)
+		return null;
+	const run = record[RUN_SELF];
+	if (run === undefined || run === null || run.forked) return null;
+	const snap = record.snap ?? null;
+	if (snap === null || snap.closed) return null;
+	const contextManager = slothlet.contextManager;
+	const store = contextManager?.tryGetContext?.(slothlet.instanceID) ?? contextManager?.tryGetContext?.() ?? null;
+	let at = store === null ? undefined : store.self;
+	if (at === undefined || at === null) return null;
+	RUN_SELF_DELEGATION++;
+	try {
+		for (let index = 0; index < parts.length; index++) {
+			if (at === null || at === undefined) return null;
+			at = at[parts[index]];
+		}
+	} finally {
+		RUN_SELF_DELEGATION--;
+	}
+	if (at === null || (typeof at !== "object" && typeof at !== "function")) return null;
+	return at;
+}
+
+/**
  * How deep the accesses delegated to a run's `self` through captured views are (see {@link runSelfAt} and
  * {@link runSelfDelegated}).
  * @type {number}
  * @private
  */
 let RUN_SELF_DELEGATION = 0;
+
+/**
+ * The view of the run's `self` at the path of the node `impl` fronts, for a read or a check a node a full-isolation
+ * run stored makes through it: the run's changes through the stored node landed in the run's record of the fronted
+ * node (see {@link runStoredSelfAt}), so its reads and `in` checks answer from there too, as plain JS answers a write
+ * it just made (#1394). Null when `impl` fronts no node, or no such run is answering.
+ * @param {object} slothlet - The instance.
+ * @param {object|Function} impl - The impl of the node making the read.
+ * @returns {object|null} The run's `self` view at the fronted node's path, or null.
+ * @internal
+ */
+function runStoredViewFor(slothlet, impl) {
+	const fronted = resolveWrapper(impl);
+	if (fronted === null || fronted === undefined || !fronted.____slothletInternal) return null;
+	const parts = filterList(splitText(String(fronted.____slothletInternal.apiPath), "."), Boolean);
+	return runStoredSelfAt(slothlet, parts);
+}
 
 /**
  * Make the access a view of the instance's tree delegates to the run's `self` at its path (see {@link runSelfAt}):
@@ -5433,9 +5527,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (accessor !== null) {
 				const gate = nodeWrapperOf(real);
 				if (gate) enforceRead(gate, prop, undefined);
-				return typeof accessor.get === "function"
-					? handOut(prop, getterCopy(prop, runViewAccessor(accessor, accessor.get, receiver, [])), local)
-					: undefined;
+				if (typeof accessor.get !== "function") return undefined;
+				// A getter that answers its own receiver hands back the receiver, as plain JS does (see inheritedRead):
+				// handOut would make this run's view of it, and the reader holds that view already. The answer the
+				// handback wrapped stands for the receiver the getter ran on (see privateCallResult) — its own context
+				// wrapper, when the read was made through an outer run's view with the instance as the receiver — and
+				// the reader holds that receiver already, so it answers as the receiver whoever's view read it.
+				const got = runViewAccessor(accessor, accessor.get, receiver, []);
+				if (got === receiver || privateCallResult(got, receiver, receiver) === receiver) return receiver;
+				return handOut(prop, getterCopy(prop, got), local);
 			}
 			// What the instance changed since the run started reads as it was then. The read is made through the node all the
 			// same, so the node's own read gate decides it for the reader, against the rules the run holds.
@@ -5443,15 +5543,24 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (version !== null) {
 				const held = MapMethods.get(version.members, prop);
 				if (held === undefined) {
-					// What the node did not hold itself it inherited from the prototypes it inherited from then: read there when
-					// that answers otherwise now, and through the node when it answers the same.
+					// An instance's own member the store never learned of — a raw write the module made on the instance, a
+					// constructor or a captured `this` reaching it — is what plain JavaScript answers over the class's
+					// accessor at the same key: the member itself, never the getter, as of the run's start or now. The
+					// snapshot holds nothing of the member, so the as-of-start reads below would answer from the chain
+					// instead. Whether the instance holds the member is the lookup inheritedAtStart has made (its ownNow):
+					// asked here once, never a second time beside it. A class's data method at the key is not stood down
+					// to: it is behavior the run read as of its start, and a member the instance put over it since does
+					// not reach the run — the run calls the method as of its start (see inheritedAtStart).
 					const inherited = inheritedAtStart(instanceNodeOf(real), version, snap, prop, true);
-					if (inherited !== undefined && !inherited.same) return inheritedRead(prop, inherited.from, receiver);
+					const startDescribed =
+						inherited !== undefined && inherited.found ? Reflect.getOwnPropertyDescriptor(inherited.from, prop) : undefined;
+					const startAccessorHeld = startDescribed !== undefined && typeof startDescribed.get === "function";
+					const unawareOwn = inherited !== undefined && inherited.ownNow && !hasOwn(nodeWrapperOf(real), prop) && startAccessorHeld;
+					if (inherited !== undefined && !inherited.same && !unawareOwn) return inheritedRead(prop, inherited.from, receiver);
 					// A member the chain still answers as it did, that is an accessor there, runs its getter with the view as
 					// `this`, as plain JS reads it: what the run's setter wrote is what the getter reads (#1445).
-					if (inherited !== undefined && inherited.found) {
-						const described = Reflect.getOwnPropertyDescriptor(inherited.from, prop);
-						if (described !== undefined && typeof described.get === "function") return inheritedRead(prop, inherited.from, receiver);
+					if (inherited !== undefined && inherited.found && !unawareOwn && startAccessorHeld) {
+						return inheritedRead(prop, inherited.from, receiver);
 					}
 					if ((inherited === undefined || !inherited.found) && holdsOwnMember(instanceNodeOf(real), prop)) {
 						gateShadow(prop, undefined);
@@ -5758,20 +5867,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						}
 					}
 					if (!outerData) {
-						if (recorded === undefined) {
-							const accessor = viewAccessor(effective, prop);
-							if (accessor !== null) {
-								const holder = nodeWrapperOf(effective);
-								if (holder !== null) assertOwnedWrite(holder, prop);
-								if (typeof accessor.set !== "function") return false;
-								mayWriteSetter(prop, payload);
-								runViewAccessor(accessor, accessor.set, view, [payload]);
-								return true;
-							}
-						}
-						// A member the instance holds itself, that the run neither defined nor deleted, is the run's data to
-						// write, below. One the run deleted is shadowed by the delete: the chain answers, as the read of it
-						// does (#1445).
 						if (!(recorded === undefined && effective !== undefined && effective !== null && holdsOwnMember(effective, prop))) {
 							const gave = given();
 							// A prototype the outer run gave the node decides the same for a run opened in it, where this run gave none: the
@@ -5807,13 +5902,33 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								return true;
 							}
 						}
+						// The class's own accessor runs when no prototype the run gave decided first: a member the instance
+						// holds itself is the run's data to write, below, and one the class's chain holds runs with the view
+						// as `this` (#1445).
+						if (recorded === undefined) {
+							const accessor = viewAccessor(effective, prop);
+							if (accessor !== null) {
+								const holder = nodeWrapperOf(effective);
+								if (holder !== null) assertOwnedWrite(holder, prop);
+								if (typeof accessor.set !== "function") return false;
+								mayWriteSetter(prop, payload);
+								runViewAccessor(accessor, accessor.set, view, [payload]);
+								return true;
+							}
+						}
 					}
 				}
 				// A member the run defined as data, or one the instance holds itself, stays a data write, below.
 			}
-			if (forked()) return apply(current());
+			if (forked()) {
+				refuseRunProxyChange(current());
+				return apply(current());
+			}
 			// A node the run wrote is the run's own: the change is made on it, by its own checks.
-			if (local && real !== undefined) return apply(real);
+			if (local && real !== undefined) {
+				refuseRunProxyChange(real);
+				return apply(real);
+			}
 			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
 			if (arrayView && delegatedRunSink === null) {
@@ -6029,6 +6144,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			};
 			// A node the run wrote is the run's own: the change is made on it.
 			if (local && real !== undefined) {
+				refuseRunProxyChange(real);
 				if (!keepHere) return sink({ op, prototype });
 				return op === "prototype" ? Reflect.setPrototypeOf(real, prototype) : Reflect.preventExtensions(real);
 			}
@@ -7608,6 +7724,8 @@ export function RunLayer(Base) {
 					snapshotPrototype,
 					runningRecord,
 					runSelfAt,
+					runStoredSelfAt,
+					runStoredViewFor,
 					runSelfDelegated,
 					getterCopy: runGetterCopy,
 					snapshotBarrier,
@@ -7661,6 +7779,7 @@ export function RunLayer(Base) {
 					INTRINSICS = methods.values.INTRINSICS;
 					holdsDataKind = methods.holds.dataKind;
 					isSlothletValue = methods.is.slothletValue;
+					moduleProxyRoute = methods.is.moduleProxyRoute;
 					ownsPrototype = methods.values.ownsPrototype;
 					makerInstanceID = methods.nodes.makerInstanceID;
 					makerOf = methods.nodes.makerOf;

@@ -71,6 +71,8 @@
 		"HINT_MODULE_THENABLE_NAME": "then という名前のメンバーがあると名前空間が thenable になり、名前空間を await するたびに名前空間を解決する代わりにそのメンバーが呼び出されます。ファイルまたはフォルダーの名前を変更してください。",
 		"API_MEMBER_THEN_RESERVED": "'{path}' に呼び出し可能な 'then' を設定できません。その API ノードが await 可能になってしまいます。",
 		"HINT_API_MEMBER_THEN_RESERVED": "API ノードの then メソッドは、ノードを解決する代わりにノードを await するたびに呼び出されます。データを持つ then は問題ありません。メソッドには別の名前を使用してください。",
+		"RUN_PROXY_WRITE_REFUSED": "分離された実行内で '{path}' を変更することはできません: それはモジュールが作成した Proxy であり、実行はそのコピーを保持できません。変更するにはモジュールがエクスポートする関数を呼び出してください。その変更はアプリに届きます。",
+		"HINT_RUN_PROXY_WRITE_REFUSED": "実行はモジュールの Proxy のメンバーをライブで読むため、それを経由する書き込みを実行内に留めることはできません。実行の外からメンバーを変更するか、内部からモジュールがエクスポートする関数を呼び出せば、アプリに届きます。",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "権限が有効な間は、'{path}' をオブジェクトまたは関数を保持する読み取り専用かつ構成不可のメンバーとして一度に定義できません。値をそのまま、検査なしで渡すことになるためです。",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "まずメンバーを代入してからロックしてください: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "モジュールのエクスポート '{name}' は予約名を使用しているため読み込めません。",
@@ -573,7 +575,9 @@
 		"PERMISSION_BASELINE_REASON_VITEST_PLUGIN_ABSENT": "vitest の設定に slothlet の @cldmv/slothlet/vite プラグインがないまま vitest で実行しています。",
 		"PERMISSION_BASELINE_REASON_ASYNC_CONTEXT_FRAME_OFF_REMOVE_FLAG": "Node の AsyncContextFrame がオフのため、Node は AsyncLocalStorage の値をモジュールのコードが届く非同期リソースに保持します。Node のフラグと {env} から {flag} を外してください。",
 		"INVALID_CONFIG_UNKNOWN_KEY": "{where} に不明なキー '{key}' があります。slothlet v4 にこのオプションはありません。 [{path|list}]",
-		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "キーの綴りを確認してください。slothlet v3 向けのコードは npx @cldmv/slothlet-migrate で v4 の名前に移行できます。"
+		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "キーの綴りを確認してください。slothlet v3 向けのコードは npx @cldmv/slothlet-migrate で v4 の名前に移行できます。",
+		"API_DELEGATION_CYCLE_REFUSED": "'{path}' は変更できません: ノードがさらにノードへ委譲し、それが再び同じノードへ戻るため、ノードが互いを保持する連鎖を解決できる深さを超えています。そのメンバーは、それを保持するノード上で変更してください。",
+		"HINT_API_DELEGATION_CYCLE_REFUSED": "モジュールが別のキーに渡したノードは、渡し元のノードを前に置き、そのそれぞれが自分の値を前に置きます。すでに通過したノードに戻る連鎖は解決できません。メンバーは、ノードがそれを保持する場所で変更してください。"
 	},
 	"metadata": {
 		"code": "ja-jp",

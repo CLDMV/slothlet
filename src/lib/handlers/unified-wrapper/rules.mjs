@@ -56,8 +56,8 @@ import {
 	Objects,
 	PromiseMethods,
 	Reflect,
-	setFrom,
 	SetMethods,
+	setFrom,
 	splitText,
 	String,
 	StringMethods,
@@ -113,8 +113,8 @@ let trustedRootOwn,
 	INTRINSICS,
 	isSharedValue,
 	isSlothletValue,
-	isModuleStandIn,
 	isModuleProxy,
+	moduleProxyRoute,
 	isBuiltinFunction,
 	makerOf,
 	runAsMaker,
@@ -152,6 +152,8 @@ let trustedRootOwn,
 	asHostInstanceChange,
 	noteInstanceChange,
 	runNodeAtPath,
+	runStoredViewFor,
+	runSelfDelegated,
 	heldMemberDescriptor,
 	noteMemberChange;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
@@ -312,7 +314,28 @@ function refuseWriteWithoutStanding(slothlet, owner, reader, prop) {
 	if (selfWriteHasStanding(slothlet)) return;
 	if (reader !== UNATTRIBUTED_READER && owner) {
 		// Held to the reader, the write meets the reader's write rules as well as its ownership (#625).
-		if (slothlet.handlers.apiManager.mayWrite(parts, reader)) return slothlet.handlers.apiManager.assertOwnedWrite(parts, reader);
+		if (slothlet.handlers.apiManager.mayWrite(parts, reader)) {
+			slothlet.handlers.apiManager.assertOwnedWrite(parts, reader);
+			// A node the view stands for can front another node (#1394): the change lands at the fronted
+			// node's real path, so the reader meets the fronted path's rules too — checked here, before the
+			// fronted node's traps run, which a caller the frame cannot attribute would otherwise meet as a host
+			// write. A chain of nodes fronting nodes is walked to its end; a node already passed is a cycle, and
+			// the walk stops there.
+			const seen = setFrom([owner]);
+			let node = owner;
+			for (;;) {
+				const impl = node.____slothletInternal?.impl;
+				const fronted = impl !== null && impl !== undefined ? resolveWrapper(impl) : null;
+				if (fronted === null || SetMethods.has(seen, fronted)) break;
+				SetMethods.add(seen, fronted);
+				const frontedParts = filterList(splitText(String(fronted.____slothletInternal.apiPath), "."), Boolean);
+				if (typeof prop === "string") listPush(frontedParts, prop);
+				if (!slothlet.handlers.apiManager.writeChecked(frontedParts)) break;
+				slothlet.handlers.apiManager.assertOwnedWrite(frontedParts, reader);
+				node = fronted;
+			}
+			return;
+		}
 		// A change the reader may not make is refused as an ordinary call of the reader's module is: by what it does not own.
 		slothlet.handlers.apiManager.assertOwnedWrite(parts, reader);
 	}
@@ -2789,7 +2812,7 @@ export function RulesLayer(Base) {
 					isBuiltinFunctionMember = methods.is.builtinFunctionMember;
 					isDataMemberNode = methods.is.dataMemberNode;
 					isModuleProxy = methods.is.moduleProxy;
-					isModuleStandIn = methods.is.moduleStandIn;
+					moduleProxyRoute = methods.is.moduleProxyRoute;
 					isRestartStale = methods.is.restartStale;
 					isSharedValue = methods.is.sharedValue;
 					isSlothletValue = methods.is.slothletValue;
@@ -2805,6 +2828,8 @@ export function RulesLayer(Base) {
 					asHostInstanceChange = methods.run.asHostInstanceChange;
 					noteInstanceChange = methods.run.noteInstanceChange;
 					runNodeAtPath = methods.run.nodeAtPath;
+					runStoredViewFor = methods.run.runStoredViewFor;
+					runSelfDelegated = methods.run.runSelfDelegated;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					noteMemberChange = methods.traps.noteMemberChange;
 					capturedViewShadows = methods.captured.viewShadows;
@@ -2978,10 +3003,22 @@ export function RulesLayer(Base) {
 						holder !== null && holder !== undefined && holder !== Objects.prototype && depth < 64;
 						depth++
 					) {
+						// A node the impl fronts answers with its own traps — its checks and its refusals included —
+						// as a read or write of the node itself would (#1394): no route past it, and the
+						// accessor's null answer leaves the read or write to the raw impl, which is that node. The
+						// holder may be the node's proxy or the wrapper instance itself (a `self` view unwraps to it,
+						// #625); resolveWrapper answers for both.
+						if (resolveWrapper(holder) !== null) return null;
 						// A module's own Proxy, or the stand-in slothlet hands it out as (#597), behind a composition layer or not, answers
 						// with the module's traps: reading through it is a run of the module's code (#632).
 						if (util.types.isProxy(holder)) {
-							if (isModuleProxy(holder) || isModuleStandIn(holder)) return { proxy: true };
+							// A module's own Proxy behind the layer is the holder the reads and writes answer through: the
+							// accessor names it, so a key the layer does not forward (one the module deleted) still goes to
+							// the Proxy, never onto the layer's own store (#1394). A key a layer on the way holds itself (a
+							// named export beside a Proxy default) is the node's own member: no Proxy route for it, and the
+							// accessor's null answer leaves it to the raw impl read or write, as on any node (#1394).
+							const proxy = moduleProxyRoute(holder, prop);
+							if (proxy !== null) return { proxy: true, underlying: proxy };
 							// A composition layer over a plain value (named exports put onto a module's instance) answers a key it
 							// neither holds nor hides from that value, which its getters and setters then run on, as on the value
 							// itself (#632).
@@ -3027,6 +3064,14 @@ export function RulesLayer(Base) {
 				// plain object. The module's own Proxy among the holders is not threaded one: its traps are the module's
 				// code, and running them with a stranger's receiver is not a read of the member.
 				const outer = receiver === undefined || receiver === own || receiver === wrapper ? null : receiver;
+				// A node whose impl fronts another node reads through the run's view of that node when a full-isolation run
+				// is answering: the run's changes through the stored node landed in the run's record of it (see
+				// runStoredSelfAt), so its reads answer from there too, as plain JS answers a write it just made (#1394). Inside the delegated walk the run's own views answer plainly (see runSelfDelegated), so a read
+				// through them does not re-enter this route.
+				if (outer === null) {
+					const runView = runStoredViewFor(wrapper.____slothlet, impl);
+					if (runView !== null) return runSelfDelegated(() => runView[prop]);
+				}
 				// A member the module's object inherits from a prototype set on it is read as the object reads it (#757).
 				const inherited = wrapper.___moduleInheritance(prop);
 				if (inherited !== null) return Reflect.get(inherited, prop, outer ?? own);
@@ -3037,7 +3082,13 @@ export function RulesLayer(Base) {
 					return prototype === null ? undefined : Reflect.get(prototype, prop, outer ?? own);
 				}
 				const accessor = wrapper.___implAccessor(prop);
-				if (accessor?.proxy) return wrapper.___runAccessor(() => impl[prop], undefined, [], true);
+				// A member the module's own Proxy answers is read through it (#1394). A Proxy further down the
+				// value's chain — one the module put on a class instance's prototype (#1445) — is not the node's
+				// own route: the read answers from the impl, walking the chain as plain JavaScript does.
+				if (accessor?.proxy)
+					return moduleProxyRoute(impl, prop) !== null
+						? wrapper.___runAccessor(() => (accessor.underlying ?? impl)[prop], undefined, [], true)
+						: wrapper.___runAccessor(() => impl[prop], undefined, [], true);
 				if (accessor)
 					return typeof accessor.descriptor.get === "function"
 						? // What the getter answers is the member the node holds, as a data member is: handed out as the member
@@ -3065,7 +3116,18 @@ export function RulesLayer(Base) {
 				const wrapper = this;
 				const impl = wrapper.____slothletInternal.impl;
 				const accessor = wrapper.___implAccessor(prop);
-				if (accessor?.proxy) return wrapper.___runAccessor(() => Reflect.set(impl, prop, value), undefined, []);
+				if (accessor?.proxy) {
+					// A member the module's own Proxy answers is written through the Proxy: its set trap decides, as
+					// the same write on the value the module holds does (#1394). Run as a call of the node, the set
+					// would be refused to a writer that may not call the node — which the member writes beside the
+					// set, a definition, a removal and a prototype set, never meet: they run through the Proxy's own
+					// traps and are not checked as a call (#1394). A Proxy further down the value's chain — one the
+					// module put on a class instance's prototype (#1445) — is not the node's own route: the write
+					// goes to the impl and walks the chain as plain JavaScript does, the receiver the impl, and the
+					// Proxy's set trap answers there.
+					if (moduleProxyRoute(impl, prop) !== null) return Reflect.set(accessor.underlying ?? impl, prop, value);
+					return Reflect.set(impl, prop, value);
+				}
 				if (!accessor) return Reflect.set(impl, prop, value);
 				if (typeof accessor.descriptor.set !== "function") return false;
 				wrapper.___runAccessor(accessor.descriptor.set, accessor.receiver, [value]);

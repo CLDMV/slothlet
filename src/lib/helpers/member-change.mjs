@@ -44,7 +44,7 @@ export function attributesChanged(before, after, beforeWritable = before?.writab
  * caller's own comparison), or an attribute the record keeps did (see {@link attributesChanged}).
  * @param {PropertyDescriptor|null|undefined} before - The member as the node held it before the change.
  * @param {PropertyDescriptor|null|undefined} after - The member as the node holds it after.
- * @param {(before: PropertyDescriptor|null|undefined, after: PropertyDescriptor|null|undefined) => boolean} [sameValue] - Whether
+ * @param {Function} [sameValue] - Whether
  *   the two descriptors stand for the same value or accessor; plain identity of the value, or of the getter and setter, by default.
  * @param {boolean} [beforeWritable] - Whether the member took a write before (see {@link attributesChanged}).
  * @returns {boolean} True when the member changed.

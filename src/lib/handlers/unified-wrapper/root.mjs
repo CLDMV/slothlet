@@ -76,6 +76,7 @@ let trustedRootOwn,
 	HOST_READER,
 	SEALED_SHELL_READER,
 	unwrapSelfView,
+	unwrapStoredView,
 	selfModuleReader,
 	FRAMEWORK_VIEW_TARGETS,
 	SELF_FRAMEWORK_ROOTS,
@@ -759,9 +760,11 @@ function rootTakesKey(target, prop) {
 /**
  * The node the api root holds in place of an object or function the host assigns or defines on it, as one assigned
  * through `self` (see ApiManager#setOwnedProperty) and one assigned on any node (wrap-on-set) is held: read, listed
- * and serialized at the member's name, written only by who owns it, called only by who may call it. `null` for a value
- * held as it is: a primitive, a built-in data object, a proxy or a node, a framework key, and any assignment the
- * framework makes itself or during a build.
+ * and serialized at the member's name, written only by who owns it, called only by who may call it. A node of the
+ * api's own written here (a proxy of it, `api.held = api.m.def`) is held as a node fronting it (#1394):
+ * reads and writes through the member are the fronted node's own, its traps deciding, and the member is a node of
+ * its own, not the node it fronts. `null` for a value held as it is: a primitive, a built-in data object, a foreign
+ * proxy, a node itself, a framework key, and any assignment the framework makes itself or during a build.
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The member's key.
  * @param {*} value - The value assigned.
@@ -775,7 +778,11 @@ function rootMemberNode(slothlet, prop, value) {
 	if (typeof prop !== "string" || SetMethods.has(SELF_FRAMEWORK_ROOTS, prop) || isFrameworkReservedKey(prop)) return null;
 	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return null;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
-	if (util.types.isProxy(value) || resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value)) return null;
+	// A node's own proxy (a slothlet wrapper's) is held as a node fronting it (#1394). Any other proxy, and
+	// a value held as it is (a built-in data object, a node itself), is not held as a node.
+	if (!(util.types.isProxy(value) && resolveWrapper(value) !== null)) {
+		if (util.types.isProxy(value) || resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value)) return null;
+	}
 	const node = new UnifiedWrapper(slothlet, {
 		mode: slothlet.config?.mode ?? "eager",
 		apiPath: prop,
@@ -1050,7 +1057,7 @@ function rootDefine(slothlet, target, prop, descriptor) {
 	// A name with the framework's prefix is absorbed as a node's definition absorbs it (see absorbsFrameworkName).
 	const absorbed = absorbsFrameworkName(target, prop, descriptor);
 	if (absorbed !== undefined) return absorbed;
-	if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
+	if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapStoredView(descriptor.value) };
 	// What the definition stores, taken before the node the root holds it as is made: the record of a created member
 	// keeps the value itself, as an assignment's does (see ApiManager#recordCreated).
 	const defined = "value" in descriptor ? descriptor.value : undefined;
@@ -1064,7 +1071,11 @@ function rootDefine(slothlet, target, prop, descriptor) {
 		const configurable = "configurable" in descriptor ? descriptor.configurable : (current?.configurable ?? false);
 		const writable = "writable" in descriptor ? descriptor.writable : current && "value" in current ? current.writable : false;
 		if (!configurable && !writable) refuseFixedObjectDefinition(slothlet, "", prop, descriptor.value);
-		const node = configurable || writable ? rootMemberNode(slothlet, prop, descriptor.value) : null;
+		// A node's proxy a definition hands in that was made for this very path is the member's own node: held as
+		// it is. A node's proxy of another path is held as a node fronting it (#1394).
+		const arriving = resolveWrapper(descriptor.value);
+		const own = arriving !== null && typeof prop === "string" && arriving.____slothletInternal.apiPath === prop;
+		const node = (configurable || writable) && !own ? rootMemberNode(slothlet, prop, descriptor.value) : null;
 		if (node !== null) descriptor = { __proto__: null, ...descriptor, value: node };
 	}
 	// A full-isolation run's `self` keeps what it defines on the root in its own record (see runWrite).
@@ -1133,8 +1144,15 @@ function rootAssign(slothlet, target, prop, value) {
 	// A name with the framework's prefix is absorbed as a node's assignment absorbs it.
 	if (isFrameworkMemberName(prop)) return true;
 	if (!rootTakesKey(target, prop)) return false;
-	value = unwrapSelfView(value);
-	const stored = rootMemberNode(slothlet, prop, value) ?? value;
+	// A view a write stores stands for its node — a captured view, permission-gated or not, included
+	// (#625, #1394): the member fronts the node, its own traps deciding.
+	value = unwrapStoredView(value);
+	// A node's proxy a write hands in that was made for this very path (the api manager stores a member it
+	// just wrapped through this trap) is the member's own node: stored as it is. A node's proxy of another
+	// path (`api.held = api.m.def`) is held as a node fronting it (#1394).
+	const arriving = resolveWrapper(value);
+	const own = arriving !== null && typeof prop === "string" && arriving.____slothletInternal.apiPath === prop;
+	const stored = own ? value : (rootMemberNode(slothlet, prop, value) ?? value);
 	// A full-isolation run's `self` keeps what it writes on the root in its own record (see runWrite).
 	const runSink = takeRunWrite(slothlet.boundApi, prop);
 	if (runSink !== null) return runSink({ op: "set", value: stored });
@@ -1606,6 +1624,7 @@ export function RootLayer(Base) {
 					selfRootView = methods.self.rootView;
 					rootViewWriter = methods.self.rootViewWriter;
 					unwrapSelfView = methods.views.unwrapSelfView;
+					unwrapStoredView = methods.views.unwrapStoredView;
 					SELF_FRAMEWORK_ROOTS = methods.views.SELF_FRAMEWORK_ROOTS;
 					givenAsIs = methods.given.asIs;
 					givenMember = methods.given.member;

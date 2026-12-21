@@ -748,6 +748,13 @@ export function MaterializeLayer(Base) {
 			 * @private
 			 */
 			static _cloneImpl(value) {
+				// A node's own proxy is used as it is (#1394): the stored member fronts the node, so a read or
+				// a write through it answers as the same access on the node would, the node's own traps deciding — a
+				// held node delegates to the node it holds (see the traps' delegation). Adoption skips a proxy impl
+				// (see ___adoptImplChildren), so nothing walks or empties the node it fronts, and the snapshot below
+				// never flattens a node front into a disconnected copy of its members.
+				if (value && typeof value === "object" && util.types.isProxy(value) && resolveWrapper(value)?.____slothletInternal.proxy === value)
+					return value;
 				// A slothlet wrapper proxy (from api.add()) is snapshotted into a plain object, so adoption's deletes
 				// never reach the source tree through its deleteProperty trap.
 				// Verified driverless by a presence-checked full-suite caller probe (2026-08-02): wrapper
@@ -3263,7 +3270,16 @@ export function MaterializeLayer(Base) {
 							}
 						}
 						// A function's impl keeps its members (keepImplProperties); an object's give them up to the wrapper.
-						if (descriptor.configurable && !keepImplProperties && this.____slothletInternal.impl) {
+						// A layer's hold keeps an adopted member: the hold is what the layer answers itself and what a
+						// later merge composes from, and taking the member out of it — a named export beside a Proxy
+						// default is not on the value under the layer — would leave the key forwarding to that value,
+						// the module's own Proxy (#1394).
+						if (
+							descriptor.configurable &&
+							!keepImplProperties &&
+							this.____slothletInternal.impl &&
+							!isCompositionLayer(this.____slothletInternal.impl)
+						) {
 							delete this.____slothletInternal.impl[key];
 						}
 					} else if (
@@ -3320,7 +3336,16 @@ export function MaterializeLayer(Base) {
 						// A function's impl keeps its members (keepImplProperties), as above; no test stores a builtin member of a
 						// function this way.
 						/* v8 ignore else */
-						if (descriptor.configurable && !keepImplProperties && this.____slothletInternal.impl) {
+						// A layer's hold keeps an adopted member: the hold is what the layer answers itself and what a
+						// later merge composes from, and taking the member out of it — a named export beside a Proxy
+						// default is not on the value under the layer — would leave the key forwarding to that value,
+						// the module's own Proxy (#1394).
+						if (
+							descriptor.configurable &&
+							!keepImplProperties &&
+							this.____slothletInternal.impl &&
+							!isCompositionLayer(this.____slothletInternal.impl)
+						) {
 							delete this.____slothletInternal.impl[key];
 						}
 					} else {
@@ -3332,7 +3357,16 @@ export function MaterializeLayer(Base) {
 							enumerable: descriptor.enumerable,
 							configurable: true
 						});
-						if (descriptor.configurable && !keepImplProperties && this.____slothletInternal.impl) {
+						// A layer's hold keeps an adopted member: the hold is what the layer answers itself and what a
+						// later merge composes from, and taking the member out of it — a named export beside a Proxy
+						// default is not on the value under the layer — would leave the key forwarding to that value,
+						// the module's own Proxy (#1394).
+						if (
+							descriptor.configurable &&
+							!keepImplProperties &&
+							this.____slothletInternal.impl &&
+							!isCompositionLayer(this.____slothletInternal.impl)
+						) {
 							delete this.____slothletInternal.impl[key];
 						}
 					}
@@ -3356,6 +3390,11 @@ export function MaterializeLayer(Base) {
 				// A node a reload parked that this load did not take back (the fresh value has no member of that name after
 				// all) is off the tree, as a removal leaves it (#1446).
 				this.___releaseParkedChildren();
+
+				// The adopted keys stay in the layer's own hold: the adoption above leaves them there (a key the
+				// layer holds is one it answers itself — its read, its check and its write never forward to the
+				// value under it, so a named export beside a Proxy default stays off the module's Proxy before
+				// and after the node loaded), and a later merge reads the hold to compose over it (#1394).
 
 				// A child saved before the replace-mode clearing that the adopt did not put back (its key is gone, or a
 				// fresh node took its place), and one the per-key loop displaced with a fresh node, is off the node from

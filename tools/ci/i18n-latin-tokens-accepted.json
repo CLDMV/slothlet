@@ -548,6 +548,7 @@
 		"nextValue",
 		"nextProxy",
 		"existingProxy",
+		"Proxy",
 		"hot",
 		"Dispatcher",
 		"Discriminator",
