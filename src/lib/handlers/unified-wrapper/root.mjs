@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T10:46:42-08:00 (1797792402)
+ *	@Last modified time: 2026-12-20T19:09:14-08:00 (1797822554)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1098,9 +1098,11 @@ function rootAssign(slothlet, target, prop, value) {
 	// the root decides for a member the record has nothing for, as the same assignment to the api object does —
 	// one it holds read-only, or as an accessor with no setter, and a new key on a closed root, take no write.
 	// The record keeps none of a refused write (#1601, #1493).
+	// The record's decision is read before the pending write is taken: `takeRunWrite` clears the pending, so reading
+	// it after would answer undefined for every write (#1601).
+	const recordWritable = pendingRunWriteRecord(slothlet.boundApi, prop);
 	const runSink = takeRunWrite(slothlet.boundApi, prop);
 	if (runSink !== null) {
-		const recordWritable = pendingRunWriteRecord(slothlet.boundApi, prop);
 		if (recordWritable === false) return false;
 		if (recordWritable !== true) {
 			const apiObject = slothlet.api;

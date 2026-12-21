@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T10:46:42-08:00 (1797792402)
+ *	@Last modified time: 2026-12-20T19:09:14-08:00 (1797822554)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,6 +53,8 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { RUN_COPY, RUN_SELF } from "#helpers/flow-stores";
+import { resolveWrapper } from "#handlers/unified-wrapper";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-readonly-run-view");
@@ -107,6 +109,32 @@ const NESTED_FLOWS = [
 	["a run nested in a run", FLOWS.runInRun],
 	["a full scope nested in a run", FLOWS.fullInRun]
 ];
+
+/** The nested flows a row steps through itself: the flow's name, then how the inner flow opens. */
+const NESTED_KINDS = [
+	["a run nested in a run", "run"],
+	["a full scope nested in a run", "scope"]
+];
+
+/**
+ * Run one step in an outer run, then one step in the nested flow, then read what the outer run sees: each
+ * step runs at its own level, so the outer run's record and the inner flow's record answer separately.
+ * @param {object} api - The instance.
+ * @param {string} kind - How the inner flow opens: `"run"` for a run, `"scope"` for a full-isolation scope.
+ * @param {Function} outerStep - The step the outer run takes.
+ * @param {Function} innerStep - The step the inner flow takes.
+ * @param {Function} outerRead - The read the outer run makes after the inner flow closes.
+ * @returns {Promise<{outer: *, inner: *, seen: *}>} What the outer step made, what the inner step made and
+ *   what the outer run reads afterwards.
+ */
+const outerThenNested = (api, kind, outerStep, innerStep, outerRead) =>
+	api.slothlet.context.run({}, async () => {
+		const outer = await outerStep();
+		const inner = await (kind === "run"
+			? api.slothlet.context.run({}, innerStep)
+			: api.slothlet.context.scope({ context: {}, isolation: "full", fn: innerStep }));
+		return { outer, inner, seen: await outerRead() };
+	});
 
 /** The member paths of every flow table: the flow's name, the shape, the flow, then the member path. */
 const everyFlowOn = (paths) =>
@@ -230,10 +258,16 @@ const setAccessorDefineThenRead = (flow, api, path) =>
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 	mkdirSync(BASE, { recursive: true });
+	// A non-strict assignment, as a module of its own: a `.cjs` file's body is sloppy, so the write meets the
+	// member's own rules as a sloppy write does, with no capability of its own in the way. It lives beside the api
+	// tree, in a lib folder of its own — module code imports lib files, never a file the tree composes.
+	mkdirSync(path.join(ROOT, "lib"), { recursive: true });
+	writeFileSync(path.join(ROOT, "lib", "sloppy.cjs"), "module.exports = (o, k, v) => { o[k] = v; };\n");
 	writeFileSync(
 		path.join(BASE, "m.mjs"),
 		[
 			'import { self } from "@cldmv/slothlet/runtime";',
+			'import sloppy from "../lib/sloppy.cjs";',
 			"/** The module's own members of `self`: `w`, `x` and `ns` with `ns.x`, all primitives. */",
 			"export function seed() {",
 			"\tself.w = 1;",
@@ -292,6 +326,19 @@ beforeAll(() => {
 			"\t\treturn error?.constructor?.name ?? String(error);",
 			"\t}",
 			"}",
+			"/** The namespace holding the members the host holds fixed: they stand on the object before it is `self.ns`,",
+			" * so the node's content holds them as the host would, and the view answers them as the content does. */",
+			"export function seedFixed() {",
+			"\tconst ns = { x: 1 };",
+			'\tObject.defineProperty(ns, "fw", { value: 1, writable: true, enumerable: true, configurable: false });',
+			'\tObject.defineProperty(ns, "fro", { value: 1, writable: false, enumerable: true, configurable: false });',
+			"\tconst backed = { value: 1 };",
+			'\tObject.defineProperty(ns, "fa", { get: () => backed.value, set: (v) => { backed.value = v; }, enumerable: true, configurable: false });',
+			'\tObject.defineProperty(ns, "ro", { value: 1, writable: false, enumerable: true, configurable: true });',
+			'\tObject.defineProperty(ns, "acc", { get: () => backed.value, set: (v) => { backed.value = v; }, enumerable: true, configurable: true });',
+			"\tself.ns = ns;",
+			"\treturn true;",
+			"}",
 			"/** A strict-mode assignment to the symbol member `sym` at `parts`, with the outcome and what it reads back. */",
 			"export function setSym(parts, sym, value) {",
 			"\ttry {",
@@ -329,13 +376,13 @@ beforeAll(() => {
 			"}",
 			"/** A non-strict assignment to the member at `parts`, with the outcome and what it reads back. */",
 			"export function setSloppy(parts, value) {",
-			'\tnew Function("at", "key", "value", "at[key] = value;")(walk(self, parts), parts[parts.length - 1], value);',
+			"\tsloppy(walk(self, parts), parts[parts.length - 1], value);",
 			'\treturn { outcome: "ok", seen: read(parts) };',
 			"}",
 			"/** A non-strict assignment with the error's code for the outcome, and what it reads back. */",
 			"export function setCodeSloppy(parts, value) {",
 			"\ttry {",
-			'\t\tnew Function("at", "key", "value", "at[key] = value;")(walk(self, parts), parts[parts.length - 1], value);',
+			"\t\tsloppy(walk(self, parts), parts[parts.length - 1], value);",
 			'\t\treturn { outcome: "ok", seen: read(parts) };',
 			"\t} catch (error) {",
 			"\t\treturn { outcome: error?.code ?? error?.constructor?.name ?? String(error), seen: read(parts) };",
@@ -343,7 +390,7 @@ beforeAll(() => {
 			"}",
 			"/** A non-strict assignment to the symbol member `sym` at `parts`, with the outcome and what it reads back. */",
 			"export function setSymSloppy(parts, sym, value) {",
-			'\tnew Function("at", "key", "value", "at[key] = value;")(walk(self, parts), sym, value);',
+			"\tsloppy(walk(self, parts), sym, value);",
 			'\treturn { outcome: "ok", seen: readSym(parts, sym) };',
 			"}",
 			"/** A member descriptor as a plain shape: the kind, the attributes it holds, and whether it has halves. */",
@@ -393,6 +440,75 @@ beforeAll(() => {
 			'\t\treturn { outcome: "ok", seen: read(parts) };',
 			"\t} catch (error) {",
 			"\t\treturn { outcome: error?.constructor?.name ?? String(error), seen: read(parts) };",
+			"\t}",
+			"}",
+			"/** A second symbol the symbol rows write, one the host holds nothing of. */",
+			'const PROBE_SYM_TWO = Symbol("run.probe.two");',
+			"export function probeSym2() {",
+			"\treturn PROBE_SYM_TWO;",
+			"}",
+			"/** An accessor at `parts` whose getter reads a backing the module holds; answers the backing. */",
+			"export function accGet(parts, start) {",
+			"\tlet backed = start;",
+			"\tObject.defineProperty(walk(self, parts), parts[parts.length - 1], {",
+			"\t\tget: () => backed,",
+			"\t\tenumerable: true,",
+			"\t\tconfigurable: true",
+			"\t});",
+			"\treturn read(parts);",
+			"}",
+			"/** Many strict assignments to the member at `parts`, with what it reads back at the end. */",
+			"export function setMany(parts, n) {",
+			"\tconst at = walk(self, parts);",
+			"\tconst key = parts[parts.length - 1];",
+			"\tfor (let index = 0; index < n; index++) at[key] = index;",
+			"\treturn read(parts);",
+			"}",
+			"/** A write through an object that inherits from the holder of the member at `parts`: whether it landed on",
+			" * the receiver, what the run reads at the member after it, and whether the member the holder answers is",
+			" * still an accessor (the write ran its setter) or is data (the write landed as one). */",
+			"export function recvThrough(parts) {",
+			"\tconst holder = walk(self, parts);",
+			"\tconst key = parts[parts.length - 1];",
+			"\tconst receiver = Object.create(holder);",
+			"\ttry {",
+			"\t\treceiver[key] = 9;",
+			"\t} catch (error) {",
+			"\t\treturn { threw: error?.constructor?.name ?? String(error), own: Object.hasOwn(receiver, key), read: read(parts) };",
+			"\t}",
+			"\tconst described = Object.getOwnPropertyDescriptor(holder, key);",
+			'\treturn { own: Object.hasOwn(receiver, key), read: read(parts), held: described && { accessor: !("value" in described), value: described.value } };',
+			"}",
+			"/** A closing of `self` itself: freeze, seal or preventExtensions, with what it answered. */",
+			"export function closeSelf(kind) {",
+			"\ttry {",
+			'\t\tif (kind === "freeze") Object.freeze(self);',
+			'\t\telse if (kind === "seal") Object.seal(self);',
+			"\t\telse Object.preventExtensions(self);",
+			'\t\treturn "ok";',
+			"\t} catch (error) {",
+			"\t\treturn error?.constructor?.name ?? String(error);",
+			"\t}",
+			"}",
+			"/** A closing of the holder of the member at `parts`: freeze, seal or preventExtensions, with what it answered. */",
+			"export function closeAt(parts, kind) {",
+			"\ttry {",
+			"\t\tconst at = walk(self, parts);",
+			'\t\tif (kind === "freeze") Object.freeze(at);',
+			'\t\telse if (kind === "seal") Object.seal(at);',
+			"\t\telse Object.preventExtensions(at);",
+			'\t\treturn "ok";',
+			"\t} catch (error) {",
+			"\t\treturn error?.constructor?.name ?? String(error);",
+			"\t}",
+			"}",
+			"/** Whether the holder of the member at `parts` takes a new key now. */",
+			"export function takesNewKey(parts, key) {",
+			"\ttry {",
+			"\t\twalk(self, parts)[key] = 9;",
+			'\t\treturn "ok";',
+			"\t} catch (error) {",
+			"\t\treturn error?.constructor?.name ?? String(error);",
 			"\t}",
 			"}"
 		].join("\n") + "\n"
@@ -1123,6 +1239,9 @@ describe.each(CONFIGS)("Context > an assignment changes only the value (#1601) �
 				hasGet: false,
 				hasSet: false
 			});
+			// The member the run holds stands as it was: a definition that would loosen it is refused, and the
+			// refusal answers the engine's TypeError, as a definition refused over a member a proxy's target holds
+			// fixed does (#1601).
 			expect(made.redefined).toBe("TypeError");
 		}
 	);
@@ -1553,15 +1672,13 @@ describe.each(CONFIGS)("Context > a write a rule denies on a locked member answe
 	);
 
 	it.each(nestedFlowOn(BOTH_PATHS))(
-		"in %s, the inner sloppy assignment to the %s member the rule denies answers PERMISSION_CAPABILITY_REFUSED",
+		"in %s, the inner sloppy assignment to the %s member the rule denies answers PERMISSION_DENIED",
 		async (_flowName, _shape, flow, memberPath) => {
-			// A sloppy assignment the rule denies is refused by the capability the write needs before the write
-			// check runs, as it is outside the fix and on next: the answer is the capability's, not silence.
 			const made = await flow(api, async () => {
 				const wrote = await api.m.setCodeSloppy(memberPath, 9);
 				return { outcome: wrote.outcome, seen: wrote.seen };
 			});
-			expect(made.outcome).toBe("PERMISSION_CAPABILITY_REFUSED");
+			expect(made.outcome).toBe("PERMISSION_DENIED");
 			expect(made.seen).toBe(1);
 		}
 	);
@@ -1801,5 +1918,1068 @@ describe.each(CONFIGS)(
 				expect(made.seen).toBeUndefined();
 			}
 		);
+	}
+);
+
+/** The flows a three-level nesting takes: runs at every level, and a full scope at the innermost. */
+const THREE_LEVEL_FLOWS = [
+	[
+		"a run in a run in a run",
+		(api, outerStep, middleStep, innerStep) =>
+			api.slothlet.context.run({}, async () => {
+				const outer = await outerStep();
+				const middle = await api.slothlet.context.run({}, async () => {
+					const m = await middleStep();
+					const inner = await api.slothlet.context.run({}, innerStep);
+					return { m, inner };
+				});
+				return { outer, middle };
+			})
+	],
+	[
+		"a full scope in a run in a run",
+		(api, outerStep, middleStep, innerStep) =>
+			api.slothlet.context.run({}, async () => {
+				const outer = await outerStep();
+				const middle = await api.slothlet.context.run({}, async () => {
+					const m = await middleStep();
+					const inner = await api.slothlet.context.scope({ context: {}, isolation: "full", fn: innerStep });
+					return { m, inner };
+				});
+				return { outer, middle };
+			})
+	]
+];
+
+describe.each(CONFIGS)(
+	"Context > a nested run's write to its own member runs nothing of the outer run's accessor (#1601) — $name",
+	({ config }) => {
+		let api;
+
+		beforeAll(async () => {
+			api = await slothlet({ ...config, base: BASE, silent: true });
+			await api.m.seed();
+		});
+
+		afterAll(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		it.each(NESTED_KINDS.flatMap(([flowName, kind]) => BOTH_PATHS.map(([shape, memberPath]) => [flowName, kind, shape, memberPath])))(
+			"in %s, the inner run's data member takes the assignment and the outer run's accessor stands at the %s",
+			async (_flowName, kind, _shape, memberPath) => {
+				const made = await outerThenNested(
+					api,
+					kind,
+					() => api.m.acc(memberPath, 7),
+					async () => {
+						const defined = await api.m.def(memberPath, { value: 5, writable: true, enumerable: true, configurable: true });
+						const wrote = await api.m.set(memberPath, 9);
+						return { defined, outcome: wrote.outcome, seen: wrote.seen, innerSeen: await api.m.read(memberPath) };
+					},
+					() => api.m.read(memberPath)
+				);
+				expect(made.outer).toBe(7);
+				expect(made.inner.defined).toBe("ok");
+				expect(made.inner.outcome).toBe("ok");
+				expect(made.inner.seen).toBe(9);
+				expect(made.inner.innerSeen).toBe(9);
+				expect(made.seen).toBe(7);
+			}
+		);
+
+		it.each(NESTED_KINDS.flatMap(([flowName, kind]) => BOTH_PATHS.map(([shape, memberPath]) => [flowName, kind, shape, memberPath])))(
+			"in %s, the inner run's assignment over a getter-only accessor of the outer run's takes at the %s",
+			async (_flowName, kind, _shape, memberPath) => {
+				const made = await outerThenNested(
+					api,
+					kind,
+					() => api.m.accGet(memberPath, 7),
+					async () => {
+						const defined = await api.m.def(memberPath, { value: 5, writable: true, enumerable: true, configurable: true });
+						const wrote = await api.m.set(memberPath, 9);
+						return { defined, outcome: wrote.outcome, seen: wrote.seen, innerSeen: await api.m.read(memberPath) };
+					},
+					() => api.m.read(memberPath)
+				);
+				expect(made.outer).toBe(7);
+				expect(made.inner.defined).toBe("ok");
+				expect(made.inner.outcome).toBe("ok");
+				expect(made.inner.seen).toBe(9);
+				expect(made.inner.innerSeen).toBe(9);
+				expect(made.seen).toBe(7);
+			}
+		);
+
+		it.each(NESTED_KINDS.flatMap(([flowName, kind]) => BOTH_PATHS.map(([shape, memberPath]) => [flowName, kind, shape, memberPath])))(
+			"in %s, the inner run's assignment over a member it deleted makes it anew and the outer run's accessor stands at the %s",
+			async (_flowName, kind, _shape, memberPath) => {
+				const made = await outerThenNested(
+					api,
+					kind,
+					() => api.m.acc(memberPath, 7),
+					async () => {
+						const removed = await api.m.del(memberPath);
+						const wrote = await api.m.set(memberPath, 9);
+						return { removed, outcome: wrote.outcome, seen: wrote.seen, innerSeen: await api.m.read(memberPath) };
+					},
+					() => api.m.read(memberPath)
+				);
+				expect(made.outer).toBe(7);
+				expect(made.inner.removed.outcome).toBe("ok");
+				expect(made.inner.outcome).toBe("ok");
+				expect(made.inner.seen).toBe(9);
+				expect(made.inner.innerSeen).toBe(9);
+				expect(made.seen).toBe(7);
+			}
+		);
+
+		it("the instance keeps the members as it holds them after the rows", async () => {
+			expect(api.w).toBe(1);
+			expect(api.ns.x).toBe(1);
+		});
+	}
+);
+
+describe.each(CONFIGS)("Context > every run a write passes through answers with its own entry (#1601) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it.each(THREE_LEVEL_FLOWS.flatMap(([flowName, flow]) => BOTH_PATHS.map(([shape, memberPath]) => [flowName, shape, flow, memberPath])))(
+		"in %s, the middle run's unlock takes the inner run's assignment at the %s",
+		async (_flowName, _shape, flow, memberPath) => {
+			const made = await flow(
+				api,
+				() => api.m.def(memberPath, { value: 5, writable: false, configurable: true }),
+				() => api.m.def(memberPath, { writable: true }),
+				async () => {
+					const wrote = await api.m.set(memberPath, 9);
+					return { outcome: wrote.outcome, seen: wrote.seen };
+				}
+			);
+			expect(made.outer).toBe("ok");
+			expect(made.middle.m).toBe("ok");
+			expect(made.middle.inner.outcome).toBe("ok");
+			expect(made.middle.inner.seen).toBe(9);
+		}
+	);
+
+	it.each(THREE_LEVEL_FLOWS.flatMap(([flowName, flow]) => BOTH_PATHS.map(([shape, memberPath]) => [flowName, shape, flow, memberPath])))(
+		"in %s, the middle run's full writable definition takes the inner run's assignment at the %s",
+		async (_flowName, _shape, flow, memberPath) => {
+			const made = await flow(
+				api,
+				() => api.m.def(memberPath, { value: 5, writable: false, configurable: true }),
+				() => api.m.def(memberPath, { value: 5, writable: true, enumerable: true, configurable: true }),
+				async () => {
+					const wrote = await api.m.set(memberPath, 9);
+					return { outcome: wrote.outcome, seen: wrote.seen };
+				}
+			);
+			expect(made.outer).toBe("ok");
+			expect(made.middle.m).toBe("ok");
+			expect(made.middle.inner.outcome).toBe("ok");
+			expect(made.middle.inner.seen).toBe(9);
+		}
+	);
+
+	it.each(THREE_LEVEL_FLOWS.flatMap(([flowName, flow]) => BOTH_PATHS.map(([shape, memberPath]) => [flowName, shape, flow, memberPath])))(
+		"in %s, the middle run's deletion takes the inner run's assignment at the %s",
+		async (_flowName, _shape, flow, memberPath) => {
+			const made = await flow(
+				api,
+				() => api.m.def(memberPath, { value: 5, writable: false, configurable: true }),
+				() => api.m.del(memberPath),
+				async () => {
+					const wrote = await api.m.set(memberPath, 9);
+					return { outcome: wrote.outcome, seen: wrote.seen };
+				}
+			);
+			expect(made.outer).toBe("ok");
+			expect(made.middle.m.outcome).toBe("ok");
+			expect(made.middle.inner.outcome).toBe("ok");
+			expect(made.middle.inner.seen).toBe(9);
+		}
+	);
+
+	it("the instance keeps the members as it holds them after the rows", async () => {
+		expect(api.w).toBe(1);
+		expect(api.ns.x).toBe(1);
+	});
+});
+
+describe.each(CONFIGS)("Context > a root symbol member the host holds nothing of follows the record (#1601) — $name", ({ config }) => {
+	let api;
+	let SYM;
+	let SYM2;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+		SYM2 = await api.m.probeSym2();
+		// The host holds a root symbol member of its own read-only, so the rows that unlock one the host locked have it.
+		SYM = await api.m.probeSym();
+		Object.defineProperty(api, SYM, { value: 1, writable: false, configurable: true, enumerable: true });
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it.each([["run", FLOWS.run], ["a full scope", FLOWS.fullScope], ...NESTED_FLOWS])(
+		"in %s, the assignment to the root symbol member the run defined read-only throws a TypeError",
+		async (_flowName, flow) => {
+			const made = await flow(api, async () => {
+				const defined = await api.m.defSym([], SYM2, { value: 1, writable: false, configurable: true, enumerable: true });
+				const wrote = await api.m.setSym([], SYM2, 9);
+				const described = await api.m.descSym([], SYM2);
+				return { defined, outcome: wrote.outcome, seen: wrote.seen, described };
+			});
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("TypeError");
+			expect(made.seen).toBe(1);
+			expect(made.described).toEqual({
+				kind: "data",
+				value: 1,
+				writable: false,
+				enumerable: true,
+				configurable: true,
+				hasGet: false,
+				hasSet: false
+			});
+		}
+	);
+
+	it.each(NESTED_FLOWS)(
+		"in %s, the root symbol member the run defined naming no writability refuses the nested run's assignment as plain JavaScript's default does",
+		async (_flowName, flow) => {
+			const made = await flow(api, async () => {
+				const defined = await api.m.defSym([], SYM2, { value: 2, configurable: true });
+				const wrote = await api.m.setSym([], SYM2, 9);
+				const readNow = await api.m.readSym([], SYM2);
+				return { defined, outcome: wrote.outcome, seen: wrote.seen, readNow };
+			});
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("TypeError");
+			expect(made.seen).toBe(2);
+			expect(made.readNow).toBe(2);
+			expect(api[SYM2]).toBeUndefined();
+		}
+	);
+
+	it.each(NESTED_FLOWS)(
+		"in %s, the root symbol member the run defined writable takes the nested run's assignment",
+		async (_flowName, flow) => {
+			const made = await flow(api, async () => {
+				const defined = await api.m.defSym([], SYM2, { value: 2, writable: true, configurable: true });
+				const wrote = await api.m.setSym([], SYM2, 9);
+				const readNow = await api.m.readSym([], SYM2);
+				return { defined, outcome: wrote.outcome, seen: wrote.seen, readNow };
+			});
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("ok");
+			expect(made.seen).toBe(9);
+			expect(made.readNow).toBe(9);
+			expect(api[SYM2]).toBeUndefined();
+		}
+	);
+
+	it.each([
+		["run", FLOWS.run],
+		["a full scope", FLOWS.fullScope]
+	])("in %s, the run's unlock of the root symbol member the host locked takes the assignment", async (_flowName, flow) => {
+		const made = await flow(api, async () => {
+			const locked = Object.getOwnPropertyDescriptor(api, SYM);
+			const defined = await api.m.defSym([], SYM, { writable: true });
+			const wrote = await api.m.setSym([], SYM, 9);
+			const readNow = await api.m.readSym([], SYM);
+			return { locked, defined, outcome: wrote.outcome, seen: wrote.seen, readNow };
+		});
+		expect(made.locked?.writable).toBe(false);
+		expect(made.locked?.configurable).toBe(true);
+		expect(made.defined).toBe("ok");
+		expect(made.outcome).toBe("ok");
+		expect(made.seen).toBe(9);
+		expect(made.readNow).toBe(9);
+	});
+
+	it("the instance keeps the symbol members as it holds them after the rows", async () => {
+		expect(api[SYM]).toBe(1);
+		expect(api[SYM2]).toBeUndefined();
+	});
+});
+
+describe.each(CONFIGS)("Context > a nested data write needs no call permission on the node (#1601) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({
+			...config,
+			base: BASE,
+			silent: true,
+			permissions: {
+				mode: "on",
+				policy: "allow",
+				rules: [{ caller: "m.**", target: "ns:call", effect: "deny" }]
+			}
+		});
+		await api.m.seed();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it.each([["run", FLOWS.run], ...NESTED_FLOWS])(
+		"in %s, the data write to the namespace member takes at every depth",
+		async (_flowName, flow) => {
+			const made = await flow(api, async () => {
+				const wrote = await api.m.setCode(NS_PATH, 9);
+				return { outcome: wrote.outcome, seen: wrote.seen };
+			});
+			expect(made.outcome).toBe("ok");
+			expect(made.seen).toBe(9);
+		}
+	);
+
+	it.each([["run", FLOWS.run], ...NESTED_FLOWS])(
+		"in %s, the setter the run defines on the namespace member still meets the call check",
+		async (_flowName, flow) => {
+			const made = await flow(api, async () => {
+				const accessor = await api.m.acc(NS_PATH, 7);
+				const wrote = await api.m.setCode(NS_PATH, 9);
+				return { accessor, outcome: wrote.outcome, seen: wrote.seen };
+			});
+			expect(made.accessor).toBe(7);
+			expect(made.outcome).toBe("PERMISSION_DENIED");
+			expect(made.seen).toBe(7);
+		}
+	);
+
+	it("the instance keeps the members as it holds them after the rows", async () => {
+		expect(api.ns.x).toBe(1);
+	});
+});
+
+describe.each(CONFIGS)("Context > an assignment to an accessor the host defined runs its setter (#1601) — $name", ({ config }) => {
+	let api;
+	const backing = { root: 1, ns: 1, rootGet: 1 };
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+		Object.defineProperty(api, "ha", {
+			get: () => backing.root,
+			set: (v) => {
+				backing.root = v;
+			},
+			enumerable: true,
+			configurable: true
+		});
+		Object.defineProperty(api.ns, "ha", {
+			get: () => backing.ns,
+			set: (v) => {
+				backing.ns = v;
+			},
+			enumerable: true,
+			configurable: true
+		});
+		Object.defineProperty(api, "hget", { get: () => backing.rootGet, enumerable: true, configurable: true });
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it.each(
+		everyFlowOn([
+			["root", ["ha"]],
+			["namespace", ["ns", "ha"]]
+		])
+	)("in %s, the assignment to the %s accessor the host defined runs the host's setter", async (_flowName, _shape, flow, memberPath) => {
+		const made = await flow(api, async () => {
+			const wrote = await api.m.setCode(memberPath, 9);
+			return { outcome: wrote.outcome, seen: wrote.seen };
+		});
+		expect(made.outcome).toBe("ok");
+		expect(made.seen).toBe(9);
+		if (memberPath.length === 1) expect(backing.root).toBe(9);
+		else expect(backing.ns).toBe(9);
+	});
+
+	it.each([
+		["run", FLOWS.run],
+		["a full scope", FLOWS.fullScope]
+	])("in %s, a definition naming no half over the root accessor the host defined keeps its setter", async (_flowName, flow) => {
+		const made = await flow(api, async () => {
+			const defined = await api.m.def(["ha"], { enumerable: false });
+			const wrote = await api.m.setCode(["ha"], 11);
+			return { defined, outcome: wrote.outcome, seen: wrote.seen };
+		});
+		expect(made.defined).toBe("ok");
+		expect(made.outcome).toBe("ok");
+		expect(made.seen).toBe(11);
+		expect(backing.root).toBe(11);
+	});
+
+	it.each([
+		["run", FLOWS.run],
+		["a full scope", FLOWS.fullScope]
+	])("in %s, the assignment to the root accessor the host defined with no setter throws a TypeError", async (_flowName, flow) => {
+		const made = await flow(api, async () => {
+			const wrote = await api.m.setCode(["hget"], 9);
+			return { outcome: wrote.outcome, seen: wrote.seen };
+		});
+		expect(made.outcome).toBe("TypeError");
+		expect(made.seen).toBe(1);
+	});
+
+	it("the instance keeps the accessors as it holds them after the rows", async () => {
+		expect(api.ha).toBe(11);
+		expect(api.ns.ha).toBe(9);
+		expect(api.hget).toBe(1);
+	});
+});
+
+describe.each(CONFIGS)(
+	"Context > a definition that lowers the writability of a member the run made takes (#1601) — $name",
+	({ config }) => {
+		let api;
+
+		beforeAll(async () => {
+			api = await slothlet({ ...config, base: BASE, silent: true });
+			await api.m.seed();
+		});
+
+		afterAll(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		it.each(everyFlowOn(BOTH_PATHS))(
+			"in %s, defining the %s member writable then read-only takes and refuses the assignment",
+			async (_flowName, _shape, flow, memberPath) => {
+				const made = await flow(api, async () => {
+					const first = await api.m.def(memberPath, { value: 5, writable: true, enumerable: true, configurable: true });
+					const second = await api.m.def(memberPath, { writable: false });
+					const wrote = await api.m.set(memberPath, 9);
+					const described = await api.m.desc(memberPath);
+					return { first, second, outcome: wrote.outcome, seen: wrote.seen, described };
+				});
+				expect(made.first).toBe("ok");
+				expect(made.second).toBe("ok");
+				expect(made.outcome).toBe("TypeError");
+				expect(made.seen).toBe(5);
+				expect(made.described).toEqual({
+					value: 5,
+					writable: false,
+					enumerable: true,
+					configurable: true,
+					hasGet: false,
+					hasSet: false
+				});
+			}
+		);
+
+		it("the instance keeps the members as it holds them after the rows", async () => {
+			expect(api.w).toBe(1);
+			expect(api.ns.x).toBe(1);
+		});
+	}
+);
+
+describe.each(CONFIGS)(
+	"Context > a write through an object inheriting from the view runs the run's setter (#1601) — $name",
+	({ config }) => {
+		let api;
+
+		beforeAll(async () => {
+			api = await slothlet({ ...config, base: BASE, silent: true });
+			await api.m.seed();
+		});
+
+		afterAll(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		it.each([
+			["root", ["rk"]],
+			["namespace", ["ns", "rk"]]
+		])("in a run, the write through an object inheriting from the %s view runs the accessor", async (label, memberPath) => {
+			const made = await FLOWS.run(api, async () => {
+				const accessor = await api.m.acc(memberPath, 7);
+				const hidden = await api.m.def(memberPath, { enumerable: false });
+				const through = await api.m.recvThrough(memberPath);
+				return { accessor, hidden, through, seen: await api.m.read(memberPath) };
+			});
+			expect(made.accessor).toBe(7);
+			expect(made.hidden).toBe("ok");
+			// The write ran the accessor's setter with the receiver as `this`: nothing landed on the receiver, the member
+			// the holder answers is still the accessor, and the getter reads the value the setter set.
+			expect(made.through).toEqual({ own: false, read: 9, held: { accessor: true, value: undefined } });
+			expect(made.seen).toBe(9);
+		});
+
+		it("the instance keeps the members as it holds them after the rows", async () => {
+			expect(api.w).toBe(1);
+			expect(api.ns.x).toBe(1);
+		});
+	}
+);
+
+describe.each(CONFIGS)("Context > a run's data member over an accessor the host defined keeps the write (#1601) — $name", ({ config }) => {
+	let api;
+	const backing = { root: 1, ns: 1 };
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+		Object.defineProperty(api, "hd", {
+			get: () => backing.root,
+			set: (v) => {
+				backing.root = v;
+			},
+			enumerable: true,
+			configurable: true
+		});
+		Object.defineProperty(api.ns, "hd", {
+			get: () => backing.ns,
+			set: (v) => {
+				backing.ns = v;
+			},
+			enumerable: true,
+			configurable: true
+		});
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it.each(
+		everyFlowOn([
+			["root", ["hd"]],
+			["namespace", ["ns", "hd"]]
+		])
+	)(
+		"in %s, the run's data member over the %s accessor the host defined takes the assignment and runs no setter",
+		async (_flowName, _shape, flow, memberPath) => {
+			const made = await flow(api, async () => {
+				const defined = await api.m.def(memberPath, { value: 5, writable: true, enumerable: true, configurable: true });
+				const wrote = await api.m.set(memberPath, 9);
+				return { defined, outcome: wrote.outcome, seen: wrote.seen };
+			});
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("ok");
+			expect(made.seen).toBe(9);
+			expect(backing.root).toBe(1);
+			expect(backing.ns).toBe(1);
+		}
+	);
+
+	it.each(
+		everyFlowOn([
+			["root", ["hd"]],
+			["namespace", ["ns", "hd"]]
+		])
+	)(
+		"in %s, the run's deletion of the %s accessor the host defined keeps the assignment off the setter",
+		async (_flowName, _shape, flow, memberPath) => {
+			const made = await flow(api, async () => {
+				const removed = await api.m.del(memberPath);
+				const wrote = await api.m.set(memberPath, 9);
+				return { removed, outcome: wrote.outcome, seen: wrote.seen };
+			});
+			expect(made.removed.outcome).toBe("ok");
+			expect(made.outcome).toBe("ok");
+			expect(made.seen).toBe(9);
+			expect(backing.root).toBe(1);
+			expect(backing.ns).toBe(1);
+		}
+	);
+
+	it("the instance keeps the accessors as it holds them after the rows", async () => {
+		expect(api.hd).toBe(1);
+		expect(api.ns.hd).toBe(1);
+	});
+});
+
+describe.each(CONFIGS)("Context > a deletion of a member the run made fixed is refused (#1601) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it.each(everyFlowOn([["namespace", NS_PATH]]))(
+		"in %s, deleting the namespace member the run made fixed is refused as on an object",
+		async (_flowName, _shape, flow, memberPath) => {
+			const made = await flow(api, async () => {
+				const defined = await api.m.def(memberPath, { value: 5, writable: true, enumerable: true, configurable: false });
+				const removed = await api.m.del(memberPath);
+				return { defined, removed, seen: await api.m.read(memberPath), described: await api.m.desc(memberPath) };
+			});
+			expect(made.defined).toBe("ok");
+			expect(made.removed.outcome).toBe("TypeError");
+			expect(made.seen).toBe(5);
+			expect(made.described).toEqual({
+				value: 5,
+				writable: true,
+				enumerable: true,
+				configurable: false,
+				hasGet: false,
+				hasSet: false
+			});
+		}
+	);
+
+	it.each(everyFlowOn([["root", ROOT_PATH]]))(
+		"in %s, the fixed definition of the root member through self is refused, and the member the run deleted stands deleted",
+		async (_flowName, _shape, flow, memberPath) => {
+			const made = await flow(api, async () => {
+				const defined = await api.m.def(memberPath, { value: 5, writable: true, enumerable: true, configurable: false });
+				const removed = await api.m.del(memberPath);
+				return { defined, removed, seen: await api.m.read(memberPath), described: await api.m.desc(memberPath) };
+			});
+			// The shared `self` is no run's to hold a member of fixed, so the fixed definition is refused; the member
+			// the run deletes is the instance's, which takes the deletion, as on an open object.
+			expect(made.defined).toBe("TypeError");
+			expect(made.removed.outcome).toBe("ok");
+			expect(made.seen).toBeUndefined();
+			expect(made.described).toBeNull();
+		}
+	);
+
+	it("the instance keeps the members as it holds them after the rows", async () => {
+		expect(api.w).toBe(1);
+		expect(api.ns.x).toBe(1);
+	});
+});
+
+describe.each(CONFIGS)("Context > a closing the run makes reports its members as a plain object does (#1601) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it.each([
+		["freeze", "a namespace a nested run froze reports its member unwritable", NS_PATH, "ns"],
+		["seal", "a namespace a nested run sealed reports its member as it holds it", NS_PATH, "ns"],
+		["preventExtensions", "a namespace a nested run made non-extensible takes no new key", NS_PATH, "ns"]
+	])("%s: %s", async (kind, _, memberPath, ___place) => {
+		const made = await FLOWS.runInRun(api, async () => {
+			const wrote = await api.m.set(memberPath, 5);
+			// `closeAt` and `takesNewKey` take the member's own path: their `walk` answers the holder of that member.
+			const closed = await api.m.closeAt(memberPath, kind);
+			const described = await api.m.desc(memberPath);
+			const newKey = await api.m.takesNewKey(memberPath, "fresh");
+			return { wrote, closed, described, newKey };
+		});
+		expect(made.wrote.outcome).toBe("ok");
+		expect(made.closed).toBe("ok");
+		if (kind === "freeze") {
+			expect(made.described).toEqual({ value: 5, writable: false, enumerable: true, configurable: false, hasGet: false, hasSet: false });
+		} else if (kind === "seal") {
+			expect(made.described).toEqual({ value: 5, writable: true, enumerable: true, configurable: false, hasGet: false, hasSet: false });
+		} else {
+			// `preventExtensions` takes no new key and changes no member's attributes, as on an object.
+			expect(made.described).toEqual({ value: 5, writable: true, enumerable: true, configurable: true, hasGet: false, hasSet: false });
+		}
+		expect(made.newKey).toBe("TypeError");
+	});
+
+	it.each([
+		["freeze", "a root a run froze is refused, and the root stays as it is"],
+		["seal", "a root a run sealed is refused, and the root stays as it is"],
+		["preventExtensions", "a root a run made non-extensible is refused, and the root stays as it is"]
+	])("%s on the root: %s", async (kind, _) => {
+		const made = await FLOWS.run(api, async () => {
+			const wrote = await api.m.set(["w"], 5);
+			const closed = await api.m.closeSelf(kind);
+			const described = await api.m.desc(["w"]);
+			const newKey = await api.m.takesNewKey([], "fresh");
+			return { wrote, closed, described, newKey };
+		});
+		expect(made.wrote.outcome).toBe("ok");
+		// The shared `self` is every module's to read and no module's to close: the closing is refused, and the root
+		// keeps the members it holds and its extensibility, as it does outside the run.
+		expect(made.closed).toBe("TypeError");
+		expect(made.described).toEqual({ value: 5, writable: true, enumerable: true, configurable: true, hasGet: false, hasSet: false });
+		expect(made.newKey).toBe("ok");
+	});
+
+	it("the instance keeps the members as it holds them after the rows", async () => {
+		expect(api.w).toBe(1);
+		expect(api.ns.x).toBe(1);
+	});
+});
+
+describe.each(CONFIGS)(
+	"Context > a definition over a member the host holds fixed is decided as on an object (#1601) — $name",
+	({ config }) => {
+		let api;
+
+		beforeAll(async () => {
+			api = await slothlet({ ...config, base: BASE, silent: true });
+			await api.m.seed();
+			// The namespace holds its fixed members from its content (see seedFixed): a node's wrapper takes no fixed
+			// definition of the host's after it stands — an accessor's least of all — so the members the host holds
+			// fixed there stand on the object before it is `self.ns`. The root's the api takes as the host's own.
+			await api.m.seedFixed();
+			const accessor = { value: 1 };
+			Object.defineProperty(api, "fw", { value: 1, writable: true, enumerable: true, configurable: false });
+			Object.defineProperty(api, "fro", { value: 1, writable: false, enumerable: true, configurable: false });
+			Object.defineProperty(api, "fa", {
+				get: () => accessor.value,
+				set: (v) => {
+					accessor.value = v;
+				},
+				enumerable: true,
+				configurable: false
+			});
+			Object.defineProperty(api, "ro", { value: 1, writable: false, enumerable: true, configurable: true });
+			Object.defineProperty(api, "acc", {
+				get: () => accessor.value,
+				set: (v) => {
+					accessor.value = v;
+				},
+				enumerable: true,
+				configurable: true
+			});
+		});
+
+		afterAll(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		const FIXED_PATHS = [
+			["root", ["fw"]],
+			["root", ["fro"]],
+			["root", ["fa"]],
+			["namespace", ["ns", "fw"]],
+			["namespace", ["ns", "fro"]],
+			["namespace", ["ns", "fa"]]
+		];
+		/**
+		 * What a definition module code makes through `self` answers at the member's place: at the namespace the member's
+		 * own sources decide it, as on an object. At the root the shared `self` is refused one naming the member fixed —
+		 * it is every module's to read and no run's to hold a member fixed on — whatever the member that stands takes.
+		 * @param {string[]} memberPath - The member's path.
+		 * @param {string} expected - What the namespace answers.
+		 * @returns {string} What the definition answers at the place.
+		 */
+		const fixedDefineAnswer = (memberPath, expected) => (memberPath.length === 1 ? "TypeError" : expected);
+
+		it.each(
+			FIXED_PATHS.filter(([place]) => place === "root").flatMap((path) =>
+				everyFlowOn([path]).map(([flowName, shape, flow]) => [flowName, shape, flow, path])
+			)
+		)(
+			"in %s, a read-only definition with another value over the %s member the host holds fixed is refused",
+			async (_flowName, _shape, flow, [_, memberPath]) => {
+				const made = await flow(api, async () => {
+					const defined = await api.m.def(memberPath, { value: 5, writable: false, enumerable: true, configurable: false });
+					const readNow = await api.m.read(memberPath);
+					return { defined, readNow };
+				});
+				// The shared `self` is every module's to read and no run's to hold a member of the host's fixed: the
+				// definition naming the member fixed is refused outright, and the member keeps the value it holds.
+				expect(made.defined).toBe("TypeError");
+				expect(made.readNow).toBe(1);
+			}
+		);
+		// At the namespace the same definition is decided against the member as the node's version records report it:
+		// every member they keep is answered configurable, so a member the content holds fixed stands configurable to
+		// the run until a run of its own fixes it — a definition naming another value then takes as on an object over
+		// a configurable member, and nothing of it reaches the instance. The member a run fixes itself is decided as
+		// this round's rule holds it (the rows here and the rows for the member the run made fixed).
+		//
+		// Each flow fixes a member of its own: a member one run fixes stays fixed on the shell the later runs read
+		// through, so a member an earlier flow fixed would refuse the fixing here.
+		const RUN_FIXED_OF = {
+			run: "fa",
+			"a full scope": "fb",
+			"a run nested in a run": "fc",
+			"a full scope nested in a run": "fd"
+		};
+		const runFixedOn = (prefix) =>
+			everyFlowOn([["namespace", ["ns", "x"]]]).map(([flowName, shape, flow]) => [
+				flowName,
+				shape,
+				flow,
+				["ns", prefix + RUN_FIXED_OF[flowName]]
+			]);
+
+		it.each(runFixedOn("r"))(
+			"in %s, a read-only definition with another value over the namespace member the run made fixed is refused",
+			async (_flowName, _shape, flow, memberPath) => {
+				const made = await flow(api, async () => {
+					const fixed = await api.m.def(memberPath, { value: 1, writable: false, enumerable: true, configurable: false });
+					const defined = await api.m.def(memberPath, { value: 5, writable: false, enumerable: true, configurable: false });
+					const readNow = await api.m.read(memberPath);
+					return { fixed, defined, readNow };
+				});
+				// The member the run's own fixing definition holds stands read-only in the record: a definition naming
+				// another value is refused, as on an object holding it so — the shell holds the member the run fixed,
+				// and the refusal answers as the engine's TypeError (#1601).
+				expect(made.fixed).toBe("ok");
+				expect(made.defined).toBe("TypeError");
+				expect(made.readNow).toBe(1);
+			}
+		);
+
+		it.each(runFixedOn("rw"))(
+			"in %s, a definition with another value over the namespace member the run made fixed writable takes",
+			async (_flowName, _shape, flow, memberPath) => {
+				const made = await flow(api, async () => {
+					const fixed = await api.m.def(memberPath, { value: 1, writable: true, enumerable: true, configurable: false });
+					const defined = await api.m.def(memberPath, { value: 5, writable: false, enumerable: true, configurable: false });
+					const readNow = await api.m.read(memberPath);
+					const wrote = await api.m.set(memberPath, 9);
+					return { fixed, defined, readNow, outcome: wrote.outcome, seen: wrote.seen };
+				});
+				// A member the run fixed and holds writable takes a definition naming another value and lowering the
+				// writability, as on an object holding it so: the value changes and the member stands non-writable, and
+				// the assignment after it is refused (#1601).
+				expect(made.fixed).toBe("ok");
+				expect(made.defined).toBe("ok");
+				expect(made.readNow).toBe(5);
+				expect(made.outcome).toBe("TypeError");
+				expect(made.seen).toBe(5);
+			}
+		);
+
+		it.each(
+			everyFlowOn([
+				["root", ["fw"]],
+				["namespace", ["ns", "fw"]]
+			])
+		)(
+			"in %s, a partial fixed definition over the %s member the host holds fixed writable takes",
+			async (_flowName, _shape, flow, memberPath) => {
+				const made = await flow(api, async () => {
+					const defined = await api.m.def(memberPath, { writable: true, configurable: false });
+					const readNow = await api.m.read(memberPath);
+					const wrote = await api.m.set(memberPath, 9);
+					return { defined, readNow, outcome: wrote.outcome, seen: wrote.seen };
+				});
+				expect(made.defined).toBe(fixedDefineAnswer(memberPath, "ok"));
+				expect(made.readNow).toBe(1);
+				// The write answers on the member that stands: at the root the definition was refused, so the host's fixed
+				// writable member takes the assignment, as it does outside the run.
+				expect(made.outcome).toBe("ok");
+				expect(made.seen).toBe(9);
+			}
+		);
+
+		it.each(
+			everyFlowOn([
+				["root", ["fw"]],
+				["namespace", ["ns", "fw"]]
+			])
+		)(
+			"in %s, a full fixed definition over the %s member the host holds fixed writable takes",
+			async (_flowName, _shape, flow, memberPath) => {
+				const made = await flow(api, async () => {
+					const defined = await api.m.def(memberPath, { value: 1, writable: true, enumerable: true, configurable: false });
+					const readNow = await api.m.read(memberPath);
+					return { defined, readNow };
+				});
+				expect(made.defined).toBe(fixedDefineAnswer(memberPath, "ok"));
+				expect(made.readNow).toBe(1);
+			}
+		);
+
+		it.each(
+			everyFlowOn([
+				["root", ["fw"]],
+				["namespace", ["ns", "fw"]]
+			])
+		)(
+			"in %s, a definition that lowers the writability over the %s member the host holds fixed writable takes",
+			async (_flowName, _shape, flow, memberPath) => {
+				const made = await flow(api, async () => {
+					const defined = await api.m.def(memberPath, { writable: false });
+					const readNow = await api.m.read(memberPath);
+					const wrote = await api.m.set(memberPath, 9);
+					return { defined, readNow, outcome: wrote.outcome, seen: wrote.seen };
+				});
+				// The definition names no configurability, so the shared `self` at the root takes it as any other: a
+				// definition that lowers the writability takes over a member that stands fixed writable, as on an object.
+				expect(made.defined).toBe("ok");
+				expect(made.readNow).toBe(1);
+				expect(made.outcome).toBe("TypeError");
+				expect(made.seen).toBe(1);
+			}
+		);
+
+		it.each(
+			everyFlowOn([
+				["root", ["fw"]],
+				["namespace", ["ns", "fw"]]
+			])
+		)(
+			"in %s, the descriptor after a write on the %s member the host holds fixed writable reads, as on an object",
+			async (_flowName, _shape, flow, memberPath) => {
+				const made = await flow(api, async () => {
+					const wrote = await api.m.set(memberPath, 9);
+					const described = await api.m.descriptor(memberPath);
+					return { outcome: wrote.outcome, seen: wrote.seen, described };
+				});
+				// The write is answered as the member that stands takes it, and the description after it reads the member
+				// the write left, with no proxy invariant error answering a read of it (#1497): the value is the write's
+				// and the member stays writable. The member the record holds fixed stands so to the write rules; the
+				// descriptor read through the module's `self` reports every member configurable (the self's own target
+				// holds none of the members, so a fixed one cannot be reported there), and the run view reports it fixed
+				// from the shell it holds it on — the configurable-only difference the #1497 review leaves out of its
+				// findings, on next too.
+				expect(made.outcome).toBe("ok");
+				expect(made.seen).toBe(9);
+				expect(made.described).toEqual({
+					kind: "data",
+					value: 9,
+					writable: true,
+					enumerable: true,
+					configurable: true,
+					hasGet: false,
+					hasSet: false
+				});
+			}
+		);
+
+		it.each(
+			everyFlowOn([
+				["root", ["ro"]],
+				["namespace", ["ns", "ro"]],
+				["root", ["acc"]],
+				["namespace", ["ns", "acc"]]
+			])
+		)(
+			"in %s, the run's fixing definition over the %s member the host holds configurable takes",
+			async (_flowName, _shape, flow, memberPath) => {
+				const made = await flow(api, async () => {
+					const defined = await api.m.def(memberPath, { configurable: false });
+					const readNow = await api.m.read(memberPath);
+					return { defined, readNow };
+				});
+				expect(made.defined).toBe(fixedDefineAnswer(memberPath, "ok"));
+				expect(made.readNow).toBe(1);
+			}
+		);
+
+		it("a sloppy write to the fixed read-only root member a rule denies answers PERMISSION_DENIED", async () => {
+			const denied = await slothlet({
+				...CONFIGS[0].config,
+				base: BASE,
+				silent: true,
+				permissions: {
+					mode: "on",
+					policy: "allow",
+					rules: [{ caller: "m.setCodeSloppy", target: "fro:write", effect: "deny" }]
+				}
+			});
+			try {
+				await denied.m.seed();
+				// The member the host holds read-only: the write rule denies writing it, so the module's sloppy write
+				// meets the deny before the member's own refusal answers.
+				Object.defineProperty(denied, "fro", { value: 1, writable: false, enumerable: true, configurable: false });
+				const made = await denied.slothlet.context.run({}, async () => {
+					const wrote = await denied.m.setCodeSloppy(["fro"], 9);
+					return { outcome: wrote.outcome, seen: wrote.seen };
+				});
+				expect(made.outcome).toBe("PERMISSION_DENIED");
+				expect(made.seen).toBe(1);
+			} finally {
+				await denied?.slothlet.shutdown();
+			}
+		});
+
+		it("the instance keeps the fixed members as it holds them after the rows", async () => {
+			expect(Object.getOwnPropertyDescriptor(api, "fw")?.configurable).toBe(false);
+			expect(Object.getOwnPropertyDescriptor(api, "fro")?.configurable).toBe(false);
+			expect(Object.getOwnPropertyDescriptor(api, "fa")?.configurable).toBe(false);
+			expect(api.fw).toBe(1);
+			expect(api.fro).toBe(1);
+			expect(api.fa).toBe(1);
+		});
+	}
+);
+
+describe.each(CONFIGS)(
+	"Context > the run's record for a key stays one entry however many writes it makes (#1601) — $name",
+	({ config }) => {
+		let api;
+
+		beforeAll(async () => {
+			api = await slothlet({ ...config, base: BASE, silent: true });
+			await api.m.seed();
+		});
+
+		afterAll(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		it("a thousand writes to a member leave one layer for it at the root and in the namespace", async () => {
+			const made = await FLOWS.run(api, async () => {
+				const rootSeen = await api.m.setMany(["w"], 1000);
+				const nsSeen = await api.m.setMany(["ns", "x"], 1000);
+				const sl = resolveWrapper(api.m.seed).____slothlet;
+				const record = sl.contextManager.tryGetContext(sl.instanceID)?.[RUN_COPY];
+				const run = record?.[RUN_SELF];
+				const rootLayers = run?.writes?.get("");
+				const nsLayers = run?.writes?.get("ns");
+				return { rootSeen, nsSeen, rootLayers, nsLayers };
+			});
+			expect(made.rootSeen).toBe(999);
+			expect(made.nsSeen).toBe(999);
+			expect(made.rootLayers?.size).toBe(1);
+			expect(made.rootLayers?.get("w")?.descriptor).toEqual({ value: 999, writable: true, enumerable: true, configurable: true });
+			expect(made.nsLayers?.size).toBe(1);
+			expect(made.nsLayers?.get("x")?.descriptor).toEqual({ value: 999, writable: true, enumerable: true, configurable: true });
+		});
+
+		it("a thousand definitions leave one layer for the member", async () => {
+			const made = await FLOWS.run(api, async () => {
+				for (let index = 0; index < 1000; index++)
+					await api.m.def(["w"], { value: index, writable: true, enumerable: true, configurable: true });
+				const sl = resolveWrapper(api.m.seed).____slothlet;
+				const record = sl.contextManager.tryGetContext(sl.instanceID)?.[RUN_COPY];
+				const run = record?.[RUN_SELF];
+				const rootLayers = run?.writes?.get("");
+				return { rootLayers };
+			});
+			expect(made.rootLayers?.size).toBe(1);
+			expect(made.rootLayers?.get("w")?.descriptor).toEqual({ value: 999, writable: true, enumerable: true, configurable: true });
+		});
 	}
 );
