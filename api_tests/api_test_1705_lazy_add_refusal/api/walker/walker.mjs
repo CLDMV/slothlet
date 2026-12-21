@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T18:33:53-08:00 (1797820433)
+ *	@Last modified time: 2026-12-20T18:58:25-08:00 (1797821905)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -79,7 +79,17 @@ export default {
 					else if (kind === "lateCatch") {
 						const call = self.secret.peek();
 						setTimeout(() => call.catch(() => {}), 5);
-					}
+					} else if (kind === "followHang")
+						// The maker's catch records the refusal and hands back a promise that never settles: the
+						// chain's end is the maker's own, and nothing of the walk's is to wait for it past the
+						// instance's end.
+						void self.secret.peek().catch(() => new Promise(() => {}));
+					else if (kind === "followThrow")
+						// The maker's catch records the refusal by throwing its own: the chain's end rejects with
+						// an error that is not the call's refusal, as plain JavaScript's own chain would.
+						void self.secret.peek().catch(() => {
+							throw new Error("follow-x");
+						});
 				}
 				return target[key];
 			}

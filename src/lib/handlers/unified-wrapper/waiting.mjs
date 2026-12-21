@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T17:38:24-08:00 (1797817104)
+ *	@Last modified time: 2026-12-20T18:58:25-08:00 (1797821905)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -588,10 +588,28 @@ async function endWalkCalls(slothlet, window) {
 				for (let ofIndex2 = 0, ofList2 = entry.derived; ofIndex2 < ofList2.length; ofIndex2++) {
 					const derived = ofList2[ofIndex2];
 					if (foreignReactionSeen(derived)) continue;
+					// The follow waits the way a load waits: the wait is registered with the instance, so a
+					// shutdown settles it — and the add with it — instead of a chain the maker never finished
+					// holding the add past the instance's end (#1724). The bridge is the native `then`, as
+					// slothlet's own: a reaction the waiting layer's own registry does not follow, so following
+					// a promise it tracks does not hand it the promise this wait itself derives (#1724).
+					let ___followReject = null;
+					const ___followed = new Promise((resolve, reject) => {
+						___followReject = reject;
+						ownReaction(PrototypeFunctions.Promise.then, derived, resolve, reject);
+					});
+					const ___unregister = slothlet.___registerEndedWaiter({ promise: ___followed, reject: ___followReject });
+					ownReaction(PrototypeFunctions.Promise.then, ___followed, ___unregister, ___unregister);
 					try {
-						await ownAwaitable(derived, undefined);
+						await ___followed;
 					} catch (error) {
+						// The instance shut the wait down: nothing of the maker's chain is the walk's to take.
+						if (error?.code === "INSTANCE_SHUT_DOWN") break;
 						if (Objects.is(error, cause)) taken = true;
+						// A rejection that is not the call's refusal is not the close's to absorb: plain
+						// JavaScript would report the maker's own chain unhandled, so the follow hands it back
+						// to the engine unobserved rather than hiding it (#1724).
+						else void Promises.reject(error);
 					}
 				}
 				if (taken) refusal = refusal ?? cause;
