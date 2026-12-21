@@ -7582,7 +7582,6 @@ export class ApiManager extends ComponentBase {
 			}
 			const originalCollisionMode = wrapper.____slothletInternal.state.collisionMode;
 			wrapper.____slothletInternal.state.collisionMode = "replace";
-			this.slothlet.____unitReload = (this.slothlet.____unitReload ?? 0) + 1;
 			try {
 				const previousImpl = wrapper.____slothletInternal.impl;
 				await this._applyScopedImpl(wrapper, path, impl, moduleID, {
@@ -7593,10 +7592,10 @@ export class ApiManager extends ComponentBase {
 					placement: scope.placement,
 					keep: plan.keep,
 					// The nodes the unit rebuilds stay the nodes: a reference held to one still reaches the reloaded node, in lazy mode too.
-					reuse: true
+					reuse: true,
+					unitReload: true
 				});
 			} finally {
-				this.slothlet.____unitReload--;
 				wrapper.____slothletInternal.state.collisionMode = originalCollisionMode;
 			}
 			// A node that held a function and holds none now is a namespace (or an array): its proxy is the shell a fresh load
@@ -8562,6 +8561,7 @@ export class ApiManager extends ComponentBase {
 	 *   (from `_foreignPlacement`).
 	 * @param {Set<string>|null} [scope.keep] - Keys of this level a reload of a path does not rebuild (#1449): set aside whole.
 	 * @param {boolean} [scope.reuse=false] - Reuse the child nodes already there, in lazy mode too (a reload of a path, #1449).
+	 * @param {boolean} [scope.unitReload=false] - True for a reload of a path: a node of a file it no longer finds is taken off as a removal.
 	 * @returns {Promise<void>}
 	 * @private
 	 */
@@ -8570,7 +8570,7 @@ export class ApiManager extends ComponentBase {
 		apiPath,
 		implForReload,
 		moduleID,
-		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement, keep = null, reuse = false }
+		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement, keep = null, reuse = false, unitReload = false }
 	) {
 		// Another module replaced this whole namespace (forceOverwrite / a "replace" add) and still holds it:
 		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
@@ -8649,7 +8649,7 @@ export class ApiManager extends ComponentBase {
 		// reload's set drops it and restored with the impl (the set's own clear drops what the node held, #1159).
 		const adoptedCallableBefore = wrapper.____slothletInternal.adoptedCallableFrom;
 
-		wrapper.___setImpl(implForReload, moduleID, reuse, true, forceReplace);
+		wrapper.___setImpl(implForReload, moduleID, reuse, true, unitReload);
 
 		if (split && MapMethods.size(split.foreign) + MapMethods.size(split.shared) > 0) this._reattachSetAsideChildren(wrapper, split);
 		if (keepForeignCallable) {
