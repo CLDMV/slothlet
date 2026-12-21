@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T23:52:32-08:00 (1797839552)
+ *	@Last modified time: 2026-12-21T00:58:24-08:00 (1797843504)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -776,7 +776,11 @@ function keepRootWrites(api, writes, sameApi = false, since = undefined) {
 		const descriptor = writes[index][1];
 		if (sameApi && rootChangedSince(api, key, since)) continue;
 		// A record read with the writes means the api object has records: only whether it is still the current one is read.
-		if (sameApi && writes[index][2] !== undefined && MapMethods.get(WeakMapMethods.get(ROOT_WRITERS, api), key) !== writes[index][2])
+		if (
+			sameApi &&
+			writes[index][2] !== undefined &&
+			MapMethods.get(WeakMapMethods.get(ROOT_WRITERS, api) ?? EMPTY_WRITERS, key) !== writes[index][2]
+		)
 			continue;
 		const current = Reflect.getOwnPropertyDescriptor(api, key);
 		if (current !== undefined && !current.configurable) continue;
@@ -1480,7 +1484,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	if (op === "set") {
 		// A node's proxy a write hands in that was made for this very path (the api manager stores a member it
 		// just wrapped through this trap) is the member's own node: stored as it is. A node's proxy of another
-		// path (`api.held = api.m.def`) is held as a node fronting it (#1394 round 3).
+		// path (`api.held = api.m.def`) is held as a node fronting it (#1394).
 		const arriving = resolveWrapper(value);
 		const ownNode = arriving !== null && typeof prop === "string" && arriving.____slothletInternal.apiPath === prop;
 		stored = ownNode ? value : (rootMemberNode(slothlet, prop, value) ?? value);
@@ -1498,7 +1502,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		const unchanged = fixedCurrent !== undefined && "value" in fixedCurrent && Objects.is(fixedCurrent.value, value);
 		if (!configurable && !writable && !unchanged) refuseFixedObjectDefinition(slothlet, "", prop, value);
 		// A node's proxy a definition hands in that was made for this very path is the member's own node: held as
-		// it is. A node's proxy of another path is held as a node fronting it (#1394 round 3).
+		// it is. A node's proxy of another path is held as a node fronting it (#1394).
 		const arriving = resolveWrapper(value);
 		const own = arriving !== null && typeof prop === "string" && arriving.____slothletInternal.apiPath === prop;
 		const node = (configurable || writable) && !own ? rootMemberNode(slothlet, prop, value) : null;
@@ -1568,7 +1572,9 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// A member the host creates is the root module's (#1717): once #1690 lands, a create with no writer records the root
 	// module here, through ApiManager#hostWriteOwnerOf.
 	if (placed?.created) apiManager.recordCreated([prop], placed.owner, value);
-	noteRootWrite(slothlet, api, prop, true);
+	// A write that left no member the api holds (a `__proto__` set, answered by the inherited setter) notes no record:
+	// there is no member for a reload to keep or a later write to replace (#1717).
+	if (held !== undefined) noteRootWrite(slothlet, api, prop, true);
 	// The module that wrote the member (null for the host), and the add that had placed the key by then: a write over a key
 	// an add placed counts only when no add placed the key after it (see deleteRootMember).
 	let writerModule = null;

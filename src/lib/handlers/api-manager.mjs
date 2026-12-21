@@ -947,7 +947,7 @@ export class ApiManager extends ComponentBase {
 			this.assertOwnedWrite(parts, writer);
 		}
 		// A view `self` handed out stands for its node: the node is what is stored (#625) — a captured view
-		// included, a permission-gated one too (#1394 round 3): reads and writes through the member are the
+		// included, a permission-gated one too (#1394): reads and writes through the member are the
 		// node's own, its traps deciding.
 		value = unwrapStoredView(value);
 		// The modules recorded at a member at the top of the api before the write, read before the node built for it below
