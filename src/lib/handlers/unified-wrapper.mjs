@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T08:43:35-08:00 (1797785015)
+ *	@Last modified time: 2026-12-20T22:07:37-08:00 (1797833257)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1598,6 +1598,12 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.lazyProxyTraps = null;
 		// A settled lazy node's lazy proxy, kept by ___settleLazyProxy() for ___unsettleLazyProxy(); null otherwise.
 		internal.settledFrom = null;
+		// The handler and installed traps of whichever proxy the node holds now, for ___downgradeToObjectProxy() (#1449).
+		internal.shellHandler = null;
+		internal.shellTraps = null;
+		// Set by a reload of a path that resets a callable node to unloaded: the value it loads next decides whether the node
+		// stays callable (#1449).
+		internal.downgradeOnLoad = false;
 
 		// No clone WITHIN a wrap-on-set-grafted subtree (`deferChildAdopt`, #340): initialImpl
 		// becomes the wrapper's live impl reference verbatim, so a `self.X = obj` assignment (and

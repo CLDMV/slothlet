@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:10:44-08:00 (1797804644)
+ *	@Last modified time: 2026-12-20T22:07:30-08:00 (1797833250)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4195,7 +4195,13 @@ export class ApiBuilder extends ComponentBase {
 							? (fn, args) =>
 									slothlet.contextManager.runInContext(slothlet.instanceID, fn, null, args, currentWrapper, true, false, ceiling)
 							: null;
-						permissionManager.registerPrincipal(name, definition, claimants, invoke);
+						permissionManager.registerPrincipal(
+							name,
+							definition,
+							claimants,
+							invoke,
+							currentWrapper?.____slothletInternal?.filePath ?? null
+						);
 
 						recordOperation(slothlet, {
 							type: "registerPrincipal",

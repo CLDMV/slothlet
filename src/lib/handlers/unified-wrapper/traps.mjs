@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T06:19:00-08:00 (1797689940)
+ *	@Last modified time: 2026-12-20T22:07:36-08:00 (1797833256)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6165,6 +6165,10 @@ export function TrapsLayer(Base) {
 				WeakMapMethods.set(NODE_TARGETS, wrapper, proxyTarget);
 				if (Arrays.isArray(proxyTarget)) adoptArrayIntegrity(wrapper);
 				else adoptObjectIntegrity(wrapper);
+				// Kept whatever the proxy's target: a reload that takes a callable node's function away builds the object shell
+				// from the same handler (#1449, see ___downgradeToObjectProxy).
+				wrapper.____slothletInternal.shellHandler = proxyHandler;
+				wrapper.____slothletInternal.shellTraps = proxyTraps;
 				// Kept only for a proxy that is not callable yet: ___upgradeToCallableProxy() builds the callable
 				// replacement from the same handler and re-points these traps at it (#533).
 				if (typeof proxyTarget !== "function") {
