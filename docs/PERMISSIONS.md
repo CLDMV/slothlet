@@ -2017,6 +2017,27 @@ A scoped `api.slothlet.api.reload(...)` does not itself clear the resolved cache
 
 ---
 
+## Unread Getters — a Function Nobody Can Name
+
+A module can hand out a function that is no member of any api: a closure it holds, returned from one of its members. Slothlet cannot name that function, so no rule of a caller reaches it through its own path. When such a function is **called** (or handed on as an argument, nested in an object or array too) and a rule denies the caller an **unread getter** of the module that handed the function out, slothlet runs that getter once — as its own module, not through the caller's check, the way a read of it as the module would — and records what it answered at the getter's path. If the answer is the function being called, the call is decided by the getter's path, and the rule that denies the caller that path refuses the call.
+
+Nothing of the module's runs to find its unread getters: they are listed from the ownership stack's record of the module's mounts and from member descriptors alone — an accessor the node holds as its own member, one the object it fronts holds along its prototype (a class instance's accessor), and what a getter beneath another getter answers. **No getter runs at load, add or reload, and none runs when no rule, for any caller, could refuse one of the module's unread getters.** What a caller was told is remembered per caller until a rule changes, the module's code does, or a read of the module records what a getter answered.
+
+A getter that throws answers nothing: the call is refused with `PERMISSION_DENIED` — never the getter's own error — and the message names the getter that threw by its path, so the cause can be found. While its answer is unknown, every function of that module slothlet cannot name is refused to that caller, and the getter is not run again. Once a read of the module answers, the answer decides, as it would for the same function held as data.
+
+A getter that answers a promise is not followed: the promise was ours to leave alone, and its rejection is ours to mark handled, so the run of the getter no reader asked for never ends a process. A reader the rules allow still gets the rejection.
+
+After a reload the module's nodes are kept and their code is replaced, so the new getter counts: what the previous getter ran or answered decides no more, and the getter the node holds now runs once, to the same rules.
+
+Two limits, by design:
+
+- A getter that answers something different each time is known by **its latest answer**. The recorded answer stands until the module's code is another's or a read answers; what the getter would answer _now_ is not asked again.
+- A `.bind()` copy of a function is **not recognised** as the function it binds: the copy is a function of its own nobody can name. The getter behind the original still runs to decide such a call, and the copy itself runs — the refusal a rule asks for lands on the original, never on the copy.
+
+Ownership facts — which module holds which path — live in the ownership stack; what a getter ran and what a caller was told live in the permission manager's own state, never in a separate ownership list.
+
+---
+
 ## Multi-Instance Isolation
 
 Each slothlet instance creates its own `PermissionManager` with its own rules, caches, and config. Two instances with different permission configurations operate completely independently:

@@ -2735,11 +2735,16 @@ function handedCallArguments(args) {
  * @param {ArrayLike<*>|null|undefined} args - The call's arguments.
  * @param {object|null} [slothlet=null] - The instance whose modules' copies of its leaf files count as well (see
  *   {@link leafOfCopy}), and whose `permissions.search` bounds the search.
+ * @param {Array<object>|null} [unresolved=null] - When given, the functions slothlet cannot name that the call is
+ *   handed are pushed here, each with the module that handed it out (#1606): the unread getters of that module
+ *   decide what the caller may do with it. Decided by the crossings the call is handed, so nothing of the caller's
+ *   runs.
  * @returns {Array<object>|null} The wrappers, or null when there are none.
  * @internal
  */
-function handedLeafFunctions(thisArg, args, slothlet = null) {
+function handedLeafFunctions(thisArg, args, slothlet = null, unresolved = null) {
 	let found = null;
+	const seenUnresolved = unresolved === null ? null : new Set();
 	const budget = { remaining: searchProperties(slothlet) };
 	const visit = (value, depth) => {
 		if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
@@ -2748,7 +2753,16 @@ function handedLeafFunctions(thisArg, args, slothlet = null) {
 		if (typeof value === "function") {
 			// A module's copy of a leaf's function (see leafOfCopy) is the leaf's function as well.
 			const wrapper = trustedRootOwn.implWrapperOf(value, slothlet) ?? (slothlet === null ? null : leafOfCopy(slothlet, value));
-			if (wrapper) listPush((found ??= []), wrapper);
+			if (wrapper) {
+				listPush((found ??= []), wrapper);
+				return;
+			}
+			// A function slothlet cannot name (#1606): the unread getters of the module that handed it out decide what
+			// the caller may do with it. The call's gate finds the handing module from what the value crossed out as.
+			if (unresolved !== null && !SetMethods.has(seenUnresolved, value)) {
+				SetMethods.add(seenUnresolved, value);
+				listPush(unresolved, value);
+			}
 			return;
 		}
 		if (
