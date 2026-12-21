@@ -8782,7 +8782,9 @@ export class ApiManager extends ComponentBase {
 						// fresh impl but never applied it — a silent no-op that left old code running (#91).
 						// (___setImpl replaces unconditionally, so the prior collision-mode toggle here
 						// was a no-op and was removed.)
-						resolveWrapper(existingAtKey).___setImpl(implForReload, moduleID);
+						// The children this rebuild adopts are the module's (#525), as a mount's rebuild makes them, so its
+						// adoption reuses the nodes at the paths it covers instead of building over them (#1446).
+						resolveWrapper(existingAtKey).___setImpl(implForReload, moduleID, false, true);
 
 						// Restore custom properties
 						this._restoreCustomProperties(existingAtKey, customProps);
