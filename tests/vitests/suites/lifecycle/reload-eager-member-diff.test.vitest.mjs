@@ -1,0 +1,523 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/lifecycle/reload-eager-member-diff.test.vitest.mjs
+ *	@Date: 2026-12-21T00:00:00-08:00 (1797840000)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-21T14:52:37-08:00 (1797893557)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A reload answers each key against the fresh value: keep, replace or drop (#1427).
+ *
+ * @description
+ * A reload walks the keys the fresh value has, in its order, then the keys the node still holds that the
+ * fresh value lacks, and keeps, replaces or drops each one — nothing is cleared first. The rows hold the
+ * key order, the kind table (a node is reused only when the fresh value is the same kind) and the shapes
+ * beside them — frozen and closed nodes, symbols and hidden members, a dropped member that comes back, a
+ * root file, a callable folder's siblings, a non-configurable member, a run open across the reload and
+ * the `name`/`length` rule — against a plain-JS twin or the full reload as the reference. Eager and lazy,
+ * async and live.
+ *
+ * @module tests/vitests/suites/lifecycle/reload-eager-member-diff
+ */
+
+import path from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { describe, it, expect, afterEach } from "vitest";
+import slothlet from "@cldmv/slothlet";
+import { makeTestTmpDirSync } from "../../setup/test-fixtures-tmp.mjs";
+
+const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
+const RELOADS = [
+	["the path", (api) => api.slothlet.api.reload("ns.m")],
+	["the parent", (api) => api.slothlet.api.reload("ns")],
+	["everything", (api) => api.slothlet.reload()]
+];
+
+describe.each(CONFIGS)("a reload keeps, replaces or drops each member against the fresh value ($mode, $runtime)", ({ mode, runtime }) => {
+	let api = null;
+	let root = null;
+	let fresh = 0;
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+		if (root) rmSync(root, { recursive: true, force: true });
+		root = null;
+	});
+
+	/**
+	 * Write a folder of files and load it.
+	 * @param {Record<string, string>} files - File name under `ns` to source.
+	 * @returns {Promise<string>} The `ns` folder's path.
+	 */
+	async function boot(files) {
+		root = makeTestTmpDirSync("reload-eager-member-diff");
+		const dir = path.join(root, "ns");
+		mkdirSync(dir, { recursive: true });
+		for (const [name, source] of Object.entries(files)) writeFileSync(path.join(dir, name), source);
+		api = await slothlet({ base: root, mode, runtime, silent: true });
+		await api.ns;
+		return dir;
+	}
+
+	/**
+	 * A freshly imported file's exports: the plain-JS answer for the file as it stands now.
+	 * @param {string} dir - The folder.
+	 * @param {string} name - The file.
+	 * @returns {Promise<object>} The module namespace.
+	 */
+	async function plain(dir, name) {
+		fresh += 1;
+		return import(`${path.join(dir, name)}?plain=${fresh}`);
+	}
+
+	/**
+	 * Rewrite one file of the `ns` folder and reload its path.
+	 * @param {string} dir - The folder.
+	 * @param {string} name - The file.
+	 * @param {string} source - The new source.
+	 * @param {string} reloadPath - The path to reload.
+	 * @returns {Promise<void>}
+	 */
+	async function rewrite(dir, name, source, reloadPath) {
+		await write(dir, name, source);
+		await api.slothlet.api.reload(reloadPath);
+	}
+
+	/**
+	 * The node at `ns.m`, materialized: reads and writes go through the api's own chain, and after a reload
+	 * the node is loaded again before anything reads it.
+	 * @returns {Promise<object>} The node.
+	 */
+	async function node() {
+		await api.ns.m;
+		return api.ns.m;
+	}
+
+	/**
+	 * Rewrite the `m.mjs` file of the `ns` folder.
+	 * @param {string} dir - The folder.
+	 * @param {string} source - The new source.
+	 * @returns {Promise<void>}
+	 */
+	async function write(dir, source) {
+		writeFileSync(path.join(dir, "m.mjs"), source);
+	}
+
+	describe.each(RELOADS)("key order after a reload of %s", (_label, reload) => {
+		it("a member that stays, a new one and a swap answer the fresh file's order", async () => {
+			const dir = await boot({ "m.mjs": "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n" });
+			await node();
+			await write(dir, "export const a = 9;\nexport const b = 8;\nexport const c = 7;\n");
+			await reload(api);
+			expect(Object.keys(await node())).toEqual(["a", "b", "c"]);
+			await write(dir, "export const a = 1;\nexport const n = 2;\nexport const c = 3;\n");
+			await reload(api);
+			expect(Object.keys(await node())).toEqual(["a", "n", "c"]);
+			await write(dir, "export const c = 1;\nexport const a = 2;\n");
+			await reload(api);
+			expect(Object.keys(await node())).toEqual(["c", "a"]);
+		});
+
+		it("a dropped member is gone, and one the file brings back is at the file's place", async () => {
+			const dir = await boot({ "m.mjs": "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n" });
+			await node();
+			await write(dir, "export const a = 1;\nexport const c = 3;\n");
+			await reload(api);
+			expect(Object.keys(await node())).toEqual(["a", "c"]);
+			await write(dir, "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n");
+			await reload(api);
+			expect(Object.keys(await node())).toEqual(["a", "b", "c"]);
+		});
+
+		it("a write over a file member keeps the member's own place", async () => {
+			const dir = await boot({ "m.mjs": "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n" });
+			(await node()).b = "W";
+			expect(Object.keys(await node())).toEqual(["a", "b", "c"]);
+			await write(dir, "export const a = 9;\nexport const b = 8;\nexport const c = 7;\n");
+			await reload(api);
+			expect((await node()).b).toBe("W");
+			expect(Object.keys(await node())).toEqual(["a", "b", "c"]);
+		});
+
+		it("a write of a member the file does not have goes after the file's members, in the order written", async () => {
+			const dir = await boot({ "m.mjs": "export const a = 1;\n" });
+			const written = await node();
+			written.zz = 1;
+			written.yy = 2;
+			await write(dir, "export const a = 9;\n");
+			await reload(api);
+			const read = await node();
+			expect(read.zz).toBe(1);
+			expect(read.yy).toBe(2);
+			expect(Object.keys(read)).toEqual(["a", "zz", "yy"]);
+		});
+
+		it("a write over a member the file then drops stays, after the file's members", async () => {
+			const dir = await boot({ "m.mjs": "export const a = 1;\nexport const b = 2;\n" });
+			(await node()).b = "W";
+			await write(dir, "export const a = 9;\n");
+			await reload(api);
+			const read = await node();
+			expect(read.b).toBe("W");
+			expect(Object.keys(read)).toEqual(["a", "b"]);
+		});
+
+		it("a member the host wrote that the file later gains stays after the file's members", async () => {
+			const dir = await boot({ "m.mjs": "export const a = 1;\n" });
+			const written = await node();
+			written.zz = 1;
+			await write(dir, "export const zz = 2;\nexport const a = 9;\n");
+			await reload(api);
+			// The plain-JS twin answers the file's place (`["zz", "a"]`); every mode answers after the file's
+			// members, so the row holds to that — the design's own left-as-it-is difference.
+			const twin = await plain(dir, "m.mjs");
+			const read = await node();
+			expect(Object.keys(twin)).toEqual(["zz", "a"]);
+			expect(read.zz).toBe(1);
+			expect(Object.keys(read)).toEqual(["a", "zz"]);
+		});
+
+		it("two host writes over two reloads keep the order written", async () => {
+			const dir = await boot({ "m.mjs": "export const a = 1;\n" });
+			const first = await node();
+			first.k1 = 1;
+			await write(dir, "export const a = 9;\n");
+			await reload(api);
+			(await node()).k2 = 2;
+			await write(dir, "export const a = 8;\n");
+			await reload(api);
+			const read = await node();
+			expect(read.k1).toBe(1);
+			expect(read.k2).toBe(2);
+			// A path or parent reload of an eager node answers the order written, as plain JS does; the full
+			// reload and lazy swap the two, as they do today.
+			expect(Object.keys(read)).toEqual(_label === "everything" || mode === "lazy" ? ["a", "k2", "k1"] : ["a", "k1", "k2"]);
+		});
+
+		it("a member the host deleted stays gone while the file holds it, and comes back at the file's place when the file brings it back", async () => {
+			const dir = await boot({ "m.mjs": "export const a = 1;\nexport const b = 2;\n" });
+			delete (await node()).b;
+			await write(dir, "export const a = 9;\nexport const b = 8;\n");
+			await reload(api);
+			expect(Object.hasOwn(await node(), "b")).toBe(false);
+			await write(dir, "export const a = 9;\n");
+			await reload(api);
+			await write(dir, "export const a = 9;\nexport const b = 2;\n");
+			const read = await node();
+			expect(read.b).toBe(2);
+			expect(Object.keys(read)).toEqual(["a", "b"]);
+		});
+	});
+
+	/**
+	 * The source of `export const x = …` for one kind, as a file's member.
+	 * @param {string} kind - The kind name.
+	 * @returns {string} The file source.
+	 */
+	const source = (kind) =>
+		({
+			value: "export const x = 5;\n",
+			object: "export const x = { k: 1 };\n",
+			fn: "export function x(a) {\n\treturn a;\n}\n",
+			array: "export const x = [1, 2];\n",
+			accessor: "const _v = 7;\nexport default { get x() {\n\treturn _v;\n} };\n",
+			nullish: "export const x = null;\n"
+		})[kind];
+
+	/**
+	 * What the node's `x` member answers for a kind, and what proves the kind: the accessor's descriptor,
+	 * the function's call, the array's members, the bare value.
+	 * @param {object} node - The reloaded node.
+	 * @param {string} kind - The kind name.
+	 * @returns {*} The member's answer.
+	 */
+	const member = (node, kind) => {
+		if (kind === "accessor") {
+			expect(typeof Object.getOwnPropertyDescriptor(node, "x")?.get).toBe("function");
+			return node.x;
+		}
+		return node.x;
+	};
+
+	describe("the kind table", () => {
+		it.each(["value", "object", "fn", "array", "accessor", "nullish"])("a member that stays a %s keeps its node", async (kind) => {
+			const dir = await boot({ "m.mjs": source(kind) });
+			const held = member(await node(), kind);
+			await rewrite(dir, "m.mjs", source(kind), "ns.m");
+			const after = member(await node(), kind);
+			if (kind === "accessor") {
+				expect(after).toBe(7);
+			} else {
+				expect(after).toBe(held);
+			}
+		});
+
+		it.each([
+			["value", "object"],
+			["value", "fn"],
+			["value", "array"],
+			["value", "accessor"],
+			["value", "nullish"],
+			["object", "value"],
+			["object", "fn"],
+			["object", "array"],
+			["object", "accessor"],
+			["object", "nullish"],
+			["fn", "value"],
+			["fn", "object"],
+			["fn", "array"],
+			["fn", "accessor"],
+			["fn", "nullish"],
+			["array", "value"],
+			["array", "object"],
+			["array", "fn"],
+			["array", "accessor"],
+			["array", "nullish"],
+			["accessor", "value"],
+			["accessor", "object"],
+			["accessor", "fn"],
+			["accessor", "array"],
+			["accessor", "nullish"],
+			["nullish", "value"],
+			["nullish", "object"],
+			["nullish", "fn"],
+			["nullish", "array"],
+			["nullish", "accessor"]
+		])("a member that changes from %s to %s answers as a fresh load does", async (from, to) => {
+			const dir = await boot({ "m.mjs": source(from) });
+			const held = member(await node(), from);
+			await rewrite(dir, "m.mjs", source(to), "ns.m");
+			const twin = await plain(dir, "m.mjs");
+			const read = member(await node(), to);
+			if (to === "accessor") {
+				expect(read).toBe(7);
+			} else if (to === "fn") {
+				expect(typeof read).toBe("function");
+				expect(read(3)).toBe(3);
+				expect(read.name).toBe(twin.x.name);
+			} else if (to === "object") {
+				expect(read).toEqual({ k: 1 });
+			} else if (to === "array") {
+				expect(read).toEqual([1, 2]);
+			} else if (to === "nullish") {
+				expect(read).toBeNull();
+			} else {
+				expect(read).toBe(twin.x);
+			}
+			// A kept reference answers what stands at its path from then on; only a same-kind reuse keeps
+			// its identity, and a different kind places a fresh node. An accessor and a bare null have no
+			// node, so there is nothing to hold.
+			if (from === to) expect(held).toBe(read);
+			else if (from !== "accessor" && from !== "nullish" && to !== "accessor" && to !== "nullish") {
+				expect(held).not.toBe(read);
+			}
+		});
+	});
+
+	it("a frozen node inside a dropped member keeps its object", async () => {
+		const dir = await boot({ "m.mjs": "export const o = { p: { q: { r: { v: 1 } }, fn() {\n\treturn 2;\n} } };\n" });
+		const p = (await node()).o.p;
+		Object.freeze(p);
+		await rewrite(dir, "m.mjs", "export const other = 1;\n", "ns.m");
+		expect(Object.keys(p)).toEqual(["q", "fn"]);
+		expect(p.q.r.v).toBe(1);
+		expect(p.fn()).toBe(2);
+	});
+
+	it.each([
+		["frozen", (node) => Object.freeze(node)],
+		["sealed", (node) => Object.seal(node)],
+		["closed", (node) => Object.preventExtensions(node)]
+	])("a %s member gets a fresh node with the fresh value, and the held one keeps its object", async (_kind, close) => {
+		const dir = await boot({ "m.mjs": "export const o = { k: 1 };\n" });
+		const held = (await node()).o;
+		close(held);
+		await rewrite(dir, "m.mjs", "export const o = { z: 2 };\n", "ns.m");
+		const read = await node();
+		expect(read.o).toEqual({ z: 2 });
+		expect(read.o).not.toBe(held);
+		expect(Object.keys(held)).toEqual(["k"]);
+		expect(held.k).toBe(1);
+	});
+
+	it("a dropped symbol-keyed and a dropped non-enumerable member are gone", async () => {
+		const dir = await boot({
+			"m.mjs": 'export const x = { b: 1 };\nx[Symbol.for("q")] = 1;\nObject.defineProperty(x, "h", { value: 1, enumerable: false });\n'
+		});
+		expect(Reflect.ownKeys((await node()).x)).toHaveLength(3);
+		await rewrite(dir, "m.mjs", "export const x = { b: 2 };\n", "ns.m");
+		const read = await node();
+		expect(Reflect.ownKeys(read.x)).toEqual(["b"]);
+		expect(read.x.b).toBe(2);
+	});
+
+	it("a member dropped and restored: a reference held to it follows it", async () => {
+		const dir = await boot({ "m.mjs": "export const o = { v: 1 };\n" });
+		const held = (await node()).o;
+		await rewrite(dir, "m.mjs", "export const other = 1;\n", "ns.m");
+		expect(Object.hasOwn(await node(), "o")).toBe(false);
+		await rewrite(dir, "m.mjs", "export const o = { v: 2 };\n", "ns.m");
+		expect(held.v).toBe(2);
+		expect(held).toBe((await node()).o);
+	});
+
+	it("a removed nested file answers a kept reference as removed, and one more reload of the path does not bring it back", async () => {
+		const dir = await boot({ "m.mjs": "export const v = 1;\n" });
+		mkdirSync(path.join(dir, "sub"), { recursive: true });
+		writeFileSync(path.join(dir, "sub", "m.mjs"), "export const v = 1;\n");
+		await api.slothlet.api.reload("ns");
+		const kept = await api.ns.sub.m;
+		void kept.v;
+		rmSync(path.join(dir, "sub", "m.mjs"));
+		await api.slothlet.api.reload("ns.sub.m");
+		expect(Object.hasOwn(api.ns.sub, "m")).toBe(false);
+		await expect(api.slothlet.api.reload("ns.sub.m")).rejects.toThrow();
+		writeFileSync(path.join(dir, "sub", "m.mjs"), "export const v = 1;\n");
+		await api.slothlet.api.reload("ns");
+		expect((await api.ns.sub.m).v).toBe(1);
+	});
+
+	it("a root file that is removed is gone after a reload of its path, and comes back with the root's", async () => {
+		const rootDir = makeTestTmpDirSync("reload-eager-member-diff-root");
+		try {
+			writeFileSync(path.join(rootDir, "m.mjs"), "export const v = 1;\n");
+			writeFileSync(path.join(rootDir, "k.mjs"), "export const v = 9;\n");
+			api = await slothlet({ base: rootDir, mode, runtime, silent: true });
+			await api.m;
+			void api.m.v;
+			rmSync(path.join(rootDir, "m.mjs"));
+			await api.slothlet.api.reload("m");
+			expect(Object.hasOwn(api, "m")).toBe(false);
+			writeFileSync(path.join(rootDir, "m.mjs"), "export const v = 1;\n");
+			await api.slothlet.api.reload(".");
+			expect((await api.m).v).toBe(1);
+		} finally {
+			rmSync(rootDir, { recursive: true, force: true });
+		}
+	});
+
+	it("a frozen root node gets a fresh node with the fresh value", async () => {
+		const rootDir = makeTestTmpDirSync("reload-eager-member-diff-root-frozen");
+		try {
+			writeFileSync(path.join(rootDir, "m.mjs"), "export const v = 1;\n");
+			api = await slothlet({ base: rootDir, mode, runtime, silent: true });
+			const held = await api.m;
+			Object.freeze(held);
+			writeFileSync(path.join(rootDir, "m.mjs"), "export const v = 2;\n");
+			await api.slothlet.api.reload("m");
+			const node = await api.m;
+			expect(node.v).toBe(2);
+			expect(node).not.toBe(held);
+			expect(held.v).toBe(1);
+			expect(Object.isFrozen(held)).toBe(true);
+		} finally {
+			rmSync(rootDir, { recursive: true, force: true });
+		}
+	});
+
+	it("a callable folder's siblings follow the fresh files", async () => {
+		const dir = await boot({
+			"cf/cf.mjs": "export default function cf() {\n\treturn 1;\n}\n",
+			"cf/side.mjs": "export const side = 1;\n"
+		});
+		await api.cf;
+		expect(api.cf.side).toBe(1);
+		await rewrite(dir, "cf/side.mjs", "export const side = 2;\n", "cf");
+		expect(api.cf.side).toBe(2);
+		rmSync(path.join(dir, "cf", "side.mjs"));
+		await api.slothlet.api.reload("cf");
+		await api.cf;
+		expect(Object.hasOwn(api.cf, "side")).toBe(false);
+		writeFileSync(path.join(dir, "cf", "more.mjs"), "export const more = 3;\n");
+		await api.slothlet.api.reload("cf");
+		await api.cf;
+		expect(api.cf.more).toBe(3);
+		expect(typeof api.cf).toBe("function");
+		expect(api.cf()).toBe(1);
+	});
+
+	it("a non-configurable member is redefined by the fresh value without a throw", async () => {
+		const dir = await boot({
+			"m.mjs": 'export const o = {};\nObject.defineProperty(o, "nc", { value: 1, configurable: false });\n'
+		});
+		await api.ns.m;
+		await rewrite(dir, "m.mjs", 'export const o = {};\nObject.defineProperty(o, "nc", { value: 2, configurable: false });\n', "ns.m");
+		expect(api.ns.m.o.nc).toBe(2);
+	});
+
+	it.each([
+		["null to a number", "export default null;\n"],
+		["a Map to a number", "export default new Map();\n"]
+	])("a root file that goes from %s to a number answers the fresh value", async (_label, before) => {
+		const rootDir = makeTestTmpDirSync("reload-eager-member-diff-root-nullish");
+		try {
+			writeFileSync(path.join(rootDir, "m.mjs"), before);
+			api = await slothlet({ base: rootDir, mode, runtime, silent: true });
+			await api.m;
+			writeFileSync(path.join(rootDir, "m.mjs"), "export default 5;\n");
+			await api.slothlet.api.reload("m");
+			expect(await api.m).toBe(5);
+		} finally {
+			rmSync(rootDir, { recursive: true, force: true });
+		}
+	});
+
+	it("a run open across the reload reads its own snapshot, and the api reads the new tree", async () => {
+		const dir = await boot({ "m.mjs": "export const v = 1;\n" });
+		await api.ns.m;
+		const seen = [];
+		await api.slothlet.context.run({}, async () => {
+			const inRun = api.ns.m;
+			await rewrite(dir, "m.mjs", "export const v = 2;\n", "ns.m");
+			seen.push(inRun.v);
+		});
+		seen.push((await node()).v);
+		expect(seen).toEqual([1, 2]);
+	});
+
+	it("a provided name member and a built-in name follow their own rules", async () => {
+		const dir = await boot({ "f.mjs": 'export class f {\n\tstatic name = "FILE";\n}\n' });
+		await api.ns.f;
+		// A class static is a member the file provides: a host write keeps it, a host deletion stays gone.
+		api.ns.f.name = "HOST";
+		await rewrite(dir, "f.mjs", 'export class f {\n\tstatic name = "FILE";\n}\n', "ns.f");
+		expect(api.ns.f.name).toBe("HOST");
+		delete api.ns.f.name;
+		await api.slothlet.api.reload("ns.f");
+		expect(Object.hasOwn(api.ns.f, "name")).toBe(false);
+		// The built-in comes back with the fresh function, and stays hidden.
+		await rewrite(dir, "f.mjs", "export function f(a, b) {\n\treturn 1;\n}\n", "ns.f");
+		const node = await api.ns.f;
+		expect(node.name).toBe("f");
+		expect(Object.getOwnPropertyDescriptor(node, "name").enumerable).toBe(false);
+		expect(node.length).toBe(2);
+	});
+
+	it("a deletion recorded while the leaf was an object does not take the replacing function's built-in name", async () => {
+		const dir = await boot({ "m.mjs": 'export const x = { name: "N" };\n' });
+		delete (await node()).x.name;
+		await rewrite(dir, "m.mjs", "export function x() {\n\treturn 1;\n}\n", "ns.m");
+		const node = await node();
+		expect(typeof node.x).toBe("function");
+		expect(node.x.name).toBe("x");
+	});
+
+	it("a name export that becomes a function answers the function's own name", async () => {
+		const dir = await boot({ "m.mjs": 'export const name = "N";\n' });
+		await api.ns.m;
+		await rewrite(dir, "m.mjs", "export function name() {\n\treturn 1;\n}\n", "ns.m");
+		const node = await api.ns.m;
+		expect(typeof node.name).toBe("function");
+		expect(node.name.name).toBe("name");
+		expect(await node.name()).toBe(1);
+	});
+});
