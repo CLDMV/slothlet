@@ -1307,6 +1307,10 @@ function attributeResultTo(owner, value, callerIsHost, caller) {
 		// module it reaches, is the module's, as under `"precise"`: its `constructor` is then that node.
 		else if (toModule && typeof value === "object" && instanceReadMayRefuse(owner.____slothlet, caller, value))
 			handed = handOut(makerOf(owner), owner, value);
+		// Under `"fast"` no stand-in records which module handed a function out (#1606), and the unread getters of that
+		// module decide what a caller the rules may refuse is handed it as: the hand-out is recorded itself, the last
+		// one for a function standing.
+		else if (toModule && typeof value === "function" && !isShared(value)) noteModuleHanded(value, owner);
 	} else handed = handOut(makerOf(owner), owner, value);
 	// What a module's call hands another module, a stand-in of its code included, reaches it through the class prototype
 	// guard.
@@ -2406,6 +2410,40 @@ function hostHandedOf(value) {
 function hostHandedHas(value) {
 	const ref = WeakMapMethods.get(HOST_HANDED, value);
 	return ref !== undefined && WeakRefMethods.deref(ref) !== undefined;
+}
+
+/**
+ * The functions a module handed another module out while `permissions.caller.attribution` is `"fast"` (#1606), by the
+ * function, as the module that handed it out last: under `"fast"` no stand-in is made to carry the hand-out, and the
+ * unread getters of the module that handed a function out decide what a caller the rules may refuse is handed it as,
+ * so the hand-out is recorded itself. The module is held weakly (a `WeakRef`), as {@link HOST_HANDED}'s is: the
+ * record dies with the instance.
+ * @type {WeakMap<object, WeakRef<object>>}
+ * @private
+ */
+const MODULE_HANDED = new WeakMap();
+
+/**
+ * The module a function was handed out by last under `"fast"` (see {@link MODULE_HANDED}), or null when no record is
+ * or the recorded module is gone.
+ * @param {*} value - The function.
+ * @returns {object|null} The wrapper of the module that handed it out.
+ * @private
+ */
+function moduleHandedOf(value) {
+	const ref = WeakMapMethods.get(MODULE_HANDED, value);
+	return ref === undefined ? null : (WeakRefMethods.deref(ref) ?? null);
+}
+
+/**
+ * Record which module handed a function out under `"fast"` (see {@link MODULE_HANDED}).
+ * @param {object|Function} value - The function.
+ * @param {object} owner - The wrapper of the module that handed it out.
+ * @returns {void}
+ * @private
+ */
+function noteModuleHanded(value, owner) {
+	WeakMapMethods.set(MODULE_HANDED, value, new WeakRef(owner));
 }
 
 /**
@@ -4099,6 +4137,7 @@ export function MembraneLayer(Base) {
 					handedArgumentsOf,
 					membrane,
 					hostHandedOf,
+					moduleHandedOf,
 					frontingNodeNow,
 					knownPrototype,
 					carryTo,
