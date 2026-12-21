@@ -14,22 +14,19 @@
  */
 
 /**
- * @fileoverview A member below the root that a delete took off reads whole again when it is put back (#1790).
+ * @fileoverview A delete by code retires the node it takes off, and putting a retired node back is refused (#1795).
  *
  * @description
  * Fixture `api_test_1790_nested_put_back`: `r/box.mjs` exports the nested shapes (`box.h` two below the root,
- * `box.mid.leaf` three below it), and `r/act.mjs` holds, deletes and puts the members back as module code does.
+ * `box.mid.leaf` three below it), and `r/act.mjs` holds, deletes, restores and stores fresh values as module code does.
  *
- * A delete by code takes the node off the tree without wiping it, so the object put back — the same one the
- * delete took off, held since — reads exactly as it did, members included, as plain JavaScript reads it. This
- * is what a put-back at the root already reads as: the root's delete takes the member off without touching the
- * node it held. A different object put back reads as the new one. Module code's put-back reads the same way,
- * and so does one made after a reload.
- *
- * The take-off still releases the member's permission standing (#1236): while it is off the tree its file
- * references are out of the index, and a put-back restores them, so a deny under the member holds before and
- * after. Nested writes, deletes and put-backs announce no `impl:*` events, as [LIFECYCLE.md](../../../../docs/LIFECYCLE.md)
- * reads for them.
+ * A delete by code follows `api.remove()`'s steps: the node is retired, a reference held to it reads as after
+ * `remove()` — its data members keep answering, a function taken from it earlier is invalidated and its call throws
+ * `TypeError: <path> is invalidated` — and the api path reads undefined. Putting the retired node back — by
+ * assignment, `Object.defineProperty`, at the root, nested, under another key, or into an array — is refused with
+ * `RETIRED_NODE_PUT_BACK`; nothing is stored and the key stays absent. A fresh value at the key works, and a node
+ * placed at another key before the delete stays live there (move then delete); a delete first and a move after is
+ * refused. `api.remove()` retires the module's nodes a delete already took off the tree.
  *
  * @module tests/vitests/suites/unified-wrapper/nested-put-back-after-delete
  */
@@ -46,7 +43,19 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../../../../api_tests/api_test_1790_nested_put_back");
 const BOX_FILE = path.join(ROOT, "r", "box.mjs");
 
-describe.each(getMatrixConfigs())("a member put back after a delete ($name)", ({ config }) => {
+/** The code the refusal throws. */
+const REFUSED = "RETIRED_NODE_PUT_BACK";
+
+/** A read the retired node's data answers, or the language's own refusal, captured as the rows compare them. */
+const attempt = (step) => {
+	try {
+		return { ok: true, value: step() };
+	} catch (error) {
+		return { ok: false, code: error?.code ?? (error instanceof TypeError ? "TypeError" : String(error)), msg: String(error?.message) };
+	}
+};
+
+describe.each(getMatrixConfigs())("a delete retires the node it takes off ($name)", ({ config }) => {
 	let api;
 
 	afterEach(async () => {
@@ -69,68 +78,193 @@ describe.each(getMatrixConfigs())("a member put back after a delete ($name)", ({
 		return api;
 	}
 
-	it("a member two below the root put back reads as it did", async () => {
+	it("a member two below the root: the held reference reads as after remove()", async () => {
 		await make();
 		const kept = api.r.box.h;
 		delete api.r.box.h;
-		api.r.box.h = kept;
-		expect(api.r.box.h).toBe(kept);
-		expect(api.r.box.h.t).toBe(7);
+		expect(api.r.box.h).toBeUndefined();
+		expect(attempt(() => kept.t)).toEqual({ ok: true, value: 7 });
 	});
 
-	it("a member three below the root put back reads as it did", async () => {
+	it("a member three below the root: the held reference reads as after remove()", async () => {
 		await make();
 		const kept = api.r.box.mid.leaf;
 		delete api.r.box.mid.leaf;
-		api.r.box.mid.leaf = kept;
-		expect(api.r.box.mid.leaf).toBe(kept);
-		expect(api.r.box.mid.leaf.t).toBe(7);
+		expect(api.r.box.mid.leaf).toBeUndefined();
+		expect(attempt(() => kept.t)).toEqual({ ok: true, value: 7 });
 	});
 
-	it("a member at the root put back reads as it did", async () => {
+	it("a member at the root: the held reference reads as after remove()", async () => {
 		await make();
 		const kept = api.r;
 		delete api.r;
-		api.r = kept;
-		expect(api.r).toBe(kept);
-		expect(api.r.box.h.t).toBe(7);
+		expect(api.r).toBeUndefined();
+		expect(attempt(() => kept.box.h.t)).toEqual({ ok: true, value: 7 });
 	});
 
-	it("a different object put back reads as the new one", async () => {
+	it("a plain value the code wrote: the data keeps answering, the function taken from it is invalidated", async () => {
+		await make();
+		const o = { p: 1, f: () => "f", deep: { x: 5 } };
+		api.r.hosted = o;
+		const held = api.r.hosted;
+		const heldFn = api.r.hosted.f;
+		const heldDeep = api.r.hosted.deep;
+		delete api.r.hosted;
+		expect(attempt(() => held.p)).toEqual({ ok: true, value: 1 });
+		expect(attempt(() => heldDeep.x)).toEqual({ ok: true, value: 5 });
+		const call = attempt(() => heldFn());
+		expect(call.ok).toBe(false);
+		expect(call.code).toBe("TypeError");
+		expect(call.msg).toContain("is invalidated");
+	});
+
+	it("an array element the code wrote: the held element reads as after remove()", async () => {
+		await make();
+		api.r.list = [{ e: 1 }, { e: 2 }];
+		const held = api.r.list[0];
+		delete api.r.list;
+		expect(attempt(() => held.e)).toEqual({ ok: true, value: 1 });
+	});
+
+	it("a module function taken from the member is invalidated, as after remove()", async () => {
+		await make();
+		const fn = api.r.act.keep;
+		delete api.r.act;
+		const call = attempt(() => fn());
+		expect(call.ok).toBe(false);
+		expect(call.code).toBe("TypeError");
+		expect(call.msg).toContain("is invalidated");
+	});
+});
+
+describe.each(getMatrixConfigs())("a put-back of a retired node is refused ($name)", ({ config }) => {
+	let api;
+
+	afterEach(async () => {
+		if (api) await api.shutdown();
+		api = null;
+	});
+
+	/**
+	 * Build the instance and load every node the rows read and write, so a delete lands on a loaded node in
+	 * lazy mode the way it lands in eager mode.
+	 * @returns {Promise<object>} The api.
+	 */
+	async function make() {
+		api = await slothlet({ ...config, base: ROOT, silent: true });
+		await api.r;
+		await api.r.box;
+		await api.r.box.h;
+		await api.r.box.mid.leaf;
+		await api.r.act;
+		return api;
+	}
+
+	it("a member two below the root put back by assignment is refused", async () => {
+		await make();
+		const kept = api.r.box.h;
+		delete api.r.box.h;
+		expect(attempt(() => (api.r.box.h = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(api.r.box.h).toBeUndefined();
+	});
+
+	it("a member three below the root put back by assignment is refused", async () => {
+		await make();
+		const kept = api.r.box.mid.leaf;
+		delete api.r.box.mid.leaf;
+		expect(attempt(() => (api.r.box.mid.leaf = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(api.r.box.mid.leaf).toBeUndefined();
+	});
+
+	it("a member at the root put back by assignment is refused", async () => {
+		await make();
+		const kept = api.r;
+		delete api.r;
+		expect(attempt(() => (api.r = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(api.r).toBeUndefined();
+	});
+
+	it("a retired node put back under another key is refused", async () => {
+		await make();
+		const kept = api.r.box.h;
+		delete api.r.box.h;
+		expect(attempt(() => (api.r.box.mid.h2 = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(api.r.box.mid.h2).toBeUndefined();
+	});
+
+	it("a retired node put back with Object.defineProperty is refused", async () => {
+		await make();
+		const kept = api.r.box.h;
+		delete api.r.box.h;
+		const answer = attempt(() =>
+			Reflect.defineProperty(api.r.box, "h", { __proto__: null, value: kept, writable: true, enumerable: true, configurable: true })
+		);
+		expect(answer.ok).toBe(false);
+		expect(answer.code).toBe(REFUSED);
+		expect(api.r.box.h).toBeUndefined();
+	});
+
+	it("a retired node put back into an array is refused", async () => {
+		await make();
+		const kept = api.r.box.h;
+		delete api.r.box.h;
+		api.r.list = [];
+		expect(attempt(() => (api.r.list[0] = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(api.r.list[0]).toBeUndefined();
+	});
+
+	it("module code's put-back is refused", async () => {
+		await make();
+		await api.r.act.keep();
+		await api.r.act.del();
+		expect(attempt(() => api.r.act.restore())).toEqual({ ok: false, code: REFUSED });
+		expect(api.r.box.h).toBeUndefined();
+	});
+
+	it("a put-back across a reload is refused", async () => {
+		await make();
+		const kept = api.r.box.h;
+		delete api.r.box.h;
+		await api.slothlet.api.reload("r");
+		await api.r.box;
+		expect(attempt(() => (api.r.box.h = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(api.r.box.h).toBeUndefined();
+	});
+
+	it("a fresh value at the key works", async () => {
 		await make();
 		delete api.r.box.h;
 		api.r.box.h = { t: 9 };
 		expect(api.r.box.h.t).toBe(9);
 	});
 
-	it("module code's put-back reads as it did", async () => {
-		await make();
-		await api.r.act.keep();
-		await api.r.act.del();
-		await api.r.act.restore();
-		expect(api.r.box.h.t).toBe(7);
-		expect(api.r.box.mid.leaf.t).toBe(7);
-	});
-
-	it("module code's put-back of a different object reads as the new one", async () => {
+	it("module code's fresh value works", async () => {
 		await make();
 		await api.r.act.del();
 		await api.r.act.restoreDifferent();
 		expect(api.r.box.h.t).toBe(9);
+		expect(api.r.box.mid.leaf.t).toBe(9);
 	});
 
-	it("a put-back across a reload reads as it did", async () => {
+	it("move then delete keeps the node live at the key it was placed at", async () => {
+		await make();
+		const kept = api.r.box.h;
+		api.r.box.mid.leaf2 = api.r.box.h;
+		delete api.r.box.h;
+		expect(api.r.box.h).toBeUndefined();
+		expect(api.r.box.mid.leaf2).toBe(kept);
+		expect(api.r.box.mid.leaf2.t).toBe(7);
+	});
+
+	it("delete then move is refused", async () => {
 		await make();
 		const kept = api.r.box.h;
 		delete api.r.box.h;
-		await api.slothlet.api.reload("r");
-		await api.r.box;
-		api.r.box.h = kept;
-		expect(api.r.box.h).toBe(kept);
-		expect(api.r.box.h.t).toBe(7);
+		expect(attempt(() => (api.r.box.mid.leaf2 = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(api.r.box.mid.leaf2).toBeUndefined();
 	});
 
-	it("a delete and a put-back announce no impl:* events", async () => {
+	it("a delete and a refused put-back announce no impl:* events", async () => {
 		await make();
 		const seen = [];
 		for (const kind of ["impl:created", "impl:changed", "impl:removed", "impl:collision"]) {
@@ -140,12 +274,63 @@ describe.each(getMatrixConfigs())("a member put back after a delete ($name)", ({
 		}
 		const kept = api.r.box.h;
 		delete api.r.box.h;
-		api.r.box.h = kept;
+		attempt(() => (api.r.box.h = kept));
 		expect(seen).toEqual([]);
 	});
 });
 
-describe.each(getMatrixConfigs())("a put-back restores the member's standing ($name)", ({ config }) => {
+describe.each(getMatrixConfigs())("the removal retires what the delete took off ($name)", ({ config }) => {
+	let api;
+
+	afterEach(async () => {
+		if (api) await api.shutdown();
+		api = null;
+	});
+
+	/**
+	 * Build the instance and load every node the rows read and write, so a delete lands on a loaded node in
+	 * lazy mode the way it lands in eager mode.
+	 * @returns {Promise<object>} The api.
+	 */
+	async function make() {
+		api = await slothlet({ ...config, base: ROOT, silent: true });
+		await api.r;
+		await api.r.box;
+		await api.r.box.h;
+		await api.r.box.mid.leaf;
+		await api.r.act;
+		return api;
+	}
+
+	it("a module node a delete took off is retired by remove()", async () => {
+		await make();
+		const kept = api.r.box;
+		delete api.r.box;
+		await api.slothlet.api.remove("r");
+		expect(attempt(() => kept.h)).toEqual({ ok: true, value: undefined });
+	});
+
+	it("a node held at another key the delete left live is retired by remove()", async () => {
+		await make();
+		const kept = api.r.box.h;
+		api.r.box.mid.leaf2 = api.r.box.h;
+		delete api.r.box.h;
+		expect(api.r.box.mid.leaf2.t).toBe(7);
+		await api.slothlet.api.remove("r");
+		expect(attempt(() => kept.t)).toEqual({ ok: true, value: 7 });
+	});
+
+	it("a lazy put-back after a delete is refused, and does not overflow (#1816)", async () => {
+		if (config.mode !== "lazy") return;
+		api = await slothlet({ ...config, base: ROOT, silent: true });
+		await api.r;
+		const kept = api.r.box.h;
+		delete api.r.box.h;
+		expect(attempt(() => (api.r.box.h = kept))).toEqual({ ok: false, code: REFUSED });
+	});
+});
+
+describe.each(getMatrixConfigs())("a put-back of a fresh value keeps the member's standing ($name)", ({ config }) => {
 	let api;
 
 	afterEach(async () => {
@@ -164,7 +349,7 @@ describe.each(getMatrixConfigs())("a put-back restores the member's standing ($n
 		return wrapper.____slothlet;
 	}
 
-	it("a deny under the member holds before and after the put-back", async () => {
+	it("a deny under the member holds before the delete, and the held reference reads as after remove() after it", async () => {
 		api = await slothlet({
 			...config,
 			base: ROOT,
@@ -192,11 +377,12 @@ describe.each(getMatrixConfigs())("a put-back restores the member's standing ($n
 		expect(await denied()).toBe(true);
 		const kept = api.r.box.h;
 		delete api.r.box.h;
-		api.r.box.h = kept;
-		expect(await denied()).toBe(true);
+		// The member is gone from the tree; the held reference reads as after remove().
+		expect(attempt(() => kept.t)).toEqual({ ok: true, value: 7 });
+		expect(api.r.box.h).toBeUndefined();
 	});
 
-	it("the member's file standing goes with the delete and comes back with the put-back", async () => {
+	it("the member's file standing goes with the delete and does not come back", async () => {
 		api = await slothlet({ ...config, base: ROOT, silent: true, permissions: { policy: "allow" } });
 		await api.r;
 		await api.r.box;
@@ -208,7 +394,33 @@ describe.each(getMatrixConfigs())("a put-back restores the member's standing ($n
 		delete api.r.box.h;
 		const taken = leafFileRegistryCount(sl, BOX_FILE);
 		expect(taken).toBeLessThan(before);
-		api.r.box.h = kept;
-		expect(leafFileRegistryCount(sl, BOX_FILE)).toBe(before);
+		expect(attempt(() => (api.r.box.h = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(leafFileRegistryCount(sl, BOX_FILE)).toBe(taken);
+	});
+});
+
+describe.each(getMatrixConfigs())("deletes and fresh stores at a key stay bounded ($name)", ({ config }) => {
+	let api;
+
+	afterEach(async () => {
+		if (api) await api.shutdown();
+		api = null;
+	});
+
+	it("10,000 delete and fresh-store cycles leave the registries at a fixed bound", async () => {
+		api = await slothlet({ ...config, base: ROOT, silent: true });
+		await api.r;
+		await api.r.box;
+		const sl = resolveWrapper(api.r)?.____slothlet;
+		const fresh = () => ({ t: 1 });
+		for (let index = 0; index < 10000; index++) {
+			api.r.cycle = fresh();
+			delete api.r.cycle;
+		}
+		const boxWrapper = resolveWrapper(api.r.box);
+		const userAssigned = boxWrapper?.____slothletInternal.userAssignedKeys?.size ?? 0;
+		expect(userAssigned).toBeLessThanOrEqual(2);
+		expect(leafFileRegistryCount(sl, BOX_FILE)).toBeLessThanOrEqual(4);
+		await api.shutdown();
 	});
 });
