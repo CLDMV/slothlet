@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T02:28:03-08:00 (1797762483)
+ *	@Last modified time: 2026-12-21T03:12:08-08:00 (1797851528)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,8 +26,7 @@
  * emitter; a setter, getter or prototype it puts on the table sees what Node stores there only as the module may have
  * it; too many listeners warn once (twice at a limit of 1, where Node marks the list it built and the table holds a
  * copy); a list it writes or copies into the table keeps its data members and is stored as a copy, never as the list
- * the module holds. A module refused writes
- * where the emitter is is refused each change.
+ * the module holds. A module refused writes where the emitter is is refused each change.
  *
  * The cases are spread over the `suites/permissions/permissions-emitter-listeners-node-route-modes-*.test.vitest.mjs`
  * files by mode, runtime and attribution (see the exported `describe…` function) so each file finishes in a few
