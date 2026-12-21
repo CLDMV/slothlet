@@ -120,6 +120,14 @@ export const ALLOWED = {
 		{
 			line: /^PromiseMethods\.then\(___queuedSignal, resolve, reject\);$/,
 			why: "the instance's shutdown signal, not a call's (#1132)"
+		},
+		{
+			line: /^await ___awaitEndedLoad\(slothlet, entry\.done\);$/,
+			why: "the close's own wait on a walk-queued call's settle promise, registered with the instance's shutdown (#1132, #1705); entry.done is not a call's promise"
+		},
+		{
+			line: /^const derived = PromiseMethods\.finally\(this, onFinally\);$/,
+			why: "the walk window's own record-and-delegate of a maker's `finally` reaction on a queued call (#1705): the reaction is the maker's, attached and derived as the maker attached it"
 		}
 	],
 	"handlers/unified-wrapper/run.mjs": [
