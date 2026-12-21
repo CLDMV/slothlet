@@ -4332,8 +4332,8 @@ export class ApiManager extends ComponentBase {
 		const walkAnswer = replaying ? walkFailure : (walkFailure ?? walkRefusal);
 		if (walkAnswer !== undefined) {
 			// The add is refusing (#1705): the materializations the collect pass found still land before
-			// the rollback reverts their registrations — one that landed after it would leak an owner for a
-			// member the add never kept. Their calls run under their own window, and a refusal of one is
+			// the rollback reverts their registrations — one that landed after it would leave an owner
+			// behind for a member the add never kept. Their calls run under their own window, and a refusal of one is
 			// ignored: the add is already rejecting with `walkAnswer`.
 			if (pendingMaterializations.length > 0) {
 				const refusalWalk = beginWalkCalls(this.slothlet);
