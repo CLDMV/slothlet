@@ -73,6 +73,8 @@
 		"HINT_API_MEMBER_THEN_RESERVED": "A then method on an api node would be called by every await of the node instead of resolving it. A then holding data is fine. Use a different name for the method.",
 		"RUN_PROXY_WRITE_REFUSED": "Cannot change '{path}' inside an isolated run: it is a Proxy its module made, and a run cannot keep a copy of it. Call a function the module exports to change it; that change reaches the app.",
 		"HINT_RUN_PROXY_WRITE_REFUSED": "A run reads a module Proxy's members live, so a write through it cannot stay inside the run. Changing the member from outside the run, or calling a function the module exports from inside it, reaches the app.",
+		"RETIRED_NODE_PUT_BACK": "Cannot store '{path}' back into the api: the node was deleted or removed, and a node that is no longer part of the api cannot be stored back. Store a fresh value at the key instead.",
+		"HINT_RETIRED_NODE_PUT_BACK": "Deleting an api member by code retires the node, as api.slothlet.api.remove() does: the api path reads undefined, and a reference held to it reads as after a removal. A fresh value at the key works, and a node moved to another key before the delete stays live there.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "Cannot define '{path}' read-only and non-configurable holding an object or function in one step while permissions are on: it would have to be handed out as it is, unchecked.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Assign the member first, then lock it: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "Module export '{name}' uses a reserved name and cannot be loaded.",

@@ -10,7 +10,7 @@
  */
 export function rulePathPattern(target: string): string;
 export class PermissionManager extends ComponentBase {
-    [x: symbol]: () => PermissionManager;
+    [x: number]: () => PermissionManager;
     /**
      * Property name for auto-discovery by _initializeComponents.
      * @type {string}
@@ -991,6 +991,23 @@ export class PermissionManager extends ComponentBase {
      */
     allowsBeneath(callerPath: string | null, path: string, probePath: string): boolean;
     /**
+     * Whether who calls `targetPath` can matter to the rules: false when no module could be refused the call, so nothing is
+     * lost by not asking who is calling. A call is open to every module when no deny rule, no conditional rule and no
+     * `requires` rule can match the target, whatever caller it names, and the default policy allows it (or an unconditional
+     * allow for every module opens it under a deny policy). Not for a private or framework target, nor while the audit is
+     * verbose (every decision is reported). Kept per path until the rules or the mode change.
+     *
+     * @param {string} targetPath - The called path.
+     * @returns {boolean} True when a caller could be refused, or the answer is not known to be no.
+     * @internal
+     *
+     * @example
+     * // policy "allow", a deny for `guest.**` on `probe.vault`
+     * pm.callerMatters("probe.vault"); // true
+     * pm.callerMatters("probe.open"); // false
+     */
+    callerMatters(targetPath: string): boolean;
+    /**
      * A number that changes whenever the outcome of a rule may have changed: a rule added or removed, the system
      * switched on or off, a module's rules dropped. What was decided from the rules and kept beside a value (whether
      * a function is handed another module's value itself or a view) is good for the epoch it was decided in.
@@ -1001,6 +1018,17 @@ export class PermissionManager extends ComponentBase {
      * pm.ruleEpoch !== before; // true
      */
     get ruleEpoch(): number;
+    /**
+     * Whether an allowed read verdict this manager makes may be kept beside the place it was made for and reused for
+     * the same caller, until a rule changes: false while the audit is verbose (every allowed read is reported), and
+     * while any call or read rule carries a condition or requires a principal, whose verdicts depend on the call's
+     * context. Computed once per rule change.
+     * @returns {boolean} True when verdicts may be kept.
+     * @internal
+     * @example
+     * if (!pm.isVerdictMemoizable()) decideEveryAccess();
+     */
+    isVerdictMemoizable(): boolean;
     /**
      * Emit a debug message. Delegates to slothlet.debug().
      *

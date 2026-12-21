@@ -1,5 +1,5 @@
 export class Lifecycle extends ComponentBase {
-    [x: symbol]: () => Lifecycle;
+    [x: number]: () => Lifecycle;
     /**
      * Where this component should be mounted on the Slothlet instance
      * @type {string}

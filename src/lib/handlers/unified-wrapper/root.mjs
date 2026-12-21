@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:52:04-08:00 (1797713524)
+ *	@Last modified time: 2026-12-21T12:19:14-08:00 (1797884354)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,6 +53,7 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { codeLabel, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 import { anyRunOpen, beforeChange, domainOf, shallowCopy } from "#helpers/run-snapshot";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
+import { segmentsOf } from "#helpers/segments";
 import { HOST_IN_RELOAD } from "#helpers/flow-stores";
 import { segmentsOf } from "#helpers/segments";
 
@@ -1040,6 +1041,16 @@ function rootDefine(slothlet, target, prop, descriptor) {
 	const absorbed = absorbsFrameworkName(target, prop, descriptor);
 	if (absorbed !== undefined) return absorbed;
 	if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapStoredView(descriptor.value) };
+	// A node a delete or a removal retired stands for nothing (#1795): storing it back at the root is refused,
+	// as the set trap refuses it on a node. A fresh value at the key works; the build and the framework's own
+	// writes are not a put-back.
+	if (slothlet.____buildDepth === 0 && !MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi) && "value" in descriptor) {
+		const incomingRaw = resolveWrapper(descriptor.value);
+		if (incomingRaw !== null && (incomingRaw.____slothletInternal.invalid === true || incomingRaw.____slothletInternal.removed === true))
+			throw new slothlet.SlothletError("RETIRED_NODE_PUT_BACK", {
+				path: segmentsOf(incomingRaw.____slothletInternal.apiPath)
+			});
+	}
 	// What the definition stores, taken before the node the root holds it as is made: the record of a created member
 	// keeps the value itself, as an assignment's does (see ApiManager#recordCreated).
 	const defined = "value" in descriptor ? descriptor.value : undefined;
@@ -1131,6 +1142,16 @@ function rootAssign(slothlet, target, prop, value) {
 	// A view a write stores stands for its node — a captured view, permission-gated or not, included
 	// (#625, #1394): the member fronts the node, its own traps deciding.
 	value = unwrapStoredView(value);
+	// A node a delete or a removal retired stands for nothing (#1795): storing it back at the root is refused,
+	// as the set trap refuses it on a node. A fresh value at the key works; the build and the framework's own
+	// writes are not a put-back.
+	if (slothlet.____buildDepth === 0 && !MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) {
+		const incomingRaw = resolveWrapper(value);
+		if (incomingRaw !== null && (incomingRaw.____slothletInternal.invalid === true || incomingRaw.____slothletInternal.removed === true))
+			throw new slothlet.SlothletError("RETIRED_NODE_PUT_BACK", {
+				path: segmentsOf(incomingRaw.____slothletInternal.apiPath)
+			});
+	}
 	// A node's proxy a write hands in that was made for this very path (the api manager stores a member it
 	// just wrapped through this trap) is the member's own node: stored as it is. A node's proxy of another
 	// path (`api.held = api.m.def`) is held as a node fronting it (#1394).
@@ -1532,6 +1553,9 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					const runSink = takeRunWrite(slothlet.boundApi, prop);
 					if (runSink !== null) return runSink({ op: "delete" });
 					const held = Objects.hasOwn(slothlet.api, prop);
+					// The member the root held, read by descriptor so an accessor's getter never runs on the way out.
+					const heldDescriptor = held ? Reflect.getOwnPropertyDescriptor(slothlet.api, prop) : undefined;
+					const heldMember = heldDescriptor !== undefined && "value" in heldDescriptor ? heldDescriptor.value : undefined;
 					if (!Reflect.deleteProperty(slothlet.api, prop)) return false;
 					noteRootWrite(slothlet, slothlet.api, prop, false);
 					// A member deleted drops the record of it when it was one module code created (see
@@ -1541,6 +1565,17 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					// their own. The build's and the framework's own deletes record nothing.
 					if (typeof prop === "string" && slothlet.____buildDepth === 0 && !MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi))
 						slothlet.handlers.apiManager.forgetCreated([prop]);
+					// A node the root held as its own is retired by the delete (#1795): a reference held to it reads as
+					// after a remove() - its data keeps answering - a function taken from it earlier is invalidated, and
+					// storing any of them back is refused. The build's and the framework's own deletes mark nothing.
+					if (
+						slothlet.____buildDepth === 0 &&
+						!MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi) &&
+						(typeof heldMember === "object" || typeof heldMember === "function")
+					) {
+						const removedNode = resolveWrapper(heldMember);
+						if (removedNode !== null) removedNode.___markRemovedTree();
+					}
 					if (!held && Reflect.isExtensible(target)) return true;
 					return Reflect.deleteProperty(target, prop);
 				},

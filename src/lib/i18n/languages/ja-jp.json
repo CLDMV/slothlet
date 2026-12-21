@@ -73,6 +73,8 @@
 		"HINT_API_MEMBER_THEN_RESERVED": "API ノードの then メソッドは、ノードを解決する代わりにノードを await するたびに呼び出されます。データを持つ then は問題ありません。メソッドには別の名前を使用してください。",
 		"RUN_PROXY_WRITE_REFUSED": "分離された実行内で '{path}' を変更することはできません: それはモジュールが作成した Proxy であり、実行はそのコピーを保持できません。変更するにはモジュールがエクスポートする関数を呼び出してください。その変更はアプリに届きます。",
 		"HINT_RUN_PROXY_WRITE_REFUSED": "実行はモジュールの Proxy のメンバーをライブで読むため、それを経由する書き込みを実行内に留めることはできません。実行の外からメンバーを変更するか、内部からモジュールがエクスポートする関数を呼び出せば、アプリに届きます。",
+		"RETIRED_NODE_PUT_BACK": "'{path}' を api に戻して格納することはできません: ノードは削除済みで、api の一部でなくなったノードは戻して格納できません。代わりにそのキーに新しい値を格納してください。",
+		"HINT_RETIRED_NODE_PUT_BACK": "コードによる api メンバーの削除は、api.slothlet.api.remove() と同じくノードをツリーから取り除きます: api のパスは undefined を返し、保持していた参照は削除後と同じように振る舞います。キーに新しい値を格納すれば動作し、削除前に別のキーへ移しておいたノードはそこで生きたままです。",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "権限が有効な間は、'{path}' をオブジェクトまたは関数を保持する読み取り専用かつ構成不可のメンバーとして一度に定義できません。値をそのまま、検査なしで渡すことになるためです。",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "まずメンバーを代入してからロックしてください: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "モジュールのエクスポート '{name}' は予約名を使用しているため読み込めません。",

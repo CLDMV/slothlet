@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T03:33:42-08:00 (1797766422)
+ *	@Last modified time: 2026-12-21T12:19:13-08:00 (1797884353)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2320,14 +2320,12 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
-			 * Take this node off the api tree without wiping it (#1790): a delete by code leaves the node
-			 * whole, so a reference held to it keeps answering as the object does, and a put-back reads it
-			 * as it did — as a put-back at the root already reads, the root's delete taking the member off
-			 * without touching the node it held. What the take-off does change: the node's permission
-			 * standing goes with it (#1236), a node off the tree has none while the permission system is
-			 * on, and its unloaded wrappers stop counting toward the materialization total while nothing
-			 * on the api can reach them (#588). A put-back restores both (see
-			 * {@link UnifiedWrapper.___putBackOnTree}).
+			 * Take this node off the api tree as the first half of the delete's retirement (#1795): the
+			 * node's permission standing goes with it (#1236), a node off the tree has none while the
+			 * permission system is on, and its unloaded wrappers stop counting toward the materialization
+			 * total while nothing on the api can reach them (#588). What the node reads as afterwards is
+			 * {@link UnifiedWrapper.___retireTakenOff}'s to decide, and storing the node back is refused
+			 * (`RETIRED_NODE_PUT_BACK`) rather than restored.
 			 * @returns {void}
 			 * @private
 			 *
@@ -2343,39 +2341,104 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
-			 * Put this node back on the api tree as a member again (#1790): the inverse of
-			 * {@link UnifiedWrapper.___takeOffTree}, run by the write that stored the node. Its parked
-			 * wrappers count again, the ones that loaded while the node was off the tree as already
-			 * loaded (#588), and its permission standing comes back with it (#1236): while the permission
-			 * system is on, every node of it is indexed at its file again, as the build indexed it.
+			 * Mark this node and everything under it the way a removal does (#1795): a reference held to any of
+			 * them keeps answering as after remove() (their data members included), a function taken from one
+			 * earlier is invalidated and its call throws, and storing any of them back is refused. Nothing is
+			 * cleared, and nothing is recorded beside the removal's own marks. The delete of a member at the api
+			 * root takes the node's whole subtree off with it, as a module removal does, so the marks run over the
+			 * subtree while what it holds keeps answering.
+			 * @param {Set<object>} [seen] - Wrappers already walked.
 			 * @returns {void}
 			 * @private
 			 *
 			 * @example
-			 * storedRaw.___putBackOnTree();
+			 * removedNode.___markRemovedTree();
 			 */
-			___putBackOnTree() {
+			___markRemovedTree(seen = setFrom([this])) {
 				const internal = this.____slothletInternal;
-				// A node taken off for good (a removed module's, a reload's replaced one) stands for nothing:
-				// nothing of it is restored, and it is indexed nowhere.
-				if (internal.offTree !== true || internal.invalid === true) return;
-				internal.offTree = false;
-				this.___trackLazyLoad("unpark");
-				this.___unparkChildren();
-				if (!permissionsOn(this)) return;
-				const seen = setFrom([this]);
-				const walk = (wrapper) => {
-					registerLeafFile(wrapper);
-					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
-						const key = ofList[ofIndex];
-						const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
+				internal.removed = true;
+				// A function taken from the node earlier is invalidated, as after remove(): its call throws.
+				if (typeof internal.impl === "function") internal.invalid = true;
+				for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
+					const key = ofList[ofIndex];
+					if (isFrameworkReservedKey(key)) continue;
+					const descriptor = Objects.getOwnPropertyDescriptor(this, key);
+					const child = descriptor !== undefined && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+					if (child === null || SetMethods.has(seen, child)) continue;
+					SetMethods.add(seen, child);
+					child.___markRemovedTree(seen);
+				}
+			}
+
+			/**
+			 * Retire this node and everything under it the way a delete by code leaves it (#1795): a held
+			 * reference reads as after remove() - its data members keep answering, a function taken from it
+			 * earlier is invalidated and its call throws `TypeError: <path> is invalidated` - the nodes it held
+			 * as members read undefined, and a put-back of any of them is refused. Marks are the removal's own
+			 * (`removed`, and `invalid` for a function's wrapper); nothing is recorded beside them, and the
+			 * module's own objects are left alone, so what the node held as data keeps answering.
+			 * @param {Set<object>} [seen] - Wrappers already walked.
+			 * @returns {void}
+			 * @private
+			 *
+			 * @example
+			 * childWrapperRaw.___retireTakenOff();
+			 */
+			___retireTakenOff(seen = setFrom([this])) {
+				const internal = this.____slothletInternal;
+				internal.removed = true;
+				// A function taken from the node earlier is invalidated, as after remove(): its call throws.
+				if (typeof internal.impl === "function") internal.invalid = true;
+				for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
+					const key = ofList[ofIndex];
+					if (isFrameworkReservedKey(key)) continue;
+					const descriptor = Objects.getOwnPropertyDescriptor(this, key);
+					const child = descriptor !== undefined && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+					if (child === null || SetMethods.has(seen, child)) continue;
+					// A member that holds a value (a primitive leaf) is the data itself: it stays, so a reference held
+					// to the node keeps answering, as after remove() (#1795).
+					if (child.___holdsValue()) continue;
+					SetMethods.add(seen, child);
+					// Adoption defines every child configurable; one that isn't is left in place rather than throwing.
+					/* v8 ignore else */
+					if (descriptor?.configurable) delete this[key];
+					child.___retireTakenOff(seen);
+				}
+			}
+
+			/**
+			 * Whether the api tree still holds this node as a member of some wrapper, apart from the member a
+			 * delete is taking off (#1795): a node placed at another key before the delete stays live there (move
+			 * then delete), and only one the api holds nowhere else is retired by the delete. The walk starts at
+			 * the instance's root and follows member values that are wrappers, so a holder off the tree (one a
+			 * delete or a removal took off) does not count.
+			 * @returns {boolean} Whether a wrapper on the tree holds this node.
+			 * @private
+			 *
+			 * @example
+			 * childWrapperRaw.___isHeldOnTree();
+			 */
+			___isHeldOnTree() {
+				// The api root is the instance's facade proxy, which the wrapper registry does not list: the walk
+				// starts at it as it is, and its members (the top wrappers) resolve as any node does.
+				const root = resolveWrapper(this.____slothlet.api) ?? this.____slothlet.api;
+				// An instance being torn down has no tree left to hold the node on.
+				if (root === null || root === undefined) return false;
+				const seen = setFrom([this, root]);
+				const holders = [root];
+				while (holders.length > 0) {
+					const holder = ArrayMethods.pop(holders);
+					for (let ofIndex = 0, ofList = Objects.keys(holder); ofIndex < ofList.length; ofIndex++) {
+						const descriptor = Objects.getOwnPropertyDescriptor(holder, ofList[ofIndex]);
 						const child = descriptor && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
-						if (!child || SetMethods.has(seen, child)) continue;
+						if (child === null) continue;
+						if (child === this) return true;
+						if (SetMethods.has(seen, child)) continue;
 						SetMethods.add(seen, child);
-						walk(child);
+						listPush(holders, child);
 					}
-				};
-				walk(this);
+				}
+				return false;
 			}
 
 			/**

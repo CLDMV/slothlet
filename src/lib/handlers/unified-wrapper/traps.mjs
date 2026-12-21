@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T09:48:55-08:00 (1797788935)
+ *	@Last modified time: 2026-12-21T12:19:15-08:00 (1797884355)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4607,6 +4607,22 @@ export function TrapsLayer(Base) {
 					wrapper.____slothlet._bumpFrontEpoch();
 					// A view `self` handed out stands for its node: the node is what is stored (#625).
 					value = unwrapSelfView(value);
+					// A node a delete or a removal retired stands for nothing (#1795): storing it back - at its own
+					// key, under another one, at the root or into an array - is refused before anything is stored, and
+					// the key stays absent. A fresh value at the key works; a node the api still holds at another key
+					// (a move before the delete) is not retired and stores as itself. The framework's own writes (a
+					// build, a reload's kept writes) are not a put-back.
+					if (!ownWrite) {
+						const incomingRaw = resolveWrapper(value);
+						if (
+							incomingRaw !== null &&
+							incomingRaw !== wrapper &&
+							(incomingRaw.____slothletInternal.invalid === true || incomingRaw.____slothletInternal.removed === true)
+						)
+							throw new wrapper.____SlothletError("RETIRED_NODE_PUT_BACK", {
+								path: segmentsOf(incomingRaw.____slothletInternal.apiPath)
+							});
+					}
 					// A value another module or the host writes onto the node is theirs, handed to this one (#597).
 					markWritten(wrapper, value);
 					// An object written after the api was built is data (#826).
@@ -4982,11 +4998,6 @@ export function TrapsLayer(Base) {
 							});
 						landed();
 						if (runTreeNode) markRunTreeHeld(wrapper, prop);
-						// A node the write stores back stands again as a member (#1790): one a delete took off the
-						// tree and the code held since counts again and carries its permission standing with it
-						// (#588, #1236). A node that never left the tree answers nothing to restore.
-						const storedRaw = inBuild ? null : resolveWrapper(stored);
-						if (storedRaw !== null && storedRaw !== wrapper) storedRaw.___putBackOnTree();
 						// Remember a genuine user assignment by key, so adopting a (re)materialized impl never mistakes
 						// it for a stale module child and clears it (#543). Build-time scaffolding is not recorded.
 						if (!inBuild) {
@@ -5209,12 +5220,19 @@ export function TrapsLayer(Base) {
 							// is only a cache of an element that may have moved (#602).
 							if (!isPosition(prop)) {
 								const heldChild = resolveWrapper(Objects.getOwnPropertyDescriptor(wrapper, prop).value);
+								// The member leaves the wrapper before the child's fate is decided, so the walk sees the
+								// tree as the delete leaves it (#1795): the framework's own removals retire it, and a
+								// delete by code retires it too - as after remove() - unless the api holds it at another
+								// key, which a move before the delete made (move then delete keeps the node live there).
+								delete wrapper[prop];
 								if (heldChild) {
 									if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) heldChild.___invalidate();
-									else heldChild.___takeOffTree();
+									else if (!heldChild.___isHeldOnTree()) {
+										heldChild.___takeOffTree();
+										heldChild.___retireTakenOff();
+									}
 								}
-							}
-							delete wrapper[prop];
+							} else delete wrapper[prop];
 						}
 						return true;
 					}
@@ -5292,23 +5310,24 @@ export function TrapsLayer(Base) {
 						// An array's element wrapper is only a cache of the element (#602): an array method deleting
 						// an index (`pop`, `shift`, `splice`) may have moved that element to another index, so the
 						// cache is dropped without taking the element's wrapper off the tree.
-						if (childWrapperRaw && !(Arrays.isArray(wrapper.____slothletInternal.impl) && isPosition(prop))) {
-							// A delete by code takes the child off the tree without wiping it (#1790): the node stays
-							// whole, so a reference held to it keeps answering as the object does and a put-back
-							// reads it as it did, as a put-back at the root already reads. Its permission standing
-							// goes with the take-off (#1236), and its unloaded wrappers stop counting toward the
-							// materialization total while nothing on the api can reach them (#588).
-							// The framework's own removals (a mount taken off the node, api.remove()'s paths) keep
-							// retiring the member: the node is gone for good, and the refusals of the changes
-							// queued on it go with it (#653).
-							if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) childWrapperRaw.___invalidate();
-							else childWrapperRaw.___takeOffTree();
-						}
 						const descriptor = Objects.getOwnPropertyDescriptor(wrapper, prop);
 						// Wrapper-owned props are always configurable; non-configurable descriptor branch is never reached.
 						/* v8 ignore else */
 						if (descriptor?.configurable) {
 							delete wrapper[prop];
+						}
+						if (childWrapperRaw && !(Arrays.isArray(wrapper.____slothletInternal.impl) && isPosition(prop))) {
+							// A delete by code follows remove()'s steps (#1795): the member leaves the wrapper before
+							// the child's fate is decided, so the walk sees the tree as the delete leaves it. The
+							// framework's own removals (a mount taken off the node, api.remove()'s paths) retire the
+							// member, and a delete by code retires it too - a reference held to it reads as after
+							// remove(), and a put-back of it is refused - unless the api holds it at another key,
+							// which a move before the delete made (move then delete keeps the node live there).
+							if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) childWrapperRaw.___invalidate();
+							else if (!childWrapperRaw.___isHeldOnTree()) {
+								childWrapperRaw.___takeOffTree();
+								childWrapperRaw.___retireTakenOff();
+							}
 						}
 					}
 
@@ -5771,6 +5790,21 @@ export function TrapsLayer(Base) {
 					defineProperty: placingTrap(
 						wrapper,
 						(target, prop, descriptor) => {
+							// A definition whose value is a node a delete or a removal retired is refused (#1795), like the
+							// set trap's refusal: nothing is defined and the key stays absent. A fresh value at the key works;
+							// a node the api holds at another key (a move before the delete) is not retired. The framework's
+							// own writes (a build, a reload's kept writes) are not a put-back.
+							if (wrapper.____slothlet.____buildDepth === 0 && !MapMethods.has(FRAMEWORK_WRITES, wrapper) && "value" in descriptor) {
+								const definedRaw = resolveWrapper(unwrapSelfView(descriptor.value));
+								if (
+									definedRaw !== null &&
+									definedRaw !== wrapper &&
+									(definedRaw.____slothletInternal.invalid === true || definedRaw.____slothletInternal.removed === true)
+								)
+									throw new wrapper.____SlothletError("RETIRED_NODE_PUT_BACK", {
+										path: segmentsOf(definedRaw.____slothletInternal.apiPath)
+									});
+							}
 							// A member defined can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
 							wrapper.____slothlet._bumpFrontEpoch();
 							if (prop === "then" && isAwaitableThen(descriptor)) {

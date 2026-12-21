@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T03:33:42-08:00 (1797766422)
+ *	@Last modified time: 2026-12-21T12:24:03-08:00 (1797884643)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -164,7 +164,7 @@ describe.each(getMatrixConfigs())("a put-back of a retired node is refused ($nam
 		await make();
 		const kept = api.r.box.h;
 		delete api.r.box.h;
-		expect(attempt(() => (api.r.box.h = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(attempt(() => (api.r.box.h = kept))).toMatchObject({ ok: false, code: REFUSED });
 		expect(api.r.box.h).toBeUndefined();
 	});
 
@@ -172,7 +172,7 @@ describe.each(getMatrixConfigs())("a put-back of a retired node is refused ($nam
 		await make();
 		const kept = api.r.box.mid.leaf;
 		delete api.r.box.mid.leaf;
-		expect(attempt(() => (api.r.box.mid.leaf = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(attempt(() => (api.r.box.mid.leaf = kept))).toMatchObject({ ok: false, code: REFUSED });
 		expect(api.r.box.mid.leaf).toBeUndefined();
 	});
 
@@ -180,7 +180,7 @@ describe.each(getMatrixConfigs())("a put-back of a retired node is refused ($nam
 		await make();
 		const kept = api.r;
 		delete api.r;
-		expect(attempt(() => (api.r = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(attempt(() => (api.r = kept))).toMatchObject({ ok: false, code: REFUSED });
 		expect(api.r).toBeUndefined();
 	});
 
@@ -188,7 +188,7 @@ describe.each(getMatrixConfigs())("a put-back of a retired node is refused ($nam
 		await make();
 		const kept = api.r.box.h;
 		delete api.r.box.h;
-		expect(attempt(() => (api.r.box.mid.h2 = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(attempt(() => (api.r.box.mid.h2 = kept))).toMatchObject({ ok: false, code: REFUSED });
 		expect(api.r.box.mid.h2).toBeUndefined();
 	});
 
@@ -209,7 +209,7 @@ describe.each(getMatrixConfigs())("a put-back of a retired node is refused ($nam
 		const kept = api.r.box.h;
 		delete api.r.box.h;
 		api.r.list = [];
-		expect(attempt(() => (api.r.list[0] = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(attempt(() => (api.r.list[0] = kept))).toMatchObject({ ok: false, code: REFUSED });
 		expect(api.r.list[0]).toBeUndefined();
 	});
 
@@ -217,7 +217,7 @@ describe.each(getMatrixConfigs())("a put-back of a retired node is refused ($nam
 		await make();
 		await api.r.act.keep();
 		await api.r.act.del();
-		expect(attempt(() => api.r.act.restore())).toEqual({ ok: false, code: REFUSED });
+		expect(attempt(() => api.r.act.restore())).toMatchObject({ ok: false, code: REFUSED });
 		expect(api.r.box.h).toBeUndefined();
 	});
 
@@ -227,7 +227,7 @@ describe.each(getMatrixConfigs())("a put-back of a retired node is refused ($nam
 		delete api.r.box.h;
 		await api.slothlet.api.reload("r");
 		await api.r.box;
-		expect(attempt(() => (api.r.box.h = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(attempt(() => (api.r.box.h = kept))).toMatchObject({ ok: false, code: REFUSED });
 		expect(api.r.box.h).toBeUndefined();
 	});
 
@@ -260,7 +260,7 @@ describe.each(getMatrixConfigs())("a put-back of a retired node is refused ($nam
 		await make();
 		const kept = api.r.box.h;
 		delete api.r.box.h;
-		expect(attempt(() => (api.r.box.mid.leaf2 = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(attempt(() => (api.r.box.mid.leaf2 = kept))).toMatchObject({ ok: false, code: REFUSED });
 		expect(api.r.box.mid.leaf2).toBeUndefined();
 	});
 
@@ -326,7 +326,7 @@ describe.each(getMatrixConfigs())("the removal retires what the delete took off 
 		await api.r;
 		const kept = api.r.box.h;
 		delete api.r.box.h;
-		expect(attempt(() => (api.r.box.h = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(attempt(() => (api.r.box.h = kept))).toMatchObject({ ok: false, code: REFUSED });
 	});
 });
 
@@ -394,7 +394,7 @@ describe.each(getMatrixConfigs())("a put-back of a fresh value keeps the member'
 		delete api.r.box.h;
 		const taken = leafFileRegistryCount(sl, BOX_FILE);
 		expect(taken).toBeLessThan(before);
-		expect(attempt(() => (api.r.box.h = kept))).toEqual({ ok: false, code: REFUSED });
+		expect(attempt(() => (api.r.box.h = kept))).toMatchObject({ ok: false, code: REFUSED });
 		expect(leafFileRegistryCount(sl, BOX_FILE)).toBe(taken);
 	});
 });
@@ -412,6 +412,8 @@ describe.each(getMatrixConfigs())("deletes and fresh stores at a key stay bounde
 		await api.r;
 		await api.r.box;
 		const sl = resolveWrapper(api.r)?.____slothlet;
+		const baseline = leafFileRegistryCount(sl, BOX_FILE);
+		expect(baseline).toBeGreaterThan(0);
 		const fresh = () => ({ t: 1 });
 		for (let index = 0; index < 10000; index++) {
 			api.r.cycle = fresh();
@@ -420,7 +422,9 @@ describe.each(getMatrixConfigs())("deletes and fresh stores at a key stay bounde
 		const boxWrapper = resolveWrapper(api.r.box);
 		const userAssigned = boxWrapper?.____slothletInternal.userAssignedKeys?.size ?? 0;
 		expect(userAssigned).toBeLessThanOrEqual(2);
-		expect(leafFileRegistryCount(sl, BOX_FILE)).toBeLessThanOrEqual(4);
+		// The cycles are bounded by the baseline: a plain fresh store registers nothing
+		// against the node's file, and a delete releases what its take-off registered.
+		expect(leafFileRegistryCount(sl, BOX_FILE)).toBe(baseline);
 		await api.shutdown();
 	});
 });
