@@ -37,6 +37,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
+import { util } from "#helpers/platform";
 import { SlothletError } from "#errors";
 import { internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import {
@@ -176,17 +177,38 @@ function recordWithoutStanding(wrapper) {
 		if (internal.unindexed !== true) return false;
 		// A node standing for what a getter answered decides no more once the getter is gone from the node it answered
 		// for (#1469): a reload without the member drops it while the answer hangs off the node unindexed, so the walk
-		// asks the parent for the member before it climbs.
+		// asks the parent for the member before it climbs. It decides no more after the module's code is another's
+		// either (#1606): a reload keeps the node and replaces the code, and the answer the getter holds now is
+		// another's — the generation the answer was noted in is the one it stands for.
 		const parent = internal.parentNode;
 		const answered = internal.answerOf;
 		if (parent !== undefined && parent !== null && typeof answered === "string") {
 			const descriptor = Objects.getOwnPropertyDescriptor(parent, answered);
 			const parentImpl = parent.____slothletInternal?.impl;
-			const fromImpl =
+			// The getter the parent answers with: its own member, or one the object it fronts holds along its prototype
+			// (a class instance's accessor) — the same walk the unread getters themselves are listed by.
+			let fromImpl =
 				parentImpl !== null && typeof parentImpl === "object" ? Objects.getOwnPropertyDescriptor(parentImpl, answered) : undefined;
+			for (
+				let holder = fromImpl === undefined || typeof fromImpl.get !== "function" ? parentImpl : null;
+				holder !== null &&
+				typeof holder === "object" &&
+				!util.types.isProxy(holder) &&
+				(fromImpl === undefined || typeof fromImpl.get !== "function");
+				holder = Objects.getPrototypeOf(holder)
+			)
+				fromImpl = Objects.getOwnPropertyDescriptor(holder, answered);
 			if (
 				(descriptor === undefined || typeof descriptor.get !== "function") &&
 				(fromImpl === undefined || typeof fromImpl.get !== "function")
+			)
+				return true;
+			const permissionManager = current.____slothlet?.handlers?.permissionManager;
+			if (
+				permissionManager?.unreadModuleGeneration !== undefined &&
+				typeof internal.unreadGeneration === "number" &&
+				typeof parent.____slothletInternal?.moduleID === "string" &&
+				permissionManager.unreadModuleGeneration(parent.____slothletInternal.moduleID) !== internal.unreadGeneration
 			)
 				return true;
 		}

@@ -1547,6 +1547,14 @@ function noteAnswerNode(wrapper, prop, node) {
 	const getter = accessorGetterOf(wrapper, prop);
 	const held = resolveWrapper(node);
 	if (getter === null || held === null) return;
+	// What the getter answered is recorded (#1606): decisions made about the unread getters of the module it belongs
+	// to hold no more, and the next one is made again from the getters as they now stand. The node keeps the
+	// module's ownership generation it was noted in: a reload keeps the node and replaces the code, and the answer
+	// the getter holds now is another's (see recordWithoutStanding).
+	const permissionManager = wrapper.____slothlet?.handlers?.permissionManager;
+	if (permissionManager?.unreadModuleGeneration !== undefined && typeof wrapper.____slothletInternal?.moduleID === "string")
+		held.____slothletInternal.unreadGeneration = permissionManager.unreadModuleGeneration(wrapper.____slothletInternal.moduleID);
+	wrapper.____slothlet?.handlers?.permissionManager?.unreadGettersAnswered?.(wrapper.____slothletInternal?.moduleID);
 	let records = WeakMapMethods.get(ANSWER_RECORDS, wrapper);
 	if (records === undefined) {
 		records = new Map();

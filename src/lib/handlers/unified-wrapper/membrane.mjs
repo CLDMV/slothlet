@@ -3981,7 +3981,7 @@ const CROSSING_HANDLER = {
 		try {
 			const receiver = crossIn(state, thisArg);
 			// A node's own function, or a module's copy of it, is a call of the node whoever runs it.
-			gateLeafCopy(state.slothlet, state.original, args, receiver, true);
+			gateLeafCopy(state.slothlet, state.original, args, receiver, true, state);
 			// A function of the engine's own the runner gives one that runs for the module that handed it (a scheduler, a
 			// promise's `then`) runs for that module too, whenever it is called back.
 			const forHander = crossRunsForHander(state);
@@ -3999,7 +3999,7 @@ const CROSSING_HANDLER = {
 	},
 	construct(shadow, args, newTarget) {
 		const state = WeakMapMethods.get(CROSSING_STATES, shadow);
-		gateLeafCopy(state.slothlet, state.original, args, undefined, true);
+		gateLeafCopy(state.slothlet, state.original, args, undefined, true, state);
 		let target = state.original;
 		if (newTarget !== state.view) {
 			// A class the reader constructs for is its own: what it makes the instance's prototype is the reader's.

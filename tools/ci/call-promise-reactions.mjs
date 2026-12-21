@@ -59,6 +59,8 @@ const SUBCLASS_RESULT =
 const HOOK_STAGE = "the before / after hooks of the call, not its result";
 const GATE = "a permission gate, not the call's result";
 const THENABLE = "a hand-written thenable, reacted to as await would";
+const GETTER_ANSWER =
+	"what an unread getter answered, not a call's promise: the run no reader asked for leaves its rejection handled (#1606)";
 
 /**
  * Reactions on promises that are not a call's, by file, each matched on its trimmed line, with why it is not a call's.
@@ -133,7 +135,8 @@ export const ALLOWED = {
 	],
 	"handlers/unified-wrapper/rules.mjs": [
 		{ line: /PromiseMethods\.then\(gate, /, why: GATE },
-		{ line: /return permissionManager\.resolvePrincipals\(stale\)\.then\(/, why: GATE }
+		{ line: /return permissionManager\.resolvePrincipals\(stale\)\.then\(/, why: GATE },
+		{ line: /PromiseMethods\.catch\(answer, \(\) => \{\}\)/, why: GETTER_ANSWER }
 	],
 	"handlers/hook-manager.mjs": [
 		{ line: /PromiseMethods\.then\(adopted, undefined, \(\) => \{\}\)/, why: "a hand-written thenable's adoption" },
