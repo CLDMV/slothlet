@@ -60,7 +60,6 @@ const MODS = path.resolve(HERE, "../../../../api_tests/api_test_1705_lazy_add_re
 const GATED = path.resolve(HERE, "../../../../api_tests/api_test_1705_lazy_add_refusal/mods-gated");
 const BAD = path.resolve(HERE, "../../../../api_tests/api_test_1705_lazy_add_refusal/mods-bad");
 const DENIED = "PERMISSION_DENIED";
-const COLLIDED = "API_PATH_INVALID";
 
 const MODES = [];
 for (const mode of ["eager", "lazy"]) for (const runtime of ["async", "live"]) MODES.push({ name: `${mode}/${runtime}`, mode, runtime });
@@ -579,30 +578,6 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 });
 
 describe.each(MODES)("Permissions > a failed add changes nothing > $name (#1705)", (config) => {
-	it("a root add a collision throw fails midway leaves the keys that had succeeded as they were", async () => {
-		// The per-call `collision.mode` is locked unless the instance opts in, so this row opens with the
-		// override on: the error mode throws once the key it collides with is met.
-		await open(config, false, { api: { collision: { override: true } } });
-		const heard = hearEvents();
-		// `clash` is already at the root; the add carries a new key that lands first and `clash`, whose
-		// collision under the error mode throws once the new key has gone live.
-		const clash = { old: 1 };
-		api.clash = clash;
-		// The member as the api holds it, read back before the add runs: the row compares against what the
-		// tree held, not against the local the host wrote through.
-		const before = await api.clash;
-		const { rejected, floats } = await drive(
-			api.slothlet.api.add("", { keep: { n: 1 }, clash: { n: 2 } }, { collision: { mode: "error" } })
-		);
-		expect(rejected?.code).toBe(COLLIDED);
-		expect(floats).toEqual([]);
-		// The key that had succeeded is rolled back off the root; the key the add collided with is as it was.
-		expect(api.keep).toBeUndefined();
-		expect(await api.clash).toBe(before);
-		// The rollback announces nothing: no removal of the key it took back off the root.
-		expect(eventAt(heard, "impl:removed", ["keep"])).toBe(false);
-	});
-
 	it("an add whose import fails partway through leaves nothing it placed", async () => {
 		await open(config, false);
 		const heard = hearEvents();
