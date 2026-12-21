@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:10:44-08:00 (1797804644)
+ *	@Last modified time: 2026-12-21T14:03:42-08:00 (1797890622)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -105,7 +105,7 @@ import { checkFrameworkScript } from "#helpers/framework-hashes";
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
 const { setApiContextChecker } = eventemitterContextInternals("lib/handlers/context-live");
-const { setApiCallerPinner, recordRegisteredOwner } = callerPinningInternals("lib/handlers/context-live");
+const { setApiCallerPinner, recordRegisteredOwner, registrarOf } = callerPinningInternals("lib/handlers/context-live");
 const { reinstateSchedulerPatching } = schedulerContextInternals("lib/handlers/context-live");
 const trustedRootOwn = trustedRootInternals("lib/handlers/context-live");
 const { buildCapturedFlowStore, INSTANCE_FLOW, REOPENED_FLOW } = trustedRootOwn;
@@ -2689,8 +2689,18 @@ export class LiveContextManager {
 			return mapList(listeners, (listener) => {
 				if (typeof listener !== "function") return listener;
 				// What the listener runs for is recorded on the function the code registered, so what the emitter's
-				// `listeners()` hands back is held to the rules of the module that registered each listener (#700).
-				recordRegisteredOwner(listener, wrapper);
+				// `listeners()` hands back is held to the rules of the module that registered each listener (#700). When
+				// the registration went through an emitter node's own registering method (`self.bus.on(...)`), the module
+				// that made that call is the registrar, not the node the method belongs to. The caller the registration
+				// already resolved answers that question too: it is the module whose call is executing, resolved at this
+				// same synchronous extent. Only an ambiguous registration re-asks, and then the answer is unresolved
+				// rather than guessed.
+				recordRegisteredOwner(
+					listener,
+					registrarOf(wrapper, () =>
+						registration.ambiguous ? this.getCallerIdentity(store.instanceID)?.callerWrapper : (registration.wrapper ?? null)
+					)
+				);
 				const pinnedListener = carryFlow(pinListener(listener, store.instanceID, wrapper, ceiling ?? null), store, !wrapper);
 				if (callOfAnother && this.#pinSource !== null && this.#pinSource !== false) {
 					this.#pinSource.hostKeeps = maker !== null ? maker.hostKeeps : false;
