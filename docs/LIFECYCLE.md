@@ -72,6 +72,8 @@ Any event name is accepted — the map is just a set of early subscriptions. The
 
 Emitted when a module implementation is first placed on the composed api — during initial `slothlet()` startup or via `api.slothlet.api.add()`. It fires **post-placement**, once, for the contribution that actually owns the path: when two modules collide at one leaf, the event fires only for the winner, never for the contribution collision resolution discards. It carries the **wrapped** leaf on a stable public `impl` field — not a raw unwrapped callable, so a subscriber can identify and invoke the leaf without being handed a function that bypasses slothlet's context/permission wrapping, and without coupling to any internal wrapper handle.
 
+An add's own placement events wait for the add's commit: they are held from the add's first placement to just before it settles, and announced then, in the order they were placed — so a subscriber never sees the events of an add that is still mounting. A refused add announces nothing: its hold is dropped with its mount, and the api it refused to change stays silent. The hold is the add's own: events anything else caused while the add ran — the host's removals, another add's placements — are announced as they happen, and the audit events the rules always announce (`permission:denied` among them) are never held at all.
+
 **Event data:**
 
 ```javascript

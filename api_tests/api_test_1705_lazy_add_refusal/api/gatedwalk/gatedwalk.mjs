@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T03:31:28-08:00 (1797766288)
+ *	@Last modified time: 2026-12-20T17:38:23-08:00 (1797817103)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,7 @@
 import { self } from "@cldmv/slothlet/runtime";
 
 // The test's signal that this module's top level has begun and is paused here: the test waits for it
-// instead of counting engine turns to know the add is suspended inside its own walk (#1724 r3).
+// instead of counting engine turns to know the add is suspended inside its own walk (#1724).
 globalThis.__lazyAddRefusalGateStarted?.();
 
 await globalThis.__lazyAddRefusalGate;

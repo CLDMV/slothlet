@@ -1189,7 +1189,9 @@ function resolveEnforcedCaller(wrapper, ctxOverride, kept = null, preResolved = 
 		if (definer) identity = { currentWrapper: definer, callerWrapper: identity.callerWrapper, ceiling: held.ceiling ?? undefined };
 	}
 	if (identity?.unresolved) {
-		if (!kept || !identity.unaccounted) return { verdict: "deny", identity, ctx };
+		if (!kept || !identity.unaccounted) {
+			return { verdict: "deny", identity, ctx };
+		}
 		identity = { currentWrapper: kept.reader };
 	}
 	// The live runtime names no caller for code that picked up after a bare `await` with no call waiting for it: nothing
@@ -1224,12 +1226,16 @@ function resolveEnforcedCaller(wrapper, ctxOverride, kept = null, preResolved = 
 				: instances
 					? MapMethods.get(instances, wrapper.____slothlet.instanceID)
 					: undefined;
-		if (store && store[trustedRootOwn.TRUSTED_ROOT] === true) return { verdict: "allow", identity, ctx };
+		if (store && store[trustedRootOwn.TRUSTED_ROOT] === true) {
+			return { verdict: "allow", identity, ctx };
+		}
 		if (wrapper.____slothlet.config?.permissions?.caller?.anonymous) return { verdict: "allow", identity, ctx };
 		return { verdict: "deny", identity, ctx };
 	}
 	// A caller identity is present but not a genuine wrapper — a forged object. Fail closed.
-	if (!WeakSetMethods.has(trustedRootOwn.genuineWrappers, callerWrapper)) return { verdict: "deny", identity, ctx };
+	if (!WeakSetMethods.has(trustedRootOwn.genuineWrappers, callerWrapper)) {
+		return { verdict: "deny", identity, ctx };
+	}
 	// Code a caller supplied to another call runs as the supplier, and the call it runs inside has to allow
 	// the access too, as does every call of its ceiling (#597). A ceiling that is not a genuine wrapper is forged
 	// like a caller would be.

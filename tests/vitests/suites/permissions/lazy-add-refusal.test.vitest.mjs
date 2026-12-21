@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T03:31:28-08:00 (1797766288)
+ *	@Last modified time: 2026-12-20T17:38:24-08:00 (1797817104)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -123,7 +123,7 @@ const probedContent = () => ({
 
 // Drives an add whose walk pauses on the gate the gatedwalk module's top level awaits: the add is started, the
 // test waits for the module's own signal that its top level has begun and is paused at the gate — not for a
-// count of engine turns (#1724 r3) — arms the walk trigger, and lets the gate go. Eager loads its base when the
+// count of engine turns (#1724) — arms the walk trigger, and lets the gate go. Eager loads its base when the
 // instance builds, so there is no pause to arm at; the trigger is armed before the add starts instead, and the
 // walk's own read runs the call inline.
 const gatedAdd = async (config, start) => {
@@ -402,7 +402,7 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		expect(rejected?.details.caller).toBe("gatedwalk");
 		expect(rejected?.details.target).toEqual(["secret", "peek"]);
 		expect(floats).toEqual([]);
-		// The mount is rolled back, as every refused add's is, and the refused add announced nothing (#1724 r3).
+		// The mount is rolled back, as every refused add's is, and the refused add announced nothing (#1724).
 		expect(Object.keys(await api.gatedwalk.deep.l6)).toEqual(["a"]);
 		expect(heard).toEqual([]);
 	});
@@ -550,7 +550,7 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		const prior = await api.gatedwalk.held.owned;
 		const owner = await ownerOf("gatedwalk.held.owned");
 		// The first add's own record, before the refused add runs: the refused add is held to announce nothing
-		// of its own (#1724 r3).
+		// of its own (#1724).
 		const afterFirst = heard.length;
 		globalThis.__walkTriggerArmed = true;
 		const { rejected, floats } = await drive(api.slothlet.api.add("gatedwalk.held.owned", probedContent(), { collision: { force: true } }));
@@ -561,7 +561,7 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		// the module the first add mounted.
 		expect(await api.gatedwalk.held.owned).toBe(prior);
 		expect(await ownerOf("gatedwalk.held.owned")).toBe(owner);
-		// The refused add announced nothing (#1724 r3): its placement events were held for its commit, and the
+		// The refused add announced nothing (#1724): its placement events were held for its commit, and the
 		// drop takes them — the record still holds only what the first, successful add announced, with no
 		// removal naming the member.
 		expect(heard.length).toBe(afterFirst);
@@ -647,7 +647,7 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		// The host's own value is back, the very member the add took off the api, and still under no owner.
 		expect(await api.hostBox.mod).toBe(before);
 		expect(await ownerOf("hostBox.mod")).toBe(null);
-		// The refused add announced nothing (#1724 r3): its placement events were held for its commit, and the
+		// The refused add announced nothing (#1724): its placement events were held for its commit, and the
 		// drop takes them.
 		expect(heard).toEqual([]);
 	});
@@ -666,7 +666,7 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		const owner = await ownerOf("gatedwalk.deep.p.mod");
 		// The record the row's own setup holds, before the refused add runs: lazy's first read of the module
 		// materializes it, and that announces what it creates — the refused add is held to announce nothing of
-		// its own (#1724 r3).
+		// its own (#1724).
 		const afterSetup = heard.length;
 		globalThis.__walkTriggerArmed = true;
 		const { rejected, floats } = await drive(api.slothlet.api.add("gatedwalk.deep.p.mod", probedContent(), { collision: { force: true } }));
@@ -676,7 +676,7 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		expect(floats).toEqual([]);
 		expect(await api.gatedwalk.heldIs(await api.gatedwalk.deep.p.mod)).toBe(true);
 		expect(await ownerOf("gatedwalk.deep.p.mod")).toBe(owner);
-		// The refused add announced nothing (#1724 r3): its placement events were held for its commit, and the
+		// The refused add announced nothing (#1724): its placement events were held for its commit, and the
 		// drop takes them.
 		expect(heard.length).toBe(afterSetup);
 	});
@@ -735,7 +735,7 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		expect(await api.gatedwalk.held.alias).toBe(aliased);
 		expect(await api.gatedwalk.held.alias.mod.hello()).toBe("hello");
 		expect(await api.gatedwalk.held.node.mod.hello()).toBe("hello");
-		// The refused add announced nothing (#1724 r3): the record still holds only what the first add announced.
+		// The refused add announced nothing (#1724): the record still holds only what the first add announced.
 		expect(heard.length).toBe(afterFirst);
 	});
 
@@ -810,7 +810,7 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		expect(api.keep).toBeUndefined();
 		expect(await api.held).toBe(before);
 		expect(await ownerOf("held")).toBe(null);
-		// The refused add announced nothing (#1724 r3).
+		// The refused add announced nothing (#1724).
 		expect(heard).toEqual([]);
 	});
 });
