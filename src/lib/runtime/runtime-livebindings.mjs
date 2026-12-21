@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:02:38-08:00 (1797663758)
+ *	@Last modified time: 2026-12-20T17:38:24-08:00 (1797817104)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -56,7 +56,7 @@ const { registerOwnModule, registerSelfForms, bindInstanceSelf, SELF_BIND_KEY } 
 const { runtimeTraps } = unifiedWrapperInternals("lib/runtime/runtime-livebindings");
 const trustedRootOwn = trustedRootInternals("lib/runtime/runtime-livebindings");
 const { markSlothletProxy } = frameworkInternalsInternals("lib/runtime/runtime-livebindings");
-const { liveRuntime } = contextInternals("lib/runtime/runtime-livebindings");
+const { liveRuntime, buildAskFlow } = contextInternals("lib/runtime/runtime-livebindings");
 
 /**
  * The active store, or `null` while no instance is active. With no active instance there is no call running, which is
@@ -133,7 +133,12 @@ function runtime_resolveExecutingContext(resolved = null) {
 		ctx[trustedRootOwn.INSTANCE_FLOW] !== true
 	)
 		return ctx;
-
+	// A build a module asked for runs in a flow of its own for its walk windows (#1724): its identity reads answer
+	// from the flow it was asked from's (see BUILD_ASK_FLOW in context-live), so the flow is the read's own — a
+	// `self` read made in it is no host read being waved through, it reads the instance's own `self` and what it
+	// reaches is checked as the identity that read resolves says, which is no module's while the build runs as no
+	// module's code (#597).
+	if (ctx[buildAskFlow] !== undefined) return ctx;
 	return null;
 }
 
@@ -177,7 +182,9 @@ const {
 	makeCallable,
 	context: contextProxy
 } = runtimeTraps(liveRuntime, {
-	current: (resolved) => runtime_resolveExecutingContext(resolved),
+	current: (resolved) => {
+		return runtime_resolveExecutingContext(resolved);
+	},
 	store: activeContext,
 	loadingInstance: () => null,
 	refuseUnknown: runtime_refuseUnknownCaller,

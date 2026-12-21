@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T03:31:27-08:00 (1797766287)
+ *	@Last modified time: 2026-12-20T17:38:23-08:00 (1797817103)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4206,15 +4206,18 @@ export class ApiManager extends ComponentBase {
 	 * @param {Array<{queued: Promise<*>}>} walk - The walk window the add opened (#1705): the calls its reads
 	 *   queued behind their loads are collected into it, and so are the calls the materializations the add's
 	 *   own mount and this drain started queue — they run in flows that carry the add's walk-window mark
-	 *   (#1724). The drain waits for the materializations while the window is still open, then closes it, and
-	 *   a refusal of any collected call is thrown to the add, which rolls its mount back and rejects with it,
-	 *   the way eager's inline run of the same call throws into the walk. A replayed add passes none (#1724):
-	 *   its mount takes no window, and the close here takes nothing.
+	 *   (#1724). The drain closes the window around the collected calls first and waits for their
+	 *   applications, then waits for the materializations; a refusal of any collected call is thrown to the
+	 *   add, which rolls its mount back and rejects with it, the way eager's inline run of the same call
+	 *   throws into the walk. A replayed add drops the refusal (#1724): the calls its build queues are the
+	 *   reloaded module's own, a refusal of one is the module's to record, and the window quiets them so the
+	 *   reload succeeds where the original add did.
+	 * @param {boolean} [replaying=false] - Whether the add is a reload's replay, whose refusal is dropped.
 	 * @returns {Promise<void>} Once every pending materialization has settled, and the walk window's calls with
 	 *   them.
 	 * @private
 	 */
-	async #drainPendingMaterializations(effectiveParts, rootKeys, apiPath, walk) {
+	async #drainPendingMaterializations(effectiveParts, rootKeys, apiPath, walk, replaying = false) {
 		const pendingMaterializations = [];
 		const seenWrappers = new Set();
 
@@ -4322,7 +4325,11 @@ export class ApiManager extends ComponentBase {
 		// the same window the walk's own calls are in — collected here, or, once the window has closed,
 		// into the window the wait below runs under.
 		const walkRefusal = await endWalkCalls(this.slothlet, walk);
-		const walkAnswer = walkFailure ?? walkRefusal;
+		// A replayed add drops the refusal (#1724): the calls its build queues are the reloaded module's own, a
+		// refusal of one is the module's to record — as the original build's refusal was — not the reload's to
+		// fail on. The window still quiets the calls, so none of their settlements reports unhandled. A failure
+		// the collect pass itself threw is a failure of the replay's own reads, and still fails the reload.
+		const walkAnswer = replaying ? walkFailure : (walkFailure ?? walkRefusal);
 		if (walkAnswer !== undefined) {
 			// The add is refusing (#1705): the materializations the collect pass found still land before
 			// the rollback reverts their registrations — one that landed after it would leak an owner for a
@@ -4363,18 +4370,16 @@ export class ApiManager extends ComponentBase {
 		// to change announces nothing. An add of several folders commits each folder's own at its own commit,
 		// nested inside this one.
 		const hold = this.slothlet.handlers.lifecycle?.holdPublicEvents?.();
-		// A reload's replay of an add takes no walk window (#1724): the replay re-mounts what the original call
-		// already mounted and settled, and the calls its build queues are the reloaded module's own — a refusal
-		// of one is the module's to record, as the original build's refusal was. A window of the replay's would
-		// take the denial for the replay's own and refuse it, failing the reload on a call the reload's own
-		// build made. Every add a caller makes keeps the window: it is open from before anything of the add runs
-		// to after its drain (#1705), the calls its build, its walk and its drain queue behind loads collect into
-		// the add's own flow's window (#1724), the way eager's inline run of the same calls throws into the add,
-		// and none of their settlements reports unhandled. A call anything else queues while the add runs — a
-		// host call, another module's — runs in a flow with no window of this one's on it, and stays its
-		// caller's.
-		const replaying = Boolean(params?.options?.[PERMISSION_RULE_LAYERS]);
-		const walk = replaying ? undefined : beginWalkCalls(this.slothlet);
+		// Every add keeps a walk window: it is open from before anything of the add runs to after its drain
+		// (#1705), the calls its build, its walk and its drain queue behind loads collect into the add's own
+		// flow's window (#1724), the way eager's inline run of the same calls throws into the add, and none of
+		// their settlements reports unhandled. A call anything else queues while the add runs — a host call,
+		// another module's — runs in a flow with no window of this one's on it, and stays its caller's. A
+		// reload's replay of an add keeps a window too (#1724): the calls its build queues are the reloaded
+		// module's own, and a refusal of one is the module's to record, as the original build's refusal was —
+		// not the reload's to fail on. The replay's window quiets its calls and the refusal is dropped, so the
+		// reload succeeds where the original add did; a failure the replay's own reads threw still fails it.
+		const walk = beginWalkCalls(this.slothlet);
 		try {
 			const moduleID = await this.#addApiComponentBody(params, walk);
 			hold?.commit();
@@ -4396,7 +4401,7 @@ export class ApiManager extends ComponentBase {
 	 * window that wrap it (see {@link ApiManager#addApiComponentNow}).
 	 * @param {object} params - The add's parameters.
 	 * @param {Array<{queued: Promise<*>}>} walk - The walk window the add opened (#1705), which the drain closes
-	 *   around the calls it collected; undefined for a replayed add, which takes no window (#1724).
+	 *   around the calls it collected; a replayed add's window quiets its calls and drops the refusal (#1724).
 	 * @returns {Promise<string|string[]>} The module id(s) the add mounted under.
 	 * @private
 	 */
@@ -5318,15 +5323,14 @@ export class ApiManager extends ComponentBase {
 		// (see readApiMember), so a member a module's own Proxy answers is not refused as a call by the
 		// walk that carries no caller (#1548). Code the answers themselves run resolves its own caller.
 		if (anyAssignmentSucceeded) {
-			// The drain is the framework's own bookkeeping walk: its reads are marked as bookkeeping reads
-			// (see readApiMember), so a member a module's own Proxy answers is not refused as a call by the
-			// walk that carries no caller (#1548). Code the answers themselves run resolves its own caller.
 			// The walk window closes at the drain, around the synchronous collect pass and before its wait
 			// (#1705): the calls the walk queued settle there, oldest first, and a refusal of one is the
 			// add's — the add rolls its mount back and rejects with it.
 			let drainFailure = null;
 			try {
-				await unifiedWrapperOwn.asBookRead(() => this.#drainPendingMaterializations(effectiveParts, rootKeys, normalizedPath, walk));
+				await unifiedWrapperOwn.asBookRead(() =>
+					this.#drainPendingMaterializations(effectiveParts, rootKeys, normalizedPath, walk, replaying)
+				);
 			} catch (error) {
 				drainFailure = error;
 			}

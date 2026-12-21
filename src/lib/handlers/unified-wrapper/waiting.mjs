@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T03:31:27-08:00 (1797766287)
+ *	@Last modified time: 2026-12-20T17:38:24-08:00 (1797817104)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,6 +28,7 @@ import {
 	isCallPromise,
 	joinClass,
 	joinedRejects,
+	onDerivedReaction,
 	ownAwaitable,
 	ownBoxed,
 	ownQuiet,
@@ -209,6 +210,30 @@ const WALK_CALLS = new WeakMap();
  * @private
  */
 const WALK_OPEN = new WeakMap();
+
+/**
+ * The queued walk calls whose derivations the close follows, by the promise (#1724): a maker's own reaction on a
+ * queued call is read once, before the close waits, and the promises the reaction derived are followed to see
+ * whether the refusal reaches one nobody reacted to — then the refusal is the walk's own, and one whose every
+ * branch the maker handled leaves it the maker's. The registration patch and the engine's promise hook (see
+ * promise-context) hand each derivation to its entry through this map, which holds nothing strongly that outlives
+ * the close: the close clears what it collected.
+ * @type {WeakMap<object, {queued: Promise<*>}>}
+ * @private
+ */
+const TRACKED_CALLS = new WeakMap();
+
+// Registered once, when this copy of the waiting layer loads: every foreign `then` reaction in the realm is told
+// here with the promise it was registered on and the promise it derived — by the `then` patch where it is
+// installed, by the engine's promise hook everywhere else — and one on a queued walk call, or on a promise
+// derived from one, is followed by the entry the call belongs to.
+onDerivedReaction((promise, derived) => {
+	const entry = WeakMapMethods.get(TRACKED_CALLS, promise);
+	if (entry === undefined || entry === null) return;
+	if (ArrayMethods.includes(entry.derived, derived)) return;
+	listPush(entry.derived, derived);
+	WeakMapMethods.set(TRACKED_CALLS, derived, entry);
+});
 
 /**
  * The walk-queued entry an application is applying, while the application's own code runs (#1724): the calls the
@@ -476,16 +501,22 @@ function beginWalkCalls(slothlet) {
 }
 
 /**
- * Close a walk's window and settle the calls it collected, oldest first (#1705). Each call is awaited to its own
- * settlement: a refusal of one is the window's answer, the way eager's inline run of the same call throws into the
- * walk, and every one of them is reacted to from the moment it was queued, so none of their settlements reports
- * unhandled whatever the work that opened the window decides. A window already closed — by the same work, on a path
- * that settled its calls before its close — takes nothing: the close is idempotent, so the work's error path and its
- * finally can both hold one.
+ * Close a walk's window and settle the calls it collected, oldest first (#1705). Each call is waited on only until
+ * it has been APPLIED — allowed, or refused, or thrown at the call itself — not for what its body returns
+ * afterwards: that is the caller's own, the way eager's inline run of the same call neither waits for it nor
+ * refuses on it, and a rejection of it reports unhandled, as it does on next. A call the rules refuse, or one that
+ * throws synchronously, refuses the walk — the way eager's inline run of it throws into the walk — and so does a
+ * refusal of it that reaches a promise nobody reacted to: the maker's own reactions are followed, and one whose
+ * every branch the maker handled (a catch attached at once, an await of its own) leaves the refusal the maker's,
+ * the add mounting. A maker's own reaction is read once, before the close waits: a catch attached later does not
+ * keep the call from refusing the walk. A window already closed — by the same work, on a path that settled its
+ * calls before its close — takes nothing: the close is idempotent, so the work's error path and its finally can
+ * both hold one.
  * @param {object} slothlet - The instance the walk ran on.
  * @param {Array<{queued: Promise<*>}>} window - The window {@link beginWalkCalls} answered.
- * @returns {Promise<*>} The first refusal the close takes, or undefined when they all answered — a call its maker
- *   reacted to is left to its maker, so a window whose only refusals are maker-held takes none.
+ * @returns {Promise<*>} The first refusal the close takes, or undefined when they all answered — a call whose
+ *   refusal the maker's own reactions handled is left to its maker, so a window whose only refusals are maker-held
+ *   takes none.
  * @private
  */
 async function endWalkCalls(slothlet, window) {
@@ -494,46 +525,102 @@ async function endWalkCalls(slothlet, window) {
 	if (windows === undefined) return undefined;
 	const index = ArrayMethods.indexOf(windows, window);
 	if (index === -1) return undefined;
-	// The window stays on its stack while its calls settle: a settlement of one of them runs the code it answers
-	// with — a read applying runs the member's traps — and a call that code makes queues into the same window,
-	// which the loop below awaits with the rest, so nothing of the walk's own settlements reports unhandled
-	// (#1724). The close takes the window off its stack once the settlements are done; the index is read again,
-	// a concurrent close of a sibling window may have moved it.
+	// The window stays on its stack while its calls are applied: an application of one of them runs the code it
+	// answers with — a read applying runs the member's traps — and a call that code makes queues into the same
+	// window, which the loop below waits on with the rest, so nothing of the walk's own applications reports
+	// unhandled (#1724). The close takes the window off its stack once the calls are done; the index is read
+	// again, a concurrent close of a sibling window may have moved it.
 	//
 	// A call whose maker attached its own reaction is the maker's to settle (#1724): a foreign reaction on the
 	// queued promise — stamped the moment a handler other than slothlet's own was attached to it — says the maker
-	// holds the call, the way eager's caller holds an inline one. A refusal of it is the maker's to record, so the
-	// close takes neither it nor any other entry's refusal as this one's, and its own neutralization loop leaves it
-	// alone. Checked before the close awaits the call: only a reaction already attached to it counts, and the
-	// close's own are slothlet's own, so nothing the close does reads as a maker's.
+	// holds the call, the way eager's caller holds an inline one. A refusal of it is the maker's to record, unless
+	// the maker's own reactions left it unhandled (see below). Checked before the close waits on the call: only a
+	// reaction already attached to it counts, and the close's own are slothlet's own, so nothing the close does
+	// reads as a maker's.
 	let refusal;
 	for (let ofIndex = 0, ofList = window; ofIndex < ofList.length; ofIndex++) {
 		const entry = ofList[ofIndex];
 		const makerHeld = foreignReactionSeen(entry.queued);
+		// The wait settles with the instance's shutdown, as a load a caller waits on does (#1132): the wait is
+		// registered, and a shutdown that never applies the call rejects it instead of leaving the close hanging.
+		// Applied is the entry's own word for it, not the wait's: an application that failed before its invoke
+		// ran — the walk's own enforcement refusing the call, a load that never came — settles the entry through
+		// its forwarding without the invoke wrapper ever running, and the wait then succeeds with `applied` still
+		// false. The queued promise settles with what the application ended with either way (#1724).
 		try {
-			await ownAwaitable(entry.queued, entry.outer);
-		} catch (error) {
-			if (!makerHeld) refusal = refusal ?? error;
+			await ___awaitEndedLoad(slothlet, entry.done);
+		} catch {
+			/* The instance shut the wait down; the queued read below takes the shutdown's rejection. */
+		}
+		const applied = entry.applied === true;
+		let cause;
+		if (applied && entry.thrown !== undefined) {
+			// The application threw — the call's own refusal, or a synchronous throw — and the queued promise
+			// rejects with it a turn after the application ended; the close takes it here, the way eager's inline
+			// run of the call throws into the walk.
+			try {
+				await ownAwaitable(entry.queued, entry.outer);
+			} catch (error) {
+				cause = error;
+			}
+			cause = cause ?? entry.thrown;
+		} else if (!applied) {
+			// The call was never applied — the body failed before it ran, the walk's own enforcement refused it,
+			// or the instance shut the wait down. The queued promise settled with that failure; the close takes it
+			// here, the way eager's inline run of the call would have thrown into the walk.
+			try {
+				await ownAwaitable(entry.queued, entry.outer);
+			} catch (error) {
+				cause = error;
+			}
+		}
+		if (cause !== undefined) {
+			if (!makerHeld) {
+				refusal = refusal ?? cause;
+			} else {
+				// The maker holds the call, and its reactions were read before the close waited: the promises they
+				// derived are followed, and a refusal of one nobody reacted to is the walk's own (#1724) — a chain
+				// of `then`s with no catch at the end of it leaves the rejection reporting unhandled, so the walk
+				// refuses with the refusal instead of letting it report. A promise the maker reacted to is skipped:
+				// a `catch` the maker attached fulfils its own promise, and an `await` of the maker's own throws
+				// into the maker's code — either way the maker records the refusal, and the add mounts.
+				let taken = false;
+				for (let ofIndex2 = 0, ofList2 = entry.derived; ofIndex2 < ofList2.length; ofIndex2++) {
+					const derived = ofList2[ofIndex2];
+					if (foreignReactionSeen(derived)) continue;
+					try {
+						await ownAwaitable(derived, undefined);
+					} catch (error) {
+						if (Objects.is(error, cause)) taken = true;
+					}
+				}
+				if (taken) refusal = refusal ?? cause;
+			}
 		}
 	}
-	// A window that settled with a refusal is a refused walk's (#1705): nothing the walk queued applies after the
-	// rollback that takes its mount back. Every entry still in it that has not settled — one queued while an
-	// application of an earlier one ran, after the loop above had passed — is neutralized here: its application
-	// throws the refusal instead of running (see the queued call's own invoke), the way eager's inline run of it
-	// would have thrown into the walk. A settled entry has applied already; nothing is taken back from it here. A
-	// call its maker reacted to is left to its maker (#1724).
+	// A window that closes with a refusal is a refused walk's (#1705): nothing the walk queued applies after the
+	// rollback that takes its mount back. Every entry still in it that was never applied is neutralized here, a
+	// maker-held call included (#1724): its application throws the refusal instead of running (see the queued
+	// call's own invoke), the way eager's inline run of it would have thrown into the walk, and the maker's own
+	// reaction records it. An applied entry has run already; nothing is taken back from it here.
 	if (refusal !== undefined) {
 		for (let ofIndex = 0, ofList = window; ofIndex < ofList.length; ofIndex++) {
 			const entry = ofList[ofIndex];
-			if (
-				entry !== null &&
-				typeof entry === "object" &&
-				entry.settled !== true &&
-				entry.refused === undefined &&
-				!foreignReactionSeen(entry.queued)
-			)
+			if (entry !== null && typeof entry === "object" && entry.applied !== true && entry.refused === undefined) {
 				entry.refused = refusal;
+				// The queued promise rejects with the refusal when the application throws it, and the close quiets
+				// it here: the refusal is the add's own answer, so a maker that never reacted reports nothing.
+				ownQuiet(entry.queued);
+			}
 		}
+	}
+	// The follow registers are cleared: what the close collected is gone, and the promises the maker holds die
+	// with the maker's own holds, taking the map's entries with them (#1724).
+	for (let ofIndex = 0, ofList = window; ofIndex < ofList.length; ofIndex++) {
+		const entry = ofList[ofIndex];
+		if (entry === null || typeof entry !== "object") continue;
+		entry.derived.length = 0;
+		WeakMapMethods.delete(TRACKED_CALLS, entry.queued);
 	}
 	// The window is closed: the queue site reads the marker off it, and a call queued into a closed window while
 	// its walk refused is neutralized the same way, rather than applied after the walk's rollback (#1724).
@@ -541,8 +628,9 @@ async function endWalkCalls(slothlet, window) {
 	if (refusal !== undefined) Objects.defineProperty(window, "___refusal", { __proto__: null, value: refusal, configurable: true });
 	const finalIndex = ArrayMethods.indexOf(windows, window);
 	if (finalIndex !== -1) listSplice(windows, finalIndex, 1);
-	// Only the instance's own stack is the WeakMap's: a flow's stack dies with its flow's store.
-	if (windows.length === 0 && window.stack === undefined) WeakMapMethods.delete(WALK_CALLS, slothlet);
+	// Only the instance's own stack is the WeakMap's: a flow's stack dies with its flow's store, and the close
+	// takes the instance's own off once it is empty (#1724).
+	if (windows.length === 0 && WeakMapMethods.get(WALK_CALLS, slothlet) === windows) WeakMapMethods.delete(WALK_CALLS, slothlet);
 	// Off the register of open windows (#1724): the fail-closed queue site counts these.
 	const openWindows = WeakMapMethods.get(WALK_OPEN, slothlet);
 	if (openWindows !== undefined) {
@@ -2195,6 +2283,12 @@ export function WaitingLayer(Base) {
 								done: ___done,
 								settled: false,
 								deferred: [],
+								// What the close follows of this call (#1724): the promises the maker's own reactions
+								// derived from the queued promise, whether the call was applied, and what its
+								// application threw. The close clears the derivations it followed.
+								derived: [],
+								applied: false,
+								thrown: undefined,
 								settle: (___skipFlush) => {
 									if (___settled) return;
 									___settled = true;
@@ -2254,7 +2348,9 @@ export function WaitingLayer(Base) {
 											// Quieted as one of slothlet's own (#1724): the refusal is the walks', and their
 											// closes must take it — the promise must not read as reacted to by a maker.
 											ownQuiet(refused);
-											listPush(ofList[ofIndex], { queued: refused });
+											// The entry carries the fields the close reads of every entry it holds: no
+											// derivation was followed for it, and it was never applied.
+											listPush(ofList[ofIndex], { queued: refused, derived: [], applied: false });
 										}
 										___entry.refused = ___ambiguous;
 									}
@@ -2297,49 +2393,65 @@ export function WaitingLayer(Base) {
 								// made by (#1254); this resolve is the hand it takes. The forwarding below still fulfils it the way
 								// it did, and does so as a no-op once the body has settled it.
 								___cell.resolveQueued = resolve;
-								___forwarded = ownReaction(PrototypeFunctions.Promise.then, ___cell.outer, resolve, (reason) => {
-									// The queued promise joins the application's promise's class (see promise-context,
-									// "Handled call promises"): the class's reporter role and the quieting of its members
-									// are what decide whether the rejection the caller holds reports, as the one promise
-									// plain JavaScript would report on (#745). The class is told here, before the queued
-									// promise rejects, so its members are quieted with the class's own reaction rather
-									// than one reported unhandled. The rejection is still handed on through the queued
-									// promise's own `reject` — the engine reads a suspended application's caller along
-									// the resolution, and a wrapper in `resolve`'s place stops that read (#1163).
-									joinedRejects(___cell.outer, ___queued, reason);
-									// What the caller sees crosses between the modules the views mapped (#667), as the view's own
-									// derive crossed it before; run under the call's caller, as the view's pinned reaction did. A
-									// mapping that throws rejects with the thrown error, as the view's derive did before it — the
-									// promise settles either way (#1254).
-									___cell.settling = true;
-									let mapped = reason;
-									if (___cell.mapReason) {
-										// Crossed for a reader: run under the caller the call was made by, as the view's pinned
-										// reaction did (#1254). The body's synchronous part set `underCaller` before this promise
-										// existed, so a refusal or a failed load maps under the same caller.
-										try {
-											mapped = ___cell.underCaller(() => ___cell.mapReason(reason));
-										} catch (crossingError) {
-											/* v8 ignore next -- crossTo views a value it cannot describe instead of throwing; this guards an engine failure (a stack overflow) the suite cannot drive, so the call settles instead of hanging. */
-											mapped = crossingError;
+								___forwarded = ownReaction(
+									PrototypeFunctions.Promise.then,
+									___cell.outer,
+									(value) => {
+										// The body failed before the call was ever applied — a load that never came, a walk
+										// that could not place the chain — and the application's own promise fulfilled with
+										// nothing: the call is over either way, so the entry settles here, and the close
+										// waiting on the application learns it without waiting for a settlement that will
+										// not come (#1724). Its own deferred changes are left alone: the call never ran,
+										// and nothing of its own applies after.
+										if (___entry.applied !== true) ___entry.settle(true);
+										resolve(value);
+									},
+									(reason) => {
+										// The queued promise joins the application's promise's class (see promise-context,
+										// "Handled call promises"): the class's reporter role and the quieting of its members
+										// are what decide whether the rejection the caller holds reports, as the one promise
+										// plain JavaScript would report on (#745). The class is told here, before the queued
+										// promise rejects, so its members are quieted with the class's own reaction rather
+										// than one reported unhandled. The rejection is still handed on through the queued
+										// promise's own `reject` — the engine reads a suspended application's caller along
+										// the resolution, and a wrapper in `resolve`'s place stops that read (#1163).
+										joinedRejects(___cell.outer, ___queued, reason);
+										// What the caller sees crosses between the modules the views mapped (#667), as the view's own
+										// derive crossed it before; run under the call's caller, as the view's pinned reaction did. A
+										// mapping that throws rejects with the thrown error, as the view's derive did before it — the
+										// promise settles either way (#1254).
+										___cell.settling = true;
+										let mapped = reason;
+										if (___cell.mapReason) {
+											// Crossed for a reader: run under the caller the call was made by, as the view's pinned
+											// reaction did (#1254). The body's synchronous part set `underCaller` before this promise
+											// existed, so a refusal or a failed load maps under the same caller.
+											try {
+												mapped = ___cell.underCaller(() => ___cell.mapReason(reason));
+											} catch (crossingError) {
+												/* v8 ignore next -- crossTo views a value it cannot describe instead of throwing; this guards an engine failure (a stack overflow) the suite cannot drive, so the call settles instead of hanging. */
+												mapped = crossingError;
+											}
 										}
+										// The body failed before the call was ever applied, and the queued promise rejects with
+										// the failure: the entry settles here, and the close waiting on the application learns
+										// it without waiting for a settlement that will not come (#1724).
+										if (___entry.applied !== true) ___entry.settle(true);
+										reject(mapped);
 									}
-									reject(mapped);
-								});
+								);
 							});
 							joinClass(___cell.outer, ___queued);
 							// The promise the call settles with, and the application's own it joins, for a walk's
 							// window to await (#1705).
 							___entry.queued = ___queued;
 							___entry.outer = ___cell.outer;
-							// A call a walk's window collected is reacted to from the moment it is queued (#1705): its
-							// settlement is the work holding the window's to learn, and a walk that ends before the
-							// settlement lands — an add that refused for its own reason first — must not leave it
-							// reporting unhandled. The reaction keeps the promise quiet, and changes nothing of what
-							// a caller awaiting it reads. It is one of slothlet's own and marks the class handled
-							// (#1724): the window holds the call, so the promise must not read as reacted to by the
-							// maker until the maker reacts to it itself — the close tells the two apart.
-							if (___walked !== null) ownQuiet(___queued);
+							// A call a walk's window collected is followed from the moment it is queued (#1724): the
+							// promises the maker's own reactions derive from it are followed by the close, to tell a
+							// refusal the maker records from one the maker's reactions left unhandled — that one is
+							// the walk's own. The close is slothlet's own here, so the promise does not read as
+							// reacted to by the maker: the close reads the maker's reactions once, before it waits.
+							if (___walked !== null) WeakMapMethods.set(TRACKED_CALLS, ___queued, ___entry);
 							// The views the call went through map their value onto the settlement itself (#1254): they find the
 							// cell by the promise, claim by the reader the view call recorded, and compose in the order they
 							// claimed, the same values eager hands the reader.
@@ -2415,9 +2527,18 @@ export function WaitingLayer(Base) {
 									try {
 										if (___entry.refused !== undefined) throw ___entry.refused;
 										return ___outerInvoke(fn, self);
+									} catch (error) {
+										// What the application threw — a refusal of the call's own, or a synchronous throw
+										// — is the walk's to learn at the close, without waiting for what the body returns
+										// afterwards (#1724): the close reads it off the entry once the call has been applied.
+										___entry.thrown = error;
+										throw error;
 									} finally {
 										___applyingEntry = ___previousApplying;
 										___calls === undefined ? undefined : ___calls.depth--;
+										// The call has been applied — allowed, refused, or thrown at the call itself (#1724):
+										// the close's wait is over here, whatever the body returns afterwards.
+										___entry.applied = true;
 										___entry.settle();
 									}
 								};

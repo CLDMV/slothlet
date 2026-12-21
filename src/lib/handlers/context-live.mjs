@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T03:31:27-08:00 (1797766287)
+ *	@Last modified time: 2026-12-20T17:38:24-08:00 (1797817104)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -451,6 +451,25 @@ function trackStampedStore(store) {
  * @private
  */
 const UNATTRIBUTED_IDENTITY = Objects.freeze({ currentWrapper: null, callerWrapper: null, unresolved: true });
+
+/**
+ * The flow a build a module asked for rests as (#1724): the build's own flow store carries its walk-window mark,
+ * and its resting flow — what its identity reads answer when nothing of its own is entered or suspended in it — is
+ * the flow the build was asked from's, as the plain no-module run's is the instance's own (#597).
+ * @type {symbol}
+ * @private
+ */
+const BUILD_ASK_FLOW = Symbol("slothlet.buildAskFlow");
+
+/**
+ * The build flows whose resting flow is the flow they were asked from's (#1724): exactly the stores
+ * {@link LiveContextManager#runBuildFlow} made for module-asked builds. A flow derived from one (a call's own
+ * store, a run opened in the build) answers from itself, as every flow does — its own entered calls say whose
+ * code runs there.
+ * @type {WeakSet<object>}
+ * @private
+ */
+const BUILD_ASK_STORES = new WeakSet();
 
 /**
  * How many settle hooks slothlet has installed on the engine (see {@link PROMISE_HOOKS}) and not yet stopped.
@@ -1915,6 +1934,11 @@ export class LiveContextManager {
 	 * @private
 	 */
 	#baselineIdentity(store) {
+		// A build a module asked for rests as the flow it was asked from's (#1724): its identity handling stays that
+		// flow's (#597), as the plain no-module run's does — the mark store's own entered and suspended calls have
+		// been consulted by the time this answers, so what reaches here is the resting flow.
+		const asked = WeakSetMethods.has(BUILD_ASK_STORES, store) ? store[BUILD_ASK_FLOW] : undefined;
+		if (asked !== undefined) return this.#identityFor(asked);
 		// A store put back for work its run left behind rests as the instance's own store does (see reopenFlowStore).
 		if (store[REOPENED_FLOW] === true) {
 			const base = MapMethods.get(this.instances, store.parentInstanceID);
@@ -3553,13 +3577,15 @@ export class LiveContextManager {
 	}
 
 	/**
-	 * Run a build the host asked for — an `api.slothlet.api.add()` made outside every flow of the instance — in a flow
-	 * of its own (#1724): a store over the instance's own, with no call's identity, and the walk-flow mark the waiting
-	 * layer reads. Every call the build's own walk queues behind a load then collects into THAT build's window, never
-	 * into another build's, and a load the build starts apart runs in a flow that carries the same mark (see
-	 * `runLoadApart`, which carries the marks the asking flow holds), so the calls the load's module code queues
-	 * collect into the same window. A build asked from inside a flow of the instance (a module's, or the instance's own
-	 * resting one) runs as no module's code, as before (#597), and keeps no mark.
+	 * Run a build an `api.slothlet.api.add()` asked for in a flow of its own (#1724): every add gets a walk-flow mark
+	 * of its own, so the calls its walk queues behind loads collect into THAT build's window, never into another
+	 * build's, and a load the build starts apart runs in a flow that carries the same mark (see `runLoadApart`, which
+	 * carries the marks the asking flow holds), so the calls the load's module code queues collect into the same
+	 * window. Only the identity handling stays host-specific: a build the host asked for — an add made outside every
+	 * flow of the instance — runs in a store that carries the marks and the identity of the instance's own resting
+	 * store, and code running in it is told from the host's by its frames; a build a module asked for, or one a host
+	 * asked from inside a flow of the instance, runs as no module's code, as before (#597), with no identity and no
+	 * standing of a host build's (no build mark, no trusted root).
 	 * @param {string} instanceID - The instance.
 	 * @param {function(): *} fn - The build.
 	 * @returns {*} What the build settles with.
@@ -3574,11 +3600,30 @@ export class LiveContextManager {
 		// BUILD's. Without this the live runtime, which wraps every api call in a store of its own, would never give
 		// a host-asked build a flow at all, and its walk's calls would collect into whatever window the instance's
 		// own stack holds last (#1724).
-		if (host !== true) return this.runUnattributed(instanceID, fn);
 		const currentID = this.currentInstanceID;
 		const base = MapMethods.get(this.instances, instanceID);
 		const active = currentID !== null && currentID !== undefined ? MapMethods.get(this.instances, currentID) : undefined;
-		if (active !== undefined && active !== base && active[BUILD_FLOW_MARK] !== true) return this.runUnattributed(instanceID, fn);
+		// Every add gets a walk-flow mark of its own (#1724); only the identity handling stays host-specific. A build a
+		// module asked for runs as no module's code, as before (#597) — and so does one a host asked from inside a flow
+		// of the instance that is neither its own resting store nor another build's (a run's, a module's). Those take a
+		// flow of their own over the instance's own store, with no identity on it (see runLoadApart): the calls their
+		// walks queue behind loads collect into their own window, never into another build's, and no standing of a host
+		// build's — no build mark, no trusted root — rides with them (#1724).
+		if (host !== true || (active !== undefined && active !== base && active[BUILD_FLOW_MARK] !== true)) {
+			const parent = this.runParent(instanceID);
+			if (parent === undefined) return fn();
+			SetMethods.add(this.#markKeys, WALK_FLOW_MARK);
+			const over = active !== undefined && this.#flowBelongsToInstance(active, instanceID) ? active : parent;
+			const store = this.#markStoreOver(over, over);
+			store[WALK_FLOW_MARK] = [];
+			// The build's flow is its own only for its walk windows (#1724): its identity handling stays the flow it
+			// was asked from's (#597) — with nothing of its own entered or suspended in the mark store, its resting
+			// flow answers as that flow's store does (see #baselineIdentity), as the plain no-module run's resting
+			// flow is the instance's own. The build itself runs as no module's code on that flow, as before (#597).
+			store[BUILD_ASK_FLOW] = over;
+			WeakSetMethods.add(BUILD_ASK_STORES, store);
+			return this.runUnattributed(instanceID, () => this.#runInMarkStore(store, fn, true));
+		}
 		const parent = this.runParent(instanceID);
 		// The instance has no store (it is not loaded): there is no flow of it to run the build in.
 		if (parent === undefined) return fn();
@@ -4973,7 +5018,8 @@ export function internals(consumer) {
 	return {
 		get liveContextManager() {
 			return liveContextManager;
-		}
+		},
+		buildAskFlow: BUILD_ASK_FLOW
 	};
 }
 
