@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:42:44-08:00 (1797806564)
+ *	@Last modified time: 2026-12-20T18:06:15-08:00 (1797818775)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -179,6 +179,8 @@ export function foldLayers(layers, since = 0, { atMount = false, standing = null
 		if (isWrite && standing !== null && layer.on !== undefined && layer.on !== null && !SetMethods.has(standing, layer.on)) continue;
 		const incomingKind = isWrite ? kindOfDescriptor(layer.descriptor) : layer.kind;
 		const mode = isWrite ? (layer.descriptor === null ? "delete" : "write") : layer.mode === "base" ? "replace" : layer.mode;
+		// A merging add leaves a member code wrote alone: the write holds its place against a function merged onto it.
+		if (mode === "merge" && !isWrite && state.holder?.write === true && state.kind === "primitive") continue;
 		const decision = decide(state.kind, { kind: incomingKind, mode, members: layer.members }, layer.atMount ?? atMount);
 		if (mode === "delete") {
 			state.kind = "nothing";
