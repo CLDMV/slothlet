@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T08:43:35-08:00 (1797785015)
+ *	@Last modified time: 2026-12-21T05:47:47-08:00 (1797860867)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1112,6 +1112,33 @@ function treeWrites(root, rootOnly) {
  */
 function keepTreeWrites(root, writes) {
 	return M.root.keepTreeWrites(root, writes);
+}
+
+/**
+ * Forwards to the Root layer's `rootRuntimeNote`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function rootRuntimeNote(api, prop) {
+	return M.root.rootRuntimeNote(api, prop);
+}
+
+/**
+ * Forwards to the Root layer's `noteRootRuntimeDelete`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function noteRootRuntimeDelete(api, prop) {
+	return M.root.noteRootRuntimeDelete(api, prop);
+}
+
+/**
+ * Forwards to the Traps layer's `noteRuntimeChange`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function noteRuntimeChange(wrapper, prop, built) {
+	return M.traps.noteRuntimeChange(wrapper, prop, built);
 }
 
 /**
@@ -2261,6 +2288,8 @@ export function internals(consumer) {
 				dataReadOptions,
 				isTerminalData,
 				frameworkWrite,
+				noteRuntimeChange,
+				noteRootRuntimeDelete,
 				asBookRead,
 				nodeBehind,
 				selfModuleCeilings,
@@ -2304,7 +2333,8 @@ export function internals(consumer) {
 			};
 		case "lib/handlers/ownership":
 			return {
-				resolveWrapper
+				resolveWrapper,
+				rootRuntimeNote
 			};
 		case "lib/handlers/permission-manager":
 			return {
