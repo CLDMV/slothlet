@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:37-08:00 (1795869037)
+ *	@Last modified time: 2026-12-20T22:07:31-08:00 (1797833251)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -39,13 +39,18 @@ import { ComponentBase } from "#factories/component-base";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import {
 	ArrayMethods,
+	concatLists,
+	copyList,
 	Dates,
+	filterList,
 	listPush,
 	Map,
 	mapEntries,
 	mapKeysToArray,
 	MapMethods,
 	Objects,
+	Set,
+	SetMethods,
 	splitText,
 	WeakSet,
 	WeakSetMethods
@@ -334,8 +339,100 @@ export class ApiCacheManager extends ComponentBase {
 	}
 
 	/**
+	 * Plan the reload of a path inside a module: the part of the module's folder that a normal load of that path builds.
+	 *
+	 * @description
+	 * The module's folder is scanned and narrowed to the route to the path, so building it reads only what a load of the
+	 * path reads. When the path is a folder, the unit is that folder (every file and folder in it) and any file at the
+	 * folder above that shares its key. Otherwise the path is a file, a member of a file or a path nothing holds, and the
+	 * unit is the level that holds it: that folder's files, with its subfolders left out (a subfolder that shares a key with
+	 * one of the files stays, since the file's node merges it). Folders on the route keep no files of their own, unless
+	 * dropping them would make a folder look like a same-named wrapper (Rule 22) it is not.
+	 * @param {string} moduleID - The module the path lies in.
+	 * @param {string[]} segments - The path below the module's mount.
+	 * @param {object} [options] - Plan options.
+	 * @param {boolean} [options.wholeLevel=false] - Plan the level's folder as a folder unit (its subfolders included).
+	 * @returns {Promise<{kind: "folder"|"level", target: string[], keep: Set<string>, structure: {files: Array, directories: Array}}|null>}
+	 *   `target` is the node the unit rebuilds below the module's mount (a level's own folder, or the folder at the path),
+	 *   `keep` the keys of that level that come from subfolders left out of the build. Null when the module is not a scan of
+	 *   a folder (a single-file or in-memory add, or no folder), or the path is the module's mount.
+	 * @private
+	 */
+	async planUnit(moduleID, segments, { wholeLevel = false } = {}) {
+		const entry = this.get(moduleID);
+		if (!entry || entry.file || entry.syntheticExports || typeof entry.folderPath !== "string" || segments.length === 0) return null;
+		if (this.slothlet.envTarget === "browser") return null;
+		const sanitize = this.slothlet.helpers.sanitize;
+		const keyOf = (name) => sanitize.sanitizePropertyName(name);
+		const structure = await this.slothlet.processors.loader.scanDirectory(entry.folderPath, {
+			maxDepth: this.slothlet.config.depth,
+			hidden: entry.hidden ?? null
+		});
+		const endpointParts = entry.endpoint === "." || entry.endpoint === "" ? [] : splitText(entry.endpoint, ".");
+		const mountLeaf = endpointParts.length > 0 ? endpointParts[endpointParts.length - 1] : null;
+		let plan = null;
+		const sharesName = (level, dir) => ArrayMethods.some(level.files, (file) => keyOf(file.name) === keyOf(dir.name));
+		/**
+		 * A folder narrowed to the route below it, its same-named wrappers (Rule 22) kept as they nest.
+		 * @param {object} dir - The folder's scan node.
+		 * @param {string[]} rest - The route below the folder.
+		 * @param {string[]} route - The keys of the folders above and including this one.
+		 * @returns {object} The narrowed scan node.
+		 */
+		const narrowDir = (dir, rest, route) => {
+			const { files, directories } = dir.children;
+			if (files.length === 0 && directories.length === 1 && keyOf(directories[0].name) === keyOf(dir.name)) {
+				return { ...dir, children: { files: [], directories: [narrowDir(directories[0], rest, route)] } };
+			}
+			return { ...dir, children: narrowLevel(dir.children, rest, route, keyOf(dir.name), false) };
+		};
+		/**
+		 * One level narrowed to the route below it; records the plan once the unit is found.
+		 * @param {{files: Array, directories: Array}} level - The level's scan.
+		 * @param {string[]} rest - The route still to walk.
+		 * @param {string[]} route - The keys walked so far.
+		 * @param {string|null} levelKey - The level's own key (null at the module's root).
+		 * @param {boolean} atRoot - Whether this is the module's root.
+		 * @returns {{files: Array, directories: Array}} The narrowed level.
+		 */
+		const narrowLevel = (level, rest, route, levelKey, atRoot) => {
+			const key = rest[0];
+			const dir = ArrayMethods.find(level.directories, (candidate) => keyOf(candidate.name) === key);
+			if (dir && rest.length === 1) {
+				plan = { kind: "folder", target: concatLists(route, [key]), keep: new Set() };
+				return { files: filterList(level.files, (file) => keyOf(file.name) === key), directories: [dir] };
+			}
+			if (dir) {
+				// Dropping the level's files must not turn it into the same-named wrapper it is not.
+				const keepFiles = level.files.length > 0 && levelKey !== null && keyOf(dir.name) === levelKey;
+				return { files: keepFiles ? level.files : [], directories: [narrowDir(dir, copyList(rest, 1), concatLists(route, [key]))] };
+			}
+			if (wholeLevel) {
+				plan = { kind: "folder", target: route, keep: new Set() };
+				return level;
+			}
+			const kept = filterList(
+				level.directories,
+				(candidate) => sharesName(level, candidate) || (atRoot && mountLeaf !== null && keyOf(candidate.name) === mountLeaf)
+			);
+			const keepKeys = new Set();
+			for (let index = 0; index < level.directories.length; index++) {
+				const candidate = level.directories[index];
+				if (!ArrayMethods.includes(kept, candidate)) SetMethods.add(keepKeys, keyOf(candidate.name));
+			}
+			plan = { kind: "level", target: route, keep: keepKeys };
+			return { files: level.files, directories: kept };
+		};
+		const narrowed = narrowLevel(structure, segments, [], null, true);
+		if (plan === null) return null;
+		return { ...plan, structure: narrowed };
+	}
+
+	/**
 	 * Rebuild cache from disk by calling buildAPI with stored parameters
 	 * @param {string} moduleID - Module identifier to rebuild
+	 * @param {{files: Array, directories: Array}|null} [options.structure=null] - A narrowed scan of the module's folder to
+	 *   build from (see `planUnit`), so only what it holds is read again.
 	 * @returns {Promise<object>} Fresh API tree from buildAPI
 	 * @public
 	 *
@@ -347,7 +444,7 @@ export class ApiCacheManager extends ComponentBase {
 	 * const freshApi = await cacheManager.rebuildCache("plugins_abc123");
 	 * cacheManager.set("plugins_abc123", { ...existingEntry, api: freshApi, timestamp: Date.now() });
 	 */
-	async rebuildCache(moduleID) {
+	async rebuildCache(moduleID, { structure = null } = {}) {
 		const entry = this.get(moduleID);
 
 		if (!entry) {
@@ -400,6 +497,7 @@ export class ApiCacheManager extends ComponentBase {
 			hidden: entry.hidden ?? null,
 			collisionContext: entry.endpoint === "." ? "initial" : "api",
 			cacheBust: stamp,
+			...(structure ? { structure } : {}),
 			...(file ? { fileFilter: (fileName) => fileName === file.name, rootUnwrap: true } : {}),
 			// Synthetic / in-memory leaf (#117): re-build from the stored exports — there's no file
 			// to re-read. buildAPI ignores `dir` when syntheticExports is set; syntheticName mirrors
