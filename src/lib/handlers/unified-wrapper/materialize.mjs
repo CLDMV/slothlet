@@ -1516,8 +1516,9 @@ export function MaterializeLayer(Base) {
 				this.___settleDowngradeOnLoad();
 
 				// A node's file path is set by the loader when the node is built, never taken from its impl: what a module
-				// exports must not choose which file the node is attributed to.
-				this.___adoptImplChildren(forceReuseChildren, unitReload);
+				// exports must not choose which file the node is attributed to. This is the load's own adoption: the one
+				// that takes a parked value member back as the child at its path (#1446).
+				this.___adoptImplChildren(forceReuseChildren, unitReload, true);
 			}
 
 			/**
@@ -2128,7 +2129,6 @@ export function MaterializeLayer(Base) {
 			 */
 			___rearmChildren(freshNames) {
 				const internal = this.____slothletInternal;
-				const oldNames = internal.memberNames;
 				const ownership = this.____slothlet.handlers?.ownership ?? null;
 				// A node that keeps its object (frozen, sealed) holds the children it has: none of them is re-armed.
 				const selfKept = keepsItsObject(this);
@@ -2148,9 +2148,13 @@ export function MaterializeLayer(Base) {
 					// A node written here at runtime is kept as it is, to go back once this node loads again.
 					let kept = false;
 					if (childRaw && !assigned && !selfKept && !keepsItsObject(child, childRaw)) {
-						// A folder entry is one the folder's own scan named, or the fresh scan names now.
+						// A folder entry is one of this node's own subdirectories, the entries its scan recorded: a
+						// subdirectory's node is a lazy node that re-arms where it stands. The folder's sole entry is
+						// the file the folder composes as its own module, and stays on the tree with the subdirectories.
+						// A file member is an export of this node's file — a value member, parked on its ownership
+						// records (#1446).
 						const folderEntry =
-							(oldNames !== null && SetMethods.has(oldNames, key)) || (freshNames !== null && SetMethods.has(freshNames, key));
+							(internal.entryFolders !== null && MapMethods.has(internal.entryFolders, key)) || internal.soleEntry === key;
 						if (folderEntry && (freshNames === null || SetMethods.has(freshNames, key))) {
 							// The fresh scan still names it: re-armed where it stands, and kept (#1446).
 							childRaw.___rearm(loadThroughHolders, null);
@@ -3011,7 +3015,7 @@ export function MaterializeLayer(Base) {
 			 * @example
 			 * wrapper.___adoptImplChildren();
 			 */
-			___adoptImplChildren(forceReuseChildren = false, unitReload = false) {
+			___adoptImplChildren(forceReuseChildren = false, unitReload = false, reclaim = false) {
 				const preExistingKeys = filterList(Objects.keys(this), (k) => !isFrameworkReservedKey(k));
 				this.____slothlet.debug("wrapper", {
 					key: "DEBUG_MODE_ADOPT_START",
@@ -3395,8 +3399,10 @@ export function MaterializeLayer(Base) {
 					// but not a wrapper), preventing the || fallback from reaching savedChildren.
 					let existingChild = MapMethods.get(savedChildren, key) || this[key];
 					// A value member a reload parked and took off the tree comes back here when it is still alive (#1446):
-					// the folder's load treats it as the child at its key again, instead of building over it.
-					if ((existingChild === undefined || existingChild == null) && typeof key === "string") {
+					// the folder's load treats it as the child at its key again, instead of building over it. Only the
+					// load's own adoption takes one: the fresh build's shells are dropped, and a shell that took a parked
+					// node back would hold it for nothing, so a node nobody holds would never be collected (#1446).
+					if (reclaim && (existingChild === undefined || existingChild == null) && typeof key === "string") {
 						const parkedChildPath = ArrayMethods.join(filterList(concatLists([this.____slothletInternal.apiPath, key]), Boolean), ".");
 						const parkedOwnership = this.____slothlet.handlers?.ownership ?? null;
 						const reclaimed =
