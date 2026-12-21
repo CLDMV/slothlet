@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T17:44:52-08:00 (1797817492)
+ *	@Last modified time: 2026-12-20T18:33:53-08:00 (1797820433)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -57,8 +57,8 @@ export default {
 					else if (kind === "reactedRefused") {
 						// The maker's own reaction on the first refused call, attached while the walk still runs: the
 						// call is the maker's to record, and the second one is the walk's own refusal. The first was
-						// never applied — the walk's own enforcement refused it before its body ran — so the close
-						// neutralizes it with the refused walk's queue like any entry of it, maker-held or not.
+						// refused before its body ran — the walk's own enforcement — and its maker holds it, yet it
+						// neither keeps the add mounted nor masks the second call's refusal.
 						const held = self.secret.peek();
 						held.catch(() => {});
 						void self.secret.peek();
