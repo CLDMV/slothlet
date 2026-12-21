@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:36-08:00 (1795869036)
+ *	@Last modified time: 2026-12-20T22:07:30-08:00 (1797833250)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -78,6 +78,8 @@ export class Builder extends ComponentBase {
 	 * @param {boolean} [options.rootUnwrap=false] - The mount exposes the single root entry's exports
 	 *   directly at the mount path (a single-file or synthetic `api.add()`), so that entry creates no api
 	 *   level and must contribute no path segment either.
+	 * @param {{files: Array, directories: Array}|null} [options.structure=null] - A scan of `dir` the caller already
+	 *   made, and narrowed, to build from instead of scanning `dir` again (a reload of a path).
 	 * @param {boolean} [options.noBase=false] - Build the empty root of an instance with no base directory
 	 *   (#471); requires `dir === null`. Without it a null `dir` is still rejected.
 	 * @returns {Promise<Object>} Raw API object (unwrapped)
@@ -112,7 +114,8 @@ export class Builder extends ComponentBase {
 			syntheticExports = null,
 			syntheticName = "synthetic",
 			rootUnwrap = false,
-			noBase = false
+			noBase = false,
+			structure = null
 		} = options;
 
 		// Synthetic / in-memory build (#117): build the API from supplied exports rather than a
@@ -177,6 +180,10 @@ export class Builder extends ComponentBase {
 				folder: dir
 			});
 		}
+
+		// A scan the caller already made and narrowed (a reload of a path builds only the part of the folder it names):
+		// built as a scan of the folder would be, with no second scan.
+		if (structure !== null && preloadedStructure === null) preloadedStructure = structure;
 
 		if (mode !== "eager" && mode !== "lazy") {
 			throw new this.SlothletError("INVALID_CONFIG_MODE_INVALID", {
