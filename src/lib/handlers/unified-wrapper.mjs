@@ -201,6 +201,58 @@ export function isLazyStandIn(value) {
 }
 
 /**
+ * Open a walk's window (#1705): the calls the window's reads queue behind their targets' loads while it runs — the
+ * outbound calls of the module code its reads run through — are collected into it, for the work that opened the
+ * window to settle them before it settles, as eager's inline run of the same calls settles with it. The window is
+ * handed down from the work itself, through the reads it wraps, so two works' windows never mix.
+ * @returns {object} The window opened, the token its close takes.
+ * @internal
+ *
+ * @example
+ * const walk = beginWalkCalls();
+ * try {
+ * 	await walkTheTree();
+ * } finally {
+ * 	await endWalkCalls(slothlet, walk);
+ * }
+ */
+export function beginWalkCalls() {
+	return walkCallsBegin();
+}
+
+/**
+ * Run `fn` with `window` as the walk window its reads collect into (#1705), only while it runs synchronously: the
+ * previous window is put back after, so a read nested in another's collects into its own. A read without a window
+ * runs as it is — its calls collect into whatever window an outer read set, and none when there is no outer one.
+ * @param {object|null} window - The window the reads collect into, or null for none.
+ * @param {function(): *} fn - The synchronous read to run.
+ * @returns {*} What `fn` returned.
+ * @internal
+ *
+ * @example
+ * const existing = collectWalkCalls(walk, () => readApiMember(parent, finalKey));
+ */
+export function collectWalkCalls(window, fn) {
+	return walkCallsCollect(window, fn);
+}
+
+/**
+ * Close a walk's window and settle the calls it collected, oldest first (#1705). Each call is waited on only until
+ * it has been APPLIED — allowed, refused, or thrown at the call itself — not for what its body returns afterwards:
+ * that is the caller's own, the way eager's inline run of the same call neither waits for it nor refuses on it, and
+ * a rejection of it reports unhandled, as it does on next. The window's answer is the first refusal it took —
+ * decided at the moments the refusals were known — or undefined when they all answered. A window already closed
+ * takes nothing, so an error path and a finally can both hold the close.
+ * @param {object} slothlet - The instance the walk ran on.
+ * @param {object} window - The window {@link beginWalkCalls} answered.
+ * @returns {Promise<*>} The first refusal the window took, or undefined when they all answered.
+ * @internal
+ */
+export function endWalkCalls(slothlet, walk) {
+	return walkCallsEnd(slothlet, walk);
+}
+
+/**
  * Drop the changes queued through stand-ins of an instance, and the refusals of those already made, when the whole
  * instance reloads or shuts down (#653): the nodes they were made on are gone, as eager mode's changes are.
  * @param {object} slothlet - The instance.
@@ -770,7 +822,10 @@ let isPrototypeHandle,
 	isPosition,
 	elementAt,
 	elementDescriptor,
-	noteInstanceSource;
+	noteInstanceSource,
+	walkCallsBegin,
+	walkCallsEnd,
+	walkCallsCollect;
 
 /**
  * Forwards to the Nodes layer's `nodeReport`: this file hands it out (see {@link internals}) before the chain may exist.
@@ -1319,6 +1374,9 @@ class UnifiedWrapper extends TrapsLayer(
 			PENDING_CHANGES = methods.waiting.PENDING_CHANGES;
 			PENDING_CALLS = methods.waiting.PENDING_CALLS;
 			REFUSED_CHANGES = methods.waiting.REFUSED_CHANGES;
+			walkCallsBegin = methods.waiting.beginWalkCalls;
+			walkCallsEnd = methods.waiting.endWalkCalls;
+			walkCallsCollect = methods.waiting.collectWalkCalls;
 			standInPath = methods.stand.inPath;
 			implToAdopt = methods.impl.toAdopt;
 			registeredWrapper = methods.values.registeredWrapper;
@@ -2003,13 +2061,16 @@ export function holdsApiMembers(node) {
  * resolving the promise with the member would load every node the read reaches.
  * @param {object|Function} container - Api node (a wrapper proxy) or plain object to read from.
  * @param {string} key - Member name.
+ * @param {object|null} [walk] - The walk window the read collects into (#1705): the read after the load runs the
+ *   code of the member it reaches, and the calls that code queues collect into the window the caller handed down.
+ *   A caller that handed none down runs the read as it always did.
  * @returns {Promise<{value: unknown}>} The member as `value`, or `undefined` when there is none.
  * @internal
  *
  * @example
  * const { value } = await loadApiMember(api.profile, "name"); // loads a lazy `profile`, then reads its `name` member
  */
-export async function loadApiMember(container, key) {
+export async function loadApiMember(container, key, walk) {
 	if (SetMethods.has(WRAPPER_ANSWERED_PROPS, key) && resolveWrapper(container)) {
 		// A waiting proxy stands for a member of a node that has not loaded, and maps back to that
 		// ancestor's wrapper; awaiting it loads the chain and yields the member itself, the node `key`
@@ -2021,7 +2082,9 @@ export async function loadApiMember(container, key) {
 		const { mode, state } = wrapper?.____slothletInternal ?? {};
 		if (mode === "lazy" && !state.materialized) await wrapper.___materialize();
 	}
-	return { value: readApiMember(container, key) };
+	// The read is wrapped for the walk window the caller handed down (#1705): it runs after the await, in the
+	// load's own continuation, and the window is what tells the calls its code queues from anyone else's.
+	return { value: collectWalkCalls(walk, () => readApiMember(container, key)) };
 }
 
 /**
