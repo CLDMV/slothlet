@@ -54,7 +54,15 @@ export default {
 					else if (kind === "rejectNow") void self.svc.rejectNow();
 					else if (kind === "syncThrow") void self.svc.syncThrow();
 					else if (kind === "denied") void self.secret.peek();
-					else if (kind === "then") void self.secret.peek().then(() => {});
+					else if (kind === "reactedRefused") {
+						// The maker's own reaction on the first refused call, attached while the walk still runs: the
+						// call is the maker's to record, and the second one is the walk's own refusal. The first was
+						// never applied — the walk's own enforcement refused it before its body ran — so the close
+						// neutralizes it with the refused walk's queue like any entry of it, maker-held or not.
+						const held = self.secret.peek();
+						held.catch(() => {});
+						void self.secret.peek();
+					} else if (kind === "then") void self.secret.peek().then(() => {});
 					else if (kind === "finally") void self.secret.peek().finally(() => {});
 					else if (kind === "thenCatch")
 						void self.secret

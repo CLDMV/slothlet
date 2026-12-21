@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T17:38:24-08:00 (1797817104)
+ *	@Last modified time: 2026-12-20T18:14:47-08:00 (1797819287)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -320,7 +320,7 @@ export class Lifecycle extends ComponentBase {
 			// emitted in, and a placement event of another add's, of the host's work, or of anything else in a
 			// different flow lands in no hold here. The audit events the rules always announce are never held at
 			// all — a module cannot hide a denied call behind an add it knows will fail — and a commit announcing
-			// past a hold still holding its own lands here bypassed, so its events go out even then.
+			// past a hold still holding its own lands here outside every hold, so its events go out even then.
 			if (
 				this.#publicHolds.length > 0 &&
 				this.#publicHoldsFlushing === 0 &&
