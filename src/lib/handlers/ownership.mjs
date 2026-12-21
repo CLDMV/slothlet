@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T23:58:33-08:00 (1797839913)
+ *	@Last modified time: 2026-12-21T01:14:36-08:00 (1797844476)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -48,6 +48,8 @@ import {
 	StringMethods,
 	WeakMap,
 	WeakMapMethods,
+	WeakRef,
+	WeakRefMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
@@ -598,6 +600,74 @@ export class OwnershipManager extends ComponentBase {
 				entry.frontsUserProxy = impl !== null && typeof impl === "object" && frontsUserProxy(impl);
 			}
 		}
+	}
+
+	/**
+	 * Park the entries at `apiPath` that record a live node a reload took off the tree (#1446): each one holds its node
+	 * weakly from then on, and answers the plain value the node loaded once the node is collected. The entry keeps its
+	 * place in its stack — only how it holds its value changes — so the record answers the node while the node is held,
+	 * and the folder's next load writes the node it builds over the same entry, which turns it back into a plain data
+	 * value. Nothing is stored beside the stack: the reference rides the entry's own `value` accessor.
+	 * @param {string} apiPath - API path of the entries.
+	 * @param {object} node - The raw wrapper parked.
+	 * @param {*} plain - The value the node loaded, which the record answers once the node is collected.
+	 * @param {Function} resolve - Maps a recorded value to its raw wrapper (or null).
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.parkLiveEntries("ns.a.box", boxWrapper, boxWrapper.____slothletInternal.impl, resolveWrapper);
+	 */
+	parkLiveEntries(apiPath, node, plain, resolve) {
+		for (let ofIndex = 0, ofList = MapMethods.get(this.pathToModule, apiPath) ?? []; ofIndex < ofList.length; ofIndex++) {
+			const entry = ofList[ofIndex];
+			if (resolve(entry.value) !== node) continue;
+			const ref = new WeakRef(node);
+			Objects.defineProperty(entry, "value", {
+				__proto__: null,
+				get: () => {
+					const held = WeakRefMethods.deref(ref);
+					// The node answers as the proxy a read of its path gives, which is what the record held before it was
+					// parked; collected, it answers the plain value it loaded.
+					return held === undefined ? plain : held.____slothletInternal.proxy;
+				},
+				set: (next) => {
+					// The next load's registration writes the node it built, and the entry is a plain data value again.
+					Objects.defineProperty(entry, "value", { __proto__: null, value: next, writable: true, enumerable: true, configurable: true });
+				},
+				enumerable: true,
+				configurable: true
+			});
+		}
+	}
+
+	/**
+	 * Take a node a reload parked back as the child at its path, when it is still alive (#1446): the node a read of the
+	 * parked records gives, of one a folder's load still re-arms — alive, not invalid, and loading through its holders.
+	 * Every parked entry at the path turns back into a plain data value, so the records answer the node again.
+	 * @param {string} apiPath - API path of the parked entries.
+	 * @param {Function} heldLoad - The materializer a re-armed node loads through; only a node still on it is reclaimed.
+	 * @returns {*|null} The node's proxy, or null when nothing at the path is a parked node to take back.
+	 * @public
+	 *
+	 * @example
+	 * const reclaimed = ownership.reclaimParked("ns.a.box", loadThroughHolders);
+	 */
+	reclaimParked(apiPath, heldLoad) {
+		const stack = MapMethods.get(this.pathToModule, apiPath) ?? [];
+		let reclaimed = null;
+		for (let ofIndex = 0, ofList = stack; ofIndex < ofList.length; ofIndex++) {
+			const entry = ofList[ofIndex];
+			// A parked entry holds its value through an accessor; a plain data value is not parked.
+			const parked = Objects.getOwnPropertyDescriptor(entry, "value");
+			if (parked === undefined || typeof parked.get !== "function") continue;
+			const value = entry.value;
+			const node = resolveWrapper(value);
+			if (node === null || node.____slothletInternal.invalid === true || node.____slothletInternal.materializeFunc !== heldLoad) continue;
+			Objects.defineProperty(entry, "value", { __proto__: null, value, writable: true, enumerable: true, configurable: true });
+			reclaimed = value;
+		}
+		return reclaimed;
 	}
 
 	/**
