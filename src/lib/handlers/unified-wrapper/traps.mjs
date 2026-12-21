@@ -326,6 +326,7 @@ let reservedKeysOwn,
 	standInAnswer,
 	callingModule,
 	isSlothletValue,
+	ownOrigin,
 	INTRINSICS,
 	makerOf,
 	LAYER_FRONTS,
@@ -1890,6 +1891,7 @@ export function TrapsLayer(Base) {
 					standInAnswer = methods.membrane.standInAnswer;
 					callingModule = methods.views.callingModule;
 					isSlothletValue = methods.is.slothletValue;
+					ownOrigin = methods.is.ownOrigin;
 					INTRINSICS = methods.values.INTRINSICS;
 					makerOf = methods.nodes.makerOf;
 					LAYER_FRONTS = methods.nodes.LAYER_FRONTS;
@@ -2193,6 +2195,23 @@ export function TrapsLayer(Base) {
 								if (cached !== element && cachedSource !== element) delete wrapper[prop];
 							}
 							if (element === undefined) return undefined;
+							// An object the reader itself handed the module, which the module's own Proxy over an array answers as an
+							// element, comes back to the reader as itself, as an element of a plain array does (#1469): it is the
+							// reader's own to read, never a node of the module's at the index. The host, and a reader the object is
+							// not its own to, are handed the element wrapped and gated at the index as before.
+							if (
+								element !== null &&
+								typeof element === "object" &&
+								!util.types.isProxy(element) &&
+								element.____slothletInternal === undefined
+							) {
+								const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
+								if (permissionManager?.isEnabled() === true && permissionManager.isReadGatingEnabled() === true) {
+									const reader =
+										wrapper.____slothlet.contextManager?.getCallerIdentity?.(wrapper.____slothlet.instanceID)?.currentWrapper ?? null;
+									if (reader?.____slothletInternal && ownOrigin(element, reader)) return element;
+								}
+							}
 							arrayElement = { value: element };
 							// member → fall through to the child-wrapping path below, with the value just read.
 						}
