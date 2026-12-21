@@ -101,6 +101,28 @@ export function registeredOwnerOf(listener, slothlet) {
 	return byInstance === undefined ? undefined : MapMethods.get(byInstance, slothlet);
 }
 
+/** Node's own registering methods, below and above slothlet's patches. */
+const REGISTERING = new WeakSet();
+/** Record the methods Node registers a listener through (see {@link registrarOf}). */
+export function recordRegistering(...methods) {
+	for (let index = 0; index < methods.length; index++)
+		if (typeof methods[index] === "function") WeakSetMethods.add(REGISTERING, methods[index]);
+}
+/**
+ * The module registering a listener: the one executing, or, while the call executing is one of an emitter node's own
+ * registering methods (`self.bus.on(...)`, Node's code, no module's), the module that made that call.
+ * @param {object|null|undefined} wrapper - The wrapper the registration was attributed to.
+ * @param {object|Function|null|undefined} caller - The module that made the call, or a thunk answering it.
+ * @returns {object|null|undefined} The wrapper to record the listener for.
+ * @internal
+ */
+export function registrarOf(wrapper, caller) {
+	const impl = wrapper?.____slothletInternal?.impl;
+	return typeof impl === "function" && WeakSetMethods.has(REGISTERING, impl)
+		? ((typeof caller === "function" && !caller.____slothletInternal ? caller() : caller) ?? null)
+		: wrapper;
+}
+
 /**
  * Register the strategy for binding a callback to whoever scheduled it.
  *
@@ -318,7 +340,7 @@ export function internals(consumer) {
 		])
 	)
 		throw ownBindingsRefusal("lib/helpers/caller-pinning", import.meta.url);
-	if (consumer === "lib/handlers/context-live") return { setApiCallerPinner, recordRegisteredOwner };
+	if (consumer === "lib/handlers/context-live") return { setApiCallerPinner, recordRegisteredOwner, registrarOf };
 	if (consumer === "lib/builders/api_builder") return { markCallerLocked };
 	if (consumer === "lib/handlers/unified-wrapper/run") return { isCallerLocked };
 	return { markCallerLocked, isCallerLocked, registeredOwnerOf };

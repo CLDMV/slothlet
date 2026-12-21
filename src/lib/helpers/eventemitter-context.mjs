@@ -32,7 +32,7 @@
 // graph (#123); the exported patching entry points no-op when EventEmitter is null.
 import { EventEmitter, AsyncResource } from "#helpers/platform";
 import { anyAsyncInstance } from "#helpers/flow-stores";
-import { holdForCurrentFlow, pinToCurrentCaller, recordRegisteredOwner } from "#helpers/caller-pinning";
+import { holdForCurrentFlow, pinToCurrentCaller, recordRegisteredOwner, recordRegistering, registrarOf } from "#helpers/caller-pinning";
 import { releaseWhenCollected } from "#helpers/flow-stores";
 import { openLayer, closeLayer, holdsValue, markLayer, matchShape } from "#helpers/boundary-patch-layers";
 import { internals as sharedValuesInternals } from "../handlers/shared-values.mjs";
@@ -120,6 +120,9 @@ function runtime_installPatch(name, layer, patch) {
 	markLayer(patch, layer);
 	// The patch is slothlet's own, made by no module: `EventEmitter` handed on by a module stays the class itself (#597).
 	recordSharedExports(patch);
+	// The patch registers a listener on the emitter it is called on, and so does the method below it; a registration
+	// made through one of them belongs to the module that made the call, not to the emitter's own (see registrarOf).
+	recordRegistering(patch, layer.below);
 	EventEmitter.prototype[name] = patch;
 	MapMethods.set(originalMethods, name, { layer, patch });
 }
@@ -235,7 +238,10 @@ function runtime_wrapEventListener(listener) {
 	// `rawListeners()` hand back is held to the rules of the module that registered each listener. The live runtime
 	// has no store to read; its pinner (see `pinManyFor` in `handlers/context-live`) has recorded the registering
 	// module on the function during the pin above.
-	recordRegisteredOwner(listener, flow !== undefined && flow !== null && typeof flow === "object" ? (flow.currentWrapper ?? null) : null);
+	recordRegisteredOwner(
+		listener,
+		flow !== undefined && flow !== null && typeof flow === "object" ? (registrarOf(flow.currentWrapper, flow.callerWrapper) ?? null) : null
+	);
 	// Registered in a run() / scope(), the listener is the run's work until it is taken off its emitter: counted here on
 	// the live runtime, and through its resource on the async runtime (see runtime_listenerDone).
 	let release = holdForCurrentFlow();
