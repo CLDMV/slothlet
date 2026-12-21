@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T11:10:39-08:00 (1797880239)
+ *	@Last modified time: 2026-12-21T14:31:29-08:00 (1797892289)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3668,6 +3668,14 @@ export function TrapsLayer(Base) {
 							// object itself — its own members answer, and its `then` is read and called at the await, as
 							// plain JS reads and calls it. With reactions to run, the one view carries them: its `then`
 							// runs them once, at the await, and settles with what they make of the value.
+							// A queued lazy call already hands its caller a promise (await first), so the leaf's thenable is
+							// reacted to on the call, as next does, and the class quiets it (#745).
+							if (___sink !== null) {
+								// One read of `then` decides it, as next's does (#1341).
+								const ___queuedThen = result.then;
+								if (typeof ___queuedThen === "function") return settleThenable(result, fulfilledReaction, rejectedReaction, ___queuedThen);
+								return fulfilledReaction(result);
+							}
 							if (!hasHooks && !frontsBump && wrapper.____slothlet.config?.hook?.errors !== "suppress") {
 								return result;
 							}
