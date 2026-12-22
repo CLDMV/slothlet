@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/permissions/accessor-fixed-refusal-run.test.vitest.mjs
- *	@Date: 2026-12-21T00:00:00-08:00 (1797840000)
+ *	@Date: 2026-12-21T13:51:42-08:00 (1797889902)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T09:50:31-08:00 (1797961831)
+ *	@Last modified time: 2026-12-22T11:42:06-08:00 (1797968526)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
