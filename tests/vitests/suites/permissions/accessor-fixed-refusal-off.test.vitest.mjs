@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/permissions/accessor-fixed-refusal-off.test.vitest.mjs
- *	@Date: 2026-12-21T00:00:00-08:00 (1797840000)
+ *	@Date: 2026-12-21T13:51:42-08:00 (1797889902)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T11:26:52-08:00 (1797967612)
+ *	@Last modified time: 2026-12-22T11:42:06-08:00 (1797968526)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,7 +17,7 @@
  * @fileoverview In every permission mode, a definition on a node that supplies a getter or a setter and
  * also sets `configurable: false` is refused (`PERMISSION_MEMBER_FIXED_ACCESSOR`), because the language would require
  * the node to hand out those very functions, unchecked. Defining the accessor first and then fixing it keeps its
- * functions checked. The refusal holds in every mode, off and disabled included (#1379). This file runs the `off` permission mode;
+ * functions checked. This file runs the `off` permission mode;
  * its siblings run the others, so every config runs once.
  *
  * @description
