@@ -1226,18 +1226,24 @@ export function MaterializeLayer(Base) {
 			 * @param {?function(Object, PropertyKey): {value: *, withheld: boolean}} [readMember=null] - Given when the
 			 *   result is serialized: reads an accessor member of a wrapper as its node answers it, or reports it withheld.
 			 *   The object is then built in the order its node lists its members (#747).
+			 * @param {?Array<object>} [open=null] - The nodes on the way down, for a cycle among a callable's members.
+			 * @param {boolean} [members=false] - Carry the members a callable node holds beside its function (a callable folder's
+			 *   other files) on a layer over it, as a reload puts a rebuilt node's value on the node it replaces. A build takes the
+			 *   function as it is.
 			 * @returns {*} The reconstructed implementation mirroring original module exports
 			 * @static
 			 * @private
 			 */
-			static _extractFullImpl(wrapper, readMember = null, open = null) {
+			static _extractFullImpl(wrapper, readMember = null, open = null, members = false) {
 				if (!wrapper) return null;
 
 				const impl = wrapper.____slothletInternal.impl;
 
 				// Primitives and null/undefined: return directly (no depletion possible)
 				if (impl === null || impl === undefined)
-					return readMember === null && wrapper.___holdsNullish() ? wrapper.____slothletInternal.nullish.value : impl;
+					return readMember === null && wrapper.____slothletInternal.nullish && wrapper.___holdsNullish()
+						? wrapper.____slothletInternal.nullish.value
+						: impl;
 				if (typeof impl !== "object" && typeof impl !== "function") return impl;
 
 				// A function keeps its own members, so it is intact. Members the node holds beside it (a callable folder's other
@@ -1245,13 +1251,14 @@ export function MaterializeLayer(Base) {
 				if (typeof impl === "function") {
 					// A node on the way down already is a cycle, which adoption serves (see nodeInCycle): it is not walked again.
 					const above = open ?? [];
-					const beside = readMember
-						? []
-						: filterList(Reflect.ownKeys(wrapper), (key) => {
-								if (isFrameworkReservedKey(key) || hasOwn(impl, key)) return false;
-								const child = heldChild(wrapper, key);
-								return child !== null && child !== wrapper && !ArrayMethods.includes(above, child);
-							});
+					const beside =
+						readMember || !members
+							? []
+							: filterList(Reflect.ownKeys(wrapper), (key) => {
+									if (isFrameworkReservedKey(key) || hasOwn(impl, key)) return false;
+									const child = heldChild(wrapper, key);
+									return child !== null && child !== wrapper && !ArrayMethods.includes(above, child);
+								});
 					if (beside.length === 0) return impl;
 					const layer = copyForComposition(impl, { addsMembers: true });
 					for (let index = 0; index < beside.length; index++) {
@@ -1261,7 +1268,9 @@ export function MaterializeLayer(Base) {
 						holdMember(
 							layer,
 							beside[index],
-							unloaded ? child.____slothletInternal.proxy : UnifiedWrapper._extractFullImpl(child, null, concatLists(above, [wrapper]))
+							unloaded
+								? child.____slothletInternal.proxy
+								: UnifiedWrapper._extractFullImpl(child, null, concatLists(above, [wrapper]), members)
 						);
 					}
 					return layer;
@@ -1313,7 +1322,7 @@ export function MaterializeLayer(Base) {
 						holdMember(
 							extractFullImpl_layer,
 							key,
-							extractFullImpl_layerChildW ? UnifiedWrapper._extractFullImpl(extractFullImpl_layerChildW) : wrapper[key]
+							extractFullImpl_layerChildW ? UnifiedWrapper._extractFullImpl(extractFullImpl_layerChildW, null, null, members) : wrapper[key]
 						);
 					}
 					return extractFullImpl_layer;
@@ -1344,7 +1353,7 @@ export function MaterializeLayer(Base) {
 						const held = Objects.getOwnPropertyDescriptor(holder, key);
 						if ("value" in held && holder === wrapper) {
 							const child = resolveWrapper(held.value);
-							hold(key, child ? UnifiedWrapper._extractFullImpl(child, readMember) : held.value, held);
+							hold(key, child ? UnifiedWrapper._extractFullImpl(child, readMember, null, members) : held.value, held);
 							return;
 						}
 						if ("value" in held) {
@@ -1354,7 +1363,7 @@ export function MaterializeLayer(Base) {
 						const read = readMember(wrapper, key);
 						if (read.withheld) return;
 						const answered = resolveWrapper(read.value);
-						hold(key, answered ? UnifiedWrapper._extractFullImpl(answered, readMember) : read.value);
+						hold(key, answered ? UnifiedWrapper._extractFullImpl(answered, readMember, null, members) : read.value);
 					};
 					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
@@ -1406,7 +1415,7 @@ export function MaterializeLayer(Base) {
 					extractFullImpl_hold(
 						key,
 						held,
-						child ? UnifiedWrapper._extractFullImpl(child, null, open === null ? null : concatLists(open, [wrapper])) : held.value
+						child ? UnifiedWrapper._extractFullImpl(child, null, open === null ? null : concatLists(open, [wrapper]), members) : held.value
 					);
 				}
 				for (let ofIndex = 0, ofList = Reflect.ownKeys(impl); ofIndex < ofList.length; ofIndex++) {
