@@ -549,3 +549,190 @@ describe.each(matrix)("a view read by whoever holds it > $mode / $runtime / $att
 		expect(await api.writer.callFn("owner.fnResult")).toBe("ran");
 	});
 });
+
+const RUN_SOURCES = [
+	{ name: "snap", written: true },
+	{ name: "snap", written: false },
+	{ name: "split", written: false }
+];
+
+describe.each(matrix)("a view made in a run > $mode / $runtime / $attribution", ({ mode, runtime, attribution }) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.shutdown?.();
+		api = null;
+	});
+
+	const build = async (rules = SPLIT.rules) => {
+		api = await slothlet({
+			base: join(FIXTURE, "host"),
+			mode,
+			runtime,
+			silent: true,
+			permissions: { policy: "allow", caller: { attribution }, rules }
+		});
+		for (const name of ["owner", "moda", "modb"]) await api.slothlet.api.add(name, join(FIXTURE, name), { id: name });
+		for (const name of ["owner", "moda", "modb"]) await api[name];
+		for (const name of ["split", "snap"]) await api.owner[name];
+		return api;
+	};
+
+	const run = (fn) => api.slothlet.context.run({ tag: "x" }, fn);
+	// What the host writes at the node in the run, the same value it holds, so the data keeps its shape.
+	const touch = ({ name, written }) => {
+		if (written) api.owner[name].a = 1;
+	};
+
+	const PAIRS = [
+		["moda", "modb"],
+		["modb", "moda"]
+	];
+
+	describe.each(RUN_SOURCES)("$name, written in the run: $written", (source) => {
+		const { name } = source;
+
+		it("reads a view one module made in the run as the module it is passed to may read it", async () => {
+			await build();
+			for (const [made, reader] of PAIRS) {
+				const got = await run(async () => {
+					touch(source);
+					return api[made].pass(reader, name);
+				});
+				expect(got).toEqual(looks(left(reader, made, attribution)));
+			}
+		});
+
+		it("reads a view one module made in the run as the module it is returned to may read it", async () => {
+			await build();
+			for (const [made, reader] of PAIRS) {
+				const got = await run(async () => {
+					touch(source);
+					return api[reader].take(made, name);
+				});
+				expect(got).toEqual(looks(left(reader, made, attribution)));
+			}
+		});
+
+		it("reads a view the host relays inside the run as the module it reaches may read it", async () => {
+			await build();
+			for (const [made, reader] of PAIRS) {
+				const got = await run(async () => {
+					touch(source);
+					const view = await api[made].make(name);
+					return api[reader].look(view);
+				});
+				expect(got).toEqual(looks(left(reader, made, attribution)));
+			}
+		});
+
+		it("reads a view a run left behind as the module it reaches after the run may read it, and in another run", async () => {
+			await build();
+			for (const [made, reader] of PAIRS) {
+				const view = await run(async () => {
+					touch(source);
+					return api[made].make(name);
+				});
+				expect(await api[reader].look(view)).toEqual(looks(left(reader, made, attribution)));
+				expect(await run(() => api[reader].look(view))).toEqual(looks(left(reader, made, attribution)));
+				expect(await api[reader].later(view)).toEqual(looks(left(reader, made, attribution)));
+			}
+		});
+
+		it("reads what a module's `toJSON` function gives as the module that calls it read as it may, the module that read the function too under `precise`", async () => {
+			await build();
+			for (const [read, caller] of PAIRS) {
+				const got = await run(async () => {
+					touch(source);
+					const fn = await api[read].fnOf(name);
+					return api[caller].callFn(fn);
+				});
+				expect(got).toEqual(looks(left(caller, read, attribution)));
+			}
+		});
+
+		it("reads a result the host made in the run, and outside it, as the module it reaches may read it", async () => {
+			await build();
+			for (const reader of ["moda", "modb"]) {
+				const inside = await run(async () => {
+					touch(source);
+					return api[reader].look(api.owner[name].toJSON());
+				});
+				expect(inside).toEqual(looks(SPLIT.denies[reader]));
+				expect(await api[reader].look(api.owner[name].toJSON())).toEqual(looks(SPLIT.denies[reader]));
+			}
+		});
+	});
+
+	it("hands the host every member of what a module made in a run, under both attributions", async () => {
+		await build();
+		const viewed = await run(async () => api.moda.make("snap"));
+		const expected = attribution === "precise" ? shown(SPLIT.denies.moda) : SPLIT.data();
+		expect(JSON.stringify(viewed)).toBe(JSON.stringify(expected));
+	});
+
+	it("hands a module the plain object while read gating is off, and filters again once it is on", async () => {
+		await build();
+		await run(async () => api.moda.holdOwn());
+		const before = await api.moda.heldLook();
+		expect(before.keys).toEqual(["a", "bOnly", "hidden", "deep"]);
+		api.slothlet.permissions.control.gating.read(false);
+		expect(await api.moda.heldLook()).toEqual(looks([]));
+		api.slothlet.permissions.control.gating.read(true);
+		expect(await api.moda.heldLook()).toEqual(before);
+	});
+});
+
+describe.each(matrix)(
+	"a view made in a run by a file of the root module > $mode / $runtime / $attribution",
+	({ mode, runtime, attribution }) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.shutdown?.();
+			api = null;
+		});
+
+		const build = async () => {
+			api = await slothlet({
+				base: resolve("api_tests/api_test_serialize_run_root"),
+				mode,
+				runtime,
+				silent: true,
+				permissions: {
+					policy: "allow",
+					caller: { attribution },
+					rules: [
+						{ caller: "ra.**", target: "data.**.aOnly", effect: "deny" },
+						{ caller: "rb.**", target: "data.**.bOnly", effect: "deny" },
+						{ caller: "rb.**", target: "data.**.hidden", effect: "deny" }
+					]
+				}
+			});
+			await api.data.snap;
+			return api;
+		};
+
+		it("reads a view one file made in the run as the file it is passed to may read it", async () => {
+			await build();
+			const denies = { ra: ["aOnly"], rb: ["bOnly", "hidden"] };
+			for (const [made, reader] of [
+				["ra", "rb"],
+				["rb", "ra"]
+			]) {
+				const out = await api.slothlet.context.run({}, async () => {
+					api.data.snap.a = 1;
+					return api[made].pass(reader);
+				});
+				const missing = attribution === "precise" ? [...new Set([...denies[reader], ...denies[made]])] : denies[reader];
+				const value = { a: 1, aOnly: "A", bOnly: "B", hidden: "H", deep: { x: 1, hidden: "H" } };
+				for (const key of missing) {
+					delete value[key];
+					delete value.deep[key];
+				}
+				expect(out.keys).toEqual(Object.keys(value));
+				expect(out.json).toBe(JSON.stringify(value));
+			}
+		});
+	}
+);
