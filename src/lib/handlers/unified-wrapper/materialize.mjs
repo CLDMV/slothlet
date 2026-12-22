@@ -53,6 +53,7 @@ import {
 	setToArray,
 	splitText,
 	String,
+	StringMethods,
 	TypeError,
 	WeakMap,
 	WeakMapMethods,
@@ -1320,6 +1321,19 @@ export function MaterializeLayer(Base) {
 				// would drop its prototype, and with it the methods and getters the instance answers.
 				if (isClassInstance(impl)) return impl;
 
+				// A wrapper already on the walk is a member referring back to it: the object being rebuilt for it (#1951).
+				building ??= new Map();
+				const extractFullImpl_ring = (building.ring ??= { root: wrapper, getter: undefined, built: null });
+				const extractFullImpl_onWalk = MapMethods.get(building, wrapper);
+				if (extractFullImpl_onWalk !== undefined) {
+					// A getter in a ring runs once on every way round it. So a serialized ring with a getter anywhere in what it
+					// reaches is not rebuilt: it throws the circular TypeError JSON has for it, before any getter runs.
+					if (readMember && (extractFullImpl_ring.getter ??= holdsGetter(extractFullImpl_ring.root))) circular();
+					// From here on the objects of the ring are rebuilt once each, so what is written has the ring's own shape.
+					if (readMember) extractFullImpl_ring.built ??= new Map();
+					return extractFullImpl_onWalk;
+				}
+
 				// Arrays are never depleted (their indices aren't adopted as children), so the impl is the
 				// faithful array. It is copied with its own members and their descriptors, as an array export is
 				// everywhere else (#585 review); members the wrapper holds beside it (sibling files) need a layer.
@@ -1348,6 +1362,7 @@ export function MaterializeLayer(Base) {
 					// not take its place in the serialization (#1554): the copy is held the member the node answers.
 					// An array keeps the older rule: a wrapper-own key beside its elements is a cache the copy already
 					// answers, not a member of the node's own.
+					MapMethods.set(building, wrapper, extractFullImpl_layer);
 					const extractFullImpl_layerHeld = Arrays.isArray(impl) ? null : setFrom(layerHeldKeys(extractFullImpl_layer));
 					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
@@ -1362,9 +1377,13 @@ export function MaterializeLayer(Base) {
 						holdMember(
 							extractFullImpl_layer,
 							key,
-							extractFullImpl_layerChildW ? UnifiedWrapper._extractFullImpl(extractFullImpl_layerChildW, null, null, members) : wrapper[key]
+							extractFullImpl_layerChildW
+								? UnifiedWrapper._extractFullImpl(extractFullImpl_layerChildW, null, null, members, building)
+								: wrapper[key]
 						);
 					}
+					// The entry is the walk's own: a member met again past this layer's subtree is no cycle.
+					MapMethods.delete(building, wrapper);
 					return extractFullImpl_layer;
 				}
 
@@ -1372,18 +1391,6 @@ export function MaterializeLayer(Base) {
 				// holds them, which is the order of the module's object, then what only the impl still holds. An accessor is
 				// read through the node, so the module's getter runs as the node runs it (on the node, as the module, behind
 				// the node's checks), where reading it off the emptied impl ran it on an object missing every adopted member.
-				// A wrapper already on the walk is a member referring back to it: the object being rebuilt for it.
-				building ??= new Map();
-				const extractFullImpl_ring = (building.ring ??= { root: wrapper, getter: undefined, built: null });
-				const extractFullImpl_onWalk = MapMethods.get(building, wrapper);
-				if (extractFullImpl_onWalk !== undefined) {
-					// A getter in a ring runs once on every way round it. So a serialized ring with a getter anywhere in what it
-					// reaches is not rebuilt: it throws the circular TypeError JSON has for it, before any getter runs.
-					if (readMember && (extractFullImpl_ring.getter ??= holdsGetter(extractFullImpl_ring.root))) circular();
-					// From here on the objects of the ring are rebuilt once each, so what is written has the ring's own shape.
-					if (readMember) extractFullImpl_ring.built ??= new Map();
-					return extractFullImpl_onWalk;
-				}
 				if (readMember) {
 					const object = wrapper.____slothletInternal.moduleObject;
 					const built = object && extractFullImpl_ring.built ? MapMethods.get(extractFullImpl_ring.built, object) : undefined;
@@ -1496,6 +1503,7 @@ export function MaterializeLayer(Base) {
 					extractFullImpl_result.____childFilePathsPreMaterialize = impl.____childFilePathsPreMaterialize;
 				}
 
+				// The entry is the walk's own: a member met again past this wrapper's subtree is no cycle.
 				MapMethods.delete(building, wrapper);
 				return extractFullImpl_result;
 			}
@@ -4109,7 +4117,12 @@ export function MaterializeLayer(Base) {
 					// (`hasOwnProperty`, `toString`, …), which is no export path (#630).
 					const memberExportPaths = sameFileAsParent ? parentInternal.memberExportPaths : null;
 					const recordedMember = memberExportPaths && hasOwn(memberExportPaths, keyName) ? memberExportPaths[keyName] : undefined;
-					if (recordedMember) {
+					// A child under an inline add (#1951) is built under the `synthetic:` sentinel file, which has no export
+					// index to resolve it in: its path is the parent's export path extended by the key, the add's top-level
+					// named exports starting the chain, as a file's exports do.
+					if (typeof childFilePath === "string" && StringMethods.startsWith(childFilePath, "synthetic:")) {
+						childExportPath = concatLists(parentInternal.exportPath ?? [], [keyName]);
+					} else if (recordedMember) {
 						childExportPath = copyList(recordedMember);
 					} else if (sameFileAsParent && parentInternal.exportPath) {
 						childExportPath = originIndex?.resolveExportPath(childFilePath, value) ?? concatLists(parentInternal.exportPath, [keyName]);
