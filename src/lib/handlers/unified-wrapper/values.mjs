@@ -38,6 +38,7 @@ import {
 	layerForwards,
 	layerHeldKeys,
 	layerMethodOriginal,
+	layerMethodShown,
 	layerUnderlying,
 	copySourceOf,
 	VALUE_REVOKED
@@ -4113,6 +4114,14 @@ function inspectMemberShown(wrapper, value, context = null) {
 		// (#1891). The identity the collapse matches by is the value as it was handed, compared by value identity
 		// against the node's own value and an ancestor node's below, never by key or path names.
 		source = value;
+	}
+	// A function member a composition layer hands out bound to the value under it (#632) is shown as the method
+	// it stands for (#2070), as plain JS shows the member: the bound form prints as `Proxy([Function …])`, where
+	// the member prints `[Function …]`. Nothing of the member runs: the bound form is read off the layer's own
+	// record, as a print reads.
+	if (util.types.isProxy(source)) {
+		const original = layerMethodOriginal(source);
+		if (typeof original === "function") return layerMethodShown(original);
 	}
 	// A plain data value only: a class instance's member read is the node it reads as already (#1375), and a Proxy's
 	// display is its own (#1285).

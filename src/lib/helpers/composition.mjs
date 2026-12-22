@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T00:53:07-08:00 (1797929587)
+ *	@Last modified time: 2026-12-22T12:09:57-08:00 (1797970197)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,6 +53,7 @@ import {
 	concatLists,
 	filterList,
 	FunctionMethods,
+	functionToString,
 	Map,
 	mapEntriesToArray,
 	mapKeysToArray,
@@ -66,6 +67,7 @@ import {
 	Set,
 	Symbol,
 	setFrom,
+	StringMethods,
 	SetMethods,
 	setToArray,
 	WeakMap,
@@ -204,6 +206,44 @@ export function isCompositionProxy(value) {
  */
 export function layerMethodOriginal(value) {
 	return typeof value === "function" ? WeakMapMethods.get(BOUND_ORIGINALS, value) : undefined;
+}
+
+const SHOWN_ORIGINALS = new WeakMap();
+
+/**
+ * A display-only stand-in for the original a layer's bound form stands for: what a print shows instead of the
+ * original itself, so a reader of a node's print never holds the module's own function (#632, #2070). It prints
+ * as the original does — the same kind (class or function), name and length, and the original's own enumerable
+ * members — and is not the original. Nothing of the original runs: its members are read by descriptor, and a
+ * print never calls the stand-in.
+ * @param {Function} original - The original function behind a bound form.
+ * @returns {Function} The display stand-in.
+ * @package
+ *
+ * @example
+ * layerMethodShown(layerMethodOriginal(layer.get)) === Map.prototype.get; // false
+ * util.inspect(layerMethodShown(layerMethodOriginal(layer.get))); // "[Function: get]"
+ */
+export function layerMethodShown(original) {
+	let shown = WeakMapMethods.get(SHOWN_ORIGINALS, original);
+	if (shown !== undefined) return shown;
+	shown = StringMethods.startsWith(Reflect.apply(functionToString, original, []), "class") ? class {} : () => {};
+	Objects.defineProperty(shown, "name", { __proto__: null, value: original.name, writable: false, enumerable: false, configurable: true });
+	Objects.defineProperty(shown, "length", {
+		__proto__: null,
+		value: original.length,
+		writable: false,
+		enumerable: false,
+		configurable: true
+	});
+	const keys = Reflect.ownKeys(original);
+	for (let at = 0; at < keys.length; at++) {
+		const descriptor = Reflect.getOwnPropertyDescriptor(original, keys[at]);
+		if (descriptor === undefined || descriptor.enumerable !== true) continue;
+		Reflect.defineProperty(shown, keys[at], descriptor);
+	}
+	WeakMapMethods.set(SHOWN_ORIGINALS, original, shown);
+	return shown;
 }
 
 /**
