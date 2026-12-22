@@ -637,14 +637,15 @@ function inheritedMemberNode(wrapper, prop, value) {
  * @returns {*} The value to hand out.
  * @private
  */
-function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkCode = false, held = false) {
+function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkCode = false, gate = true, held = false) {
 	if (value === undefined) return undefined;
 	const impl = wrapper.____slothletInternal.impl;
 	// The read is gated before anything is handed out, as the ordinary path gates a member's read before it
 	// decides what to answer it with. The member is one the instance holds itself (a layer member), so the
 	// host's read answers as the plain instance gives it — `permissions.private.host` does not apply to
-	// these — and a module's read is still decided by its rules (#1437).
-	enforceModuleReadGate(wrapper, prop, value, kept, access);
+	// these — and a module's read is still decided by its rules (#1437). A description skips the gate: it
+	// decides by what it redacts, and the read of what the node holds is gated when it is made.
+	if (gate) enforceModuleReadGate(wrapper, prop, value, kept, access);
 	// A method the layer hands out bound to the value under it stands for its original: the engine's own (a
 	// `Map`'s `get`, an `Object.prototype` member) is the language's and stays as it is; the module's own code
 	// (a method of a class instance) is the module's and becomes a node like any function the layer holds.
@@ -768,7 +769,7 @@ function describedMemberNode(wrapper, prop, implDescriptor, kept, access, readNo
 	if (isCompositionLayer(impl)) {
 		// Only a member the value under the layer holds as its own data, which the eager node holds as its own member.
 		if (isModuleProxy(impl) || !("value" in (Objects.getOwnPropertyDescriptor(layerUnderlying(impl), prop) ?? {}))) return undefined;
-		const handed = layerMemberOut(wrapper, prop, value, kept, access, false, true);
+		const handed = layerMemberOut(wrapper, prop, value, kept, access, false, false, true);
 		return resolveWrapper(handed) === null ? undefined : handed;
 	}
 	// A module's own Proxy, and a member a function holds that is no child of its node, are handed out as themselves.
@@ -4648,7 +4649,7 @@ export function TrapsLayer(Base) {
 						// unchecked, as the eager node's adopted member is: the read that follows is gated, and the
 						// call of the node when it runs.
 						if (implDescriptor != null && "value" in implDescriptor) {
-							const handed = layerMemberOut(wrapper, prop, implDescriptor.value, kept, access, !asHeld, asHeld);
+							const handed = layerMemberOut(wrapper, prop, implDescriptor.value, kept, access, !asHeld, false, asHeld);
 							if (handed !== implDescriptor.value) {
 								return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: handed });
 							}
