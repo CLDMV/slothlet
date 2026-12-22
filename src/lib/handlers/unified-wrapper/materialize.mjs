@@ -2773,6 +2773,23 @@ export function MaterializeLayer(Base) {
 				for (let index = 0, list = mapEntriesToArray(changed); index < list.length; index++) {
 					const key = list[index][0];
 					const member = list[index][1];
+					// A deletion the fresh value does not carry is spent (#1427): the file dropped the member, so nothing
+					// keeps it gone any more, and a later version of the file that has the key brings it back, as the
+					// file's own member. One the fresh value still holds is kept gone: it is applied below, and the note
+					// stays for the next reload.
+					if (
+						member === null &&
+						!hasOwn(this, key) &&
+						!(
+							impl !== null &&
+							(typeof impl === "object" || typeof impl === "function") &&
+							!util.types.isProxy(impl) &&
+							Objects.hasOwn(impl, key)
+						)
+					) {
+						unnoteRuntimeChange(this, key);
+						continue;
+					}
 					// The member's state as the node was built with, read before the kept one goes over it (#1132): a later
 					// write that leaves it there again takes the note off, and the file's new value wins at the next reload.
 					// On a node a reload reused (eager), a member the file does not hold is still there as it was kept, so the
@@ -2783,13 +2800,11 @@ export function MaterializeLayer(Base) {
 					const held = heldMemberDescriptor(this, key);
 					if (isBuiltinOf(impl, key, held)) continue;
 					const noted = internal.runtimeBuilt;
-					noteRuntimeChange(
-						this,
-						key,
-						member !== null && noted != null && MapMethods.has(noted, key) && memberUnchanged(held, member)
-							? MapMethods.get(noted, key)
-							: held
-					);
+					// A key the node already holds a note for keeps it: the note is the state the node was built
+					// with, and what the node reads now is the kept member, or the shell's stand-in for the
+					// function's own `name`/`length`, neither of which is that state (#1132, #1427). A key with no
+					// note takes the node's state as it stands, as on a node built fresh.
+					if (noted == null || !MapMethods.has(noted, key)) noteRuntimeChange(this, key, held);
 					if (array !== null && key === "length") {
 						length = member;
 						continue;
@@ -3582,35 +3597,33 @@ export function MaterializeLayer(Base) {
 						if (isFrameworkReservedKey(key) || SetMethods.has(observedKeys, key)) continue;
 						if (this.___holdsRuntimeWrite(key)) {
 							listPush(written, key);
-							// The file has no member there now, which is the state a later write is compared with (#1132).
+							// The file has no member there now, which is the state a later write is compared with
+							// (#1132). A member the fresh value still holds — a function's own `name` or `length` the
+							// per-key loop skipped, or a hidden member it keeps — keeps the note it had: the file has
+							// the member, so the note is what the keep-gone rule reads at the next reload (#1427).
 							const runtimeBuilt = this.____slothletInternal.runtimeBuilt;
-							if (runtimeBuilt != null && MapMethods.has(runtimeBuilt, key)) MapMethods.set(runtimeBuilt, key, undefined);
+							const freshImpl = this.____slothletInternal.impl;
+							if (
+								runtimeBuilt != null &&
+								MapMethods.has(runtimeBuilt, key) &&
+								!(
+									freshImpl !== null &&
+									(typeof freshImpl === "object" || typeof freshImpl === "function") &&
+									Objects.getOwnPropertyDescriptor(freshImpl, key) !== undefined
+								)
+							)
+								MapMethods.set(runtimeBuilt, key, undefined);
 							continue;
 						}
 						const dropped = heldChild(this, key);
 						if (dropped !== null && dropped.____slothletInternal.userAssigned !== true) listPush(displacedChildren, dropped);
+						// The walk's drop is the file's own answer (#1427): the member is gone because the fresh value
+						// lacks it, so it is not a host deletion for a later reload to keep. The delete would note it
+						// as one — take that note off again when the delete made it.
+						const noted = this.____slothletInternal.runtimeKeys;
+						const notedBefore = noted != null && SetMethods.has(noted, key);
 						Reflect.deleteProperty(this, key);
-					}
-					// A deletion the fresh value does not carry is spent (#1427): the file dropped the member, so
-					// nothing keeps it gone any more, and a later version of the file that has the key brings it
-					// back, as the file's own member. The note stays while the fresh value still holds the key —
-					// that is what the keep-gone rule reads. A noted key on the node still holds a kept write, and
-					// one the fresh value holds is kept gone by the restore.
-					const noted = this.____slothletInternal.runtimeKeys;
-					if (noted != null && noted.size > 0) {
-						const impl = this.____slothletInternal.impl;
-						const notedList = setToArray(noted);
-						for (let index = 0; index < notedList.length; index++) {
-							const key = notedList[index];
-							if (hasOwn(this, key)) continue;
-							if (
-								impl !== null &&
-								(typeof impl === "object" || typeof impl === "function") &&
-								Objects.getOwnPropertyDescriptor(impl, key) !== undefined
-							)
-								continue;
-							unnoteRuntimeChange(this, key);
-						}
+						if (!notedBefore) unnoteRuntimeChange(this, key);
 					}
 					this.___orderMembers(
 						concatLists(
