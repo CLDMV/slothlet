@@ -3030,12 +3030,6 @@ export function MaterializeLayer(Base) {
 						for (let index = 0, list = writes.changed ? mapEntriesToArray(writes.changed) : []; index < list.length; index++)
 							if (!MapMethods.has(kept.own, list[index][0]) && !MapMethods.has(kept.changed, list[index][0]))
 								MapMethods.set(kept.changed, list[index][0], list[index][1]);
-						// A built state rides with the member it was taken on: an entry this node already keeps keeps its own.
-						if (writes.built != null) {
-							kept.built ??= new Map();
-							for (let index = 0, list = mapEntriesToArray(writes.built); index < list.length; index++)
-								if (!MapMethods.has(kept.built, list[index][0])) MapMethods.set(kept.built, list[index][0], list[index][1]);
-						}
 						for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++)
 							if (!MapMethods.has(kept.children, list[index][0])) MapMethods.set(kept.children, list[index][0], list[index][1]);
 					} else this.____slothletInternal.keptWrites = writes;
