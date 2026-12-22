@@ -5383,8 +5383,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		};
 		// What a saved member is handed out as: a node as `self` hands it to the reader.
 		const snapshotValue = (value) => (isApiNode(value) ? selfView(value) : value);
-		// An object the node held when the run started and the instance has replaced since, that is no node: read as the member
-		// it was, under the rules of its path, as the node's own child read there is.
+		// An object or a function the node held when the run started and the instance has replaced since, that is no node:
+		// read as the member it was, under the rules of its path, as the node's own child read there is. A function is handed
+		// out as a node of it, whose call is checked when made, as the node the instance holds now is.
 		const savedMember = (prop, value) => {
 			if (host || value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 			const permissionManager = slothlet.handlers?.permissionManager;
