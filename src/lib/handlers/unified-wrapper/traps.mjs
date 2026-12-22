@@ -3044,34 +3044,13 @@ export function TrapsLayer(Base) {
 							// of a member a node inherits, and the module's code among it is checked as a call of the node before
 							// it is handed out (#632).
 							const proxied = wrapper.___readImplMember(prop);
-							// A function the file exports beside a built-in data default (a `Map`, a `Date`) is held by the layer
-							// itself, and is a node as it is beside a plain-object default (#980). What the layer forwards to the
-							// value under it (the `Map`'s own `get`) stays as it is, below.
-							if (
-								typeof proxied === "function" &&
-								isCompositionLayer(wrapperInternal.impl) &&
-								!layerForwards(wrapperInternal.impl, prop) &&
-								resolveWrapper(proxied) === null
-							) {
-								const named = wrapper.___createChildWrapper(prop, proxied, null, wrapperInternal.deferChildAdopt);
-								if (named) {
-									Objects.defineProperty(wrapper, prop, {
-										__proto__: null,
-										value: named,
-										writable: false,
-										enumerable: true,
-										configurable: true
-									});
-									return named;
-								}
-							}
-							// A layer hands a method of the value under it out bound to that value: the method is what decides, so
-							// a built-in's (a Map's `get`) is the language's, not the module's.
-							enforceCodeMember(wrapper, layerMethodOriginal(proxied) ?? proxied, kept);
-							wrapper.___checkpointCodeHandout(proxied);
-							// A member the module's own Proxy does not have is not gated: a lazy read, which the view does not gate, is.
-							if (proxied !== undefined && wrapperInternal.mode === "lazy") enforceModuleReadGate(wrapper, prop, proxied, kept, access);
-							return layerMemberOut(wrapper, prop, proxied, kept, access);
+							// The read is gated before anything is handed out, as the eager node's own member is: in lazy mode
+							// the first read of a member reaches this route before any read has made a node of it, and a data
+							// member read here answered where the member's rules refuse it. A member the composition layer
+							// holds is made a node of and its call gates when it runs, as the eager node's adopted member
+							// does, so the first read of a method answers the node there too; a member of a module's own
+							// Proxy is checked as a call of the node before it is handed out (#632).
+							return layerMemberOut(wrapper, prop, proxied, kept, access, isModuleProxy(wrapperInternal.impl));
 						}
 
 						// For regular objects/functions, check wrapper children or ____impl properties
@@ -3164,10 +3143,7 @@ export function TrapsLayer(Base) {
 
 						// If ____impl is already set and is a custom proxy, delegate even during inFlight.
 						if (wrapperInternal.impl && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
-							const proxied = wrapper.___readImplMember(prop);
-							// A member the module's own Proxy does not have is not gated: a lazy read, which the view does not gate, is.
-							if (proxied !== undefined && wrapperInternal.mode === "lazy") enforceModuleReadGate(wrapper, prop, proxied, kept, access);
-							return layerMemberOut(wrapper, prop, proxied, kept, access);
+							return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, isModuleProxy(wrapperInternal.impl));
 						}
 						return wrapper.___createWaitingProxy([prop]);
 					}
@@ -3182,7 +3158,7 @@ export function TrapsLayer(Base) {
 					) {
 						// A module's own Proxy answers as that module, whoever reads it (#597); a member the composition
 						// layer hands out is made a node of, as the get trap's own delegation answers it above.
-						return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access);
+						return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, isModuleProxy(wrapperInternal.impl));
 					}
 
 					// Check if the property exists on impl before caching
