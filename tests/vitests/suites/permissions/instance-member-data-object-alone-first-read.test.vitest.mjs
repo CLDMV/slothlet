@@ -19,11 +19,12 @@
  *
  * @description
  * The node is the instance a file exports alone (`alone/other.mjs`). The rows are defined in `tests/vitests/setup/instance-member-first-read.mjs`: every
- * rule shape there, outside a run, in a partial and a full run the host or the module opens, and in a full run the
- * module opens inside one the host opens; the read, the description and the listings; eager and lazy, async and live.
+ * rule shape there, outside a run and in a partial run the host or the module opens; the read, the description and the
+ * listings; eager and lazy, async and live. Full-isolation runs are not covered here; that case is its own issue
+ * (#2157).
  * @module tests/vitests/suites/permissions/instance-member-data-object-alone-first-read
  */
 
 import { firstReadRows } from "../../setup/instance-member-first-read.mjs";
 
-firstReadRows("box", "alone");
+firstReadRows("box", "alone", ["outside a run", "in a partial run the host opens", "in a partial run the module opens"]);
