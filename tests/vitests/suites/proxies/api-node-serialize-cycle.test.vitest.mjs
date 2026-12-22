@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T16:01:42-08:00 (1797897702)
+ *	@Last modified time: 2026-12-21T17:01:41-08:00 (1797901301)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,15 +16,18 @@
 /**
  * @fileoverview Serializing data that holds itself, directly or through another object or an array, never shows a
  * member the reader may not read: the walk answers a repeat on its path with the copy it is making of the object, so
- * the cycle closes on the copy, and the member is gone wherever the value appears.
+ * the cycle closes on the copy, and the member is gone wherever the value appears. A cyclic `toJSON` result the
+ * reader is denied nothing in is handed back as the module's own object, and a node a reader kept earlier serializes
+ * as plain JavaScript does.
  *
  * @description
  * The fixture's `owner` file exports a plain object whose own `toJSON` gives data holding itself, an exported class
- * instance that holds itself with no `toJSON` of its own, an own `toJSON` giving data the array of its own holds, two
- * objects cycling through each other, an object its array holds, and a plain object held twice with no cycle at all.
- * A reader the rules name and a writer they do not serialize them through `self`, now and from a timer through a node
- * they kept, in eager and lazy mode, the async and live runtime, and under both attributions. The expected answers
- * are plain JavaScript's on the same values with the member left out.
+ * instance that holds itself with no `toJSON` of its own, an own `toJSON` giving the same self-holding instance on
+ * each call, an own `toJSON` giving data the array of its own holds, two objects cycling through each other, an
+ * object its array holds, and a plain object held twice with no cycle at all. A reader the rules name and a writer
+ * they do not serialize them through `self`, now and from a timer through a node they kept, in eager and lazy mode,
+ * the async and live runtime, and under both attributions. The expected answers are plain JavaScript's on the same
+ * values with the member left out.
  * @module tests/vitests/suites/proxies/api-node-serialize-cycle
  */
 
@@ -126,6 +129,20 @@ function readsOf(value) {
 }
 
 /**
+ * What a self-holding value answers when it is read as itself: the same object on each call, what a `#private`
+ * getter on the class prototype reads, and what the second call sees of a write to the first.
+ * @param {function(): object} get - What the value's `toJSON` gives, on each call.
+ * @returns {{same: boolean, n: *, written: *}} The answers.
+ */
+function rawOf(get) {
+	const first = get();
+	const second = get();
+	const n = answer(() => first.n);
+	first.pub = 42;
+	return { same: first === second, n, written: second.pub };
+}
+
+/**
  * The twin's value at a path, with the members the rules leave out taken off it.
  * @param {object} owner - The owner file's exports.
  * @param {string} path - The path below `owner`.
@@ -134,7 +151,7 @@ function readsOf(value) {
 function stripped(owner, path) {
 	const name = path.slice("owner.".length);
 	const value = owner[name];
-	if (name === "cfg" || name === "cycled" || name === "ring") {
+	if (name === "cfg" || name === "cycled" || name === "ring" || name === "cached") {
 		// An own `toJSON` gives a fresh value on each call, so stripping it leaves the owner's own untouched.
 		const out = value.toJSON();
 		delete out.hidden;
@@ -218,6 +235,23 @@ describe.each(matrix)("serializing data that holds itself > $mode / $runtime / $
 			expect(await api.writer.json(path)).toEqual(jsonOf(owner[path.slice("owner.".length)]));
 			await api.writer.keep(path);
 			expect(await api.writer.later(path)).toEqual(jsonOf(owner[path.slice("owner.".length)]));
+		}
+	});
+
+	it("hands a cyclic `toJSON` result the reader is denied nothing in back as the module's own", async () => {
+		const owner = await twin("raw");
+		await build(DENIED.map((path) => ({ caller: "reader.**", target: `owner.${path}`, effect: "deny" })));
+		const want = rawOf(() => stripped(owner, "owner.cached"));
+		expect(await api.reader.raw("owner.cached")).toEqual(want);
+		expect(await api.writer.raw("owner.cached")).toEqual(want);
+	});
+
+	it("serializes a node the reader kept earlier as plain JavaScript does", async () => {
+		const owner = await twin("kept");
+		await build(DENIED.map((path) => ({ caller: "reader.**", target: `owner.${path}`, effect: "deny" })));
+		for (const path of PATHS) {
+			await api.reader.keep(path);
+			expect(await api.reader.later(path)).toEqual(jsonOf(stripped(owner, path)));
 		}
 	});
 });

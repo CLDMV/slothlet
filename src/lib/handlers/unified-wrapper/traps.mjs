@@ -519,12 +519,25 @@ function holdsFixed(wrapper, target, prop) {
  *   the one reading now (a module serializing a node it kept, see {@link capturedView}).
  * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (see
  *   {@link resolveEnforcedCaller}), for the reader reading now.
+ * @param {{changed: boolean}|undefined} [state] - What the walk had to change, shared over it; the top call hands
+ *   `data` itself back when nothing was.
  * @returns {*} `data`, or a copy of it with what the reader may not read left out.
  * @private
  */
-function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, kept = null) {
-	if (!data || typeof data !== "object" || Arrays.isArray(data) || WeakSetMethods.has(seen, data)) return data;
-	WeakSetMethods.add(seen, data);
+function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, kept = null, state) {
+	if (state === undefined) {
+		if (!data || typeof data !== "object" || Arrays.isArray(data)) return data;
+		// A repeat on the path is answered with the copy being made of the object, so a cycle a member was left
+		// out of closes on the copy. When nothing had to be left out or re-held, the snapshot is handed back as
+		// it is, as the unredacted one is, so the cycle still closes on the object itself and what holds it —
+		// its `#private` getters, its writes — is the module's own.
+		const walk = { changed: false };
+		const redacted = redactSerialized(wrapper, data, basePath, node, seen, callerOverride, kept, walk);
+		return walk.changed ? redacted : data;
+	}
+	// A repeat on the current path is the copy being made of the object, never the object itself.
+	const onPath = WeakMapMethods.get(seen, data);
+	if (onPath !== undefined) return onPath();
 	let copy = null;
 	// The copy keeps the object's prototype, so a `toJSON` it inherits still serializes it.
 	const own = () => (copy ??= Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
@@ -533,16 +546,22 @@ function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, k
 		const value = data[key];
 		const targetPath = `${basePath}.${key}`;
 		if (isTerminalData(value)) {
-			if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) delete own()[key];
+			if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) {
+				state.changed = true;
+				delete own()[key];
+			}
 		} else if (value !== null && typeof value === "object" && readsNothingBeneath(wrapper, targetPath, callerOverride, kept, null, value)) {
 			// An object member the rules leave the reader nothing of is left out, as a value it may not read is.
+			state.changed = true;
 			delete own()[key];
 		} else if (Arrays.isArray(value)) {
+			state.changed = true;
 			own()[key] = node[key];
 		} else if (serializesItself(value)) {
+			state.changed = true;
 			own()[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
 		} else {
-			const redacted = redactSerialized(wrapper, value, targetPath, node[key], seen, callerOverride, kept);
+			const redacted = redactSerialized(wrapper, value, targetPath, node[key], seen, callerOverride, kept, state);
 			if (redacted !== value) own()[key] = redacted;
 		}
 	}

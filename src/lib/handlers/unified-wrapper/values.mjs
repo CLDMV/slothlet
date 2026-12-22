@@ -4648,6 +4648,8 @@ export function ValuesLayer(Base) {
 			 * @param {{currentWrapper: object, context: object}|undefined} callerOverride - The reader, when it is not the one
 			 *   reading now.
 			 * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making.
+			 * @param {{changed: boolean}|undefined} [state] - What the walk had to change, shared over it; the top call hands
+			 *   `data` itself back when nothing was.
 			 * @returns {*} `data`, or a copy of it with what the reader may not read left out.
 			 * @private
 			 *
@@ -4655,13 +4657,23 @@ export function ValuesLayer(Base) {
 			 * // rule: deny reader.** → owner.cfg.hidden; owner.cfg.toJSON() gives { pub: 1, hidden: "H" }
 			 * JSON.stringify(self.owner.cfg); // '{"pub":1}'
 			 */
-			___redactSerializedResult(data, basePath, seen, callerOverride, kept = null) {
+			___redactSerializedResult(data, basePath, seen, callerOverride, kept = null, state) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
 				const wrapper = this;
 
-				if (!data || typeof data !== "object" || WeakSetMethods.has(seen, data) || isTerminalData(data) || resolveWrapper(data) !== null)
-					return data;
-				WeakSetMethods.add(seen, data);
+				if (!data || typeof data !== "object" || isTerminalData(data) || resolveWrapper(data) !== null) return data;
+				if (state === undefined) {
+					// A repeat on the path is answered with the copy being made of the object, so a cycle a member was left
+					// out of closes on the copy. When nothing had to be left out or re-held, the result is handed back as it
+					// is, as the unredacted one is, so the cycle still closes on the object itself and what holds it — its
+					// `#private` getters, its writes — is the module's own.
+					const walk = { changed: false };
+					const redacted = wrapper.___redactSerializedResult(data, basePath, seen, callerOverride, kept, walk);
+					return walk.changed ? redacted : data;
+				}
+				// A repeat on the current path is the copy being made of the object, never the object itself.
+				const onPath = WeakMapMethods.get(seen, data);
+				if (onPath !== undefined) return onPath();
 				const isList = Arrays.isArray(data);
 				let copy = null;
 				const own = () => (copy ??= isList ? Objects.assign([], data) : Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
@@ -4670,16 +4682,21 @@ export function ValuesLayer(Base) {
 					const value = data[key];
 					const targetPath = `${basePath}.${key}`;
 					if (isTerminalData(value)) {
-						if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) delete own()[key];
+						if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) {
+							state.changed = true;
+							delete own()[key];
+						}
 					} else if (value === null || typeof value !== "object" || resolveWrapper(value) !== null) {
 						// A function is left out by JSON.stringify, and a node serializes for its reader through its own toJSON.
 						continue;
 					} else if (deniedWithNothingBeneath(wrapper, targetPath, callerOverride, kept)) {
+						state.changed = true;
 						delete own()[key];
 					} else if (serializesItself(value)) {
+						state.changed = true;
 						own()[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
 					} else {
-						const redacted = wrapper.___redactSerializedResult(value, targetPath, seen, callerOverride, kept);
+						const redacted = wrapper.___redactSerializedResult(value, targetPath, seen, callerOverride, kept, state);
 						if (redacted !== value) own()[key] = redacted;
 					}
 				}
