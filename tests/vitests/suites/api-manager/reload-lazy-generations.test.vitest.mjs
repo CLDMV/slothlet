@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T21:30:07-08:00 (1797917407)
+ *	@Last modified time: 2026-12-22T02:42:21-08:00 (1797936141)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,6 +29,9 @@
  *   keeps no call before it, and the file's index entry count stays bounded across repeated reloads. What a
  *   consumer holds keeps answering with the permission system off (keep-gone, #726), and code an old generation
  *   handed out — a closure, and a timer it armed — is allowed and denied by the rules after the reloads (guards).
+ * - A reload re-loads only the nodes its kept writes sit on (#1937): a read of a kept member — a write, a delete or
+ *   a definition — answers as soon as the reload has, and the nodes along the kept write's path are the ones that
+ *   load again. Nodes with nothing kept stay unloaded, so their files are not imported again.
  *
  * The forked child reports one result line; the rows assert on it, never on a time.
  * @module tests/vitests/suites/api-manager/reload-lazy-generations
@@ -52,6 +55,20 @@ const BASE = path.join(TMP, "api");
 beforeAll(() => {
 	rmSync(TMP, { recursive: true, force: true });
 	mkdirSync(path.join(BASE, "ns"), { recursive: true });
+	mkdirSync(path.join(BASE, "ns", "deep"), { recursive: true });
+	mkdirSync(path.join(BASE, "ns", "far"), { recursive: true });
+	writeFileSync(
+		path.join(BASE, "ns", "deep", "inner.mjs"),
+		`globalThis.__nsDeepInnerImports = (globalThis.__nsDeepInnerImports ?? 0) + 1;\nexport const x = 1;\n`
+	);
+	writeFileSync(
+		path.join(BASE, "ns", "deep", "aside.mjs"),
+		`globalThis.__nsDeepAsideImports = (globalThis.__nsDeepAsideImports ?? 0) + 1;\nexport const y = 2;\n`
+	);
+	writeFileSync(
+		path.join(BASE, "ns", "far", "tip.mjs"),
+		`globalThis.__nsFarTipImports = (globalThis.__nsFarTipImports ?? 0) + 1;\nexport const z = 3;\n`
+	);
 	const members = [];
 	for (let i = 0; i < 60; i++) {
 		members.push(`export const obj${i} = { a: ${i}, b: "x${i}", c: [1, 2, 3], d: { e: ${i} } };`);
@@ -81,6 +98,11 @@ function importsOf() {
 /** Forget the evaluations before the row that asks about them. @returns {void} */
 function forgetImports() {
 	globalThis.__ns1937Imports = 0;
+}
+
+/** How many times a fixture file with its own counter has been evaluated in this process. @param {string} name - The counter's global name. @returns {number} The count. */
+function importsNamed(name) {
+	return globalThis[name] ?? 0;
 }
 
 const RUNTIMES = ["async", "live"];
@@ -145,6 +167,103 @@ describe.each(RUNTIMES)("an eager reload re-imports the file, as it always has >
 			await api.slothlet.api.reload("ns.m");
 		}
 		expect(importsOf() - before, "imports of ns/m.mjs across 3 eager rebuilds").toBe(3);
+	});
+});
+
+// ── the kept writes: a reload re-loads only the nodes its kept writes sit on, and a read of a kept member answers as soon as the reload has ──
+
+const KEPT_CONFIGS = ["eager", "lazy"].flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime, name: `${mode} / ${runtime}` })));
+const LAZY_CONFIGS = RUNTIMES.map((runtime) => ({ runtime, name: runtime }));
+
+describe.each(KEPT_CONFIGS)("a reload re-loads the nodes its kept writes sit on > $name", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it("a kept write at the root of a folder answers sync after a folder reload", async () => {
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		await api.ns;
+		api.ns.planted = "root";
+		await api.slothlet.api.reload("ns");
+		expect(api.ns.planted).toBe("root");
+	});
+
+	it("a kept write two levels down answers sync after a folder reload", async () => {
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		await api.ns.deep.inner;
+		api.ns.deep.inner.planted = 7;
+		await api.slothlet.api.reload("ns");
+		expect(api.ns.deep.inner.planted).toBe(7);
+	});
+
+	it("a kept delete answers sync after a file reload", async () => {
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		await api.ns.m;
+		delete api.ns.m.obj0;
+		await api.slothlet.api.reload("ns.m");
+		expect(api.ns.m.obj0).toBe(undefined);
+		await api.ns.m;
+		expect(api.ns.m.obj0).toBe(undefined);
+	});
+
+	it("a kept definition answers sync after a file reload", async () => {
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		await api.ns.m;
+		Object.defineProperty(api.ns.m, "later", { get: () => "kept-get", enumerable: true, configurable: true });
+		await api.slothlet.api.reload("ns.m");
+		expect(api.ns.m.later).toBe("kept-get");
+		await api.ns.m;
+		expect(api.ns.m.later).toBe("kept-get");
+	});
+
+	it("a kept write answers sync after a full reload", async () => {
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		await api.ns.deep.inner;
+		api.ns.deep.inner.planted = 7;
+		await api.slothlet.reload();
+		expect(api.ns.deep.inner.planted).toBe(7);
+	});
+
+	it("a kept write at the root of a folder answers sync after a full reload", async () => {
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		await api.ns;
+		api.ns.planted = "root";
+		await api.slothlet.reload();
+		expect(api.ns.planted).toBe("root");
+	});
+});
+
+describe.each(LAZY_CONFIGS)("nodes without kept writes stay unloaded across a reload > lazy / $name", ({ runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it("a kept write at the folder's root leaves a subfolder nothing was kept on unimported", async () => {
+		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true });
+		await api.ns;
+		await api.ns.far.tip;
+		api.ns.planted = "root";
+		const before = importsNamed("__nsFarTipImports");
+		await api.slothlet.api.reload("ns");
+		expect(api.ns.planted).toBe("root");
+		expect(importsNamed("__nsFarTipImports"), "imports of ns/far/tip.mjs across the reload").toBe(before);
+	});
+
+	it("a kept write two levels down leaves a sibling folder nothing was kept on unimported", async () => {
+		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true });
+		await api.ns.deep.inner;
+		await api.ns.far.tip;
+		api.ns.deep.inner.planted = 7;
+		const before = importsNamed("__nsFarTipImports");
+		await api.slothlet.api.reload("ns");
+		expect(api.ns.deep.inner.planted).toBe(7);
+		expect(importsNamed("__nsFarTipImports"), "imports of ns/far/tip.mjs across the reload").toBe(before);
 	});
 });
 
