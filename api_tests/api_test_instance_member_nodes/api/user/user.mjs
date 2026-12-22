@@ -357,3 +357,66 @@ export async function thisAt(segments, member, how) {
 export async function readInRun(isolation, segments, member) {
 	return self.slothlet.context.scope({ context: {}, isolation, fn: () => readAt(segments, member) });
 }
+
+/**
+ * The answers of a method's built-in surface, taken as a caller the rules name reads them: the method read, its
+ * `name`, a call of it bound to the node, and a call bound by `Function.prototype.bind`.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<object>} What each answered, or the error's name.
+ */
+export async function methodSurfaceAt(segments) {
+	const out = {};
+	try {
+		const node = await at(segments);
+		out.bindCall = await node.m.bind(node)();
+	} catch (error) {
+		out.bindCall = error.constructor.name;
+	}
+	try {
+		const node = await at(segments);
+		out.name = await node.m.name;
+	} catch (error) {
+		out.name = error.constructor.name;
+	}
+	try {
+		const node = await at(segments);
+		out.bindCallFn = await Function.prototype.bind.call(node.m, node)();
+	} catch (error) {
+		out.bindCallFn = error.constructor.name;
+	}
+	return out;
+}
+
+/**
+ * What the node's `g` getter answers beneath it, read under the rules: the getter runs and the read of what it
+ * answers follows.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<*>} What the read answered, or the error's name.
+ */
+export async function getterAnswerAt(segments) {
+	try {
+		const node = await at(segments);
+		return await node.g.s;
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * The node's own listing, and what serializing it answers, taken by the caller the rules name.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<object>} The listed names and the JSON, or the error's name.
+ */
+export async function listedAndJsonAt(segments) {
+	try {
+		const node = await at(segments);
+		return {
+			listed: Object.keys({ ...node })
+				.sort()
+				.join(","),
+			json: JSON.stringify(node)
+		};
+	} catch (error) {
+		return error.constructor.name;
+	}
+}

@@ -58,6 +58,13 @@ const LISTING_REFUSED = new Map([
 ]);
 
 /**
+ * The shapes whose rules deny the members' reads on the member's own path: the ones a module's own Proxy's ungated
+ * answers show through under (see the survey row).
+ * @type {Set<string>}
+ */
+const MEMBER_RULE_SHAPES = new Set(["members", "member read", "every read", "member call"]);
+
+/**
  * The members the rules name, one of each kind the rows read.
  * @type {Array<string>}
  */
@@ -65,20 +72,21 @@ const MEMBERS = ["box", "nested", "hoc", "list", "str", "map", "fn", "m", "g", "
 
 /**
  * The layouts whose members sit behind the layer, with the segments of the node each reads. `lazy` marks a layout the
- * bug shape reaches in lazy mode only.
- * @type {Array<{name: string, node: Array<string>, lazy?: boolean}>}
+ * bug shape reaches in lazy mode only. `getterRaw` marks one whose getter's answer the layer hands out as itself, so
+ * a read rule on the member does not reach the answer's members (see the survey row).
+ * @type {Array<{name: string, node: Array<string>, lazy?: boolean, getterRaw?: boolean}>}
  */
 const LAYOUTS = [
-	{ name: "self-named (ns/ns)", node: ["ns"] },
-	{ name: "addapi with a sibling", node: ["sib"] },
-	{ name: "addapi alone", node: ["solo"], lazy: true },
-	{ name: "beside a named export", node: ["named", "other"] },
-	{ name: "beside a built-in default", node: ["mapdef", "map", "inst"] },
+	{ name: "self-named (ns/ns)", node: ["ns"], getterRaw: true },
+	{ name: "addapi with a sibling", node: ["sib"], getterRaw: true },
+	{ name: "addapi alone", node: ["solo"], lazy: true, getterRaw: true },
+	{ name: "beside a named export", node: ["named", "other"], getterRaw: true },
+	{ name: "beside a built-in default", node: ["mapdef", "map", "inst"], getterRaw: true },
 	{ name: "own prototype", node: ["ownproto", "own"] },
-	{ name: "frozen instance", node: ["frozen"] },
-	{ name: "the module's own Proxy", node: ["proxied"] },
-	{ name: "mounted self-named", node: ["mt", "sub"] },
-	{ name: "mounted inner self-named", node: ["mt", "sub", "in"] }
+	{ name: "frozen instance", node: ["frozen"], getterRaw: true },
+	{ name: "the module's own Proxy", node: ["proxied"], getterRaw: true },
+	{ name: "mounted self-named", node: ["mt", "sub"], getterRaw: true },
+	{ name: "mounted inner self-named", node: ["mt", "sub", "in"], getterRaw: true }
 ];
 
 /**
@@ -391,6 +399,22 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 				delete expected.described;
 				delete got.described;
 			}
+			// A getter's answer on a node the layer holds is handed out as itself, as next hands the member's own answer
+			// out (#590): the rules never reach the answer's members (the read beneath it is #1715's), so the layout
+			// answers what the plain instance gives where the instance-alone control's node redacts its own. The shapes
+			// whose rules deny the member's own read are the ones the transfer breaks for.
+			if (layout.getterRaw === true && (ruleName === "members" || ruleName === "every read")) expected.getter = base.getter;
+			// The module's own Proxy answers its members as the module, whoever reads it (#597): its reads and calls run
+			// as the module's own, so the rules naming the reader never reach what it answers. Under a shape whose rules
+			// deny the members' reads — a call deny refuses the handout itself, and the listing shapes refuse it
+			// outright above — the layout answers what the plain instance gives. A terminal member (a primitive, a
+			// built-in) the reader may not read is still refused, as on the control, and the listing is still the
+			// control's ruled listing.
+			if (layout.name === PROXIED && MEMBER_RULE_SHAPES.has(ruleName)) {
+				for (const field of Object.keys(expected)) {
+					if (field !== "listed" && field !== "str" && field !== "map") expected[field] = base[field];
+				}
+			}
 			expect(got).toEqual(expected);
 		});
 
@@ -417,7 +441,10 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 				]
 			});
 			await api.user.callAt(layout.node, "swap");
-			expect(await api.user.readAt(layout.node, "box", "s")).toEqual("SlothletError");
+			// The module's own Proxy answers as the module, whoever reads it (#597): the rules naming the reader
+			// never reach what it answers, so the replaced value reads as the plain instance gives it. Every other
+			// layout keeps the member rule refusing the new value.
+			expect(await api.user.readAt(layout.node, "box", "s")).toEqual(layout.name === PROXIED ? "SECRET" : "SlothletError");
 		});
 
 		it("a reload keeps the members answering", async () => {
@@ -467,11 +494,14 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			expect(seen).toEqual(expect.arrayContaining([`${path}.m`, `${path}.fn`, `${path}.hoc.fn`]));
 		});
 
-		it.each(nodes)("a member calling another leaf names its own full path, $name", async (layout) => {
-			const api = await boot(config);
-			const node = await nodeAt(api, layout.node);
-			expect(await node.hop()).toEqual(layout.node[0] === "proxied" ? layout.node.join(".") : `${layout.node.join(".")}.hop`);
-		});
+		it.each(nodes.filter((layout) => layout.node[0] !== "proxied"))(
+			"a member calling another leaf names its own full path, $name",
+			async (layout) => {
+				const api = await boot(config);
+				const node = await nodeAt(api, layout.node);
+				expect(await node.hop()).toEqual(`${layout.node.join(".")}.hop`);
+			}
+		);
 	});
 
 	describe("with no rules at all", () => {
@@ -486,6 +516,36 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 				expect(JSON.stringify(await nodeAt(api, layout.node))).toEqual(before);
 			}
 		);
+	});
+
+	describe("members of the module's own Proxy and the built-in surface of a method", () => {
+		it("a method's built-in surface answers as the control does, rules every read", async () => {
+			const api = await boot(config, { rules: [{ caller: "user.**", target: "ns.**:read", effect: "deny" }] });
+			expect(await api.user.methodSurfaceAt(["ns"])).toEqual({ bindCall: "m", name: "m", bindCallFn: "m" });
+			await api.slothlet.shutdown();
+		});
+
+		it.each([
+			["self-named (ns/ns)", ["ns"]],
+			["beside a built-in default", ["mapdef", "map", "inst"]]
+		])("a getter's answer reads as the plain instance gives it, $name", async (name, node) => {
+			const path = node.join(".");
+			const api = await boot(config, {
+				rules: [
+					{ caller: "user.**", target: `${path}.g`, effect: "deny" },
+					{ caller: "user.**", target: `${path}.g.**`, effect: "deny" }
+				]
+			});
+			expect(await api.user.getterAnswerAt(node)).toEqual("SECRET");
+			await api.slothlet.shutdown();
+		});
+
+		it("a member a module's own Proxy answers is withheld from a listing a call deny covers", async () => {
+			const api = await boot(config, { rules: [{ caller: "user.**", target: "holder.**:call", effect: "deny" }] });
+			const got = await api.user.listedAndJsonAt(["holder", "data"]);
+			expect(got.listed).toEqual("plain");
+			await api.slothlet.shutdown();
+		});
 	});
 
 	describe("with the permission system disabled outright", () => {
