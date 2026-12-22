@@ -250,6 +250,107 @@ describe.each(CONFIGS)("a deny on the exact path of an object a run stored — $
 		expect(inside).toEqual([1, ["k"]]);
 	});
 
+	/**
+	 * What the caller `other` makes of an object held by a function the stored object carries: reads, listing, and the
+	 * writes and defines into it.
+	 * @param {object} reader - The api, or a run's view, whose `other` is asked.
+	 * @param {string} at - The path of the object.
+	 * @returns {Promise<object>} The answers by name.
+	 */
+	async function asked(reader, at) {
+		return {
+			read: await reader.other.read(`${at}.k`),
+			list: await reader.other.list(at),
+			write: await reader.other.write(`${at}.k`, 9),
+			define: await reader.other.define(`${at}.q`, 9)
+		};
+	}
+
+	/**
+	 * The same setup, made by the host outside a run, under the same rule.
+	 * @param {string} target - The target the deny is for.
+	 * @param {Function} setup - Stores the object, given the api or a run's view.
+	 * @param {string} at - The path of the object asked about.
+	 * @returns {Promise<object>} The answers by name.
+	 */
+	async function askedOutside(target, setup, at) {
+		await api.slothlet.shutdown();
+		const rules = [{ caller: "other.**", target, effect: "deny" }];
+		api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions: { mode: "on", policy: "allow", rules } });
+		await api.other.read("mod.ready");
+		setup(api);
+		return asked(api, at);
+	}
+
+	const FUNCTION_SHAPES = {
+		"a function written into a stored object, with an object set on it": [
+			"mod.box.fn",
+			"mod.box.fn.obj",
+			(v) => {
+				v.mod.box = { fn: function () {} };
+				v.mod.box.fn.obj = { k: 1 };
+			}
+		],
+		"a function built inline with its object": [
+			"mod.box.fn",
+			"mod.box.fn.obj",
+			(v) => {
+				v.mod.box = { fn: Object.assign(function () {}, { obj: { k: 1 } }) };
+			}
+		],
+		"a function prebuilt with its object": [
+			"mod.box.fn",
+			"mod.box.fn.obj",
+			(v) => {
+				const fn = function () {};
+				fn.obj = { k: 1 };
+				v.mod.box = { fn };
+			}
+		],
+		"a function two levels deep": [
+			"mod.box.a.fn",
+			"mod.box.a.fn.obj",
+			(v) => {
+				v.mod.box = { a: { fn: function () {} } };
+				v.mod.box.a.fn.obj = { k: 1 };
+			}
+		]
+	};
+
+	describe.each(Object.entries(FUNCTION_SHAPES))("%s", (_name, [target, at, setup]) => {
+		it("an exact deny on the function answers in a run as it does outside one", async () => {
+			const inside = await inRun(target, async (view) => {
+				setup(view);
+				return asked(view, at);
+			});
+			expect(inside.read).toBe(1);
+			expect(inside.list).toEqual(["k"]);
+			expect(inside).toEqual(await askedOutside(target, setup, at));
+		});
+
+		it("an inner run reading what the outer run stored answers as it does outside a run", async () => {
+			const inside = await inRun(target, async (view) => {
+				setup(view);
+				return api.slothlet.context.run.self({}, async (inner) => asked(inner, at));
+			});
+			expect(inside.read).toBe(1);
+			expect(inside.list).toEqual(["k"]);
+			expect(inside).toEqual(await askedOutside(target, setup, at));
+		});
+	});
+
+	it("an inner run under an exact deny on the object the outer run stored answers as it does outside a run", async () => {
+		const setup = (v) => {
+			v.mod.secret = { k: 1 };
+		};
+		const inside = await inRun("mod.secret", async (view) => {
+			setup(view);
+			return api.slothlet.context.run.self({}, async (inner) => asked(inner, "mod.secret"));
+		});
+		expect(inside.read).toBe("PERMISSION_DENIED");
+		expect(inside).toEqual(await askedOutside("mod.secret", setup, "mod.secret"));
+	});
+
 	it("an exact deny on the object denies the members below it at every depth", async () => {
 		const seen = await inRun("mod.secret", async (view) => {
 			view.mod.secret = { k: 1, deep: { x: 1, z: { y: 2 } } };
