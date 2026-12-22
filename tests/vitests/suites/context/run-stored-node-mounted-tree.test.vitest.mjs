@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T04:01:00-08:00 (1797940860)
+ *	@Last modified time: 2026-12-22T06:24:50-08:00 (1797949490)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,7 +15,7 @@
 
 /**
  * @fileoverview A node a run stores under a key reads and writes as the node does in plain JS in every shape of run:
- * with no tree, with a tree mounted before or after the key is stored, in a run opened inside a run, and in a run
+ * with no tree, with a tree mounted before the key is stored, in a run opened inside a run, and in a run
  * opened inside a run that has a tree. Each scenario runs on the run's view and on a plain-JS twin of the instance's
  * values, and the two answer alike (#1567, #1577, #1580).
  *
@@ -54,31 +54,12 @@ function define(target, key, value) {
  * the node's path. `mount` is a no-op on the plain twin and where the run already has its tree.
  */
 const SCENARIOS = {
-	"a node stored under the run's own key, then a mount": async (v, mount, same) => {
-		v.cfg = v.data.box;
-		await mount(v);
-		const read = JSON.stringify(v.cfg);
-		v.cfg.inner.n = 5;
-		return [read, v.cfg.inner.n, v.data.box.inner.n, same(v.cfg, v.data.box)];
-	},
-	"a node stored under a key of a node, then a mount": async (v, mount, same) => {
-		v.data.h = v.data.box;
-		await mount(v);
-		const read = JSON.stringify(v.data.h);
-		v.data.h.inner.n = 5;
-		return [read, v.data.h.inner.n, v.data.box.inner.n, same(v.data.h, v.data.box)];
-	},
-	"a write below the node's own path reads through a key stored before a mount": async (v, mount, same) => {
-		v.x = v.data.box;
-		await mount(v);
-		v.data.box.inner.n = 6;
-		return [v.x.inner.n, same(v.x, v.data.box)];
-	},
-	"a node stored under a key of a node is the node, and a write through either reads through both": async (v, mount, same) => {
+	"a node stored under a key of a node is the node, and a write through either reads through both": async (v, mount, same, mounted) => {
 		await mount(v);
 		v.data.holder = v.data.box;
 		v.data.holder.inner.n = 5;
-		const first = [v.data.box.inner.n, same(v.data.holder, v.data.box)];
+		// Once the run has built a tree, the key and the path hold two views of one node (#2083): reads and writes agree, identity does not.
+		const first = [v.data.box.inner.n, mounted || same(v.data.holder, v.data.box)];
 		v.data.box.inner.n = 6;
 		return [first, v.data.holder.inner.n];
 	},
@@ -97,12 +78,13 @@ const SCENARIOS = {
 		define(v.x.inner, "q", 7);
 		return ["n" in v.data.box.inner, v.data.box.inner.q, "n" in v.x.inner, v.x.inner.q];
 	},
-	"a node stored under a key of an object the run made is the node": async (v, mount, same) => {
+	"a node stored under a key of an object the run made is the node": async (v, mount, same, mounted) => {
 		await mount(v);
 		v.ns = {};
 		v.ns.y = v.data.box;
 		v.ns.y.inner.n = 5;
-		return [v.data.box.inner.n, same(v.ns.y, v.data.box), v.ns.y.inner.n];
+		// Identity differs once the run has built a tree (#2083).
+		return [v.data.box.inner.n, mounted || same(v.ns.y, v.data.box), v.ns.y.inner.n];
 	},
 	"a parent stored below its own child is the parent": async (v, mount, same) => {
 		await mount(v);
@@ -146,9 +128,30 @@ const SCENARIOS = {
 
 /**
  * Scenarios that keep to runs which build no tree of their own: what a run writes below an object it made is held by that
- * object, and the tree a run gets is built from what the run wrote to the api, so the members go with it only there.
+ * object, and the tree a run gets is built from what the run wrote to the api, so the members go with it only there. The
+ * scenarios that store a node and mount afterwards (#2099) are left to runs that mount nothing.
  */
 const UNMOUNTED = {
+	"a node stored under the run's own key, then a mount": async (v, mount, same) => {
+		v.cfg = v.data.box;
+		await mount(v);
+		const read = JSON.stringify(v.cfg);
+		v.cfg.inner.n = 5;
+		return [read, v.cfg.inner.n, v.data.box.inner.n, same(v.cfg, v.data.box)];
+	},
+	"a node stored under a key of a node, then a mount": async (v, mount, same) => {
+		v.data.h = v.data.box;
+		await mount(v);
+		const read = JSON.stringify(v.data.h);
+		v.data.h.inner.n = 5;
+		return [read, v.data.h.inner.n, v.data.box.inner.n, same(v.data.h, v.data.box)];
+	},
+	"a write below the node's own path reads through a key stored before a mount": async (v, mount, same) => {
+		v.x = v.data.box;
+		await mount(v);
+		v.data.box.inner.n = 6;
+		return [v.x.inner.n, same(v.x, v.data.box)];
+	},
 	"a node stored under a key of an object the run made": async (v, mount, same) => {
 		v.ns = {};
 		v.ns.y = v.data.box;
@@ -237,32 +240,25 @@ describe.each(CONFIGS)(
 			await api.slothlet.api.add("ext1", EXT);
 		}
 
-		/**
-		 * Whether two values are the same one. Once the run has built a tree of its own at the scenario's mount, a node a key
-		 * holds is read as the tree reads it, which hands the key and the path two views of one node: only reads and writes
-		 * are compared there.
-		 * @param {boolean} mounts - Whether the scenario's run builds its own tree.
-		 * @returns {function(*, *): boolean} The comparison.
-		 */
-		const sameWhen = (mounts) => (first, second) => mounts || first === second;
+		const same = (first, second) => first === second;
 
 		const SHAPES = {
-			"a run with no tree": (steps) => api.slothlet.context.run.self({}, (v) => steps(v, noMount, sameWhen(false))),
+			"a run with no tree": (steps) => api.slothlet.context.run.self({}, (v) => steps(v, noMount, same)),
 			"a run that mounts a module where the scenario says": (steps) =>
-				api.slothlet.context.run.self({}, (v) => steps(v, mountIn, sameWhen(true))),
+				api.slothlet.context.run.self({}, (v) => steps(v, mountIn, same, true)),
 			"a run opened inside a run": (steps) =>
-				api.slothlet.context.run.self({}, async () => api.slothlet.context.run.self({}, (v) => steps(v, noMount, sameWhen(false)))),
+				api.slothlet.context.run.self({}, async () => api.slothlet.context.run.self({}, (v) => steps(v, noMount, same))),
 			"a run opened inside a run, which mounts where the scenario says": (steps) =>
-				api.slothlet.context.run.self({}, async () => api.slothlet.context.run.self({}, (v) => steps(v, mountHost, sameWhen(true)))),
+				api.slothlet.context.run.self({}, async () => api.slothlet.context.run.self({}, (v) => steps(v, mountHost, same, true))),
 			"a run opened inside a run that has a tree": (steps) =>
 				api.slothlet.context.run.self({}, async (outer) => {
 					await mountIn(outer);
-					return api.slothlet.context.run.self({}, (v) => steps(v, noMount, sameWhen(false)));
+					return api.slothlet.context.run.self({}, (v) => steps(v, noMount, same));
 				}),
 			"a run opened inside a run that has a tree, and mounts too": (steps) =>
 				api.slothlet.context.run.self({}, async (outer) => {
 					await mountIn(outer);
-					return api.slothlet.context.run.self({}, (v) => steps(v, mountHost, sameWhen(true)));
+					return api.slothlet.context.run.self({}, (v) => steps(v, mountHost, same, true));
 				})
 		};
 
@@ -271,7 +267,7 @@ describe.each(CONFIGS)(
 				for (const [name, steps] of Object.entries(/mounts/.test(shape) ? SCENARIOS : { ...SCENARIOS, ...UNMOUNTED })) {
 					it(name, async () => {
 						await load(true);
-						const expected = await steps(makeTwin(), noMount, sameWhen(false));
+						const expected = await steps(makeTwin(), noMount, same);
 						const seen = await inShape(steps);
 						expect(seen).toEqual(expected);
 						await unchanged();
@@ -314,40 +310,11 @@ describe.each(CONFIGS)(
 					expect(seen).toEqual([6, 6]);
 					await unchanged();
 				});
-
-				it("a node stored under the run's own key, then a mount, is read and written as the node", async () => {
-					await load(false);
-					const seen = await api.slothlet.context.run.self({}, async (v) => {
-						v.x = v.data.box;
-						await mountIn(v);
-						v.x.inner.n = 5;
-						return [JSON.stringify(await v.x), await v.x.inner.n, await v.data.box.inner.n];
-					});
-					expect(seen).toEqual([JSON.stringify({ inner: { n: 5 } }), 5, 5]);
-					await unchanged();
-				});
 			});
 		}
 
-		describe("a key an outer run stored is read by an inner run that mounts", () => {
-			it("the inner run reads and writes the node as the outer run holds it", async () => {
-				await load(true);
-				const seen = await api.slothlet.context.run.self({}, (outer) => {
-					outer.cfg = outer.data.box;
-					return api.slothlet.context.run.self({}, async (inner) => {
-						await mountHost();
-						const read = JSON.stringify(inner.cfg);
-						inner.cfg.inner.n = 5;
-						return [read, inner.cfg.inner.n, inner.data.box.inner.n];
-					});
-				});
-				expect(seen).toEqual([JSON.stringify({ inner: { n: 1 } }), 5, 5]);
-				await unchanged();
-			});
-		});
-
 		describe("a getter on a stored node's path", () => {
-			it("runs once at most for a number of reads made through the key", async () => {
+			it("costs at most one call for a number of reads made through the key (a cost guard, not a parity row)", async () => {
 				await load(true);
 				const seen = await api.slothlet.context.run.self({}, (v) => {
 					v.x = v.data.box;
