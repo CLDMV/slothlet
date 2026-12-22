@@ -646,7 +646,10 @@ function moduleObjectFor(wrapper, value, asMember, filePath = wrapper.____slothl
 	if (prototype !== null && prototype !== Objects.prototype) return null;
 	const ownership = wrapper.____slothlet?.handlers?.ownership;
 	if (!ownership || !filePath) return null;
-	if (ownership.resolveExportPath(filePath, root) || (asMember && !ownership.resolveMemberExportPaths(filePath, root))) {
+	// An object the host adds inline (`api.add(path, { exports: { x } })`) is built under the `synthetic:` sentinel and
+	// has no file to resolve it in: it is the added module's own object, as a file's export is (#1951).
+	const inline = typeof filePath === "string" && StringMethods.startsWith(filePath, "synthetic:");
+	if (inline || ownership.resolveExportPath(filePath, root) || (asMember && !ownership.resolveMemberExportPaths(filePath, root))) {
 		registerModuleObject(wrapper, root);
 		return root;
 	}
