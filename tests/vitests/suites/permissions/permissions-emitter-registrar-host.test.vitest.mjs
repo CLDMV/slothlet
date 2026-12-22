@@ -48,6 +48,9 @@ const SHAPE_REGISTRARS = SHAPES.flatMap((shape) => Object.keys(REGISTRARS).map((
 /** A rule the node's standing refuses the read the listener's body makes. */
 const RULES_BUS_VAULT = [{ caller: "bus.**", target: "vault.**", effect: "deny" }];
 
+/** A rule on what the body reads, held by a module that is not acting here. */
+const RULES_VAULT = [{ caller: "guest.**", target: "vault.**", effect: "deny" }];
+
 /** A rule on the emitter node itself, held by a module that is not acting here. */
 const RULES_BUS = [{ caller: "guest.**", target: "bus.**", effect: "deny" }];
 
@@ -144,6 +147,16 @@ describe.each(getMatrixConfigs())("Permissions > a host listener registered thro
 		// The host registered it, so no rule holds the listener: the body's read answers as the host's.
 		expect(runs(), `${shape} via ${registrar}`).toBe(before + 1);
 		expect(lastResult(), `${shape} via ${registrar}`).toBe("vault");
+	});
+
+	it.each(SHAPES)("a rule on what the body reads does not hold a listener the host registered through the node: %s", async (shape) => {
+		await build(RULES_VAULT);
+		await register(shape, "on", listener());
+		const before = runs();
+		await emit(shape);
+		// The rule refuses a module the rule names, and the host is not one: the listener runs as the host.
+		expect(runs(), shape).toBe(before + 1);
+		expect(lastResult(), shape).toBe("vault");
 	});
 
 	it.each(SHAPES)("a rule on the emitter node does not hold a listener the host registered through it: %s", async (shape) => {
