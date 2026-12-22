@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T10:01:57-08:00 (1797271317)
+ *	@Last modified time: 2026-12-20T21:52:13-08:00 (1797832333)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -430,7 +430,14 @@ function layerOver(underlying, members = [], hidden = []) {
 			// A define that leaves out a field keeps the member's current one, as on an object (#585 review): a
 			// member still forwarded starts from the value's own. The fixed key with no new value is unchanged.
 			if (ArrayMethods.includes(shellFixedKeys, key) && !MapMethods.has(added, key) && !("value" in descriptor)) return true;
-			const current = MapMethods.get(added, key) ?? (forwards(key) ? Reflect.getOwnPropertyDescriptor(underlying, key) : undefined);
+			// The value's own descriptor is asked only where the definition leaves a field out, which is the only
+			// thing `current` fills in (#1436): a complete definition — holdMember's is — needs nothing of the value
+			// under the layer, and a module's own Proxy among the underlying values is asked nothing for it.
+			const current =
+				MapMethods.get(added, key) ??
+				(forwards(key) && !("value" in descriptor && "writable" in descriptor && "enumerable" in descriptor && "configurable" in descriptor)
+					? Reflect.getOwnPropertyDescriptor(underlying, key)
+					: undefined);
 			// A new member takes false for each attribute it leaves out, as on an object, so one defined
 			// without `configurable` is held non-configurable (#585 review).
 			const isAccessor = "get" in descriptor || "set" in descriptor;

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:46:15-08:00 (1797630375)
+ *	@Last modified time: 2026-12-20T21:52:13-08:00 (1797832333)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,7 @@ import { internals as brandRecordInternals } from "#handlers/unified-wrapper/bra
 import {
 	copyForComposition,
 	isCompositionLayer,
+	layerForwards,
 	layerHeldKeys,
 	layerMethodOriginal,
 	layerUnderlying,
@@ -86,6 +87,7 @@ let trustedRootOwn,
 	ASSIGNED_DATA,
 	holdsAssignedData,
 	ADOPTED_ACCESSORS,
+	WAITING_CHAINS,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
 	moduleObjectFor,
@@ -913,6 +915,7 @@ export function MaterializeLayer(Base) {
 					isModuleProxy = methods.is.moduleProxy;
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
+					WAITING_CHAINS = methods.nodes.WAITING_CHAINS;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
@@ -1199,9 +1202,47 @@ export function MaterializeLayer(Base) {
 				// For functions, keepImplProperties=true means ____impl is intact - return as-is
 				if (typeof impl === "function") return impl;
 
+				// A module's own Proxy is handed over as it is: rebuilding it from its members would ask its traps (its keys and each
+				// descriptor) before the serializer knows whether the reader may call its node, and a reader that may not is refused
+				// or has it left out, by the checks that follow, without any of its code having run (#632).
+				// A member of what a file exports (a Proxy a plain object holds) is handed over as it is, unless something was added
+				// under it (a mount, or a member assigned to it): those members are part of what serializes. What a file exports itself, a Proxy
+				// default with a named export or beside a sibling file, is built as it was: the members the file adds are part of
+				// what serializes, and the serializer has already made the call check for the Proxy before it asks.
+				const exportPath = wrapper.____slothletInternal.exportPath;
+				const isMemberOfExport = Arrays.isArray(exportPath) && exportPath.length > (exportPath[0] === "default" ? 1 : 0);
+				// A node made of a module's own Proxy that a read handed out (no composition layer over it) is handed over the same way,
+				// lazy as eager: its members are what its `get` trap answers, never what a description of its target holds.
+				if (
+					readMember &&
+					(isMemberOfExport || !isCompositionLayer(impl)) &&
+					wrapper.___holdsModuleProxy() &&
+					!ArrayMethods.some(Objects.keys(wrapper), (key) => {
+						if (SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key)) return false;
+						// A member is the Proxy's own only when it was recorded as adopted from the Proxy's target (a node made for what the
+						// Proxy answered, see recordProxyAdopted) and it still holds that value. Any other member (a mount, an assigned value of any kind, a defined property or accessor, a sibling
+						// file's or named export's member) is part of what serializes. The descriptor is read, never the member, so an
+						// accessor does not run before the call check.
+						const adopted = wrapper.____slothletInternal.proxyAdopted;
+						const descriptor = Reflect.getOwnPropertyDescriptor(wrapper, key);
+						return !(
+							adopted instanceof Map &&
+							MapMethods.has(adopted, key) &&
+							descriptor !== undefined &&
+							"value" in descriptor &&
+							descriptor.value === MapMethods.get(adopted, key) &&
+							resolveWrapper(descriptor.value)?.____slothletInternal?.mountedOver !== true
+						);
+					})
+				)
+					return impl;
+
 				// A class instance is not adopted (#589), so it is intact too. Rebuilding it as a plain object
 				// would drop its prototype, and with it the methods and getters the instance answers.
-				if (isClassInstance(impl)) return impl;
+				// Whether a value is a class instance reads its prototype, which a module's own Proxy answers with
+				// its trap (#1436): not asked of one — a Proxy is never adopted as a class instance, and the layer
+				// copy below keeps what the Proxy answers as it answers it.
+				if (!wrapper.___holdsModuleProxy() && isClassInstance(impl)) return impl;
 
 				// Arrays are never depleted (their indices aren't adopted as children), so the impl is the
 				// faithful array. It is copied with its own members and their descriptors, as an array export is
@@ -1763,6 +1804,23 @@ export function MaterializeLayer(Base) {
 					// The prototype the node took in place of its module value's goes with the value it replaces, as a reload
 					// resets prototypes (#1136).
 					this.____slothletInternal.runPrototype = undefined;
+				}
+
+				// A member node made for what a module's own Proxy answered is the old Proxy's: a new value answers for the member
+				// itself, so the node goes and the next read asks the new value. A mount sits on its node and a value the host
+				// assigned is the host's: those stay.
+				const proxyAdopted = this.____slothletInternal.proxyAdopted;
+				if (proxyAdopted instanceof Map && this.____slothletInternal.impl !== newImpl && this.___holdsModuleProxy()) {
+					for (let index = 0, list = mapEntriesToArray(proxyAdopted); index < list.length; index++) {
+						const key = list[index][0];
+						const descriptor = Reflect.getOwnPropertyDescriptor(this, key);
+						const node = descriptor !== undefined && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+						if (node !== null && (node.____slothletInternal.mountedOver === true || node.____slothletInternal.userAssigned === true))
+							continue;
+						MapMethods.delete(proxyAdopted, key);
+						if (descriptor !== undefined && "value" in descriptor && descriptor.value === list[index][1] && descriptor.configurable)
+							delete this[key];
+					}
 				}
 
 				const priorAdoptOwner = this.____slothletInternal.adoptOwner;
@@ -2397,7 +2455,12 @@ export function MaterializeLayer(Base) {
 					if (isFrameworkReservedKey(key)) continue;
 					const descriptor = Reflect.getOwnPropertyDescriptor(this, key);
 					const value = "value" in descriptor ? descriptor.value : undefined;
-					const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+					// A stand-in written here (a member read off a lazy node before it loaded) is the value written, a reference to
+					// the member it stands for, and no node of this one's: it is kept as written, as a node written here is.
+					const child =
+						value !== null && (typeof value === "object" || typeof value === "function") && !WeakMapMethods.has(WAITING_CHAINS, value)
+							? resolveWrapper(value)
+							: null;
 					// A module's node placed here (an api.add() mount below this node) is the module's, which the reload builds again
 					// from its file: only what was written into it is kept.
 					const moduleNode =
@@ -2406,7 +2469,14 @@ export function MaterializeLayer(Base) {
 					const assigned =
 						child?.____slothletInternal.userAssigned === true ||
 						(this.____slothletInternal.userAssignedKeys != null && SetMethods.has(this.____slothletInternal.userAssignedKeys, key));
-					if (!moduleNode && assigned) {
+					// A node a mount sits on that holds a member of a module's own Proxy is that member's node, which the reload builds
+					// again from the file, with the mount put on it again: it is no assigned value to carry over.
+					const proxyMember =
+						child !== null &&
+						child.____slothletInternal.userAssigned !== true &&
+						child.____slothletInternal.mountedOver === true &&
+						this.___holdsModuleProxy();
+					if (!moduleNode && assigned && !proxyMember) {
 						MapMethods.set(own, key, descriptor);
 						MapMethods.delete(changed, key);
 						MapMethods.delete(children, key);
@@ -3625,30 +3695,35 @@ export function MaterializeLayer(Base) {
 				if (!childFilePath) {
 					// No existing metadata on child - try ____childFilePaths map from lazy materialization
 					// A symbol key is logged by its description.
+					// The map is the framework's record on a value it built. A module's own Proxy answers the key with its traps,
+					// so it is read only off a value that holds it itself: never through the Proxy, nor through a layer over it
+					// that forwards the key to it.
+					const pathsHolder = this.____slothletInternal.impl;
+					const childPaths =
+						pathsHolder &&
+						!(this.___holdsModuleProxy() && (!isCompositionLayer(pathsHolder) || layerForwards(pathsHolder, "____childFilePaths")))
+							? pathsHolder.____childFilePaths
+							: undefined;
 					const keyStr = typeof key === "symbol" ? String(key) : key;
 					this.____slothlet.debug("wrapper", {
 						key: "DEBUG_MODE_WRAP_CHILD_PATH_CHECK",
 						apiPath: this.____slothletInternal.apiPath,
 						propKey: keyStr,
 						has_impl: !!this.____slothletInternal.impl,
-						has__childFilePaths: !!(this.____slothletInternal.impl && this.____slothletInternal.impl.____childFilePaths),
+						has__childFilePaths: !!childPaths,
 						has__childFilePathsPreMaterialize: !!this.____slothletInternal.childFilePathsPreMaterialize,
 						parentFilePath: parentMetadata?.filePath
 					});
-					if (this.____slothletInternal.impl && this.____slothletInternal.impl.____childFilePaths) {
+					if (childPaths) {
 						this.____slothlet.debug("wrapper", {
 							key: "DEBUG_MODE_WRAP_CHILD_PATH_AVAILABLE",
-							keys: ArrayMethods.join(Objects.keys(this.____slothletInternal.impl.____childFilePaths), ","),
+							keys: ArrayMethods.join(Objects.keys(childPaths), ","),
 							propKey: keyStr,
-							found: !!this.____slothletInternal.impl.____childFilePaths[key]
+							found: !!childPaths[key]
 						});
 					}
-					if (
-						this.____slothletInternal.impl &&
-						this.____slothletInternal.impl.____childFilePaths &&
-						this.____slothletInternal.impl.____childFilePaths[key]
-					) {
-						childFilePath = this.____slothletInternal.impl.____childFilePaths[key];
+					if (childPaths && childPaths[key]) {
+						childFilePath = childPaths[key];
 						this.____slothlet.debug("wrapper", {
 							key: "DEBUG_MODE_WRAP_CHILD_PATH_USING",
 							childFilePath
@@ -3788,6 +3863,13 @@ export function MaterializeLayer(Base) {
 					recordObjectCycleNode(nestedWrapper, value);
 					nestedWrapper.____slothletInternal.moduleObject = null;
 				}
+				// A node made of what a module's own Proxy answered for a member, and every node beneath it, stands for a value the
+				// Proxy may answer afresh on every read: it is not indexed by its file (see `registerLeafFile`), which would make a
+				// weak reference to it on each read, and a weak reference keeps its target alive until the current job ends, so a
+				// loop reading such a member kept every node it made until the loop returned. Code running from the file is the
+				// file's own node's, which is indexed.
+				if (this.____slothletInternal.proxyAnswer === true || (deferChildAdopt && this.___holdsModuleProxy()))
+					nestedWrapper.____slothletInternal.proxyAnswer = true;
 				// Return proxy to maintain consistency with external assignments
 				// Children are stored as proxies on wrapper, getTrap returns them as-is
 				return nestedWrapper.___createProxy();

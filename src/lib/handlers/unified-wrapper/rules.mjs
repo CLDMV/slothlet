@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:58:34-08:00 (1797807514)
+ *	@Last modified time: 2026-12-20T21:52:12-08:00 (1797832332)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -103,6 +103,7 @@ let trustedRootOwn,
 	selfWriteHasStanding,
 	ACTING_FOR,
 	FRAMEWORK_MEMBERS,
+	PROTOCOL_SYMBOLS,
 	SELF_FRAMEWORK_ROOTS,
 	isTerminalData,
 	dataReadOptions,
@@ -119,6 +120,7 @@ let trustedRootOwn,
 	isSlothletValue,
 	isModuleProxy,
 	moduleProxyRoute,
+	STAND_IN_RECORDS,
 	isBuiltinFunction,
 	makerOf,
 	runAsMaker,
@@ -159,7 +161,8 @@ let trustedRootOwn,
 	runStoredViewFor,
 	runSelfDelegated,
 	heldMemberDescriptor,
-	noteMemberChange;
+	noteMemberChange,
+	layerMemberOut;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -180,6 +183,17 @@ const FRAMEWORK_WRITES = new Map();
  * @private
  */
 const ROOT_PROXIES = new WeakSet();
+
+/**
+ * The refusals of a description that would run a module's own code: a member a module's own Proxy answers, whose
+ * description carries what a read of it answers, so it is checked as the read is, as a call of the node (#632; see
+ * `checkProxyRead`). A view of the node passes such a refusal on to its reader, refused as the read is, where it
+ * leaves out a member the read gate withholds; the node still lists the member, as the read of it is refused only
+ * when it is made.
+ * @type {WeakSet<object>}
+ * @private
+ */
+const CODE_RUN_REFUSALS = new WeakSet();
 
 /**
  * The segments of a node's api path, with a symbol-keyed segment put back (#936): the framework names a node under a
@@ -1246,6 +1260,9 @@ function enforceRead(wrapper, prop, resolvedValue, callerOverride, kept = null, 
 	if (!isTerminalData(resolvedValue) && !isPrivateFunctionMember(wrapper, prop, resolvedValue)) return;
 	// A function's own `name` and `length` are read as plain JS reads them, whatever the rules say of the function.
 	if (isBuiltinFunctionMember(wrapper, prop)) return;
+	// A protocol symbol is the language's own read of the value, never a member of it (#1436): the engine reads one
+	// of a node whatever the rules say of its members, as it reads the node itself.
+	if (typeof prop === "symbol" && SetMethods.has(PROTOCOL_SYMBOLS, prop)) return;
 
 	const targetPath = memberPathOf(wrapper, prop);
 	const decision = readGateDecision(wrapper, targetPath, callerOverride, kept, access, null, "read", moduleOnly);
@@ -1452,6 +1469,50 @@ function enforceCodeMember(wrapper, value, kept = null) {
 }
 
 /**
+ * Check the reader as a call of the node, before the module's code a read runs: a getter or setter the node holds, or a
+ * read through a module's own Proxy, whose traps are the module's code (#597, #632). Every route that runs that code
+ * makes this check — {@link UnifiedWrapper#___runAccessor} before it runs, and the description of a member of a module's own
+ * Proxy (see {@link UnifiedWrapper#___checkProxyRead}), whose value is what a read answers.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {Array<*>} args - The arguments the code runs with.
+ * @param {object|null} [given=null] - The access a node a module kept is making, when the caller already took it.
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED when who is reading cannot be told, or may not call the node.
+ * @private
+ */
+function checkAccessorCall(wrapper, args, given = null) {
+	const contextManager = wrapper.____slothlet.contextManager;
+	if (!contextManager?.runInContext || !wrapper.____slothlet.instanceID) return;
+	const reader = accessorReader !== undefined ? accessorReader : contextManager.getCallerIdentity?.(wrapper.____slothlet.instanceID);
+	// Code no call accounts for reads only through a node a module kept, as that module (#661).
+	let kept = given;
+	if (kept === null && accessorReader === undefined && reader?.unresolved && reader.unaccounted) {
+		if (keptAccessorRead?.wrapper === wrapper) {
+			kept = keptAccessorRead;
+			keptAccessorRead = null;
+		} else kept = takeCapturedAccess(wrapper);
+	}
+	if (reader?.unresolved && !kept) {
+		throw new wrapper.____SlothletError("PERMISSION_DENIED", {
+			caller: null,
+			target: segmentsOf(wrapper.____slothletInternal.apiPath)
+		});
+	}
+	// Running it is calling the module's code, so the reader has to be allowed to call the node, as a call through
+	// `self` is checked (a reader completed on behalf of is checked as that reader). A read through a module's own
+	// Proxy runs its traps, so it is checked the same way (docs/PERMISSIONS.md, #632). A bookkeeping read of the
+	// framework's own (see {@link asBookRead}), and a write of its own to the node (see {@link frameworkWrite}: a
+	// mount landing under a module's own Proxy runs the Proxy's `set` trap), run in no caller's context by design
+	// (#597): the add that made them is not a call by an unknown caller, so their own accessor run is not gated. A
+	// caller a suspended flow names stays checked, as does the code the accessor itself runs (its own reads resolve
+	// it and are gated as its).
+	const bookRead = (bookReadDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper)) && !reader?.unresolved && !reader?.currentWrapper;
+	if (bookRead) return;
+	if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
+	else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
+}
+
+/**
  * What a frozen function node or function root holds fixed for a member holding the module's code (its `prototype`, a
  * static method): a stand-in for the value, every use of which is checked as a call of the node, for whoever makes it.
  * A frozen object must describe each member it holds as it holds it, to every reader, so `Object.keys`, `for…in` and
@@ -1483,7 +1544,9 @@ const DATA_NODE_IMPLS = new WeakMap();
 
 /**
  * Run an operation on a wrapper's impl — a key check, a description, a listing — as the module the node belongs to
- * when the impl is a module's own Proxy, whose traps are that module's code (#597); otherwise as it is.
+ * when the impl is a module's own Proxy, whose traps are that module's code (#597); otherwise as it is. Reading
+ * through a module's own Proxy runs its traps, so the read is checked as a call of the node, as
+ * docs/PERMISSIONS.md says (#632).
  * @template T
  * @param {object} wrapper - The node's wrapper.
  * @param {function(object): T} operation - The operation, handed the impl.
@@ -1783,6 +1846,21 @@ function hasOwnMember(wrapper, prop) {
 	// the function's own `name` or `length`), not the function's built-in (#585 review).
 	if (typeof impl === "function" && isCompositionLayer(impl) && ArrayMethods.includes(layerHeldKeys(impl), prop)) return true;
 	if (Arrays.isArray(impl)) return isArrayMember(impl, prop) && hasOwn(impl, prop);
+	// Whether a module's own Proxy holds the member is not asked of it (#1436): the question is slothlet's own, and
+	// `hasOwnProperty` of a Proxy runs its `getOwnPropertyDescriptor`. It is answered from the record of what the
+	// build adopted from the Proxy, which is what the Proxy held as its own when the node was made, and still
+	// holds while the wrapper's member is the value adopted under it.
+	if (wrapper.___holdsModuleProxy()) {
+		const adopted = internal.proxyAdopted;
+		if (!(adopted instanceof Map) || !MapMethods.has(adopted, prop)) return false;
+		const descriptor = Objects.getOwnPropertyDescriptor(wrapper, prop);
+		return (
+			descriptor !== undefined &&
+			"value" in descriptor &&
+			descriptor.value === MapMethods.get(adopted, prop) &&
+			resolveWrapper(descriptor.value)?.____slothletInternal?.mountedOver !== true
+		);
+	}
 	return impl !== null && typeof impl === "object" && hasOwn(impl, prop);
 }
 
@@ -1829,12 +1907,11 @@ function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, a
 		nodeAtPath(wrapper.____slothlet, targetPath) ?? (member !== null && typeof member === "object" ? resolveWrapper(member) : null);
 	const plainMember = member !== null && typeof member === "object" && isCompositionLayer(member) ? layerUnderlying(member) : member;
 	const unwrappedData = memberNode === null && (holdsAssignedData(wrapper) || isPlainData(plainMember));
+	const memberIsData = memberNode !== null && isDataMemberNode(memberNode);
 	// A node built under an object the host assigned is data, whatever flags its own construction left on it.
 	let underAssigned = false;
 	const standsForObject =
-		memberNode === null
-			? member !== null && typeof member === "object"
-			: !memberNode.____slothletInternal.isCallable && !isDataMemberNode(memberNode);
+		memberNode === null ? member !== null && typeof member === "object" : !memberIsData && !memberNode.____slothletInternal.isCallable;
 	if (standsForObject) {
 		const segs = splitText(String(targetPath), ".");
 		for (let i = 1; i < segs.length && !underAssigned; i++) {
@@ -1842,7 +1919,7 @@ function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, a
 			if (above !== null && holdsAssignedData(above)) underAssigned = true;
 		}
 	}
-	if (!isDataMemberNode(memberNode) && !underAssigned && !unwrappedData) return false;
+	if (!memberIsData && !underAssigned && !unwrappedData) return false;
 	const probePath = `${targetPath}.${ANY_MEMBER_SEGMENT}`;
 	const beneath = readGateDecision(wrapper, probePath, callerOverride, kept, access);
 	if (beneath.allowed) return false;
@@ -2334,7 +2411,13 @@ function shellValue(wrapper, prop) {
 		// yet and is kept as the node it is.
 		const node = resolveWrapper(held().value);
 		raw = node && node.___holdsValue() ? node.___heldValue() : held().value;
-	} else if (impl !== null && (typeof impl === "object" || typeof impl === "function")) raw = wrapper.___readImplMember(prop);
+	} else if (impl !== null && (typeof impl === "object" || typeof impl === "function")) {
+		// A member the composition layer hands out is the member's node, as a read answers it: the shell never
+		// holds the module's own object, which a fixed descriptor would hand to every reader. The value is not
+		// read here — the shell is sealed by the host, or a member is defined or pinned on it — and what it holds
+		// is gated when it is read.
+		raw = layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), null, null, true, false);
+	}
 	if (isTerminalData(raw) || raw === undefined) return raw;
 	// An array's element or member gets its node from a read, which leaves it cached on the wrapper; the cache is
 	// the node itself, where the read hands a module a view bound to it.
@@ -2780,6 +2863,7 @@ export function RulesLayer(Base) {
 				Base.define("rules", {
 					FRAMEWORK_WRITES,
 					ROOT_PROXIES,
+					CODE_RUN_REFUSALS,
 					refuseEndedAccess,
 					registerRunView,
 					refuseWriteWithoutStanding,
@@ -2878,8 +2962,10 @@ export function RulesLayer(Base) {
 					runSelfDelegated = methods.run.runSelfDelegated;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					noteMemberChange = methods.traps.noteMemberChange;
+					layerMemberOut = methods.traps.layerMemberOut;
 					capturedViewShadows = methods.captured.viewShadows;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
+					PROTOCOL_SYMBOLS = methods.views.protocolSymbols;
 					hasOwn = methods.has.own;
 					HOST_READER = methods.views.HOST_READER;
 					PINNED_CODE_MEMBERS = methods.views.PINNED_CODE_MEMBERS;
@@ -2890,6 +2976,7 @@ export function RulesLayer(Base) {
 					selfModuleCeilings = methods.self.moduleCeilings;
 					selfWriteHasStanding = methods.self.writeHasStanding;
 					SELF_FRAMEWORK_ROOTS = methods.views.SELF_FRAMEWORK_ROOTS;
+					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
 					ANY_MEMBER_SEGMENT = methods.membrane.ANY_MEMBER_SEGMENT;
 					CROSSINGS = methods.membrane.CROSSINGS;
 					asOneModule = methods.membrane.asOneModule;
@@ -2977,31 +3064,7 @@ export function RulesLayer(Base) {
 						? treeBorrow.outside(Reflect.apply, accessor, thisArg, args)
 						: Reflect.apply(accessor, thisArg, args);
 				}
-				const reader = accessorReader !== undefined ? accessorReader : contextManager.getCallerIdentity?.(wrapper.____slothlet.instanceID);
-				// Code no call accounts for reads only through a node a module kept, as that module (#661).
-				let kept = null;
-				if (accessorReader === undefined && reader?.unresolved && reader.unaccounted) {
-					if (keptAccessorRead?.wrapper === wrapper) {
-						kept = keptAccessorRead;
-						keptAccessorRead = null;
-					} else kept = takeCapturedAccess(wrapper);
-				}
-				if (reader?.unresolved && !kept) {
-					throw new wrapper.____SlothletError("PERMISSION_DENIED", {
-						caller: null,
-						target: segmentsOf(wrapper.____slothletInternal.apiPath)
-					});
-				}
-				// Running it is calling the module's code, so the reader has to be allowed to call the node, as a call through
-				// `self` is checked (a reader completed on behalf of is checked as that reader). A bookkeeping read of the
-				// framework's own (see {@link asBookRead}) runs in no caller's context by design (#597): the walk that made it
-				// is not a call by an unknown caller, so its own accessor run is not gated. A caller a suspended flow names
-				// stays checked, as does the code the accessor itself runs (its own reads resolve it and are gated as its).
-				const bookRead = bookReadDepth > 0 && !reader?.unresolved && !reader?.currentWrapper;
-				if (!bookRead) {
-					if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
-					else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
-				}
+				checkAccessorCall(wrapper, args);
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
 				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
 				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
@@ -3027,6 +3090,55 @@ export function RulesLayer(Base) {
 				for (let ofIndex = 0, ofList = concatLists([reader.currentWrapper], identityCeilings(reader)); ofIndex < ofList.length; ofIndex++) {
 					const caller = ofList[ofIndex];
 					enforceCallAs(wrapper, permissionManager, caller, targetPath, runtimeContext, { args, target: targetPath }, false);
+				}
+			}
+
+			/**
+			 * Whether the node fronts a Proxy a module made itself, directly or behind slothlet's composition layer over it: the
+			 * real Proxy, whose traps are the module's code, and not the stand-in slothlet hands a module's function member out
+			 * as, which runs no module trap of its own.
+			 * @returns {boolean} True when the impl is a module's own Proxy.
+			 * @private
+			 */
+			___holdsModuleProxy() {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
+				let holder = this.____slothletInternal.impl;
+				for (let depth = 0; depth < 64 && holder !== null && holder !== undefined; depth++) {
+					if (typeof holder !== "object" && typeof holder !== "function") return false;
+					if (!util.types.isProxy(holder)) return false;
+					if (isModuleProxy(holder)) return true;
+					if (isCompositionLayer(holder)) {
+						holder = layerUnderlying(holder);
+						continue;
+					}
+					// The stand-in slothlet hands a module's Proxy out as stands for that Proxy; the one it hands a function out as
+					// stands for no Proxy of a module's, and runs no trap of a module's.
+					return util.types.isProxy(WeakMapMethods.get(STAND_IN_RECORDS, holder)?.original);
+				}
+				return false;
+			}
+
+			/**
+			 * Check the reader as a call of the node when a read of `prop` runs a module's own Proxy: the description of the
+			 * member carries the value a read answers, so it is gated where the read is, by the same check (see
+			 * {@link UnifiedWrapper#___runAccessor}).
+			 * @param {string|symbol} prop - The member.
+			 * @param {object|null} [kept] - The access a node a module kept is making, when the caller already took it.
+			 * @returns {void}
+			 * @throws {SlothletError} PERMISSION_DENIED when the reader may not call the node.
+			 * @private
+			 */
+			___checkProxyRead(prop, kept = null) {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
+				if (!util.types.isProxy(this.____slothletInternal.impl)) return;
+				if (!this.___implAccessor(prop)?.proxy) return;
+				try {
+					checkAccessorCall(this, [], kept);
+				} catch (error) {
+					// Refused as the read is: a view passes this refusal on rather than leaving the member out (see
+					// CODE_RUN_REFUSALS).
+					if (error !== null && typeof error === "object") WeakSetMethods.add(CODE_RUN_REFUSALS, error);
+					throw error;
 				}
 			}
 
@@ -3132,17 +3244,24 @@ export function RulesLayer(Base) {
 					return prototype === null ? undefined : Reflect.get(prototype, prop, outer ?? own);
 				}
 				const accessor = wrapper.___implAccessor(prop);
-				// A member the module's own Proxy answers is read through it (#1394). A Proxy further down the
-				// value's chain — one the module put on a class instance's prototype (#1445) — is not the node's
-				// own route: the read answers from the impl, walking the chain as plain JavaScript does.
-				if (accessor?.proxy)
-					return moduleProxyRoute(impl, prop) !== null
-						? wrapper.___runAccessor(() => (accessor.underlying ?? impl)[prop], undefined, [], true)
-						: wrapper.___runAccessor(() => impl[prop], undefined, [], true);
+				if (accessor?.proxy) {
+					// A read of a member of a module's own Proxy runs its get trap, and nothing else of the module's: an accessor of
+					// its own, or of what it stands for, is run by that trap as the read of the value itself runs it. It is checked as
+					// a call of the node (#597); no descriptor is asked of the Proxy first, which would run another of its traps.
+					return wrapper.___runAccessor(() => impl[prop], undefined, [], true);
+				}
+				if (accessor?.proxy) {
+					// A read of a member of a module's own Proxy runs its get trap, and nothing else of the module's: an accessor of
+					// its own, or of what it stands for, is run by that trap as the read of the value itself runs it. It is checked as
+					// a call of the node (#597); no descriptor is asked of the Proxy first, which would run another of its traps.
+					return wrapper.___runAccessor(() => impl[prop], undefined, [], true);
+				}
 				if (accessor)
 					return typeof accessor.descriptor.get === "function"
 						? // What the getter answers is the member the node holds, as a data member is: handed out as the member
-							// read hands one out, never attributed to the node as a call's result is.
+							// read hands one out, never attributed to the node as a call's result is. Running the getter is the
+							// module's code all the same, and is checked as a call of the node (#597); the call of what the
+							// getter answers gates when that call is made.
 							wrapper.___runAccessor(accessor.descriptor.get, outer ?? accessor.receiver, [], false)
 						: undefined;
 				// A run's view of the object the node holds (a node of a run's own tree) is the framework's, not the module's:

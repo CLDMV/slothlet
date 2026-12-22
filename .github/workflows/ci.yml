@@ -307,7 +307,7 @@ jobs:
             # test jobs above.
             coverage_command: ${{ github.event.inputs.coverage_command || 'npm run coverage:node' }}
             coverage_shards: 4
-            shard_merge_command: "npx --no -- vitest-runner merge {blobs_dir} --heap=12288 --conditions=slothlet-dev"
+            shard_merge_command: "${{ ((github.event_name == 'push' && github.ref == 'refs/heads/next') || (github.event_name == 'pull_request' && github.base_ref == 'master')) && 'npx --no -- vitest-runner merge {blobs_dir} --heap=12288 --conditions=slothlet-dev && npx playwright install --with-deps firefox webkit && SLOTHLET_BROWSER_ENGINES=firefox,webkit npm run test:browser:engines' || 'npx --no -- vitest-runner merge {blobs_dir} --heap=12288 --conditions=slothlet-dev' }}"
             browser_coverage_browsers: '["chromium"]'
             browser_coverage_install_command: "npx playwright install --with-deps $COVERAGE_BROWSER"
             browser_coverage_command: "npm run coverage:browser"

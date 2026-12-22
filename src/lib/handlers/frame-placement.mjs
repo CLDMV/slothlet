@@ -1756,7 +1756,9 @@ function describeCall(wrapper) {
 	// (a direct caller's stand-in) as having no file. The hints cover only the `??` fallbacks.
 	const internal = wrapper?.____slothletInternal;
 	const impl = internal?.impl;
-	const filePath = /* v8 ignore next */ internal?.filePath ?? null;
+	// A lazy folder's node keeps the folder as its own path while the code of the file it was built from runs from that
+	// file (see registerLeafFile): its call is described at the file, as eager mode builds the node at it.
+	const filePath = WeakMapMethods.get(LEAF_SOURCE_FILES, wrapper) ?? internal?.filePath ?? /* v8 ignore next */ null;
 	const apiPath = /* v8 ignore next */ internal?.apiPath ?? "";
 	const cached = WeakMapMethods.get(DESCRIPTIONS, wrapper);
 	if (cached && cached.impl === impl && cached.filePath === filePath) return cached.description;

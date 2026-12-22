@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T15:53:47-08:00 (1797724427)
+ *	@Last modified time: 2026-12-20T21:52:12-08:00 (1797832332)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -85,6 +85,7 @@ let trustedRootOwn,
 	selfModuleReader,
 	SELF_MEMBER_VIEWS,
 	isIntrinsic,
+	INHERITED_MEMBER_NODES,
 	inherits,
 	NODE_VALUE_OFS,
 	selfMemberView,
@@ -1162,7 +1163,9 @@ const MAKERS = new WeakMap();
  */
 const nodesShared = {
 	__proto__: null,
-	heldPrototypeRead: null
+	heldPrototypeRead: null,
+	readerExtensibleAsk: null,
+	internalExtensibleAsk: null
 };
 
 /**
@@ -1232,7 +1235,26 @@ function nodeAtPath(slothlet, apiPath) {
 				throughRoot = true;
 			}
 			const descriptor = Reflect.getOwnPropertyDescriptor(holder, segment);
-			if (!descriptor || !("value" in descriptor)) return null;
+			if (!descriptor || !("value" in descriptor)) {
+				// A member a composition layer answers with the node made for it (a mount's composition holds the
+				// nodes it composed) is kept per member and value, never the wrapper's own: the walk reads the
+				// layer's own descriptor for the member, which holds the node. Descriptors only, so no member read
+				// runs and nothing loads.
+				const impl = typeof holder === "object" ? holder.____slothletInternal?.impl : null;
+				if (impl !== null && typeof impl === "object" && util.types.isProxy(impl) && isCompositionLayer(impl) && !isModuleProxy(impl)) {
+					const layerDescriptor = Reflect.getOwnPropertyDescriptor(impl, segment);
+					if (layerDescriptor !== null && layerDescriptor !== undefined && "value" in layerDescriptor) {
+						// A member the layer's wrap made a node of is kept per member and value, not the wrapper's
+						// own: the walk takes that node while the layer still answers the value it was kept for,
+						// and the raw value the layer holds otherwise.
+						const byKey = WeakMapMethods.get(INHERITED_MEMBER_NODES, holder);
+						const keptNode = byKey === undefined ? undefined : MapMethods.get(byKey, segment);
+						current = keptNode !== undefined && keptNode.value === layerDescriptor.value ? keptNode.node : layerDescriptor.value;
+						continue;
+					}
+				}
+				return null;
+			}
 			current = descriptor.value;
 		}
 	} catch {
@@ -2117,6 +2139,7 @@ export function NodesLayer(Base) {
 					frameworkWrite = methods.framework.write;
 					implDefault = methods.impl.default;
 					memberHoldsCode = methods.rules.memberHoldsCode;
+					INHERITED_MEMBER_NODES = methods.values.INHERITED_MEMBER_NODES;
 					capturedViewChildren = methods.captured.viewChildren;
 					capturedViewTargets = methods.captured.viewTargets;
 					hasOwn = methods.has.own;
@@ -2519,7 +2542,11 @@ export function NodesLayer(Base) {
 				const exported = wrapper.___exportedInstanceClass();
 				if (exported !== null)
 					return WeakRefMethods.deref(MapMethods.get(WeakMapMethods.get(FUNCTION_NODES, wrapper.____slothlet), exported));
-				if (internal.deferChildAdopt || (EventEmitter && inherits(internal.impl, EventEmitter))) return null;
+				// A node holding a module's own Proxy fronts no instance of a class of the module's: the Proxy is the value,
+				// and its prototype is what it reports (see the node's `getPrototypeOf` trap, #1436). Walking the impl's chain
+				// would run the module's traps for slothlet's own question.
+				if (internal.deferChildAdopt || wrapper.___holdsModuleProxy() || (EventEmitter && inherits(internal.impl, EventEmitter)))
+					return null;
 				return instanceClassNode(wrapper);
 			}
 

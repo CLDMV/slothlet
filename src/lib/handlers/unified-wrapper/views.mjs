@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:18:08-08:00 (1797736688)
+ *	@Last modified time: 2026-12-20T21:52:12-08:00 (1797832332)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,8 +18,9 @@
  *
  * Upward services (from layers above this one, reached through the method table): CROSSINGS (membrane),
  *  CROSSING_ORIGINS (membrane), INSPECT_CUSTOM (membrane), SEALED_SHELL_READER (membrane),
- *  STAND_IN_RECORDS (membrane), checkedStandIn (waiting), crossTo (membrane), frontingNodeNow (membrane),
- *  knownPrototype (membrane), methodHolderOf (membrane), ownArguments (membrane), recordOrigin (membrane).
+ *  STAND_IN_RECORDS (membrane), NODE_TARGETS (nodes), checkedStandIn (waiting),
+ *  crossTo (membrane), frontingNodeNow (membrane), knownPrototype (membrane), methodHolderOf (membrane),
+ *  ownArguments (membrane), recordOrigin (membrane).
  * @module @cldmv/slothlet/handlers/unified-wrapper/views
  * @internal
  */
@@ -109,6 +110,7 @@ asyncResourceInternals("lib/handlers/unified-wrapper/views").setUnderlying(resou
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let runtime_unwrapClassInstance,
+	CODE_RUN_REFUSALS,
 	isRestartStale,
 	runtime_classInstanceCreator,
 	trustedRootOwn,
@@ -156,6 +158,7 @@ let runtime_unwrapClassInstance,
 	ownsPrototype,
 	STAND_IN_RECORDS,
 	methodHolderOf,
+	NODE_TARGETS,
 	INTRINSICS,
 	isSharedValue,
 	makerOf,
@@ -203,7 +206,9 @@ let runtime_unwrapClassInstance,
 	MEMBER_HOLDERS,
 	isWrapper,
 	WAITING_CHAINS,
-	standInPath;
+	standInPath,
+	readGateFastAllowed,
+	moduleProxyPrint;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -1755,6 +1760,20 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 		isExtensible() {
 			refuseEnded();
 			mirrorClosed();
+			// A reader's own question of a node holding a module's own Proxy goes to the Proxy once, as the module,
+			// through the node (#1436): the node decides it, and a reader the rules refuse the call of the node is
+			// refused the question before the Proxy is asked anything. Slothlet's own asks are marked as its (see the
+			// node's `isExtensible` trap) and answer from what the node holds.
+			const wrapper = resolveWrapper(raw) ?? (isWrapper(raw) ? raw : null);
+			if (wrapper !== null && wrapper.___holdsModuleProxy()) {
+				const previous = nodesShared.readerExtensibleAsk;
+				nodesShared.readerExtensibleAsk = wrapper;
+				try {
+					return Reflect.isExtensible(raw);
+				} finally {
+					nodesShared.readerExtensibleAsk = previous;
+				}
+			}
 			return Reflect.isExtensible(shadow);
 		},
 		apply(_, thisArg, args) {
@@ -2071,6 +2090,30 @@ function selfView(node, reader, from = null, access = null) {
 		if (prototype !== Reflect.getPrototypeOf(inner.____slothletInternal.impl)) return null;
 		return atClassSite(slothlet, selfView(classNode, reader).prototype);
 	};
+	// Whether the node is extensible, read off what slothlet holds of it: the node's own shell, or the shell the
+	// stand-in for a module's own Proxy is built over. No trap of the module's runs for the ask (#1436): the views'
+	// own asks of the node decide what they show and refuse from it, and a module's own Proxy answers its readers
+	// only what they ask. A captured view answers as it is, from the shadow it is built over.
+	const nodeExtensible = (value) => {
+		// A captured view answers as it is, from the shadow it is built over. Slothlet's own question of it is marked
+		// as its, so the view's traps run none of the reader's check and the node answers from what it holds — the
+		// Proxy is asked nothing for it (#1436).
+		if (WeakMapMethods.has(capturedViewShadows, value)) {
+			const previous = nodesShared.internalExtensibleAsk;
+			nodesShared.internalExtensibleAsk = WeakMapMethods.get(capturedViewChildren, value) ?? resolveWrapper(value) ?? previous;
+			try {
+				return Reflect.isExtensible(value);
+			} finally {
+				nodesShared.internalExtensibleAsk = previous;
+			}
+		}
+		const wrapper = resolveWrapper(value);
+		if (wrapper !== null && wrapper.___holdsModuleProxy()) {
+			const shell = WeakMapMethods.get(NODE_TARGETS, wrapper);
+			if (shell !== undefined) return Reflect.isExtensible(shell);
+		}
+		return Reflect.isExtensible(value);
+	};
 	// The prototype the node reports, as the reader is handed it, by `Object.getPrototypeOf` and through `__proto__`
 	// alike (#667): a node (a class's base class) as its view, a class's prototype as its class's node hands it out, and
 	// the own prototype of an instance whose class cannot be told as a member view held to the instance's path. An
@@ -2083,12 +2126,12 @@ function selfView(node, reader, from = null, access = null) {
 		const heldEmitterPrototype = inner ? emitterOwnPrototype(inner) : undefined;
 		if (heldEmitterPrototype !== undefined) {
 			// A closed node's answer is fixed, per reader, on what this view stands over.
-			if (!Reflect.isExtensible(node) && behindMemberView(prototype) === heldEmitterPrototype) return Reflect.getPrototypeOf(node);
+			if (!nodeExtensible(node) && behindMemberView(prototype) === heldEmitterPrototype) return Reflect.getPrototypeOf(node);
 			if (prototype === heldEmitterPrototype) return prototypeForHolder(slothlet, reader, inner.___emitterPrototypeHandle(prototype));
 			if (behindMemberView(prototype) === heldEmitterPrototype) return prototype;
 		}
 		// A closed node holding a class instance fixes its prototype per reader too, on every path (#725).
-		if (inner && !Reflect.isExtensible(node) && behindMemberView(prototype) === inner.___instancePrototypeSite()?.prototype)
+		if (inner && !nodeExtensible(node) && behindMemberView(prototype) === inner.___instancePrototypeSite()?.prototype)
 			return Reflect.getPrototypeOf(node);
 		const shown = classPrototype(prototype);
 		if (shown !== null) return shown;
@@ -2112,7 +2155,7 @@ function selfView(node, reader, from = null, access = null) {
 			!hasOwn(node, prop) &&
 			value === Reflect.getPrototypeOf(node)
 		)
-			return Reflect.isExtensible(node) ? shownPrototype(value) : value;
+			return nodeExtensible(node) ? shownPrototype(value) : value;
 		// The language's own member of the data object the node holds is handed out as the object's view hands it, once
 		// the node's own read of it has been made (and checked).
 		const dataMember = selfDataMember(inner, reader, slothlet, prop);
@@ -2132,7 +2175,17 @@ function selfView(node, reader, from = null, access = null) {
 			return hasInstance;
 		}
 		if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
-		if (isFixed(describeWithAccess(access, node, node, prop))) return value;
+		// A member the node holds fixed is handed out as it is held. For a node holding a module's own Proxy the
+		// decision reads the node's shell, which holds what is fixed: the Proxy is asked nothing for it (#1436).
+		const heldDescriptor = inner !== null && inner.___holdsModuleProxy() ? WeakMapMethods.get(NODE_TARGETS, inner) : null;
+		if (
+			isFixed(
+				heldDescriptor !== null && heldDescriptor !== undefined
+					? Reflect.getOwnPropertyDescriptor(heldDescriptor, prop)
+					: describeWithAccess(access, node, node, prop)
+			)
+		)
+			return value;
 		return viewMember(prop, value);
 	};
 	// A view over a captured view stands over that view's shadow, which holds what the captured view has reported
@@ -2304,7 +2357,7 @@ function selfView(node, reader, from = null, access = null) {
 				// A definition that changes nothing (freezing an already frozen node) is no write of the reader's (#667): it goes
 				// on to the node, which decides whether it changes what the node holds.
 				const behind = WeakMapMethods.get(capturedViewShadows, node) ?? node;
-				if (Reflect.isExtensible(node) || !isUnchangingDefinition(behind, prop, descriptor)) refuseWithoutStanding(prop);
+				if (nodeExtensible(node) || !isUnchangingDefinition(behind, prop, descriptor)) refuseWithoutStanding(prop);
 				if ("value" in descriptor) {
 					// A value that stands for what a fixed member of the view holds (its own view, the value itself, or — in a
 					// full-isolation run — the run's own copy of it) is a definition that changes nothing: it is defined with
@@ -2340,13 +2393,13 @@ function selfView(node, reader, from = null, access = null) {
 				// A closed node's prototype is reported as its own (proxy invariant), so only an open one answers as the run
 				// reads it.
 				const at = runServed();
-				if (at !== null && Reflect.isExtensible(node)) return runSelfDelegated(() => Reflect.setPrototypeOf(at, proto));
+				if (at !== null && nodeExtensible(node)) return runSelfDelegated(() => Reflect.setPrototypeOf(at, proto));
 				return vouched(() => Reflect.setPrototypeOf(node, proto));
 			},
 			preventExtensions(_) {
 				refuseEnded();
 				// Closing a node already closed is no write of the reader's (#667): the node answers it.
-				if (Reflect.isExtensible(node)) refuseWithoutStanding(null);
+				if (nodeExtensible(node)) refuseWithoutStanding(null);
 				return vouched(() => Reflect.preventExtensions(node));
 			},
 			has(_, prop) {
@@ -2357,12 +2410,22 @@ function selfView(node, reader, from = null, access = null) {
 				refuseEnded();
 				const prototype = Reflect.getPrototypeOf(node);
 				// A closed node reports what its target holds (proxy invariant).
-				if (prototype === null || !Reflect.isExtensible(node)) return prototype;
+				if (prototype === null || !nodeExtensible(node)) return prototype;
 				return shownPrototype(prototype);
 			},
 			isExtensible(_) {
 				refuseEnded();
-				return Reflect.isExtensible(node);
+				// The reader's own question of a node holding a module's own Proxy goes to the Proxy once, as the module,
+				// through the node (#1436): the node decides it, and a reader the rules refuse the call of the node is
+				// refused the question before the Proxy is asked anything. Slothlet's own asks are marked as its, so the
+				// node answers them from what it holds.
+				const previous = nodesShared.readerExtensibleAsk;
+				nodesShared.readerExtensibleAsk = inner;
+				try {
+					return Reflect.isExtensible(node);
+				} finally {
+					nodesShared.readerExtensibleAsk = previous;
+				}
 			}
 		},
 		brandRoute
@@ -3177,6 +3240,10 @@ function behindMemberView(value) {
  */
 function emitterOwnPrototype(wrapper) {
 	const impl = wrapper.____slothletInternal.impl;
+	// A node holding a module's own Proxy is not held to an emitter's own prototype: the Proxy is the value, and its
+	// prototype is what it reports, asked once for whoever asks (see the node's `getPrototypeOf` trap, #1436). Walking
+	// the impl's chain would run the module's traps for slothlet's own question.
+	if (wrapper.___holdsModuleProxy()) return undefined;
 	if (impl === null || typeof impl !== "object" || !EventEmitter || !inherits(impl, EventEmitter)) return undefined;
 	return Reflect.getPrototypeOf(impl);
 }
@@ -3208,7 +3275,15 @@ function readsEngineProto(value) {
  */
 function functionOf(impl) {
 	if (typeof impl === "function") return impl;
-	return impl && typeof impl === "object" && typeof impl.default === "function" ? impl.default : null;
+	if (impl !== null && typeof impl === "object") {
+		// Whether the value holds a `default` function is not asked of a Proxy (#1436): the probe is slothlet's own,
+		// and a Proxy — the module's own one in particular — answers the read of the member with its own `get`, which
+		// would run a trap where the routes this answers for run none. A Proxy stands for no default of its own.
+		let held = impl;
+		while (isCompositionLayer(held)) held = layerUnderlying(held);
+		if (!util.types.isProxy(held) && typeof held.default === "function") return held.default;
+	}
+	return null;
 }
 
 /**
@@ -3373,10 +3448,31 @@ function heldPrototypeOf(node) {
 	const previous = nodesShared.heldPrototypeRead;
 	nodesShared.heldPrototypeRead = resolveWrapper(node);
 	try {
+		// A node holding a module's own Proxy answers from its shell: the shell is brought to hold what the Proxy
+		// reports once it cannot be extended (see the node's `isExtensible` trap), and no trap of the module's runs
+		// for slothlet's own read of it (#1436).
+		const wrapper = resolveWrapper(node);
+		if (wrapper !== null && wrapper.___holdsModuleProxy()) {
+			const shell = WeakMapMethods.get(NODE_TARGETS, wrapper);
+			if (shell !== undefined) return Reflect.getPrototypeOf(shell);
+		}
 		return Reflect.getPrototypeOf(node);
 	} finally {
 		nodesShared.heldPrototypeRead = previous;
 	}
+}
+
+/**
+ * A plain function named as the node's own name is: the print shape for a node whose value is a module's own
+ * Proxy, where nothing of the value is asked and the name the node holds is its api path's own.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {Function} A plain function of the node's name.
+ * @private
+ */
+function namedRecordFunction(wrapper) {
+	const path = String(wrapper.____slothletInternal.apiPath ?? "");
+	const name = StringMethods.slice(path, StringMethods.lastIndexOf(path, ".") + 1);
+	return { [name]: function () {} }[name];
 }
 
 /**
@@ -3450,6 +3546,9 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	// deliberately invisible through the proxy, so resolve to the object behind it once, here, rather
 	// than reaching through the facade on every call.
 	const inner = resolveWrapper(child);
+	// Whether the child holds a module's own Proxy, decided once: its mirroring asks the node's shell, never the
+	// Proxy (#1436).
+	const holdsModuleProxyChild = inner !== null && inner.___holdsModuleProxy();
 	// What the view does to its child, made for the view's reader (#661) — only when the child is the node, or a proxy
 	// of it from before it became callable (#533), whose traps take the reader first; never a stand-in for a node not
 	// loaded yet, which runs its node's code before any gate.
@@ -3518,8 +3617,25 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		// view only when inspect is asked to read getters; a hidden member stays hidden, shown only when inspect is
 		// asked for those; a member the reader may not read is left out.
 		let memberRefused = false;
+		// A node holding a module's own Proxy a rule refuses is shown at the floor (#1436): the listing and one read
+		// per member shown — the Proxy is asked nothing else, so a member is shown as its read answers it, and one
+		// the reader's rules refuse is left out by the read that would show it. Where nothing is refused the print
+		// never reaches this walk: the view's hook shows the Proxy itself (see the inspect hook below).
+		const shownProxy = shownInner.___holdsModuleProxy()
+			? (() => {
+					let held = shownInner.____slothletInternal.impl;
+					while (isCompositionLayer(held)) held = layerUnderlying(held);
+					return held;
+				})()
+			: null;
 		const shownMember = (target, key) => {
 			try {
+				if (shownProxy !== null) {
+					const read = view[key];
+					if (read === undefined) return;
+					Reflect.defineProperty(target, key, { __proto__: null, value: read, writable: true, enumerable: true, configurable: true });
+					return;
+				}
 				let descriptor = Reflect.getOwnPropertyDescriptor(view, key);
 				if (!descriptor) {
 					// A member the view reads but does not describe (a lazy node's prototype accessors keep to the impl,
@@ -3543,12 +3659,26 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		};
 		// A function is shown by the name the module gave it, not the name of the api path it sits at.
 		const impl = shownInner.____slothletInternal.impl;
-		// An instance of a class keeps its class's prototype, so it shows as one; any other object shows as plain.
-		const proto = impl !== null && typeof impl === "object" ? Reflect.getPrototypeOf(impl) : null;
+		// An instance of a class keeps its class's prototype, so it shows as one; any other object shows as plain. A
+		// Proxy impl fronts live members the Proxy answers, so nothing about it is asked — its traps are that module's
+		// code (#1436) — and it shows as plain, as the members the reader may read print.
+		const proto = impl !== null && typeof impl === "object" && !util.types.isProxy(impl) ? Reflect.getPrototypeOf(impl) : null;
+		// A reader the node's read refuses is shown what slothlet holds: nothing of the value is asked, since its
+		// traps are that module's code (#1436). A module's own Proxy's print shape answers from the node's own
+		// records then — a plain function of the node's own name.
+		const printShape =
+			shownInner.___holdsModuleProxy() &&
+			!readGateDecision(shownInner, String(shownInner.____slothletInternal.apiPath ?? ""), {
+				currentWrapper: capturedCaller,
+				ceiling,
+				context: shownInner.____slothlet.contextManager?.tryGetContext?.()?.context ?? null
+			}).allowed;
 		const out = Arrays.isArray(shownChild)
 			? []
 			: typeof shownChild === "function"
-				? namedFunction(typeof impl === "function" ? impl : shownChild)
+				? printShape
+					? namedFunction(namedRecordFunction(shownInner))
+					: namedFunction(typeof impl === "function" ? impl : shownChild)
 				: proto !== null && proto !== Objects.prototype
 					? Objects.create(proto)
 					: {};
@@ -3567,7 +3697,17 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				if (error?.code !== "PERMISSION_DENIED") throw error;
 			}
 		}
-		for (let k = 0, childKeys = asKept(() => Reflect.ownKeys(shownChild)); k < childKeys.length; k++) {
+		// A node whose keys the reader may not list (a module's own Proxy it may not call) shows none, as a function shows its
+		// form alone: the inspection of what holds it goes on (#632).
+		let childKeys;
+		try {
+			childKeys = asKept(() => Reflect.ownKeys(shownChild));
+		} catch (___error) {
+			// Inspecting never throws for a listing it cannot make: a refusal, or an error the module's own trap throws, leaves
+			// the member shown without its members.
+			childKeys = [];
+		}
+		for (let k = 0; k < childKeys.length; k++) {
 			const key = childKeys[k];
 			// A symbol member of the value's own is shown, as `util.inspect` shows one (#1166); any other symbol —
 			// the view's own inspect hook among them — is no member and stays out, and so do a function's own
@@ -3712,7 +3852,11 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			value: function (depth, options, inspect = util.inspect) {
 				try {
 					return asKept(() => {
-						const hook = shownInner.___valueInspectHook();
+						// A node holding a module's own Proxy is never shown through its value's own hook (#1436): where
+						// nothing is refused, the print is the Proxy itself (see the view's inspect hook), and where a
+						// rule refuses something below, the members are the print, at the floor, the hook unrun. Any
+						// other node's hook is read off its value, and a reader that may not call it runs nothing of it.
+						const hook = shownInner.___holdsModuleProxy() ? null : shownInner.___valueInspectHook();
 						if (hook !== null) {
 							// The value's own hook runs once, with the receiver the reader's hold of the value answers
 							// it with (#1400 #1401): the node for the file's whole value and for a plain object's
@@ -3751,10 +3895,25 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		// Called by hand, with none of inspect's arguments, it shows the node as `util.inspect` would. A node
 		// the closing closed prints wrapped, as Node shows a hook-less proxy's target (#1192) — over what the
 		// reader may read of it, member by member, as before; the child's own shell is not this reader's.
-		value: (depth, options, inspect = util.inspect) =>
-			Reflect.isExtensible(child)
-				? inspect(shown(), depth === undefined ? { ...options } : { ...options, depth })
-				: inspect(new NativeProxy(shown(true), {}), depth === undefined ? { ...options } : { ...options, depth }),
+		// A node holding a module's own Proxy prints, where no rule refuses anything of the node or anything
+		// below it, as Node prints the Proxy itself (#1436): `util.inspect` describes a proxy by its target and
+		// handler without its traps, so nothing of the module's runs, as printing it in plain JavaScript runs none.
+		value: (depth, options, inspect = util.inspect) => {
+			const printed = moduleProxyPrint(inner, [depth, options, inspect]);
+			if (printed !== null) return printed;
+			// Whether the print goes straight out or over a fresh Proxy is the view's own rendering question of the
+			// child, not the reader's: it is marked as slothlet's, so the node answers from what it holds and the
+			// reader's rules are run by the member reads of `shown()`, where the print's floor is decided (#1436).
+			const previous = nodesShared.internalExtensibleAsk;
+			nodesShared.internalExtensibleAsk = resolveWrapper(child) ?? previous;
+			try {
+				return Reflect.isExtensible(child)
+					? inspect(shown(), depth === undefined ? { ...options } : { ...options, depth })
+					: inspect(new NativeProxy(shown(true), {}), depth === undefined ? { ...options } : { ...options, depth });
+			} finally {
+				nodesShared.internalExtensibleAsk = previous;
+			}
+		},
 		configurable: true
 	});
 	// What the view hands out for a member it read: terminal data read-gated against the reader, a child node as its
@@ -3861,16 +4020,30 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	const isMemberRead = (key, descriptor) => descriptor && "value" in descriptor && !(key === "length" && Arrays.isArray(child));
 	// The child's descriptor of a member as the child holds it, whoever is reading. The shadow holds what the node
 	// holds, never an answer that depends on the reader or on when it read (rules change); each read through the view
-	// is gated as it is made.
-	const rawDescriptor = (key, access = null) => inner.___describeAsHeld(child, key, access);
+	// is gated as it is made. A child holding a module's own Proxy is described from the node's shell (#1436): the
+	// shell holds what the node holds fixed and what was written through it, and the Proxy is asked only what a
+	// reader's own description asks.
+	const rawDescriptor = (key, access = null) => {
+		if (holdsModuleProxyChild) {
+			const shell = WeakMapMethods.get(NODE_TARGETS, inner);
+			if (shell !== undefined) return Reflect.getOwnPropertyDescriptor(shell, key);
+		}
+		return inner.___describeAsHeld(child, key, access);
+	};
 	// Whether the reader may read a member now.
 	const readable = (key) => {
+		// A member of a child holding a module's own Proxy is decided from the reader's rules (#1436): the
+		// description of it is a call of the node, so where the rules allow both its read and its call the key is
+		// listed with nothing of the Proxy asked, and the one description per key is the engine's own, over the view.
+		if (holdsModuleProxyChild && readGateFastAllowed(inner, key)) return true;
 		try {
 			const descriptor = asKept(() => Reflect.getOwnPropertyDescriptor(child, key));
 			if (isMemberRead(key, descriptor)) handOut(key, descriptor.value);
 			return true;
 		} catch (error) {
-			if (error?.code === "PERMISSION_DENIED") return false;
+			// A member a module's own Proxy answers is listed as the node lists it: describing it is refused as its read is,
+			// when either is made (#632).
+			if (error?.code === "PERMISSION_DENIED") return WeakSetMethods.has(CODE_RUN_REFUSALS, error);
 			throw error;
 		}
 	};
@@ -3906,10 +4079,23 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	// A child closed to extension is mirrored whole, the shadow closed with it, as the engine checks a proxy's answers
 	// about a non-extensible target against that target.
 	const mirrorClosed = () => {
-		if (Reflect.isExtensible(child) || !Reflect.isExtensible(shadow)) return;
+		// Slothlet's own question of the node is marked as its, so the node answers it from what it holds and the
+		// Proxy is asked nothing for it (#1436).
+		const previous = nodesShared.internalExtensibleAsk;
+		nodesShared.internalExtensibleAsk = inner;
+		let childOpen;
+		try {
+			childOpen = Reflect.isExtensible(child);
+		} finally {
+			nodesShared.internalExtensibleAsk = previous;
+		}
+		if (childOpen || !Reflect.isExtensible(shadow)) return;
 		// Closed, the shadow holds the child's members and keeps its inspect hook, which the view lists as well: the
-		// shadow holds what the module holds, so `util.inspect` must never describe it directly.
-		const keys = asKept(() => Reflect.ownKeys(child));
+		// shadow holds what the module holds, so `util.inspect` must never describe it directly. A node holding a
+		// module's own Proxy whose shell was settled holds the Proxy's members: the mirror lists them from the shell,
+		// and the Proxy is asked nothing for it (#1436).
+		const shell = inner !== null && inner.___holdsModuleProxy() ? WeakMapMethods.get(NODE_TARGETS, inner) : undefined;
+		const keys = asKept(() => (shell !== undefined && !Reflect.isExtensible(shell) ? Reflect.ownKeys(shell) : Reflect.ownKeys(child)));
 		for (let k = 0; k < keys.length; k++) {
 			const key = keys[k];
 			// What the module holds, for every member: one the reader may not read is still refused when it is read.
@@ -3960,7 +4146,12 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			// describe every member it holds: one it may still change is described with its value withheld, as the
 			// node describes it in a call; only a fixed value, which must be reported as it is, is refused.
 			const held = Reflect.getOwnPropertyDescriptor(shadow, prop);
-			if (Reflect.isExtensible(shadow) && !(held && !held.configurable)) return undefined;
+			if (Reflect.isExtensible(shadow) && !(held && !held.configurable)) {
+				// A description that would run a module's own code (a member of its own Proxy) is refused, as the read is: the
+				// member is listed, so leaving it out would answer it as absent (#632).
+				if (WeakSetMethods.has(CODE_RUN_REFUSALS, error)) throw error;
+				return undefined;
+			}
 			if (held && "value" in held && (held.writable || held.configurable)) return { __proto__: null, ...held, value: undefined };
 			throw error;
 		}
@@ -4058,7 +4249,15 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				try {
 					mirrorClosed();
 					if (prop === util.inspect.custom && !Reflect.isExtensible(shadow)) return Reflect.get(shadow, prop);
-					const descriptor = rawDescriptor(prop, access);
+					// The `then` an `await` of a node holding a module's own Proxy looks up is read through the child alone, as an
+					// `await` of the Proxy runs its `get` trap and nothing else: the description is asked only where the view already
+					// holds the member fixed, whose value the engine requires the read to answer.
+					const describe = !(
+						prop === "then" &&
+						inner.___holdsModuleProxy() &&
+						Objects.getOwnPropertyDescriptor(shadow, prop) === undefined
+					);
+					const descriptor = describe ? rawDescriptor(prop, access) : undefined;
 					if (descriptor && !descriptor.configurable && "value" in descriptor && !descriptor.writable) {
 						// Read through the child, so its own read rules run, then gated against the reader; what is handed out
 						// is what the shadow holds, as the engine requires.
@@ -4130,6 +4329,25 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			},
 			isExtensible() {
 				mirrorClosed();
+				// A reader's own question of a node holding a module's own Proxy goes to the Proxy once, as the module,
+				// through the node (#1436): the node decides it, and a reader the rules refuse the call of the node is
+				// refused the question before the Proxy is asked anything. Slothlet's own asks are marked as its (see
+				// the node's `isExtensible` trap) and answer from what the node holds.
+				if (inner !== null && inner.___holdsModuleProxy()) {
+					const previous = nodesShared.readerExtensibleAsk;
+					nodesShared.readerExtensibleAsk = inner;
+					let answer;
+					try {
+						answer = Reflect.isExtensible(child);
+					} finally {
+						nodesShared.readerExtensibleAsk = previous;
+					}
+					// The node's answer brought its shell in step with the Proxy (a closed one was settled): the shadow is
+					// brought in step with the child too, before the answer is returned — the engine checks a view's answer
+					// of the question against the shadow it is built over (#1436).
+					if (!answer) mirrorClosed();
+					return answer;
+				}
 				return Reflect.isExtensible(shadow);
 			},
 			set(_, prop, value, receiver) {
@@ -4398,6 +4616,8 @@ export function ViewsLayer(Base) {
 				});
 				Base.linkLayer(this, (methods, registered) => {
 					isRestartStale = methods.is.restartStale;
+					readGateFastAllowed = methods.is.readGateFastAllowed;
+					moduleProxyPrint = methods.values.moduleProxyPrint;
 					standInPath = methods.stand.inPath;
 					standInNode = methods.stand.inNode;
 					WAITING_CHAINS = methods.nodes.WAITING_CHAINS;
@@ -4449,6 +4669,7 @@ export function ViewsLayer(Base) {
 					assertReaderWrite = methods.rules.assertReaderWrite;
 					beginAccess = methods.rules.beginAccess;
 					describeWithAccess = methods.rules.describeWithAccess;
+					CODE_RUN_REFUSALS = methods.rules.CODE_RUN_REFUSALS;
 					endAccess = methods.rules.endAccess;
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceRead = methods.rules.enforceRead;
@@ -4472,6 +4693,7 @@ export function ViewsLayer(Base) {
 					SEALED_SHELL_READER = methods.membrane.SEALED_SHELL_READER;
 					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
 					methodHolderOf = methods.membrane.methodHolderOf;
+					NODE_TARGETS = methods.nodes.NODE_TARGETS;
 					checkedStandIn = methods.waiting.checkedStandIn;
 					ACTING_FOR = methods.uw.ACTING_FOR;
 					frameDefiner = methods.uw.frameDefiner;
@@ -4612,6 +4834,10 @@ export function ViewsLayer(Base) {
 				const impl = wrapper.____slothletInternal.impl;
 				// An array's members include those a prototype the module gave it supplies (see isArrayMember).
 				if (Arrays.isArray(impl)) return isArrayMember(impl, prop);
+				// A protocol symbol is the language's own read of the value, never a member of it (#1436): reading one
+				// of a module's own Proxy runs only its `get`, so whether the Proxy holds it is not asked — asking
+				// would run its `getOwnPropertyDescriptor` where a plain read runs none.
+				if (util.types.isProxy(impl) && SetMethods.has(PROTOCOL_SYMBOLS, prop)) return false;
 				// A user proxy answers through its own descriptor; reading one may run its trap, as a read of the member does.
 				return (
 					impl !== null &&

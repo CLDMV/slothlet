@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T03:03:06-08:00 (1797246186)
+ *	@Last modified time: 2026-12-20T21:52:12-08:00 (1797832332)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -531,7 +531,7 @@ function givenViewOn(holder, gate, node, prototype, reader, assertWrite) {
 /**
  * Each stand-in's maker, the wrapper it runs as, and its original. Internal: nothing reachable through a stand-in
  * reads it.
- * @type {WeakMap<object, {maker: object, owner: object, original: object}>}
+ * @type {WeakMap<object, {maker: object, owner: object, original: object, shell?: object}>}
  * @private
  */
 const STAND_IN_RECORDS = new WeakMap();
@@ -1818,6 +1818,22 @@ function runProxyView(snap, value) {
 }
 
 /**
+ * A stand-in for a function member a module's own Proxy answers with, handed out while the permission system is off —
+ * when no stand-in would otherwise record the handout. Its call runs the member as the module the node belongs to
+ * (#597, see {@link membrane}), so the call is the node's own and `metadata.caller()` inside the member names the node,
+ * as a call of a member node does. With the permission system on the handout stays raw and the made-code machinery
+ * tells the definer when the member runs.
+ * @param {object} maker - The module's record (see {@link makerOf}).
+ * @param {object} owner - The wrapper the member's call runs as.
+ * @param {Function} value - The member.
+ * @returns {Function} The stand-in.
+ * @internal
+ */
+export function moduleProxyMemberStandIn(maker, owner, value) {
+	return membrane(maker, owner, value);
+}
+
+/**
  * The stand-in of a module's function, Proxy or object holding code (#597): the value itself to every reflection,
  * a membrane whose code runs as the module that made it (see {@link runAsMaker}) whoever runs it. Calling
  * or constructing it runs the original as the module; reading a member runs the module's getter as the module and
@@ -2032,6 +2048,9 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 	};
 	/** Make the shadow match an original that cannot be extended, member for member. */
 	const settle = () => {
+		// A shadow brought in step already holds what the original reports, and the original cannot grow: nothing is
+		// asked of it again (#1436), so one ask of the node settles the shells once and every later one answers as it is.
+		if (!Reflect.isExtensible(shadow)) return;
 		const keys = exec(() => Reflect.ownKeys(original));
 		for (let i = 0; i < keys.length; i++) {
 			const key = keys[i];
@@ -2182,7 +2201,11 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 			const snap = from === original ? runSnap() : null;
 			if (snap !== null) return write(prop, into, runReceiver(snap, from), rawContent(snap, original), viewOf(snap, original));
 			const done = isProxy ? asMaker(() => Reflect.set(original, prop, into, from), false) : write(prop, into, from);
-			if (from === original) sync(prop, reported(exec(() => Reflect.getOwnPropertyDescriptor(original, prop))));
+			// The shell only has to hold what the language fixes (see sync): a write is asked nothing of the module's
+			// Proxy for an open shell (#1436), which answers its own reads; a closed shell is kept to hold what the
+			// write left, which the invariants require it to report.
+			if (done && from === original && !Reflect.isExtensible(shadow))
+				sync(prop, reported(exec(() => Reflect.getOwnPropertyDescriptor(original, prop))));
 			return done;
 		},
 		has: (_shadow, prop) => {
@@ -2199,7 +2222,8 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 			return done;
 		},
 		ownKeys: () => {
-			if (!exec(() => Reflect.isExtensible(original))) settle();
+			// No extensibility ask of the module's Proxy around the listing (#1436): the keys are its own to answer,
+			// and the shell only has to match the original once the shell itself is closed (see the `isExtensible` trap).
 			const snap = Reflect.isExtensible(shadow) ? runSnap() : null;
 			const keys = snap !== null ? Reflect.ownKeys(rawContent(snap, original)) : exec(() => Reflect.ownKeys(original));
 			// The shadow was just settled to hold exactly these keys; they are listed in the original's order, as the
@@ -2222,7 +2246,10 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 				snap !== null
 					? Reflect.getOwnPropertyDescriptor(rawContent(snap, original), prop)
 					: exec(() => Reflect.getOwnPropertyDescriptor(original, prop));
-			if (!Reflect.isExtensible(shadow) || !exec(() => Reflect.isExtensible(original))) {
+			// No extensibility ask of the module's Proxy around the description (#1436): the descriptor is its own to
+			// answer, and the shell only has to match the original once the shell itself is closed (see the
+			// `isExtensible` trap).
+			if (!Reflect.isExtensible(shadow)) {
 				settle();
 				return Reflect.getOwnPropertyDescriptor(shadow, prop);
 			}
@@ -2241,7 +2268,11 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 			const snap = runSnap();
 			if (snap !== null) return Reflect.defineProperty(viewOf(snap, original), prop, into);
 			const done = exec(() => Reflect.defineProperty(original, prop, into));
-			if (done) sync(prop, reported(exec(() => Reflect.getOwnPropertyDescriptor(original, prop))));
+			// The sync after a definition is decided from the descriptor the caller passed (#1436): only a
+			// non-configurable one needs the shell to hold the member, and a closed shell is kept to hold what the
+			// definition left. Any other definition is asked nothing of the module's Proxy, whose own reads answer it.
+			if (done && (!into.configurable || !Reflect.isExtensible(shadow)))
+				sync(prop, reported(exec(() => Reflect.getOwnPropertyDescriptor(original, prop))));
 			return done;
 		},
 		getPrototypeOf: () => {
@@ -2257,6 +2288,12 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 			return exec(() => Reflect.setPrototypeOf(original, handIn(maker, prototype)));
 		},
 		isExtensible: () => {
+			// A reader the rules refuse the call of a node holding a module's own Proxy runs none of the Proxy's traps,
+			// whoever reaches the stand-in (#1436): the node's own check, made before the Proxy is asked anything, and
+			// nothing of the module's runs to decide it. The views make the same check before they touch the stand-in;
+			// a stand-in reached without one is checked here.
+			if (isModuleProxy(original) && owner !== null && owner !== undefined && typeof owner.___checkProxyReaderAsk === "function")
+				owner.___checkProxyReaderAsk(null);
 			const extensible = exec(() => Reflect.isExtensible(original));
 			if (!extensible) settle();
 			return Reflect.isExtensible(shadow);
@@ -2296,7 +2333,11 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 					}
 				}));
 	WeakMapMethods.set(made, original, standIn);
-	WeakMapMethods.set(STAND_IN_RECORDS, standIn, inRun === null ? { maker, owner, original } : { maker, owner, original, snap: inRun });
+	WeakMapMethods.set(
+		STAND_IN_RECORDS,
+		standIn,
+		inRun === null ? { maker, owner, original, shell: shadow } : { maker, owner, original, shell: shadow, snap: inRun }
+	);
 	if (!asNode) recordStandInOrigin(standIn);
 	// A leaf's own function stays recognisable as that leaf when it is handed over (see handedLeafFunctions).
 	const leaf = trustedRootOwn.implWrapperOf(original);
