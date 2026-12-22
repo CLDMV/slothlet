@@ -558,6 +558,67 @@ function keepTreeWrites(root, writes) {
 }
 
 /**
+ * Load again the lazy nodes of a reloaded tree that the reload kept writes on (#2018): a node that carries kept writes
+ * — its own, or ones kept for the nodes below it — loads once more, so a read of a kept member answers as soon as the
+ * reload has, as it did before it. The nodes along a kept write's path are the ones that load again: a node with
+ * nothing kept stays unloaded, as the reload left it.
+ * @param {object|Function|null} root - The reloaded tree's root.
+ * @param {{nodes: Map<string, object>, root: Array<Array<*>>}|null} writes - What the reload kept (see `treeWrites`).
+ * @returns {Promise<void>}
+ * @internal
+ */
+async function materializeKeptWrites(root, writes) {
+	if (root === null || root === undefined || writes === null || writes === undefined) return;
+	for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) {
+		let value;
+		try {
+			value = root[list[index][0]];
+		} catch {
+			continue;
+		}
+		const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+		if (wrapper === null) continue;
+		await materializeKeptPath(wrapper, new Set());
+	}
+}
+
+/**
+ * Load one node of a kept-write path, then the ones below it that carry kept writes (#2018). A node that has not
+ * loaded loads only when it carries kept writes — its own, or ones its load hands to the nodes below it; one with
+ * nothing kept stays unloaded, and nothing loads along it. A node that has loaded holds its kept members already: the
+ * writes below it are where its load left them, on the children that took them, which load when the walk reaches them.
+ * @param {object} wrapper - The node.
+ * @param {Set<object>} seen - Nodes already walked.
+ * @returns {Promise<void>}
+ * @private
+ */
+async function materializeKeptPath(wrapper, seen) {
+	if (wrapper === null || SetMethods.has(seen, wrapper)) return;
+	SetMethods.add(seen, wrapper);
+	const internal = wrapper.____slothletInternal;
+	if (internal === null || internal === undefined) return;
+	// An eager node is materialized by the reload and holds its kept members; only a lazy node can stay unloaded. The
+	// walk still descends through one: a lazy shell can only sit under the root or another lazy shell today, and the
+	// descent is what would reach a kept write below it if that ever changes.
+	if (!internal.state.materialized && internal.mode === "lazy") {
+		// Nothing kept here for this node to load with: it stays unloaded, and no kept write loads along it.
+		if (internal.keptWrites == null || internal.invalid) return;
+		await wrapper.___materialize();
+	}
+	// What the load kept for the nodes below it now sits where they load from: a child that took kept writes carries
+	// them, and loads when the walk reaches it.
+	for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
+		const key = ofList[ofIndex];
+		if (isFrameworkReservedKey(key)) continue;
+		const descriptor = Reflect.getOwnPropertyDescriptor(wrapper, key);
+		const value = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
+		const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+		if (child === null || child.____slothlet !== wrapper.____slothlet) continue;
+		await materializeKeptPath(child, seen);
+	}
+}
+
+/**
  * The api root's `call`, `apply` or `bind`, where its function inherits the language's: run on the api root, so the
  * call goes through the root's call check (see {@link rootCallCheck}), as `call` on a function node calls the
  * node. What the root's file layer hands out instead runs the module's function itself, past the check. Any other value
@@ -1876,7 +1937,8 @@ export function RootLayer(Base) {
 					noteRootFile,
 					proxy: rootProxy,
 					treeWrites,
-					keepTreeWrites
+					keepTreeWrites,
+					materializeKeptWrites
 				});
 				Base.linkLayer(this, (methods, registered) => {
 					realClass = registered;

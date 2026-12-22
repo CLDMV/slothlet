@@ -187,6 +187,7 @@ const {
 	rootProxy,
 	treeWrites,
 	keepTreeWrites,
+	materializeKeptWrites,
 	checkpointLoaded,
 	carryRunChanges,
 	takeHandedBuiltins,
@@ -4211,6 +4212,18 @@ class Slothlet {
 	}
 
 	/**
+	 * Load again the lazy nodes of a reloaded tree that the reload kept writes on (#2018): see `materializeKeptWrites`
+	 * in `handlers/unified-wrapper/root`. A node with nothing kept stays unloaded, as the reload left it.
+	 * @param {object|Function|null} root - The reloaded tree's root.
+	 * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - The writes.
+	 * @returns {Promise<void>}
+	 * @private
+	 */
+	#materializeKeptWrites(root, writes) {
+		return materializeKeptWrites(root, writes);
+	}
+
+	/**
 	 * The api paths of the members a reload keeps (see {@link Slothlet#runtimeWritesOf}).
 	 * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - The writes.
 	 * @returns {string[]} Their paths.
@@ -4412,6 +4425,9 @@ class Slothlet {
 				MapMethods.delete(runtimeWrites.nodes, key);
 		}
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
+		// A node the reload kept writes on loads again, so a read of the kept member answers as soon as the reload has
+		// (#1937). Nodes with nothing kept stay unloaded, as the fresh tree left them.
+		await this.#materializeKeptWrites(this.api, runtimeWrites);
 		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
