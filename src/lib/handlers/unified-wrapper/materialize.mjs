@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T21:37:26-08:00 (1797917846)
+ *	@Last modified time: 2026-12-22T08:39:42-08:00 (1797957582)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2553,10 +2553,9 @@ export function MaterializeLayer(Base) {
 							MapMethods.delete(kept.changed, list[index][0]);
 							MapMethods.delete(kept.children, list[index][0]);
 						}
-						for (let index = 0, list = writes.changed ? mapEntriesToArray(writes.changed) : []; index < list.length; index++) {
+						for (let index = 0, list = writes.changed ? mapEntriesToArray(writes.changed) : []; index < list.length; index++)
 							if (!MapMethods.has(kept.own, list[index][0]) && !MapMethods.has(kept.changed, list[index][0]))
 								MapMethods.set(kept.changed, list[index][0], list[index][1]);
-						}
 						for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++)
 							if (!MapMethods.has(kept.children, list[index][0])) MapMethods.set(kept.children, list[index][0], list[index][1]);
 					} else this.____slothletInternal.keptWrites = writes;

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T02:42:21-08:00 (1797936141)
+ *	@Last modified time: 2026-12-22T08:40:54-08:00 (1797957654)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -329,9 +329,9 @@ describe.each(LAZY_CONFIGS)("the walk that loads kept nodes again reads no root 
 	});
 });
 
-// ── a reload inside a run: only what the run wrote loads, and nothing becomes sync that was not ──
+// ── a reload inside a run: it loads nothing, and answers what the run wrote the way next does ──
 
-describe.each(LAZY_CONFIGS)("a reload inside a run loads only what the run wrote > lazy / $name", ({ runtime }) => {
+describe.each(LAZY_CONFIGS)("a reload inside a run loads nothing > lazy / $name", ({ runtime }) => {
 	let api;
 
 	afterEach(async () => {
@@ -354,7 +354,7 @@ describe.each(LAZY_CONFIGS)("a reload inside a run loads only what the run wrote
 				};
 				await api.slothlet.api.reload("ns");
 				// The reload keeps the nodes the run loaded as it keeps any state of the copy's, and no read of one
-				// loads its node again for it: next imports nothing here, and so does the walk.
+				// loads its node again for it: next imports nothing here either.
 				expect(importsOf() - before.m, "imports of ns/m.mjs across the reload").toBe(0);
 				expect(importsNamed("__nsDeepInnerImports") - before.inner, "imports of ns/deep/inner.mjs across the reload").toBe(0);
 				expect(importsNamed("__nsDeepAsideImports") - before.aside, "imports of ns/deep/aside.mjs across the reload").toBe(0);
@@ -367,26 +367,89 @@ describe.each(LAZY_CONFIGS)("a reload inside a run loads only what the run wrote
 		);
 	});
 
-	it("a write the run made leaves every other path of the tree unloaded", async () => {
-		// The import counters are process-global, so the row counts the delta over its own run, not an absolute.
-		const tipBefore = importsNamed("__nsFarTipImports");
+	it("a write the run made answers once its node loads", async () => {
 		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true });
 		await api.slothlet.context.run({}, async () => {
 			await api.ns.deep.inner;
+			const before = {
+				m: importsOf(),
+				inner: importsNamed("__nsDeepInnerImports"),
+				aside: importsNamed("__nsDeepAsideImports"),
+				tip: importsNamed("__nsFarTipImports")
+			};
 			api.ns.deep.planted = 7;
 			await api.slothlet.api.reload("ns");
-			// The write survives the reload, and answers once its node has loaded again.
-			expect(api.ns.deep.planted, "ns.deep.planted read sync right after the reload").not.toBe(7);
+			// A reload inside a run loads nothing: the written member reads as an unloaded stand-in right after the
+			// reload, as next answers it, and the reload itself imports nothing for the write.
+			expect(api.ns.deep.planted, "the written member read sync right after the reload").not.toBe(7);
+			expect(importsNamed("__nsDeepInnerImports") - before.inner, "imports of ns/deep/inner.mjs across the reload").toBe(0);
+			expect(importsNamed("__nsDeepAsideImports") - before.aside, "imports of ns/deep/aside.mjs across the reload").toBe(0);
+			expect(importsNamed("__nsFarTipImports") - before.tip, "imports of ns/far/tip.mjs across the reload").toBe(0);
+			expect(importsOf() - before.m, "imports of ns/m.mjs across the reload").toBe(0);
+			// The kept write survives the reload: the folder loads for the read and answers what the run wrote.
 			await api.ns.deep;
-			expect(api.ns.deep.planted, "the written member after its node loaded").toBe(7);
-			// Nothing became sync that was not: the sibling folder's member reads as an unloaded stand-in.
-			expect(api.ns.far.tip.z, "ns.far.tip.z read sync right after the reload").not.toBe(3);
+			expect(api.ns.deep.planted, "the written member once its node loaded").toBe(7);
 		});
-		// The run's reload loaded only the written path's: the sibling folder's file was never imported.
-		expect(importsNamed("__nsFarTipImports") - tipBefore, "imports of ns/far/tip.mjs across the run and its reload").toBe(0);
 	});
 
-	it("a write the run made loads its path alone when a sibling was loaded before the run", async () => {
+	it("a write the run made on the reloaded folder answers sync after the reload", async () => {
+		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true });
+		await api.slothlet.context.run({}, async () => {
+			await api.ns.deep.inner;
+			api.ns.q = 2;
+			await api.slothlet.api.reload("ns");
+			// The reload keeps the run's write on the folder itself as next does: the custom properties the run
+			// wrote are carried over the reset, so the member answers sync right after the reload has.
+			expect(api.ns.q, "the run's write on the reloaded folder read sync right after the reload").toBe(2);
+			await api.ns;
+			expect(api.ns.q, "the run's write once the folder loaded").toBe(2);
+		});
+	});
+
+	it("a nested run reads the outer run's write on the reloaded folder sync", async () => {
+		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true });
+		await api.slothlet.context.run({}, async () => {
+			await api.ns.deep.inner;
+			api.ns.q = 1;
+			await api.slothlet.context.run({}, async () => {
+				await api.slothlet.api.reload("ns");
+				// The nested run's reload keeps the outer run's write the way next does: it answers sync, before
+				// and after the folder loads.
+				expect(api.ns.q, "the outer run's write read sync in the nested run").toBe(1);
+				await api.ns;
+				expect(api.ns.q, "the outer run's write once the folder loaded").toBe(1);
+			});
+		});
+	});
+
+	it("a write the instance made survives the run's reload, answered once its node loads", async () => {
+		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true });
+		await api.ns.deep.inner;
+		api.ns.deep.planted = "root";
+		await api.slothlet.context.run({}, async () => {
+			await api.ns.deep;
+			const before = {
+				m: importsOf(),
+				inner: importsNamed("__nsDeepInnerImports"),
+				aside: importsNamed("__nsDeepAsideImports"),
+				tip: importsNamed("__nsFarTipImports")
+			};
+			await api.slothlet.api.reload("ns");
+			// The transcription the copy took of the instance's write is the copy's state, not a write the run
+			// made: the reload loads nothing for it, as the no-write runs above.
+			expect(importsOf() - before.m, "imports of ns/m.mjs across the reload").toBe(0);
+			expect(importsNamed("__nsDeepInnerImports") - before.inner, "imports of ns/deep/inner.mjs across the reload").toBe(0);
+			expect(importsNamed("__nsDeepAsideImports") - before.aside, "imports of ns/deep/aside.mjs across the reload").toBe(0);
+			expect(importsNamed("__nsFarTipImports") - before.tip, "imports of ns/far/tip.mjs across the reload").toBe(0);
+			// Nothing became sync that was not: the transcribed member reads as an unloaded stand-in until its
+			// node loads.
+			expect(api.ns.deep.planted, "the instance's write read sync right after the reload").not.toBe("root");
+			await api.ns.deep;
+			expect(api.ns.deep.planted, "the instance's write after its node loaded").toBe("root");
+		});
+	});
+
+	it("a write the run made answers once its node loads when a sibling was loaded before the run", async () => {
 		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true });
 		await api.ns.far.tip;
 		const tipBefore = importsNamed("__nsFarTipImports");
@@ -428,13 +491,18 @@ describe.each(LAZY_CONFIGS)("a file that fails to load fails its node, not the r
 			try {
 				let failure = null;
 				try {
-					await api.slothlet.api.reload(target === "file" ? "ns.deep.inner" : "ns.deep");
+					await api.slothlet.api.reload(target === "file" ? "ns.deep.inner" : "ns");
 				} catch (error) {
 					failure = error;
 				}
 				expect(failure, "the reload resolves").toBe(null);
-				// The other kept-write path still loads: its kept member answers as soon as the reload has.
-				expect(api.ns.far.tip.marked, "the kept write on the sibling path").toBe(11);
+				// A kept write on a path the reload reset still loads: the walk goes on from the node that failed, so its
+				// kept member answers as soon as the reload has. For the folder reload, far.tip was reset with the tree
+				// and can only answer if the walk loaded it again after deep's path failed; a file reload resets only
+				// the broken node, so there the row pins the path beside it was not disturbed. (A file beside the broken
+				// one in the same folder cannot answer: a folder load brings its direct files in together, so the
+				// sibling fails with the broken file.)
+				expect(api.ns.far.tip.marked, "the kept write on the other path").toBe(11);
 				// The broken path stays unloaded with its kept writes, as a reload without the walk leaves it, and the
 				// failure shows at its first access, as it did before.
 				let code = null;
