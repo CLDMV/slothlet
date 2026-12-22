@@ -4133,13 +4133,19 @@ export function TrapsLayer(Base) {
 					// own keys of the target are exempt (proxy invariant) — see ownKeysTrap.
 					// A wrap-on-set live view (#495) over an object that holds the member non-configurable holds it so on its shell too:
 					// the proxy's invariants are checked against the shell, so the member is described as the object describes it.
-					const liveHeld = wrapper.____slothletInternal.deferChildAdopt === true ? wrapper.____slothletInternal.impl : null;
+					// A node a merge-replace carries the host's members on (#1732) holds them in its layer, which
+					// pins a member the value holds non-configurable on its own shell; the node's shell holds it
+					// so too, as the wrap-on-set live view's object does.
+					const liveHeld =
+						wrapper.____slothletInternal.deferChildAdopt === true ||
+						(isCompositionLayer(wrapper.____slothletInternal.impl) && wrapper.____slothletInternal.userAssigned === true)
+							? wrapper.____slothletInternal.impl
+							: null;
 					if (
 						liveHeld !== null &&
 						liveHeld !== undefined &&
-						typeof liveHeld === "object" &&
-						!Arrays.isArray(liveHeld) &&
-						!util.types.isProxy(liveHeld) &&
+						(isCompositionLayer(liveHeld) ||
+							(typeof liveHeld === "object" && !Arrays.isArray(liveHeld) && !util.types.isProxy(liveHeld))) &&
 						!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
 						!inRunTree(wrapper) &&
 						Reflect.isExtensible(target)
@@ -4634,7 +4640,12 @@ export function TrapsLayer(Base) {
 					// or defined through the node included (they land on it): it is listed first, as the instance lists itself
 					// (#971). The wrapper holds no member of its own there but what was written through the node.
 					const instanceFirst = definesOnInstance(wrapper) || liveView;
-					if (!instanceFirst) addWrapperKeys();
+					// A node a merge-replace carries the host's members on (#1732) holds them in a layer: the
+					// wrapper holds their caches, and the order a reader made them in is the readers', not
+					// the members'. The layer's order is the listing's, as the twin's is, and what the wrapper
+					// holds beside the layer's members follows, in the order it was made.
+					const carriedLayer = isCompositionLayer(wrapper.____slothletInternal.impl) && wrapper.____slothletInternal.userAssigned === true;
+					if (!instanceFirst && !carriedLayer) addWrapperKeys();
 
 					// Add impl keys
 					const implKeys =
@@ -4654,7 +4665,7 @@ export function TrapsLayer(Base) {
 							SetMethods.add(keys, key);
 						}
 					}
-					if (instanceFirst) addWrapperKeys();
+					if (instanceFirst || carriedLayer) addWrapperKeys();
 					if (target !== wrapper || liveView) addTargetKeys();
 
 					// Withhold keys whose terminal value this caller may not read, so enumeration cannot
@@ -4679,7 +4690,16 @@ export function TrapsLayer(Base) {
 					// is the loaded node's, and the members are the scan's until the folder loads.
 					if (uw_listsAsFunction && (SetMethods.has(keys, "length") || SetMethods.has(keys, "name") || SetMethods.has(keys, "prototype"))) {
 						const uw_impl = wrapper.____slothletInternal.impl;
-						const uw_kind = typeof uw_impl === "function" && !isModuleProxy(uw_impl) ? functionKind(uw_impl) : "plain";
+						// A layer (a composed function default, or the layer a merge-replace carries the host's
+						// members in, #1732) stands for the function under it: the kind is that function's, so
+						// the listing keeps the engine's order for it, as the twin's is.
+						const uw_kindFn =
+							typeof uw_impl === "function" && !isModuleProxy(uw_impl)
+								? isCompositionLayer(uw_impl)
+									? layerUnderlying(uw_impl)
+									: uw_impl
+								: null;
+						const uw_kind = uw_kindFn !== null ? functionKind(uw_kindFn) : "plain";
 						const { order: uw_kindOrder, keys: uw_known } = FUNCTION_KIND_ORDERS.get(uw_kind);
 						const uw_ordered = [];
 						for (let ofIndex = 0; ofIndex < uw_kindOrder.length; ofIndex++) {
@@ -6045,7 +6065,11 @@ export function TrapsLayer(Base) {
 								liveImpl !== undefined &&
 								(typeof liveImpl === "object" || typeof liveImpl === "function") &&
 								!Arrays.isArray(liveImpl) &&
-								!util.types.isProxy(liveImpl) &&
+								// A composition layer the node's impl is (a composed function default's, or the carry
+								// layer a merge-replace laid, #1732) is a proxy, but it is the value the definition
+								// stands for: its own defineProperty trap decides, holding or refusing the member as
+								// the value's own would. A module's own Proxy is answered by its route above.
+								(!util.types.isProxy(liveImpl) || isCompositionLayer(liveImpl)) &&
 								!(EventEmitter && inherits(liveImpl, EventEmitter))
 							) {
 								// A class instance takes the accessor as the node adopted it (#589); a plain object takes the
