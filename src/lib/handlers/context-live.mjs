@@ -2115,8 +2115,8 @@ export class LiveContextManager {
 	 * callback is left unpinned, as before.
 	 *
 	 * @param {object} store - Instance context store.
-	 * @returns {{wrapper: object|null, caller: object|null, inFlight: boolean, ambiguous?: boolean}} The module to pin
-	 *   to (null for the host), the module whose call made the resolved call execute — the registrar when the resolved
+	 * @returns {{wrapper: object|null, callerCeiling?: object|null, inFlight: boolean, ambiguous?: boolean}} The module
+	 *   to pin to (null for the host), the ceiling the registering call ran under — the registrar's when the resolved
 	 *   call is one of an emitter node's own registering methods (`self.bus.on(...)`, #700) — whether any call of the
 	 *   store is in flight — with none, a host registration needs no pin — and whether the registration could not be
 	 *   attributed.
@@ -2126,14 +2126,12 @@ export class LiveContextManager {
 		const suspended = this.#suspendedFor(store);
 		const entered = this.#enteredFor(store);
 		const inFlight = SetMethods.size(suspended) > 0 || entered.length > 0;
-		const caller = store.callerWrapper ?? null;
 		const callerCeiling = store.callerCeiling ?? null;
 		if (store.__authoritativeWrapper) {
 			const identity = this.#authoritativeIdentity(store, null, null);
-			if (identity.unresolved) return { wrapper: null, caller, inFlight, ambiguous: true };
+			if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
 			return {
 				wrapper: identity.currentWrapper,
-				caller: identity.callerWrapper ?? caller,
 				callerCeiling: identity.callerCeiling ?? callerCeiling,
 				ceiling: identity.ceiling ?? null,
 				inFlight
@@ -2142,14 +2140,13 @@ export class LiveContextManager {
 		for (let index = entered.length - 1; index >= 0; index--) {
 			// A host callback a module's call set off registers as that call: what its code starts runs as far as the call may.
 			const by = startedBy(entered[index]);
-			if (by === null && isHostEntry(entered[index])) return { wrapper: null, caller, inFlight, hostEntry: true };
-			if (entered[index] === UNATTRIBUTED_ENTRY) return { wrapper: null, caller, inFlight, ambiguous: true };
+			if (by === null && isHostEntry(entered[index])) return { wrapper: null, inFlight, hostEntry: true };
+			if (entered[index] === UNATTRIBUTED_ENTRY) return { wrapper: null, inFlight, ambiguous: true };
 			if (by !== null) {
 				const identity = this.#recordIdentity(by, null, null);
-				if (identity.unresolved) return { wrapper: null, caller, inFlight, ambiguous: true };
+				if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
 				return {
 					wrapper: by.wrapper,
-					caller: identity.callerWrapper ?? caller,
 					callerCeiling: identity.callerCeiling ?? callerCeiling,
 					ceiling: identity.ceiling ?? null,
 					inFlight
@@ -2160,13 +2157,12 @@ export class LiveContextManager {
 				// executing is what the registration belongs to, whoever wrote the code that registers — a then getter the
 				// engine runs while it resolves the call's promise registers for the call it resolves (#1455).
 				const identity = this.#recordIdentity(entered[index], null, null);
-				if (identity.unresolved) return { wrapper: null, caller, inFlight, ambiguous: true };
+				if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
 				// The file's own code in a flow its load started registers for that load again, as the async runtime's store
 				// for the load carries on (see runModuleLoad).
 				const loading = entered[index].topLevel && identity.currentWrapper === entered[index].wrapper ? entered[index].loading : null;
 				return {
 					wrapper: entered[index].wrapper,
-					caller: identity.callerWrapper ?? caller,
 					callerCeiling: identity.callerCeiling ?? callerCeiling,
 					ceiling: identity.ceiling ?? null,
 					inFlight,
@@ -2177,10 +2173,9 @@ export class LiveContextManager {
 		if (SetMethods.size(suspended) === 0) {
 			// The host's own code a module's call started registers as that call (after an `await`, as before it).
 			const identity = this.#restingIdentity(store);
-			if (identity.unresolved) return { wrapper: null, caller, inFlight, ambiguous: true };
+			if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
 			return {
 				wrapper: identity.currentWrapper ?? null,
-				caller: identity.callerWrapper ?? caller,
 				callerCeiling: identity.callerCeiling ?? callerCeiling,
 				ceiling: identity.ceiling ?? null,
 				inFlight
@@ -2189,28 +2184,26 @@ export class LiveContextManager {
 		const resolved = this.#resolveSuspendedFromStack(suspended);
 		// One of several calls, the stack not saying which, is no one call to pin to: left unpinned too.
 		if (resolved === AMBIGUOUS || resolved === UNACCOUNTED || resolved?.tied || resolved?.orphan)
-			return { wrapper: null, caller, inFlight, ambiguous: true };
+			return { wrapper: null, inFlight, ambiguous: true };
 		// Code running as no module registers as no one, never as the host (#597).
 		if (!resolved) {
-			if (this.#unattributedOnStack(suspended)) return { wrapper: null, caller, inFlight, ambiguous: true };
+			if (this.#unattributedOnStack(suspended)) return { wrapper: null, inFlight, ambiguous: true };
 			// No call in flight names the code: the host's own code a module's call started registers as that call.
 			const resting = this.#restingIdentity(store);
 			return resting.currentWrapper && !resting.unresolved
 				? {
 						wrapper: resting.currentWrapper,
-						caller: resting.callerWrapper ?? caller,
 						callerCeiling: resting.callerCeiling ?? callerCeiling,
 						ceiling: resting.ceiling ?? null,
 						inFlight
 					}
-				: { wrapper: null, caller, inFlight };
+				: { wrapper: null, inFlight };
 		}
-		if (resolved.unattributed) return { wrapper: null, caller, inFlight, ambiguous: true };
+		if (resolved.unattributed) return { wrapper: null, inFlight, ambiguous: true };
 		const identity = this.#entryIdentity(resolved);
-		if (identity.unresolved) return { wrapper: null, caller, inFlight, ambiguous: true };
+		if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
 		return {
 			wrapper: identity.currentWrapper ?? null,
-			caller: identity.callerWrapper ?? caller,
 			callerCeiling: identity.callerCeiling ?? callerCeiling,
 			ceiling: identity.ceiling ?? null,
 			inFlight
