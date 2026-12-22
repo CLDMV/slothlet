@@ -879,10 +879,13 @@ function assertOwnedWriteAt(wrapper, parts) {
 	}
 	const caller = identity?.currentWrapper;
 	if (!caller) return;
+	// What a setter the host is writing writes on its own node is the host's write: no write rule decides it, and the
+	// ownership and the framework's own keys are checked as for any write (#1516).
+	const hostWrite = isHostSetterOwnWrite(slothlet, caller, parts);
 	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597).
 	for (let ofIndex = 0, ofList = concatLists([caller], identityCeilings(identity)); ofIndex < ofList.length; ofIndex++) {
 		const writer = ofList[ofIndex];
-		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer);
+		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, hostWrite && writer === caller);
 	}
 	// A function another module handed over to run, which runs none of that module's code (a bound built-in), makes the
 	// write for that module too, which has to be allowed it.
@@ -905,6 +908,57 @@ const rulesShared = {
 	describingAsHeld: null,
 	handedEntry: null
 };
+
+/**
+ * The node whose setter the host is writing right now, per instance, while the setter's own code runs: a write that code
+ * makes on its own node is the host's write, which no write rule refuses. Set only for the length of one setter run
+ * (see `___runAccessor`).
+ * @type {WeakMap<object, {token: object, accessor: Function, runner: object, parts: string[]}|null>}
+ * @private
+ */
+const HOST_SETTER_WRITES = new WeakMap();
+
+/**
+ * The token of the accessor run the host started whose setter's own code is running right now, per instance: one token
+ * per `___runAccessor` call the host made, held while that run's setter body runs. Any accessor run the host did not
+ * start takes it out for its own length (see `___runAccessor`), so only the body of the run the host started reads as
+ * the setter's own.
+ * @type {WeakMap<object, object|null>}
+ * @private
+ */
+const HOST_SETTER_TOKENS = new WeakMap();
+
+/**
+ * Whether the write at `parts` is one the setter the host is writing makes on its own node, from the body of the run the
+ * host started: the run is the one running (any accessor run inside it that the host did not start has taken the token
+ * out — a getter or setter of the same node, one the setter triggers, the setter writing itself again), the code writing
+ * is the setter's own body and not host code the setter called (told by the frames, as host code inside a module's call
+ * is), not a function of its module that it called, in the instance the setter belongs to, the path is the setter's node
+ * or below it, and the setter's module owns it. A node another module mounted beneath the setter's node stays that
+ * module's.
+ * @param {object} slothlet - The instance the write is made in.
+ * @param {object} caller - The wrapper whose code is writing.
+ * @param {string[]} parts - Segments of the api path changed.
+ * @returns {boolean} True when the host's write is making it.
+ * @private
+ */
+function isHostSetterOwnWrite(slothlet, caller, parts) {
+	const write = WeakMapMethods.get(HOST_SETTER_WRITES, slothlet) ?? null;
+	if (write === null || write.parts.length === 0 || parts.length < write.parts.length) return false;
+	// The run the host started is the one running: an accessor run inside it that the host did not start holds no token.
+	if (WeakMapMethods.get(HOST_SETTER_TOKENS, slothlet) !== write.token) return false;
+	// The code running is the setter's own run: the call that is executing is the one the setter started as, not a
+	// function of its module (or another module's) it called.
+	if (slothlet.contextManager?.tryGetContext?.(slothlet.instanceID)?.currentWrapper !== write.runner) return false;
+	if (makerOf(caller) !== makerOf(write.runner)) return false;
+	for (let index = 0; index < write.parts.length; index++) if (parts[index] !== write.parts[index]) return false;
+	if (!slothlet.handlers.apiManager.ownsPath(parts, caller)) return false;
+	// The code making the write is the setter's own body as well, not host code the setter called: told by the frames,
+	// as host code inside a module's call is. Host code's answer names the module whose code called it; only a stack
+	// that names a module's code with no host frame inside it is the setter's own.
+	const started = hostCodeStart(slothlet.instanceID);
+	return started !== true && started.caller === null;
+}
 
 /**
  * The access a node a module kept is making through a getter of the node it stands for, while it makes it: that node,
@@ -3450,9 +3504,53 @@ export function RulesLayer(Base) {
 					if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
 					else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
 				}
-				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
-				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
-				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
+				// A setter the host writes (no module's code on the stack) makes its own node's writes as the host (#1516).
+				const hostWrites =
+					args.length > 0 && !kept && !reader?.unresolved && !reader?.currentWrapper && !hostRunDefiner(wrapper.____slothlet);
+				const previousHostWrite = WeakMapMethods.get(HOST_SETTER_WRITES, wrapper.____slothlet) ?? null;
+				let previousToken = null;
+				let ownRun = accessor;
+				let clearedToken = false;
+				if (hostWrites) {
+					// The setter's own run is the call its body runs as, read as the body starts. Its token is the run's own,
+					// held while the body runs: what that body writes on the node is the host's for that length alone.
+					previousToken = WeakMapMethods.get(HOST_SETTER_TOKENS, wrapper.____slothlet) ?? null;
+					const token = {};
+					const write = {
+						token,
+						accessor,
+						runner: null,
+						parts: filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), Boolean)
+					};
+					ownRun = function slothlet_hostSetter(...given) {
+						write.runner = contextManager.tryGetContext?.(wrapper.____slothlet.instanceID)?.currentWrapper ?? null;
+						WeakMapMethods.set(HOST_SETTER_TOKENS, wrapper.____slothlet, token);
+						return Reflect.apply(accessor, this, given);
+					};
+					WeakMapMethods.set(HOST_SETTER_WRITES, wrapper.____slothlet, write);
+				} else if (
+					previousHostWrite !== null &&
+					// The adoption trampoline hands the same setter body on once more (see adoptAccessor): the accessor it
+					// runs is the one the host's run started, adopted or raw, so that is still the run the host started
+					// answering, not another accessor run (#1516).
+					accessor !== WeakMapMethods.get(ADOPTED_ACCESSORS, previousHostWrite.accessor) &&
+					WeakMapMethods.get(ADOPTED_ACCESSORS, accessor) !== previousHostWrite.accessor
+				) {
+					// An accessor run inside the setter's run that the host did not start: the token is out for its length, so
+					// nothing its body writes is the host's own write (a getter or setter of the same node, one the setter
+					// triggers, the setter writing itself again) (#1516).
+					previousToken = WeakMapMethods.get(HOST_SETTER_TOKENS, wrapper.____slothlet) ?? null;
+					WeakMapMethods.set(HOST_SETTER_TOKENS, wrapper.____slothlet, null);
+					clearedToken = true;
+				}
+				try {
+					// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
+					if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, ownRun, thisArg, args, attribute, true);
+					return runAsMaker(wrapper, ownRun, thisArg, args, attribute, true);
+				} finally {
+					WeakMapMethods.set(HOST_SETTER_WRITES, wrapper.____slothlet, previousHostWrite);
+					if (hostWrites || clearedToken) WeakMapMethods.set(HOST_SETTER_TOKENS, wrapper.____slothlet, previousToken);
+				}
 			}
 
 			/**

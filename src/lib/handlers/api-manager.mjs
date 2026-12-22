@@ -1050,14 +1050,19 @@ export class ApiManager extends ComponentBase {
 	 * @param {object|null} callerWrapper - The executing module's wrapper, or null for host code.
 	 * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight whose content is
 	 *   being checked (see {@link ApiManager#ownsPath}).
+	 * @param {boolean} [hostWrite=false] - The write is the host's, made through a setter it writes on the setter's own
+	 *   node: write rules and the read a write needs do not decide it; ownership and the framework's own keys do.
 	 * @returns {void}
 	 * @throws {SlothletError} `PERMISSION_DENIED` when a write rule denies the write or the module would be refused a read
 	 *   of the member it changes, and `LOOSE_SET_NOT_OWNED` when the path is outside the caller's mount point.
 	 * @public
 	 */
-	assertOwnedWrite(parts, callerWrapper, inFlight = null) {
+	assertOwnedWrite(parts, callerWrapper, inFlight = null, hostWrite = false) {
 		if (!this.frameworkProtected()) return;
-		if (callerWrapper) {
+		// A write the host makes through a setter it writes is no module's: no write rule decides it, except where a
+		// built-in rule covers the path (the framework's own namespace and keys), which is decided as for any write.
+		const asHost = hostWrite && !this.slothlet.handlers.permissionManager.coversWrite(ArrayMethods.join(parts, "."));
+		if (callerWrapper && !asHost) {
 			const callerPath = String(callerWrapper.____slothletInternal?.apiPath ?? "");
 			const targetPath = ArrayMethods.join(parts, ".");
 			const runtimeContext = this.slothlet.contextManager?.tryGetContext?.(this.slothlet.instanceID)?.context ?? null;
@@ -1069,7 +1074,7 @@ export class ApiManager extends ComponentBase {
 			if (decision === "grant" && !this.isRemovedCaller(callerWrapper)) return this.#assertWriteAccess(parts, callerWrapper, inFlight);
 		}
 		if (!this.ownershipEnforced() || this.ownsPath(parts, callerWrapper, inFlight)) {
-			if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight);
+			if (callerWrapper && !asHost) this.#assertWriteAccess(parts, callerWrapper, inFlight);
 			return;
 		}
 		// The caller has a recorded mount point (or it would own the whole tree), so it has a module; its
