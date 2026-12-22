@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T02:26:05-08:00 (1797589565)
+ *	@Last modified time: 2026-12-22T08:52:32-08:00 (1797958352)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -74,6 +74,7 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { pinToCurrentCaller } from "#helpers/caller-pinning";
+import { internals as framePlacementInternals } from "#handlers/frame-placement";
 import { anyRunOpen, builtinCopy, builtinKind, handOutRaw } from "#helpers/run-snapshot";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
@@ -82,6 +83,7 @@ import { nodeExpression } from "#handlers/unified-wrapper/rules";
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { registryKind, enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/waiting");
+const { registeringMakerModule } = framePlacementInternals("lib/handlers/unified-wrapper/waiting");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -824,6 +826,10 @@ export function WaitingLayer(Base) {
 				// outside a module.
 				const __readGateStore = wrapper.____slothlet.contextManager?.tryGetContext?.();
 				const __liveReadIdentity = __readGateStore ? wrapper.____slothlet.contextManager?.getCallerIdentity?.() : null;
+				// Whose code is making this access, the frames tell while it is synchronous: the host's own code a module's
+				// call runs (a function the host handed the call) makes the accesses it makes as the host's, so the call
+				// waiting on this chain is the host's too, whoever's flow the chain applies in (#1588).
+				const __makerMade = __readGateStore ? registeringMakerModule(wrapper.____instanceID) : null;
 				// A held view reading through this node reads for its reader as well as for whoever is reading (see
 				// heldStandInRead): the reader is who the read is made as, and a module reading through it a call the reader's
 				// standing has to fit within. A read no one could be found making stays no one's.
@@ -858,6 +864,9 @@ export function WaitingLayer(Base) {
 								currentWrapper: __readGateIdentity?.currentWrapper ?? null,
 								ceiling: __readGateIdentity?.ceiling ?? null,
 								context: __readGateStore?.context ?? null,
+								// The access the host's own code made, where a module's call runs it: the reads are made as the
+								// call's standing holds them, and the call waiting on the chain is the host's (#1588).
+								hostMade: !__heldRead && __makerMade === false,
 								[trustedRootOwn.TRUSTED_ROOT]: !__heldRead && __readGateStore?.[trustedRootOwn.TRUSTED_ROOT] === true
 							}
 						: null;
@@ -2110,10 +2119,19 @@ export function WaitingLayer(Base) {
 							// Code a module handed out, run while no call runs or no call accounts for it, makes the call as its definer,
 							// told by its frames, as its `self` read was (#726). With `references.capture` off only the live caller counts.
 							const ___definerRead = {};
-							const ___capturedCallerWrapper =
-								___liveCallerWrapper ??
-								___creationCallerWrapper ??
-								(___capture ? hostRunDefiner(wrapper.____slothlet, true, ___definerRead) : null);
+							// A call the read gate recorded no module for is the host's: whoever's call happens to be running when the
+							// chain loads and the queued call applies did not make it, so the identity ambient at the application is
+							// not the caller's, and the invocation runs as the host made it, as one with no captured caller does
+							// (#595, #1588). So is a call the read gate saw the host's own code make, where a module's call ran it:
+							// the frames said so while the access was synchronous, and the flow the chain applies in is not the
+							// maker's (#1588).
+							const ___hostMadeCall =
+								___capture && __readGateCaller !== null && (__readGateCaller.currentWrapper === null || __readGateCaller.hostMade === true);
+							const ___capturedCallerWrapper = ___hostMadeCall
+								? null
+								: (___liveCallerWrapper ??
+									___creationCallerWrapper ??
+									(___capture ? hostRunDefiner(wrapper.____slothlet, true, ___definerRead) : null));
 							// The reader a view of `self` made this call for, when it did (the `standInViewCall` token its
 							// application took, this body's synchronous part): the views handing the result back claim their
 							// mapping onto the queued promise's settlement by it, and only a view whose reader it names may

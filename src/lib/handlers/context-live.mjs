@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T03:53:39-0800 (1797940419)
+ *	@Last modified time: 2026-12-22T08:17:22-08:00 (1797956242)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -111,6 +111,7 @@ const {
 	enterCall,
 	createFramePlacer,
 	describeCall,
+	frameDefiner,
 	handedCallArguments,
 	hostCodeRunning,
 	readNearStack,
@@ -2141,7 +2142,7 @@ export class LiveContextManager {
 		for (let index = entered.length - 1; index >= 0; index--) {
 			// A host callback a module's call set off registers as that call: what its code starts runs as far as the call may.
 			const by = startedBy(entered[index]);
-			if (by === null && isHostEntry(entered[index])) return { wrapper: null, caller, inFlight };
+			if (by === null && isHostEntry(entered[index])) return { wrapper: null, caller, inFlight, hostEntry: true };
 			if (entered[index] === UNATTRIBUTED_ENTRY) return { wrapper: null, caller, inFlight, ambiguous: true };
 			if (by !== null) {
 				const identity = this.#recordIdentity(by, null, null);
@@ -2710,13 +2711,21 @@ export class LiveContextManager {
 			// that call is the registrar, not the node the method belongs to: the listener is pinned to, and recorded for,
 			// that module, on both runtimes. The registering call is the innermost entered call, so the flow's caller
 			// field is the answer the registrar's question has: the same wrapper the caller identity would resolve, read
-			// off the store as a thunk, with no stack read at the registration.
-			const registrar = registrarOf(wrapper, () => store.callerWrapper);
+			// off the store as a thunk, with no stack read at the registration — unless the code that made the call is the
+			// host's own, which the frames tell: the host's registration through the node stays the host's even where a
+			// module's call runs it (#1588).
+			let registrar = registrarOf(wrapper, () => store.callerWrapper);
+			if (registrar !== null && registrar !== undefined && registrar !== wrapper) {
+				// The frames name the code that made the registering call: no module's, so the host made it and the
+				// registration is the host's (#1588). Code the frames place on a module's file is that module's.
+				if (frameDefiner(store.instanceID) === null) registrar = null;
+			}
 			// Pinned as the registrar, the listener runs under the registrar's standing, not the node call's: its ceiling
 			// is the ceiling the registering call ran under. A registration through the node with no module behind it is
 			// the host's: the listener runs as the host (see HOST_ENTRY), under no ceiling, whoever sets it off, as the
-			// async runtime's corrected flow runs it (#1588). A registration no call accounts for keeps the host-callback
-			// pin: it runs as far as the call that sets it off may (#595).
+			// async runtime's corrected flow runs it (#1588) — a registration the resolving read found inside a host entry
+			// (a deferred call the host made applying) is the host's the same way. A registration no call accounts for
+			// keeps the host-callback pin: it runs as far as the call that sets it off may (#595).
 			const pinCeiling = registrar === wrapper ? (ceiling ?? null) : (registration.callerCeiling ?? null);
 			return mapList(listeners, (listener) => {
 				if (typeof listener !== "function") return listener;
@@ -2724,7 +2733,9 @@ export class LiveContextManager {
 				const pinnedListener = carryFlow(
 					wrapper !== null && registrar === null
 						? pinListener(listener, store.instanceID, null, null, HOST_ENTRY)
-						: pinListener(listener, store.instanceID, registrar, pinCeiling),
+						: registration.hostEntry === true && registrar === null
+							? pinListener(listener, store.instanceID, null, null, HOST_ENTRY)
+							: pinListener(listener, store.instanceID, registrar, pinCeiling),
 					store,
 					!registrar
 				);
