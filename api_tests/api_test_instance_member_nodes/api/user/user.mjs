@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T22:35:16-08:00 (1797143716)
+ *	@Last modified time: 2026-12-19T12:03:34-08:00 (1797710614)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,6 +20,7 @@
  * @module api_test_instance_member_nodes.api.user.user
  */
 
+import { inspect } from "node:util";
 import { self } from "@cldmv/slothlet/runtime";
 
 /**
@@ -85,6 +86,171 @@ export async function describeAt(segments, member) {
 					described.enumerable === true,
 					described.configurable === true
 				];
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * The value a description of a member carries, by each route that gives a description: a data descriptor's value is
+ * what a read of the member answers.
+ * @param {Array<string>} segments - The node's path.
+ * @param {string} member - The member.
+ * @returns {Promise<object>} What each route answered: the value the description holds, "none" for no description, or
+ *   the error's name.
+ */
+export async function describedValueAt(segments, member) {
+	const held = (descriptor) => (descriptor === undefined ? "none" : "value" in descriptor ? descriptor.value : "accessor");
+	const route = async (describe) => {
+		try {
+			return held(await describe(await at(segments)));
+		} catch (error) {
+			return error.constructor.name;
+		}
+	};
+	return {
+		object: await route((node) => Object.getOwnPropertyDescriptor(node, member)),
+		reflect: await route((node) => Reflect.getOwnPropertyDescriptor(node, member)),
+		all: await route((node) => Object.getOwnPropertyDescriptors(node)[member])
+	};
+}
+
+const SYMBOL = Symbol.for("slothlet.test.instance-member-nodes.key");
+
+/**
+ * Read the symbol-keyed member of the node, and describe it by each route that gives a description.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<object>} The value a read answers and the value each description holds, or the error's name.
+ */
+export async function symbolAt(segments) {
+	const held = (descriptor) => (descriptor === undefined ? "none" : "value" in descriptor ? descriptor.value : "accessor");
+	const route = async (answer) => {
+		try {
+			return await answer(await at(segments));
+		} catch (error) {
+			return error.constructor.name;
+		}
+	};
+	return {
+		str: await route((node) => node.str),
+		read: await route((node) => node[SYMBOL]),
+		object: await route((node) => held(Object.getOwnPropertyDescriptor(node, SYMBOL))),
+		reflect: await route((node) => held(Reflect.getOwnPropertyDescriptor(node, SYMBOL))),
+		all: await route((node) => held(Object.getOwnPropertyDescriptors(node)[SYMBOL]))
+	};
+}
+
+/**
+ * The names a node answers by the routes that run a module's own Proxy `has` and `ownKeys` traps.
+ * @param {Array<string>} segments - The node's path.
+ * @param {string} member - The member to test with `in`.
+ * @returns {Promise<object>} What each route answered, or the error's name.
+ */
+export async function trapsAt(segments, member) {
+	const route = async (answer) => {
+		try {
+			return await answer(await at(segments));
+		} catch (error) {
+			return error.constructor.name;
+		}
+	};
+	return {
+		has: await route((node) => member in node),
+		names: await route((node) => Object.getOwnPropertyNames(node)),
+		reflect: await route((node) => Reflect.ownKeys(node).map(String))
+	};
+}
+
+/**
+ * Serialize and inspect the node, as a module that prints it does.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<object>} The JSON text and the inspection, or the error's name.
+ */
+export async function serializedAt(segments) {
+	const route = async (answer) => {
+		try {
+			return await answer(await at(segments));
+		} catch (error) {
+			return error.constructor.name;
+		}
+	};
+	return {
+		json: await route((node) => JSON.stringify(node)),
+		inspect: await route((node) => inspect(node))
+	};
+}
+
+/**
+ * Convert and iterate the node as plain code does.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<object>} The string, the number and the spread, or the error's name.
+ */
+export async function primitiveAt(segments) {
+	const route = async (answer) => {
+		try {
+			return await answer(await at(segments));
+		} catch (error) {
+			return error.constructor.name;
+		}
+	};
+	return {
+		string: await route((node) => String(node)),
+		number: await route((node) => +node),
+		spread: await route((node) => [...node])
+	};
+}
+
+/**
+ * Serialize the node to JSON as a module that prints it does.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<*>} The JSON text, `undefined` for a value with none, or the error's name.
+ */
+export async function jsonAt(segments) {
+	try {
+		return JSON.stringify(await at(segments));
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * Inspect the node as a module that prints it does.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<string>} The inspection, or the error's name.
+ */
+export async function inspectAt(segments) {
+	try {
+		return inspect(await at(segments));
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * The keys of the node, or of one of its members.
+ * @param {Array<string>} segments - The node's path.
+ * @param {string} [member] - The member to list instead.
+ * @returns {Promise<Array<string>|string>} The keys, or the error's name.
+ */
+export async function keysAt(segments, member) {
+	try {
+		const node = await at(segments);
+		return Object.keys(member === undefined ? node : node[member]);
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * Read a getter through an object that inherits from the node and shadows a field the getter reads.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<*>} What the getter answers, or the error's name.
+ */
+export async function receiverAt(segments) {
+	try {
+		const child = Object.create(await at(segments));
+		child.x = 2;
+		return child.g;
 	} catch (error) {
 		return error.constructor.name;
 	}
@@ -159,4 +325,35 @@ export async function writeAt(segments) {
 		})()
 	);
 	return answers;
+}
+
+/**
+ * Call a member of the node with a foreign receiver, the three ways a call hands one over, and tell whether what the
+ * member answered is the receiver itself. The receiver is made here, so only a call that ran on it can hand it back.
+ * @param {Array<string>} segments - The node's path.
+ * @param {string} member - The member.
+ * @param {"call"|"apply"|"bind"} how - How the receiver is handed over.
+ * @returns {Promise<*>} Whether the member answered with the receiver, or the error's name.
+ */
+export async function thisAt(segments, member, how) {
+	try {
+		const node = await at(segments);
+		const raw = { mark: "raw" };
+		const target = node[member];
+		const answer = how === "call" ? target.call(raw) : how === "apply" ? target.apply(raw, []) : target.bind(raw)();
+		return answer === raw;
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * Read a member of a node inside a run this module opens.
+ * @param {"full"|"partial"} isolation - The run's isolation.
+ * @param {Array<string>} segments - The node's path.
+ * @param {string} member - The member to read.
+ * @returns {Promise<*>} What the read answered, or the error's name.
+ */
+export async function readInRun(isolation, segments, member) {
+	return self.slothlet.context.scope({ context: {}, isolation, fn: () => readAt(segments, member) });
 }
