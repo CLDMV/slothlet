@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T15:53:47-08:00 (1797724427)
+ *	@Last modified time: 2026-12-22T06:55:51-08:00 (1797951351)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -639,7 +639,10 @@ function moduleObjectFor(wrapper, value, asMember, filePath = wrapper.____slothl
 	if (prototype !== null && prototype !== Objects.prototype) return null;
 	const ownership = wrapper.____slothlet?.handlers?.ownership;
 	if (!ownership || !filePath) return null;
-	if (ownership.resolveExportPath(filePath, root) || (asMember && !ownership.resolveMemberExportPaths(filePath, root))) {
+	// An object the host adds inline (`api.add(path, { exports: { x } })`) is built under the `synthetic:` sentinel and
+	// has no file to resolve it in: it is the added module's own object, as a file's export is (#1951).
+	const inline = typeof filePath === "string" && StringMethods.startsWith(filePath, "synthetic:");
+	if (inline || ownership.resolveExportPath(filePath, root) || (asMember && !ownership.resolveMemberExportPaths(filePath, root))) {
 		registerModuleObject(wrapper, root);
 		return root;
 	}
