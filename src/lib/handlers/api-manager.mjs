@@ -6997,10 +6997,24 @@ export class ApiManager extends ComponentBase {
 
 		const freshApi = await cacheManager.rebuildCache(moduleID);
 
+		// A single-file add keeps its build as the add did, `{ <file>: exports }` (or the file's default function), and
+		// mounted the file's exports at the endpoint: restore those, as the add placed them. At the root the add mounts
+		// the build itself, the file a key of the root.
+		const atRoot = oldEntry.endpoint === "" || oldEntry.endpoint === ".";
+		const mounted = (built) =>
+			oldEntry.file && !atRoot && typeof built !== "function" && Objects.keys(built).length === 1 ? built[Objects.keys(built)[0]] : built;
+		// A value added inline at the root mounts the exports its build holds under the name the build gave the value, and
+		// keeps those as what it made, so the rebuild is read the same way.
+		const inlineAtRoot = oldEntry.syntheticExports && atRoot;
+		const freshMounted =
+			inlineAtRoot && typeof freshApi !== "function" && Objects.keys(freshApi).length === 1
+				? freshApi[Objects.keys(freshApi)[0]]
+				: mounted(freshApi);
+
 		// Update cache with fresh API
 		cacheManager.set(moduleID, {
 			...oldEntry,
-			api: freshApi,
+			api: inlineAtRoot ? freshMounted : freshApi,
 			timestamp: this.clock.now()
 		});
 
@@ -7014,18 +7028,10 @@ export class ApiManager extends ComponentBase {
 			freshApiKeys: Objects.keys(freshApi || {})
 		});
 
-		// A single-file add keeps its build as the add did, `{ <file>: exports }` (or the file's default function), and
-		// mounted the file's exports at the endpoint: restore those, as the add placed them. At the root the add mounts
-		// the build itself, the file a key of the root.
-		const atRoot = oldEntry.endpoint === "" || oldEntry.endpoint === ".";
-		const mounted = (built) =>
-			oldEntry.file && !atRoot && typeof built !== "function" && Objects.keys(built).length === 1 ? built[Objects.keys(built)[0]] : built;
-		const freshMounted = mounted(freshApi);
-
 		// Traverse fresh API and update/create wrappers
 		await this._restoreApiTree(freshMounted, oldEntry.endpoint, moduleID, oldEntry.collisionMode, forceReplace, {
 			reloadGroup: cycle,
-			previousApi: mounted(oldEntry.api),
+			previousApi: inlineAtRoot ? oldEntry.api : mounted(oldEntry.api),
 			ownershipBefore,
 			placement
 		});
@@ -8073,7 +8079,7 @@ export class ApiManager extends ComponentBase {
 				if (resolveWrapper(val) !== null) {
 					const childWrapper = resolveWrapper(val);
 					if (childWrapper.____slothletInternal.state.materialized) {
-						implForReload[key] = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(childWrapper);
+						implForReload[key] = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(childWrapper, null, null, true);
 						// The rebuilt child's place is kept by the node already there; the rebuilt wrapper — and
 						// everything below it that the extraction took — is off the tree from here on, so its
 						// file-index references go now, before the adoption reads the extracted impl (#1236).
@@ -8259,7 +8265,7 @@ export class ApiManager extends ComponentBase {
 					freshWrapper.___invalidate();
 				} else {
 					child.___setImpl(
-						freshWrapper ? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper) : fresh,
+						freshWrapper ? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper, null, null, true) : fresh,
 						moduleID,
 						false,
 						true,
@@ -8639,7 +8645,7 @@ export class ApiManager extends ComponentBase {
 						/* v8 ignore else */
 						if (freshValue && resolveWrapper(freshValue) !== null) {
 							implForReload = freshWrapper
-								? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper)
+								? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper, null, null, true)
 								: /* v8 ignore next */ freshValue;
 						} else {
 							// freshValue is falsy or has no wrapper — use it as-is (e.g., a plain null/undefined
@@ -8755,7 +8761,9 @@ export class ApiManager extends ComponentBase {
 				// wrapper arm resolveWrapper never returns null, so the ternary's fallback is unreachable.
 				if (resolveWrapper(freshApi) !== null) {
 					const freshWrapper = resolveWrapper(freshApi);
-					implForReload = freshWrapper ? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper) : /* v8 ignore next */ freshApi;
+					implForReload = freshWrapper
+						? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper, null, null, true)
+						: /* v8 ignore next */ freshApi;
 					// The fresh wrapper the extraction took the impl from is off the tree from here on (#1236).
 					if (freshWrapper) dropLeafFileRefsSubtree(freshWrapper);
 				} else {
