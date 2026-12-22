@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T00:53:07-08:00 (1797929587)
+ *	@Last modified time: 2026-12-23T02:04:31-08:00 (1798020271)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -594,6 +594,10 @@ function runtime_holdsMember(value, key) {
  * @param {object} [options={}] - Options.
  * @param {boolean} [options.addsMembers=false] - True when named exports will be added to the result,
  *   so a function, an array or a class instance needs a layer as well.
+ * @param {function(*): *} [options.carry=null] - For a copied layer, what each value the copy holds becomes:
+ *   the layer's own members and the value's own writable ones the layer forwards are held by the copy with
+ *   `carry`'s answer for their values, so a write made through the copy lands on the copy instead of reaching
+ *   the value. Null keeps the copy forwarding every member the layer does not hold.
  * @returns {unknown} A copy, a layer, or `value` itself.
  * @package
  *
@@ -601,22 +605,40 @@ function runtime_holdsMember(value, key) {
  * const moduleContent = copyForComposition(mod.default, { addsMembers: true });
  * moduleContent.extra = mod.extra; // mod.default is unchanged
  */
-export function copyForComposition(value, { addsMembers = false } = {}) {
+export function copyForComposition(value, { addsMembers = false, carry = null } = {}) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 	// A layer is copied as a fresh layer over the same value, holding what the layer holds and hiding what
 	// it hides: layering the layer itself would bury its members a level down, where only its traps could
-	// reach them.
+	// reach them. With `carry`, the copy also holds the value's own writable members the layer forwards, so
+	// a write made through the copy takes them instead of reaching the value.
 	const layered = WeakMapMethods.get(LAYERS, value);
-	if (layered)
-		return layerOver(
-			layered.underlying,
-			mapList(mapEntriesToArray(layered.added), (entry1) => {
-				const key = entry1[0],
-					member = entry1[1];
-				return [key, { ...member }];
-			}),
-			layered.removed
-		);
+	if (layered) {
+		const carried = (member) =>
+			carry === null || !("value" in member) ? { __proto__: null, ...member } : { __proto__: null, ...member, value: carry(member.value) };
+		const members =
+			carry === null
+				? mapList(mapEntriesToArray(layered.added), (entry1) => [entry1[0], carried(entry1[1])])
+				: // The layer's own members, and the value's own ones the layer forwards: a member the copy holds
+					// takes the writes made through it, where a forwarded member would land them on the value —
+					// which is the one the code this copy is made for must not change. A member the layer holds
+					// comes after the value's own, as the layer reports them, and one the layer holds over the
+					// value's own stays the layer's. A member the value holds read-only stays forwarded: no write
+					// reaches it to begin with, and the engine holds the layer to it as it does the value.
+					concatLists(
+						filterList(
+							mapList(Reflect.ownKeys(layered.underlying), (key) => {
+								const descriptor = Reflect.getOwnPropertyDescriptor(layered.underlying, key);
+								if (descriptor === undefined || (!("value" in descriptor) && descriptor.set === undefined)) return null;
+								if (MapMethods.has(layered.added, key) || SetMethods.has(layered.removed, key)) return null;
+								if ("value" in descriptor && descriptor.writable !== true) return null;
+								return [key, carried(descriptor)];
+							}),
+							(entry2) => entry2 !== null
+						),
+						mapList(mapEntriesToArray(layered.added), (entry3) => [entry3[0], carried(entry3[1])])
+					);
+		return layerOver(layered.underlying, members, layered.removed);
+	}
 	if (util.types.isProxy(value)) {
 		// A proxy revoked after it was held answers nothing (#2001): no layer is laid over it, and it is kept
 		// as itself — every ask of it throws, as plain JavaScript's does, and the print decides revocation by
