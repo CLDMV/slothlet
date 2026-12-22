@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:58:32-08:00 (1797044312)
+ *	@Last modified time: 2026-12-22T09:50:31-08:00 (1797961831)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1354,59 +1354,51 @@ describe.each(configs)(
 			expect(redefined).toBe(eagerRedefined);
 		});
 
-		it("a fixed accessor answers through its getter, or as undefined with none", async () => {
+		it("a definition that supplies a function and fixes a member is refused on a stand-in as on eager's node, and changes nothing", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
 			api = await slothlet({ ...options, mode });
 			const standIn = api.ns.sub;
 			const getter = () => "got";
-			// A member the queue leaves a fixed accessor reads through its getter with the read's
-			// receiver, and one with no getter reads as undefined — the target holds the accessor where
-			// the definition landed, and the read answers through it (#1249 review). A spread reads the
-			// same way and does not throw. The definition itself is not asserted: eager's node refuses it
-			// where the stand-in takes it, and the reads are what the review pins.
-			try {
-				Object.defineProperty(standIn, "a", { get: getter, configurable: false });
-			} catch {
-				// Eager's node may refuse the definition; the read below is what the review pins.
-			}
-			const got = standIn.a;
-			try {
-				Object.defineProperty(standIn, "b", { set: getter, configurable: false });
-			} catch {
-				// Same: the definition is not the row's assertion, the read is.
-			}
-			const none = standIn.b;
+			const refused = (fn) => {
+				try {
+					fn();
+					return "accepted";
+				} catch (error) {
+					return error?.code;
+				}
+			};
+			const lazyA = refused(() => Object.defineProperty(standIn, "a", { get: getter, configurable: false }));
+			const lazyB = refused(() => Object.defineProperty(standIn, "b", { set: getter, configurable: false }));
 			let spreadKeys;
 			try {
 				spreadKeys = Object.keys({ ...standIn }).length >= 0;
 			} catch {
 				spreadKeys = "THROWS";
 			}
+			await api.ns.sub;
+			const got = typeof api.ns.sub.a;
+			const none = typeof api.ns.sub.b;
 			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerA;
+			let eagerB;
 			let eagerGot;
 			let eagerNone;
 			try {
 				const eagerStandIn = eagerApi.ns.sub;
-				try {
-					Object.defineProperty(eagerStandIn, "a", { get: getter, configurable: false });
-				} catch {
-					// Eager's node may refuse the definition; its read is still what the row compares to.
-				}
-				eagerGot = eagerStandIn.a;
-				try {
-					Object.defineProperty(eagerStandIn, "b", { set: getter, configurable: false });
-				} catch {
-					// Same: the read after it is the row's assertion.
-				}
-				eagerNone = eagerStandIn.b;
+				eagerA = refused(() => Object.defineProperty(eagerStandIn, "a", { get: getter, configurable: false }));
+				eagerB = refused(() => Object.defineProperty(eagerStandIn, "b", { set: getter, configurable: false }));
+				eagerGot = typeof eagerStandIn.a;
+				eagerNone = typeof eagerStandIn.b;
 			} finally {
 				await eagerApi.shutdown();
 			}
+			expect(lazyA).toBe("PERMISSION_MEMBER_FIXED_ACCESSOR");
+			expect(lazyB).toBe("PERMISSION_MEMBER_FIXED_ACCESSOR");
+			expect(eagerA).toBe("PERMISSION_MEMBER_FIXED_ACCESSOR");
+			expect(eagerB).toBe("PERMISSION_MEMBER_FIXED_ACCESSOR");
+			// The members are still the file's own, in lazy (once loaded) as in eager.
 			expect(got).toBe(eagerGot);
-			// A getter-less accessor reads as undefined — the plain object's answer, and eager's where its
-			// own definition lands.
 			expect(none).toBe(eagerNone);
-			expect(none).toBe(undefined);
 			expect(spreadKeys).toBe(true);
 		});
 	}
