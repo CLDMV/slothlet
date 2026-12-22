@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T03:41:22-08:00 (1797939682)
+ *	@Last modified time: 2026-12-22T06:23:02-08:00 (1797949382)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6165,13 +6165,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const stored = referenceNodeOf(held);
 				if (stored !== undefined) {
 					const passed = sink;
-					// The node's path goes with the entry: the tree the run gets later holds a node of its own there (see run.adopted).
-					const at = referencePathOf(stored);
 					sink = (made) =>
 						passed(
 							op === "set"
-								? { __proto__: null, ...made, reference: true, at, value: stored }
-								: { __proto__: null, ...made, reference: true, at, descriptor: { __proto__: null, ...made.descriptor, value: stored } }
+								? { __proto__: null, ...made, reference: true, value: stored }
+								: { __proto__: null, ...made, reference: true, descriptor: { __proto__: null, ...made.descriptor, value: stored } }
 						);
 				}
 			}
