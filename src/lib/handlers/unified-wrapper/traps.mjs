@@ -1154,6 +1154,45 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 }
 
 /**
+ * Whether the member a live view (a wrap-on-set view, or a node holding a class instance) caches on its wrapper no longer
+ * stands for what the value under it holds at the key: a cached child node fronting a value the key no longer holds, or a
+ * primitive live accessor whose key now holds an object. Nothing runs: the caller reads what the value holds now.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member, which the wrapper holds as its own.
+ * @param {*} current - What the value under the node holds at the key now.
+ * @returns {boolean} True when the cached member is stale.
+ * @private
+ */
+function cachedMemberStale(wrapper, prop, current) {
+	const wrapperInternal = wrapper.____slothletInternal;
+	const cachedDesc = Objects.getOwnPropertyDescriptor(wrapper, prop);
+	const cachedNode = resolveWrapper(cachedDesc.value);
+	const cachedInternal = cachedNode?.____slothletInternal;
+	// A member a mount placed on a node it sits on is the mount's, whatever the value under the node holds at
+	// that key: an add places its content at its path.
+	const mountMember =
+		wrapperInternal.mountedOver === true &&
+		cachedInternal !== undefined &&
+		cachedInternal.moduleID != null &&
+		cachedInternal.moduleID !== wrapperInternal.moduleID;
+	return (
+		!mountMember &&
+		(typeof cachedDesc.get === "function"
+			? current !== null && (typeof current === "object" || typeof current === "function")
+			: cachedDesc.value !== current &&
+				cachedInternal?.impl !== current &&
+				// A child the wrapper built over a copy of the value (see ___createChildWrapper) still
+				// fronts the value it was built from: the copy is the member's form as the node holds
+				// it, and the member's reads go through the module's own object the node holds (#757),
+				// so the member is stale only when the value itself has moved on — the test the array's
+				// cached element makes with the same record (#602). A cached node with no sourceValue
+				// recorded has none to agree with: it is stale whatever the member holds now, one set
+				// to undefined included.
+				(cachedInternal === undefined || !hasOwn(cachedInternal, "sourceValue") || cachedInternal.sourceValue !== current))
+	);
+}
+
+/**
  * Whether a node of a run's tree holds a member it was given in the run on its wrapper, over the live value it fronts
  * (a class instance, an emitter): the value is the module's, which the instance's tree fronts too.
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
@@ -2929,22 +2968,8 @@ export function TrapsLayer(Base) {
 					) {
 						const liveImpl = wrapperInternal.impl;
 						if (liveImpl !== null && (typeof liveImpl === "object" || typeof liveImpl === "function") && prop in liveImpl) {
-							const cachedDesc = Objects.getOwnPropertyDescriptor(wrapper, prop);
 							// Read as the module's own read of it (#597): a getter on the impl is the module's code.
-							const current = wrapper.___readImplMember(prop);
-							const cachedNode = resolveWrapper(cachedDesc.value);
-							const stale =
-								typeof cachedDesc.get === "function"
-									? current !== null && (typeof current === "object" || typeof current === "function")
-									: cachedDesc.value !== current &&
-										cachedNode?.____slothletInternal.impl !== current &&
-										// A child the wrapper built over a copy of the value (see ___createChildWrapper) still
-										// fronts the value it was built from: the copy is the member's form as the node holds
-										// it, and the member's reads go through the module's own object the node holds (#757),
-										// so the member is stale only when the value itself has moved on — the test the array's
-										// cached element makes with the same record (#602).
-										cachedNode?.____slothletInternal.sourceValue !== current;
-							if (stale) delete wrapper[prop];
+							if (cachedMemberStale(wrapper, prop, wrapper.___readImplMember(prop))) delete wrapper[prop];
 						}
 					}
 					if (hasOwn(wrapper, prop)) {
@@ -4493,6 +4518,23 @@ export function TrapsLayer(Base) {
 					// descriptor is.
 					const isInternal = isFrameworkReservedKey(prop);
 					if (!isInternal && hasOwn(wrapper, prop) && unlistedByQueue(prop)) return undefined;
+					// A live view caches a member its value holds; one the value has moved on from since (a class instance's
+					// method replaced its own field) is dropped, so the member is described as the value holds it now, as a
+					// read answers it. Only a data member is read for the test: no getter of the module's runs for a description.
+					if (!isInternal && hasOwn(wrapper, prop) && !runTreeHolds(wrapper, prop)) {
+						const liveInternal = wrapper.____slothletInternal;
+						const liveImpl = liveInternal.impl;
+						if (
+							(liveInternal.deferChildAdopt || isClassInstance(liveImpl)) &&
+							liveImpl !== null &&
+							(typeof liveImpl === "object" || typeof liveImpl === "function")
+						) {
+							const underlying = layerUnderlying(liveImpl);
+							const now = util.types.isProxy(underlying) ? undefined : Objects.getOwnPropertyDescriptor(underlying, prop);
+							if (now !== undefined && "value" in now && cachedMemberStale(wrapper, prop, wrapper.___readImplMember(prop)))
+								delete wrapper[prop];
+						}
+					}
 					// A member written through a node holding a class instance is the instance's, which the node only reads through
 					// (see the set trap): it is described below as the instance holds it, a value as a value (#971).
 					const forwarded =
