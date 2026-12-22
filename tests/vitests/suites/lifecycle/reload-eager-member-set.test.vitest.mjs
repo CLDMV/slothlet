@@ -126,7 +126,7 @@ describe.each(CONFIGS)("a reload of eager and lazy nodes answers the fresh value
 			expect(node.length).toBe(twin.length);
 		});
 
-		it("an exported name member of a namespace that code deleted stays deleted while the file still has it", async () => {
+		it("an exported name member of a namespace that code deleted stays deleted while the file still has it, and comes back once the file drops and re-adds it", async () => {
 			const dir = await boot({ "m.mjs": 'export const name = "N";\nexport const length = 3;\nexport const other = 1;\n' });
 			await api.ns.m;
 			delete api.ns.m.name;
@@ -141,7 +141,7 @@ describe.each(CONFIGS)("a reload of eager and lazy nodes answers the fresh value
 			expect(Object.hasOwn(node, "length")).toBe(false);
 		});
 
-		it("a static of a function that code deleted stays deleted while the file still has it", async () => {
+		it("a static of a function that code deleted stays deleted while the file still has it, and comes back once the file drops and re-adds it", async () => {
 			await boot({ "f.mjs": "export function f() {\n\treturn 1;\n}\nf.x = 5;\n" });
 			await api.ns.f;
 			expect(api.ns.f.x).toBe(5);

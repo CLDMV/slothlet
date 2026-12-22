@@ -27,7 +27,7 @@
  * - `setValueAtPath` with no collision mode;
  * - `addApiComponent` with no params, and with a forced add whose moduleID stringifies to "";
  * - `removeApiComponent` with ownership off and an id that is only the reserved separator prefix;
- * - `_collectCustomProperties` / `_restoreCustomProperties` with missing or non-wrapper inputs;
+ * - `_collectCustomProperties` with missing or non-wrapper inputs;
  * - `_restoreApiTree` with no fresh api;
  * - `_findAffectedCaches` lookups against stub cache and ownership handlers;
  * - a reload by path, of a path nothing provides and of the base path, with no cache to rebuild.
