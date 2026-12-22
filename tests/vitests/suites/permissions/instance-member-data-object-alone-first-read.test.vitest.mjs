@@ -18,13 +18,13 @@
  * each route that hands a member out, answers what the rules promise.
  *
  * @description
- * The node is the instance a file exports alone (`alone/other.mjs`). The rows are defined in `tests/vitests/setup/instance-member-first-read.mjs`: every
+ * The node is the instance a file exports alone (`alone/other.mjs`). The rows are defined in `tests/vitests/setup/instance-member-data-object-first-read.mjs`: every
  * rule shape there, outside a run and in a partial run the host or the module opens; the read, the description and the
  * listings; eager and lazy, async and live. Full-isolation runs are not covered here; that case is its own issue
  * (#2157).
  * @module tests/vitests/suites/permissions/instance-member-data-object-alone-first-read
  */
 
-import { firstReadRows } from "../../setup/instance-member-first-read.mjs";
+import { dataObjectFirstReadRows } from "../../setup/instance-member-data-object-first-read.mjs";
 
-firstReadRows("box", "alone", ["outside a run", "in a partial run the host opens", "in a partial run the module opens"]);
+dataObjectFirstReadRows("box", "alone");
