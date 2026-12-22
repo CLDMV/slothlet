@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T00:09:21-08:00 (1797840561)
+ *	@Last modified time: 2026-12-22T14:15:56-08:00 (1797977756)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -96,11 +96,17 @@ import {
 	String,
 	StringMethods,
 	Symbol,
+	WeakMap,
+	WeakMapMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { GENERATION_EPOCH, GENERATION_REPLACED } from "#helpers/flow-stores";
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/handlers/api-manager");
+
+// The accessors a custom-property carry took by descriptor instead of by value (#2138): keyed by
+// the carry object the collect returned, read back by the restore that puts them on the node.
+const COLLECTED_ACCESSORS = new WeakMap();
 const {
 	resolveWrapper,
 	nodeBehind,
@@ -7586,7 +7592,18 @@ export class ApiManager extends ComponentBase {
 			try {
 				// An accessor member is the module's own, and is never read here: reading it runs module code.
 				const described = Objects.getOwnPropertyDescriptor(wrapper, key);
-				if (described !== undefined && !("value" in described)) continue;
+				if (described !== undefined && !("value" in described)) {
+					// A member the reload's fresh content does not provide survives only through this carry,
+					// so its accessor must survive with it (#2138): the descriptor is taken without a read and
+					// the restore puts it back as an accessor. One the fresh content provides is left to that
+					// content's own adoption, as before.
+					if (!SetMethods.has(freshKeys, key)) {
+						let carried = WeakMapMethods.get(COLLECTED_ACCESSORS, customProps);
+						if (!carried) WeakMapMethods.set(COLLECTED_ACCESSORS, customProps, (carried = new Map()));
+						MapMethods.set(carried, key, described);
+					}
+					continue;
+				}
 				// Read value from wrapper
 				const val = wrapper[key];
 
@@ -7635,6 +7652,27 @@ export class ApiManager extends ComponentBase {
 			try {
 				frameworkWrite(proxy, () => {
 					proxy[key] = value;
+				});
+			} catch {
+				// Skip properties that can't be set
+			}
+		}
+		// The accessors the collect took by descriptor (#2138) go back as accessors: defined with their
+		// own halves, never read, so each keeps answering through its getter after the reload.
+		const carried = WeakMapMethods.get(COLLECTED_ACCESSORS, customProps);
+		if (!carried) return;
+		for (const ofEntry of mapEntries(carried)) {
+			const key = ofEntry[0],
+				described = ofEntry[1];
+			try {
+				frameworkWrite(proxy, () => {
+					Objects.defineProperty(proxy, key, {
+						__proto__: null,
+						get: described.get,
+						set: described.set,
+						enumerable: described.enumerable !== false,
+						configurable: true
+					});
 				});
 			} catch {
 				// Skip properties that can't be set
