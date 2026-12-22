@@ -214,14 +214,12 @@ async function boot({ mode, runtime }, { policy, rules }) {
  *   method), `box` (a data object) or `m` (a method of the class prototype).
  * @param {"ns"|"alone"|"proxied"} layoutKey - The node: the self-named instance, the instance a file exports alone, or
  *   the module's own Proxy.
- * @param {Array<string>} [only] - The contexts to run, by their names in {@link CONTEXTS}; every context when omitted.
  * @returns {void}
  * @example
  * firstReadRows("fn", "ns");
  */
-export function firstReadRows(member, layoutKey, only = null) {
+export function firstReadRows(member, layoutKey) {
 	const layout = LAYOUTS[layoutKey];
-	const contexts = only === null ? CONTEXTS : CONTEXTS.filter(([where]) => only.includes(where));
 	afterEach(async () => {
 		while (instances.length)
 			await instances
@@ -231,7 +229,7 @@ export function firstReadRows(member, layoutKey, only = null) {
 	});
 
 	describe.each(CONFIGS)(`${member} of ${layout.name} taken first on a fresh api ($mode, $runtime)`, (config) => {
-		const cases = Object.keys(shapes(layout.node)).flatMap((ruleName) => contexts.map(([where, take]) => [ruleName, where, take]));
+		const cases = Object.keys(shapes(layout.node)).flatMap((ruleName) => CONTEXTS.map(([where, take]) => [ruleName, where, take]));
 
 		it.each(cases)("rules %s, %s", async (ruleName, where, take) => {
 			// A run the module opens needs its call of `self.slothlet.context` allowed, which the deny policy alone refuses.
