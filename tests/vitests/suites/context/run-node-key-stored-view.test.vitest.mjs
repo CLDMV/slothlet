@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-16T00:00:00-08:00 (1797408000)
+ *	@Last modified time: 2026-12-22T03:43:22-08:00 (1797939802)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,9 +17,8 @@
  * @fileoverview A node's view a run stored under a key of another node reads and writes as that node's own view does:
  * a write made below the stored key stays in the run, and once the run ends the instance is as it was (#1577). A view
  * of a node stored under the run's own key is the same reference (#1567), kept by the same shape there; this is the
- * leak one level down, where the stored key belongs to a node, and the write through it reached the instance
- * unrecorded. A plain value stored under a key of a node stays the run's own as before, and so does a write made
- * through the node directly.
+ * same shape one level down, where the stored key belongs to a node, and a write through it stays in the run. A plain
+ * value stored under a key of a node stays the run's own as before, and so does a write made through the node directly.
  *
  * Fixture: `api_tests/api_test_run_node_key_stored_view`.
  */
