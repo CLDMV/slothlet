@@ -7,8 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T22:34:23-08:00 (1798007663)
- *	-----
+ *	@Last modified time: 2026-12-22T22:34:23-08:00 (1798007663) *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
@@ -16,14 +15,13 @@
 /**
  * @fileoverview Values layer of the wrapper: value predicates (`is*`, `holds*`), data kinds and their readers, inherited and built-in lookups, the realm's intrinsics and inspect labels.
  *
- * Upward services (from layers above this one, reached through the method table): ANY_MEMBER_SEGMENT (membrane),
- *  CROSSINGS (membrane), CROSSING_ORIGINS (membrane), INBOUND_VIEWS (membrane), INSPECT_CUSTOM (membrane),
+ * Upward services (from layers above this one, reached through the method table): CROSSINGS (membrane), CROSSING_ORIGINS (membrane), INBOUND_VIEWS (membrane), INSPECT_CUSTOM (membrane),
  *  NODE_MEMBER (views), PROTOTYPE_HANDLE_READER (views), SELF_MEMBER_VIEWS (views), SELF_VIEW_NODES (views),
  *  STAND_IN_RECORDS (membrane), WAITING_CHAINS (nodes), asOneModule (membrane), capturedViewChildren (views),
  *  enforceCodeMember (rules), functionOf (views), hasOwn (views), hasOwnMember (rules), memberHoldsCode (rules),
  *  memberPathOf (membrane), moduleKey (nodes), moduleObjectOf (nodes), nodeAtPath (nodes), nodeWrapperOf (nodes),
  *  prototypeChain (nodes), prototypeHandleOf (nodes), readGateDecision (rules), readsNothingBeneath (rules),
- *  recordedPrototype (run), resolveEnforcedCaller (rules), sameLookup (nodes), searchBudget (membrane), searchDepth
+ *  recordedPrototype (run), resolveEnforcedCaller (rules), isResultView (membrane), resultViews (membrane), sameLookup (nodes), searchBudget (membrane), searchDepth
  *  (membrane), startPrototypes (run).
  * @module @cldmv/slothlet/handlers/unified-wrapper/values
  * @internal
@@ -161,6 +159,8 @@ let trustedRootOwn,
 	sameLookup,
 	resolveEnforcedCaller,
 	readGateDecision,
+	resultViews,
+	isResultView,
 	enforceCodeMember,
 	moduleObjectOf,
 	STAND_IN_RECORDS,
@@ -177,7 +177,6 @@ let trustedRootOwn,
 	functionOf,
 	hasOwnMember,
 	prototypeChain,
-	ANY_MEMBER_SEGMENT,
 	readsNothingBeneath,
 	memberPathOf,
 	capturedViewChildren,
@@ -2196,7 +2195,8 @@ function isSlothletValue(value) {
 		WeakSetMethods.has(trustedRootOwn.genuineWrappers, value) ||
 		isSlothletProxy(value) ||
 		runtime_isWrappedClassInstance(value) ||
-		WeakMapMethods.has(CROSSINGS, value)
+		WeakMapMethods.has(CROSSINGS, value) ||
+		isResultView(value)
 	);
 }
 
@@ -3078,19 +3078,6 @@ function holdsWrapperRecord(value) {
 		if (isRevokedProxy(value)) return false;
 		throw error;
 	}
-}
-
-/**
- * Whether a value of a module's data serializes through a `toJSON` of its own (own or inherited), which
- * `JSON.stringify` calls in place of reading its members. Slothlet's own nodes and the language's own data (a `Date`)
- * are not: a node serializes through its own `toJSON`, and data is read as a value.
- * @param {*} value - A member's value.
- * @returns {boolean} True when the value's own code gives its serialized form.
- * @private
- */
-function serializesItself(value) {
-	if (value === null || typeof value !== "object" || isTerminalData(value) || resolveWrapper(value) !== null) return false;
-	return typeof value.toJSON === "function";
 }
 
 /**
@@ -4184,26 +4171,6 @@ function defineProxyInspect(wrapper, target) {
 /** Whether {@link ValuesLayer} has built its class: it builds one, for the wrapper's chain. @type {boolean} */
 let built = false;
 
-/**
- * Whether the rules leave the reader nothing at a path that names no node (a member of what a module's `toJSON`
- * gave): the path is denied and nothing beneath it is allowed, as {@link readsNothingBeneath} answers for a
- * member of a node's data.
- * @param {object} wrapper - The node being serialized.
- * @param {string} targetPath - The member's api path.
- * @param {{currentWrapper: object, context: object}|undefined} callerOverride - The reader, when it is not the one
- *   reading now.
- * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
- * @returns {boolean} Whether the reader may read nothing there.
- * @private
- */
-function deniedWithNothingBeneath(wrapper, targetPath, callerOverride, kept) {
-	if (readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) return false;
-	const probePath = `${targetPath}.${ANY_MEMBER_SEGMENT}`;
-	const beneath = readGateDecision(wrapper, probePath, callerOverride, kept);
-	if (beneath.allowed) return false;
-	return !wrapper.____slothlet.handlers.permissionManager.allowsBeneath(beneath.caller, targetPath, probePath);
-}
-
 // What `util.inspect` shows for an accessor, as it shows one of a plain object: `[Getter]`, `[Setter]` or
 // `[Getter/Setter]`, without running it. Shared constants, one per form, built on the first ask — the inspect
 // symbol they carry is wired when the layers link, after this module loads — so a member shown by one compares
@@ -4284,7 +4251,6 @@ export function ValuesLayer(Base) {
 					WELL_KNOWN_SYMBOLS,
 					TYPED_ARRAY_BYTE_LENGTH,
 					TYPED_ARRAY_LENGTH,
-					serializesItself,
 					registerInspectHook
 				});
 				Base.define("is", {
@@ -4383,6 +4349,8 @@ export function ValuesLayer(Base) {
 					hasOwnMember = methods.has.ownMember;
 					memberHoldsCode = methods.rules.memberHoldsCode;
 					readGateDecision = methods.read.gateDecision;
+					resultViews = methods.given.results;
+					isResultView = methods.given.isView;
 					readsNothingBeneath = methods.rules.readsNothingBeneath;
 					capturedViewChildren = methods.captured.viewChildren;
 					hasOwn = methods.has.own;
@@ -4391,7 +4359,6 @@ export function ValuesLayer(Base) {
 					functionOf = methods.function.of;
 					SELF_MEMBER_VIEWS = methods.views.SELF_MEMBER_VIEWS;
 					SELF_VIEW_NODES = methods.views.SELF_VIEW_NODES;
-					ANY_MEMBER_SEGMENT = methods.membrane.ANY_MEMBER_SEGMENT;
 					CROSSING_ORIGINS = methods.membrane.CROSSING_ORIGINS;
 					CROSSINGS = methods.membrane.CROSSINGS;
 					INBOUND_VIEWS = methods.membrane.INBOUND_VIEWS;
@@ -4614,102 +4581,21 @@ export function ValuesLayer(Base) {
 			}
 
 			/**
-			 * Stand-in for a value that serializes through its own `toJSON`, in a snapshot handed to `JSON.stringify`: its
-			 * `toJSON` runs the value's own, as `JSON.stringify` would, and leaves out of what that gives each member the reader
-			 * may not read at the value's path and the member's name (see {@link redactSerializedResult}).
-			 * @param {object} wrapper - Wrapper the snapshot was extracted from.
-			 * @param {object} value - The value.
-			 * @param {string} path - Api path the value is at.
-			 * @param {{currentWrapper: object, context: object}|undefined} callerOverride - The reader, when it is not the one
-			 *   reading now.
-			 * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
-			 * @returns {object} The stand-in.
-			 * @private
-			 */
-			___serializedHolder(value, path, callerOverride, kept) {
-				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
-				const wrapper = this;
-				const holder = Objects.create(null);
-				holder.toJSON = (key) =>
-					wrapper.___redactSerializedResult(Reflect.apply(value.toJSON, value, [key]), path, new WeakSet(), callerOverride, kept);
-				return holder;
-			}
-
-			/**
-			 * What a module's own `toJSON` gave, with the members the reader may not read left out at `basePath` and each
-			 * member's name, as a node's own members are left out of its serialization (see {@link redactSerialized}):
-			 * an object member the rules leave the reader nothing of goes, arrays are read element by element at `<path>.<i>`,
-			 * and a value inside that serializes through a `toJSON` of its own is held to the same at its path. What the result
-			 * holds is never changed: an object or array that loses a member is copied.
-			 * @param {object} wrapper - The node whose `toJSON` gave the result.
-			 * @param {*} data - What the `toJSON` gave.
-			 * @param {string} basePath - Api path the result stands for.
-			 * @param {WeakSet<object>} seen - The objects on the current path.
-			 * @param {{currentWrapper: object, context: object}|undefined} callerOverride - The reader, when it is not the one
-			 *   reading now.
-			 * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making.
-			 * @returns {*} `data`, or a copy of it with what the reader may not read left out.
-			 * @private
-			 *
-			 * @example
-			 * // rule: deny reader.** → owner.cfg.hidden; owner.cfg.toJSON() gives { pub: 1, hidden: "H" }
-			 * JSON.stringify(self.owner.cfg); // '{"pub":1}'
-			 */
-			___redactSerializedResult(data, basePath, seen, callerOverride, kept = null) {
-				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
-				const wrapper = this;
-
-				if (!data || typeof data !== "object" || WeakSetMethods.has(seen, data) || isTerminalData(data) || resolveWrapper(data) !== null)
-					return data;
-				WeakSetMethods.add(seen, data);
-				const isList = Arrays.isArray(data);
-				let copy = null;
-				const own = () => (copy ??= isList ? Objects.assign([], data) : Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
-				for (let ofIndex = 0, ofList = Objects.keys(data); ofIndex < ofList.length; ofIndex++) {
-					const key = ofList[ofIndex];
-					const value = data[key];
-					const targetPath = `${basePath}.${key}`;
-					if (isTerminalData(value)) {
-						if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) delete own()[key];
-					} else if (value === null || typeof value !== "object" || resolveWrapper(value) !== null) {
-						// A function is left out by JSON.stringify, and a node serializes for its reader through its own toJSON.
-						continue;
-					} else if (deniedWithNothingBeneath(wrapper, targetPath, callerOverride, kept)) {
-						delete own()[key];
-					} else if (serializesItself(value)) {
-						own()[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
-					} else {
-						const redacted = wrapper.___redactSerializedResult(value, targetPath, seen, callerOverride, kept);
-						if (redacted !== value) own()[key] = redacted;
-					}
-				}
-				WeakSetMethods.delete(seen, data);
-				return copy ?? data;
-			}
-
-			/**
-			 * What a `toJSON` of a node's own gave, held for each reader in turn (see {@link redactSerializedResult}),
-			 * when the permission system gates reads.
+			 * What a `toJSON` of a node's own gave, handed out for each reader in turn as a view at the node's path (see
+			 * {@link resultViews}), when the permission system gates reads: a member the reader may not read is absent, and
+			 * nothing is copied.
 			 * @param {object} wrapper - The node's wrapper.
 			 * @param {*} result - What the `toJSON` gave.
 			 * @param {string} path - The node's api path.
 			 * @param {Array<{currentWrapper: object, context: object}|undefined>} readers - The readers (`undefined` for whoever is
 			 *   reading now).
 			 * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
-			 * @returns {*} The result with what the readers may not read left out.
+			 * @returns {*} The result, or its view.
 			 * @private
 			 */
 			___redactToJSONResult(result, path, readers, kept) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
-				const wrapper = this;
-				const pm = wrapper.____slothlet.handlers?.permissionManager;
-				if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return result;
-				let redacted = result;
-				for (let ofIndex = 0, ofList = readers; ofIndex < ofList.length; ofIndex++) {
-					const reader = ofList[ofIndex];
-					redacted = wrapper.___redactSerializedResult(redacted, path, new WeakSet(), reader, kept);
-				}
-				return redacted;
+				return resultViews(this, result, path, readers, kept);
 			}
 
 			/**
