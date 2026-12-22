@@ -799,8 +799,8 @@ function metadataNodeOf(value) {
  * @returns {*} What it returns.
  * @internal
  */
-function dataReadOptions(slothlet) {
-	return M.values.dataReadOptions(slothlet);
+function dataReadOptions(slothlet, readOn = null) {
+	return M.values.dataReadOptions(slothlet, readOn);
 }
 
 /**

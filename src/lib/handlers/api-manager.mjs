@@ -1133,12 +1133,14 @@ export class ApiManager extends ComponentBase {
 	 * @param {object|null} callerWrapper - The executing module's wrapper, or null for host code.
 	 * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight whose content is
 	 *   being checked (see {@link ApiManager#ownsPath}).
+	 * @param {object|null} [on=null] - The node the write is made on, when it answers for the paths around it: an object a run
+	 *   stored holds members the instance's api holds no node for (see `dataReadOptions`).
 	 * @returns {void}
 	 * @throws {SlothletError} `PERMISSION_DENIED` when a write rule denies the write or the module would be refused a read
 	 *   of the member it changes, and `LOOSE_SET_NOT_OWNED` when the path is outside the caller's mount point.
 	 * @public
 	 */
-	assertOwnedWrite(parts, callerWrapper, inFlight = null) {
+	assertOwnedWrite(parts, callerWrapper, inFlight = null, on = null) {
 		if (!this.frameworkProtected()) return;
 		if (callerWrapper) {
 			const callerPath = String(callerWrapper.____slothletInternal?.apiPath ?? "");
@@ -1149,10 +1151,10 @@ export class ApiManager extends ComponentBase {
 				throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(`${targetPath}:write`) });
 			}
 			// An allowing write rule grants the write, whatever the module owns — to a module that is still there.
-			if (decision === "grant" && !this.isRemovedCaller(callerWrapper)) return this.#assertWriteAccess(parts, callerWrapper, inFlight);
+			if (decision === "grant" && !this.isRemovedCaller(callerWrapper)) return this.#assertWriteAccess(parts, callerWrapper, inFlight, on);
 		}
 		if (!this.ownershipEnforced() || this.ownsPath(parts, callerWrapper, inFlight)) {
-			if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight);
+			if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight, on);
 			return;
 		}
 		// The caller has a recorded mount point (or it would own the whole tree), so it has a module; its
@@ -1179,11 +1181,12 @@ export class ApiManager extends ComponentBase {
 	 * @param {object} callerWrapper - The executing module's wrapper.
 	 * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight whose content is being
 	 *   checked: what it registered already is new, not a member it takes over (see {@link ApiManager#ownsPath}).
+	 * @param {object|null} [on=null] - The node the write is made on (see {@link ApiManager#assertOwnedWrite}).
 	 * @returns {void}
 	 * @throws {SlothletError} `PERMISSION_DENIED` when the module would be refused a read of the target.
 	 * @private
 	 */
-	#assertWriteAccess(parts, callerWrapper, inFlight = null) {
+	#assertWriteAccess(parts, callerWrapper, inFlight = null, on = null) {
 		const permissionManager = this.slothlet.handlers.permissionManager;
 		if (!permissionManager.isEnabled() || parts.length === 0) return;
 		const internal = callerWrapper.____slothletInternal;
@@ -1200,7 +1203,9 @@ export class ApiManager extends ComponentBase {
 			moduleCaller: true,
 			newMember: false,
 			operation: "read",
-			dataMember: dataReadOptions(this.slothlet).dataMember
+			dataMember: (path) =>
+				dataReadOptions(this.slothlet, resolveWrapper(holder)).dataMember(path) ||
+				(on !== null && dataReadOptions(this.slothlet, on).dataMember(path))
 		};
 		// With read gating off no rule gates a read of data, so a data member is held to no read rule either.
 		const readGated = permissionManager.isReadGatingEnabled();
@@ -1226,12 +1231,13 @@ export class ApiManager extends ComponentBase {
 				const ancestor = ArrayMethods.join(ancestorParts, ".");
 				const ancestorHoldsData =
 					ancestorNode !== null
-						? dataReadOptions(this.slothlet).dataMember(ancestor)
-						: ancestorAt.exists &&
-							!ancestorAt.accessor &&
-							ancestorAt.value !== null &&
-							typeof ancestorAt.value === "object" &&
-							(Arrays.isArray(ancestorAt.value) || this.#isPlainObject(ancestorAt.value));
+						? dataReadOptions(this.slothlet, ancestorNode).dataMember(ancestor)
+						: ancestorAt.exists
+							? !ancestorAt.accessor &&
+								ancestorAt.value !== null &&
+								typeof ancestorAt.value === "object" &&
+								(Arrays.isArray(ancestorAt.value) || this.#isPlainObject(ancestorAt.value))
+							: on !== null && dataReadOptions(this.slothlet, on).dataMember(ancestor);
 				if (!ancestorHoldsData) continue;
 				if (permissionManager.decideWrite(callerPath, ancestor, runtimeContext) === "deny") {
 					throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(`${ancestor}:write`) });
@@ -1554,7 +1560,7 @@ export class ApiManager extends ComponentBase {
 		if (internal.mode === "lazy" && !internal.state.materialized) return false;
 		if (this.#holdsDataValue(raw)) return true;
 		if (Arrays.isArray(internal.impl)) return true;
-		if (dataReadOptions(this.slothlet).dataMember(ArrayMethods.join(copyList(parts, 0, parts.length - 1), "."))) return true;
+		if (dataReadOptions(this.slothlet, raw).dataMember(ArrayMethods.join(copyList(parts, 0, parts.length - 1), "."))) return true;
 		if (!internal.isCallable) return false;
 		for (let ofIndex = 0, ofList = Reflect.ownKeys(raw); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
