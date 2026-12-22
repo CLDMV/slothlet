@@ -5726,6 +5726,143 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * The member's key at a path's end: the string segment itself, or the symbol the segment names (#2186 r2).
+	 * @param {object} holder - The object the member lives on.
+	 * @param {string} segment - The path's last segment.
+	 * @returns {string|symbol|null} The key, or null when the holder holds no member of that name.
+	 * @private
+	 *
+	 * @description
+	 * A symbol-keyed member is registered under the key's string form, which no read by that name reaches.
+	 * A member the holder holds by the segment's own name is the one the path names; otherwise the segment
+	 * names one of the holder's symbol keys, and that key is the member's.
+	 */
+	#memberKeyAt(holder, segment) {
+		if (holder === null || holder === undefined || (typeof holder !== "object" && typeof holder !== "function")) return null;
+		if (Objects.hasOwn(holder, segment)) return segment;
+		if (!StringMethods.startsWith(segment, "Symbol(") || !StringMethods.endsWith(segment, ")")) return null;
+		const keys = Reflect.ownKeys(holder);
+		for (let kIndex = 0; kIndex < keys.length; kIndex++) {
+			const key = keys[kIndex];
+			if (typeof key === "symbol" && String(key) === segment) return key;
+		}
+		return null;
+	}
+
+	/**
+	 * The member a path's end names, resolved on the node and, when the node holds none, on its impl (#2186 r2).
+	 * @param {object} container - The raw wrapper the member's path runs through.
+	 * @param {string} segment - The path's last segment.
+	 * @returns {{holder: object, key: string|symbol}|null} Where the member lives, or null when nothing holds it.
+	 * @private
+	 */
+	#memberHolderAt(container, segment) {
+		const key = this.#memberKeyAt(container, segment);
+		if (key !== null) return { holder: container, key };
+		const impl = container?.____slothletInternal?.impl;
+		if (impl === null || impl === undefined || util.types.isProxy(impl)) return null;
+		const implKey = this.#memberKeyAt(impl, segment);
+		return implKey === null ? null : { holder: impl, key: implKey };
+	}
+
+	/**
+	 * Take a symbol-keyed accessor a removed module placed off the node, after its removal (#2186 r2).
+	 * @param {object} root - The api tree (`api` or `boundApi`).
+	 * @param {string[]} parts - The member's path segments.
+	 * @param {Map<string, PropertyDescriptor>} removedAccessors - The accessors the removed module's
+	 *   registrations recorded, by api path.
+	 * @returns {Promise<void>}
+	 * @private
+	 *
+	 * @description
+	 * The registry names a symbol-keyed member by the key's string form, and the delete above finds no
+	 * member by that name, so the member stays on the node. The member is taken off by its symbol key,
+	 * where it lives — on the raw wrapper or on the impl — and only when it is the accessor the removed
+	 * module's registration recorded: a member the node holds by the segment's own name went with the
+	 * delete above, and a member a surviving owner holds stays.
+	 */
+	async #deleteSymbolMember(root, parts, removedAccessors) {
+		const apiPath = ArrayMethods.join(parts, ".");
+		const segment = parts[parts.length - 1];
+		const descriptor = MapMethods.get(removedAccessors, apiPath);
+		if (parts.length < 2 || descriptor === undefined || !StringMethods.startsWith(segment, "Symbol(")) return;
+		const container = resolveWrapper(this.#memberAtPath(root, copyList(parts, 0, parts.length - 1)));
+		if (!container) return;
+		const where = this.#memberHolderAt(container, segment);
+		if (where === null) return;
+		const live = Objects.getOwnPropertyDescriptor(where.holder, where.key);
+		if (!live || "value" in live) return;
+		// Only the accessor the removed module's own registration recorded goes: a member whose halves are
+		// not the recorded ones is a surviving owner's, and stays.
+		if (live.get !== descriptor.get || live.set !== descriptor.set) return;
+		frameworkWrite(where.holder, () => Reflect.deleteProperty(where.holder, where.key));
+	}
+
+	/**
+	 * Put a member that is an accessor back as the surviving owner's accessor, after a removal (#2132).
+	 * @param {object} root - The api tree (`api` or `boundApi`).
+	 * @param {string[]} parts - The member's path segments.
+	 * @param {string} restoredTo - The module the path is restored to.
+	 * @returns {boolean} Whether the member was restored as the surviving owner's accessor.
+	 * @private
+	 *
+	 * @description
+	 * An accessor member is no node the impl restore reaches, and the descriptor its ownership entry holds is
+	 * no value to write: the member is put back by defining the descriptor the surviving owner's registration
+	 * recorded, on the raw wrapper the member's path runs through — whatever member sits at the key now, the
+	 * module's data or none, so an accessor the module took over comes back an accessor and never as data
+	 * holding the base's getter (#2132, #2186 r2). When the surviving owner's entry holds no accessor, the
+	 * member is that owner's data, and the caller puts the data back instead.
+	 */
+	#restoreAccessorMember(root, parts, restoredTo) {
+		if (parts.length === 0) return false;
+		const stack = this.slothlet.handlers.ownership?.getPathHistory?.(ArrayMethods.join(parts, "."));
+		const entry = stack === undefined ? undefined : ArrayMethods.find(stack, (candidate) => candidate.moduleID === restoredTo);
+		// Only an entry that holds no value is an accessor's: a data member's entry may carry an accessor
+		// descriptor beside its value, and its member comes back as its data (#2186 r2).
+		const descriptor = entry !== undefined && entry.value === undefined ? entry.accessor : undefined;
+		if (!descriptor || (typeof descriptor.get !== "function" && typeof descriptor.set !== "function")) return false;
+		const container = resolveWrapper(this.#memberAtPath(root, copyList(parts, 0, parts.length - 1)));
+		if (!container) return false;
+		const where = this.#memberHolderAt(container, parts[parts.length - 1]);
+		if (where === null) return false;
+		const live = Objects.getOwnPropertyDescriptor(where.holder, where.key);
+		if (live && !("value" in live) && live.get === descriptor.get && live.set === descriptor.set) return true;
+		frameworkWrite(where.holder, () => Objects.defineProperty(where.holder, where.key, descriptor));
+		return true;
+	}
+
+	/**
+	 * Replace an accessor a removed module placed at a member with the surviving owner's data value, after a
+	 * removal (#2186 r2).
+	 * @param {object} root - The api tree (`api` or `boundApi`).
+	 * @param {string[]} parts - The member's path segments.
+	 * @param {*} value - The surviving owner's value.
+	 * @returns {boolean} Whether an accessor at the member was replaced by the value.
+	 * @private
+	 *
+	 * @description
+	 * A data member the base holds comes back as data, whatever the removed module held at the key: an
+	 * accessor it placed there is replaced by the value, defined where the accessor lives — on the raw
+	 * wrapper, else on the impl whose member the node answers through — as defining the member on the plain
+	 * object does. An assignment would be refused, as the same assignment onto the plain object's
+	 * getter-only member is.
+	 */
+	#restoreDataMemberOverAccessor(root, parts, value) {
+		if (parts.length === 0) return false;
+		const container = resolveWrapper(this.#memberAtPath(root, copyList(parts, 0, parts.length - 1)));
+		if (!container) return false;
+		const where = this.#memberHolderAt(container, parts[parts.length - 1]);
+		if (where === null) return false;
+		const live = Objects.getOwnPropertyDescriptor(where.holder, where.key);
+		if (live === undefined || "value" in live) return false;
+		frameworkWrite(where.holder, () =>
+			Objects.defineProperty(where.holder, where.key, { __proto__: null, value, writable: true, enumerable: true, configurable: true })
+		);
+		return true;
+	}
+
+	/**
 	 * Give a namespace the function its remaining contributors resolve to, after a removal (#533).
 	 * @param {object} live - The live (raw) namespace wrapper.
 	 * @param {string} apiPath - Its api path.
@@ -6115,9 +6252,14 @@ export class ApiManager extends ComponentBase {
 				if (scopedResult.action === "restore") {
 					// What this module's replace took off the api under the node comes back with the revert.
 					ownership.unshadowSubtree(target, scopedModuleIDKey);
-					// Shared node: revert the tree value to the owner it fell back to.
-					const revertValue = ownership.getCurrentValue?.(target);
-					const revertOwner = ownership.getCurrentOwner?.(target)?.moduleID;
+					// The owner the path fell back to, with the impl its own entry recorded (#2186 r2).
+					const revertEntryTop = ownership.getCurrentOwner?.(target) ?? null;
+					// Shared node: revert the tree value to the owner it fell back to — the owner's own impl,
+					// recorded beside its entry, since the node answers what the removed module left until the
+					// restore (#2186 r2).
+					const revertValue =
+						revertEntryTop !== null && revertEntryTop.impl !== undefined ? revertEntryTop.impl : ownership.getCurrentValue?.(target);
+					const revertOwner = revertEntryTop?.moduleID;
 					const sources = ownLive ? this.#survivingContributions(target, liveNodes[0]) : [];
 					if (sources.length > 0) {
 						// This module's node was the live one, so the earlier owner's node is detached with its members on it.
@@ -6135,17 +6277,41 @@ export class ApiManager extends ComponentBase {
 						for (let i = 0; i < rolledBackNodes.length; i++) this.#restoreNamespaceFunction(rolledBackNodes[i][1], target);
 					} else {
 						/* v8 ignore else */
-						if (revertValue !== undefined && revertOwner) {
-							const revertOptions = { mutateExisting: true, allowOverwrite: true, collisionMode: "replace", moduleID: revertOwner };
-							await this.setValueAtPath(this.slothlet.api, targetParts, revertValue, revertOptions);
-							await this.setValueAtPath(this.slothlet.boundApi, targetParts, revertValue, revertOptions);
+						const revertAccessor = revertEntryTop !== null && revertEntryTop.value === undefined ? (revertEntryTop.accessor ?? null) : null;
+						if (revertAccessor !== null && revertOwner) {
+							// A member that is an accessor is restored as the surviving owner's accessor (#2132): its
+							// entry holds the descriptor and no value, so the member is put back by the descriptor,
+							// never as data holding the getter (#2186 r2). Both trees are restored, as the
+							// whole-module path restores both.
+							this.#restoreAccessorMember(this.slothlet.api, targetParts, revertOwner);
+							this.#restoreAccessorMember(this.slothlet.boundApi, targetParts, revertOwner);
+						} else if (revertValue !== undefined && revertOwner) {
+							// A data member an accessor of the removed module sits over comes back as data: the
+							// accessor is replaced by the value first, as defining the member on the plain object
+							// does — an assignment onto the accessor would be refused as the object's is (#2186 r2).
+							this.#restoreDataMemberOverAccessor(this.slothlet.api, targetParts, revertValue);
+							this.#restoreDataMemberOverAccessor(this.slothlet.boundApi, targetParts, revertValue);
+							// A node the owner placed comes back by its impl, as the whole-module restore sets it: an
+							// assignment would walk the value's members onto the node, and a member that is an
+							// accessor — the owner's own, restored above — takes no assignment (#2186 r2).
+							const liveNode = resolveWrapper(this.#memberAtPath(this.slothlet.api, targetParts));
+							const liveBoundNode = resolveWrapper(this.#memberAtPath(this.slothlet.boundApi, targetParts));
+							if (liveNode !== null || liveBoundNode !== null) {
+								if (liveNode !== null && !SetMethods.has(restoreContext.restored, liveNode)) liveNode.___setImpl(revertValue, revertOwner);
+								if (liveBoundNode !== null && !SetMethods.has(restoreContext.restored, liveBoundNode))
+									liveBoundNode.___setImpl(revertValue, revertOwner);
+							} else {
+								const revertOptions = { mutateExisting: true, allowOverwrite: true, collisionMode: "replace", moduleID: revertOwner };
+								await this.setValueAtPath(this.slothlet.api, targetParts, revertValue, revertOptions);
+								await this.setValueAtPath(this.slothlet.boundApi, targetParts, revertValue, revertOptions);
+							}
 						} else {
 							// Unreachable defensive mirror of the single-node restore path: removePath only returns
-							// "restore" when an owner remains on the node's stack, and every ownership entry carries a
-							// concrete value (a leaf's callable, or a container's object), so getCurrentValue above is
-							// never undefined for a restored node — revertValue is always defined and this else never
-							// runs. Kept so the scoped path degrades the same way the single-node path would if that
-							// invariant were ever broken.
+							// "restore" when an owner remains on the node's stack, and every ownership entry
+							// carries a concrete value or an accessor descriptor (a leaf's callable, a container's
+							// object, the member's accessor), so one of the branches above always restores — this
+							// else never runs. Kept so the scoped path degrades the same way the single-node path
+							// would if that invariant were ever broken.
 							await this.restoreApiPath(target, scopedResult.restoreModuleId);
 						}
 					}
@@ -6284,6 +6450,17 @@ export class ApiManager extends ComponentBase {
 			);
 			// getModuleMounts above already needs the ownership handler, and unregister() always returns a result object, so
 			// the fallback is unreachable.
+			// The removed module's accessor descriptors, taken before unregister() drops its entries: a
+			// symbol-keyed member's take-back decides by the descriptor its registration recorded (#2186 r2).
+			const removedAccessors = new Map();
+			for (const ownedPath of setValues(
+				MapMethods.get(this.slothlet.handlers.ownership?.moduleToPath ?? new Map(), moduleIDKey) ?? new Set()
+			)) {
+				const stack = this.slothlet.handlers.ownership?.getPathHistory?.(ownedPath);
+				const entry = stack === undefined ? undefined : ArrayMethods.find(stack, (candidate) => candidate.moduleID === moduleIDKey);
+				if (entry !== undefined && entry.value === undefined && entry.accessor != null)
+					MapMethods.set(removedAccessors, ownedPath, entry.accessor);
+			}
 			const result = /* v8 ignore next */ this.slothlet.handlers.ownership?.unregister?.(moduleIDKey) || { removed: [], rolledBack: [] };
 			// A merge-loser's raw routine contribution is never pruned by impl:removed (it was never
 			// the live property at its path), so it must be pruned explicitly here alongside the
@@ -6407,6 +6584,11 @@ export class ApiManager extends ComponentBase {
 				if (this.#heldByRemovedNode(parts, removedSet)) continue;
 				await this.deletePath(this.slothlet.api, parts);
 				await this.deletePath(this.slothlet.boundApi, parts);
+				// A symbol-keyed member sits under a key no string path reaches: the registry names it by the
+				// key's string form, and the delete above finds no member by that name. Take the member off the
+				// node by its symbol key, where the module's accessor lives (#2186 r2).
+				await this.#deleteSymbolMember(this.slothlet.api, parts, removedAccessors);
+				await this.#deleteSymbolMember(this.slothlet.boundApi, parts, removedAccessors);
 				// A mount of another module inside a removed container (an empty one: nothing of it was left there) is gone
 				// with it (#625).
 				this.#releaseMountsUnder(removedPath, recordHistory);
@@ -6484,35 +6666,60 @@ export class ApiManager extends ComponentBase {
 				const rollback = ofList[ofIndex];
 				// Get the previous ____impl from ownership and set it
 				const { parts } = this.normalizeApiPath(rollback.apiPath);
-				const previousImpl = this.slothlet.handlers.ownership?.getCurrentValue?.(rollback.apiPath);
-
-				if (previousImpl !== undefined) {
-					// The node is the restored owner's again, the file it was composed from included (#815).
-					const restoredFile = this.slothlet.handlers.ownership.getCurrentOwner(rollback.apiPath)?.filePath ?? null;
-					const restoreFile = (raw) => {
-						if (restoredFile !== null) raw.____slothletInternal.filePath = restoredFile;
-					};
-					// Get the existing wrapper and update its ____impl — unless the restore above already did.
-					const existingWrapper = this.#memberAtPath(this.slothlet.api, parts);
-					const existingWrapperRaw = resolveWrapper(existingWrapper);
-					if (existingWrapperRaw && !SetMethods.has(restoredWrappers, existingWrapperRaw)) {
-						restoreFile(existingWrapperRaw);
-						// Pass the restored moduleID for correct ownership tracking
-						existingWrapperRaw.___setImpl(previousImpl, rollback.restoredTo);
+				const ownership = this.slothlet.handlers.ownership;
+				// The surviving owner's own impl, recorded beside its entry: the value of an entry that is a node
+				// answers whatever the node holds now — the removed module's value, until the restore — and the
+				// owner's own is what comes back (#2186 r2).
+				const survivingEntry = ownership?.getCurrentOwner?.(rollback.apiPath) ?? null;
+				const previousImpl =
+					survivingEntry !== null && survivingEntry.impl !== undefined
+						? survivingEntry.impl
+						: ownership?.getCurrentValue?.(rollback.apiPath);
+				// An accessor's entry carries its descriptor and no value, so the member's restore reads the
+				// accessor off the surviving owner's entry — and only off an entry that holds no value, which
+				// is what an accessor's registration records (#2186 r2).
+				const survivingAccessor = survivingEntry !== null && survivingEntry.value === undefined ? (survivingEntry.accessor ?? null) : null;
+				const existingWrapper = this.#memberAtPath(this.slothlet.api, parts);
+				const existingBoundWrapper = this.#memberAtPath(this.slothlet.boundApi, parts);
+				if (previousImpl !== undefined || survivingAccessor !== null) {
+					if (previousImpl !== undefined) {
+						// The node is the restored owner's again, the file it was composed from included (#815).
+						const restoredFile = ownership.getCurrentOwner(rollback.apiPath)?.filePath ?? null;
+						const restoreFile = (raw) => {
+							if (restoredFile !== null) raw.____slothletInternal.filePath = restoredFile;
+						};
+						// Get the existing wrapper and update its ____impl — unless the restore above already did.
+						const existingWrapperRaw = resolveWrapper(existingWrapper);
+						if (existingWrapperRaw && !SetMethods.has(restoredWrappers, existingWrapperRaw)) {
+							restoreFile(existingWrapperRaw);
+							// Pass the restored moduleID for correct ownership tracking
+							existingWrapperRaw.___setImpl(previousImpl, rollback.restoredTo);
+						}
+						// Also update boundApi
+						const existingBoundWrapperRaw = resolveWrapper(existingBoundWrapper);
+						if (existingBoundWrapperRaw && !SetMethods.has(restoredWrappers, existingBoundWrapperRaw)) {
+							restoreFile(existingBoundWrapperRaw);
+							existingBoundWrapperRaw.___setImpl(previousImpl, rollback.restoredTo);
+						}
 					}
-					// Also update boundApi
-					const existingBoundWrapper = this.#memberAtPath(this.slothlet.boundApi, parts);
-					const existingBoundWrapperRaw = resolveWrapper(existingBoundWrapper);
-					if (existingBoundWrapperRaw && !SetMethods.has(restoredWrappers, existingBoundWrapperRaw)) {
-						restoreFile(existingBoundWrapperRaw);
-						existingBoundWrapperRaw.___setImpl(previousImpl, rollback.restoredTo);
-					}
-					// A primitive member the removed module set at runtime is a plain value on its namespace, not a
-					// node, so there is no wrapper to restore into: put the surviving owner's value back in its place.
-					// Only where the removed module's value was the live one — otherwise the removal changed nothing.
+					// A member the removed module took over at runtime is a plain value or an accessor on its
+					// namespace, not a node, so there is no wrapper to restore into: put the surviving owner's
+					// member back in its place. Only where the removed module's value was the live one — otherwise
+					// the removal changed nothing.
 					if (SetMethods.has(takenOverPaths, rollback.apiPath)) {
-						this.#restorePrimitiveMember(this.slothlet.api, parts, existingWrapper, previousImpl);
-						this.#restorePrimitiveMember(this.slothlet.boundApi, parts, existingBoundWrapper, previousImpl);
+						if (survivingAccessor !== null) {
+							// A member that is an accessor comes back as the surviving owner's accessor (#2132),
+							// by the descriptor its entry holds — never as data holding its getter (#2186 r2).
+							this.#restoreAccessorMember(this.slothlet.api, parts, rollback.restoredTo);
+							this.#restoreAccessorMember(this.slothlet.boundApi, parts, rollback.restoredTo);
+						} else if (previousImpl !== undefined) {
+							// A data member comes back with the surviving owner's value, an accessor the removed
+							// module placed at the key replaced by it, as the plain object's member is (#2186 r2).
+							this.#restoreDataMemberOverAccessor(this.slothlet.api, parts, previousImpl);
+							this.#restoreDataMemberOverAccessor(this.slothlet.boundApi, parts, previousImpl);
+							this.#restorePrimitiveMember(this.slothlet.api, parts, existingWrapper, previousImpl);
+							this.#restorePrimitiveMember(this.slothlet.boundApi, parts, existingBoundWrapper, previousImpl);
+						}
 					}
 				}
 			}
