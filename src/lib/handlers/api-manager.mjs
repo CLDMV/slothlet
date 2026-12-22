@@ -51,6 +51,7 @@ import {
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { dataMemberOf, isFrameworkName } from "#helpers/reserved-keys";
 import { builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
+import { copyForComposition, isCompositionLayer } from "#helpers/composition";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
 // Node-only static imports resolved via top-level await so `node:*` never
@@ -7235,7 +7236,12 @@ export class ApiManager extends ComponentBase {
 		const carryValue = (value) => {
 			const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 			// A node written at runtime is carried as what was written, for the copy to make its own node of.
-			return wrapper !== null ? (wrapper.____impl ?? value) : value;
+			const impl = wrapper !== null ? (wrapper.____impl ?? value) : value;
+			// A layer's write state — the members it holds and hides — is mutable state inside the impl (#2017): a
+			// copy that shared the layer would answer the run's writes on the instance. The copy lays its own layer
+			// over the same value, holding what the copied layer held as of the carry, so a change made through the
+			// copy stays in the copy, as one made through any node of it does.
+			return isCompositionLayer(impl) ? copyForComposition(impl) : impl;
 		};
 		const createdBy = (path) => {
 			// A member under a symbol key has no api path: no module is recorded as having created it.
