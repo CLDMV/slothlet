@@ -4631,7 +4631,7 @@ export function ValuesLayer(Base) {
 				const wrapper = this;
 				const holder = Objects.create(null);
 				holder.toJSON = (key) =>
-					wrapper.___redactSerializedResult(Reflect.apply(value.toJSON, value, [key]), path, new WeakSet(), callerOverride, kept);
+					wrapper.___redactSerializedResult(Reflect.apply(value.toJSON, value, [key]), path, new Map(), callerOverride, kept);
 				return holder;
 			}
 
@@ -4640,11 +4640,15 @@ export function ValuesLayer(Base) {
 			 * member's name, as a node's own members are left out of its serialization (see {@link redactSerialized}):
 			 * an object member the rules leave the reader nothing of goes, arrays are read element by element at `<path>.<i>`,
 			 * and a value inside that serializes through a `toJSON` of its own is held to the same at its path. What the result
-			 * holds is never changed: an object or array that loses a member is copied.
+			 * holds is never changed: an object or array that loses a member is copied. A result with nothing denied for its
+			 * reader is handed over as it is, originals and all: only a walk that redacts something builds copies, and a copy
+			 * of the whole would break the identity the cycle point keeps.
 			 * @param {object} wrapper - The node whose `toJSON` gave the result.
 			 * @param {*} data - What the `toJSON` gave.
 			 * @param {string} basePath - Api path the result stands for.
-			 * @param {WeakSet<object>} seen - The objects on the current path.
+			 * @param {Map<object, object>} building - The copies being built for the originals on the walk: a member that
+			 *   refers back to one of them is the copy built for it, so the redacted result holds the cycle the value holds
+			 *   and holds no value the reader's rules deny inside it (#2068). A new map per reader and call.
 			 * @param {{currentWrapper: object, context: object}|undefined} callerOverride - The reader, when it is not the one
 			 *   reading now.
 			 * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making.
@@ -4655,36 +4659,97 @@ export function ValuesLayer(Base) {
 			 * // rule: deny reader.** → owner.cfg.hidden; owner.cfg.toJSON() gives { pub: 1, hidden: "H" }
 			 * JSON.stringify(self.owner.cfg); // '{"pub":1}'
 			 */
-			___redactSerializedResult(data, basePath, seen, callerOverride, kept = null) {
+			___redactSerializedResult(data, basePath, building, callerOverride, kept = null) {
+				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
+				const wrapper = this;
+
+				if (!data || typeof data !== "object" || isTerminalData(data) || resolveWrapper(data) !== null) return data;
+				if (!wrapper.___resultRedactsAnything(data, basePath, callerOverride, kept, new WeakSet())) return data;
+				return wrapper.___redactedResultCopy(data, basePath, building, callerOverride, kept);
+			}
+
+			/**
+			 * Whether a `toJSON` result needs redacting for its reader: a terminal the reader may not read, a member the
+			 * reader gets nothing of, or a self-serializing member, which the copy replaces with what the reader reads
+			 * through, anywhere on the path. The objects seen are kept: an object met twice reads the same answer.
+			 * @param {object} wrapper - The node whose `toJSON` gave the result.
+			 * @param {*} data - The result under the walk.
+			 * @param {string} basePath - Api path the result stands for.
+			 * @param {{currentWrapper: object, context: object}|undefined} callerOverride - The reader.
+			 * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
+			 * @param {WeakSet<object>} seen - The objects the walk has read.
+			 * @returns {boolean} Whether any member needs redacting.
+			 * @private
+			 */
+			___resultRedactsAnything(data, basePath, callerOverride, kept, seen) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
 				const wrapper = this;
 
 				if (!data || typeof data !== "object" || WeakSetMethods.has(seen, data) || isTerminalData(data) || resolveWrapper(data) !== null)
-					return data;
+					return false;
 				WeakSetMethods.add(seen, data);
-				const isList = Arrays.isArray(data);
-				let copy = null;
-				const own = () => (copy ??= isList ? Objects.assign([], data) : Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
 				for (let ofIndex = 0, ofList = Objects.keys(data); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
 					const value = data[key];
 					const targetPath = `${basePath}.${key}`;
 					if (isTerminalData(value)) {
-						if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) delete own()[key];
+						if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) return true;
 					} else if (value === null || typeof value !== "object" || resolveWrapper(value) !== null) {
 						// A function is left out by JSON.stringify, and a node serializes for its reader through its own toJSON.
 						continue;
 					} else if (deniedWithNothingBeneath(wrapper, targetPath, callerOverride, kept)) {
-						delete own()[key];
+						return true;
 					} else if (serializesItself(value)) {
-						own()[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
+						// The copy holds the gated holder for a self-serializing value, so the member makes the copy.
+						return true;
+					} else if (wrapper.___resultRedactsAnything(value, targetPath, callerOverride, kept, seen)) return true;
+				}
+				return false;
+			}
+
+			/**
+			 * The copy of a `toJSON` result with what the reader may not read left out. The copy of each original is made
+			 * up front and mapped before its members are walked: a member that refers back to an object on the walk — its
+			 * own cycle, an ancestor's — is the copy being built for that object, never the original, which still holds
+			 * what the rules deny (#2068). An object the result holds at two keys is copied at each.
+			 * @param {object} wrapper - The node whose `toJSON` gave the result.
+			 * @param {*} data - The result under the walk.
+			 * @param {string} basePath - Api path the result stands for.
+			 * @param {Map<object, object>} building - The copies being built for the originals on the walk.
+			 * @param {{currentWrapper: object, context: object}|undefined} callerOverride - The reader.
+			 * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
+			 * @returns {object} The copy.
+			 * @private
+			 */
+			___redactedResultCopy(data, basePath, building, callerOverride, kept) {
+				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
+				const wrapper = this;
+
+				const onWalk = MapMethods.get(building, data);
+				if (onWalk !== undefined) return onWalk;
+				const isList = Arrays.isArray(data);
+				// The copy keeps an array an array and an object's prototype, so a `toJSON` it inherits still serializes it.
+				const copy = isList ? Objects.assign([], data) : Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data);
+				MapMethods.set(building, data, copy);
+				for (let ofIndex = 0, ofList = Objects.keys(data); ofIndex < ofList.length; ofIndex++) {
+					const key = ofList[ofIndex];
+					const value = data[key];
+					const targetPath = `${basePath}.${key}`;
+					if (isTerminalData(value)) {
+						if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) delete copy[key];
+					} else if (value === null || typeof value !== "object" || resolveWrapper(value) !== null) {
+						// A function is left out by JSON.stringify, and a node serializes for its reader through its own toJSON.
+						continue;
+					} else if (deniedWithNothingBeneath(wrapper, targetPath, callerOverride, kept)) {
+						delete copy[key];
+					} else if (serializesItself(value)) {
+						copy[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
 					} else {
-						const redacted = wrapper.___redactSerializedResult(value, targetPath, seen, callerOverride, kept);
-						if (redacted !== value) own()[key] = redacted;
+						copy[key] = wrapper.___redactedResultCopy(value, targetPath, building, callerOverride, kept);
 					}
 				}
-				WeakSetMethods.delete(seen, data);
-				return copy ?? data;
+				MapMethods.delete(building, data);
+				return copy;
 			}
 
 			/**
@@ -4707,7 +4772,7 @@ export function ValuesLayer(Base) {
 				let redacted = result;
 				for (let ofIndex = 0, ofList = readers; ofIndex < ofList.length; ofIndex++) {
 					const reader = ofList[ofIndex];
-					redacted = wrapper.___redactSerializedResult(redacted, path, new WeakSet(), reader, kept);
+					redacted = wrapper.___redactSerializedResult(redacted, path, new Map(), reader, kept);
 				}
 				return redacted;
 			}
