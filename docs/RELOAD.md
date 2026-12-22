@@ -295,6 +295,14 @@ A callable folder's siblings go with it. On a reload of `cf` the file beside the
 
 A removed nested file: `reload("ns.sub.m")` takes it off, and reloading that path once more throws `API_PATH_NOT_FOUND` even with the file back on disk; `reload("ns")` or a full reload brings it back.
 
+With the freeze option on (`api.mutations.freeze: true`), a member that code fixed at runtime (defined with `configurable: false`) can sit on a node, and the order the keys are listed in after a reload then depends on the kind: after an eager reload by path or by folder the fixed member is listed before the file's members, while an eager full reload and every lazy reload list it after them.
+
+```js
+Object.defineProperty(api.ns.m, "nc", { value: 1, enumerable: true, configurable: false }); // m.mjs exports a and b
+await api.slothlet.api.reload("ns.m");
+Object.keys(api.ns.m); // eager path or folder reload: ["nc", "a", "b"]; eager full reload and lazy: ["a", "b", "nc"]
+```
+
 ### Lazy Mode - Wrapper Reset to Un-Materialized State
 
 In lazy mode, API namespaces are proxy shells backed by a `materializeFunc` that loads modules on first access. When reload runs on a lazy wrapper that has **not yet been accessed** (or has been accessed and needs to be reset):
