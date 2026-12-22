@@ -7011,14 +7011,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (held !== null && (typeof held === "object" || typeof held === "function")) {
 					const stored = referenceNodeOf(held);
 					if (stored !== undefined) {
-						// The node's path goes with the entry: the tree the run gets later holds a node of its own there (see run.adopted).
-					const at = referencePathOf(stored);
-					const passed = sinkMemo;
+						const passed = sinkMemo;
 						sinkMemo = (made) =>
 							passed(
 								op === "set"
-									? { __proto__: null, ...made, reference: true, at, value: stored }
-									: { __proto__: null, ...made, reference: true, at, descriptor: { __proto__: null, ...made.descriptor, value: stored } }
+									? { __proto__: null, ...made, reference: true, value: stored }
+									: { __proto__: null, ...made, reference: true, descriptor: { __proto__: null, ...made.descriptor, value: stored } }
 							);
 					}
 				}
