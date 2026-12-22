@@ -7,14 +7,15 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T16:42:59-08:00 (1797900179)
+ *	@Last modified time: 2026-12-21T17:00:41-08:00 (1797901241)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview Serializes another module's data through `self`, now and from a timer through a node it kept.
+ * @fileoverview Serializes another module's data through `self`, by calling a node's `toJSON` and holding what it
+ * gives, now and from a timer through a node it kept.
  * @module api_test_serialize_cycle/writer
  */
 
@@ -58,6 +59,22 @@ export function json(path) {
  */
 export function called(path) {
 	return answer(() => JSON.stringify(at(path).toJSON()));
+}
+
+/**
+ * What the node's `toJSON` gives on two calls: whether both give the same object, what a `#private` getter on the
+ * class prototype reads, and what the second call sees of a write to the first.
+ * @param {string} path - The path.
+ * @returns {{same: boolean, n: *, written: *, threw?: string}} The answers, or the throw.
+ */
+export function raw(path) {
+	return answer(() => {
+		const first = at(path).toJSON();
+		const second = at(path).toJSON();
+		const n = answer(() => first.n);
+		first.pub = 42;
+		return { same: first === second, n, written: second.pub };
+	});
 }
 
 /**
