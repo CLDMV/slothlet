@@ -631,10 +631,13 @@ function inheritedMemberNode(wrapper, prop, value) {
  *   way the waiting chain reads a member of the impl — checked before anything is handed out — while the eager get
  *   adopts the member first and the call of it is gated when it runs, so the get trap's route answers as the
  *   ordinary get does.
+ * @param {boolean} [held=false] - Whether a view asks for the member as it is held (see
+ *   {@link UnifiedWrapper#___describeAsHeld}): nothing is checked, as the eager node's member is described to it, since
+ *   the read the view makes next is gated, and the call of what it hands out when the call is made.
  * @returns {*} The value to hand out.
  * @private
  */
-function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkCode = false) {
+function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkCode = false, held = false) {
 	if (value === undefined) return undefined;
 	const impl = wrapper.____slothletInternal.impl;
 	// The read is gated before anything is handed out, as the ordinary path gates a member's read before it
@@ -699,8 +702,9 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 	// module's code is checked as a call of the node before it is handed out (#632). A member made a node of
 	// above gates at call instead, as the get route's adopted member does: the node is handed out as a read,
 	// and the call of what it hands out gates when the call is made — the same answer whichever route reads
-	// it, so a description and a read of one member do not disagree.
-	enforceCodeMember(wrapper, original ?? value, kept);
+	// it, so a description and a read of one member do not disagree. A view asking for the member as it is
+	// held is handed it unchecked: the read the view makes next is gated, and the call of the node when it runs.
+	if (!held) enforceCodeMember(wrapper, original ?? value, kept);
 	wrapper.___checkpointCodeHandout(value);
 	// A member a module's own Proxy answers is handed out as itself (#597) — but while the permission system is off no
 	// stand-in records the handout, so a call of the member never runs as the module's and `metadata.caller()` inside it
@@ -4570,8 +4574,11 @@ export function TrapsLayer(Base) {
 						if (cycle !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: cycle.___createProxy() });
 						// A data member the composition layer hands out is described holding its node, as a read answers
 						// it: what the descriptor's value holds is then read under the rules like the member itself.
+						// A view asking for the member as it is held (a run's view reading it) is handed the node
+						// unchecked, as the eager node's adopted member is: the read that follows is gated, and the
+						// call of the node when it runs.
 						if (implDescriptor != null && "value" in implDescriptor) {
-							const handed = layerMemberOut(wrapper, prop, implDescriptor.value, kept, access, true);
+							const handed = layerMemberOut(wrapper, prop, implDescriptor.value, kept, access, !asHeld, asHeld);
 							if (handed !== implDescriptor.value) {
 								return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: handed });
 							}
