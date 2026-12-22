@@ -2911,8 +2911,10 @@ function supplierChainCeiling(record) {
  */
 function resolveSupplier(record, capture = null) {
 	// Code a file started while it loaded: its module is the caller, and the code doing the access is told by its frames.
+	// The file a load's top-level code belongs to is the same with `caller.provenance` off: the placement reads the
+	// load's own frames, not the caller read provenance guards, so only the permission system's being on gates it (#2043).
 	if (record?.topLevel)
-		return WeakSetMethods.has(trustedRootOwn.genuineWrappers, record.wrapper) && runtime_guardsForeignCode(record)
+		return WeakSetMethods.has(trustedRootOwn.genuineWrappers, record.wrapper) && runtime_checksPermissions(record.wrapper?.____slothlet)
 			? runtime_topLevelRunning(record)
 			: null;
 	// Code a module handed out, run through the stand-in recording its definer: the stack names the definer wherever it
