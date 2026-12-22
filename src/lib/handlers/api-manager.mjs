@@ -50,7 +50,7 @@ import {
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { dataMemberOf, isFrameworkName } from "#helpers/reserved-keys";
-import { builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
+import { anyRunOpen, builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
 // Node-only static imports resolved via top-level await so `node:*` never
@@ -6776,10 +6776,11 @@ export class ApiManager extends ComponentBase {
 			if (moduleID) await this._reloadByModuleID(moduleID);
 			// ApiPath-based reload: rebuild all contributing caches
 			else await this._reloadByApiPath(apiPath, options);
-			unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites);
 			// A node the reload kept writes on loads again, so a read of the kept member answers as soon as the reload
-			// has (#1937). Nodes with nothing kept stay unloaded, as the reset left them.
-			await unifiedWrapperOwn.materializeKeptWrites(target, runtimeWrites);
+			// has (#1937). Nodes with nothing kept stay unloaded, as the reset left them. The walk runs outside a run
+			// only: a reload inside a run behaves as the reload on next does, and walks nothing (#1937).
+			const read = unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites);
+			if (!anyRunOpen()) await unifiedWrapperOwn.materializeKeptWrites(target, runtimeWrites, read);
 			return;
 		}
 
@@ -8324,10 +8325,13 @@ export class ApiManager extends ComponentBase {
 						// ensures the next access triggers materialization from updated source.
 						// The rebuilt folder's entry names travel with the materializer: until it loads, they are what
 						// tells a `name` / `length` member apart from the node's own answer (#593).
-						// No custom-props collection here: collecting reads the node before the reset runs, and
+						// Outside a run no custom-props collection happens here: collecting reads the node before the reset runs, and
 						// that read starts a load the reset throws away (#1937). What was written onto the node at runtime is kept by
 						// ___resetLazy's own capture — the kept writes go back when the node loads again, as
-						// an eager reload keeps them (#707).
+						// an eager reload keeps them (#707). Inside a run the reload answers as next does: the custom
+						// properties are collected before the reset and restored after it, so a write the run made on
+						// the reloaded folder reads sync right after the reload has (#1937).
+						const customProps = anyRunOpen() ? this._collectCustomProperties(existingAtKey, freshValue) : null;
 						resolveWrapper(existingAtKey).___resetLazy(
 							freshWrapper.____slothletInternal.materializeFunc,
 							freshWrapper.____slothletInternal.memberNames,
@@ -8340,10 +8344,12 @@ export class ApiManager extends ComponentBase {
 						// lazy children stop counting toward the materialization total (#588).
 						freshWrapper.___invalidate();
 
+						if (customProps !== null) this._restoreCustomProperties(existingAtKey, customProps);
+
 						this.slothlet.debug("reload", {
 							key: "DEBUG_MODE_ROOT_KEY_RESET_LAZY",
 							rootKey: key,
-							restoredCustomProps: []
+							restoredCustomProps: customProps === null ? [] : Objects.keys(customProps)
 						});
 					} else {
 						// EAGER PATH: Fresh value is concrete (eager mode, or root-level file

@@ -539,36 +539,15 @@ function treeWrites(root, rootOnly = false) {
  * A lazy node holds them until it loads.
  * @param {object|Function|null} root - The reloaded tree's root.
  * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - What was kept.
- * @returns {void}
+ * @returns {Map<string|symbol, object>|undefined} The nodes of the tree the kept writes were put back on, by the key
+ *   each was read at — read once here, so the walk that loads them again reads no member twice (#1937); undefined
+ *   when there was no tree to put them on.
  * @internal
  */
 function keepTreeWrites(root, writes) {
 	if (root === null || root === undefined) return;
 	keepRootWrites(root, writes.root);
-	for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) {
-		let value;
-		try {
-			value = root[list[index][0]];
-		} catch {
-			continue;
-		}
-		const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-		if (wrapper !== null) wrapper.___keepRuntimeWrites?.(list[index][1]);
-	}
-}
-
-/**
- * Load again the lazy nodes of a reloaded tree that the reload kept writes on (#2018): a node that carries kept writes
- * — its own, or ones kept for the nodes below it — loads once more, so a read of a kept member answers as soon as the
- * reload has, as it did before it. The nodes along a kept write's path are the ones that load again: a node with
- * nothing kept stays unloaded, as the reload left it.
- * @param {object|Function|null} root - The reloaded tree's root.
- * @param {{nodes: Map<string, object>, root: Array<Array<*>>}|null} writes - What the reload kept (see `treeWrites`).
- * @returns {Promise<void>}
- * @internal
- */
-async function materializeKeptWrites(root, writes) {
-	if (root === null || root === undefined || writes === null || writes === undefined) return;
+	const read = new Map();
 	for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) {
 		let value;
 		try {
@@ -578,15 +557,48 @@ async function materializeKeptWrites(root, writes) {
 		}
 		const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 		if (wrapper === null) continue;
+		MapMethods.set(read, list[index][0], wrapper);
+		wrapper.___keepRuntimeWrites?.(list[index][1]);
+	}
+	return read;
+}
+
+/**
+ * Load again the lazy nodes of a reloaded tree that the reload kept writes on (#1937): a node that carries kept
+ * writes — its own, or ones kept for the nodes below it — loads once more, so a read of a kept member answers as
+ * soon as the reload has, as it did before it. The nodes along a kept write's path are the ones that load again: a
+ * node with nothing kept stays unloaded, as the reload left it. A reload inside a run walks nothing: it behaves as
+ * the reload on next does, and only a reload outside a run walks.
+ * @param {object|Function|null} root - The reloaded tree's root.
+ * @param {{nodes: Map<string, object>, root: Array<Array<*>>}|null} writes - What the reload kept (see `treeWrites`).
+ * @param {Map<string|symbol, object>|null} [read=null] - The nodes `keepTreeWrites` read the kept writes' keys at,
+ *   when it ran on this tree; the walk reads no member of the root again for them (#1937).
+ * @returns {Promise<void>}
+ * @internal
+ */
+async function materializeKeptWrites(root, writes, read = null) {
+	if (root === null || root === undefined || writes === null || writes === undefined) return;
+	for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) {
+		let wrapper = read !== null ? (MapMethods.get(read, list[index][0]) ?? null) : null;
+		if (wrapper === null) {
+			let value;
+			try {
+				value = root[list[index][0]];
+			} catch {
+				continue;
+			}
+			wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+		}
+		if (wrapper === null) continue;
 		await materializeKeptPath(wrapper, new Set());
 	}
 }
 
 /**
- * Load one node of a kept-write path, then the ones below it that carry kept writes (#2018). A node that has not
- * loaded loads only when it carries kept writes — its own, or ones its load hands to the nodes below it; one with
- * nothing kept stays unloaded, and nothing loads along it. A node that has loaded holds its kept members already: the
- * writes below it are where its load left them, on the children that took them, which load when the walk reaches them.
+ * Load one node of a kept-write path, then the ones below it that carry kept writes (#1937). A node that has not
+ * loaded loads when it holds kept writes — its own, or ones its load hands to the nodes below it; one with nothing
+ * kept stays unloaded, and nothing loads along it. A node that has loaded holds its kept members already: the writes
+ * below it are where its load left them, on the children that took them, which load when the walk reaches them.
  * @param {object} wrapper - The node.
  * @param {Set<object>} seen - Nodes already walked.
  * @returns {Promise<void>}
@@ -603,7 +615,15 @@ async function materializeKeptPath(wrapper, seen) {
 	if (!internal.state.materialized && internal.mode === "lazy") {
 		// Nothing kept here for this node to load with: it stays unloaded, and no kept write loads along it.
 		if (internal.keptWrites == null || internal.invalid) return;
-		await wrapper.___materialize();
+		// A file on the path that fails to load fails the node's load, not the reload: the node stays unloaded with
+		// its kept writes, as a reload without the walk leaves it, and the failure shows at the first access, as it
+		// did before (#1937). The nodes below it that carry kept writes of their own still load, from the walk going
+		// on from here.
+		try {
+			await wrapper.___materialize();
+		} catch {
+			// The load failed; what it kept is where it was.
+		}
 	}
 	// What the load kept for the nodes below it now sits where they load from: a child that took kept writes carries
 	// them, and loads when the walk reaches it.

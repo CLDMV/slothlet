@@ -4204,23 +4204,26 @@ class Slothlet {
 	 * (#707). A lazy node holds them until it loads.
 	 * @param {object|Function|null} root - The reloaded tree's root.
 	 * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - The writes.
-	 * @returns {void}
+	 * @returns {Map<string|symbol, object>|undefined} The wrappers the walk read at the root's keys, to hand the walk
+	 *   that loads the kept nodes again so it reads no root member twice (#1937), or undefined when nothing was kept.
 	 * @private
 	 */
 	#keepRuntimeWrites(root, writes) {
-		keepTreeWrites(root, writes);
+		return keepTreeWrites(root, writes);
 	}
 
 	/**
-	 * Load again the lazy nodes of a reloaded tree that the reload kept writes on (#2018): see `materializeKeptWrites`
+	 * Load again the lazy nodes of a reloaded tree that the reload kept writes on (#1937): see `materializeKeptWrites`
 	 * in `handlers/unified-wrapper/root`. A node with nothing kept stays unloaded, as the reload left it.
 	 * @param {object|Function|null} root - The reloaded tree's root.
 	 * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - The writes.
+	 * @param {Map<string|symbol, object>|null} [read] - The wrappers the walk that kept the writes read at the root's
+	 *   keys, so the walk reads no root member twice (#1937).
 	 * @returns {Promise<void>}
 	 * @private
 	 */
-	#materializeKeptWrites(root, writes) {
-		return materializeKeptWrites(root, writes);
+	#materializeKeptWrites(root, writes, read = null) {
+		return materializeKeptWrites(root, writes, read);
 	}
 
 	/**
@@ -4424,10 +4427,10 @@ class Slothlet {
 			if (now === undefined || seen === undefined || !Objects.is(now.value, seen.value) || now.get !== seen.get || now.set !== seen.set)
 				MapMethods.delete(runtimeWrites.nodes, key);
 		}
-		this.#keepRuntimeWrites(this.api, runtimeWrites);
 		// A node the reload kept writes on loads again, so a read of the kept member answers as soon as the reload has
 		// (#1937). Nodes with nothing kept stay unloaded, as the fresh tree left them.
-		await this.#materializeKeptWrites(this.api, runtimeWrites);
+		const read = this.#keepRuntimeWrites(this.api, runtimeWrites);
+		await this.#materializeKeptWrites(this.api, runtimeWrites, read);
 		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
