@@ -28,7 +28,8 @@
 process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import path from "node:path";
-import { describe, it, expect, afterEach } from "vitest";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { describe, it, expect, afterEach, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS, suppressSlothletDebugOutput } from "../../setup/vitest-helper.mjs";
@@ -171,5 +172,136 @@ describe.each([
 		const ownership = resolveWrapper(api.h.fn).____slothlet.handlers.ownership;
 		expect(events[0].module).toBe(ownership.getCurrentOwner("h.fn").moduleID);
 		expect(await api.h.fn()).toBe("base");
+	});
+});
+
+// The r2 rows: a FILE in the add that collides with an existing lazy FOLDER. The build registers
+// the file's leaf before the merge loads the existing folder, so ownership again records the base
+// as the merge loss and the reload re-places the added module's value — in the add's transparent
+// folder (h/sub.mjs), flat at the mount (sub.mjs), and inside a walked subfolder (h/sub/s2.mjs).
+// Expected: merge keeps the base's member, so the value after the reload is the base's, as plain JS
+// and eager mode have it. The fixtures are written at runtime so each shape gets its own layout.
+const COLLIDE_ROOT = path.join(process.cwd(), "tmp", "agents", "f2059", "2139-file-collision");
+
+let collideSeq = 0;
+const collideCase = (layout) => {
+	const dir = path.join(COLLIDE_ROOT, `${++collideSeq}-${layout}`);
+	const baseH = path.join(dir, "base", "h");
+	const xH = path.join(dir, "x", "h");
+	mkdirSync(path.join(baseH, "sub", "s2"), { recursive: true });
+	mkdirSync(xH, { recursive: true });
+	writeFileSync(path.join(baseH, "box.mjs"), "export default { plain: 1 };\n");
+	writeFileSync(path.join(baseH, "sub", "deep.mjs"), "export default 10;\n");
+	writeFileSync(path.join(baseH, "sub", "s2", "deep.mjs"), "export default 10;\n");
+	writeFileSync(path.join(xH, "box.mjs"), "export default { plain: 2 };\n");
+	if (layout === "folder") {
+		// Shape 1: a file inside the transparent folder, named like the base's folder there.
+		writeFileSync(path.join(xH, "sub.mjs"), "export const deep = 20;\n");
+	} else if (layout === "flat") {
+		// Shape 2: the same file flat at the mount's top level.
+		writeFileSync(path.join(dir, "x", "sub.mjs"), "export const deep = 20;\n");
+	} else {
+		// Shape 3: the file inside a walked subfolder, named like the base's folder there.
+		mkdirSync(path.join(xH, "sub"), { recursive: true });
+		writeFileSync(path.join(xH, "sub", "s2.mjs"), "export const deep = 20;\n");
+	}
+	return dir;
+};
+
+afterAll(() => {
+	rmSync(COLLIDE_ROOT, { recursive: true, force: true });
+});
+
+describe.each([
+	["eager", "async"],
+	["eager", "live"],
+	["lazy", "async"],
+	["lazy", "live"]
+])("an add file landing on an existing lazy folder keeps the base's member (%s, %s)", (mode, runtime) => {
+	let api;
+	let restoreDebugOutput;
+
+	const build = async (layout) => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		const dir = collideCase(layout);
+		api = await slothlet({ base: path.join(dir, "base"), mode, runtime, silent: true });
+		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x", collision: { mode: "merge" } });
+	};
+
+	afterEach(async () => {
+		if (api?.shutdown) await api.shutdown();
+		api = null;
+		restoreDebugOutput?.();
+		restoreDebugOutput = undefined;
+	});
+
+	it("keeps the base's folder member when the add's file is inside the transparent folder", async () => {
+		await build("folder");
+		expect(api.h.sub.deep).toBe(10);
+
+		await api.slothlet.api.reload("x");
+
+		// The build registered the file's leaf (20) before the merge loaded the base's folder, so
+		// ownership recorded the base as the merge loss and the reload re-placed the file's value.
+		expect(api.h.sub.deep).toBe(10);
+	});
+
+	it("keeps the base's folder member when the add's file is flat at the mount", async () => {
+		await build("flat");
+		expect(api.h.sub.deep).toBe(10);
+
+		await api.slothlet.api.reload("x");
+
+		expect(api.h.sub.deep).toBe(10);
+	});
+
+	it("keeps the base's folder member when the add's file is inside a walked subfolder", async () => {
+		await build("walked");
+		expect(api.h.sub.s2.deep).toBe(10);
+
+		await api.slothlet.api.reload("x");
+
+		expect(api.h.sub.s2.deep).toBe(10);
+	});
+
+	it("records the base, not the added module, as the standing owner of the file's leaf", async () => {
+		await build("folder");
+		void api.h.sub.deep;
+
+		const ownership = resolveWrapper(api.h.sub).____slothlet.handlers.ownership;
+		const stack = ownership.getPathHistory("h.sub.deep");
+		const addedEntry = stack.find((entry) => entry.moduleID === "x");
+		const baseEntry = stack.find((entry) => entry.moduleID !== "x");
+		expect(addedEntry).toBeDefined();
+		expect(baseEntry).toBeDefined();
+		expect(baseEntry.isMergeLoss).toBe(false);
+		expect(addedEntry.isMergeLoss).toBe(true);
+		expect(ownership.getCurrentOwner("h.sub.deep").moduleID).not.toBe("x");
+	});
+
+	it("fires the collided leaf's public impl:created for the base", async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		const dir = collideCase("folder");
+		const events = [];
+		api = await slothlet({
+			base: path.join(dir, "base"),
+			mode,
+			runtime,
+			silent: true,
+			lifecycle: {
+				"impl:created": (d) => {
+					if (d.path.join(".") === "h.sub.deep") events.push(d);
+				}
+			}
+		});
+
+		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x", collision: { mode: "merge" } });
+
+		// The leaf's public event fires for the standing owner, as eager has it: the base's. Lazy used
+		// to fire it for the added module instead — the build registered the file's leaf before the
+		// base's folder loaded, so the file's leaf was current when the event fired (#398, #433).
+		expect(events).toHaveLength(1);
+		expect(events[0].module).not.toBe("x");
+		expect(api.h.sub.deep).toBe(10);
 	});
 });
