@@ -7,8 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:44:35-08:00 (1798040675)
- *	-----
+ *	@Last modified time: 2026-12-23T07:44:35-08:00 (1798040675) *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
@@ -1315,6 +1314,47 @@ function enforceRead(wrapper, prop, resolvedValue, callerOverride, kept = null, 
 }
 
 /**
+ * The walk a node's data is being read for, to make a view of it (see {@link readingWalk}), while it runs.
+ * @type {{slothlet: object, path: string}|null}
+ * @private
+ */
+let READING_WALK = null;
+
+/**
+ * Whether a path is the walked node's or below it.
+ * @param {string} walked - The walked node's api path.
+ * @param {string} path - The path read.
+ * @returns {boolean} True when the walk covers it.
+ * @private
+ */
+function coversWalk(walked, path) {
+	return path === walked || StringMethods.startsWith(path, `${walked}.`);
+}
+
+/**
+ * Run the walk of a node's data that a view is made of: the reads it makes at the node's path and below it are not
+ * refused by the rules, whoever is running, because the view it makes holds each reader to them (the reader that asks
+ * for it included, and the module the view was made for under `"precise"` attribution). Reads at any other path are
+ * decided as they always are, so code the walk runs (a getter) reaching for another path is held to its rules. The walk
+ * is synchronous.
+ * @template T
+ * @param {object} slothlet - The instance.
+ * @param {string} path - The node's api path.
+ * @param {function(): T} walk - The walk.
+ * @returns {T} What it answered.
+ * @private
+ */
+function readingWalk(slothlet, path, walk) {
+	const before = READING_WALK;
+	READING_WALK = { slothlet, path };
+	try {
+		return walk();
+	} finally {
+		READING_WALK = before;
+	}
+}
+
+/**
  * Resolve the read-gate verdict for `targetPath`, emitting the usual audit events.
  *
  * getTrap reads use the live context; the waiting-proxy resolver passes an explicit caller
@@ -1347,6 +1387,9 @@ function readGateDecision(
 	operation = "read",
 	moduleOnly = false
 ) {
+	// A walk of a node's data for a view reads every member the node holds: who reads is decided on the view it makes.
+	if (READING_WALK !== null && READING_WALK.slothlet === wrapper.____slothlet && coversWalk(READING_WALK.path, targetPath))
+		return { allowed: true, caller: null };
 	// #283: slothlet's OWN reserved marker keys (____isVersionDispatcher/____logicalPath) are framework
 	// machinery, not a consumer's module-private member. When they are carried by a branded
 	// framework-internal wrapper (a version dispatcher, or a wrapper it merged into), exempt reads of
@@ -3245,6 +3288,7 @@ export function RulesLayer(Base) {
 					takeAccess,
 					describeWithAccess,
 					resolveEnforcedCaller,
+					readingWalk,
 					asBookRead,
 					enforceNodeReportRead,
 					enforceRead,

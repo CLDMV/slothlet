@@ -567,18 +567,17 @@ function behindResultView(value) {
 }
 
 /**
- * The reader a view of a serialized value was made for, as the read gate takes one.
+ * The module a view of a serialized value was made for, as the read gate takes a reader. The call it was made in is over
+ * by the time another module reads the view and is not held on to, so the module's verdict is decided with no call
+ * context: a condition sees the same thing whenever the view is read, never an answer that depends on when a
+ * collector ran.
  * @param {object} record - The view's record.
- * @returns {{currentWrapper: object, ceiling: *, context: object|null}} The reader.
+ * @returns {{currentWrapper: object, ceiling: *, context: null}} The reader.
  * @private
  */
 function madeReader(record) {
 	const made = record.made;
-	return {
-		currentWrapper: made.currentWrapper,
-		ceiling: made.ceiling,
-		context: made.context === null ? null : (WeakRefMethods.deref(made.context) ?? null)
-	};
+	return { currentWrapper: made.currentWrapper, ceiling: made.ceiling, context: null };
 }
 
 /**
@@ -597,10 +596,11 @@ function resultNodeOf(value) {
 }
 
 /**
- * The read gate's verdict at a path of a serialized value, for whoever reads now: under `permissions.caller.attribution`
- * `"precise"` the module the view was made for has to allow it as well, and under `"fast"` the reader alone decides. A
- * reader that is no module (the host) is held to the module the view was made for. A view a flow's own reader was
- * fixed for (the access a node a module kept is making) decides for that reader.
+ * The read gate's verdict at a path of a serialized value, for whoever reads now, wherever the view was made (a call
+ * outside a run, a walk inside one, the host): under `permissions.caller.attribution` `"precise"` the module the view
+ * was made for has to allow it as well, and under `"fast"` the reader alone decides. A reader that is no module (the
+ * host) is held to the module the view was made for under `"precise"`, and may read every member under `"fast"`. A view
+ * the host made is held to no module's rules but its reader's.
  * @param {object} record - The view's record.
  * @param {string} path - The api path.
  * @param {"read"|"call"} operation - The operation decided.
@@ -609,10 +609,10 @@ function resultNodeOf(value) {
  */
 function decideResultAt(record, path, operation, resolved = null) {
 	const wrapper = record.wrapper;
-	if (record.pinned) return readGateDecision(wrapper, path, madeReader(record), null, null, null, operation);
 	const live = readGateDecision(wrapper, path, undefined, record.kept, null, resolved, operation);
 	if (!live.allowed || wrapper.____slothlet.config?.permissions?.caller?.attribution === "fast") return live;
 	const made = record.made;
+	if (made.currentWrapper === null) return live;
 	// The module the view was made for is the one reading: its verdict is the one just made.
 	if (live.caller !== null && made.ceiling == null && live.caller === String(made.currentWrapper.____slothletInternal?.apiPath ?? ""))
 		return live;
@@ -635,6 +635,9 @@ function resultDecision(record, key, how = {}) {
 	const operation = how.operation ?? "read";
 	const slothlet = record.wrapper.____slothlet;
 	const pm = slothlet.handlers.permissionManager;
+	// With the permission system off, or read gating off, a reader is handed the plain object, as it is for a view made
+	// then: a view held from before reads whole until gating is on again.
+	if (!pm.isEnabled() || !pm.isReadGatingEnabled()) return { allowed: true, caller: null };
 	const path = how.beneath === true ? `${record.path}.${key}.${ANY_MEMBER_SEGMENT}` : `${record.path}.${key}`;
 	let reader = null;
 	let resolved = null;
@@ -795,7 +798,7 @@ function resultMember(record, key, member) {
 					out !== record.value &&
 					resolveWrapper(out) === null
 				)
-					return resultView(record.wrapper, out, record.path, record.made, record.pinned, record.kept, record.parent);
+					return resultView(record.wrapper, out, record.path, record.made, record.kept, record.parent);
 				return out;
 			};
 			WeakMapMethods.set(record.methods, member, method);
@@ -810,7 +813,7 @@ function resultMember(record, key, member) {
 		if (up.value === member || behindResultView(up.value) === behind || up.origin === behind) return up.view;
 	const held = MapMethods.get(record.members, key);
 	if (held !== undefined && held.value === member) return held.view;
-	const view = resultView(record.wrapper, member, `${record.path}.${String(key)}`, record.made, record.pinned, record.kept, record);
+	const view = resultView(record.wrapper, member, `${record.path}.${String(key)}`, record.made, record.kept, record);
 	MapMethods.set(record.members, key, { value: member, view });
 	return view;
 }
@@ -825,8 +828,7 @@ function resultMember(record, key, member) {
  * @param {object} wrapper - The node being serialized.
  * @param {object|Function} value - The value.
  * @param {string} path - The api path the value stands at.
- * @param {{currentWrapper: object, ceiling: *, context: (WeakRef<object>|null)}} made - The module the view was made for.
- * @param {boolean} pinned - Whether the view decides for that module alone (the access a node a module kept is making).
+ * @param {{currentWrapper: (object|null), ceiling: *}} made - The module the view was made for (`null` for the host).
  * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
  * @param {object|null} [parent] - The record of the view this one is a member of.
  * @returns {object} The view.
@@ -836,7 +838,7 @@ function resultMember(record, key, member) {
  * // rule: deny reader.** → owner.cfg.hidden; owner.cfg.toJSON() gives { pub: 1, hidden: "H" }
  * Object.keys(self.owner.cfg.toJSON()); // ["pub"]
  */
-function resultView(wrapper, value, path, made, pinned, kept, parent = null) {
+function resultView(wrapper, value, path, made, kept, parent = null) {
 	const array = Arrays.isArray(value);
 	const kind = dataKind(behindResultView(value));
 	const record = {
@@ -844,7 +846,6 @@ function resultView(wrapper, value, path, made, pinned, kept, parent = null) {
 		value,
 		path,
 		made,
-		pinned,
 		kept,
 		parent,
 		array,
@@ -988,15 +989,17 @@ function ownsAlone(slothlet, apiManager, parts, reader, ceilings) {
 
 /**
  * What a node's serialization is handed out as for each reader in turn (see {@link resultView}): the view of a value a
- * `toJSON` gave, or of the snapshot of the node's data. The host, the module that owns the node's path (which gets the
- * value itself, as it gets its own data anywhere), and a read while the permission system is off, are handed the value
- * itself.
+ * `toJSON` gave, or of the snapshot of the node's data, whoever makes it: a module, a walk inside a run, or the host (a
+ * view the host made is held to no module's rules but its reader's, so a module the host hands it to reads it as that
+ * module may). The module that owns the node's path (which gets the value itself, as it gets its own data anywhere), and
+ * a read while the permission system is off, are handed the value itself.
  * @param {object} wrapper - The node being serialized.
  * @param {*} data - The value.
  * @param {string} path - The node's api path.
- * @param {Array<{currentWrapper: object, context: object}|undefined>} readers - The readers (`undefined` for whoever is
- *   reading now).
- * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
+ * @param {Array<{currentWrapper: object, ceiling?: *}|undefined>} readers - The readers (`undefined` for whoever is
+ *   reading now, the host included).
+ * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making: the module that
+ *   kept it stands for a reader whose own flow cannot be told.
  * @returns {*} The value, or its view.
  * @private
  */
@@ -1010,42 +1013,30 @@ function resultViews(wrapper, data, path, readers, kept) {
 	if (data === null || typeof data !== "object" || isTerminalData(data) || resolveWrapper(data) !== null) return data;
 	const apiManager = slothlet.handlers?.apiManager;
 	const parts = filterList(splitText(path, "."), Boolean);
-	// Readers named in advance, with none for whoever reads now, are the flow's own (a run's view): each view decides for
-	// its reader alone. Otherwise a view is read as whoever holds it reads, and a reader named is the module it is made for.
-	let pinned = true;
-	for (let ofIndex = 0; ofIndex < readers.length; ofIndex++) if (readers[ofIndex] === undefined) pinned = false;
 	let viewed = data;
 	let previous = null;
 	for (let ofIndex = 0; ofIndex < readers.length; ofIndex++) {
 		let reader = readers[ofIndex];
-		let context;
 		if (reader === undefined) {
 			const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
-			if (!identity?.currentWrapper) continue;
-			reader = { currentWrapper: identity.currentWrapper, ceiling: identity.ceiling };
-			// The module that owns the path is handed its own data.
-			if (ownsAlone(slothlet, apiManager, parts, identity.currentWrapper, identityCeilings(identity).length)) continue;
-			context = slothlet.contextManager?.tryGetContext?.(slothlet.instanceID)?.context ?? null;
-		} else {
-			context = reader.context ?? null;
-			if (ownsAlone(slothlet, apiManager, parts, reader.currentWrapper, reader.ceiling == null ? 0 : 1)) continue;
-		}
+			if (identity?.currentWrapper) {
+				reader = { currentWrapper: identity.currentWrapper, ceiling: identity.ceiling };
+				// The module that owns the path is handed its own data.
+				if (ownsAlone(slothlet, apiManager, parts, identity.currentWrapper, identityCeilings(identity).length)) continue;
+			} else if (identity?.unresolved && kept !== null) {
+				// A flow no call accounts for, reaching in through a node a module kept, is that module's.
+				reader = { currentWrapper: kept.reader, ceiling: null };
+			} else {
+				// The host made it (or nobody can be named): its reader decides what it reads, wherever it ends up.
+				reader = { currentWrapper: null, ceiling: null };
+			}
+		} else if (ownsAlone(slothlet, apiManager, parts, reader.currentWrapper, reader.ceiling == null ? 0 : 1)) continue;
 		// A module that is the one the last view was made for decides what that view decides.
-		if (
-			!pinned &&
-			previous !== null &&
-			previous.currentWrapper === reader.currentWrapper &&
-			previous.ceiling == null &&
-			reader.ceiling == null
-		)
+		if (previous !== null && previous.currentWrapper === reader.currentWrapper && previous.ceiling == null && reader.ceiling == null)
 			continue;
-		const made = {
-			currentWrapper: reader.currentWrapper,
-			ceiling: reader.ceiling,
-			context: context !== null && typeof context === "object" ? new WeakRef(context) : null
-		};
+		const made = { currentWrapper: reader.currentWrapper, ceiling: reader.ceiling };
 		previous = made;
-		viewed = resultView(wrapper, viewed, path, made, pinned, kept);
+		viewed = resultView(wrapper, viewed, path, made, kept);
 		// The top object stands for the node's own object, so a member holding that object closes on it.
 		let origin = wrapper.____slothletInternal.impl;
 		const sources = slothlet.handlers?.ownership?.cloneSources;

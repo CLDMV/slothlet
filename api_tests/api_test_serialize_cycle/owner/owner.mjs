@@ -229,6 +229,9 @@ export const ownMapped = {
 	}
 };
 
+/** Plain data with a member each of two readers may not read and no `toJSON` of its own, as a run reads and writes it. */
+export const snap = { a: 1, aOnly: "A", bOnly: "B", hidden: "H", deep: { x: 1, hidden: "H" } };
+
 /** Plain data with no `toJSON` of its own. */
 export const plain = { a: 1, hidden: "H", deep: { x: 1, hidden: "H" } };
 
