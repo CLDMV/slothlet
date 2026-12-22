@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T20:50:07-08:00 (1797828607)
+ *	@Last modified time: 2026-12-21T16:26:56-08:00 (1797899216)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4146,7 +4146,7 @@ export function ValuesLayer(Base) {
 				const wrapper = this;
 				const holder = Objects.create(null);
 				holder.toJSON = (key) =>
-					wrapper.___redactSerializedResult(Reflect.apply(value.toJSON, value, [key]), path, new WeakSet(), callerOverride, kept);
+					wrapper.___redactSerializedResult(Reflect.apply(value.toJSON, value, [key]), path, new WeakMap(), callerOverride, kept);
 				return holder;
 			}
 
@@ -4159,7 +4159,8 @@ export function ValuesLayer(Base) {
 			 * @param {object} wrapper - The node whose `toJSON` gave the result.
 			 * @param {*} data - What the `toJSON` gave.
 			 * @param {string} basePath - Api path the result stands for.
-			 * @param {WeakSet<object>} seen - The objects on the current path.
+			 * @param {WeakMap<object, function(): object>} seen - The objects on the current path, each with what gives its
+			 *   copy: an object the result holds at two keys is redacted at each, and a cycle closes on the copy.
 			 * @param {{currentWrapper: object, context: object}|undefined} callerOverride - The reader, when it is not the one
 			 *   reading now.
 			 * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making.
@@ -4174,12 +4175,14 @@ export function ValuesLayer(Base) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
 				const wrapper = this;
 
-				if (!data || typeof data !== "object" || WeakSetMethods.has(seen, data) || isTerminalData(data) || resolveWrapper(data) !== null)
-					return data;
-				WeakSetMethods.add(seen, data);
+				if (!data || typeof data !== "object" || isTerminalData(data) || resolveWrapper(data) !== null) return data;
+				// A repeat on the current path is the copy being made of the object, never the object itself.
+				const onPath = WeakMapMethods.get(seen, data);
+				if (onPath !== undefined) return onPath();
 				const isList = Arrays.isArray(data);
 				let copy = null;
 				const own = () => (copy ??= isList ? Objects.assign([], data) : Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
+				WeakMapMethods.set(seen, data, own);
 				for (let ofIndex = 0, ofList = Objects.keys(data); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
 					const value = data[key];
@@ -4198,7 +4201,7 @@ export function ValuesLayer(Base) {
 						if (redacted !== value) own()[key] = redacted;
 					}
 				}
-				WeakSetMethods.delete(seen, data);
+				WeakMapMethods.delete(seen, data);
 				return copy ?? data;
 			}
 
@@ -4222,7 +4225,7 @@ export function ValuesLayer(Base) {
 				let redacted = result;
 				for (let ofIndex = 0, ofList = readers; ofIndex < ofList.length; ofIndex++) {
 					const reader = ofList[ofIndex];
-					redacted = wrapper.___redactSerializedResult(redacted, path, new WeakSet(), reader, kept);
+					redacted = wrapper.___redactSerializedResult(redacted, path, new WeakMap(), reader, kept);
 				}
 				return redacted;
 			}

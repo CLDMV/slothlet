@@ -1,0 +1,130 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: api_tests/api_test_serialize_cycle/reader/reader.mjs
+ *	@Date: 2026-12-21T15:57:14-08:00 (1797897434)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-21T16:01:41-08:00 (1797897701)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview Serializes another module's self-holding data through `self`, with a replacer and by calling the
+ * node's `toJSON`, now and from a timer through a node it kept.
+ * @module api_test_serialize_cycle/reader
+ */
+
+import { self } from "@cldmv/slothlet/runtime";
+
+/**
+ * Run a check, answering what it returned, or the name of what it threw.
+ * @param {function(): *} check - The check.
+ * @returns {*} Its answer, or `{ threw }`.
+ */
+function answer(check) {
+	try {
+		return check();
+	} catch (error) {
+		return { threw: error?.code ?? error?.name ?? "threw" };
+	}
+}
+
+/**
+ * The node at a dotted path below `self`.
+ * @param {string} path - The path.
+ * @returns {*} The node.
+ */
+const at = (path) => path.split(".").reduce((node, key) => node[key], self);
+
+const kept = {};
+
+/**
+ * `JSON.stringify` of the node at a path.
+ * @param {string} path - The path.
+ * @returns {string|{threw: string}} The JSON text.
+ */
+export function json(path) {
+	return answer(() => JSON.stringify(at(path)));
+}
+
+/**
+ * `JSON.stringify` of the node at a path through a replacer that records the keys it is handed, and — when `cut`
+ * names a key — answers a marker instead of the value at it, so the walk cannot follow it round the cycle.
+ * @param {string} path - The path.
+ * @param {string} [cut] - The key to cut.
+ * @returns {{keys: string[], text?: string, threw?: string}} The keys, and the text or the throw.
+ */
+export function replacer(path, cut) {
+	const keys = [];
+	try {
+		const text = JSON.stringify(at(path), (key, value) => {
+			keys.push(key);
+			return cut !== undefined && key === cut ? `<${cut}>` : value;
+		});
+		return { keys, text };
+	} catch (error) {
+		return { keys, threw: error?.code ?? error?.name ?? "threw" };
+	}
+}
+
+/**
+ * `JSON.stringify` of what calling the node's `toJSON` gives.
+ * @param {string} path - The path.
+ * @returns {string|{threw: string}} The JSON text.
+ */
+export function called(path) {
+	return answer(() => JSON.stringify(at(path).toJSON()));
+}
+
+/**
+ * What the node's `toJSON` gives, held: whether it holds itself again, directly or through the array of its own, and
+ * whether the member the rules leave out is still on it or one step round the cycle.
+ * @param {string} path - The path.
+ * @returns {{self?: boolean, listSelf?: boolean|null, hidden?: boolean, meHidden?: boolean|null, listHidden?: boolean|null, threw?: string}} The answers, or the throw.
+ */
+export function held(path) {
+	return answer(() => {
+		const out = at(path).toJSON();
+		return {
+			self: out.me === out,
+			listSelf: out.list == null ? null : out.list[0] === out,
+			hidden: "hidden" in out,
+			meHidden: out.me == null ? null : "hidden" in out.me,
+			listHidden: out.list == null ? null : "hidden" in out.list[0]
+		};
+	});
+}
+
+/**
+ * What reading the member the rules leave out gives, on what the node's `toJSON` gives and one step round its cycle.
+ * @param {string} path - The path.
+ * @returns {{hidden: *, meHidden: *}} The answers, `null` where a member is gone.
+ */
+export function reads(path) {
+	const out = at(path).toJSON();
+	return { hidden: out.hidden ?? null, meHidden: out.me?.hidden ?? null };
+}
+
+/**
+ * Keep the node at a path.
+ * @param {string} path - The path.
+ * @returns {boolean} `true`.
+ */
+export function keep(path) {
+	kept[path] = at(path);
+	return true;
+}
+
+/**
+ * `JSON.stringify` of a node kept earlier, from a timer.
+ * @param {string} path - The path it was kept from.
+ * @returns {Promise<string|{threw: string}>} The JSON text.
+ */
+export function later(path) {
+	return new Promise((done) => setTimeout(() => done(answer(() => JSON.stringify(kept[path]))), 0));
+}

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T06:19:00-08:00 (1797689940)
+ *	@Last modified time: 2026-12-21T16:26:55-08:00 (1797899215)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -483,8 +483,8 @@ function holdsFixed(wrapper, target, prop) {
  * @param {*} data - Extracted snapshot; never changed.
  * @param {string} basePath - Api path corresponding to `data`.
  * @param {object} node - The api node corresponding to `data`.
- * @param {WeakSet<object>} seen - The objects on the current path: an object the snapshot holds at two
- *   keys is redacted at each, and a cycle still stops.
+ * @param {WeakMap<object, function(): object>} seen - The objects on the current path, each with what gives its copy:
+ *   an object the snapshot holds at two keys is redacted at each, and a cycle closes on the copy.
  * @param {{currentWrapper: object, context: object}} [callerOverride] - The reader to redact for, when it is not
  *   the one reading now (a module serializing a node it kept, see {@link capturedView}).
  * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (see
@@ -493,11 +493,14 @@ function holdsFixed(wrapper, target, prop) {
  * @private
  */
 function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, kept = null) {
-	if (!data || typeof data !== "object" || Arrays.isArray(data) || WeakSetMethods.has(seen, data)) return data;
-	WeakSetMethods.add(seen, data);
+	if (!data || typeof data !== "object" || Arrays.isArray(data)) return data;
+	// A repeat on the current path is the copy being made of the object, never the object itself.
+	const onPath = WeakMapMethods.get(seen, data);
+	if (onPath !== undefined) return onPath();
 	let copy = null;
 	// The copy keeps the object's prototype, so a `toJSON` it inherits still serializes it.
 	const own = () => (copy ??= Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
+	WeakMapMethods.set(seen, data, own);
 	for (let ofIndex = 0, ofList = Objects.keys(data); ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
 		const value = data[key];
@@ -516,7 +519,7 @@ function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, k
 			if (redacted !== value) own()[key] = redacted;
 		}
 	}
-	WeakSetMethods.delete(seen, data);
+	WeakMapMethods.delete(seen, data);
 	return copy ?? data;
 }
 
@@ -2597,7 +2600,7 @@ export function TrapsLayer(Base) {
 								let redacted = data;
 								for (let r = 0; r < readers.length; r++) {
 									const reader = readers[r];
-									redacted = redactSerialized(wrapper, redacted, wrapperInternal.apiPath, node, new WeakSet(), reader, kept);
+									redacted = redactSerialized(wrapper, redacted, wrapperInternal.apiPath, node, new WeakMap(), reader, kept);
 								}
 								return redacted;
 							}
