@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T14:15:56-08:00 (1797977756)
+ *	@Last modified time: 2026-12-22T15:21:52-08:00 (1797981712)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5704,8 +5704,9 @@ export class ApiManager extends ComponentBase {
 		const liveChildren = mapFrom(mapList(childKeys(live), (key) => [key, Objects.getOwnPropertyDescriptor(live, key)]));
 		// Values set on the namespace by hand belong to neither module, so they are kept verbatim — detected
 		// exactly as a selective reload detects the custom properties it carries across (an empty fresh api:
-		// every plain or user-assigned value counts).
-		const customKeys = setFrom(Objects.keys(this._collectCustomProperties(live, {})));
+		// every plain or user-assigned value counts). Only the keys are read here and nothing is restored
+		// from the carry, so the accessor stash (#2138) is not built.
+		const customKeys = setFrom(Objects.keys(this._collectCustomProperties(live, {}, null, false)));
 		const last = sources[sources.length - 1];
 		const impl = target ? target.impl : last.____slothletInternal.impl;
 		const moduleID = target ? target.moduleID : last.____slothletInternal.moduleID;
@@ -7561,10 +7562,14 @@ export class ApiManager extends ComponentBase {
 	 * that should survive a selective reload.
 	 * @param {Object} existingProxy - The existing proxy/wrapper to collect from
 	 * @param {Object} freshApi - The fresh API from rebuild (keys to exclude)
+	 * @param {?*} [previousHolder=null] - The reloading module's previous build at this node, the exact
+	 *   record of what it contributed last time (see `#accessorWasOurs`). Null when unknown.
+	 * @param {boolean} [carryAccessors=true] - Whether accessor members are stashed for the restore.
+	 *   False when only the collected keys are read (#restoreInto).
 	 * @returns {Object} Map of custom property names to their values
 	 * @private
 	 */
-	_collectCustomProperties(existingProxy, freshApi) {
+	_collectCustomProperties(existingProxy, freshApi, previousHolder = null, carryAccessors = true) {
 		const customProps = {};
 		// Accept both object and function wrappers (eager vs lazy mode).
 		// No value, or a primitive, has no custom properties to carry.
@@ -7596,8 +7601,10 @@ export class ApiManager extends ComponentBase {
 					// A member the reload's fresh content does not provide survives only through this carry,
 					// so its accessor must survive with it (#2138): the descriptor is taken without a read and
 					// the restore puts it back as an accessor. One the fresh content provides is left to that
-					// content's own adoption, as before.
-					if (!SetMethods.has(freshKeys, key)) {
+					// content's own adoption, as before — and so is one the reloading module itself
+					// contributed: its previous build at this node is the exact record of that, and the
+					// accessor goes with the module's new file (see `#accessorWasOurs`).
+					if (!SetMethods.has(freshKeys, key) && !(carryAccessors && this.#accessorWasOurs(previousHolder, key, described))) {
 						let carried = WeakMapMethods.get(COLLECTED_ACCESSORS, customProps);
 						if (!carried) WeakMapMethods.set(COLLECTED_ACCESSORS, customProps, (carried = new Map()));
 						MapMethods.set(carried, key, described);
@@ -7630,7 +7637,84 @@ export class ApiManager extends ComponentBase {
 			}
 		}
 
+		// The walk above lists enumerable string keys only, so an accessor the host defined on the node
+		// with a non-enumerable or symbol key is invisible to it — and would be dropped by a reload like
+		// any other member the fresh content does not provide. Carry it the same way (#2138); merge-added
+		// ones never reach the node at all and are #2193's, not this walk's.
+		if (carryAccessors) {
+			for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				if (
+					typeof key === "string" &&
+					(SetMethods.has(freshKeys, key) || SetMethods.has(ComponentBase.INTERNAL_KEYS, key) || isFrameworkReservedKey(key))
+				)
+					continue;
+				try {
+					const described = Reflect.getOwnPropertyDescriptor(wrapper, key);
+					if (described === undefined || "value" in described) continue;
+					// The fresh content provides the member (by any key shape): its own adoption owns it.
+					if (freshApi && Reflect.getOwnPropertyDescriptor(freshApi, key) !== undefined) continue;
+					if (this.#accessorWasOurs(previousHolder, key, described)) continue;
+					let carried = WeakMapMethods.get(COLLECTED_ACCESSORS, customProps);
+					if (!carried) WeakMapMethods.set(COLLECTED_ACCESSORS, customProps, (carried = new Map()));
+					MapMethods.set(carried, key, described);
+				} catch {
+					// Skip properties that throw on access
+				}
+			}
+		}
+
 		return customProps;
+	}
+
+	/**
+	 * The reloading module's previous build at `previousApi[key]`, read without running anything: the
+	 * node is taken by descriptor, so a leaf accessor the previous build held where a namespace now
+	 * sits is never invoked. Undefined when the previous build held nothing there, or a leaf.
+	 * @param {?*} previousApi - The module's previous build at the parent node.
+	 * @param {string|symbol} key - The child key.
+	 * @returns {*} The previous build's node at the child path.
+	 * @private
+	 */
+	#previousBuildAt(previousApi, key) {
+		if (!previousApi || (typeof previousApi !== "object" && typeof previousApi !== "function")) {
+			return undefined;
+		}
+		const described = Reflect.getOwnPropertyDescriptor(previousApi, key);
+		return described && "value" in described ? described.value : undefined;
+	}
+
+	/**
+	 * Whether an accessor on a node being reloaded is the reloading module's own, read from its
+	 * previous build at that node (`previousHolder`). The record is exact because a node's impl holds
+	 * the accessor descriptors its own build exported — adoption moves data members off the impl and
+	 * leaves accessors on it — while a member another module merged onto the node is written at the
+	 * wrapper and never enters the impl. So a key the record does not hold, or holds as a data value,
+	 * is an accessor a module not being reloaded contributed and the carry must keep; a key the
+	 * record holds as an accessor is the reloading module's own when its halves are the same
+	 * functions the record holds, and goes with the module's new file.
+	 * @param {?*} previousHolder - The module's previous build at this node, or null when unknown.
+	 * @param {string|symbol} key - The member key.
+	 * @param {Object} described - The live accessor descriptor.
+	 * @returns {boolean} Whether the reloading module contributed this accessor.
+	 * @private
+	 */
+	#accessorWasOurs(previousHolder, key, described) {
+		if (!previousHolder || (typeof previousHolder !== "object" && typeof previousHolder !== "function")) {
+			return false;
+		}
+		const holder = resolveWrapper(previousHolder) ?? previousHolder;
+		const impl = holder?.____slothletInternal?.impl ?? holder;
+		if (!impl || (typeof impl !== "object" && typeof impl !== "function")) {
+			return false;
+		}
+		const previous = Reflect.getOwnPropertyDescriptor(impl, key);
+		if (previous === undefined || "value" in previous) {
+			return false;
+		}
+		const live = originalAccessor(described);
+		const recorded = originalAccessor(previous);
+		return (live.get ?? null) === (recorded.get ?? null) && (live.set ?? null) === (recorded.set ?? null);
 	}
 
 	/**
@@ -7658,7 +7742,8 @@ export class ApiManager extends ComponentBase {
 			}
 		}
 		// The accessors the collect took by descriptor (#2138) go back as accessors: defined with their
-		// own halves, never read, so each keeps answering through its getter after the reload.
+		// own halves and their own attributes, never read, so each keeps answering through its getter
+		// after the reload.
 		const carried = WeakMapMethods.get(COLLECTED_ACCESSORS, customProps);
 		if (!carried) return;
 		for (const ofEntry of mapEntries(carried)) {
@@ -7670,14 +7755,16 @@ export class ApiManager extends ComponentBase {
 						__proto__: null,
 						get: described.get,
 						set: described.set,
-						enumerable: described.enumerable !== false,
-						configurable: true
+						enumerable: described.enumerable,
+						configurable: described.configurable
 					});
 				});
 			} catch {
 				// Skip properties that can't be set
 			}
 		}
+		// The stash is keyed by this carry object and is dead once the restore is done.
+		WeakMapMethods.delete(COLLECTED_ACCESSORS, customProps);
 	}
 
 	/**
@@ -7703,7 +7790,9 @@ export class ApiManager extends ComponentBase {
 	 * @param {object} scope - Reload scope.
 	 * @param {boolean} scope.forceReplace - Whether this level is replaced (else merged).
 	 * @param {Set<string>} scope.reloadGroup - Every moduleID rebuilt at this endpoint in this cycle.
-	 * @param {*} scope.previousApi - The module's contribution at this level before the reload.
+	 * @param {*} scope.previousApi - The module's contribution at this level before the reload. Its
+	 *   descriptors are the exact record of what the module contributed here, which the accessor
+	 *   carry reads to skip members the module's own new file dropped (#2138).
 	 * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} scope.ownershipBefore - Ownership
 	 *   stacks from before the rebuild (null when ownership tracking is off).
 	 * @param {{ held: Set<string>, mounts: string[] }} [scope.placement] - Other modules' mounts, and the ones that replaced what was there
@@ -7794,8 +7883,11 @@ export class ApiManager extends ComponentBase {
 				descriptor = ofEntry[1];
 			const child = resolveWrapper(descriptor.value);
 			const freshChild = await this._namespaceImplOf(freshContribution?.[key]);
-			const previousChild = typeof child.____slothletInternal.impl === "function" ? previousApi?.[key] : undefined;
-			const customProps = this._collectCustomProperties(descriptor.value, freshChild);
+			// The previous build's child at this path is the exact record of what this module contributed
+			// here (#2138), callable or not: the shared loop reads it for the accessor carry, and the
+			// callable branch inside still gates on the child's own impl first.
+			const previousChild = this.#previousBuildAt(previousApi, key);
+			const customProps = this._collectCustomProperties(descriptor.value, freshChild, previousChild);
 			const originalCollisionMode = child.____slothletInternal.state.collisionMode;
 			child.____slothletInternal.state.collisionMode = "replace";
 			try {
@@ -8154,7 +8246,9 @@ export class ApiManager extends ComponentBase {
 	 *   reload cycle (defaults to just `moduleID`). A forced replace keeps the children owned by any
 	 *   module outside this group, so a co-mounted module's leaves survive a scoped reload.
 	 * @param {*} [scope.previousApi=null] - This module's build from before the reload, used to tell
-	 *   whether a callable namespace's function came from this module or from a co-mounted one.
+	 *   whether a callable namespace's function came from this module or from a co-mounted one. Its
+	 *   descriptors are also the exact record of what the module contributed at each node, which the
+	 *   accessor carry reads to skip members the module's own new file dropped (#2138).
 	 * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} [scope.ownershipBefore=null] -
 	 *   Ownership stacks from before the rebuild, which decide what the reload keeps.
 	 * @param {{ held: Set<string>, mounts: string[] }} [scope.placement=null] - Other modules' mounts, and the ones that replaced what was
@@ -8208,14 +8302,18 @@ export class ApiManager extends ComponentBase {
 				if (contribution === "shared") {
 					const wrapper = resolveWrapper(existingAtKey);
 					const freshChild = await this._namespaceImplOf(freshValue);
-					const customProps = this._collectCustomProperties(existingAtKey, freshChild);
+					// The previous build at this key is the exact record of this module's contribution at the
+					// shared node (#2138), callable or not: the shared loop inside reads it for the accessor
+					// carry, and the callable branch inside still gates on the wrapper's own impl first.
+					const previousChild = this.#previousBuildAt(previousApi, key);
+					const customProps = this._collectCustomProperties(existingAtKey, freshChild, previousChild);
 					const originalCollisionMode = wrapper.____slothletInternal.state.collisionMode;
 					wrapper.____slothletInternal.state.collisionMode = "replace";
 					try {
 						await this._applyScopedImpl(wrapper, key, freshChild, moduleID, {
 							forceReplace: true,
 							reloadGroup,
-							previousApi: typeof wrapper.____slothletInternal.impl === "function" ? previousApi?.[key] : undefined,
+							previousApi: previousChild,
 							ownershipBefore,
 							placement
 						});
@@ -8227,8 +8325,9 @@ export class ApiManager extends ComponentBase {
 				}
 
 				if (existingAtKey && resolveWrapper(existingAtKey) !== null) {
-					// Existing wrapper found - collect custom props before any modification
-					const customProps = this._collectCustomProperties(existingAtKey, freshValue);
+					// Existing wrapper found - collect custom props before any modification; the previous
+					// build at this key is the exact record of what this module contributed here (#2138).
+					const customProps = this._collectCustomProperties(existingAtKey, freshValue, this.#previousBuildAt(previousApi, key));
 
 					// Check if the fresh value is an un-materialized lazy wrapper
 					// (subdirectory from buildLazyAPI that hasn't been accessed yet)
@@ -8366,8 +8465,9 @@ export class ApiManager extends ComponentBase {
 			});
 
 			if (existing && resolveWrapper(existing) !== null) {
-				// Collect custom properties from existing wrapper before reload
-				const customProps = this._collectCustomProperties(existing, freshApi);
+				// Collect custom properties from existing wrapper before reload; previousApi is this
+				// module's previous build at this node — the exact record of what it contributed (#2138).
+				const customProps = this._collectCustomProperties(existing, freshApi, previousApi);
 
 				// Conditionally force "replace" mode for reload
 				// forceReplace=true (single-module or first in multi-cache): clear old keys
