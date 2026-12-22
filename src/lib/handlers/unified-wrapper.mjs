@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T08:43:35-08:00 (1797785015)
+ *	@Last modified time: 2026-12-22T04:37:18-08:00 (1797943038)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -795,8 +795,8 @@ function metadataNodeOf(value) {
  * @returns {*} What it returns.
  * @internal
  */
-function dataReadOptions(slothlet) {
-	return M.values.dataReadOptions(slothlet);
+function dataReadOptions(slothlet, readOn = null) {
+	return M.values.dataReadOptions(slothlet, readOn);
 }
 
 /**

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T06:23:02-08:00 (1797949382)
+ *	@Last modified time: 2026-12-22T07:42:20-08:00 (1797954140)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -767,6 +767,40 @@ function runStoredViewFor(slothlet, impl) {
 	if (fronted === null || fronted === undefined || !fronted.____slothletInternal) return null;
 	const parts = filterList(splitText(String(fronted.____slothletInternal.apiPath), "."), Boolean);
 	return runStoredSelfAt(slothlet, parts);
+}
+
+/**
+ * The value the run the code running now is in holds at an api path: what it stored at the path itself, or what the
+ * object it stored higher up holds there (its own record first, then those of the runs it is opened in, the nearest
+ * first). The object is followed down by descriptors only, so no getter runs. Undefined when the run holds nothing at
+ * the path, or the code is in no run with such a record.
+ * @param {object} slothlet - The instance.
+ * @param {string[]} parts - The api path.
+ * @returns {{value: *}|undefined} The value the run holds at the path (undefined for a member it deleted); a function
+ * stands for itself where the path runs through one.
+ * @internal
+ */
+function runStoredAt(slothlet, parts) {
+	const run = runningRecord(slothlet)?.[RUN_SELF];
+	if (run === undefined || run === null || parts.length === 0) return undefined;
+	for (let at = run; at !== undefined && at !== null; at = at.parent) {
+		for (let length = parts.length; length >= 1; length--) {
+			const key = ArrayMethods.join(copyList(parts, 0, length - 1), RUN_PATH_SEPARATOR);
+			const members = MapMethods.get(at.entries, key);
+			const entry = members === undefined ? undefined : MapMethods.get(members, parts[length - 1]);
+			if (entry === undefined) continue;
+			let value = entry.op === "delete" ? undefined : entry.op === "define" ? entry.descriptor?.value : entry.value;
+			for (let index = length; index < parts.length; index++) {
+				if (typeof value === "function") return { value };
+				if (value === null || typeof value !== "object") return undefined;
+				const descriptor = Objects.getOwnPropertyDescriptor(value, parts[index]);
+				if (descriptor === undefined || !Objects.hasOwn(descriptor, "value")) return undefined;
+				value = descriptor.value;
+			}
+			return { value };
+		}
+	}
+	return undefined;
 }
 
 /**
@@ -8315,6 +8349,7 @@ export function RunLayer(Base) {
 					runSelfAt,
 					runStoredSelfAt,
 					runStoredViewFor,
+					runStoredAt,
 					runSelfDelegated,
 					getterCopy: runGetterCopy,
 					snapshotBarrier,

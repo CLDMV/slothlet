@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T11:24:09-08:00 (1797881049)
+ *	@Last modified time: 2026-12-22T07:42:20-08:00 (1797954140)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,7 +34,7 @@ import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, copySourceOf } from "#helpers/composition";
 import { SlothletError } from "#errors";
-import { isFrameworkReservedKey } from "#helpers/reserved-keys";
+import { dataMemberOf, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { isFrameworkInternal, isSlothletProxy } from "#handlers/framework-internals";
 import { isSharedExport } from "#handlers/shared-values";
@@ -175,6 +175,7 @@ let trustedRootOwn,
 	definesOnInstance,
 	liveReceiver,
 	runStoredViewFor,
+	runStoredAt,
 	runSelfDelegated;
 /** The proxy registry's accessors (see `Values.#proxyRegistry`), set when the class is defined. */
 let registeredWrapper, isRegisteredProxy, registerProxy;
@@ -1350,10 +1351,27 @@ function isPrivateFunctionMember(wrapper, prop, value) {
  * left on it, or no node stands there yet (a member of assigned data is built when it is first read).
  * @param {object} slothlet - The instance.
  * @param {string} apiPath - The path.
+ * @param {object|null} [readOn] - The node the read is made on, when the run stored it under the path.
  * @returns {boolean} Whether it is.
  * @private
  */
-function isDataMemberAt(slothlet, apiPath) {
+function isDataMemberAt(slothlet, apiPath, readOn = null) {
+	// The node the read is made on only adds to what the instance's api answers: the instance holds no node for an object a
+	// run stored (#1807), and where this node does not say the path is data the instance decides as it does for any read.
+	if (readOn !== null) {
+		const at = String(readOn.____slothletInternal.apiPath ?? "");
+		if (at !== "") {
+			if (apiPath === at) {
+				if (isDataMemberNode(readOn)) return true;
+			} else if (StringMethods.startsWith(apiPath, `${at}.`)) {
+				if (isDataMemberBelow(readOn, StringMethods.slice(apiPath, at.length + 1))) return true;
+			} else if (StringMethods.startsWith(at, `${apiPath}.`) && nodeAtPath(slothlet, apiPath) === null && holdsAssignedData(readOn)) {
+				// A path above the node is inside the object it holds, unless the run stored something else there (a function).
+				const stored = runStoredAt(slothlet, splitText(apiPath, "."));
+				if (stored === undefined || (stored.value !== null && typeof stored.value === "object")) return true;
+			}
+		}
+	}
 	const node = nodeAtPath(slothlet, apiPath);
 	if (isDataMemberNode(node)) return true;
 	if (node !== null) {
@@ -1369,6 +1387,25 @@ function isDataMemberAt(slothlet, apiPath) {
 }
 
 /**
+ * Whether the member a node's value holds at `rest` is an object member of data: an object or array with no framework
+ * wrapper of its own. Each member is looked up with `dataMemberOf`: an accessor of the object's own gives nothing without
+ * running, but a member the object does not hold itself is read through it, so an accessor it inherits can run.
+ * @param {object} readOn - The node whose value holds the member.
+ * @param {string} rest - The dotted path below the node.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function isDataMemberBelow(readOn, rest) {
+	let value = readOn.____slothletInternal.impl;
+	const names = splitText(rest, ".");
+	for (let index = 0; index < names.length; index++) {
+		if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
+		value = dataMemberOf(value, names[index]);
+	}
+	return value !== null && typeof value === "object" && !isTerminalData(value);
+}
+
+/**
  * The enforcement options of a read of data, per instance: they ask the permission manager for the read (the rules
  * whose level covers it), and tell it which paths above the target are object members of a module's data, so a deny
  * naming one of them exactly covers what it holds.
@@ -1378,18 +1415,18 @@ function isDataMemberAt(slothlet, apiPath) {
 const DATA_READ_OPTIONS = new WeakMap();
 
 /**
- * The enforcement options of a read of data for an instance (see {@link DATA_READ_OPTIONS}).
+ * The enforcement options of a read of data for an instance (see {@link DATA_READ_OPTIONS}). A read made on a node that
+ * may answer for the paths around it gets options of its own, made for that read.
  * @param {object} slothlet - The instance.
+ * @param {object|null} [readOn] - The node the read is made on.
  * @returns {{operation: "read", dataMember: function(string): boolean}} The options.
  * @private
  */
-function dataReadOptions(slothlet) {
+function dataReadOptions(slothlet, readOn = null) {
+	if (readOn !== null) return { operation: "read", dataMember: (apiPath) => isDataMemberAt(slothlet, apiPath, readOn) };
 	let options = WeakMapMethods.get(DATA_READ_OPTIONS, slothlet);
 	if (options === undefined) {
-		options = Objects.freeze({
-			operation: "read",
-			dataMember: (apiPath) => isDataMemberAt(slothlet, apiPath)
-		});
+		options = Objects.freeze({ operation: "read", dataMember: (apiPath) => isDataMemberAt(slothlet, apiPath) });
 		WeakMapMethods.set(DATA_READ_OPTIONS, slothlet, options);
 	}
 	return options;
@@ -3898,6 +3935,7 @@ export function ValuesLayer(Base) {
 					isClassInstance = methods.is.classInstance;
 					snapshotBarrier = methods.run.snapshotBarrier;
 					runStoredViewFor = methods.run.runStoredViewFor;
+					runStoredAt = methods.run.runStoredAt;
 					runSelfDelegated = methods.run.runSelfDelegated;
 					realClass = registered;
 					moduleKey = methods.module.key;
