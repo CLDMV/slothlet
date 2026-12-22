@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T03:42:31-08:00 (1797939751)
+ *	@Last modified time: 2026-12-22T08:23:28-08:00 (1797956608)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -199,4 +199,63 @@ describe.each(getMatrixConfigs())("Permissions > a host listener registered thro
 		expect(runs(), shape).toBe(before + 1);
 		expect(lastResult(), shape).toBe("vault");
 	});
+
+	/** The module-triggered emits, and whether the emit is made inside a run the host opened. */
+	const TRIGGERS = {
+		"a module sets the emit off": async (shape, inRun) => {
+			const fire = () => api.guest.g.emit(shape);
+			await (inRun ? api.slothlet.context.run({ user: "host" }, fire) : fire());
+		},
+		"the host's own emit runs inside a module's call": async (shape, inRun) => {
+			const node = await nodeOf(shape);
+			const fire = () => api.guest.g.callHost(() => node.emit("evt"));
+			await (inRun ? api.slothlet.context.run({ user: "host" }, fire) : fire());
+		}
+	};
+
+	/** The rules a host listener is not held to, under either name the ruling names. */
+	const RULES_SETS = { "guest.** -> vault.**": RULES_VAULT, "bus.** -> vault.**": RULES_BUS_VAULT };
+
+	/** Whether the emit is made inside a run the host opened. */
+	const RUNS = { "outside a run": false, "inside a run": true };
+
+	/** One row of the module-triggered matrix. */
+	const TRIGGER_CASES = Object.keys(TRIGGERS).flatMap((trigger) =>
+		Object.keys(RUNS).flatMap((run) => Object.keys(RULES_SETS).flatMap((rule) => SHAPES.map((shape) => [trigger, run, rule, shape])))
+	);
+
+	/** Wait out the listener's own run once a trigger has fired. */
+	const settle = async () => {
+		while ((globalThis.__registrarHostPending ?? 0) > 0) await new Promise((resolve) => setImmediate(resolve));
+	};
+
+	it.each(TRIGGER_CASES)(
+		"a listener the host registered through the node at top level runs as the host whoever sets the emit off: %s, %s, %s, %s",
+		async (trigger, run, rule, shape) => {
+			await build(RULES_SETS[rule]);
+			await register(shape, "on", listener());
+			const before = runs();
+			await TRIGGERS[trigger](shape, RUNS[run]);
+			await settle();
+			// The host registered it, so it runs as the host: no rule holds it, and the module the emit came from
+			// decides nothing about it.
+			expect(runs(), `${trigger}, ${run}, ${rule}, ${shape}`).toBe(before + 1);
+			expect(lastResult(), `${trigger}, ${run}, ${rule}, ${shape}`).toBe("vault");
+		}
+	);
+
+	it.each(TRIGGER_CASES)(
+		"a listener the host registered through the node inside a module's call runs as the host whoever sets the emit off: %s, %s, %s, %s",
+		async (trigger, run, rule, shape) => {
+			await build(RULES_SETS[rule]);
+			// Registered while the host's own code runs inside a call a module made, synchronously in that call, and
+			// emitted by a module.
+			await api.guest.g.callHost(() => REGISTRARS.on(shape === "plain" ? api.bus.plain : api.bus.lay, listener()));
+			const before = runs();
+			await TRIGGERS[trigger](shape, RUNS[run]);
+			await settle();
+			expect(runs(), `${trigger}, ${run}, ${rule}, ${shape}`).toBe(before + 1);
+			expect(lastResult(), `${trigger}, ${run}, ${rule}, ${shape}`).toBe("vault");
+		}
+	);
 });
