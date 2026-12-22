@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T19:29:49-08:00 (1797996589)
+ *	@Last modified time: 2026-12-22T12:09:57-08:00 (1797970197)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,7 +28,7 @@ import { segmentsOf } from "#helpers/segments";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter } from "#helpers/platform";
-import { isCompositionLayer, isRevokedProxy, layerUnderlying, VALUE_REVOKED } from "#helpers/composition";
+import { isCompositionLayer, isRevokedProxy, layerMethodOriginal, layerMethodShown, layerUnderlying, VALUE_REVOKED } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
@@ -3550,20 +3550,32 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		// view only when inspect is asked to read getters; a hidden member stays hidden, shown only when inspect is
 		// asked for those; a member the reader may not read is left out.
 		let memberRefused = false;
+		// A function member a layer hands out bound to the value under it (#632) is shown as the method it stands
+		// for (#2070), as plain JS shows the member: the bound form prints as `Proxy([Function …])`, where the
+		// member prints `[Function …]`. Nothing of the member runs: the bound form is read off the layer's own
+		// record, as a print reads. What the print holds is a display stand-in for the original, never the
+		// original itself — a reader of the print may not take the module's own function out of it (#632).
+		const shownMemberValue = (value) => {
+			if (util.types.isProxy(value)) {
+				const original = layerMethodOriginal(value);
+				if (typeof original === "function") return layerMethodShown(original);
+			}
+			return value;
+		};
 		const shownMember = (target, key) => {
 			try {
 				let descriptor = Reflect.getOwnPropertyDescriptor(view, key);
 				if (!descriptor) {
 					// A member the view reads but does not describe (a lazy node's prototype accessors keep to the impl,
 					// which the view does not mirror as descriptors) is shown as the read hands it, under the same gate.
-					const read = view[key];
+					const read = shownMemberValue(view[key]);
 					if (read === undefined) return;
 					Reflect.defineProperty(target, key, { __proto__: null, value: read, writable: true, enumerable: true, configurable: true });
 					return;
 				}
 				const member =
 					"value" in descriptor
-						? { __proto__: null, value: view[key], writable: true }
+						? { __proto__: null, value: shownMemberValue(view[key]), writable: true }
 						: { get: descriptor.get && (() => view[key]), set: descriptor.set && ((next) => (view[key] = next)) };
 				Reflect.defineProperty(target, key, { __proto__: null, ...member, enumerable: descriptor.enumerable, configurable: true });
 			} catch (error) {
