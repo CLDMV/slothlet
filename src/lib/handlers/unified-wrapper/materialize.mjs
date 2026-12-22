@@ -53,6 +53,7 @@ import {
 	setToArray,
 	splitText,
 	String,
+	StringMethods,
 	TypeError,
 	WeakMap,
 	WeakMapMethods,
@@ -1232,11 +1233,14 @@ export function MaterializeLayer(Base) {
 			 * @param {boolean} [members=false] - Carry the members a callable node holds beside its function (a callable folder's
 			 *   other files) on a layer over it, as a reload puts a rebuilt node's value on the node it replaces. A build takes the
 			 *   function as it is.
+			 * @param {Map<object, object>|null} [building=null] - The objects being rebuilt for the wrappers above this one on
+			 *   the walk: a member that refers back to one of them (a node's own reference, an ancestor's) is the object
+			 *   rebuilt for it, so the result holds the cycle the value holds and JSON throws its own TypeError for it.
 			 * @returns {*} The reconstructed implementation mirroring original module exports
 			 * @static
 			 * @private
 			 */
-			static _extractFullImpl(wrapper, readMember = null, open = null, members = false) {
+			static _extractFullImpl(wrapper, readMember = null, open = null, members = false, building = null) {
 				if (!wrapper) return null;
 
 				const impl = wrapper.____slothletInternal.impl;
@@ -1282,6 +1286,11 @@ export function MaterializeLayer(Base) {
 				// would drop its prototype, and with it the methods and getters the instance answers.
 				if (isClassInstance(impl)) return impl;
 
+				// A wrapper already on the walk is a member referring back to it: the object being rebuilt for it (#1951).
+				building ??= new Map();
+				const extractFullImpl_onWalk = MapMethods.get(building, wrapper);
+				if (extractFullImpl_onWalk !== undefined) return extractFullImpl_onWalk;
+
 				// Arrays are never depleted (their indices aren't adopted as children), so the impl is the
 				// faithful array. It is copied with its own members and their descriptors, as an array export is
 				// everywhere else (#585 review); members the wrapper holds beside it (sibling files) need a layer.
@@ -1310,6 +1319,7 @@ export function MaterializeLayer(Base) {
 					// not take its place in the serialization (#1554): the copy is held the member the node answers.
 					// An array keeps the older rule: a wrapper-own key beside its elements is a cache the copy already
 					// answers, not a member of the node's own.
+					MapMethods.set(building, wrapper, extractFullImpl_layer);
 					const extractFullImpl_layerHeld = Arrays.isArray(impl) ? null : setFrom(layerHeldKeys(extractFullImpl_layer));
 					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
@@ -1324,9 +1334,13 @@ export function MaterializeLayer(Base) {
 						holdMember(
 							extractFullImpl_layer,
 							key,
-							extractFullImpl_layerChildW ? UnifiedWrapper._extractFullImpl(extractFullImpl_layerChildW, null, null, members) : wrapper[key]
+							extractFullImpl_layerChildW
+								? UnifiedWrapper._extractFullImpl(extractFullImpl_layerChildW, null, null, members, building)
+								: wrapper[key]
 						);
 					}
+					// The entry is the walk's own: a member met again past this layer's subtree is no cycle.
+					MapMethods.delete(building, wrapper);
 					return extractFullImpl_layer;
 				}
 
@@ -1336,6 +1350,7 @@ export function MaterializeLayer(Base) {
 				// the node's checks), where reading it off the emptied impl ran it on an object missing every adopted member.
 				if (readMember) {
 					const serialized = {};
+					MapMethods.set(building, wrapper, serialized);
 					// An own `__proto__` key is data like any other (#1441): assigning it would set the result's prototype
 					// and drop the key, so it is defined instead, with the attributes it is held by.
 					const hold = (key, value, described) => {
@@ -1355,7 +1370,7 @@ export function MaterializeLayer(Base) {
 						const held = Objects.getOwnPropertyDescriptor(holder, key);
 						if ("value" in held && holder === wrapper) {
 							const child = resolveWrapper(held.value);
-							hold(key, child ? UnifiedWrapper._extractFullImpl(child, readMember, null, members) : held.value, held);
+							hold(key, child ? UnifiedWrapper._extractFullImpl(child, readMember, null, members, building) : held.value, held);
 							return;
 						}
 						if ("value" in held) {
@@ -1365,7 +1380,7 @@ export function MaterializeLayer(Base) {
 						const read = readMember(wrapper, key);
 						if (read.withheld) return;
 						const answered = resolveWrapper(read.value);
-						hold(key, answered ? UnifiedWrapper._extractFullImpl(answered, readMember, null, members) : read.value);
+						hold(key, answered ? UnifiedWrapper._extractFullImpl(answered, readMember, null, members, building) : read.value);
 					};
 					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
@@ -1375,11 +1390,14 @@ export function MaterializeLayer(Base) {
 						const key = ofList[ofIndex];
 						if (!isFrameworkReservedKey(key) && !hasOwn(serialized, key) && !hasOwn(wrapper, key)) take(key, impl);
 					}
+					// The entry is the walk's own: a member met again past this wrapper's subtree is no cycle.
+					MapMethods.delete(building, wrapper);
 					return serialized;
 				}
 
 				// For objects, reconstruct by merging remaining ____impl keys with adopted children
 				const extractFullImpl_result = {};
+				MapMethods.set(building, wrapper, extractFullImpl_result);
 				// A node rebuilt from the reconstruction fronts the module's object this one does (#746).
 				if (wrapper.____slothletInternal.moduleObject)
 					WeakMapMethods.set(RECONSTRUCTED_FROM, extractFullImpl_result, wrapper.____slothletInternal.moduleObject);
@@ -1417,7 +1435,9 @@ export function MaterializeLayer(Base) {
 					extractFullImpl_hold(
 						key,
 						held,
-						child ? UnifiedWrapper._extractFullImpl(child, null, open === null ? null : concatLists(open, [wrapper]), members) : held.value
+						child
+							? UnifiedWrapper._extractFullImpl(child, null, open === null ? null : concatLists(open, [wrapper]), members, building)
+							: held.value
 					);
 				}
 				for (let ofIndex = 0, ofList = Reflect.ownKeys(impl); ofIndex < ofList.length; ofIndex++) {
@@ -1436,6 +1456,8 @@ export function MaterializeLayer(Base) {
 					extractFullImpl_result.____childFilePathsPreMaterialize = impl.____childFilePathsPreMaterialize;
 				}
 
+				// The entry is the walk's own: a member met again past this wrapper's subtree is no cycle.
+				MapMethods.delete(building, wrapper);
 				return extractFullImpl_result;
 			}
 
@@ -4039,7 +4061,12 @@ export function MaterializeLayer(Base) {
 					// (`hasOwnProperty`, `toString`, …), which is no export path (#630).
 					const memberExportPaths = sameFileAsParent ? parentInternal.memberExportPaths : null;
 					const recordedMember = memberExportPaths && hasOwn(memberExportPaths, keyName) ? memberExportPaths[keyName] : undefined;
-					if (recordedMember) {
+					// A child under an inline add (#1951) is built under the `synthetic:` sentinel file, which has no export
+					// index to resolve it in: its path is the parent's export path extended by the key, the add's top-level
+					// named exports starting the chain, as a file's exports do.
+					if (typeof childFilePath === "string" && StringMethods.startsWith(childFilePath, "synthetic:")) {
+						childExportPath = concatLists(parentInternal.exportPath ?? [], [keyName]);
+					} else if (recordedMember) {
 						childExportPath = copyList(recordedMember);
 					} else if (sameFileAsParent && parentInternal.exportPath) {
 						childExportPath = originIndex?.resolveExportPath(childFilePath, value) ?? concatLists(parentInternal.exportPath, [keyName]);
