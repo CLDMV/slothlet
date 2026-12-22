@@ -681,8 +681,14 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 			// since the value it is a member of is no export of a file for the walk to extend. Its
 			// classification as a member of the module's data is carried by this mark instead (see
 			// isDataMemberNode), so the read gate judges it as the same member at its own path is judged.
+			// The value the layer holds the member as is kept with it too: a run that saved the node's members before
+			// the member was made a node of saved that value (see captureNode), and the node now answering it is the
+			// same member, as a node made of the member before the run started would be.
 			const wrappedInternal = resolveWrapper(wrapped)?.____slothletInternal;
-			if (wrappedInternal) wrappedInternal.layerHeldMember = true;
+			if (wrappedInternal) {
+				wrappedInternal.layerHeldMember = true;
+				wrappedInternal.layerSource = original ?? value;
+			}
 			// The node is held the way the ordinary path holds an adopted member: a member the value under the
 			// layer holds as its own is the member's own on the wrapper, so the gates' walk (a node at a path is
 			// found through the wrapper's own members) reaches it and the member's rules govern what is read
@@ -727,6 +733,60 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 	)
 		return moduleProxyMemberStandIn(makerOf(wrapper), wrapper, code);
 	return value;
+}
+
+/**
+ * The node a description of a member holds, for a member the node makes a node of when it is read: one the composition
+ * layer over a module's value holds (see {@link layerMemberOut}), or one the node's value holds that a read makes a child
+ * node of. Nothing is checked for the description itself: the read of what the node holds is gated when it is made, and
+ * the call of the node when it runs, as for the eager node, which made the member's node when it loaded. Undefined for
+ * any other member (an accessor, a primitive, a built-in data object, a member handed out as itself, a module's own
+ * Proxy's), for a member whose read is refused, which the description then decides as before, and for a description
+ * the host or slothlet itself takes, or one taken while the permission system is off, which nothing checks.
+ * @param {UnifiedWrapper} wrapper - The node described.
+ * @param {string|symbol} prop - The member's key.
+ * @param {PropertyDescriptor|null|undefined} implDescriptor - How the node's value holds the member, if it holds it itself.
+ * @param {object|null} kept - The access kept for the check, as the description holds it.
+ * @param {object|null} access - The access the description is part of.
+ * @param {function(): *} readNode - Reads the member through the node, for whoever the description is made for.
+ * @returns {object|Function|undefined} The member's node, or undefined.
+ * @private
+ */
+function describedMemberNode(wrapper, prop, implDescriptor, kept, access, readNode) {
+	// Only a description module code takes, with the permission system on: what it is handed is checked when used. The
+	// host and slothlet's own walks (a removal asking whether the node holds a member) are handed what the value holds,
+	// as before, and make no node.
+	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
+	if (!permissionManager || !permissionManager.isEnabled()) return undefined;
+	if (!kept && !wrapper.____slothlet.contextManager?.getCallerIdentity?.(wrapper.____slothlet.instanceID)?.currentWrapper) return undefined;
+	if (!("value" in implDescriptor) || typeof prop !== "string") return undefined;
+	const value = implDescriptor.value;
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined;
+	if (resolveWrapper(value) !== null || isTerminalData(value) || isErrorValue(value)) return undefined;
+	const impl = wrapper.____slothletInternal.impl;
+	if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return undefined;
+	if (isCompositionLayer(impl)) {
+		// Only a member the value under the layer holds as its own data, which the eager node holds as its own member.
+		if (isModuleProxy(impl) || !("value" in (Objects.getOwnPropertyDescriptor(layerUnderlying(impl), prop) ?? {}))) return undefined;
+		const handed = layerMemberOut(wrapper, prop, value, kept, access, false, true);
+		return resolveWrapper(handed) === null ? undefined : handed;
+	}
+	// A module's own Proxy, and a member a function holds that is no child of its node, are handed out as themselves.
+	if (util.types.isProxy(impl) || util.types.isProxy(value)) return undefined;
+	if (typeof impl === "function" && !FunctionMethods.call(PrototypeFunctions.Object.propertyIsEnumerable, impl, prop)) return undefined;
+	if (typeof impl === "object" && holdsDataKind(impl)) return undefined;
+	if (!hasOwn(impl, prop)) return undefined;
+	// The read makes the member's node and keeps it on the node, as the eager node keeps the member it adopted: the
+	// description holds what the node now holds.
+	try {
+		readNode();
+	} catch (error) {
+		if (error?.code === "PERMISSION_DENIED") return undefined;
+		throw error;
+	}
+	const held = Objects.getOwnPropertyDescriptor(wrapper, prop);
+	const node = held !== undefined && "value" in held ? resolveWrapper(held.value) : null;
+	return node !== null && node !== wrapper ? held.value : undefined;
 }
 
 /**
@@ -4514,6 +4574,14 @@ export function TrapsLayer(Base) {
 								if (held !== undefined && "value" in held && held.writable && !held.configurable)
 									implDescriptor = { __proto__: null, ...implDescriptor, configurable: false };
 							}
+						}
+						// A member the node makes a node of when it is read is described holding that node, as the eager node, which
+						// made it when it loaded, describes it: what the node holds is read under the rules when it is read, and
+						// its call is checked when it is made, whichever route handed it out. In lazy mode the member may not have
+						// been read yet, so the description makes the node the read would make.
+						if (implDescriptor != null && !engineCheck) {
+							const made = describedMemberNode(wrapper, prop, implDescriptor, kept, access, readNode);
+							if (made !== undefined) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: made });
 						}
 						// A member holding the module's code is described only to a caller that may call the node, as reading it
 						// is checked (#632).

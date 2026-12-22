@@ -4039,7 +4039,8 @@ function registerFrameworkMemberCopy(copy, member) {
 
 /**
  * Whether a value read through a node now is the member a node's saved version holds: the same child node (or a view of
- * it), the node fronting the same object, or the same value.
+ * it), the node fronting the same object, the node made of the member a composition layer held as that value, or the
+ * same value.
  * @param {*} live - What the node hands out now.
  * @param {*} held - What the version holds.
  * @returns {boolean} True when they are one.
@@ -4056,7 +4057,12 @@ function sameSnapshotMember(live, held) {
 	const heldWrapper = nodeWrapperOf(held);
 	if (heldWrapper !== null) return heldWrapper === liveWrapper;
 	const internal = liveWrapper.____slothletInternal;
-	return internal.impl === held || internal.sourceValue === held || internal.moduleObject === held;
+	if (internal.impl === held || internal.sourceValue === held || internal.moduleObject === held) return true;
+	// A member a composition layer held, made a node of after the version was saved: the version saved the value the
+	// layer held it as, which a stand-in or a wrapper of slothlet's the layer read it through stands for as well.
+	const source = internal.layerSource;
+	if (source === undefined || source === null) return false;
+	return source === held || standsForSameValue(source, held);
 }
 
 /**
