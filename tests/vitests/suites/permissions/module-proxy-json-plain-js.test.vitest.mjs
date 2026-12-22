@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T10:55:49-08:00 (1797792949)
+ *	@Last modified time: 2026-12-20T21:52:14-08:00 (1797832334)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,8 +30,9 @@
  * not, reads `deep.x` of what `box` holds after a reload (`api.slothlet.reload()` or `api.slothlet.api.reload()`) as
  * before it, and so does the host.
  *
- * `util.inspect` of `px` made by a module prints each member as a plain object holding them prints it, a member beneath a
- * path its rules refuse left out; the host's prints the api node itself, as Node prints a Proxy over an empty target.
+ * `util.inspect` of `px` made by a module prints what Node prints of the Proxy itself, nothing of the module's run; a
+ * member beneath a path its rules refuse shows instead the members the rules let the reader read. The host's print is
+ * the api node itself, as Node prints a Proxy over an empty target.
  *
  * Each answer is the one a plain-JS twin gives: the same Proxy built again and serialized directly. Eager and lazy; async
  * and live; hooks on and off; permissions off, and on with no rules and with a rule denying another path.
@@ -260,15 +261,14 @@ describe.each(CONFIGS)("a member of a module's own Proxy held on another node ($
 
 describe.each(CONFIGS)("util.inspect of a module's own Proxy ($mode, $runtime, hooks $hooks)", (config) => {
 	describe.each(Object.entries(PERMISSIONS))("%s", (_label, permissions) => {
-		it("a module sees each member as a plain object holding them shows it, the host the node over an empty target", async () => {
+		it("a module sees the print Node makes of the Proxy itself, the host the node over an empty target", async () => {
 			await boot(config, permissions);
-			const plain = { ...held() };
-			expect(await api.user.inspected("px")).toBe(inspect(plain));
+			expect(await api.user.inspected("px")).toBe(inspect(held()));
 			expect(inspect(api.px)).toBe(inspect(new Proxy({}, {})));
 		});
 	});
 
-	it("a module sees a member beneath a path its rules refuse left out", async () => {
+	it("a module sees a member beneath a path its rules refuse left out, at the floor of the listing", async () => {
 		await boot(config, {
 			mode: "on",
 			policy: "allow",
@@ -277,6 +277,12 @@ describe.each(CONFIGS)("util.inspect of a module's own Proxy ($mode, $runtime, h
 				{ caller: "user.**", target: "px.o.deep.**", effect: "deny" }
 			]
 		});
+		// The tally is read through the module's own copy of the shapes module, which is where the node's handler
+		// counts: emptied in place, so the reads this inspect makes are the ones seen.
+		await api.user.reset("px");
 		expect(await api.user.inspected("px")).toBe(inspect({ o: {} }));
+		// The floor of the listing: `ownKeys` of the Proxy, and one read of the member it shows. The await's own
+		// `then` lookup is the language's interop read, counted beside them.
+		expect(await api.user.reads("px")).toEqual({ then: 1, o: 1 });
 	});
 });

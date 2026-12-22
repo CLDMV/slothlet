@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:33:30-08:00 (1797737610)
+ *	@Last modified time: 2026-12-20T21:52:13-08:00 (1797832333)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,10 +21,12 @@
 import { touchNode } from "../../lib/touch.mjs";
 
 /**
- * Await the Proxy's node, then touch it by the route (see `touchNode` in `lib/touch.mjs`).
- * @param {string} route - The route, or "await".
+ * Await a Proxy node of this tree, then touch it by the route (see `touchNode` in `lib/touch.mjs`). One argument
+ * touches `rpx`; two name the node first.
+ * @param {string} name - The node, or the route when the node is `rpx`.
+ * @param {string} [route] - The route, when the node is named.
  * @returns {Promise<string>} "answered", or the error's code.
  */
-export async function touch(route) {
-	return touchNode("rpx", route);
+export async function touch(name, route) {
+	return route === undefined ? touchNode("rpx", name) : touchNode(name, route);
 }

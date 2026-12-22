@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T13:05:03-08:00 (1797800703)
+ *	@Last modified time: 2026-12-20T21:52:14-08:00 (1797832334)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -36,11 +36,12 @@
  * record up to the await to what the same load records when it runs in the background (`loader.materialize`) with no
  * reader at all, and the record after the await to nothing. Eager and lazy; async and live; before and after the first load.
  *
- * A reader the rules allow is answered as plain JavaScript answers the plain Proxy: for `in` and the extensibility
- * question the record is the one the same operation on a fresh plain Proxy with the same target and the same noting
- * handler records, and the writes run the Proxy's own `set`, `defineProperty` and `deleteProperty` traps as the same
- * write on the plain Proxy runs them. The prototype and `instanceof` are answered from the Proxy — an object Proxy
- * reports `Object.prototype`, one over a class instance the class's — without the count pinned here.
+ * A reader the rules allow is answered as plain JavaScript answers the plain Proxy: for every route the record is the
+ * one the same operation on a fresh plain Proxy with the same target and the same noting handler records — one ask of
+ * each kind the plain Proxy runs, no more (a read, a description, a listing with one descriptor per key, the
+ * serialization, the string conversion's three lookups, the prototype, the extensibility question, the writes). The
+ * prototype and `instanceof` are answered from the Proxy — an object Proxy reports `Object.prototype`, one over a
+ * class instance the class's — with the count pinned here.
  */
 import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
@@ -78,7 +79,7 @@ const AWAITED = "awaited";
 const PLAIN_THEN = ["get:then"];
 
 /** The routes a read of the node is, which a reader refused the call is refused. @type {string[]} */
-const REFUSED_READS = ["read", "has", "descriptor", "keys", "json", "string", "instanceof", "prototype"];
+const REFUSED_READS = ["read", "has", "descriptor", "keys", "json", "string", "instanceof", "prototype", "extensible"];
 
 /** The routes a write to the node is, which the write rules decide. @type {string[]} */
 const WRITES = ["remove", "assign", "define"];
@@ -87,7 +88,21 @@ const WRITES = ["remove", "assign", "define"];
 const WRITE_TRAPS = { remove: "deleteProperty:a", assign: "set:a", define: "defineProperty:a" };
 
 /** The routes whose record is the plain Proxy's own, held to the same operation on a fresh twin. @type {string[]} */
-const PLAIN_RECORDS = ["has"];
+const PLAIN_RECORDS = [
+	"read",
+	"has",
+	"descriptor",
+	"keys",
+	"json",
+	"string",
+	"instanceof",
+	"prototype",
+	"extensible",
+	"remove",
+	"assign",
+	"define",
+	"inspect"
+];
 
 /**
  * The target each plain twin stands over: the same shape the fixtures' targets have.
@@ -303,4 +318,48 @@ describe.each(CONFIGS)("a reader the rules allow runs the traps the plain Proxy 
 			expect(calls.slice(mark + 1)).toContain("getPrototypeOf");
 		}
 	);
+});
+
+describe.each(CONFIGS)("the module closes its own Proxy's target ($mode, $runtime)", (config) => {
+	it("the extensibility ask runs the Proxy's isExtensible once per ask, for the module and the host", async () => {
+		const base = resolve("api_tests/api_test_module_proxy_traps/extensible-api");
+		const api = await boot(config, base, [deny("nothing.here")]);
+		await api.user;
+		if (config.mode === "lazy") await api.xpx;
+		// Open, the module's ask of the node runs the Proxy's isExtensible once, and answers what it says.
+		reset();
+		expect(await api.user.touch("xpx", "extensible")).toBe("answered");
+		expect(calls.slice(calls.indexOf(AWAITED) + 1)).toEqual(["isExtensible"]);
+		// The host's own ask of the node runs it once too, as the reader's ask does.
+		reset();
+		expect(Object.isExtensible(api.xpx)).toBe(true);
+		expect([...calls]).toEqual(["isExtensible"]);
+		// The module closes its own target: no trap of the Proxy runs for it.
+		reset();
+		expect(await api.user.touch("xpx", "close")).toBe("answered");
+		expect(calls.some((entry) => entry === "isExtensible" || entry === "preventExtensions")).toBe(false);
+		// After it, the module's ask runs the Proxy's isExtensible once, which answers false, and the shells are
+		// brought in step with it: the first ask settles them, which lists the Proxy's members, asks each one's
+		// descriptor and its prototype once, as the module; a second ask runs the Proxy's isExtensible alone, one
+		// run per ask.
+		reset();
+		expect(await api.user.touch("xpx", "extensible")).toBe("answered");
+		expect(calls.slice(calls.indexOf(AWAITED) + 1)).toEqual([
+			"isExtensible",
+			"ownKeys",
+			"getOwnPropertyDescriptor:v",
+			"getOwnPropertyDescriptor:a",
+			"getPrototypeOf"
+		]);
+		reset();
+		expect(await api.user.touch("xpx", "extensible")).toBe("answered");
+		expect(calls.slice(calls.indexOf(AWAITED) + 1)).toEqual(["isExtensible"]);
+		// The host's ask after the close answers false, the Proxy asked once per ask, as the module's does.
+		reset();
+		expect(Object.isExtensible(api.xpx)).toBe(false);
+		expect([...calls]).toEqual(["isExtensible"]);
+		reset();
+		expect(Object.isExtensible(api.xpx)).toBe(false);
+		expect([...calls]).toEqual(["isExtensible"]);
+	});
 });

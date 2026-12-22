@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T00:30:27-08:00 (1797755427)
+ *	@Last modified time: 2026-12-20T21:52:13-08:00 (1797832333)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1239,7 +1239,10 @@ export function MaterializeLayer(Base) {
 
 				// A class instance is not adopted (#589), so it is intact too. Rebuilding it as a plain object
 				// would drop its prototype, and with it the methods and getters the instance answers.
-				if (isClassInstance(impl)) return impl;
+				// Whether a value is a class instance reads its prototype, which a module's own Proxy answers with
+				// its trap (#1436): not asked of one — a Proxy is never adopted as a class instance, and the layer
+				// copy below keeps what the Proxy answers as it answers it.
+				if (!wrapper.___holdsModuleProxy() && isClassInstance(impl)) return impl;
 
 				// Arrays are never depleted (their indices aren't adopted as children), so the impl is the
 				// faithful array. It is copied with its own members and their descriptors, as an array export is

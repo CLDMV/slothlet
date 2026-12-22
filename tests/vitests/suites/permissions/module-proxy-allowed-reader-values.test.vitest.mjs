@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T19:04:26-08:00 (1797822266)
+ *	@Last modified time: 2026-12-20T21:52:14-08:00 (1797832334)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -38,7 +38,8 @@
  *
  * Under rules that deny the module the read of `o` and the call of `f`, the read beneath `o` and every call of `f` are
  * refused wherever it reads them, before and after a module no rule refuses read them first, `v` is read, and `o` is left
- * out of the listing and of `JSON.stringify`. `util.inspect` reads each member it shows once (docs/PERMISSIONS.md).
+ * out of the listing and of `JSON.stringify`. `util.inspect` of it is the members, at the floor of `ownKeys` and one
+ * read per member shown (docs/PERMISSIONS.md).
  *
  * `ps` answers `m` as a primitive and, once its serialization row arms it, as an object holding `secret` on alternate
  * reads: under a rule denying `ps.m.secret`, each `JSON.stringify` of it reads `m` once and writes what that read
@@ -71,14 +72,14 @@ const NODES = { pa: "a", pb: "b", pc: "c", pk: "d", pf: "e", pg: "g", ph: "h", p
 const REFUSED_NODES = ["pa", "pb", "pc", "pk", "pf", "pg", "pi"];
 
 /**
- * How many reads of `v` `util.inspect` of each node makes (docs/PERMISSIONS.md): it shows each member as the reader's rules
- * let it read it, so it reads each member it shows, at each depth it shows, once through the `get` trap that answers it
- * (`ph`'s `o` is a Proxy holding a `v` of its own; `pj`'s members are Proxies counting every read, the lookup of
- * `util.inspect.custom` the print makes of each included), where Node prints a bare Proxy's target and runs no trap. A
- * getter of the target the `get` trap reads through (`pi`) is shown as a getter, and not run.
+ * How many reads of `v` `util.inspect` of each node makes where a rule refuses a path beneath it (docs/PERMISSIONS.md):
+ * the print is then the members, at the floor of `ownKeys` and one read per member shown, through the `get` trap that
+ * answers it — a member a rule refuses is left out by the read that would show it, and one shown that is itself a
+ * Proxy (`ph`'s `o`, `pj`'s members) prints as Node prints the Proxy, which runs no trap. Where no rule refuses
+ * anything of the node or beneath it, the print is the raw Proxy's own and reads nothing.
  * @type {Object<string, number>}
  */
-const INSPECT_READS = { pa: 1, pb: 1, pc: 1, pk: 1, pf: 1, pg: 1, ph: 2, pi: 0, pj: 9 };
+const INSPECT_READS = { pa: 1, pb: 1, pc: 1, pk: 1, pf: 1, pg: 1, ph: 1, pi: 1, pj: 3 };
 
 /** The reads every node answers as its plain-JS twin does: all but the print (see {@link INSPECT_READS}). @type {string[]} */
 const TWIN_READS = Object.keys(READS).filter((read) => read !== "v reads by inspect");
@@ -178,7 +179,11 @@ describe.each(CONFIGS)(
 			it.each(Object.keys(NODES).flatMap((name) => Object.keys(PLACES).map((where) => [name, where])))(
 				"%s printed %s reads each member it shows once",
 				async (name, where) => {
-					expect(await PLACES[where](api, name, "v reads by inspect")).toBe(INSPECT_READS[name]);
+					// Where no rule refuses anything of the node or beneath it, the print is what Node makes of the raw
+					// Proxy itself, which runs no trap of it: it reads nothing. Where a rule refuses a path beneath the
+					// node, the print is the members, at the floor of `ownKeys` and one read per member shown
+					// (docs/PERMISSIONS.md).
+					expect(await PLACES[where](api, name, "v reads by inspect")).toBe(rules === "another path denied" ? 0 : INSPECT_READS[name]);
 				}
 			);
 		});

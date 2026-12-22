@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:58:34-08:00 (1797807514)
+ *	@Last modified time: 2026-12-20T21:52:12-08:00 (1797832332)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -103,6 +103,7 @@ let trustedRootOwn,
 	selfWriteHasStanding,
 	ACTING_FOR,
 	FRAMEWORK_MEMBERS,
+	PROTOCOL_SYMBOLS,
 	SELF_FRAMEWORK_ROOTS,
 	isTerminalData,
 	dataReadOptions,
@@ -1259,6 +1260,9 @@ function enforceRead(wrapper, prop, resolvedValue, callerOverride, kept = null, 
 	if (!isTerminalData(resolvedValue) && !isPrivateFunctionMember(wrapper, prop, resolvedValue)) return;
 	// A function's own `name` and `length` are read as plain JS reads them, whatever the rules say of the function.
 	if (isBuiltinFunctionMember(wrapper, prop)) return;
+	// A protocol symbol is the language's own read of the value, never a member of it (#1436): the engine reads one
+	// of a node whatever the rules say of its members, as it reads the node itself.
+	if (typeof prop === "symbol" && SetMethods.has(PROTOCOL_SYMBOLS, prop)) return;
 
 	const targetPath = memberPathOf(wrapper, prop);
 	const decision = readGateDecision(wrapper, targetPath, callerOverride, kept, access, null, "read", moduleOnly);
@@ -1842,6 +1846,21 @@ function hasOwnMember(wrapper, prop) {
 	// the function's own `name` or `length`), not the function's built-in (#585 review).
 	if (typeof impl === "function" && isCompositionLayer(impl) && ArrayMethods.includes(layerHeldKeys(impl), prop)) return true;
 	if (Arrays.isArray(impl)) return isArrayMember(impl, prop) && hasOwn(impl, prop);
+	// Whether a module's own Proxy holds the member is not asked of it (#1436): the question is slothlet's own, and
+	// `hasOwnProperty` of a Proxy runs its `getOwnPropertyDescriptor`. It is answered from the record of what the
+	// build adopted from the Proxy, which is what the Proxy held as its own when the node was made, and still
+	// holds while the wrapper's member is the value adopted under it.
+	if (wrapper.___holdsModuleProxy()) {
+		const adopted = internal.proxyAdopted;
+		if (!(adopted instanceof Map) || !MapMethods.has(adopted, prop)) return false;
+		const descriptor = Objects.getOwnPropertyDescriptor(wrapper, prop);
+		return (
+			descriptor !== undefined &&
+			"value" in descriptor &&
+			descriptor.value === MapMethods.get(adopted, prop) &&
+			resolveWrapper(descriptor.value)?.____slothletInternal?.mountedOver !== true
+		);
+	}
 	return impl !== null && typeof impl === "object" && hasOwn(impl, prop);
 }
 
@@ -2946,6 +2965,7 @@ export function RulesLayer(Base) {
 					layerMemberOut = methods.traps.layerMemberOut;
 					capturedViewShadows = methods.captured.viewShadows;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
+					PROTOCOL_SYMBOLS = methods.views.protocolSymbols;
 					hasOwn = methods.has.own;
 					HOST_READER = methods.views.HOST_READER;
 					PINNED_CODE_MEMBERS = methods.views.PINNED_CODE_MEMBERS;

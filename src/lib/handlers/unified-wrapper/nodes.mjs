@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T15:53:47-08:00 (1797724427)
+ *	@Last modified time: 2026-12-20T21:52:12-08:00 (1797832332)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1163,7 +1163,9 @@ const MAKERS = new WeakMap();
  */
 const nodesShared = {
 	__proto__: null,
-	heldPrototypeRead: null
+	heldPrototypeRead: null,
+	readerExtensibleAsk: null,
+	internalExtensibleAsk: null
 };
 
 /**
@@ -2540,7 +2542,11 @@ export function NodesLayer(Base) {
 				const exported = wrapper.___exportedInstanceClass();
 				if (exported !== null)
 					return WeakRefMethods.deref(MapMethods.get(WeakMapMethods.get(FUNCTION_NODES, wrapper.____slothlet), exported));
-				if (internal.deferChildAdopt || (EventEmitter && inherits(internal.impl, EventEmitter))) return null;
+				// A node holding a module's own Proxy fronts no instance of a class of the module's: the Proxy is the value,
+				// and its prototype is what it reports (see the node's `getPrototypeOf` trap, #1436). Walking the impl's chain
+				// would run the module's traps for slothlet's own question.
+				if (internal.deferChildAdopt || wrapper.___holdsModuleProxy() || (EventEmitter && inherits(internal.impl, EventEmitter)))
+					return null;
 				return instanceClassNode(wrapper);
 			}
 

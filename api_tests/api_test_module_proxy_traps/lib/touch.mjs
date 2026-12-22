@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T10:55:48-08:00 (1797792948)
+ *	@Last modified time: 2026-12-20T21:52:13-08:00 (1797832333)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,7 +53,8 @@ const ROUTES = {
 		Object.defineProperty(node, "a", { __proto__: null, value: 3, writable: true, enumerable: true, configurable: true });
 		return "defined";
 	},
-	inspect: (node) => inspect(node)
+	inspect: (node) => inspect(node),
+	close: (node) => node.close()
 };
 
 export { ROUTES };

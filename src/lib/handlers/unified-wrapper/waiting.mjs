@@ -1456,17 +1456,17 @@ export function WaitingLayer(Base) {
 											typeof current.____slothletInternal.impl === "object" &&
 											util.types.isProxy(current.____slothletInternal.impl)
 										) {
-												// Delegate this chainProp and all remaining to custom proxy. The member the composition
-												// layer hands out is made a node of, as the get trap answers it, read for the reader
-												// the chain was read by as a call of the node (#632), and the chain's remaining hops run
-												// as plain reads of what the Proxy handed back, as eager's do.
-												let result = readOnBehalf(__readGateCaller ?? null, () =>
-													layerMemberOut(current, chainProp, current.___readImplMember(chainProp), null, null, true)
-												);
-												// What the Proxy hands back is still the member the reader read at the node's path, so the
-												// read gate eager applies to the same read (a view's handOut) applies here: a member the
-												// rules deny is refused once the folder the read loads has loaded (#1494).
-												enforceRead(current, chainProp, result, __readGateCaller);
+											// Delegate this chainProp and all remaining to custom proxy. The member the composition
+											// layer hands out is made a node of, as the get trap answers it, read for the reader
+											// the chain was read by as a call of the node (#632), and the chain's remaining hops run
+											// as plain reads of what the Proxy handed back, as eager's do.
+											let result = readOnBehalf(__readGateCaller ?? null, () =>
+												layerMemberOut(current, chainProp, current.___readImplMember(chainProp), null, null, true)
+											);
+											// What the Proxy hands back is still the member the reader read at the node's path, so the
+											// read gate eager applies to the same read (a view's handOut) applies here: a member the
+											// rules deny is refused once the folder the read loads has loaded (#1494).
+											enforceRead(current, chainProp, result, __readGateCaller);
 											for (let i = __chainIndex + 1; i < propChain.length; i++) {
 												if (result === null || result === undefined) return undefined;
 												result = result[propChain[i]];
