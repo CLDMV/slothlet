@@ -1672,6 +1672,35 @@ function answerNodesBelow(wrapper, found = new Set()) {
 }
 
 /**
+ * Whether the value a node holds (the value under a composition layer, for a layer) holds `key` as its own plain object
+ * or array (not a Proxy, not a class instance), as the node made of that member is classified once a read makes it.
+ * @param {object|null} parent - The node's wrapper, or null.
+ * @param {string} key - The member's key.
+ * @returns {boolean} Whether it does.
+ * @private
+ */
+function heldAsPlainData(parent, key) {
+	const impl = parent?.____slothletInternal?.impl;
+	if (impl === null || impl === undefined || (typeof impl !== "object" && typeof impl !== "function")) return false;
+	const holder = isCompositionLayer(impl) ? layerUnderlying(impl) : impl;
+	if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return false;
+	// A module's own Proxy is asked as a listing of the node asks it (it describes each key the node lists); one whose
+	// trap throws holds nothing this can tell.
+	let described;
+	try {
+		described = Objects.getOwnPropertyDescriptor(holder, key);
+	} catch {
+		return false;
+	}
+	if (described === undefined || !("value" in described)) return false;
+	const value = described.value;
+	if (value === null || typeof value !== "object" || util.types.isProxy(value) || resolveWrapper(value) !== null) return false;
+	if (Arrays.isArray(value)) return true;
+	const prototype = Objects.getPrototypeOf(value);
+	return prototype === Objects.prototype || prototype === null;
+}
+
+/**
  * Whether the path is an object member of a module's data: the node standing there is one (see {@link isDataMemberNode}),
  * or it lies beneath an object the host assigned to the api after it was built, whatever flags its own construction
  * left on it, or no node stands there yet (a member of assigned data is built when it is first read).
@@ -1690,6 +1719,14 @@ function isDataMemberAt(slothlet, apiPath) {
 		if (held.isCallable || held.impl === null || typeof held.impl !== "object" || isTerminalData(held.impl)) return false;
 	}
 	const segments = splitText(String(apiPath), ".");
+	// A member no read has made a node of yet (lazy mode reaches one before its first read) is the member the node above
+	// holds: a plain object or array its value holds as its own is the data member its node is classified as once made.
+	if (
+		node === null &&
+		segments.length > 1 &&
+		heldAsPlainData(nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, segments.length - 1), ".")), segments[segments.length - 1])
+	)
+		return true;
 	for (let length = segments.length - 1; length >= 1; length--) {
 		const above = nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, length), "."));
 		if (above !== null && holdsAssignedData(above)) return true;
