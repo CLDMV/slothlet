@@ -710,6 +710,18 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 		else Objects.setPrototypeOf(node, payload);
 		// The change is noted with the state the node was built with, read before it lands (#1132).
 		if (noted && changed(before, memberState())) noteRuntimeChange(holder, prop, before ?? undefined);
+		// A change that created the member records it as its writer's creation (#2014): it was made through a
+		// stand-in whose node had not loaded, so it lands inside the load, where the placing trap's own recording
+		// does not run. One that only changed or removed an existing member creates nothing, and a change that was
+		// never captured (one the node's own traps recorded as it was made) reaches the placing trap instead.
+		if (noted && before === null && change.writer !== undefined && (op === "set" || op === "defineProperty")) {
+			const apiManager = wrapper.____slothlet.handlers.apiManager;
+			apiManager?.recordStandInCreation?.(
+				filterList(concatLists([holder.____slothletInternal.apiPath], [String(prop)]), Boolean),
+				change.writer,
+				payload
+			);
+		}
 		return true;
 	}
 	if (op === "set") return Reflect.set(node, prop, payload);

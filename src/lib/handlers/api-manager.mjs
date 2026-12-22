@@ -14,6 +14,10 @@
  */
 
 /**
+||||||| parent of 3d27624df (fix: a full reload keeps a created member's entry under the module that took its slot)
+ */
+
+/**
  * @fileoverview Hot reload handlers for adding, removing, and reloading API components at
  * runtime using class-based architecture.
  * @module @cldmv/slothlet/handlers/api-manager
@@ -1735,7 +1739,41 @@ export class ApiManager extends ComponentBase {
 		const owner = this.slothlet.baseModuleID ?? null;
 		if (!ownership || owner === null || parts.length === 0 || SetMethods.has(FRAMEWORK_ROOT_SEGMENTS, parts[0])) return null;
 		if (ownership.getCurrentOwner(ArrayMethods.join(parts, ".")) !== null || this.#memberAt(parts).exists) return null;
+		// A path an api.add operation landed at or above is inside the module that add mounted: the write lands in that
+		// module's own standing, where the node's adoption decides, not a record of the host's (#2014). Without this, a
+		// host write inside such a module's subtree survives the module's removal as the root module's creation, and the
+		// restore puts a ghost node back. The build's own mounts record no operation, so a write below one — the shape
+		// the reload's carry of a created entry exists for (#2014) — still records.
+		if (this.#addedOverPath(parts)) return null;
 		return { owner, created: true };
+	}
+
+	/**
+	 * Whether the nearest registered ancestor of `parts` is a module an `api.add` operation mounted: an add's landing
+	 * path is where the added module's own standing begins, and every path below it is its subtree, so the write
+	 * lands in that module's own standing and the node's adoption decides (#2014). The build's own mounts record no
+	 * operation, so a write below one still records — the shape the reload's carry of a created entry exists for
+	 * (#2014). A module whose entries the registry no longer holds (removed) leaves its paths fresh, so a write there
+	 * records, as a root-level one does.
+	 * @param {string[]} parts - Segments of the api path written.
+	 * @returns {boolean} Whether the path stands in a module an add mounted.
+	 * @private
+	 */
+	#addedOverPath(parts) {
+		const ownership = this.slothlet.handlers.ownership;
+		for (let length = parts.length - 1; length > 0; length--) {
+			const at = ArrayMethods.join(copyList(parts, 0, length), ".");
+			if (ownership.getPathHistory(at).length === 0) continue;
+			const history = this.state.operationHistory;
+			for (let index = history.length - 1; index >= 0; index--) {
+				const operation = history[index];
+				if (operation?.type !== "add") continue;
+				const landed = String(operation.apiPath ?? "");
+				if (landed === at || StringMethods.startsWith(at, `${landed}.`)) return true;
+			}
+			return false;
+		}
+		return false;
 	}
 
 	/**
@@ -1777,6 +1815,47 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Record the member a write through a stand-in created, once the write lands on the node it waited for (#2014).
+	 * The write was made while the node had not loaded, so it lands inside the load, where the write path's own
+	 * recording (the placing trap, {@link ApiManager#recordCreated}) does not run; the writer is the one the change
+	 * was captured with, so the member is the writer's creation whoever loaded the node. The module that owns a
+	 * created member is its writer's own mount, as {@link ApiManager#writeOwnerOf} reads it, and the root module's
+	 * for a host write.
+	 *
+	 * @param {string[]} parts - Segments of the api path the write created.
+	 * @param {object|null|undefined} writer - The module's wrapper the change was captured with, or null for a
+	 *   host write; undefined for a change that was never captured (one the node's own traps recorded instead).
+	 * @param {*} value - The value the write stored.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * apiManager.recordStandInCreation(["p", "counter"], null, 1);
+	 */
+	recordStandInCreation(parts, writer, value) {
+		if (writer === undefined) return;
+		const ownership = this.slothlet.handlers.ownership;
+		if (!ownership) return;
+		// The same own-standing check a write through the node makes: the writer records a creation only where it
+		// stands in its own standing. A module writing into another module's subtree records nothing there — the
+		// member belongs to the subtree it lands in, as a write through the loaded node answers (#2014) — and a host
+		// write records nothing below a module an api.add mounted, where the node's adoption decides (see
+		// {@link ApiManager#hostWriteOwnerOf}). The member the write made already stands, so the host's own
+		// existence-and-owner checks do not apply here.
+		let moduleID;
+		if (writer === null) {
+			if (this.#addedOverPath(parts)) return;
+			moduleID = this.slothlet.baseModuleID ?? null;
+		} else {
+			if (!this.ownsPath(parts, writer)) return;
+			const callerPath = String(writer.____slothletInternal?.apiPath ?? "");
+			moduleID = callerPath ? (ownership.getCurrentOwner(callerPath)?.moduleID ?? null) : null;
+		}
+		if (moduleID === null) return;
+		this.recordCreated(parts, moduleID, value);
+	}
+
+	/**
 	 * Keep, after a full reload, the owner a module had for the members it created at runtime that the reload keeps
 	 * (#707): each `created` ownership entry the replaced tree's ownership held at one of `paths`, or below one, is
 	 * registered again, so the member stays its creator's as it was before the reload. A lazy node that has not loaded
@@ -1788,16 +1867,68 @@ export class ApiManager extends ComponentBase {
 	 * @internal
 	 */
 	keepCreatedOwners(fromOwnership, paths) {
+		this.#recreateOwners(fromOwnership, paths);
+	}
+
+	/**
+	 * Carry, after a full reload, every record the replaced tree's ownership held of a member a module or the host
+	 * created at runtime (#2014), whether the reload keeps the member itself or a module has since taken the member's
+	 * slot over: each of those records is registered again at its path, in the order its stack held, before the replay
+	 * of the history's add() and remove() operations puts those modules back over it — the stack below a module's
+	 * entry is what the tree held when the module took the slot, as it was before the reload. A member a remove()
+	 * took off has no record left to carry, and a record {@link ApiManager#keepCreatedOwners} registers again for a
+	 * kept write is updated in place, not duplicated.
+	 *
+	 * @param {object|null} fromOwnership - The replaced tree's ownership records.
+	 * @returns {void}
+	 * @internal
+	 *
+	 * @example
+	 * apiManager.carryCreatedOwners(oldOwnership);
+	 */
+	carryCreatedOwners(fromOwnership) {
+		this.#recreateOwners(fromOwnership, null);
+	}
+
+	/**
+	 * Register the replaced tree's runtime-creation records again, every one of them when `paths` is null and the ones
+	 * at or below a kept path otherwise (see {@link ApiManager#keepCreatedOwners}).
+	 *
+	 * @param {object|null} fromOwnership - The replaced tree's ownership records.
+	 * @param {string[]|null} paths - The kept paths, or null for all of them.
+	 * @returns {void}
+	 * @private
+	 */
+	#recreateOwners(fromOwnership, paths) {
 		const ownership = this.slothlet.handlers.ownership;
-		if (!ownership || !fromOwnership || paths.length === 0) return;
-		const within = (apiPath) => ArrayMethods.some(paths, (kept) => apiPath === kept || StringMethods.startsWith(apiPath, `${kept}.`));
+		if (!ownership || !fromOwnership) return;
+		// A path is within a kept one when it is the kept path itself or sits below it: answering that from a set of
+		// the kept paths — the path itself, then each of its ancestor prefixes — keeps the walk per record to the
+		// path's own depth, not a scan of every kept path.
+		const within =
+			paths === null
+				? null
+				: ((keptPaths) => (apiPath) => {
+						if (SetMethods.has(keptPaths, apiPath)) return true;
+						for (let at = StringMethods.indexOf(apiPath, "."); at !== -1; at = StringMethods.indexOf(apiPath, ".", at + 1)) {
+							if (SetMethods.has(keptPaths, StringMethods.slice(apiPath, 0, at))) return true;
+						}
+						return false;
+					})(setFrom(paths));
 		const records = fromOwnership.exportState().pathToModule;
 		for (let index = 0; index < records.length; index++) {
 			const apiPath = records[index][0];
 			const history = records[index][1];
-			if (typeof apiPath !== "string" || !within(apiPath)) continue;
+			if (typeof apiPath !== "string" || (within !== null && !within(apiPath))) continue;
 			for (let at = 0; at < history.length; at++) {
 				const entry = history[at];
+				// A member a write created at runtime leaves one record: the write path's own, `created` — the write
+				// that stored a wrapped value records it too, over the node construction's registration at the path
+				// (see the placing trap in unified-wrapper/rules), so the record is the write's whichever form the
+				// value took. Load-time registrations overwrite the construction's with their own sources — a subtree
+				// confirm, or the build's authoritative one — and in lazy mode a member read before the reload keeps
+				// the construction's, so only `created` says a runtime creation: anything else at the carry is the
+				// files' own content, which a changed or deleted file must not bring back.
 				if (entry?.source !== CREATED_SOURCE || typeof entry.moduleID !== "string") continue;
 				ownership.register({ moduleID: entry.moduleID, apiPath, value: entry.value, source: CREATED_SOURCE, collisionMode: "merge" });
 			}

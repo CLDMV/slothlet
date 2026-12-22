@@ -4363,6 +4363,12 @@ class Slothlet {
 		//    while the new copy builds (a call made before the reload, a timer or listener it set), and is answered there as
 		//    the module it is (see the live context manager's tryGetContext).
 
+		// The members the replaced tree's ownership recorded as created at runtime carry their entries into the fresh
+		// records before the replay mounts the modules that later took their slots over them (#2014): the stack below a
+		// module's entry is what the tree held when the module took the slot, so removing the module puts back what it
+		// took. A member a remove() took off has no record left to carry.
+		this.handlers.apiManager?.carryCreatedOwners?.(oldHandlers.ownership);
+
 		// 7. Replay operation history in chronological order. With a window, that is everything the instance's api manager
 		//    recorded, read until nothing new is left, so an add(), remove() or rule change a call made while this reload
 		//    ran (which reached that api manager) comes along. Without one, the build carried the history's permission
@@ -4591,16 +4597,25 @@ class Slothlet {
 			// A bare deletePath would prune only `this.api` and leave boundApi / cache /
 			// ownership remnants, so the rebuilt tree would not match a clean
 			// build-up-to-this-point. recordHistory:false avoids re-appending the op.
-			if (operation.scopedModuleID) {
-				// Scoped removal (remove(moduleID, apiPath)): replay the two-argument form so only this
-				// module's nodes go. The module's id survives the add replay above, so it resolves; a
-				// plain apiPath removal here would over-delete other modules sharing the path.
-				await this.handlers.apiManager.removeApiComponent(operation.scopedModuleID, {
-					scopedApiPath: operation.apiPath,
-					recordHistory: false
-				});
-			} else {
-				await this.handlers.apiManager.removeApiComponent(operation.apiPath, { recordHistory: false });
+			// What the replay's cleanup must not take is a record of a member a write created at runtime: the
+			// carry put those back before the replay, at the position the history had already given them, so a
+			// remove replayed from before that write keeps them (the ownership guard, #2014).
+			const ownership = this.handlers.ownership;
+			ownership?.beginReplayRemove?.();
+			try {
+				if (operation.scopedModuleID) {
+					// Scoped removal (remove(moduleID, apiPath)): replay the two-argument form so only this
+					// module's nodes go. The module's id survives the add replay above, so it resolves; a
+					// plain apiPath removal here would over-delete other modules sharing the path.
+					await this.handlers.apiManager.removeApiComponent(operation.scopedModuleID, {
+						scopedApiPath: operation.apiPath,
+						recordHistory: false
+					});
+				} else {
+					await this.handlers.apiManager.removeApiComponent(operation.apiPath, { recordHistory: false });
+				}
+			} finally {
+				ownership?.endReplayRemove?.();
 			}
 		} else {
 			this.#replayPermissionOperation(operation);
