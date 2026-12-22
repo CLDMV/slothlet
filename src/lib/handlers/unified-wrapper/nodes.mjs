@@ -1708,6 +1708,31 @@ function objectNodeInCycle(wrapper, member, walkUp) {
 	// that one. An instance only: a plain object's node answers through the module-object records above, the way it
 	// did before the record existed, and a member read of it stays a view held to the path it was read at, so a
 	// write through it is checked at that path.
+	// A plain object the node fronts as a copy of: an inline add's content is copied before it becomes a node's
+	// value (see copyForComposition), so the object a member of the copy refers back to is the copy's source, not
+	// the value the node holds. A file's export is registered as the node's module object and answers above; an
+	// inline add has no file to resolve it by, so the copy-source chain is what ties the member back to the node.
+	// Without it the build's cycle guard reaches the member first and stores the member's object unwrapped on the
+	// node, and a read through it runs past every rule on the node's subtree (#1951).
+	if (
+		owner === undefined &&
+		!isClassInstance(member) &&
+		member !== null &&
+		typeof member === "object" &&
+		!Arrays.isArray(member) &&
+		!util.types.isProxy(member)
+	) {
+		const internal = wrapper.____slothletInternal;
+		if (member === internal.impl || member === layerUnderlying(internal.impl)) return wrapper;
+		let key = internal.impl;
+		for (let depth = 0; depth < 8; depth++) {
+			const source =
+				key !== null && typeof key === "object" ? (WeakMapMethods.get(RECONSTRUCTED_FROM, key) ?? copySourceOf(key)) : undefined;
+			if (source === undefined) break;
+			if (source === member) return wrapper;
+			key = source;
+		}
+	}
 	if (owner === undefined && isClassInstance(member)) {
 		const internal = wrapper.____slothletInternal;
 		if (member === internal.impl || member === layerUnderlying(internal.impl)) return wrapper;
