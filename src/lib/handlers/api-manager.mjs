@@ -795,6 +795,64 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Load the lazy nodes an add is about to merge into, before the add builds its content (#2139).
+	 * @param {string[]} parts - The mount path as placed (a versioned add's first segment is its tag).
+	 * @param {string|null} dir - The folder the add builds from, or null for a file / synthetic add.
+	 * @param {{fileFilter: Function|null, hidden: *}} scanOptions - What the build scans the folder with.
+	 * @returns {Promise<Object|null>} The add's folder scan, for `buildAPI`'s `preloadedStructure`, or
+	 *   null when there is nothing to scan (a file / synthetic add).
+	 * @private
+	 *
+	 * @description
+	 * The build registers the leaves it builds eagerly: the mount's own files, and the whole of a folder named
+	 * like the mount (Rule 13's transparent folder, built as eager mode builds it, #743). Their existing
+	 * counterparts must register first, as eager mode has them, so this loads the existing node at the mount
+	 * path and, below a same-named folder, the existing node at each of that folder's subfolders. Those are
+	 * the nodes the merge itself would load — it loads an untouched existing node wherever both sides have
+	 * one — so this only moves the load from inside the merge (after the build registered the added module's
+	 * leaves, which recorded the base's leaves as the merge loss, the reverse of eager) to before the build.
+	 * Ordinary lazy subfolders of the add load inside the merge after their existing counterparts already, so
+	 * they need nothing here. The folder scan the walk needs is returned for the build to reuse, so the add's
+	 * folder is scanned once, not twice.
+	 */
+	async #materializeExistingAt(parts, dir, scanOptions) {
+		const load = async (path) => {
+			for (let treeIndex = 0, trees = [this.slothlet.api, this.slothlet.boundApi]; treeIndex < trees.length; treeIndex++) {
+				let current = trees[treeIndex];
+				if (!current) continue;
+				for (let index = 0; index < path.length; index++) {
+					current = this.#memberAtPath(current, [path[index]]);
+					const raw = resolveWrapper(current);
+					if (!raw) break;
+					if (raw.____slothletInternal.mode === "lazy" && !raw.____slothletInternal.state.materialized) await raw.___materialize();
+				}
+			}
+		};
+		await load(parts);
+		if (dir === null || parts.length === 0) return null;
+		const structure = await this.slothlet.processors.loader.scanDirectory(dir, {
+			maxDepth: this.slothlet.config.depth,
+			fileFilter: scanOptions.fileFilter,
+			hidden: scanOptions.hidden
+		});
+		const sanitize = this.slothlet.helpers.sanitize;
+		const mountName = parts[parts.length - 1];
+		const walk = async (directories, path) => {
+			for (let index = 0; index < directories.length; index++) {
+				const sub = directories[index];
+				const subPath = concatLists(path, [sanitize.sanitizePropertyName(sub.name)]);
+				await load(subPath);
+				await walk(sub.children.directories, subPath);
+			}
+		};
+		for (let index = 0; index < structure.directories.length; index++) {
+			const top = structure.directories[index];
+			if (sanitize.sanitizePropertyName(top.name) === mountName) await walk(top.children.directories, parts);
+		}
+		return structure;
+	}
+
+	/**
 	 * Before the framework changes the instance's api root object itself (a member placed on or removed from it, not
 	 * through its proxy): a `run()` / `scope()` that started before reads the root as it was then (see
 	 * helpers/run-snapshot), as it does after a change made through the proxy.
@@ -4746,6 +4804,19 @@ export class ApiManager extends ComponentBase {
 		};
 
 		let newApi;
+		// #2139: a merge keeps the existing side's leaves where both sides have one. Lazy mode would load an
+		// untouched existing node only inside the merge (syncWrapper), after this build registered the added
+		// module's leaves, so ownership saw the base's leaves arrive second and recorded them as the merge
+		// loss: the reverse of eager mode. Load the existing nodes first, as eager mode has them; the merge
+		// loads them anyway, so this only moves the load. The scan the walk needs is handed to the build, so
+		// the add's folder is scanned once.
+		const preloadedStructure =
+			collisionMode === "merge" && this.____config.mode === "lazy"
+				? await this.#materializeExistingAt(effectiveParts, isFile || isSynthetic ? null : dirForBuild, {
+						fileFilter,
+						hidden: restOptions.hidden ?? null
+					})
+				: null;
 		try {
 			newApi = await this.slothlet.builders.builder.buildAPI({
 				dir: dirForBuild,
@@ -4774,6 +4845,8 @@ export class ApiManager extends ComponentBase {
 				rootUnwrap: isFile || isSynthetic,
 				cacheBust,
 				hidden: restOptions.hidden ?? null,
+				// The lazy merge's pre-build walk already scanned the add's folder (#2139); reuse it.
+				preloadedStructure,
 				// Synthetic / in-memory leaf (#117): supply the raw inline exports + a name for the
 				// intermediate key (unwrapped below, exactly like a single file).
 				...(isSynthetic
