@@ -641,8 +641,10 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 	if (value === undefined) return undefined;
 	const impl = wrapper.____slothletInternal.impl;
 	// The read is gated before anything is handed out, as the ordinary path gates a member's read before it
-	// decides what to answer it with.
-	enforceReadGate(wrapper, prop, value, kept, access);
+	// decides what to answer it with. The member is one the instance holds itself (a layer member), so the
+	// host's read answers as the plain instance gives it — `permissions.private.host` does not apply to
+	// these — and a module's read is still decided by its rules (#1437).
+	enforceModuleReadGate(wrapper, prop, value, kept, access);
 	// A method the layer hands out bound to the value under it stands for its original: the engine's own (a
 	// `Map`'s `get`, an `Object.prototype` member) is the language's and stays as it is; the module's own code
 	// (a method of a class instance) is the module's and becomes a node like any function the layer holds.
