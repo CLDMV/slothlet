@@ -64,7 +64,7 @@ import { checkFrameworkScript } from "#helpers/framework-hashes";
 checkFrameworkScript();
 import { internals as trustedRootInternals } from "#handlers/trusted-root";
 const { recordSharedExports } = sharedValuesInternals("lib/helpers/eventemitter-context");
-const { TRUSTED_ROOT } = trustedRootInternals("lib/helpers/eventemitter-context");
+const { TRUSTED_ROOT, HOST_PIN } = trustedRootInternals("lib/helpers/eventemitter-context");
 
 /**
  * Callback to check if we're currently in a slothlet API context
@@ -239,22 +239,29 @@ function runtime_wrapEventListener(listener) {
 	// emits, whoever wrote the listener, as a function the run calls itself does; one a module's code registers from a
 	// flow it entered by itself runs outside that flow, as that code did.
 	let flow = listenerFlow !== null ? listenerFlow.capture() : undefined;
+
 	// A registration made through an emitter node's own registering method (`self.bus.on(...)`): the flow the
 	// registering code acts in carries that call as its executing one, so left as captured the listener would run as
 	// the node the method belongs to (#700). The flow is corrected once, here, to the module that made the call,
 	// under the ceiling that call ran under — or, when no module made the call, to the host: the store is left with
-	// no module on it and marked as the host's own is (see `TRUSTED_ROOT` in `handlers/trusted-root`), so the
-	// listener runs as the host with no rules applied, and the dispatch runs it with no per-dispatch resolution, the
-	// way a registration made on a module's own emitter does.
+	// no module on it and marked as the host's own is (see `TRUSTED_ROOT` and `HOST_PIN` in `handlers/trusted-root`),
+	// so the listener runs as the host with no rules applied, and the dispatch runs it with no per-dispatch
+	// resolution, the way a registration made on a module's own emitter does. The module that made the call is the
+	// one the flow's caller names, unless the code that called the node's method is the host's own, which the frames
+	// tell: the host's registration through the node stays the host's even where a module's call runs it (#1588).
 	if (flow !== undefined && flow !== null && typeof flow === "object") {
-		const registrar = registrarOf(flow.currentWrapper, flow.callerWrapper);
+		const registrar = listenerFlow.makerOf ? listenerFlow.makerOf(flow) : registrarOf(flow.currentWrapper, flow.callerWrapper);
 		if (registrar !== flow.currentWrapper)
 			flow =
 				registrar !== null && registrar !== undefined
 					? { ...flow, currentWrapper: registrar, currentCeiling: flow.callerCeiling ?? null, record: null }
 					: Objects.defineProperty(
-							{ ...flow, currentWrapper: null, callerWrapper: null, callerCeiling: null, currentCeiling: null, record: null },
-							TRUSTED_ROOT,
+							Objects.defineProperty(
+								{ ...flow, currentWrapper: null, callerWrapper: null, callerCeiling: null, currentCeiling: null, record: null },
+								TRUSTED_ROOT,
+								{ __proto__: null, value: true, configurable: true }
+							),
+							HOST_PIN,
 							{ __proto__: null, value: true, configurable: true }
 						);
 	}
