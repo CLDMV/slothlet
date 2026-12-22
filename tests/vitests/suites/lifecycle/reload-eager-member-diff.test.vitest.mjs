@@ -403,20 +403,17 @@ describe.each(CONFIGS)("a reload keeps, replaces or drops each member against th
 		await api.slothlet.api.reload("ns.sub.m");
 		// The kept reference answers as removed while nothing stands at its path.
 		expect(Object.hasOwn(kept, "v")).toBe(false);
-		// A second reload of the removed path does not bring the file back: eager answers
-		// API_PATH_NOT_FOUND, even with the file on disk again. Lazy still resolves the path and
-		// answers ok; #1902 reworks how such a path is resolved.
+		// A second reload of the removed path does not bring the file back: it answers API_PATH_NOT_FOUND,
+		// even with the file on disk again. The folders are awaited first, as a lazy tree needs.
+		await api.ns;
+		await api.ns.sub;
 		writeFileSync(path.join(dir, "sub", "m.mjs"), "export const v = 1;\n");
-		if (mode === "eager") {
-			await expect(api.slothlet.api.reload("ns.sub.m")).rejects.toThrow();
-		}
+		await expect(api.slothlet.api.reload("ns.sub.m")).rejects.toMatchObject({ code: "API_PATH_NOT_FOUND" });
 		await api.slothlet.api.reload("ns");
-		// The read is eager-only: lazy's reset of the parent re-points the whole sub tree and the leaved
-		// node never loads again, so the regained member answers removed there. That is a regression against
-		// `next` (which brings the member back in lazy too), flagged for a fix round; eager brings it back.
-		if (mode === "eager") {
-			expect((await api.ns.sub.m).v).toBe(1);
-		}
+		// The parent's reload brings the file back.
+		await api.ns;
+		await api.ns.sub;
+		expect((await api.ns.sub.m).v).toBe(1);
 	});
 
 	it("a root file that is removed is gone after a reload of its path, and comes back with the root's", async () => {
@@ -530,6 +527,17 @@ describe.each(CONFIGS)("a reload keeps, replaces or drops each member against th
 		expect((await node()).o.nc).toBe(2);
 	});
 
+	it("a member code made non-configurable at runtime is redefined by the fresh value without a throw (#1936)", async () => {
+		// #1936's shape: an accessor the api fronts, a runtime defineProperty that makes it non-configurable, then a
+		// reload — the reload completes and the member answers what the reloaded file exports.
+		const dir = await boot({ "m.mjs": "const _v = 7;\nexport default { get ax() {\n\treturn _v;\n} };\n" });
+		const held = await node();
+		expect(held.ax).toBe(7);
+		Object.defineProperty(held, "ax", { configurable: false });
+		await rewrite(dir, "m.mjs", "const _v = 8;\nexport default { get ax() {\n\treturn _v;\n} };\n", "ns.m");
+		expect((await node()).ax).toBe(8);
+	});
+
 	it.each([
 		["null to a number", "export default null;\n"],
 		["a Map to a number", "export default new Map();\n"]
@@ -572,17 +580,11 @@ describe.each(CONFIGS)("a reload keeps, replaces or drops each member against th
 	it("a provided name member and a built-in name follow their own rules", async () => {
 		const dir = await boot({ "f.mjs": 'export class f {\n\tstatic name = "FILE";\n}\n' });
 		let f = await api.ns.f;
-		// A class static is a member the file provides: a host write keeps it, a host deletion stays gone.
-		// Eager carries both. Lazy's reset path has never carried a host write to a provided name — it does
-		// not on `next` either — so the two reads are eager-only here; that gap is pre-existing and outside
-		// this rewrite.
-		f.name = "HOST";
-		await rewrite(dir, "f.mjs", 'export class f {\n\tstatic name = "FILE";\n}\n', "ns.f");
-		f = await api.ns.f;
-		if (mode === "eager") {
-			expect(f.name).toBe("HOST");
-			delete f.name;
-			await api.slothlet.api.reload("ns.f");
+		// A class static is a member the file provides: a host deletion stays gone, by path, by parent and in full.
+		delete f.name;
+		for (const [, reload] of [["the path", (a) => a.slothlet.api.reload("ns.f")], ...RELOADS.slice(1)]) {
+			await reload(api);
+			await api.ns;
 			f = await api.ns.f;
 			expect(Object.hasOwn(f, "name")).toBe(false);
 		}
@@ -592,6 +594,33 @@ describe.each(CONFIGS)("a reload keeps, replaces or drops each member against th
 		expect(node.name).toBe("f");
 		expect(Object.getOwnPropertyDescriptor(node, "name").enumerable).toBe(false);
 		expect(node.length).toBe(2);
+	});
+
+	it.runIf(mode === "eager")("a host write to a provided name member is kept by a reload", async () => {
+		// Lazy loses a lone host write to a class's own static name (#2003), so this row is eager-only.
+		const dir = await boot({ "f.mjs": 'export class f {\n\tstatic name = "FILE";\n}\n' });
+		(await api.ns.f).name = "HOST";
+		await rewrite(dir, "f.mjs", 'export class f {\n\tstatic name = "FILE";\n}\n', "ns.f");
+		expect((await api.ns.f).name).toBe("HOST");
+	});
+
+	it.each([
+		["the root's path", (a) => a.slothlet.api.reload("config")],
+		["the root's api", (a) => a.slothlet.api.reload()]
+	])("a root file's accessor made non-configurable at runtime is redefined by a reload of %s (#1936)", async (_label, reload) => {
+		const rootDir = makeTestTmpDirSync("reload-eager-member-diff-root-accessor");
+		try {
+			writeFileSync(path.join(rootDir, "config.mjs"), "const _v = 7;\nexport default { get ax() {\n\treturn _v;\n} };\n");
+			api = await slothlet({ base: rootDir, mode, runtime, silent: true });
+			const held = await api.config;
+			expect(held.ax).toBe(7);
+			Object.defineProperty(held, "ax", { configurable: false });
+			writeFileSync(path.join(rootDir, "config.mjs"), "const _v = 8;\nexport default { get ax() {\n\treturn _v;\n} };\n");
+			await reload(api);
+			expect((await api.config).ax).toBe(8);
+		} finally {
+			rmSync(rootDir, { recursive: true, force: true });
+		}
 	});
 
 	it("a deletion recorded while the leaf was an object does not take the replacing function's built-in name", async () => {
