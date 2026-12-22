@@ -1124,8 +1124,8 @@ function keepTreeWrites(root, writes) {
  * @returns {Promise<void>} What it returns.
  * @internal
  */
-function materializeKeptWrites(root, writes) {
-	return M.root.materializeKeptWrites(root, writes);
+function materializeKeptWrites(root, writes, read = null) {
+	return M.root.materializeKeptWrites(root, writes, read);
 }
 
 /**
