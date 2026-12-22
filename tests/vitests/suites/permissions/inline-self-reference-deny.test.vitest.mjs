@@ -1,0 +1,291 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/permissions/inline-self-reference-deny.test.vitest.mjs
+ *	@Date: 2026-12-21T18:51:57-08:00 (1797907917)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-21T18:51:57-08:00 (1797907917)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A deny beneath an added object holds through the object's own reference, as it does for a file's
+ * export (#1951).
+ *
+ * @description
+ * Fixture `api_test_1951_self_reference_deny`: `reader` reads every route a self-reference under `syn.x` opens;
+ * the test adds the object inline (`api.slothlet.api.add("syn", { exports: { x } })`) and, for the same shapes,
+ * from a folder (`api_tests/api_test_1951_self_reference_deny/mods/<shape>/syn.mjs`). A deny rule on `syn.x.**`
+ * and one on the member's own path (`syn.x.secret`) both hold through the reference, in eager and lazy mode, in
+ * both runtimes, under both values of `permissions.caller.attribution`: a read, a write and a delete through
+ * `self.syn.x.self` are refused where the direct read is, the reference answers as the node itself, and the keys
+ * and the descriptor a reader lists through it are the ones the file-export shape lists. A reader no rule denies
+ * reads plain JavaScript through the reference. An array that holds the object and a class instance that holds
+ * itself answer as the node does, as they already do for a file's export. A second pass adds the other shapes
+ * a reference comes in — an object that refers to itself, a two-object ring, a value two steps from the
+ * object, a function holding it, and a child holding its parent — and reads every route an inline add answers
+ * under a deny on `**`, on the member's own path and with no rule: the folder add is the reference, and every
+ * cell the inline add answers, the folder add answers the same.
+ *
+ * @module tests/vitests/suites/permissions/inline-self-reference-deny
+ */
+
+import { describe, it, expect, afterEach } from "vitest";
+import path from "node:path";
+import slothlet from "@cldmv/slothlet";
+
+const READER_BASE = path.resolve("api_tests/api_test_1951_self_reference_deny/api");
+const MODS = path.resolve("api_tests/api_test_1951_self_reference_deny/mods");
+
+/** The refusal the denied reads are answered with. */
+const DENIED = "throw: PERMISSION_DENIED";
+
+/** The configs the rows run under: eager/lazy, async/live, and both values of `caller.attribution`. */
+const CONFIGS = ["eager", "lazy"].flatMap((mode) =>
+	["async", "live"].flatMap((runtime) => ["precise", "fast"].map((attribution) => ({ mode, runtime, attribution })))
+);
+
+/** A deny on the node's whole subtree, and a deny on the member's own path. */
+const RULES = {
+	all: [{ caller: "reader.**", target: "syn.x.**", effect: "deny" }],
+	member: [{ caller: "reader.**", target: "syn.x.secret", effect: "deny" }]
+};
+
+/** The shapes the added object takes, built inline and mounted from a folder. */
+const SHAPES = {
+	self: {
+		inline: () => {
+			const x = { secret: "s" };
+			x.self = x;
+			return { x };
+		},
+		folder: path.resolve(MODS, "self")
+	},
+	array: {
+		inline: () => {
+			const x = { secret: "s" };
+			x.list = [x];
+			return { x };
+		},
+		folder: path.resolve(MODS, "array")
+	},
+	inst: {
+		inline: () => {
+			class C {
+				constructor() {
+					this.me = this;
+				}
+			}
+			const x = { secret: "s", inst: new C() };
+			return { x };
+		},
+		folder: path.resolve(MODS, "inst")
+	},
+	ring: {
+		inline: () => {
+			const x = { secret: "x" };
+			const y = { secret: "y" };
+			x.peer = y;
+			y.peer = x;
+			return { x };
+		},
+		folder: path.resolve(MODS, "ring")
+	},
+	two: {
+		inline: () => {
+			const x = { secret: "s" };
+			x.a = { b: { root: x } };
+			return { x };
+		},
+		folder: path.resolve(MODS, "two")
+	},
+	fn: {
+		inline: () => {
+			const x = { secret: "s" };
+			x.fn = function () {};
+			x.fn.owner = x;
+			return { x };
+		},
+		folder: path.resolve(MODS, "fn")
+	},
+	child: {
+		inline: () => {
+			const x = { secret: "s" };
+			x.a = {};
+			x.a.me = x;
+			return { x };
+		},
+		folder: path.resolve(MODS, "child")
+	}
+};
+
+let api;
+afterEach(async () => {
+	await api?.shutdown?.();
+	api = null;
+});
+
+/**
+ * Load an instance and mount one shape at `syn`, inline or from a folder.
+ * @param {{mode: string, runtime: string, attribution: string}} config - The config the row runs under.
+ * @param {Array<{caller: string, target: string, effect: string}>|null} rules - The deny rules, or null for a reader no rule denies.
+ * @param {"inline"|"folder"} mount - How the shape is added.
+ * @param {"self"|"array"|"inst"|"ring"|"two"|"fn"|"child"} shape - Which shape to add.
+ * @param {boolean} [generic=false] - Read the shape-generic routes (`reader.routes`) instead of the self-and-holders
+ *   routes (`reader.probe`), and report what the host's own read of the member answered after the reader ran.
+ * @returns {Promise<Object<string, string>>} What the reader's routes answered.
+ */
+async function probe(config, rules, mount, shape, generic = false) {
+	const spec = SHAPES[shape];
+	api = await slothlet({
+		base: READER_BASE,
+		mode: config.mode,
+		runtime: config.runtime,
+		silent: true,
+		permissions: {
+			policy: "allow",
+			...(rules ? { rules, caller: { attribution: config.attribution } } : {})
+		}
+	});
+	if (mount === "inline") {
+		await api.slothlet.api.add("syn", { exports: spec.inline() }, { id: "syn" });
+	} else {
+		await api.slothlet.api.add("syn", spec.folder, { id: "syn" });
+	}
+	const read = generic ? await api.reader.routes(shape) : await api.reader.probe();
+	if (generic) {
+		try {
+			read.hostAfter = String(api.syn.x.secret);
+		} catch (error) {
+			read.hostAfter = `throw: ${error?.code ?? String(error)}`;
+		}
+	}
+	return read;
+}
+
+describe.each(CONFIGS)(
+	"a deny beneath an added object holds through the object's own reference ($mode, $runtime, $attribution)",
+	(config) => {
+		it("a deny on ** refuses every read through the reference of an object the host adds inline", async () => {
+			const read = await probe(config, RULES.all, "inline", "self");
+			expect(read.direct).toBe(DENIED);
+			expect(read.selfRead).toBe(DENIED);
+			expect(read.selfTwice).toBe(DENIED);
+			expect(read.selfThrice).toBe(DENIED);
+			expect(read.selfIdentity).toBe("node");
+			expect(read.selfWrite).toBe(DENIED);
+			expect(read.selfDelete).toBe(DENIED);
+			expect(read.selfReadAfter).toBe(DENIED);
+		});
+
+		it("a deny on the member's own path refuses the same reads, and lists what the file-export shape lists", async () => {
+			const read = await probe(config, RULES.member, "inline", "self");
+			expect(read.direct).toBe(DENIED);
+			expect(read.selfRead).toBe(DENIED);
+			expect(read.selfTwice).toBe(DENIED);
+			expect(read.selfThrice).toBe(DENIED);
+			expect(read.selfIdentity).toBe("node");
+			expect(read.selfHas).toBe("ok: true");
+			expect(read.selfKeys).toBe("ok: self");
+			expect(read.selfDescriptor).toBe("undefined");
+			expect(read.selfWrite).toBe(DENIED);
+			expect(read.selfDelete).toBe(DENIED);
+			expect(read.selfReadAfter).toBe(DENIED);
+		});
+
+		it("a folder add answers the same under a deny on ** and on the member's own path", async () => {
+			const all = await probe(config, RULES.all, "folder", "self");
+			expect(all.selfRead).toBe(DENIED);
+			expect(all.selfTwice).toBe(DENIED);
+			expect(all.selfThrice).toBe(DENIED);
+			expect(all.selfIdentity).toBe("node");
+			expect(all.selfWrite).toBe(DENIED);
+			expect(all.selfDelete).toBe(DENIED);
+			const member = await probe(config, RULES.member, "folder", "self");
+			expect(member.selfRead).toBe(DENIED);
+			expect(member.selfKeys).toBe("ok: self");
+			expect(member.selfWrite).toBe(DENIED);
+			expect(member.selfDelete).toBe(DENIED);
+		});
+
+		it("the reader no rule denies reads plain JavaScript through the reference", async () => {
+			const read = await probe(config, null, "inline", "self");
+			expect(read.direct).toBe("ok: s");
+			expect(read.selfRead).toBe("ok: s");
+			expect(read.selfTwice).toBe("ok: s");
+			expect(read.selfThrice).toBe("ok: s");
+			expect(read.selfIdentity).toBe("node");
+			expect(read.selfKeys).toBe("ok: secret,self");
+			expect(read.selfDescriptor).toBe("ok: s");
+			expect(read.selfWrite).toBe("written");
+			expect(read.selfDelete).toBe("deleted");
+			expect(read.selfReadAfter).toBe("undefined");
+		});
+	}
+);
+
+describe.each(CONFIGS)(
+	"an added object held through an array or a class instance answers as the node ($mode, $runtime, $attribution)",
+	(config) => {
+		it("an array that holds the object is refused under a deny on ** and on the member's own path, inline and from a folder", async () => {
+			const denied = await probe(config, RULES.all, "inline", "array");
+			expect(denied.arrayCycle).toBe(DENIED);
+			const member = await probe(config, RULES.member, "inline", "array");
+			expect(member.arrayCycle).toBe(DENIED);
+			const folder = await probe(config, RULES.all, "folder", "array");
+			expect(folder.arrayCycle).toBe(DENIED);
+		});
+
+		it("an array that holds the object reads plain JavaScript for a reader no rule denies", async () => {
+			const read = await probe(config, null, "inline", "array");
+			expect(read.arrayCycle).toBe("ok: s");
+		});
+
+		it("a class instance that holds itself answers as the node, as a file export does", async () => {
+			const denied = await probe(config, RULES.all, "inline", "inst");
+			expect(denied.instIdentity).toBe("node");
+			expect(denied.instTwice).toBe("node");
+			const folder = await probe(config, RULES.all, "folder", "inst");
+			expect(folder.instIdentity).toBe("node");
+			expect(folder.instTwice).toBe("node");
+		});
+	}
+);
+
+describe.each(CONFIGS)("an inline add answers as the folder add, shape by shape ($mode, $runtime, $attribution)", (config) => {
+	// The five shapes the design names; the array and the class instance are the rows above.
+	it.each(["self", "ring", "two", "fn", "child"])(
+		"%s: every route the inline add answers, the folder add answers the same",
+		async (shape) => {
+			// Under a deny on ** and on the member's own path, and for a reader no rule denies: the folder add is the
+			// reference, so its answer is the expected value of every cell, and the reads, the identity, the change and
+			// the removal are pinned to the values the design gives for every shape and config alike.
+			for (const rules of [RULES.all, RULES.member, null]) {
+				const inline = await probe(config, rules, "inline", shape, true);
+				const folder = await probe(config, rules, "folder", shape, true);
+				if (rules) {
+					expect(inline.read).toBe(DENIED);
+					expect(inline.read2).toBe(DENIED);
+					expect(inline.identity).toBe("node");
+					expect(inline.write).toBe(DENIED);
+					expect(inline.del).toBe(DENIED);
+					expect(inline.readAfter).toBe(DENIED);
+					expect(inline.hostAfter).toBe(shape === "ring" ? "x" : "s");
+				} else {
+					expect(inline.read).toBe(shape === "ring" ? "ok: x" : "ok: s");
+					expect(inline.identity).toBe("node");
+					expect(inline.write).toBe("written");
+					expect(inline.del).toBe("deleted");
+					expect(inline.readAfter).toBe("undefined");
+					expect(inline.hostAfter).toBe("undefined");
+				}
+				expect(inline).toStrictEqual(folder);
+			}
+		}
+	);
+});
