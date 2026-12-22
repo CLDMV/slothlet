@@ -146,6 +146,14 @@ describe.each(CONFIGS)(
 			expect(read.selfWrite).toBe(DENIED);
 			expect(read.selfDelete).toBe(DENIED);
 			expect(read.selfReadAfter).toBe(DENIED);
+			expect(read.listX).toBe("self");
+		});
+
+		it("a deny on ** lists no member of the node, as next and a folder add list none", async () => {
+			const read = await probe(config, RULES.all, "inline", "self");
+			expect(read.listX).toBe("");
+			const folder = await probe(config, RULES.all, "folder", "self");
+			expect(folder.listX).toBe("");
 		});
 
 		it("a folder add answers the same under a deny on ** and on the member's own path", async () => {

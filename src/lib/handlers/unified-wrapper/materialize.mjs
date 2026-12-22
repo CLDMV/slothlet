@@ -25,6 +25,7 @@ import { util, EventEmitter } from "#helpers/platform";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	copyForComposition,
+	copySourceOf,
 	isCompositionLayer,
 	layerHeldKeys,
 	layerMethodOriginal,
@@ -55,7 +56,6 @@ import {
 	TypeError,
 	WeakMap,
 	WeakMapMethods,
-	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { anyRunOpen, domainOf, runsOpen, beforeChange } from "#helpers/run-snapshot";
@@ -2725,9 +2725,28 @@ export function MaterializeLayer(Base) {
 				// stale copies. Members resolve per access through the get trap instead, against the instance.
 				if (isClassInstance(this.____slothletInternal.impl)) return;
 
-				// impl is confirmed adoptable (object/function, not proxy/array): allocate the cycle-guard set
+				// impl is confirmed adoptable (object/function, not proxy/array): allocate the cycle-guard map
 				// now if one wasn't threaded in from a parent adopt — lazy so primitive leaves pay nothing (#330 review).
-				const adoptVisited = threadedVisited || new WeakSet();
+				const adoptVisited = threadedVisited || new WeakMap();
+				// The copy sources of this node's own value answer this node: a member of the value that
+				// references the value itself — the top-level self-reference, where no ___createChildWrapper
+				// is building this node and so no guard entry holds it yet — meets this node's answer the
+				// same way a descended one does (#1951). What an ancestor's traversal already holds (the
+				// entry its ___createChildWrapper entered) is left as it is. The entries this adopt entered
+				// go when it ends, so a map a deferred child took for its own later adopt (#329) never
+				// carries one of this build's answers into it.
+				const seededAnswers = [];
+				for (let seedValue = this.____slothletInternal.impl, seedDepth = 0; seedDepth < 9; seedDepth++) {
+					if (seedValue === null || (typeof seedValue !== "object" && typeof seedValue !== "function")) break;
+					if (!WeakMapMethods.has(adoptVisited, seedValue)) {
+						const seededAnswer = { node: this };
+						WeakMapMethods.set(adoptVisited, seedValue, seededAnswer);
+						listPush(seededAnswers, seedValue);
+					}
+					const seedSource = copySourceOf(seedValue);
+					if (seedSource === undefined) break;
+					seedValue = seedSource;
+				}
 
 				const ownKeys = uw_isLayer ? layerHeldKeys(this.____slothletInternal.impl) : Reflect.ownKeys(this.____slothletInternal.impl);
 
@@ -3447,6 +3466,13 @@ export function MaterializeLayer(Base) {
 					// Clear the merge info
 					delete this._mergeAfterMaterialize;
 				}
+
+				// The answers this adopt entered go with it: an ancestor's entries (its guard's, still on the
+				// descent) stay, and a map a deferred child took for its own later adopt is left without this
+				// build's answers (#329).
+				for (let ofIndex = 0, ofList = seededAnswers; ofIndex < ofList.length; ofIndex++) {
+					WeakMapMethods.delete(adoptVisited, ofList[ofIndex]);
+				}
 			}
 
 			/**
@@ -3500,12 +3526,14 @@ export function MaterializeLayer(Base) {
 			 * @private
 			 * @param {string|symbol} key - Child property name
 			 * @param {unknown} value - Child value
-			 * @param {WeakSet<object>|null} [visited=null] - Cycle-guard set threaded through an eager adopt
-			 *   traversal so a self-referential value cannot recurse forever (#330); null outside a traversal.
+			 * @param {WeakMap<object, {node: object}>|null} [visited=null] - Cycle-guard map threaded through an
+			 *   eager adopt traversal, from a value on the descent path to the node being built for it, so a
+			 *   self-referential value answers that node instead of recursing forever (#330, #1951); null
+			 *   outside a traversal.
 			 * @param {boolean} [deferChildAdopt=false] - Defer the child's own eager adoption to first getTrap
 			 *   access, so a deep wrap-on-set graft is wrapped one level per access instead of recursively (#329).
 			 * @returns {Object|Function|null|undefined} Wrapped child proxy, or null/undefined when the value is
-			 *   stored unwrapped (opaque built-ins, null, cycle bail-out) or is undefined.
+			 *   stored unwrapped (opaque built-ins, null) or is undefined.
 			 *
 			 * @description
 			 * Creates a child wrapper for impl values, including primitives.
@@ -3570,22 +3598,33 @@ export function MaterializeLayer(Base) {
 
 				// Cycle guard: if this exact value is already an ANCESTOR on the current descent path we are
 				// about to recurse into a self-reference (a circular plain object, or a shared internal
-				// graph) — store it unwrapped rather than descend forever. Tracked for both objects AND
-				// functions: a callable namespace (a function carrying enumerable props) has its children
+				// graph) — answer the node built for it rather than descend forever. Tracked for both objects
+				// AND functions: a callable namespace (a function carrying enumerable props) has its children
 				// adopted just like a plain object, so an indirect cycle running through functions
 				// (funcA.b → funcB, funcB.a → funcA) recurses unguarded unless functions are tracked too
 				// (value is already non-null here — the null/undefined and opaque built-in bail-outs above
-				// returned; WeakSet accepts both objects and functions as keys). Ancestor-scoped — added
+				// returned; the map takes both objects and functions as keys). Ancestor-scoped — entered
 				// before the descent and removed after — so a value merely shared across sibling keys is not
-				// bailed, only a genuine cycle is. The guard set is allocated lazily and only when a value is
+				// answered, only a genuine cycle is. The map is allocated lazily and only when a value is
 				// actually descended into, so the getTrap caller (which omits `visited`) pays nothing for
 				// primitives / opaque values (#330).
+				//
+				// The map holds the node each value's subtree is being built into, not merely that the value
+				// was seen: the answer to a self-reference is the node the ancestor's build is making, the
+				// same answer a file export's owner read gives (objectNodeInCycle), so a member read, written
+				// or deleted through the reference is the ancestor node's and carries its rules (#1951). The
+				// holder's node is filled by the nested constructor before it adopts its children, so it is
+				// set whenever a descendant meets the value.
 				const trackCycle = typeof value === "object" || typeof value === "function";
+				let cycleHolder = null;
 				if (trackCycle) {
-					visited ??= new WeakSet();
-					if (WeakSetMethods.has(visited, value)) {
-						return null;
+					visited ??= new WeakMap();
+					cycleHolder = WeakMapMethods.get(visited, value);
+					if (cycleHolder !== undefined) {
+						return cycleHolder.node === null ? null : cycleHolder.node.___createProxy();
 					}
+					cycleHolder = { node: null };
+					WeakMapMethods.set(visited, value, cycleHolder);
 				}
 
 				// No clone WITHIN a wrap-on-set-grafted subtree (`deferChildAdopt`, #340) — mirrors the
@@ -3723,12 +3762,6 @@ export function MaterializeLayer(Base) {
 					}
 				}
 
-				// Mark this value as on the descent path while its subtree is built, then unmark — so the
-				// same reference reached again THROUGH this subtree (a cycle) bails, but a sibling reuse does
-				// not. `finally` guarantees the unmark even if construction throws (#330).
-				if (trackCycle) {
-					WeakSetMethods.add(visited, value);
-				}
 				// An array element's path is where the element sits now, and so is the path of everything below it
 				// (#603 review): a rule for `arr.0` applies to whatever is at `arr[0]`, a held reference included.
 				// Only a canonical index below 2^32 - 1 is a position; "4294967295" and above are ordinary properties of the array.
@@ -3752,8 +3785,10 @@ export function MaterializeLayer(Base) {
 						exportPath: childExportPath,
 						moduleID: childModuleId,
 						sourceFolder: childSourceFolder,
-						// Thread the cycle-guard set so a cycle spanning this parent → descendant is detected (#330).
+						// Thread the cycle-guard map so a cycle spanning this parent → descendant is detected (#330),
+						// and the holder the nested constructor fills with itself before it adopts its children (#1951).
 						__adoptVisited: visited,
+						__adoptHolder: cycleHolder,
 						__quiet: this.____slothletInternal.heldNode === true,
 						// Propagate lazy adoption down a wrap-on-set subtree so deep grafts never recurse (#329).
 						deferChildAdopt,
@@ -3761,7 +3796,7 @@ export function MaterializeLayer(Base) {
 					});
 				} finally {
 					if (trackCycle) {
-						WeakSetMethods.delete(visited, value);
+						WeakMapMethods.delete(visited, value);
 					}
 				}
 				// The value the child was built from (before any clone), so a parent array can tell whether the

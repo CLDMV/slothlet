@@ -1406,10 +1406,15 @@ class UnifiedWrapper extends TrapsLayer(
 	 *   itself beside its other entries: a self-named or `addapi` file. What the folder loads as is then
 	 *   known only once it loads, so it lists the function form it stands in as before the load (#1293).
 	 * @param {boolean} [options.__quiet=false] - Internal: the node stands for what a run held, so it emits no event and registers no owner.
-	 * @param {WeakSet<object>|null} [options.__adoptVisited=null] - Internal: one-shot cycle-guard set
-	 *   threaded through the eager child-adoption recursion so a self-referential value cannot recurse
-	 *   forever (#330). Set only on nested wrappers built during a single adopt traversal; null for a
-	 *   normal (root / reload) construction.
+	 * @param {WeakMap<object, {node: object}>|null} [options.__adoptVisited=null] - Internal: one-shot
+	 *   cycle-guard map threaded through the eager child-adoption recursion, from a value on the descent
+	 *   path to the node being built for it, so a self-referential value answers that node instead of
+	 *   recursing forever (#330, #1951). Set only on nested wrappers built during a single adopt
+	 *   traversal; null for a normal (root / reload) construction.
+	 * @param {{node: object}|null} [options.__adoptHolder=null] - Internal: the holder the guard entered
+	 *   for this wrapper's own value; filled with this wrapper before it adopts its children, so a
+	 *   descendant that meets the value again answers this wrapper (#1951). Set only alongside
+	 *   `__adoptVisited`.
 	 * @param {boolean} [options.deferChildAdopt=false] - Internal: defer eager child adoption to first
 	 *   getTrap access (and propagate the deferral to descendants). Used for wrap-on-set of a
 	 *   user-assigned object so an arbitrarily deep runtime-grafted chain is wrapped one level per
@@ -1447,10 +1452,14 @@ class UnifiedWrapper extends TrapsLayer(
 			entryFolders = null,
 			soleEntry = null,
 			selfFile = false,
-			// One-shot cycle-guard set threaded through the eager child-adoption recursion so a
-			// self-referential value cannot recurse forever (#330). Set only on nested wrappers
-			// built during a single adopt traversal; null for a normal (root / reload) construction.
+			// One-shot cycle-guard map threaded through the eager child-adoption recursion, from a value
+			// on the descent path to the node being built for it, so a self-referential value answers
+			// that node instead of recursing forever (#330, #1951). Set only on nested wrappers built
+			// during a single adopt traversal; null for a normal (root / reload) construction.
 			__adoptVisited = null,
+			// The holder the guard entered for this wrapper's own value, filled with this wrapper
+			// below so a descendant that meets the value again answers it (#1951).
+			__adoptHolder = null,
 			__quiet = false,
 			// Defer eager child adoption to first getTrap access (and propagate the deferral to
 			// descendants). Used for wrap-on-set of a user-assigned object so an arbitrarily deep
@@ -1529,8 +1538,12 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.soleEntry = soleEntry ?? null;
 		// Whether the folder holds a self-named or `addapi` file (#1293): what it loads as is known only once it loads.
 		internal.selfFile = selfFile === true;
-		// Cycle-guard set for this adopt traversal (see the constructor's __adoptVisited note, #330).
+		// Cycle-guard map for this adopt traversal (see the constructor's __adoptVisited note, #330).
 		internal.adoptVisited = __adoptVisited;
+		// This node is the answer the guard holds for the value its descent is building: filled before
+		// the children are adopted, so a descendant that meets the value again returns this node's
+		// proxy rather than storing the value raw (#1951).
+		if (__adoptHolder !== null) __adoptHolder.node = this;
 		// Propagated to getTrap-created descendants so a whole wrap-on-set subtree adopts lazily (#329).
 		internal.deferChildAdopt = deferChildAdopt;
 		internal.invalid = false;
