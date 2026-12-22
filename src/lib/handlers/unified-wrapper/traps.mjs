@@ -285,6 +285,7 @@ let reservedKeysOwn,
 	prototypeForHolder,
 	behindMemberView,
 	emitterOwnPrototype,
+	listenerTableAnswer,
 	readsEngineProto,
 	instanceClassNode,
 	UNLOADED_HAS_INSTANCE,
@@ -601,6 +602,38 @@ function standsForInheritedMember(array, key, cached) {
 }
 
 /**
+ * What a function called on a node holding a composition layer over a class instance runs on (#1579): the instance,
+ * standing for the node when it comes back, as the receiver is on the same node with no layer (see
+ * {@link liveReceiver}) — a method of the instance, or one of another node's steered onto this one with `.call()`. A
+ * view `self` handed out counts only when it is a view of the node the method was read from, and a node of a run's tree
+ * holding members the run gave it stays the receiver, as {@link liveReceiver} decides for a node with no layer. A
+ * function the file exports beside the default, which the layer holds itself, runs on the node as given.
+ * @param {*} thisArg - The receiver the call was made on.
+ * @param {object} thisArgWrapper - Its wrapper.
+ * @param {object} layer - The composition layer the receiver's node holds.
+ * @param {object} methodNode - The wrapper of the function called.
+ * @returns {object|undefined} The instance, or `undefined` when the call runs on `thisArg` as given.
+ * @private
+ */
+function layerReceiver(thisArg, thisArgWrapper, layer, methodNode) {
+	const underlying = layerUnderlying(layer);
+	if (!isClassInstance(underlying)) return undefined;
+	const internal = thisArgWrapper.____slothletInternal;
+	if (internal.runHeldKeys !== undefined || internal.runHiddenKeys !== undefined) return undefined;
+	const methodPath = methodNode?.____slothletInternal?.apiPath;
+	const holderPath = internal.apiPath;
+	if (typeof methodPath === "string" && typeof holderPath === "string" && StringMethods.startsWith(methodPath, holderPath + ".")) {
+		const key = StringMethods.slice(methodPath, holderPath.length + 1);
+		if (!StringMethods.includes(key, ".") && !layerForwards(layer, key)) return undefined;
+	}
+	if (WeakMapMethods.has(SELF_VIEW_NODES, thisArg) && !selfIsMethodNode(thisArg, methodNode)) return undefined;
+	// A method running on the instance changes it where no trap sees it: the node is saved first for the runs open.
+	if (anyRunOpen()) snapshotBarrier(thisArgWrapper);
+	WeakMapMethods.set(SELF_INSTANCE_NODES, underlying, unwrapSelfView(thisArg));
+	return underlying;
+}
+
+/**
  * What `this` is when a node's own code runs on a value a node fronts: a method called on the node, or the hook the
  * value holds under `util.inspect.custom` (#1395). One decision for both, so they cannot drift apart. The value itself
  * for a node fronting a value a module keeps whole (and, for a view `self` handed out, only when it is a view of
@@ -620,6 +653,11 @@ function liveReceiver(thisArg, methodNode) {
 	// the underlying call a confusing TypeError instead of the invalidated-wrapper error.
 	// Require the resolved impl to still be a real object/function before substituting it.
 	const thisArgImplIsUsable = thisArgImpl !== null && (typeof thisArgImpl === "object" || typeof thisArgImpl === "function");
+	// A node holding a composition layer over a class instance (a default export beside named ones, #1579): a method of
+	// the instance runs on the instance, which stands for the node when it comes back, as it does for the same node with
+	// no layer; any other function called on the node runs on the node.
+	if (thisArgImplIsUsable && isCompositionLayer(thisArgImpl))
+		return layerReceiver(thisArg, thisArgWrapper, thisArgImpl, methodNode) ?? thisArg;
 	const thisArgIsLiveIdentity =
 		thisArgWrapper &&
 		thisArgImplIsUsable &&
@@ -1855,6 +1893,7 @@ export function TrapsLayer(Base) {
 					builtinBehind = methods.views.builtinBehind;
 					capturedReader = methods.captured.reader;
 					emitterOwnPrototype = methods.views.emitterOwnPrototype;
+					listenerTableAnswer = methods.views.listenerTableAnswer;
 					functionOf = methods.function.of;
 					readsEngineProto = methods.views.readsEngineProto;
 					selfIsMethodNode = methods.self.isMethodNode;
@@ -2757,6 +2796,39 @@ export function TrapsLayer(Base) {
 									return named;
 								}
 							}
+							// The instance the layer's value is (#1579): a member of it that the layer forwards to it answers
+							// with the node the read was made on when the instance comes back — the same answer the cycle
+							// check gives a read at a node without a layer (see `nodeInCycle`) — never the raw instance,
+							// which is what a sibling export of it hands. Only a member of the instance's own: a named export
+							// the layer holds is the branch above's to decide, and hands the instance as the instance.
+							if (isCompositionLayer(wrapperInternal.impl) && layerForwards(wrapperInternal.impl, prop) && isClassInstance(proxied)) {
+								const cycle = nodeInCycle(wrapper, proxied);
+								if (cycle !== null) return cycle.___createProxy();
+							}
+							// A method of that instance — one its class or a class it extends gives it, or one it holds of its
+							// own — is a node of its own, as it is on a node with no layer: its calls run as the node's, so an
+							// instance it returns comes back as the node the method was read from (#1448). The node holds the
+							// method itself, not the layer's copy bound to the instance, so a call steered onto another receiver
+							// (`.call(o)`, `.bind(o)`, a bare call of the method taken off the node) runs on that receiver, as in
+							// plain JS; a call on the node runs on the instance (see {@link layerReceiver}).
+							if (
+								typeof proxied === "function" &&
+								isCompositionLayer(wrapperInternal.impl) &&
+								layerForwards(wrapperInternal.impl, prop) &&
+								layerMethodOriginal(proxied) !== undefined
+							) {
+								const underlying = layerUnderlying(wrapperInternal.impl);
+								// A method a class Node ships gives it (an emitter's `on`, `listenerCount`) is one too, as it is on
+								// the same instance alone in its file: a call of it is checked as a call of the node, and `on`
+								// hands back the node. A member `Object.prototype` gives every object, and a built-in data
+								// object's own members (a `Map`'s `get`), stay as the layer hands them, as they do with no layer.
+								if (isClassInstance(underlying) && !holdsDataKind(underlying) && !inheritedEngineMember(underlying, prop, proxied)) {
+									const held = inheritedMemberNode(wrapper, prop, proxied);
+									if (held !== undefined) return held;
+									const method = wrapper.___createChildWrapper(prop, layerMethodOriginal(proxied), null, wrapperInternal.deferChildAdopt);
+									if (method) return keepInheritedMemberNode(wrapper, prop, proxied, method);
+								}
+							}
 							// A layer hands a method of the value under it out bound to that value: the method is what decides, so
 							// a built-in's (a Map's `get`) is the language's, not the module's.
 							enforceCodeMember(wrapper, layerMethodOriginal(proxied) ?? proxied, kept);
@@ -3104,7 +3176,17 @@ export function TrapsLayer(Base) {
 					// real, complete object. A class instance is never depleted either (#589), and its methods
 					// read and write the instance's own state through `this`, so it gets the instance too (#590).
 					// An ordinary `thisArg`, or one not one of our wrappers, passes through unchanged.
-					const effectiveThisArg = liveReceiver(thisArg, wrapper);
+					// A receiver this module handed out as a stand-in (an instance of its own class another of its methods returned)
+					// comes back to it as itself, as its arguments do just above, so a method of its own runs on its own object
+					// and reads the object's `#private` names (#1751). A node or a view of one is left to liveReceiver.
+					const handedReceiver =
+						thisArg !== null &&
+						typeof thisArg === "object" &&
+						resolveWrapper(thisArg) === null &&
+						!WeakMapMethods.has(SELF_VIEW_NODES, thisArg)
+							? wrapper.___ownInstances(wrapper.___ownArguments([thisArg]))[0]
+							: thisArg;
+					const effectiveThisArg = liveReceiver(handedReceiver, wrapper);
 					// A node of the instance the method runs on, handed to it as an argument, is the instance itself, as it is in plain
 					// JS: the method reads its `#private` fields off it.
 					if (effectiveThisArg !== thisArg) args = instanceForOwnNode(args, effectiveThisArg, wrapper.____slothlet, kept);
@@ -5664,12 +5746,24 @@ export function TrapsLayer(Base) {
 					// held to the rules at that node's path and each member's name, as the node's own members are.
 					const path = wrapper.____slothletInternal.apiPath;
 					const dot = typeof path === "string" ? StringMethods.lastIndexOf(path, ".") : -1;
-					if (dot < 0 || (typeof path === "string" ? StringMethods.slice(path, dot + 1) : listCopy(path, dot + 1)) !== "toJSON") {
-						if (!anyRunOpen()) return applyTrap(target, thisArg, args);
+					const name = dot < 0 ? null : typeof path === "string" ? StringMethods.slice(path, dot + 1) : listCopy(path, dot + 1);
+					// An emitter's own listener-table readers, a node of their own, hand the table as a read of it through a member
+					// view does (#700, #1761): each listener another module registered is held to the rules as a call of its node.
+					const impl = wrapper.____slothletInternal.impl;
+					const listenerTable =
+						(name === "listeners" || name === "rawListeners") &&
+						!!EventEmitter &&
+						(impl === EventEmitter.prototype.listeners || impl === EventEmitter.prototype.rawListeners);
+					if (name !== "toJSON") {
+						if (!anyRunOpen()) {
+							const answered = applyTrap(target, thisArg, args);
+							return listenerTable ? listenerTableAnswer(wrapper.____slothlet, answered) : answered;
+						}
 						// While a run is open, the file's exports are saved before its code runs outside every run, and what the
 						// call hands back as itself is saved before the caller has it (see helpers/run-snapshot).
 						wrapper.___checkpointFile();
-						const result = applyTrap(target, thisArg, args);
+						let result = applyTrap(target, thisArg, args);
+						if (listenerTable) result = listenerTableAnswer(wrapper.____slothlet, result);
 						if (result !== null && typeof result === "object") {
 							// What an async call settles with is saved before the caller has it, as what a call returns is.
 							if (util.types.isPromise(result)) return checkpointSettled(wrapper.____slothlet, result);

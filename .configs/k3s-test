@@ -1,0 +1,4 @@
+# The live-echo-sibling suite's fixture lives under a literal node_modules/ layout
+# (api_tests/api_test_live_echo_sibling/node_modules/echo-base), which a git-filtered
+# pod copy drops wherever the tree does not track it. Copy it on every run.
+--include 'api_tests/api_test_live_echo_sibling/node_modules/echo-base'

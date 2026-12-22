@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/permissions/instance-member-kept-node-read.test.vitest.mjs
- *	@Date: 2026-12-21T06:44:18-08:00 (1797864258)
+ *	@Date: 2026-12-21T03:10:48-08:00 (1797851448)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T06:44:18-08:00 (1797864258)
+ *	@Last modified time: 2026-12-22T08:23:00-08:00 (1797956580)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

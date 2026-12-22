@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:31:04-08:00 (1796142664)
+ *	@Last modified time: 2026-12-19T18:10:23-08:00 (1797732623)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -374,7 +374,16 @@ function runtime_wrapClassInstance(instance, contextManager, instanceID, instanc
 					// it must reach the caller unchanged, never re-typed as CONTEXT_EXECUTION_FAILED (#252).
 					// The method runs as its creator (its definer) under the caller running it as its ceiling: no grant (#726).
 					const ceiling = capturedWrapper ? outerCallerCeiling(contextManager, instanceID, capturedWrapper.____slothlet) : null;
-					const result = contextManager.runInContext(instanceID, value, target, args, capturedWrapper, true, false, ceiling);
+					const result = contextManager.runInContext(
+						instanceID,
+						value,
+						target,
+						ownWrappedArguments(args, capturedWrapper),
+						capturedWrapper,
+						true,
+						false,
+						ceiling
+					);
 
 					// Recursively wrap returned class instances, carrying the same creating-module identity.
 					if (result != null && runtime_isClassInstance(result)) {
@@ -416,6 +425,44 @@ function runtime_wrapClassInstance(instance, contextManager, instanceID, instanc
 	if (!byCreator) WeakMapMethods.set(WRAPPERS_BY_INSTANCE, instance, (byCreator = new WeakMap()));
 	WeakMapMethods.set(byCreator, creatorKey, { proxy: wrappedInstance, instanceID });
 	return wrappedInstance;
+}
+
+/**
+ * The arguments a method called through a context-preserving Proxy runs with: each instance this wrapper's creating
+ * module made that comes in its own context-preserving Proxy is handed in as the instance itself, as in plain
+ * JavaScript, so the method reads the `#private` names of another instance of its class (`a.equals(b)`, `#x in b`,
+ * #1751). An instance another module made stays as it came.
+ * @param {Array<*>} args - The call's arguments.
+ * @param {object|null|undefined} creator - The wrapper of the module that made the instance the method runs on.
+ * @returns {Array<*>} The arguments, the same list when nothing changed.
+ * @private
+ */
+function ownWrappedArguments(args, creator) {
+	let result = args;
+	for (let index = 0; index < args.length; index++) {
+		const arg = args[index];
+		if (arg === null || typeof arg !== "object" || !weakMapHas(WRAPPED_INSTANCES, arg)) continue;
+		if (!sameCreator(WeakMapMethods.get(WRAPPED_CREATORS, arg), creator)) continue;
+		if (result === args) result = copyList(args);
+		result[index] = WeakMapMethods.get(WRAPPED_INSTANCES, arg);
+	}
+	return result;
+}
+
+/**
+ * Whether two creating wrappers belong to the same module of the same instance. An instance with no creating module
+ * recorded belongs to none, so two of them are never taken for the same module's.
+ * @param {object|null|undefined} a - A creating wrapper.
+ * @param {object|null|undefined} b - Another.
+ * @returns {boolean} Whether they do.
+ * @private
+ */
+function sameCreator(a, b) {
+	if (!a || !b) return false;
+	if (a === b) return true;
+	if (a.____slothlet !== b.____slothlet) return false;
+	const left = a.____slothletInternal?.moduleID;
+	return left !== undefined && left !== null && left === b.____slothletInternal?.moduleID;
 }
 
 /**

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T11:56:14-08:00 (1797796574)
+ *	@Last modified time: 2026-12-22T08:52:26-08:00 (1797958346)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -93,6 +93,7 @@ import {
 	listSplice
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
+import { registrarOf } from "#helpers/caller-pinning";
 import { closeLayer, holdsValue, markLayer, matchShape, openLayer } from "#helpers/boundary-patch-layers";
 import { internals as asyncResourceInternals, noteScopeOverrides } from "#helpers/async-resource-context";
 
@@ -147,6 +148,7 @@ const {
 	microtaskMadeByNode,
 	onlyHostCode,
 	ownReceiver,
+	registeringMakerModule,
 	resolveSupplier,
 	runningOutsideFlow,
 	sampleStoreScripts,
@@ -3050,7 +3052,16 @@ export class AsyncContextManager {
 				// the load that is evaluating the file, whoever else's load is pending with it. isFlow answers false
 				// here (the file's node does not exist yet), and the registration is the load's all the same.
 				if (store.moduleLoad) return manager.activeStore();
-				if (store[FLOW_OF] === undefined && !isFlow(store)) return undefined;
+				// A store the host's own work runs in (the deferred application of a call the read gate saw the host
+				// make, run as the host's, #1588) is a flow the host opened, whatever module's store it was made from:
+				// what registers in it keeps it, and its dispatch runs with no module on it, as the host's does.
+				if (
+					store[FLOW_OF] === undefined &&
+					!isFlow(store) &&
+					store[trustedRootOwn.HOST_PIN] !== true &&
+					store[trustedRootOwn.TRUSTED_ROOT] !== true
+				)
+					return undefined;
 				return manager.activeStore();
 			},
 			// Entered by slothlet, the listener and what it calls are the flow's code (see activeStore). A load's
@@ -3075,10 +3086,21 @@ export class AsyncContextManager {
 						store.moduleLoad
 					);
 				// Entered through the call's own frame: the frames past it are the code that emitted, not the listener's flow, so the
-				// walk that tells who runs stops here instead of reading on into the emitter's callers.
-				return store.currentWrapper
-					? manager.store.run(store, enterCall, store.currentWrapper, fn, thisArg, args)
-					: manager.store.run(store, Reflect.apply, fn, thisArg, args);
+				// walk that tells who runs stops here instead of reading on into the emitter's callers. A flow with no module on
+				// it (the host's) enters through the same frame with no wrapper to name, so the walk never reads on into the code
+				// that emitted either (#1588).
+				return manager.store.run(store, enterCall, store.currentWrapper ?? null, fn, thisArg, args);
+			},
+			// The module that made the registering call a captured flow carries: the caller the flow names, unless the code
+			// that made the call is the host's own, which the frames tell — the host's code a module's call runs keeps the
+			// registration it makes through an emitter node's own method for the host, not for the call that runs it (#1588).
+			makerOf(flow) {
+				const registrar = registrarOf(flow.currentWrapper, flow.callerWrapper);
+				if (registrar === flow.currentWrapper || registrar === null || registrar === undefined) return registrar ?? null;
+				// The frames tell whose code made the registering call: the host's own code a module's call runs keeps the
+				// registration for the host (#1588); code of the instance's own (a module's, a helper's, a package's acting
+				// for it) keeps it for the module the flow names. What the frames cannot say keeps the caller as it stands.
+				return registeringMakerModule(storeInstanceID(flow)) === false ? null : registrar;
 			}
 		});
 	}
@@ -3362,6 +3384,24 @@ export class AsyncContextManager {
 				);
 			}
 		});
+	}
+
+	/**
+	 * Run `fn` as the host's own work in the instance's flow (#1588): the invocation runs with no module on it, the way
+	 * the live runtime's runs a callback the host registered (see its `runRegisteredAsHost`). A deferred call the read
+	 * gate saw the host's own code make applies through this, so what the call does — a listener it registers through
+	 * an emitter node's own method among it — is the host's, not whichever module's flow the chain happened to apply in.
+	 * @param {string} instanceID - The instance whose flow the call runs in.
+	 * @param {Function} fn - The callback.
+	 * @param {*} thisArg - `this` for the callback.
+	 * @param {Array} args - Arguments for the callback.
+	 * @returns {*} The callback's return value; its own errors propagate unchanged.
+	 * @public
+	 */
+	runRegisteredAsHost(instanceID, fn, thisArg, args) {
+		// The instance shut down after the registration: nothing left to attribute to.
+		if (!MapMethods.has(this.instances, instanceID)) return FunctionMethods.apply(fn, thisArg, args);
+		return this.runInContext(instanceID, fn, thisArg, args, null, false, true);
 	}
 
 	/**

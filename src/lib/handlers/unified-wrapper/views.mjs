@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:18:08-08:00 (1797736688)
+ *	@Last modified time: 2026-12-22T04:12:38-08:00 (1797941558)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -152,6 +152,9 @@ let runtime_unwrapClassInstance,
 	isTerminalData,
 	readOnBehalf,
 	enforceCodeMember,
+	memberHoldsCode,
+	searchDepth,
+	searchBudget,
 	checkedStandIn,
 	ownsPrototype,
 	STAND_IN_RECORDS,
@@ -3118,42 +3121,80 @@ function emitterListenerAnswer(record, receiver, result) {
 	const parts = record.parts;
 	const name = parts.length === 0 ? null : parts[parts.length - 1];
 	if (name !== "listeners" && name !== "rawListeners") return result;
+	return listenerTableAnswer(slothlet, result);
+}
+
+/**
+ * The value the once-per-module decision is asked of: a function of slothlet's own that holds code, so
+ * {@link enforceCodeMember} runs the call check itself and the answer is not the entry's — an entry that holds no
+ * code would skip the check and answer every entry of its module's as allowed.
+ * @type {Function}
+ * @private
+ */
+const DECIDED_ON = function slothlet_listenerTableDecidedOn() {};
+
+/**
+ * The listener table an emitter's `listeners()` / `rawListeners()` read, as the code reading it gets it (#700): each
+ * listener a module of the instance registered is handed as a call of that module's node decides it, and the rest as
+ * the table holds them. Shared by a read through a member view ({@link emitterListenerAnswer}) and a call of the
+ * reader as a node of its own, an emitter node's `listeners` member (#1761). The host, and every reader while the
+ * permission system is off, get the table as it is.
+ *
+ * Whether the reader may call a registering module's node does not depend on which listener of that module's is
+ * being handed, so the question is decided once per registering module and every entry registered by it is decided
+ * with that answer (#1761). The answer is built in the one pass that finds the first held entry, so a table where
+ * nothing is held is handed back as it is and a held one is walked once.
+ * @param {object} slothlet - The instance.
+ * @param {*} result - What the reader returned.
+ * @returns {*} The answer, or what the reader returned when nothing is held.
+ * @private
+ */
+function listenerTableAnswer(slothlet, result) {
+	if (!Arrays.isArray(result) || !slothlet?.handlers?.permissionManager?.isEnabled()) return result;
 	// A listener whose registering module is not held to the reader here stays as the table holds it; only a decision
 	// replaces one, so an answer that holds nothing to decide is handed as it is. The record is the first module of
 	// the instance to register the function, found through what the entry answers through (a wrapped listener's
 	// `____slothletOriginal`, a once wrapper's alike).
+	const mayCall = new Map();
+	const depth = searchDepth(slothlet) + 1;
+	const budget = searchBudget(slothlet);
+	let held = null;
 	for (let ofIndex = 0, ofList = result; ofIndex < ofList.length; ofIndex++) {
 		const entry = ofList[ofIndex];
-		if (typeof entry !== "function") continue;
-		if (registeredOwnerOf(entry, slothlet) ?? registeredOwnerOf(entry.____slothletOriginal, slothlet))
-			return heldListenerAnswer(record, result);
-	}
-	return result;
-}
-
-/**
- * The answer {@link emitterListenerAnswer} hands a reader one of whose listener reads is held: each listener whose
- * registering module is not of the instance is the function itself, and every other one is the function itself while
- * the reader may call the node that registered it — the reader's own among them, as it may call its own node — and a
- * stand-in every use of which is checked as a call of that node otherwise (#700).
- * @param {{slothlet: object}} record - The member view's own record.
- * @param {Array<*>} result - What the method returned.
- * @returns {Array<*>} The answer.
- * @private
- */
-function heldListenerAnswer(record, result) {
-	const { slothlet } = record;
-	return mapList(result, (entry) => {
-		if (typeof entry !== "function") return entry;
-		const owner = registeredOwnerOf(entry, slothlet) ?? registeredOwnerOf(entry.____slothletOriginal, slothlet);
-		if (!owner) return entry;
-		try {
-			enforceCodeMember(owner, entry, null);
-		} catch {
-			return checkedStandIn(() => enforceCodeMember(owner, entry, null), entry);
+		const owner =
+			typeof entry === "function"
+				? (registeredOwnerOf(entry.____slothletOriginal, slothlet) ?? registeredOwnerOf(entry, slothlet) ?? null)
+				: null;
+		if (owner === null) {
+			if (held !== null) listPush(held, entry);
+			continue;
 		}
-		return entry;
-	});
+		if (held === null) {
+			held = [];
+			for (let index = 0; index < ofIndex; index++) listPush(held, ofList[index]);
+		}
+		let answer = MapMethods.get(mayCall, owner);
+		if (answer === undefined) {
+			try {
+				enforceCodeMember(owner, DECIDED_ON, null);
+				answer = true;
+			} catch {
+				answer = false;
+			}
+			MapMethods.set(mayCall, owner, answer);
+		}
+		// The reader may call the registering module's node: the entry is handed as it is, one that holds no code
+		// included. The reader may not: an entry holding the registering module's code is handed as a stand-in every
+		// use of which is checked as a call of that node, and one that holds none as the table holds it.
+		if (answer) listPush(held, entry);
+		else if (!memberHoldsCode(entry, depth, budget)) listPush(held, entry);
+		else
+			listPush(
+				held,
+				checkedStandIn(() => enforceCodeMember(owner, entry, null), entry)
+			);
+	}
+	return held === null ? result : held;
 }
 
 /**
@@ -4358,6 +4399,7 @@ export function ViewsLayer(Base) {
 					sameModule,
 					behindMemberView,
 					emitterOwnPrototype,
+					listenerTableAnswer,
 					readsEngineProto,
 					SERIALIZERS,
 					FRAMEWORK_SERIALIZERS,
@@ -4451,6 +4493,9 @@ export function ViewsLayer(Base) {
 					describeWithAccess = methods.rules.describeWithAccess;
 					endAccess = methods.rules.endAccess;
 					enforceCodeMember = methods.rules.enforceCodeMember;
+					memberHoldsCode = methods.rules.memberHoldsCode;
+					searchDepth = methods.membrane.searchDepth;
+					searchBudget = methods.membrane.searchBudget;
 					enforceRead = methods.rules.enforceRead;
 					readGateDecision = methods.read.gateDecision;
 					inspectHookReceiver = methods.inspect.hookReceiver;

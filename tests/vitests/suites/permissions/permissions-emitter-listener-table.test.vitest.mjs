@@ -16,11 +16,10 @@
 /**
  * @fileoverview #700 — what an emitter node's `listeners()` and `rawListeners()` hand a module back: the table they
  * read holds the code of whoever registered each listener, so the answer is held to the rules as the node's other
- * code members are. A module denied the emitter node is handed its own listener as itself, and every other one as a
- * stand-in every use of which is refused — its function body never runs, however the table was read (`listeners` or
- * `rawListeners`, an `on` or a `once` listener, a plain emitter node or one behind a composition layer). A module
- * allowed the node, and the host, get the functions themselves, and with the permission system disabled nothing is
- * held.
+ * code members are. A module denied the emitter node is refused the table readers and `on` themselves, members of
+ * the node as they are on an emitter alone in its file, so no listener's function body runs, however the table was
+ * read (`listeners` or `rawListeners`, an `on` or a `once` listener). A module allowed the node, and the host, get
+ * the functions themselves, and with the permission system disabled nothing is held.
  *
  * @module tests/vitests/suites/permissions/permissions-emitter-listener-table
  */
@@ -83,45 +82,37 @@ describe.each(getMatrixConfigs())("Permissions > an emitter's listener table (#7
 	/** How many times the callee's listeners have run. */
 	const runs = () => globalThis.__s700ListenerRuns ?? 0;
 
-	it.each(TABLE_READS)(
-		"a module denied the node is handed a listener that refuses every use, and none of its code runs: %s",
-		async (shape) => {
-			await build();
-			await load();
-			const before = runs();
-			const answer = await attempt(shape);
-			expect(answer.value.length, shape).toBe(1);
-			expect(answer.value.kind, shape).toBe("function");
-			expect(answer.value.result, shape).toEqual({ refused: "PERMISSION_DENIED" });
-			expect(runs(), shape).toBe(before);
-		}
-	);
+	it.each(TABLE_READS)("a module denied the node is refused the listener table, and none of its code runs: %s", async (shape) => {
+		await build();
+		await load();
+		const before = runs();
+		const answer = await attempt(shape);
+		// The table reader is a member of the node, as on an emitter alone in its file, and the rule refuses it.
+		expect(answer, shape).toEqual({ error: "PERMISSION_DENIED" });
+		expect(runs(), shape).toBe(before);
+	});
 
-	it("a module denied the node still gets its own listener as itself", async () => {
+	it("a module denied the node is refused registering its own listener on it", async () => {
 		await build();
 		await load();
 		const before = globalThis.__s700OwnRuns ?? 0;
 		const answer = await attempt("ownListener");
-		expect(answer.value.found).toBe(true);
-		expect(answer.value.result).toBe("own");
-		expect(globalThis.__s700OwnRuns ?? 0).toBe(before + 1);
+		// `on` is a member of the node, as on an emitter alone in its file, and the rule refuses it.
+		expect(answer).toEqual({ error: "PERMISSION_DENIED" });
+		expect(globalThis.__s700OwnRuns ?? 0).toBe(before);
 	});
 
-	it("a listener a module handed another, registered again by the receiver, is held to the module that registered it first", async () => {
+	it("a module denied the receiver is refused its listener table, holding a listener another module handed it", async () => {
 		await build({ policy: "allow", rules: [{ caller: "caller.**", target: "callee.hub.**", effect: "deny" }] });
 		await load();
 		await api.callee.radio.share();
 		await api.callee.hub.registerShared();
 		const before = globalThis.__s700SharedRuns ?? 0;
 		const answer = await attempt("hubTable");
-		// The receiver's own listener is held to its node, which the reader is denied.
-		expect(answer.value.entries[0].name).toEqual({ refused: "PERMISSION_DENIED" });
-		expect(answer.value.entries[0].result).toEqual({ refused: "PERMISSION_DENIED" });
-		// The listener the receiver was handed is the handing module's code, and the reader may call that module's node:
-		// handed as itself, its body runs.
-		expect(answer.value.entries[1].name).toBe("sharedListener");
-		expect(answer.value.entries[1].result).toBe("shared");
-		expect(globalThis.__s700SharedRuns ?? 0).toBe(before + 1);
+		// The table reader is a member of the receiver's node, as on an emitter alone in its file, and the rule refuses
+		// it: no listener is handed, and none runs.
+		expect(answer).toEqual({ error: "PERMISSION_DENIED" });
+		expect(globalThis.__s700SharedRuns ?? 0).toBe(before);
 	});
 
 	it.each(TABLE_READS)("a module allowed the node gets the listeners as themselves: %s", async (shape) => {

@@ -1443,6 +1443,9 @@ function runtime_entryKind(name) {
  * @internal
  */
 function enterCall(wrapper, fn, thisArg, args) {
+	// A flow with no module on it (a listener the host registered, dispatched): no wrapper to enter, but the frame
+	// boundary stands all the same, so the walk that tells who runs stops at the listener's own flow (#1588).
+	if (wrapper === null || wrapper === undefined) return slothlet_enterCall(fn, thisArg, args);
 	const impl = wrapper.____slothletInternal?.impl;
 	if (fn === impl || fn === runtime_ownDefault(impl)) return slothlet_enterLeaf(wrapper, fn, thisArg, args);
 	return slothlet_enterCall(fn, thisArg, args);
@@ -6180,6 +6183,33 @@ function calledByHost(instanceID) {
 }
 
 /**
+ * Whether the code that made the registering call a captured flow carries is the instance's own, or the host's own
+ * (#1588): the innermost frame below slothlet's own, past Node's own machinery (the store run's, a resource's), is
+ * the code that made the call. A frame of the instance's (a module's file, or a helper's or a package's acting for
+ * it) says the module the flow names did; a frame no file of the instance's holds says the host did. Null when the
+ * frames cannot say (an async boundary or Node's job runner cut the walk), which keeps the caller as it stands.
+ * @param {string} instanceID - The instance whose flow the registering call ran in.
+ * @returns {boolean|null} True for the instance's code, false for the host's, null when the frames cannot say.
+ * @internal
+ */
+function registeringMakerModule(instanceID) {
+	const reference = MapMethods.get(LIVE_INSTANCES, instanceID);
+	const slothlet = reference ? WeakRefMethods.deref(reference) : null;
+	if (!slothlet) return null;
+	for (const frame of framesOf(runtime_captureFrames(FAR_FRAMES))) {
+		if (isFrameworkPath(frame.path)) continue;
+		if (frame.async || isRunnerFrame(frame)) return null;
+		if (StringMethods.startsWith(frame.path, "node:")) continue;
+		if (frame.evaluated || isForeignScript(frame)) return null;
+		if (runtime_leavesAtLocation(frame.path, frame.line, instanceID, frame.location ?? null, frame)?.length) return true;
+		if (runtime_leafFileCopyOf(frame) !== null || runtime_frameInstanceTag(frame.line) !== null) return true;
+		if (runtime_helperOwner(frame, null) || runtime_actsForCaller(slothlet, frame)) return true;
+		return false;
+	}
+	return null;
+}
+
+/**
  * Whether a frame of no leaf's is a helper file's or a package's, whose code acts for whoever called it.
  * @param {object} slothlet - The instance.
  * @param {object} frame - The frame.
@@ -8326,6 +8356,7 @@ export function internals(consumer) {
 			"lib/handlers/context-async",
 			"lib/handlers/context-live",
 			"lib/handlers/unified-wrapper",
+			"lib/handlers/unified-wrapper/waiting",
 			"lib/helpers/capability-context",
 			"lib/helpers/class-instance-wrapper",
 			"lib/processors/loader",
@@ -8364,6 +8395,7 @@ export function internals(consumer) {
 		microtaskMadeByNode,
 		onlyHostCode,
 		readNearStack,
+		registeringMakerModule,
 		outerCallerCeiling,
 		ownReceiver,
 		recordInstanceBoundApi,
