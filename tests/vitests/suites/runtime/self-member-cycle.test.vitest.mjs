@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:01-08:00 (1795869181)
+ *	@Last modified time: 2026-12-22T07:00:17-08:00 (1797951617)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -110,7 +110,7 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 	it("refuses a write round the cycle made later with no module behind it, held to the reader", async () => {
 		await load({ permissions: {} });
 		api.reader.r.stashLap(STASH);
-		expect(writeStashed()).toBe("CONTEXT_NOT_ACTIVE_SELF");
+		expect(writeStashed()).toBe("LOOSE_SET_NOT_OWNED");
 		expect(api.things.x.conn.later).toBeUndefined();
 	});
 
@@ -122,7 +122,7 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 	});
 
 	it("keeps a view per path for one object at two paths that are no cycle, each held to its own path", async () => {
-		await load({ permissions: { rules: [{ caller: "reader.**", target: "things.x.conn.self.open.**:write", effect: "allow" }] } });
+		await load({ permissions: { rules: [{ caller: "reader.**", target: "things.x.conn.open.**:write", effect: "allow" }] } });
 		expect(api.reader.r.writeShared()).toEqual({
 			same: false,
 			viaOpen: "done",
