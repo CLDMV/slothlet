@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T08:43:35-08:00 (1797785015)
+ *	@Last modified time: 2026-12-22T02:41:11-08:00 (1797936071)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1112,6 +1112,15 @@ function treeWrites(root, rootOnly) {
  */
 function keepTreeWrites(root, writes) {
 	return M.root.keepTreeWrites(root, writes);
+}
+
+/**
+ * Forwards to the Root layer's `materializeKeptWrites`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {Promise<void>} What it returns.
+ * @internal
+ */
+function materializeKeptWrites(root, writes) {
+	return M.root.materializeKeptWrites(root, writes);
 }
 
 /**
@@ -2333,6 +2342,7 @@ export function internals(consumer) {
 				settleStandInChanges,
 				treeWrites,
 				keepTreeWrites,
+				materializeKeptWrites,
 				nodeVersion,
 				sameSnapshotMember,
 				builtinBehind,
@@ -2400,6 +2410,7 @@ export function internals(consumer) {
 				rootProxy,
 				treeWrites,
 				keepTreeWrites,
+				materializeKeptWrites,
 				checkpointLoaded,
 				carryRunChanges,
 				takeHandedBuiltins,
