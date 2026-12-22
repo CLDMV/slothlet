@@ -1,13 +1,13 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: tests/vitests/suites/permissions/accessor-fixed-refusal.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/permissions/accessor-fixed-refusal-disabled.test.vitest.mjs
  *	@Date: 2026-12-21T00:00:00-08:00 (1797840000)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T00:25:39-08:00 (1797927939)
+ *	@Last modified time: 2026-12-22T11:26:52-08:00 (1797967612)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,7 +17,8 @@
  * @fileoverview In every permission mode, a definition on a node that supplies a getter or a setter and
  * also sets `configurable: false` is refused (`PERMISSION_MEMBER_FIXED_ACCESSOR`), because the language would require
  * the node to hand out those very functions, unchecked. Defining the accessor first and then fixing it keeps its
- * functions checked. The refusal holds in every mode, off and disabled included (#1379).
+ * functions checked. The refusal holds in every mode, off and disabled included (#1379). This file runs the `disabled` permission mode;
+ * its siblings run the others, so every config runs once.
  *
  * @description
  * Fixture `api_test_accessor_refuse`: the module `m` owns the nodes (an object, a function, a class, an instance
@@ -25,7 +26,7 @@
  * definitions are made by the host and by `m`, through `Object.defineProperty`, `Object.defineProperties` and
  * `Reflect.defineProperty`, on an accessor the node holds, on a data member, on a new member and on a symbol. The
  * answers are those of the same steps on a plain twin where the definition is allowed; a refusal changes nothing.
- * @module tests/vitests/suites/permissions/accessor-fixed-refusal
+ * @module tests/vitests/suites/permissions/accessor-fixed-refusal-disabled
  */
 
 import { describe, it, expect, afterEach } from "vitest";
@@ -49,7 +50,7 @@ const REFUSED = { threw: "PERMISSION_MEMBER_FIXED_ACCESSOR", typeError: true };
 const DENIED = "PERMISSION_DENIED";
 const ROUTES = ["defineProperty", "defineProperties", "reflect"];
 
-const matrix = ["on", "off", "disabled"].flatMap((permissionMode) =>
+const matrix = ["disabled"].flatMap((permissionMode) =>
 	["eager", "lazy"].flatMap((mode) =>
 		["async", "live"].flatMap((runtime) => ["precise", "fast"].map((attribution) => ({ permissionMode, mode, runtime, attribution })))
 	)
