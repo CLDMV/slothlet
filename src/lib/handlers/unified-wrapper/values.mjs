@@ -3008,12 +3008,6 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 			// call its path, as a rule level with the read and not the call (such as `:write`) lists neither.
 			return isAccessor && !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
 		}
-		// A function member the node holds as a value is the module's code: reading it is checked as a call of the
-		// node (#632), and its description is the code's, so it is listed only to a caller that may call its path, as
-		// a getter is — the node's instance-held members are accessors and are gated the same way above. The engine's
-		// own functions are no one's code and stay listed.
-		if (typeof member === "function" && functionOf(member) !== null && !isBuiltinFunction(member))
-			return !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
 	}
 	if (
 		!isAccessor &&
