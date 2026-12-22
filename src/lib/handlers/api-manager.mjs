@@ -8289,11 +8289,12 @@ export class ApiManager extends ComponentBase {
 				}
 
 				if (existingAtKey && resolveWrapper(existingAtKey) !== null) {
-					// Existing wrapper found - collect custom props before any modification
-					const customProps = this._collectCustomProperties(existingAtKey, freshValue);
-
 					// Check if the fresh value is an un-materialized lazy wrapper
-					// (subdirectory from buildLazyAPI that hasn't been accessed yet)
+					// (subdirectory from buildLazyAPI that hasn't been accessed yet) BEFORE the node is
+					// touched: a reload that resets the node must not collect its custom properties first.
+					// Collecting lists the node's keys and reads its members before the reset runs, and a read
+					// of an un-materialized lazy member starts its load — a build the reset then throws
+					// away (#1937) — so the lazy reset path collects nothing.
 					const freshWrapper = resolveWrapper(freshValue);
 					const isLazyFresh =
 						freshWrapper &&
@@ -8320,6 +8321,10 @@ export class ApiManager extends ComponentBase {
 						// ensures the next access triggers materialization from updated source.
 						// The rebuilt folder's entry names travel with the materializer: until it loads, they are what
 						// tells a `name` / `length` member apart from the node's own answer (#593).
+						// No custom-props collection here: collecting reads the node before the reset runs, and
+						// that read starts a load the reset throws away (#1937). What was written onto the node at runtime is kept by
+						// ___resetLazy's own capture — the kept writes go back when the node loads again, as
+						// an eager reload keeps them (#707).
 						resolveWrapper(existingAtKey).___resetLazy(
 							freshWrapper.____slothletInternal.materializeFunc,
 							freshWrapper.____slothletInternal.memberNames,
@@ -8332,17 +8337,17 @@ export class ApiManager extends ComponentBase {
 						// lazy children stop counting toward the materialization total (#588).
 						freshWrapper.___invalidate();
 
-						// Restore custom properties after lazy reset
-						this._restoreCustomProperties(existingAtKey, customProps);
-
 						this.slothlet.debug("reload", {
 							key: "DEBUG_MODE_ROOT_KEY_RESET_LAZY",
 							rootKey: key,
-							restoredCustomProps: Objects.keys(customProps)
+							restoredCustomProps: []
 						});
 					} else {
 						// EAGER PATH: Fresh value is concrete (eager mode, or root-level file
 						// which is always eager even in lazy mode) - extract impl and update.
+
+						// Existing wrapper found - collect custom props before any modification
+						const customProps = this._collectCustomProperties(existingAtKey, freshValue);
 
 						// Extract full impl from fresh value (which is a wrapper proxy from buildAPI).
 						// CRITICAL: freshWrapper.____slothletInternal.impl may be depleted - the constructor's

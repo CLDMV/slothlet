@@ -1955,6 +1955,14 @@ export function WaitingLayer(Base) {
 									const ___waiting = ___entry.deferred;
 									___entry.deferred = [];
 									if (___skipFlush !== true) flushDeferredChanges(___waiting);
+									// A settled call drops the one before it once that one has settled too (#1937): the
+									// link a settled entry keeps through `prev` would otherwise chain every call ever
+									// queued — each holding the proxy of the node its call went through — for the
+									// instance's whole life. Calls apply in order, each awaiting the one before it, so
+									// a predecessor that has settled stands for everything before it as well;
+									// `settleQueuedStandInCalls` walks tail → prev settling as it goes, so a
+									// predecessor still unsettled keeps its link.
+									if (___entry.prev !== null && ___entry.prev.settled) ___entry.prev = null;
 									___settle();
 								}
 							};
