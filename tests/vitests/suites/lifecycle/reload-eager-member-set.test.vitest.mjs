@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T07:27:10-08:00 (1797866830)
+ *	@Last modified time: 2026-12-22T03:07:18-08:00 (1797937638)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,7 +21,7 @@
  * parent and everything), then reads the api as a freshly imported file reads: a member the file no longer exports is
  * gone, one it gained is there, and restoring the file restores the set; a function's built-in `name` and `length` are
  * the fresh function's, whatever was deleted or defined over them; an exported `name` member of a namespace and a
- * static of a function that code deleted stay deleted; a file the folder no longer holds answers a reference held to it
+ * static of a function that code deleted stay deleted while the file still has them; a file the folder no longer holds answers a reference held to it
  * as `api.remove` leaves it. Eager and lazy, async and live.
  * @module tests/vitests/suites/lifecycle/reload-eager-member-set
  */
@@ -126,7 +126,7 @@ describe.each(CONFIGS)("a reload of eager and lazy nodes answers the fresh value
 			expect(node.length).toBe(twin.length);
 		});
 
-		it("an exported name member of a namespace that code deleted stays deleted", async () => {
+		it("an exported name member of a namespace that code deleted stays deleted while the file still has it", async () => {
 			const dir = await boot({ "m.mjs": 'export const name = "N";\nexport const length = 3;\nexport const other = 1;\n' });
 			await api.ns.m;
 			delete api.ns.m.name;
@@ -141,7 +141,7 @@ describe.each(CONFIGS)("a reload of eager and lazy nodes answers the fresh value
 			expect(Object.hasOwn(node, "length")).toBe(false);
 		});
 
-		it("a static of a function that code deleted stays deleted", async () => {
+		it("a static of a function that code deleted stays deleted while the file still has it", async () => {
 			await boot({ "f.mjs": "export function f() {\n\treturn 1;\n}\nf.x = 5;\n" });
 			await api.ns.f;
 			expect(api.ns.f.x).toBe(5);
