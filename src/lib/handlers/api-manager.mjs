@@ -7107,6 +7107,9 @@ export class ApiManager extends ComponentBase {
 			else await this._reloadByApiPath(apiPath, options);
 			// A lazy node the reload kept writes on stays unloaded, and replays them when it is first touched (#1937).
 			unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites);
+			// A node the reload kept writes on loads again, so a read of the kept member answers as soon as the reload
+			// has (#1937). Nodes with nothing kept stay unloaded, as the reset left them.
+			await unifiedWrapperOwn.materializeKeptWrites(target, runtimeWrites);
 			return;
 		}
 
