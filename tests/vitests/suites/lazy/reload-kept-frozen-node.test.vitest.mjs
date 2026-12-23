@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T18:00:00-08:00 (1797213600)
+ *	@Last modified time: 2026-12-19T09:59:08-08:00 (1797703148)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -94,6 +94,7 @@ describe.each(CONFIGS)("a frozen or sealed node kept across a reload keeps the o
 			base: kind === "base" ? BASE : path.join(ROOT, "empty"),
 			mode: instanceMode,
 			runtime,
+			api: { mutations: { freeze: true } },
 			silent: true
 		});
 		opened.push(instance);
