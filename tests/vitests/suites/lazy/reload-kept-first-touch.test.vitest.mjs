@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T11:40:25-08:00 (1798054825)
+ *	@Last modified time: 2026-12-23T12:04:16-08:00 (1798056256)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -298,6 +298,9 @@ describe.each(CONFIGS)("a member put back to the module's own is no change — $
 	 * @returns {Promise<object>} The api, with `count` back at the module's own and the file still exporting 1.
 	 */
 	async function setBack(how) {
+		// The rows before this one leave the file at their own value; every set-back starts from the file's own 1,
+		// so the put-back is a put-back whatever ran before it.
+		writeFileSync(path.join(BASE, "data", "counter.mjs"), "export const pi = 3;\nexport const count = 1;\n");
 		api = await slothlet({ base: BASE, mode, runtime, silent: true });
 		await api.data.counter;
 		if (how === "define") Object.defineProperty(api.data.counter, "count", { value: 99, configurable: true });
