@@ -305,3 +305,138 @@ describe.each([
 		expect(api.h.sub.deep).toBe(10);
 	});
 });
+
+// The mount rank is a number given once, when a module's mount record is made, from a counter that only
+// goes up: it never changes afterwards and is never reused, so removing an earlier module never shifts a
+// later module's place and a re-added module counts as the newest. Every scenario below pins the answer
+// the add order gives, in both load modes and both placement modes.
+const RANK_ROOT = path.join(process.cwd(), "tmp", "2139-mount-rank");
+let rankSeq = 0;
+const rankCase = (name, files) => {
+	const dir = path.join(RANK_ROOT, `${++rankSeq}-${name}`);
+	for (const [rel, body] of Object.entries(files)) {
+		const file = path.join(dir, rel);
+		mkdirSync(path.dirname(file), { recursive: true });
+		writeFileSync(file, body);
+	}
+	return dir;
+};
+
+const rankMatrix = ["eager", "lazy"].flatMap((mode) => ["merge", "replace"].map((collision) => ({ mode, collision })));
+
+afterAll(() => {
+	rmSync(RANK_ROOT, { recursive: true, force: true });
+});
+
+describe.each(rankMatrix)("the mount rank never shifts when an earlier module is removed ($mode, $collision)", ({ mode, collision }) => {
+	let api;
+	let restoreDebugOutput;
+
+	const build = async (dir) => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		api = await slothlet({
+			base: path.join(dir, "base"),
+			mode,
+			runtime: "async",
+			silent: true,
+			api: { collision: { mode: { api: collision } } }
+		});
+	};
+
+	afterEach(async () => {
+		if (api?.shutdown) await api.shutdown();
+		api = null;
+		restoreDebugOutput?.();
+		restoreDebugOutput = undefined;
+	});
+
+	it("removing two earlier modules leaves the remaining one's member where the add order put it", async () => {
+		const dir = rankCase("remove-two-earlier", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"a/one.mjs": 'export const one = "a";\n',
+			"b/two.mjs": 'export const two = "b";\n',
+			"c/box.mjs": 'export const plain = "c";\n',
+			"d/box.mjs": 'export const plain = "d";\n'
+		});
+		await build(dir);
+		await api.slothlet.api.add("h", path.join(dir, "a"), { id: "a" });
+		await api.slothlet.api.add("h", path.join(dir, "b"), { id: "b" });
+		await api.slothlet.api.add("h", path.join(dir, "c"), { id: "c" });
+		await api.slothlet.api.remove("a");
+		await api.slothlet.api.remove("b");
+		await api.slothlet.api.add("h", path.join(dir, "d"), { id: "d" });
+		// d was mounted after c: its merge loses to the leaf that was live, so c's member stays; under
+		// replace d's content is what goes live. A rank taken from a list position would put d below c
+		// (the removals shifted the positions) and mark c the merge loss instead.
+		expect(api.h.box.plain).toBe(collision === "merge" ? "c" : "d");
+		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe(collision === "merge" ? "c" : "d");
+	});
+
+	it("removing an earlier module, then loading a lazy one mounted before the last add, keeps the lazy one's member", async () => {
+		const dir = rankCase("remove-then-lazy", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"e/e.mjs": 'export const e = "e";\n',
+			"m/deep/deeper/box.mjs": 'export const plain = "m";\n',
+			"x/x.mjs": 'export default { deep: { deeper: { box: { plain: "x" } } } };\n'
+		});
+		await build(dir);
+		await api.slothlet.api.add("h", path.join(dir, "e"), { id: "e" });
+		await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m" });
+		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
+		await api.slothlet.api.remove("e");
+		// m was mounted before x, so its member was there first: loading its still-lazy node now puts its
+		// registration below x's, and x's merge registration loses to it — in both placement modes, where
+		// a replace takes the path over for the module being placed.
+		expect(api.h.deep.deeper.box.plain).toBe("m");
+	});
+
+	it("the same after a reload(id) of the last add", async () => {
+		const dir = rankCase("remove-then-lazy-reload-id", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"e/e.mjs": 'export const e = "e";\n',
+			"m/deep/deeper/box.mjs": 'export const plain = "m";\n',
+			"x/x.mjs": 'export default { deep: { deeper: { box: { plain: "x" } } } };\n'
+		});
+		await build(dir);
+		await api.slothlet.api.add("h", path.join(dir, "e"), { id: "e" });
+		await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m" });
+		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
+		await api.slothlet.api.remove("e");
+		await api.slothlet.reload("x");
+		expect(api.h.deep.deeper.box.plain).toBe("m");
+	});
+
+	it("the same after a full reload", async () => {
+		const dir = rankCase("remove-then-lazy-full-reload", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"e/e.mjs": 'export const e = "e";\n',
+			"m/deep/deeper/box.mjs": 'export const plain = "m";\n',
+			"x/x.mjs": 'export default { deep: { deeper: { box: { plain: "x" } } } };\n'
+		});
+		await build(dir);
+		await api.slothlet.api.add("h", path.join(dir, "e"), { id: "e" });
+		await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m" });
+		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
+		await api.slothlet.api.remove("e");
+		await api.slothlet.reload();
+		// The replay re-mounts in history order, so the ranks come back in that order: m still below x.
+		expect(api.h.deep.deeper.box.plain).toBe("m");
+	});
+
+	it("adding, removing and adding the same module again makes the re-add the newest", async () => {
+		const dir = rankCase("re-add-newest", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"a/box.mjs": 'export const plain = "a1";\n',
+			"b/box.mjs": 'export const plain = "b";\n',
+			"a2/box.mjs": 'export const plain = "a2";\n'
+		});
+		await build(dir);
+		await api.slothlet.api.add("h", path.join(dir, "a"), { id: "a" });
+		await api.slothlet.api.add("h", path.join(dir, "b"), { id: "b" });
+		await api.slothlet.api.remove("a");
+		// The re-add is a new mount: a new, higher rank. Its merge loses to b's live leaf; under replace
+		// its content takes the path over.
+		await api.slothlet.api.add("h", path.join(dir, "a2"), { id: "a" });
+		expect(api.h.box.plain).toBe(collision === "merge" ? "b" : "a2");
+	});
+});
