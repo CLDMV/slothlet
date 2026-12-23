@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T12:09:57-08:00 (1797970197)
+ *	@Last modified time: 2026-12-23T15:02:53+00:00 (1798038173)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,7 +53,6 @@ import {
 	concatLists,
 	filterList,
 	FunctionMethods,
-	functionToString,
 	Map,
 	mapEntriesToArray,
 	mapKeysToArray,
@@ -67,7 +66,6 @@ import {
 	Set,
 	Symbol,
 	setFrom,
-	StringMethods,
 	SetMethods,
 	setToArray,
 	WeakMap,
@@ -208,41 +206,32 @@ export function layerMethodOriginal(value) {
 	return typeof value === "function" ? WeakMapMethods.get(BOUND_ORIGINALS, value) : undefined;
 }
 
-const SHOWN_ORIGINALS = new WeakMap();
-
 /**
- * A display-only stand-in for the original a layer's bound form stands for: what a print shows instead of the
- * original itself, so a reader of a node's print never holds the module's own function (#632, #2070). It prints
- * as the original does — the same kind (class or function), name and length, and the original's own enumerable
- * members — and is not the original. Nothing of the original runs: its members are read by descriptor, and a
- * print never calls the stand-in.
+ * A display stand-in for the original a layer's bound form stands for, built fresh for every print (#632, #2070):
+ * an object of its own whose one member is an inspect hook answering `util.inspect(original, the same options)`,
+ * so the print reads as the plain member's and nothing of the original leaves the node — no kind, name, member or
+ * descriptor of it is copied, nothing is cached or shared between prints or readers, and the stand-in holds
+ * nothing callable or writable. A print runs nothing of the original beyond what plain util.inspect runs of it:
+ * its getters run only where inspect is asked to read them (`getters: true`), as they would on the member itself.
  * @param {Function} original - The original function behind a bound form.
- * @returns {Function} The display stand-in.
+ * @returns {object} The display stand-in, fresh for this print.
  * @package
  *
  * @example
- * layerMethodShown(layerMethodOriginal(layer.get)) === Map.prototype.get; // false
- * util.inspect(layerMethodShown(layerMethodOriginal(layer.get))); // "[Function: get]"
+ * layerMethodShown(layerMethodOriginal(layer.get)) === layerMethodShown(layerMethodOriginal(layer.get)); // false
+ * util.inspect(layerMethodShown(layerMethodOriginal(layer.get))); // "[Function: get]", as the member prints
  */
 export function layerMethodShown(original) {
-	let shown = WeakMapMethods.get(SHOWN_ORIGINALS, original);
-	if (shown !== undefined) return shown;
-	shown = StringMethods.startsWith(Reflect.apply(functionToString, original, []), "class") ? class {} : () => {};
-	Objects.defineProperty(shown, "name", { __proto__: null, value: original.name, writable: false, enumerable: false, configurable: true });
-	Objects.defineProperty(shown, "length", {
+	const shown = { __proto__: null };
+	Objects.defineProperty(shown, util.inspect.custom, {
 		__proto__: null,
-		value: original.length,
+		value: function (depth, options) {
+			return util.inspect(original, { ...options, depth });
+		},
 		writable: false,
 		enumerable: false,
-		configurable: true
+		configurable: false
 	});
-	const keys = Reflect.ownKeys(original);
-	for (let at = 0; at < keys.length; at++) {
-		const descriptor = Reflect.getOwnPropertyDescriptor(original, keys[at]);
-		if (descriptor === undefined || descriptor.enumerable !== true) continue;
-		Reflect.defineProperty(shown, keys[at], descriptor);
-	}
-	WeakMapMethods.set(SHOWN_ORIGINALS, original, shown);
 	return shown;
 }
 
