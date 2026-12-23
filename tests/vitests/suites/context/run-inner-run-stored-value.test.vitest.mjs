@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/context/run-inner-run-stored-value.test.vitest.mjs
- *	@Date: 2026-12-22T00:00:00-08:00 (1797926400)
+ *	@Date: 2026-12-22T17:47:30-08:00 (1797990450)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T19:06:18-08:00 (1797995178)
+ *	@Last modified time: 2026-12-22T23:08:10-08:00 (1798009690)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,11 +20,11 @@
  * @description
  * Each shape runs at three places — the run's root (`cfg`), a node's key (`data.h`) and below an object the run made
  * (`made.cfg`) — with no tree and with the outer run's tree built first (a module mounted before the store), over eager
- * and lazy, async and live, permissions off and on. The expected answer is a plain-JS twin's: a plain object world where
- * a run opened in another is an identity-keeping deep copy of the outer world, and a mount does nothing. The instance's
- * own state is checked unchanged after every run. The object a shape stores at is taken after the shape's own mount, as
- * the design's probe orders it (run-per-object-design.md section 4): what the run made before its tree exists is the
- * carried value's question (#2082), not this one's.
+ * and lazy, async and live, permissions absent, off, on and disabled. The expected answer is a plain-JS twin's: a
+ * plain object world where a run opened in another is an identity-keeping deep copy of the outer world, and a mount
+ * does nothing. The instance's own state is checked unchanged after every run. The object a shape stores at is taken
+ * after the shape's own mount: what the run made before its tree exists is the carried value's question (#2082), not
+ * this one's.
  *
  * Three boundaries the design scopes to their own issues are held to the behaviour measured on the base, with the
  * citation in the row: one outer object stored at two keys (the #1442 family — the outer run's root write holds each
@@ -252,7 +252,7 @@ const SHAPES = [
 	{
 		name: "one outer object at two keys, an inner write through one",
 		// The outer run's root write holds each key's object as its own node, so the two keys are not one object yet: the
-		// #1442 family, its own design (run-per-object-design.md section 4). Held to the answer measured on the base.
+		// #1442 family. Held to the answer measured on the base.
 		hold: "two-keys",
 		steps: async (v, h, place) => {
 			await h.mount(v);
@@ -289,22 +289,29 @@ const SHAPES = [
 	}
 ];
 
+// The permissions settings: none (no `permissions` config), off (`false`), on (the default-allow policy) and disabled.
+const PERMISSIONS = {
+	none: null,
+	off: false,
+	on: { mode: "on", policy: "allow", rules: [] },
+	disabled: { mode: "disabled" }
+};
+
 const CONFIGS = [];
 for (const mode of ["eager", "lazy"]) {
 	for (const runtime of ["async", "live"]) {
-		for (const permissions of ["off", "on"]) CONFIGS.push({ mode, runtime, permissions });
+		for (const permissions of Object.keys(PERMISSIONS)) CONFIGS.push({ mode, runtime, permissions });
 	}
 }
 const PLACES = ["root", "node", "made"];
 const TREES = ["none", "mount"];
 
 /**
- * Whether a shape's row at this place and tree is one the design scopes to its own issue, held to the behaviour
- * measured on the base instead of the twin (run-per-object-design.md section 4): one outer object at two keys (the
- * #1442 family, at every place and tree), the outer run's read after an inner run builds its own tree inside a run
- * that has one (#2113, at the root with the outer run's tree built), and the setter's own write with
- * the permission system on in a run with no tree (the refusal, at the root and under an object the run made — a
- * node's key answers the twin).
+ * Whether a shape's row at this place and tree is one held to the behaviour measured on the base instead of the
+ * twin: one outer object at two keys (the #1442 family, at every place and tree), the outer run's read after an
+ * inner run builds its own tree inside a run that has one (#2113, at the root with the outer run's tree built),
+ * and the setter's own write with the permission system on in a run with no tree (the refusal, at the root and
+ * under an object the run made — a node's key answers the twin).
  * @param {{hold: string}} shape - The shape.
  * @param {string} place - The place.
  * @param {string} tree - The tree shape.
@@ -318,9 +325,9 @@ const isHeld = (shape, place, tree, permissions) =>
 
 /**
  * What the held rows hold, keyed by the hold: what the shapes answer on the base and on the fix alike, measured on
- * both (run-per-object-design.md section 4). One outer object at two keys reads the second key's own object (the
- * #1442 family); the outer run's key after an inner run's own tree reads what the tree left there; the setter's
- * refusal names the caller the write gate saw — the object's own node, at the place's path.
+ * both. One outer object at two keys reads the second key's own object (the #1442 family); the outer run's key after
+ * an inner run's own tree reads what the tree left there; the setter's refusal names the caller the write gate saw —
+ * the object's own node, at the place's path.
  * @type {Record<string, string | ((place: string) => string)>}
  */
 const HOLD = {
@@ -400,7 +407,7 @@ describe.each(CONFIGS.map((config) => [config.mode, config.runtime, config.permi
 						mode,
 						runtime,
 						silent: true,
-						...(permissions === "on" ? { permissions: { mode: "on", policy: "allow", rules: [] } } : {})
+						...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
 					});
 					const twin = await twinAnswer(shape, place);
 					// The instance's own state is unchanged after the run.
@@ -425,11 +432,11 @@ describe.each(CONFIGS.map((config) => [config.mode, config.runtime, config.permi
 );
 
 /**
- * The #2146 shape, held out until that issue fixes it: an inner run's read-only definition on a value the outer run
+ * The #2149 shape, held out until that issue fixes it: an inner run's read-only definition on a value the outer run
  * stored is ignored by the inner run's own next write. Plain JavaScript refuses the write and the member reads what the
- * definition gave it. The row asserts that answer and is skipped until #2146 lands.
+ * definition gave it. The row asserts that answer and is skipped until #2149 lands.
  */
-it.skip("an inner run's read-only define is held by its own next write (#2146)", async () => {
+it.skip("an inner run's read-only define is held by its own next write (#2149)", async () => {
 	const api = await slothlet({ base: BASE, mode: "eager", runtime: "async", silent: true });
 	try {
 		await api.data.raw();
