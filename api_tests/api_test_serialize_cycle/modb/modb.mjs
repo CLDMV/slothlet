@@ -37,6 +37,22 @@ function answer(check) {
 const held = {};
 
 /**
+ * The node at a dotted path below `self`.
+ * @param {string} path - The path.
+ * @returns {*} The node.
+ */
+const at = (path) => path.split(".").reduce((node, key) => node[key], self);
+
+/**
+ * What the node at a path serializes to, read here.
+ * @param {string} path - The path.
+ * @returns {string|{threw: string}} The JSON text, or the code of what it threw.
+ */
+export function json(path) {
+	return answer(() => JSON.stringify(at(path)));
+}
+
+/**
  * What the node's `toJSON` gives, made here.
  * @param {string} [name="split"] - The export's name.
  * @returns {object} The value (a view, while the permission system is on).
@@ -148,4 +164,39 @@ export function clone(name) {
  */
 export function askHeld() {
 	return self.moda.heldLook();
+}
+
+/**
+ * Register a hook with the owner's data, and stringify the data while it is set: what the hook reads while the
+ * serialization's own walk runs it answers for.
+ * @param {string} [name="hooked"] - The export to serialize.
+ * @returns {object} What the hook read, and the JSON text.
+ */
+export function hookRead(name = "hooked") {
+	let seen;
+	self.owner.setHook(() => {
+		seen = self.owner.hooked.hidden;
+	});
+	const json = JSON.stringify(self.owner[name]);
+	return { seen, json };
+}
+
+/**
+ * What calling the node's `toJSON` with a key, a holder and a results map of the caller's own gives, and how much the
+ * map was filled: the walk's results are never a caller's to fill.
+ * @param {string} [name="split"] - The export's name.
+ * @returns {object} The value and the map's size.
+ */
+export function third(name = "split") {
+	const map = new Map();
+	const value = self.owner[name].toJSON("", {}, map);
+	return { value, size: map.size };
+}
+
+/**
+ * How often the counted getter has run, read through the owner's own counter.
+ * @returns {number} The count.
+ */
+export function count() {
+	return self.owner.countedRunsOf();
 }

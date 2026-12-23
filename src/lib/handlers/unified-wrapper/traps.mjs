@@ -115,7 +115,11 @@ const { enrollFront, objectRoute } = brandRecordInternals("lib/handlers/unified-
  * @param {object|null} access - This read's own access record, or null.
  * @returns {void}
  */
-const enforceReadGate = (wrapper, prop, resolvedValue, kept, access) => enforceRead(wrapper, prop, resolvedValue, undefined, kept, access);
+const enforceReadGate = (wrapper, prop, resolvedValue, kept, access, extract = false) => {
+	// A walk taking a node's data reads no member through the gate: the view over what it builds decides each reader.
+	if (extract) return;
+	enforceRead(wrapper, prop, resolvedValue, undefined, kept, access);
+};
 
 /**
  * The read gate for the member a lazy node hands back that its view does not gate: it decides what a module reads and
@@ -127,8 +131,11 @@ const enforceReadGate = (wrapper, prop, resolvedValue, kept, access) => enforceR
  * @param {object|null} access - This read's own access record, or null.
  * @returns {void}
  */
-const enforceModuleReadGate = (wrapper, prop, resolvedValue, kept, access) =>
+const enforceModuleReadGate = (wrapper, prop, resolvedValue, kept, access, extract = false) => {
+	// A walk taking a node's data reads no member through the gate: the view over what it builds decides each reader.
+	if (extract) return;
 	enforceRead(wrapper, prop, resolvedValue, undefined, kept, access, true);
+};
 
 /**
  * How many node-into-node delegations are running now, and the bound past which a chain of nodes holding
@@ -262,6 +269,7 @@ let reservedKeysOwn,
 	beginAccess,
 	endAccess,
 	enforceRead,
+	extractChainRead,
 	WRAPPER_ANSWERED_PROPS,
 	GET_TRAP_ALLOWED_INTERNALS,
 	valueHoldsName,
@@ -307,6 +315,9 @@ let reservedKeysOwn,
 	arrayKeyHolder,
 	SERIALIZERS,
 	FRAMEWORK_SERIALIZERS,
+	WALK_CODE,
+	WALK_SHAPES,
+	EXTRACT_MEMBERS,
 	enforcePermission,
 	nodeInCycle,
 	capturedReader,
@@ -1064,9 +1075,11 @@ function writeModuleObject(wrapper, object, prop, value) {
  * @returns {{store: object|null|undefined, identity: object|undefined}|null} The reader.
  * @private
  */
-function pinReader(wrapper, access) {
+function pinReader(wrapper, access, extract = false) {
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
 	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return null;
+	// A walk taking a node's data resolves no reader: the view over what it builds decides each reader.
+	if (extract) return null;
 	const entry = accessEntry(access, wrapper);
 	if (entry) return entry;
 	const contextManager = wrapper.____slothlet.contextManager;
@@ -1352,10 +1365,12 @@ function notingTrap(wrapper, trap) {
  * // single/derror.mjs: export default new RangeError("bad"); rule: deny reader.** → single.derror
  * self.single.derror.message; // PERMISSION_DENIED, as self.owner.failure.message is under a rule on owner.failure
  */
-function gateDataNodeMember(wrapper, prop, kept, access) {
+function gateDataNodeMember(wrapper, prop, kept, access, extract = false) {
 	if (prop === "then" || isFrameworkReservedKey(prop)) return;
 	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
 	if (!permissionManager || !permissionManager.isEnabled() || !permissionManager.isReadGatingEnabled()) return;
+	// A walk taking a node's data reads no member through the gate: the view over what it builds decides each reader.
+	if (extract) return;
 	const impl = wrapper.____slothletInternal.impl;
 	// A primitive a loaded node holds (a lazy folder kept before it loaded as one) is data like a built-in (#797).
 	if (nodePrimitive(wrapper) !== NO_NODE_PRIMITIVE) {
@@ -1832,6 +1847,10 @@ export function TrapsLayer(Base) {
 					SELF_VIEW_NODES = methods.views.SELF_VIEW_NODES;
 					SERIALIZERS = methods.views.SERIALIZERS;
 					FRAMEWORK_SERIALIZERS = methods.views.FRAMEWORK_SERIALIZERS;
+					WALK_CODE = methods.views.WALK_CODE;
+					EXTRACT_MEMBERS = methods.views.EXTRACT_MEMBERS;
+					WALK_SHAPES = methods.given.walkShapes;
+					extractChainRead = methods.rules.extractChainRead;
 					behindGivenView = methods.membrane.behindGivenView;
 					searchBudget = methods.membrane.searchBudget;
 					noteHandedArguments = methods.membrane.noteHandedArguments;
@@ -2004,13 +2023,13 @@ export function TrapsLayer(Base) {
 					if (!kept) return getTrapFor(null, target, prop, ____receiver, access);
 					return withKeptAccessorRead(kept, () => getTrapFor(kept, target, prop, ____receiver, access));
 				};
-				const getTrapFor = (kept, target, prop, ____receiver, access = null) => {
+				const getTrapFor = (kept, target, prop, ____receiver, access = null, extract = false) => {
 					// The wrapper's internal record, read once for this call: the wrapper holds the same record for its whole life.
 					const wrapperInternal = wrapper.____slothletInternal;
 					// What the module's own object holds now is what the node answers (#757).
 					followModuleObject(wrapper, target, prop);
 					// A member of built-in data or an error the node holds is a read of that value at the node's path.
-					gateDataNodeMember(wrapper, prop, kept, access);
+					gateDataNodeMember(wrapper, prop, kept, access, extract);
 					// Read-level permission gating (default-on; opt out via permissions.gating.read: false).
 					// Delegates to the module-level enforceReadGate, with this read's state passed as
 					// arguments — no closure is created per read (#752).
@@ -2133,6 +2152,9 @@ export function TrapsLayer(Base) {
 					{
 						const arrImpl = wrapperInternal.impl;
 						if (Arrays.isArray(arrImpl)) {
+							// A walk taking the node's data reads no member of a module's own Proxy: its get and has traps
+							// are the module's code. The view over what the walk builds decides each of its keys by path.
+							if (extract && util.types.isProxy(arrImpl)) return WALK_CODE;
 							// A key the module put on the array itself (`list.toJSON = …`, `list.meta = {…}`) is a member
 							// like an element, not an intrinsic: reading it raw would skip the gates, hooks and context
 							// an object's member gets (#603 review). `length` stays the array's own.
@@ -2141,7 +2163,7 @@ export function TrapsLayer(Base) {
 								// they run with this node as `this` and read and write through its traps.
 								const intrinsics = layerUnderlying(arrImpl);
 								const arrValue = Reflect.get(intrinsics, prop, intrinsics);
-								enforceReadGate(wrapper, prop, arrValue, kept, access);
+								enforceReadGate(wrapper, prop, arrValue, kept, access, extract);
 								return arrValue;
 							}
 							// A member's child wrapper, kept on the wrapper, is a cache of `arrImpl[prop]` (#602):
@@ -2218,7 +2240,7 @@ export function TrapsLayer(Base) {
 						) {
 							// A node that loads as a primitive, or as a file's `null` or `undefined`, resolves with the value, as an
 							// `await` of the value does, and is a read of the node for whoever awaits it (#797, #1059).
-							const pinned = pinReader(wrapper, access);
+							const pinned = pinReader(wrapper, access, extract);
 							return (onFulfilled, onRejected) =>
 								PromiseMethods.catch(
 									// The inner `then` is the engine's own, so the awaiting caller's `onFulfilled` runs
@@ -2242,11 +2264,13 @@ export function TrapsLayer(Base) {
 						const hasThenMemberOfItsOwn = memberShadowsWrapperProp || hasOwn(wrapper, "then");
 						if (!hasThenMemberOfItsOwn || typeof wrapper.then === "function") {
 							const thenImpl = wrapperInternal.impl;
+							// A walk taking the node's data asks no member of a module's own Proxy: its traps are the module's code.
+							if (extract && thenImpl !== null && typeof thenImpl === "object" && util.types.isProxy(thenImpl)) return WALK_CODE;
 							if (!hasThenMemberOfItsOwn && thenImpl !== null && (typeof thenImpl === "object" || typeof thenImpl === "function")) {
 								// One the impl inherits (a prototype's data `then`) is read off the impl, as native.
 								const inherited = findThen(thenImpl);
 								if (inherited && !isAwaitableThen(inherited)) {
-									enforceReadGate(wrapper, prop, inherited.value, kept, access);
+									enforceReadGate(wrapper, prop, inherited.value, kept, access, extract);
 									return inherited.value;
 								}
 							}
@@ -2590,8 +2614,21 @@ export function TrapsLayer(Base) {
 						// module's kept node serializes for that module and for the module serializing it.
 						const serialize = (readers, ___node, kept = null) => {
 							// A getter is read through its node as whoever serializes now; one that reader may not run is left out,
-							// as a member the reader may not read is.
+							// as a member the reader may not read is. A key the read ran a getter for is marked code for the view
+							// over the data, so it is decided for the read of the member's path and the call of the node — as a
+							// node read decides a getter, at the holder's own path.
+							const codeKeys = [];
 							const readMember = (holder, key) => {
+								if (holder === wrapper) {
+									const described = Reflect.getOwnPropertyDescriptor(wrapper, key);
+									const impl = wrapperInternal.impl;
+									const implDescribed =
+										impl !== null && typeof impl === "object" && !util.types.isProxy(impl)
+											? Reflect.getOwnPropertyDescriptor(impl, key)
+											: undefined;
+									if ((described !== undefined && !("value" in described)) || (implDescribed !== undefined && !("value" in implDescribed)))
+										listPush(codeKeys, key);
+								}
 								try {
 									return { value: holder.___createProxy()[key] };
 								} catch (error) {
@@ -2605,6 +2642,10 @@ export function TrapsLayer(Base) {
 							if (data && typeof data === "object") {
 								delete data.____childFilePaths;
 								delete data.____childFilePathsPreMaterialize;
+								// The keys the getters ran for are the view's to decide for read and call, for whoever reads the
+								// data it stands over.
+								if (codeKeys.length !== 0)
+									WeakMapMethods.set(WALK_SHAPES, data, { path: String(wrapperInternal.apiPath ?? ""), code: setFrom(codeKeys) });
 							}
 							// The snapshot is rebuilt straight from the impl tree, so it bypasses the read
 							// gate on getTrap. Strip leaves this caller may not read before handing it over.
@@ -2643,12 +2684,20 @@ export function TrapsLayer(Base) {
 					// an object (the accessor would hand that object back raw, unwrapped).
 					// A class-instance impl is a live view too (#590): its methods change its own fields.
 					if (
-						(wrapperInternal.deferChildAdopt || isClassInstance(wrapperInternal.impl)) &&
+						(wrapperInternal.deferChildAdopt || (!util.types.isProxy(wrapperInternal.impl) && isClassInstance(wrapperInternal.impl))) &&
 						hasOwn(wrapper, prop) &&
 						!runTreeHolds(wrapper, prop)
 					) {
 						const liveImpl = wrapperInternal.impl;
+						// A walk taking the node's data looks into no module's own Proxy: its traps are the module's code.
+						if (extract && liveImpl !== null && typeof liveImpl === "object" && util.types.isProxy(liveImpl)) return WALK_CODE;
 						if (liveImpl !== null && (typeof liveImpl === "object" || typeof liveImpl === "function") && prop in liveImpl) {
+							// A walk taking the node's data runs no accessor the node holds: it is the module's code, which the walk
+							// leaves to the gated read the walk makes as its module.
+							if (extract) {
+								const walkDesc = Objects.getOwnPropertyDescriptor(wrapper, prop);
+								if (walkDesc !== undefined && !("value" in walkDesc)) return WALK_CODE;
+							}
 							const cachedDesc = Objects.getOwnPropertyDescriptor(wrapper, prop);
 							// Read as the module's own read of it (#597): a getter on the impl is the module's code.
 							const current = wrapper.___readImplMember(prop);
@@ -2684,6 +2733,9 @@ export function TrapsLayer(Base) {
 						// that receiver, as the language answers the same read of a plain object: the member lives on the
 						// wrapper, the read was made on the receiver.
 						const cachedDesc = Objects.getOwnPropertyDescriptor(wrapper, prop);
+						// A walk taking the node's data runs no accessor the node holds: it is the module's code, which the walk
+						// leaves to the gated read it makes as its module, and the view decides the key for each reader.
+						if (extract && cachedDesc !== undefined && typeof cachedDesc.get === "function") return WALK_CODE;
 						const cached =
 							receiverIsForeign(wrapper, ____receiver) && cachedDesc !== undefined && typeof cachedDesc.get === "function"
 								? FunctionMethods.call(cachedDesc.get, ____receiver)
@@ -2694,7 +2746,7 @@ export function TrapsLayer(Base) {
 						// A node holding a primitive, or a file's null or undefined (#792), answers the value itself.
 						if (_cachedWrapper && _cachedWrapper.___holdsValue()) {
 							const cachedValue = _cachedWrapper.___heldValue();
-							enforceReadGate(wrapper, prop, cachedValue, kept, access);
+							enforceReadGate(wrapper, prop, cachedValue, kept, access, extract);
 							return cachedValue;
 						}
 						// If cached is a wrapper (proxy) in lazy mode that needs materialization, trigger it — never inside a
@@ -2714,7 +2766,7 @@ export function TrapsLayer(Base) {
 						}
 						// For objects and functions, return the proxy as-is.
 						// A raw cached built-in (Buffer/Map/Date/…) is gated; child wrappers are not.
-						enforceReadGate(wrapper, prop, cached, kept, access);
+						enforceReadGate(wrapper, prop, cached, kept, access, extract);
 						return cached;
 					}
 
@@ -2726,6 +2778,9 @@ export function TrapsLayer(Base) {
 						// If ____impl is a custom Proxy, delegate property access directly to it
 						// Custom proxies handle their own property access logic (array indices, computed properties, etc.)
 						if (!arrayElement && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
+							// A walk taking the node's data looks into no module's own Proxy: its traps are the module's code,
+							// which the walk leaves to the gated read it makes as its module, and the view decides each key by path.
+							if (extract) return WALK_CODE;
 							// A module's own Proxy answers as that module, whoever reads it (#597). What it hands out is not a node of its
 							// own, so the module's code among it — a method of a class instance behind a composition layer — is checked
 							// as a call of the node before it is handed out (#632).
@@ -2756,7 +2811,8 @@ export function TrapsLayer(Base) {
 							enforceCodeMember(wrapper, layerMethodOriginal(proxied) ?? proxied, kept);
 							wrapper.___checkpointCodeHandout(proxied);
 							// A member the module's own Proxy does not have is not gated: a lazy read, which the view does not gate, is.
-							if (proxied !== undefined && wrapperInternal.mode === "lazy") enforceModuleReadGate(wrapper, prop, proxied, kept, access);
+							if (proxied !== undefined && wrapperInternal.mode === "lazy")
+								enforceModuleReadGate(wrapper, prop, proxied, kept, access, extract);
 							return proxied;
 						}
 
@@ -2783,6 +2839,7 @@ export function TrapsLayer(Base) {
 							// that receiver, as the language answers the same read of a plain object: the member lives on
 							// the wrapper, the read was made on the receiver.
 							const cachedDesc2 = Objects.getOwnPropertyDescriptor(wrapper, prop);
+							if (extract && cachedDesc2 !== undefined && typeof cachedDesc2.get === "function") return WALK_CODE;
 							const cached =
 								receiverIsForeign(wrapper, ____receiver) && cachedDesc2 !== undefined && typeof cachedDesc2.get === "function"
 									? FunctionMethods.call(cachedDesc2.get, ____receiver)
@@ -2801,7 +2858,7 @@ export function TrapsLayer(Base) {
 									ownThen(cachedWrapper.___materialize(), undefined, () => {});
 								}
 							}
-							enforceReadGate(wrapper, prop, cached, kept, access);
+							enforceReadGate(wrapper, prop, cached, kept, access, extract);
 							return cached;
 						}
 					}
@@ -2851,8 +2908,10 @@ export function TrapsLayer(Base) {
 						// If ____impl is already set and is a custom proxy, delegate even during inFlight.
 						if (wrapperInternal.impl && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
 							const proxied = wrapper.___readImplMember(prop);
+							if (extract) return WALK_CODE;
 							// A member the module's own Proxy does not have is not gated: a lazy read, which the view does not gate, is.
-							if (proxied !== undefined && wrapperInternal.mode === "lazy") enforceModuleReadGate(wrapper, prop, proxied, kept, access);
+							if (proxied !== undefined && wrapperInternal.mode === "lazy")
+								enforceModuleReadGate(wrapper, prop, proxied, kept, access, extract);
 							return proxied;
 						}
 						return wrapper.___createWaitingProxy([prop]);
@@ -2868,7 +2927,9 @@ export function TrapsLayer(Base) {
 					) {
 						// Return the value directly - don't wrap it
 						// This preserves custom proxy behavior for array access, computed properties, etc.
-						// A module's own Proxy answers as that module, whoever reads it (#597).
+						// A module's own Proxy answers as that module, whoever reads it (#597). A walk taking the
+						// node's data looks into no module's own Proxy: its traps are the module's code.
+						if (extract) return WALK_CODE;
 						return wrapper.___readImplMember(prop);
 					}
 
@@ -2881,7 +2942,11 @@ export function TrapsLayer(Base) {
 					// the api, or inherited — runs as the module the node belongs to, never as whoever reads it (#597).
 					// The receiver the read was made on rides along: an object that inherits from the node reading a member
 					// of it runs the accessor with itself as `this`, as plain JS does (#1278).
-					let value = arrayElement ? arrayElement.value : wrapperInternal.impl ? wrapper.___readImplMember(prop, ____receiver) : undefined;
+					let value = arrayElement
+						? arrayElement.value
+						: wrapperInternal.impl
+							? wrapper.___readImplMember(prop, ____receiver, extract)
+							: undefined;
 					// A member the node inherits from its own prototype, or the module's object inherits from its, stays inherited:
 					// read as a member of the node is, and never kept as one of the node's own (#913).
 					const inheritedImpl = wrapperInternal.impl;
@@ -2904,7 +2969,7 @@ export function TrapsLayer(Base) {
 
 					// Read-level permission gating: enforce before any terminal value is
 					// returned below. No-op for child namespace/callable wrappers.
-					enforceReadGate(wrapper, prop, value, kept, access);
+					enforceReadGate(wrapper, prop, value, kept, access, extract);
 
 					// Return primitives directly without wrapping
 					// Primitives: string, number, boolean, bigint, symbol, null
@@ -2923,6 +2988,9 @@ export function TrapsLayer(Base) {
 					}
 
 					// Return built-in objects that require proper 'this' binding directly without wrapping.
+					// A walk takes a module's own Proxy as the reference it is: no trap of it runs while the walk builds,
+					// and the view over what the walk builds decides each of its keys by path before Get runs.
+					if (extract && value !== null && typeof value === "object" && util.types.isProxy(value)) return value;
 					if (dataKind(value) !== null || isErrorValue(value)) {
 						forgetAnswerNode(wrapper, prop);
 						return value;
@@ -2934,7 +3002,7 @@ export function TrapsLayer(Base) {
 					// A Proxy a function node holds as a member of its function is the module's code like any other such member, and
 					// is checked as a call of the node before it is handed out (#632).
 					if (value && typeof value === "object" && util.types.isProxy(value)) {
-						enforceCodeMember(wrapper, value, kept);
+						if (!extract) enforceCodeMember(wrapper, value, kept);
 						return value;
 					}
 
@@ -2960,7 +3028,7 @@ export function TrapsLayer(Base) {
 						// A member inherited from a prototype given to the node is no part of the module's function: it is read as
 						// a member of the node is, below.
 						if (!isInherited || !prototypeGiven(wrapper)) {
-							enforceCodeMember(wrapper, value, kept);
+							if (!extract) enforceCodeMember(wrapper, value, kept);
 							return value;
 						}
 					}
@@ -2981,7 +3049,7 @@ export function TrapsLayer(Base) {
 							hasOwn(currentImpl, prop) &&
 							!FunctionMethods.call(PrototypeFunctions.Object.propertyIsEnumerable, currentImpl, prop)
 						) {
-							enforceCodeMember(wrapper, value, kept);
+							if (!extract) enforceCodeMember(wrapper, value, kept);
 							return value;
 						}
 					}
@@ -3044,6 +3112,33 @@ export function TrapsLayer(Base) {
 					/* v8 ignore next */
 					return value;
 				};
+				/**
+				 * Read a member of the node's data for a walk inside a run: the node's own read with its gate skipped and
+				 * none of the module's code run (see {@link getTrapFor}'s `extract`). A getter the node holds, a trap of a
+				 * module's own Proxy anywhere on the way, and an accessor the node inherits answer the walk's WALK_CODE
+				 * marker, which the walk reads through the gated read of the module making the walk instead; what the walk
+				 * builds, a view decides for each reader.
+				 * @param {string|symbol} prop - The member read.
+				 * @returns {*} The member's value, or WALK_CODE where reading it would run the module's code.
+				 * @private
+				 */
+				const extractMember = (prop) => {
+					const wrapperInternal = wrapper.____slothletInternal;
+					const target = proxyTarget;
+					// A node of a run's own tree that took a prototype of its own inherits through it what it does not hold
+					// itself, as the read trap does (see `getTrap`): by descriptors, with no code run.
+					const runPrototype = wrapperInternal.runPrototype;
+					if (
+						runPrototype !== undefined &&
+						Reflect.isExtensible(target) &&
+						Reflect.getOwnPropertyDescriptor(wrapperInternal.proxy, prop) === undefined
+					) {
+						if (runPrototype.prototype === null) return undefined;
+						return extractChainRead(runPrototype.prototype, prop);
+					}
+					return getTrapFor(null, target, prop, wrapperInternal.proxy, null, true);
+				};
+				WeakMapMethods.set(EXTRACT_MEMBERS, wrapper, extractMember);
 
 				/**
 				 * @private

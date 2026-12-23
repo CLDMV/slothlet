@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T09:00:00-08:00 (1797958800)
+ *	@Last modified time: 2026-12-22T23:26:37-08:00 (1798010797)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -58,4 +58,21 @@ export function pass(to) {
  */
 export function own() {
 	return look(self.data.snap);
+}
+
+/**
+ * What the root's JSON text is, read here.
+ * @returns {string} The root's JSON text.
+ */
+export function rootJson() {
+	return JSON.stringify(self);
+}
+
+/**
+ * What the root's own `toJSON` gives, made here, and passed to the other file.
+ * @param {string} to - The other file.
+ * @returns {object} What the other file sees of it.
+ */
+export function passRoot(to) {
+	return self[to].look(self.toJSON());
 }
