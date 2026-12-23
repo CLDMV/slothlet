@@ -704,10 +704,17 @@ function runSelfAt(slothlet, parts, standsFor = undefined) {
 	try {
 		for (let index = 0; index < parts.length; index++) {
 			if (at === null || at === undefined) return null;
-			// A node fronting a module's own Proxy is read live and keeps nothing of a run's (Rule A, #2093): the run's
-			// `self` under it answers exactly as the node does, and resolving the path here would read the member again,
-			// which nothing of the Proxy is asked for. The view the access was made through answers it as its own.
-			if (moduleProxyRoute(nodeWrapperOf(unwrapSelfView(at))?.____slothletInternal?.impl, null) !== null) return null;
+			// A member of a module's own Proxy is read live from the Proxy and keeps nothing of a run's (#2093): the run's `self`
+			// answers it as the node does, and resolving the path here would read the member once more. A member the node holds
+			// itself (an `api.add()` mount, a named export beside a Proxy default) is the run's as on any node.
+			const fronting = nodeWrapperOf(unwrapSelfView(at));
+			const impl = fronting?.____slothletInternal?.impl;
+			if (moduleProxyRoute(impl, null) !== null && moduleProxyRoute(impl, parts[index]) !== null && !hasOwn(fronting, parts[index])) {
+				// The gate a read of the member passes there (#632), without the read: what the rules refuse of the node is
+				// refused through a member captured before the run as well.
+				fronting.___runAccessor(() => undefined, undefined, [], true);
+				return null;
+			}
 			at = at[parts[index]];
 		}
 	} finally {
@@ -5710,7 +5717,22 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (inherited !== undefined && inherited.found && !unawareOwn && startAccessorHeld) {
 						return inheritedRead(prop, inherited.from, receiver);
 					}
-					if ((inherited === undefined || !inherited.found) && holdsOwnMember(instanceNodeOf(real), prop)) {
+					// A module's own Proxy keeps no prototype of the run's (#2093), so its chain is asked here, where a member
+					// the run's start did not hold is held now: one its chain answered then is read as the instance holds it.
+					const front = nodeWrapperOf(real);
+					const route = front === null ? null : moduleProxyRoute(front.____slothletInternal.impl, null);
+					const chained = () =>
+						route !== null &&
+						front.___runAccessor(
+							() => {
+								const from = Reflect.getPrototypeOf(route);
+								return from !== null && Reflect.has(from, prop);
+							},
+							undefined,
+							[],
+							true
+						);
+					if ((inherited === undefined || !inherited.found) && holdsOwnMember(instanceNodeOf(real), prop) && !chained()) {
 						gateShadow(prop, undefined);
 						return undefined;
 					}
@@ -7084,24 +7106,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							}
 							const node = forked() ? current() : real;
 							if (node === undefined || node === null) return undefined;
-							// The reader's own descriptor ask, forwarded once (Rule B, #2093): marked while it is made, so the
-							// node's descriptor trap forwards it and answers nothing else of the module's Proxy. A node of an
-							// outer run's is marked through the node the view reads through, so the ask forwards as one ask of
-							// that node and its value is taken from what it answers, which no read of the member asks for
-							// again (#2093).
+							// The reader's own descriptor ask, forwarded once (#2093): the view that asks the node itself marks it, right
+							// before the ask, so the node's descriptor trap forwards it and answers nothing else of the module's Proxy. A
+							// view of an outer run's is asked through that run's view, which marks it for the node it reads: this view
+							// leaves it, and takes `forward` only to read the value from what the ask answers, which no read of the
+							// member asks for again.
 							const forward = nodeWrapperOf(node) ?? (WeakMapMethods.has(RUN_OF_VIEW, node) ? nodeWrapperOf(runViewNode(node)) : null);
 							let desc;
-							if (forward === null) {
-								desc = WeakMapMethods.has(RUN_OF_VIEW, node)
-									? readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, prop))
-									: Reflect.getOwnPropertyDescriptor(node, prop);
-							} else {
+							if (WeakMapMethods.has(RUN_OF_VIEW, node)) desc = readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, prop));
+							else if (forward === null) desc = Reflect.getOwnPropertyDescriptor(node, prop);
+							else {
 								const previous = rulesShared.proxyAsk;
 								rulesShared.proxyAsk = { key: forward, prop };
 								try {
-									desc = WeakMapMethods.has(RUN_OF_VIEW, node)
-										? readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, prop))
-										: Reflect.getOwnPropertyDescriptor(node, prop);
+									desc = Reflect.getOwnPropertyDescriptor(node, prop);
 								} finally {
 									rulesShared.proxyAsk = previous;
 								}
@@ -7117,7 +7135,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// (#632) - the member is read through no trap again (#2093); for any other node, the member as a read
 							// of the view answers it.
 							const descriptorValue = () =>
-								forward !== null && moduleProxyRoute(forward.____slothletInternal?.impl, null) !== null
+								forward !== null &&
+								!hasOwn(forward, prop) &&
+								!Arrays.isArray(forward.____slothletInternal?.impl) &&
+								moduleProxyRoute(forward.____slothletInternal?.impl, null) !== null
 									? (forward.___runAccessor(() => undefined, undefined, [], true), handMember(prop, desc.value))
 									: WeakMapMethods.has(RUN_OF_VIEW, node)
 										? handMember(prop, desc.value)
@@ -7319,6 +7340,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const fillShape = (shape) => {
 			const version = snapshotOf();
 			const gate = real === undefined || real === null ? null : nodeWrapperOf(real);
+			const frontsProxy = gate !== null && moduleProxyRoute(gate.____slothletInternal.impl, null) !== null;
 			const names = Reflect.ownKeys(view);
 			for (let index = 0; index < names.length; index++) {
 				const name = names[index];
@@ -7363,7 +7385,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					const described = Reflect.getOwnPropertyDescriptor(view, name);
 					if (described === undefined || described.enumerable === false) continue;
 					____noteJsonWalkRead();
-					if ("value" in described) putMember(shape, name, described.value);
+					// A module's own Proxy answers the member the serialization reads with its get trap, as plain JavaScript reads it
+					// after listing the key and asking whether it is enumerable: what its descriptor holds is not that answer.
+					if ("value" in described && !frontsProxy) putMember(shape, name, described.value);
 					// An accessor the node holds: run it as the view's own read does — a data-to-accessor transition
 					// since the run start is served live by intent.
 					else putMember(shape, name, view[name]);

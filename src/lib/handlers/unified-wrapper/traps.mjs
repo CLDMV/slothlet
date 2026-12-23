@@ -101,7 +101,7 @@ checkFrameworkScript();
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/traps");
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
-const { enrollFront, objectRoute } = brandRecordInternals("lib/handlers/unified-wrapper/traps");
+const { DESCRIBED_AS_READ, enrollFront, objectRoute } = brandRecordInternals("lib/handlers/unified-wrapper/traps");
 
 /**
  * Read-level permission gating for a resolved member value (default-on; opt out via
@@ -4008,7 +4008,7 @@ export function TrapsLayer(Base) {
 				 */
 				const getOwnPropertyDescriptorTrap = (target, prop, redact = true, access = null) => {
 					// Taken first, before any code this description runs could ask the node of the same member (#2093): the
-					// reader's own descriptor ask, which a view forwards once (Rule B), and the engine's check of a view's
+					// reader's own descriptor ask, which a view forwards once (#2093), and the engine's check of a view's
 					// answer, which no reader made (see `rulesShared.viewCheckKey`).
 					const proxyAskForward = takeProxyAsk(wrapper, prop);
 					const viewCheck = takeViewCheck(wrapper, prop);
@@ -4113,7 +4113,9 @@ export function TrapsLayer(Base) {
 					if (Arrays.isArray(arrayImpl) && (prop === "length" || isArrayMember(arrayImpl, prop))) {
 						// An element a caller may not read is not described to it, as ownKeys leaves it out (#609); one
 						// fixed on the shell must still be described, with its value withheld.
-						const withheld = redact && prop !== "length" && isReadRedacted(wrapper, prop, kept, access);
+						// Asked once: the check below decides on the description the reader is given (#2093).
+						const current = Reflect.getOwnPropertyDescriptor(arrayImpl, prop);
+						const withheld = redact && prop !== "length" && isReadRedacted(wrapper, prop, kept, access, false, current ?? null);
 						const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
 						// An object element is described by its api node, not the module's object: reading the node is the read
 						// the permission rules see, where the raw object would hand every leaf under it to any caller.
@@ -4124,7 +4126,6 @@ export function TrapsLayer(Base) {
 							return { __proto__: null, ...fixed, value: withheld ? undefined : readThroughNode(arrayImpl[prop]) };
 						}
 						if (withheld) return undefined;
-						const current = Reflect.getOwnPropertyDescriptor(arrayImpl, prop);
 						if (current && "value" in current) current.value = readThroughNode(current.value);
 						// An accessor element is described by accessors that go through the node, not the array's own
 						// getter and setter, which would run for any caller without the read gate.
@@ -4464,6 +4465,15 @@ export function TrapsLayer(Base) {
 						// A member that is the node's own function, or an ancestor's, is described holding that node, as reading it gives.
 						const cycle = implDescriptor && "value" in implDescriptor ? nodeInCycle(wrapper, implDescriptor.value) : null;
 						if (cycle !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: cycle.___createProxy() });
+						if (
+							implDescriptor &&
+							moduleProxyNode &&
+							"value" in implDescriptor &&
+							implDescriptor.value !== null &&
+							(typeof implDescriptor.value === "object" || typeof implDescriptor.value === "function") &&
+							WeakMapMethods.has(DESCRIBED_AS_READ, implDescriptor.value)
+						)
+							implDescriptor = { __proto__: null, ...implDescriptor, value: WeakMapMethods.get(DESCRIBED_AS_READ, implDescriptor.value) };
 						if (implDescriptor !== null) return virtualizeDescriptor(describeImplMember(wrapper, implDescriptor));
 					}
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T05:24:32-08:00 (1798032272)
+ *	@Last modified time: 2026-12-23T08:49:54-08:00 (1798044594)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -122,6 +122,7 @@ let runtime_unwrapClassInstance,
 	versionDispatcherRecord,
 	isUnchangingDefinition,
 	moduleProxyRoute,
+	isSlothletValue,
 	INSPECT_CUSTOM,
 	refuseEndedAccess,
 	SEALED_SHELL_READER,
@@ -1968,6 +1969,10 @@ function selfView(node, reader, from = null, access = null) {
 	// A version dispatcher is no node of its own: it routes every access to the versioned node it resolves to.
 	const dispatch = versionDispatcherRecord(node);
 	const inner = dispatch ? null : (resolveWrapper(node) ?? WeakMapMethods.get(capturedViewChildren, node) ?? null);
+	// Whether the node this view stands over fronts a module's own Proxy, decided once for the impl it holds (see
+	// proxyFronting): a node of any other kind pays nothing more for it on each read and description.
+	let fronting;
+	const frontsProxy = () => inner !== null && (fronting ??= proxyFronting(inner))();
 	// Any other value another module hands on reaches the reader through the class prototype guard.
 	if (inner === null && dispatch === null) {
 		if (reader === undefined && from?.____slothlet) reader = selfReader(from.____slothlet, access);
@@ -2153,7 +2158,7 @@ function selfView(node, reader, from = null, access = null) {
 		// handed back is wrapped as the read hands it out, and nothing of the Proxy is described to decide. A member the
 		// view's target holds fixed is answered as the target holds it — the engine checks the read against it — and the
 		// read through the node handed back exactly that (#2093).
-		if (moduleProxyRoute(inner?.____slothletInternal?.impl, null) !== null) {
+		if (frontsProxy()) {
 			const shadow = WeakMapMethods.get(capturedViewShadows, node);
 			const held = shadow === undefined ? undefined : Reflect.getOwnPropertyDescriptor(shadow, prop);
 			if (held !== undefined && !held.configurable && "value" in held && !held.writable) return value;
@@ -2232,18 +2237,8 @@ function selfView(node, reader, from = null, access = null) {
 	// the run's start. Null for every other access, which keeps the view's own answer: for the host's code, whose change
 	// through `api` in a run reaches the instance (#1111), and for a dispatcher's view, which resolves to the node it
 	// answers for on each access.
-	// A node fronting a module's own Proxy is read live and keeps nothing of a run's (Rule A, #2093): the run's `self`
-	// answers it exactly as the node does, so the access is answered as one through the node, and the run's `self` is
-	// not resolved for it — resolving it reads the member again, which nothing of the Proxy is asked for.
 	const runServed = () => {
-		if (
-			inner === null ||
-			dispatch !== null ||
-			reader === HOST_READER ||
-			!anyRunOpen() ||
-			moduleProxyRoute(nodeWrapperOf(node)?.____slothletInternal?.impl, null) !== null
-		)
-			return null;
+		if (inner === null || dispatch !== null || reader === HOST_READER || !anyRunOpen()) return null;
 		// A node standing for its own object reads that object, as plain JavaScript reads the object a reference holds (#1469):
 		// one made for what a getter answered, or below one, is answered by the run's `self` only where it reads that very
 		// node; a data member's node whose object the module has since replaced in its export answers for itself.
@@ -2261,7 +2256,12 @@ function selfView(node, reader, from = null, access = null) {
 	};
 	// The node's wrapper when the view stands over the node itself, so the language checks each answer of the view against
 	// the node's own descriptor (see armCheck); a view over a shadow of its own is checked against that.
-	const checkKey = WeakMapMethods.has(capturedViewShadows, node) ? null : nodeWrapperOf(node);
+	const checkWrapper = nodeWrapperOf(node);
+	const checkKey = WeakMapMethods.has(capturedViewShadows, node) ? null : checkWrapper;
+	// Whether that node fronts a module's own Proxy (the check and the ask below are made for such a node only).
+	const fronted = checkWrapper === inner ? frontsProxy : checkWrapper === null ? () => false : proxyFronting(checkWrapper);
+	// The node the language's check of an answer is made against, for a node fronting a module's own Proxy only (see armCheck).
+	const armKey = () => (checkKey !== null && fronted() ? checkKey : null);
 	const view = enrollFront(
 		WeakMapMethods.get(capturedViewShadows, node) ?? node,
 		{
@@ -2270,49 +2270,49 @@ function selfView(node, reader, from = null, access = null) {
 				const at = runServed();
 				if (at !== null)
 					return armCheck(
-						checkKey,
+						armKey(),
 						prop,
 						runSelfDelegated(() => Reflect.get(at, prop, at))
 					);
 				// The read, and the description of the member that follows it, are one access by the same code.
 				const access = WeakMapMethods.has(capturedViewShadows, node) ? beginAccess() : null;
 				try {
-					return armCheck(checkKey, prop, readMember(prop, access, receiver === view ? node : receiver));
+					return armCheck(armKey(), prop, readMember(prop, access, receiver === view ? node : receiver));
 				} finally {
 					endAccess(access);
 				}
 			},
 			getOwnPropertyDescriptor(_, prop) {
 				refuseEnded();
-				// The reader's own descriptor ask, forwarded once (Rule B, #2093): marked while it is made, so the node's
-				// descriptor trap forwards it and answers nothing else of the module's Proxy.
-				const forward = nodeWrapperOf(node);
+				// The reader's own descriptor ask of a node fronting a module's own Proxy, forwarded once (#2093): marked right
+				// before the ask, so the node's descriptor trap forwards it and answers nothing else of the module's Proxy. Any
+				// other node is asked as it is.
 				let descriptor;
-				if (forward === null) descriptor = Reflect.getOwnPropertyDescriptor(node, prop);
+				if (!fronted()) descriptor = Reflect.getOwnPropertyDescriptor(node, prop);
 				else {
 					const previous = rulesShared.proxyAsk;
-					rulesShared.proxyAsk = { key: forward, prop };
+					rulesShared.proxyAsk = { key: checkWrapper, prop };
 					try {
 						descriptor = Reflect.getOwnPropertyDescriptor(node, prop);
 					} finally {
 						rulesShared.proxyAsk = previous;
 					}
 				}
-				if (!descriptor || isFixed(descriptor)) return armCheck(checkKey, prop, descriptor);
+				if (!descriptor || isFixed(descriptor)) return armCheck(armKey(), prop, descriptor);
 				if (!("value" in descriptor)) {
 					// An accessor's functions are plain values the node holds; a fixed one is reported as it is. A node reports
 					// its accessors configurable, and a node frozen through a view reports data members, so the suite has no
 					// node that reports a fixed accessor; the guard keeps the proxy's answer valid if one ever does.
 					/* v8 ignore if */
-					if (!descriptor.configurable) return armCheck(checkKey, prop, descriptor);
-					return armCheck(checkKey, prop, {
+					if (!descriptor.configurable) return armCheck(armKey(), prop, descriptor);
+					return armCheck(armKey(), prop, {
 						__proto__: null,
 						...descriptor,
 						get: viewMember(prop, descriptor.get),
 						set: viewMember(prop, descriptor.set)
 					});
 				}
-				return armCheck(checkKey, prop, { __proto__: null, ...descriptor, value: viewMember(prop, descriptor.value) });
+				return armCheck(armKey(), prop, { __proto__: null, ...descriptor, value: viewMember(prop, descriptor.value) });
 			},
 			ownKeys(_) {
 				refuseEnded();
@@ -2930,6 +2930,32 @@ function builtinBehind(value) {
 }
 
 /**
+ * A check, made once for the impl a node holds, of whether the node fronts a module's own Proxy (see `moduleProxyRoute`).
+ * An impl that is no Proxy, no composition layer and no node of slothlet's cannot front one, whatever else changes, so
+ * the answer is kept for that impl and asked again only when the node holds another; any other impl is asked every time.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {function(): boolean} Whether the node fronts a module's own Proxy now.
+ * @private
+ */
+function proxyFronting(wrapper) {
+	let plainImpl;
+	return () => {
+		const impl = wrapper.____slothletInternal.impl;
+		if (impl === plainImpl) return false;
+		if (moduleProxyRoute(impl, null) !== null) return true;
+		if (
+			impl !== null &&
+			(typeof impl === "object" || typeof impl === "function") &&
+			!util.types.isProxy(impl) &&
+			!isCompositionLayer(impl) &&
+			!isSlothletValue(impl)
+		)
+			plainImpl = impl;
+		return false;
+	};
+}
+
+/**
  * Mark a view's answer as the one the language checks next, and hand the answer back (see `rulesShared.viewCheckKey`,
  * #2093). A view whose target is the node is checked against the node's own descriptor of the member the moment its
  * trap returns, and that check is no reader's ask: the node answers it from its own state. The mark is made after the
@@ -3541,6 +3567,15 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	// deliberately invisible through the proxy, so resolve to the object behind it once, here, rather
 	// than reaching through the facade on every call.
 	const inner = resolveWrapper(child);
+	// Whether the node the child is fronts a module's own Proxy, decided once for the impl it holds (see proxyFronting).
+	let childFronting;
+	const childFronts = () => {
+		if (childFronting === undefined) {
+			const front = nodeWrapperOf(child);
+			childFronting = front === null ? () => false : proxyFronting(front);
+		}
+		return childFronting();
+	};
 	// What the view does to its child, made for the view's reader (#661) — only when the child is the node, or a proxy
 	// of it from before it became callable (#533), whose traps take the reader first; never a stand-in for a node not
 	// loaded yet, which runs its node's code before any gate.
@@ -4226,7 +4261,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 					// nothing of the Proxy is described to mirror it first. A node the host closed is mirrored whole first,
 					// and its view answers from its shadow as any closed node's does, the members it holds fixed among them.
 					mirrorClosed();
-					if (Reflect.isExtensible(shadow) && moduleProxyRoute(nodeWrapperOf(child)?.____slothletInternal?.impl, null) !== null) {
+					if (Reflect.isExtensible(shadow) && childFronts()) {
 						const forward = nodeWrapperOf(child);
 						const previous = rulesShared.proxyAsk;
 						rulesShared.proxyAsk = { key: forward, prop };
@@ -4243,6 +4278,16 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 						// the shadow already holds fixed stays as the shadow holds it (#2093).
 						if (!descriptor.configurable) {
 							const held = Reflect.getOwnPropertyDescriptor(shadow, prop);
+							// The value goes out only to a reader that may read the member (#2093): the node reports a fixed member
+							// whoever asks, so the reader is checked here, and is answered as describeMember answers one refused.
+							try {
+								if (isMemberRead(prop, descriptor)) handOut(prop, descriptor.value);
+							} catch (error) {
+								if (error?.code !== "PERMISSION_DENIED") throw error;
+								if (held === undefined || held.configurable) return undefined;
+								if ("value" in held && held.writable) return { __proto__: null, ...held, value: undefined };
+								throw error;
+							}
 							if (held !== undefined && !held.configurable && !("value" in held && held.writable)) return held;
 							const shown =
 								"value" in descriptor && !descriptor.writable
@@ -4615,6 +4660,7 @@ export function ViewsLayer(Base) {
 					isTerminalData = methods.is.terminalData;
 					isUnchangingDefinition = methods.is.unchangingDefinition;
 					moduleProxyRoute = methods.is.moduleProxyRoute;
+					isSlothletValue = methods.is.slothletValue;
 					ownsPrototype = methods.values.ownsPrototype;
 					capturedViewNodes = methods.captured.viewNodes;
 					FUNCTION_NODES = methods.nodes.FUNCTION_NODES;
