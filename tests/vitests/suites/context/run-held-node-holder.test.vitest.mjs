@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T11:08:20-08:00 (1798052900)
+ *	@Last modified time: 2026-12-23T12:45:26-08:00 (1798058726)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -295,12 +295,8 @@ const SHAPES = [
 			return t.readDeep();
 		}
 	},
-	// Held to it.fails (#2319): after the run itself mounts a module (the run then has a tree of its own) the run's
-	// read of the member below a class instance's member is answered through a holder the write was not kept by, so
-	// the write reads back as lost. The shape without the run's own mount reads back right.
 	{
 		name: "a write below a class instance's member, then the run mounts a module",
-		fails: true,
 		steps: async (t) => {
 			t.writeSub(5);
 			await t.add();
@@ -462,7 +458,7 @@ describe.each(CONFIGS.map((config) => [config.mode, config.runtime, config.permi
 	"a run's change to what it held reads back across a host change — $mode / $runtime / permissions $permissions",
 	(mode, runtime, permissions) => {
 		describe.each(KINDS)("%s", (kind) => {
-			it.each(SHAPES.filter((shape) => shape.fails !== true))("$name", async (shape) => {
+			it.each(SHAPES)("$name", async (shape) => {
 				const api = await slothlet({
 					base: BASE,
 					mode,
@@ -489,41 +485,6 @@ describe.each(CONFIGS.map((config) => [config.mode, config.runtime, config.permi
 					}
 					// The instance's own state after the shape is the instance world's: a run's write shows in the run only, a
 					// host change in both.
-					const instance = json({ box: api.data.box, list: api.data.list, inst: { sub: api.data.inst.sub } });
-					expect(instance, `the instance's own state (${shape.name}, ${kind}, ${mode}/${runtime}, permissions ${permissions})`).toBe(
-						json({ box: instanceWorld.data.box, list: instanceWorld.data.list, inst: { sub: instanceWorld.data.inst.sub } })
-					);
-					expect(json(real), `${shape.name} (${kind}, ${mode}/${runtime}, permissions ${permissions})`).toEqual(json(twin));
-				} finally {
-					if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-				}
-			});
-			// The shapes held to it.fails: known-lost writes (see the shape's comment).
-			it.fails.each(SHAPES.filter((shape) => shape.fails === true))("$name", async (shape) => {
-				const api = await slothlet({
-					base: BASE,
-					mode,
-					runtime,
-					silent: true,
-					...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
-				});
-				try {
-					await api.data.raw();
-					const world = { data: { box: { n: 1, inner: { m: 1 } }, list: { items: [1, 2] }, inst: { sub: { p: 1 } } } };
-					const instanceWorld = { data: { box: { n: 1, inner: { m: 1 } }, list: { items: [1, 2] }, inst: { sub: { p: 1 } } } };
-					const twin = await shape.steps(twinToolkit(world, instanceWorld));
-					let real;
-					if (kind === "run.self") {
-						real = await api.slothlet.context.run.self({}, async (v) => shape.steps(toolkitOf(api, kind, v)));
-					} else if (kind === "scope") {
-						real = await api.slothlet.context.scope({
-							context: {},
-							self: true,
-							fn: async (v) => shape.steps(toolkitOf(api, kind, v))
-						});
-					} else {
-						real = await api.slothlet.context.run({}, async () => shape.steps(toolkitOf(api, kind, null)));
-					}
 					const instance = json({ box: api.data.box, list: api.data.list, inst: { sub: api.data.inst.sub } });
 					expect(instance, `the instance's own state (${shape.name}, ${kind}, ${mode}/${runtime}, permissions ${permissions})`).toBe(
 						json({ box: instanceWorld.data.box, list: instanceWorld.data.list, inst: { sub: instanceWorld.data.inst.sub } })
