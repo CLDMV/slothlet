@@ -8054,6 +8054,71 @@ function runtime_codeWritersOnStack(slothlet) {
 }
 
 /**
+ * Whether slothlet runs from its own files. An app that bundles it into its own script has the host's code, the modules'
+ * and slothlet's in files that all read as slothlet's, so frames tell nothing about whose code runs there.
+ * @type {boolean}
+ * @private
+ */
+const RUNS_FROM_OWN_FILES = OWN_FILE === `${FRAMEWORK_DIR}/lib/handlers/frame-placement.mjs`;
+
+/**
+ * Whether the host's own code is what runs, with no module's code behind it (#2034): what `api.slothlet.diag` answers
+ * to. Two things have to hold. The call running is the host's: none of a module's is open, or the one that is runs a
+ * function the host added (`api.add(path, { fn() {…} })`) that the host itself called. And the stack holds a frame of
+ * the host's and none of the instance's modules, however far out.
+ *
+ * The nearest code alone does not tell: a host helper or a package reads whatever object it is given, so
+ * `get(self.slothlet, "diag.reference")` called by a module has the helper's frame nearest and is the module's read. A
+ * promise job or a timer that runs a builtin leaves no frame of the code that queued it, so a stack holding no code but
+ * Node's is not taken for the host's. Code compiled from text is the host's only where no code of the instance is on
+ * the stack. Another instance's modules are not told apart from the host: a module that made this instance is its host.
+ * In an app that bundles slothlet the running call alone decides (see {@link RUNS_FROM_OWN_FILES}).
+ * @param {object} slothlet - The instance.
+ * @param {{currentWrapper?: object|null, callerWrapper?: object|null, ceiling?: object|null, unresolved?: boolean}} [identity] - Who the running call answers as.
+ * @returns {boolean} True when the host's code runs and no module's called it.
+ * @internal
+ */
+function runtime_hostAlone(slothlet, identity) {
+	if (identity?.unresolved) return false;
+	const running = identity?.currentWrapper;
+	if (running) {
+		if (identity.callerWrapper || identity.ceiling) return false;
+		if (!runtime_isHostObjectLeaf(running, running.____slothletInternal?.filePath)) return false;
+	}
+	if (!RUNS_FROM_OWN_FILES) return true;
+	const family = splitText(String(slothlet.instanceID), "_reload_")[0];
+	// In the flow of framework work the instance does as the host, the code past the frame that work runs in asked for it.
+	const store = slothlet.contextManager?.als?.getStore?.();
+	const hostWork = store !== undefined && WeakMapMethods.get(HOST_WORK_STORES, store) === slothlet;
+	let frames = runtime_captureFrames(48);
+	let read = 0;
+	let host = false;
+	for (;;) {
+		let index = 0;
+		for (const frame of framesOf(frames)) {
+			// The frames the shorter capture held are read once.
+			if (index++ < read) continue;
+			read++;
+			if (isFrameworkPath(frame.path) && !frame.evaluated) {
+				if (!host && hostWork && runtime_isHostWorkFrame(frame)) return true;
+				continue;
+			}
+			if (StringMethods.startsWith(frame.path, "node:") && runtime_isNodeScript(frame)) continue;
+			if (frame.evaluated || isForeignScript(frame)) return !stackHoldsInstanceCode([{ family: slothlet.instanceID, slothlet, roots: [] }]);
+			if (runtime_leavesAt(slothlet, frame).length) return false;
+			const tag = runtime_frameInstanceTag(frame.line);
+			if (tag && StringMethods.startsWith(tag, family)) return false;
+			host = true;
+		}
+		if (!frames.truncated) return host;
+		// A stack deeper than the capture is read whole: what called the code can be a module's.
+		frames = runtime_captureFrames(Infinity);
+		/* v8 ignore if -- a capture with no budget is not truncated; the guard keeps the walk from repeating. */
+		if (frames.truncated) return false;
+	}
+}
+
+/**
  * The frames {@link runtime_foreignCodeRunning} reads first: enough to pass slothlet's own frames above an access made
  * through a view of `self` (up to 25 of them, for a data read in the live runtime) and reach the code making it.
  * @type {number}
@@ -8510,6 +8575,7 @@ export function internals(consumer) {
 		scopeEnteredByCode,
 		sampleStoreScripts,
 		runtime_codeWritersOnStack,
+		runtime_hostAlone,
 		runtime_frameInstanceTag,
 		runtime_frameModuleTag,
 		runtime_orphanDefiner,

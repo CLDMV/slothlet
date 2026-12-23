@@ -372,7 +372,7 @@ See [CONTEXT-PROPAGATION.md](CONTEXT-PROPAGATION.md) for per-request context iso
 **Type**: `object` | `null`
 **Default**: `null`
 
-An object whose properties are merged directly into the root of the built API and, when `diagnostics: true` is set, readable as `api.slothlet.diag.reference`. Commonly used to expose the API object itself back through `reference` so modules can call peer methods without circular imports.
+An object whose properties are merged directly into the root of the built API and, when `diagnostics: true` is set, readable by host code as `api.slothlet.diag.reference` (the object itself; module code gets nothing of `api.slothlet.diag`, see [below](#the-apislothletdiag-namespace)). Commonly used to expose the API object itself back through `reference` so modules can call peer methods without circular imports: modules reach the merged members on `self`, under the api root's rules.
 
 ```javascript
 const api = await slothlet({
@@ -672,7 +672,7 @@ const api = await slothlet({ base: "./api", silent: true });
 **Type**: `boolean`
 **Default**: `false`
 
-Enables the `api.slothlet.diag.*` namespace for runtime introspection. Intended for testing and debugging - do not enable in production.
+Enables the `api.slothlet.diag.*` namespace for runtime introspection, for host code only (module code reads it as `undefined`). Intended for testing and debugging - do not enable in production.
 
 ```javascript
 const api = await slothlet({ base: "./api", diagnostics: true });
@@ -886,7 +886,18 @@ See [TYPESCRIPT.md](TYPESCRIPT.md) for the full TypeScript configuration referen
 
 ## The `api.slothlet.diag.*` Namespace
 
-Available only when `diagnostics: true` is set. Provides runtime introspection for testing and debugging.
+Available only when `diagnostics: true` is set. Provides runtime introspection for testing and debugging, to host code only.
+
+For module code `slothlet.diag` isn't there, exactly as with `diagnostics: false`: a read gives `undefined` (so `self.slothlet.diag?.inspect` is `undefined` too), `"diag" in self.slothlet` is `false`, and listings and descriptions leave it out. This holds in every permissions mode (`on`, `off` and `disabled`), inside a run or out of one, and through any namespace object the module holds, one the host passed it included. No rule changes it. A `diag` object or function the host hands a module (`api.slothlet.diag`, `api.slothlet.diag.inspect`) refuses every use by module code with `SLOTHLET_NAMESPACE_HOST_ONLY`. A change to anything under `diag` is refused with `SLOTHLET_NAMESPACE_READ_ONLY`, for host and module code alike, as every change to `api.slothlet` is.
+
+Host code here means code of yours with no module's code behind it. A function of yours that a module calls (one in `reference`, a callback, a hook on a call a module makes, a helper you lent it) gets the module's answer, since a general helper such as `get(object, path)` would otherwise read `diag` for whoever called it. So does your function when it runs from a function of a module's that you call. A function you added with `api.slothlet.api.add()` reads `diag` when you call it, and not when a module does. To give a module something out of `diag`, take the value in your own code and pass it on:
+
+```javascript
+const { instance } = api.slothlet.diag.inspect();
+await api.reports.build({ instance }); // a value you chose to pass
+```
+
+On the live runtime with permissions `off` or `disabled`, slothlet can't tell that a module called your function once that function has waited on a timer or I/O, so `diag` answers your code there. Don't lend a module an async helper that waits and then calls or reads what it was given. In an app that bundles slothlet into its own script, slothlet can't tell files apart: only a module's own calls are kept off `diag` there, not a function of a module's that your code runs outside one.
 
 ```javascript
 const api = await slothlet({ base: "./api", diagnostics: true });
@@ -917,6 +928,12 @@ The `context` object passed at initialization.
 ```javascript
 console.log(diag.context); // { db, logger } or {}
 ```
+
+### The objects behind `diag.reference` and `diag.context`
+
+Host code gets both as the objects the instance holds, inside a run and out of one: `diag.reference` is your own object (`api.slothlet.diag.reference === reference`), and `diag.context` is the instance's copy of the `context` option, made at load (a shallow copy, so its members are your own objects). Reading, changing, comparing or inspecting them through `diag` is the same as through a reference of your own. Only the `diag` members are read-only: `api.slothlet.diag.reference = other` is refused with `SLOTHLET_NAMESPACE_READ_ONLY`.
+
+A value you take from them and pass to module code (`mod.use(api.slothlet.diag.reference.settings)`) is your object, and the module uses it as plain JavaScript. What module code can't do is reach it through `api.slothlet.diag`: a `diag` object or function you pass it (`api.slothlet.diag`, `api.slothlet.diag.inspect`) refuses every use by module code.
 
 ### `diag.inspect()`
 

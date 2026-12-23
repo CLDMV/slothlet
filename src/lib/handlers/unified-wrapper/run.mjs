@@ -5951,6 +5951,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {boolean} Whether it was made.
 		 */
 		const makeChange = (op, prop, payload, instanceMade = false) => {
+			// The framework namespace is read-only in a run as outside one.
+			if (atRoot && prop === "slothlet")
+				throw new slothlet.SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", {
+					operation: op === "set" ? "assignment" : op === "define" ? "definition" : "deletion",
+					path: "slothlet"
+				});
 			const apply = (target) =>
 				op === "set"
 					? Reflect.set(target, prop, payload)
@@ -7541,6 +7547,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 */
 	const makeFrameworkView = (parts, real, receivers, detached) => {
 		const key = (detached ? "\u0002" : "") + keyOf(parts);
+		// A run's view of the framework namespace: every change refused with the namespace's error, before anything about
+		// the member is looked at (the same answer for a member the reader can't read and for a name that isn't there).
+		const namespace = !detached && parts[0] === "slothlet";
+		const refuseNamespace = (operation, prop) => {
+			throw new slothlet.SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", {
+				operation,
+				path: ArrayMethods.join(typeof prop === "string" ? concatLists(parts, [prop]) : parts, ".")
+			});
+		};
 		// An array's view has an array for its target, so `Array.isArray` answers for it as for the array (#1112).
 		const arrayShell = typeof real !== "function" && Arrays.isArray(real);
 		const shell = runViewShell(typeof real === "function" ? FunctionMethods.bind(function () {}) : arrayShell ? [] : {}, real);
@@ -7680,6 +7695,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// A symbol-keyed method runs for the view's run, as handOut makes it for a node's (#1277).
 			if (typeof prop === "symbol" && typeof value === "function" && !runsNoModuleCode(value)) return actingFunction(record, value);
 			if (typeof prop !== "string" || value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+			// The host's own objects under `diag` (`reference`, `context`) are handed to host code as they are, in a run as
+			// outside one; the namespace refuses module code before this (`diag` answers host code only).
+			if (namespace && parts.length === 2 && parts[1] === "diag" && (prop === "reference" || prop === "context")) return value;
 			if (detached) {
 				// An object with internal state (a `Map`, a `Date`) answers its own methods only as itself.
 				if (hasInternalSlots(value) || isApiNode(value)) return value;
@@ -7862,6 +7880,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return read(prop, receiver);
 				},
 				set(_t, prop, value, receiver) {
+					if (namespace && receiver === view) refuseNamespace("assignment", prop);
 					// What an object inheriting from the view assigns lands on it, closed or not, before or after the run has
 					// a tree of its own (#1278).
 					if (closed()) return Reflect.set(shell, prop, value, receiver === view ? shell : receiver);
@@ -7913,6 +7932,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return define(prop, { __proto__: null, value });
 				},
 				defineProperty(_t, prop, descriptor) {
+					if (namespace) refuseNamespace("definition", prop);
 					if (closed()) return Reflect.defineProperty(shell, prop, descriptor);
 					if (forked()) {
 						const made = Reflect.defineProperty(current(), prop, descriptor);
@@ -7933,6 +7953,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return define(prop, descriptor);
 				},
 				deleteProperty(_t, prop) {
+					if (namespace) refuseNamespace("deletion", prop);
 					if (closed()) return Reflect.deleteProperty(shell, prop);
 					if (forked()) {
 						// A member the run holds non-configurably is not deleted, as on an ordinary object, whoever holds
@@ -8002,6 +8023,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return Reflect.getPrototypeOf(forked() ? current() : content());
 				},
 				setPrototypeOf(_t, prototype) {
+					if (namespace) refuseNamespace("prototype change", null);
 					if (closed()) return Reflect.setPrototypeOf(shell, prototype);
 					if (forked()) return Reflect.setPrototypeOf(current(), prototype);
 					if (!detached) return Reflect.getPrototypeOf(real) === prototype;
@@ -8017,6 +8039,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				},
 				// Closing the view fixes the members the run reads now on the view itself; the namespace stays as it is.
 				preventExtensions() {
+					if (namespace) refuseNamespace("closing", null);
 					if (closed()) return true;
 					guard(null);
 					if (forked()) Reflect.preventExtensions(current());

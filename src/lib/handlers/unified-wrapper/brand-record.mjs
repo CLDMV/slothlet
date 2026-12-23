@@ -927,7 +927,6 @@ function heldArguments(args, raw, front, held, callback) {
 export function internals(consumer) {
 	if (
 		!mayTakeInternals(consumer, [
-			"lib/builders/api_builder",
 			"lib/handlers/unified-wrapper/materialize",
 			"lib/handlers/unified-wrapper/membrane",
 			"lib/handlers/unified-wrapper/root",

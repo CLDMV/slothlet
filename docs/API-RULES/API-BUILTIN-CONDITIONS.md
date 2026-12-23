@@ -45,7 +45,7 @@ if (userApi.slothlet) {
 **Source(s)**: `src/lib/builders/api_builder.mjs:3144-3145`
 
 **Trigger**: `config.diagnostics === true`
-**Result**: `namespace.diag = { … }` added; otherwise `api.slothlet.diag` does not exist.
+**Result**: `namespace.diag = { … }` added; otherwise `api.slothlet.diag` does not exist. It is for host code only: module code reads `self.slothlet.diag` as `undefined`, as if the option were off, in every permissions mode.
 
 ---
 

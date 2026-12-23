@@ -30,8 +30,8 @@
 // Node-only AsyncResource resolved in the platform module so node:async_hooks stays out of the
 // browser graph (#123). AsyncResource.bind only captures ALS context under Node — in a browser
 // (live context) bind is identity. loadJson reads package.json for the version (Node only).
+import { internals as slothletTreeInternals } from "#helpers/slothlet-tree";
 import { segmentsOf } from "#helpers/segments";
-import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isNode, AsyncResource, loadJson, util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { TYPE_STATES, isCallableValue, internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
@@ -44,7 +44,7 @@ import { assertOptionKeys } from "#helpers/config-schema";
 import { rulePathPattern } from "#handlers/permission-manager";
 import { internals as instanceImportsInternals } from "#helpers/instance-imports";
 import { copyForRun, recordOperation, recordRunStore, releaseRunWork, RUN_COPY, trackFlowStore, treeWrite } from "#helpers/flow-stores";
-import { setViewMarker } from "#helpers/run-snapshot";
+import { isLanguagePrototype, setViewMarker } from "#helpers/run-snapshot";
 import { pinScopeToCurrentCaller, internals as callerPinningInternals } from "#helpers/caller-pinning";
 import {
 	ArrayMethods,
@@ -89,8 +89,6 @@ import { checkFrameworkScript } from "#helpers/framework-hashes";
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
 
-// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
-const { enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/builders/api_builder");
 const {
 	resolveWrapper,
 	metadataNodeOf,
@@ -109,8 +107,9 @@ const {
 	nodeAtPath
 } = unifiedWrapperInternals("lib/builders/api_builder");
 const { markCallerLocked } = callerPinningInternals("lib/builders/api_builder");
-const { runtime_codeWritersOnStack, runtime_resumedCall } = framePlacementInternals("lib/builders/api_builder");
+const { runtime_hostAlone, runtime_resumedCall } = framePlacementInternals("lib/builders/api_builder");
 const { markSlothletProxy } = frameworkInternalsInternals("lib/builders/api_builder");
+const { NAMESPACE_SHELLS: namespaceShells } = slothletTreeInternals("lib/builders/api_builder");
 // A run's views of raw objects are slothlet's own, as its views of nodes are: handed on as they are wherever they go.
 setViewMarker(markSlothletProxy);
 const trustedRootOwn = trustedRootInternals("lib/builders/api_builder");
@@ -165,6 +164,12 @@ const INSPECT_KEY = Symbols.for("nodejs.util.inspect.custom");
  * @type {WeakSet<Function>}
  */
 const NAMESPACE_INSPECT_HOOKS = new WeakSet();
+
+/**
+ * How many paths one caller's verdict record keeps before it starts over (see `rememberVerdict`).
+ * @type {number}
+ */
+const VERDICT_MEMO_LIMIT = 4096;
 
 /**
  * Root members the framework itself serves on the api, handed to module code as they are (#625).
@@ -644,6 +649,46 @@ function runtime_captureShell(fn) {
 }
 
 /**
+ * The prototype every async function inherits (`AsyncFunction.prototype`).
+ * @type {object}
+ * @private
+ */
+const ASYNC_FUNCTION_PROTOTYPE = Reflect.getPrototypeOf(async function () {});
+
+/**
+ * The target a namespace route proxy is over: an empty value of the same kind as the namespace value it stands for, so
+ * the engine checks the proxy's answers against the shell and nothing behind the proxy is the namespace value. An
+ * array's shell is an array and a function's a function of the same kind (see {@link runtime_captureShell}; an async
+ * function's is async), with the value's prototype and its own `name` and `length`, so `Array.isArray`, `typeof`,
+ * constructing and a formatter's reading of a function answer as for the value.
+ * @param {object|Function} value - The namespace value.
+ * @returns {object|Function} The shell.
+ * @private
+ * @example
+ * runtime_routeShell([1]); // []
+ */
+function runtime_routeShell(value) {
+	let shell;
+	if (typeof value === "function") {
+		shell =
+			!Objects.hasOwn(value, "prototype") && Reflect.getPrototypeOf(value) === ASYNC_FUNCTION_PROTOTYPE
+				? async function slothlet_namespaceFunction() {}
+				: runtime_captureShell(value);
+		for (let ofIndex = 0, ofList = ["name", "length"]; ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			const descriptor = Reflect.getOwnPropertyDescriptor(value, key);
+			if (descriptor !== undefined && "value" in descriptor) {
+				Reflect.defineProperty(shell, key, { __proto__: null, ...descriptor, configurable: true });
+			}
+		}
+	} else {
+		shell = Arrays.isArray(value) ? [] : {};
+	}
+	Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(value));
+	return shell;
+}
+
+/**
  * Builds final API with built-in methods attached
  * @class ApiBuilder
  * @extends ComponentBase
@@ -826,20 +871,61 @@ export class ApiBuilder extends ComponentBase {
 		 *
 		 * @param {string} named - Synthetic target path used for rule matching (`slothlet.context.run.self` is decided
 		 *   under the rules on `slothlet.context.run` unless a rule names `run.self` itself, see {@link ruleTargetFor}).
+		 * @param {object|null} [knownIdentity] - The caller, when a listing resolved it once; resolved here otherwise.
 		 * @returns {object|null|undefined} The module identity the access was allowed for (#597), or null/undefined
 		 *   for the host.
 		 * @throws {SlothletError} When the current caller is denied access to `named`.
 		 * @example
 		 * enforceInternalPermission("slothlet.permissions.rules.add");
 		 */
-		const enforceInternalPermission = (named) => {
+		/**
+		 * Allowed read verdicts of the namespace's checks, by caller wrapper: for the permission manager and its rule epoch
+		 * they were made under, the paths allowed. A rule added or removed, or the system switched (`ruleEpoch` changes),
+		 * starts the record over, so a rule a getter adds in the middle of a listing is answered fresh.
+		 * @type {WeakMap<object, { pm: object, epoch: number, allowed: Set<string> }>}
+		 */
+		const internalVerdicts = new WeakMap();
+
+		/**
+		 * Traversal verdicts of {@link canTraverseInternalNamespace}, kept the same way as {@link internalVerdicts}: both
+		 * answers, since the read it opens was checked (and a denial audited) before it is asked.
+		 * @type {WeakMap<object, { pm: object, epoch: number, allowed: Map<string, boolean> }>}
+		 */
+		const traversalVerdicts = new WeakMap();
+
+		/**
+		 * Keep a verdict for a caller, starting its record over when the manager or its rule epoch changed.
+		 * @param {WeakMap<object, object>} store - {@link internalVerdicts} or {@link traversalVerdicts}.
+		 * @param {object} callerWrapper - The caller.
+		 * @param {object} permissionManager - The manager the verdict was made under.
+		 * @param {string} named - The path.
+		 * @param {boolean} verdict - The verdict.
+		 * @returns {void}
+		 */
+		const rememberVerdict = (store, callerWrapper, permissionManager, named, verdict) => {
+			let memo = WeakMapMethods.get(store, callerWrapper);
+			// Bounded: a record that reached VERDICT_MEMO_LIMIT paths starts over, so code walking a cyclic host object along
+			// ever longer paths can't grow it for the life of the instance. Starting over only costs the checks again.
+			const full =
+				memo !== undefined &&
+				(store === internalVerdicts ? SetMethods.size(memo.allowed) : MapMethods.size(memo.allowed)) >= VERDICT_MEMO_LIMIT;
+			if (full || memo === undefined || memo.pm !== permissionManager || memo.epoch !== permissionManager.ruleEpoch) {
+				memo = { pm: permissionManager, epoch: permissionManager.ruleEpoch, allowed: store === internalVerdicts ? new Set() : new Map() };
+				WeakMapMethods.set(store, callerWrapper, memo);
+			}
+			if (store === internalVerdicts) SetMethods.add(memo.allowed, named);
+			else MapMethods.set(memo.allowed, named, verdict);
+		};
+
+		const enforceInternalPermission = (named, knownIdentity) => {
 			let targetPath = named;
 			const ctx = slothlet.contextManager?.tryGetContext?.(slothlet.instanceID);
 			// Identity via the context manager, not off the store: under the live runtime
 			// `currentWrapper` is one field shared by every in-flight call, so a call resuming from an
 			// `await` would read whichever module entered last and inherit its rights — here, on the
-			// high-privilege `slothlet.*` surface.
-			const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+			// high-privilege `slothlet.*` surface. A listing resolves it once for all the members it checks (see ownKeys):
+			// no code of the caller's runs between those checks, so it is the same identity for each.
+			const identity = knownIdentity !== undefined ? knownIdentity : slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 			// Ambiguous and unattributable: deny rather than fall through to the host exemption below.
 			// Same AMBIGUOUS signal as the other enforcement points; see context-live. Refusing here is
 			// what keeps the internal namespace closed to a caller that cannot be attributed.
@@ -873,6 +959,21 @@ export class ApiBuilder extends ComponentBase {
 			const runtimeContext = ctx?.context ?? null;
 			/* v8 ignore stop */
 
+			// An allowed verdict kept for this caller and path (see internalVerdicts): reused while the manager's rule epoch
+			// stands, and only while its verdicts don't depend on the call (no condition, principal or verbose audit) and the
+			// caller runs under no ceiling. A denial is never kept, so its audit event fires each time.
+			const memoizable = identityCeilings(identity).length === 0 && permissionManager.isVerdictMemoizable?.() === true;
+			if (memoizable) {
+				const memo = WeakMapMethods.get(internalVerdicts, callerWrapper);
+				if (
+					memo !== undefined &&
+					memo.pm === permissionManager &&
+					memo.epoch === permissionManager.ruleEpoch &&
+					SetMethods.has(memo.allowed, named)
+				)
+					return identity;
+			}
+
 			targetPath = ruleTargetFor(permissionManager, named, callerPath);
 			if (!permissionManager.enforceAccess(callerPath, targetPath, callerFilePath, null, runtimeContext)) {
 				throw new slothlet.SlothletError("PERMISSION_DENIED", {
@@ -898,6 +999,7 @@ export class ApiBuilder extends ComponentBase {
 					throw new slothlet.SlothletError("PERMISSION_DENIED", { caller: ceilingPath, target: segmentsOf(ceilingTarget) });
 				}
 			}
+			if (memoizable) rememberVerdict(internalVerdicts, callerWrapper, permissionManager, named, true);
 			return identity;
 		};
 
@@ -911,14 +1013,15 @@ export class ApiBuilder extends ComponentBase {
 		 * for the same caller explicitly targets a deeper descendant under that namespace.
 		 *
 		 * @param {string} targetPath - Namespace route that was denied (e.g. "slothlet.permissions").
+		 * @param {object|null} [knownIdentity] - The caller, when a listing resolved it once; resolved here otherwise.
 		 * @returns {boolean} True when traversal should be permitted to reach gated descendants.
 		 * @example
 		 * canTraverseInternalNamespace("slothlet.permissions");
 		 */
-		const canTraverseInternalNamespace = (targetPath) => {
+		const canTraverseInternalNamespace = (targetPath, knownIdentity) => {
 			const ctx = slothlet.contextManager?.tryGetContext?.(slothlet.instanceID);
-			// Per-flow identity, for the same reason as enforceInternalPermission above.
-			const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+			// Per-flow identity, for the same reason as enforceInternalPermission above (a listing passes the one it resolved).
+			const identity = knownIdentity !== undefined ? knownIdentity : slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 			// Unattributable under concurrency — refuse the traversal rather than guess.
 			if (identity?.unresolved) return false;
 			const callerWrapper = identity?.currentWrapper;
@@ -934,9 +1037,23 @@ export class ApiBuilder extends ComponentBase {
 				return false;
 			}
 
+			// Kept as the read verdicts are (see internalVerdicts): for a caller under no ceiling, while the manager's verdicts
+			// don't depend on the call, for its rule epoch.
+			const ceilings = identityCeilings(identity);
+			const memoizable = ceilings.length === 0 && permissionManager.isVerdictMemoizable?.() === true;
+			if (memoizable) {
+				const memo = WeakMapMethods.get(traversalVerdicts, callerWrapper);
+				if (memo !== undefined && memo.pm === permissionManager && memo.epoch === permissionManager.ruleEpoch) {
+					const kept = MapMethods.get(memo.allowed, targetPath);
+					if (kept !== undefined) return kept;
+				}
+			}
 			// Code supplied to another module's call traverses only where every call of its ceiling may as well (#597).
-			if (!canTraverseAs(targetPath, callerWrapper, ctx, permissionManager)) return false;
-			return ArrayMethods.every(identityCeilings(identity), (ceiling) => canTraverseAs(targetPath, ceiling, ctx, permissionManager));
+			const verdict =
+				canTraverseAs(targetPath, callerWrapper, ctx, permissionManager) &&
+				ArrayMethods.every(ceilings, (ceiling) => canTraverseAs(targetPath, ceiling, ctx, permissionManager));
+			if (memoizable) rememberVerdict(traversalVerdicts, callerWrapper, permissionManager, targetPath, verdict);
+			return verdict;
 		};
 
 		/**
@@ -1143,7 +1260,8 @@ export class ApiBuilder extends ComponentBase {
 					return asReader(() => Reflect.apply(value, thisArg, args));
 				},
 				construct(_target, args, newTarget) {
-					return asReader(() => Reflect.construct(value, args, newTarget === captured ? value : newTarget));
+					// The captured function is the new target, so the instance inherits the prototype it hands out.
+					return asReader(() => Reflect.construct(value, args, newTarget));
 				},
 				get(target, prop) {
 					// A member the shell fixed is read as it holds it (the Proxy must report it so).
@@ -1151,6 +1269,10 @@ export class ApiBuilder extends ComponentBase {
 						const own = Reflect.getOwnPropertyDescriptor(target, prop);
 						if ("value" in own && !own.writable) return own.value;
 					}
+					// What the language's own prototypes give every function (`constructor`, `call`) is no member of the
+					// namespace: it reads as it is, as through the route proxy, so `fn.constructor === Function` holds.
+					if (typeof prop === "string" && !Objects.hasOwn(underlying, prop) && inheritsBuiltin(underlying, prop))
+						return Reflect.get(value, prop);
 					return captureRouteFunction(Reflect.get(value, prop), liveIdentity());
 				},
 				has(target, prop) {
@@ -1226,8 +1348,9 @@ export class ApiBuilder extends ComponentBase {
 					return Reflect.set(value, prop, newValue);
 				},
 				deleteProperty(target, prop) {
-					if (fixedOnShell(prop) && Reflect.getOwnPropertyDescriptor(target, prop).configurable === false) return false;
+					// The function decides first: a namespace function refuses with its own error, before the shell answers.
 					if (!Reflect.deleteProperty(value, prop)) return false;
+					if (fixedOnShell(prop) && Reflect.getOwnPropertyDescriptor(target, prop).configurable === false) return false;
 					return Reflect.deleteProperty(target, prop);
 				}
 			});
@@ -1237,47 +1360,22 @@ export class ApiBuilder extends ComponentBase {
 		};
 
 		/**
-		 * Refuse module code a change to the namespace at `routePath`, however the module came to hold it: through
-		 * `self` (a view of its own, which checks the same), or the namespace the host holds, handed to it as an argument,
-		 * inside plain data, or stored on an object the module holds as itself. The built-in write rules keep the
-		 * framework's namespace from module code with the permission system on or off, and a host rule lifts one for the
-		 * callers it names; only `mode: "disabled"` leaves it open. The host's own changes go through. While a module's
-		 * call runs, the module it runs as decides; while none does, whose code makes the change decides (a function a
-		 * module left on an object of the host's, or on `globalThis`, is that module's whoever calls it later).
+		 * Refuse a change to the namespace at `changedPath`: the namespace is read-only for the host and for module code,
+		 * in every permissions mode, however the code came to hold it (`api.slothlet`, `self.slothlet`, a run's view, the
+		 * namespace handed on as an argument or inside data).
 		 *
 		 * @param {string} changedPath - The path changed (`slothlet.planted`, or `slothlet` for the namespace itself).
-		 * @returns {void}
-		 * @throws {SlothletError} `PERMISSION_DENIED` when module code changes what a built-in write rule protects, and
-		 *   `LOOSE_SET_UNATTRIBUTED` when the live runtime cannot tell which call is executing, or the code making it is
-		 *   the instance's but no module's.
+		 * @param {string} [operation="change"] - What was attempted, for the message.
+		 * @returns {never}
+		 * @throws {SlothletError} `SLOTHLET_NAMESPACE_READ_ONLY`, always.
 		 * @example
-		 * assertNamespaceChange("slothlet.planted"); // throws inside a module call
+		 * assertNamespaceChange("slothlet.planted", "assignment"); // throws
 		 */
-		const assertNamespaceChange = (changedPath) => {
-			const apiManager = slothlet.handlers.apiManager;
-			if (!apiManager.frameworkProtected()) return;
-			const parts = splitText(changedPath, ".");
-			const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
-			if (identity?.unresolved) {
-				throw new slothlet.SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(changedPath) });
-			}
-			if (identity?.currentWrapper) {
-				// Code a caller supplied to another module's call changes it only where every module it acts for may (#597).
-				for (
-					let ofIndex = 0, ofList = concatLists([identity.currentWrapper], identityCeilings(identity));
-					ofIndex < ofList.length;
-					ofIndex++
-				) {
-					const writer = ofList[ofIndex];
-					apiManager.assertOwnedWrite(parts, writer);
-				}
-				return;
-			}
-			// No call is running: whose code makes the change decides, so a function a module left where the host calls it
-			// later is still that module's.
-			const writers = runtime_codeWritersOnStack(slothlet);
-			if (writers === null) throw new slothlet.SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(changedPath) });
-			for (let i = 0; i < writers.length; i++) apiManager.assertOwnedWrite(parts, writers[i]);
+		const assertNamespaceChange = (changedPath, operation = "change") => {
+			// Read-only for everyone, in every permissions mode (rulings 90/91, 12-22): no rule, mode or caller decides it,
+			// and nothing about the member is looked at, so the refusal is the same for a member the caller can't read and for
+			// one that isn't there.
+			throw new slothlet.SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", { operation, path: changedPath });
 		};
 
 		/**
@@ -1291,7 +1389,66 @@ export class ApiBuilder extends ComponentBase {
 		 * @example
 		 * const gated = createInternalRouteProxy(namespace, "slothlet");
 		 */
-		const createInternalRouteProxy = (value, routePath, seen = new WeakMap()) => {
+		/**
+		 * The route proxies of this namespace, by namespace value and route: one per value and route, so the inspect hook
+		 * (see {@link routeDisplay}) shows the proxy a read hands out.
+		 * @type {WeakMap<object, Map<string, object>>}
+		 */
+		const namespaceSeen = new WeakMap();
+
+		/**
+		 * Whether `path` is `slothlet.diag` or a path under it: the diagnostic endpoints, which answer host code only.
+		 * @param {string} path - The route.
+		 * @returns {boolean} True for `slothlet.diag` and everything under it.
+		 */
+		const isDiagRoute = (path) => path === "slothlet.diag" || StringMethods.startsWith(path, "slothlet.diag.");
+
+		/**
+		 * Whether the code running now is the host's, with no module's code behind it: not in a module's call, whatever
+		 * file the running function is from, and not called by a module's code outside one (see
+		 * {@link runtime_hostAlone}).
+		 * @returns {boolean} True for host code.
+		 */
+		const callerIsHost = () => {
+			const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+			return runtime_hostAlone(slothlet, identity);
+		};
+
+		/**
+		 * Refuse module code anything under `api.slothlet.diag`: a read, a listing, a description, `in` or a call (a change
+		 * is refused to everyone first, see assertNamespaceChange), however the code came to hold it (`self.slothlet`, a run's view, a value the host passed it). In every
+		 * permissions mode, before any rule and before the member is looked at, so the refusal is the same for every name.
+		 * @param {string} path - The route touched (`slothlet.diag.reference`).
+		 * @param {string} operation - What was attempted, for the message.
+		 * @returns {void}
+		 * @throws {SlothletError} `SLOTHLET_NAMESPACE_HOST_ONLY` for module code.
+		 * @example
+		 * assertHostOnly("slothlet.diag.reference", "read"); // throws inside a module call
+		 */
+		const assertHostOnly = (path, operation) => {
+			if (!callerIsHost()) throw new slothlet.SlothletError("SLOTHLET_NAMESPACE_HOST_ONLY", { operation, path });
+		};
+
+		/**
+		 * The routes of the host's own objects (`diag.reference`, `diag.context`), handed to host code as they are: the
+		 * host's object, not a view of it, so it reads, changes, compares and inspects as the object does.
+		 * @type {Set<string>}
+		 */
+		const HOST_OBJECT_ROUTES = setFrom(["slothlet.diag.reference", "slothlet.diag.context"]);
+
+		/**
+		 * A prototype as the namespace hands it out: one of the language's own (`Object.prototype`, `Function.prototype`)
+		 * as it is, since every object reaches those anyway; any other behind its route proxy at `routePath`, so a change
+		 * through it is refused.
+		 * @param {*} prototype - The prototype, as the value holds it.
+		 * @param {string} routePath - The route to hand it out at.
+		 * @param {WeakMap<object, Map<string, object>>} seen - The route cache.
+		 * @returns {*} The prototype as handed out.
+		 */
+		const handOutPrototype = (prototype, routePath, seen) =>
+			prototype === null || isLanguagePrototype(prototype) ? prototype : createInternalRouteProxy(prototype, routePath, seen);
+
+		const createInternalRouteProxy = (value, routePath, seen = namespaceSeen) => {
 			if (!value || (typeof value !== "object" && typeof value !== "function")) return value;
 
 			const isMetaProperty = (prop) =>
@@ -1307,28 +1464,239 @@ export class ApiBuilder extends ComponentBase {
 				return MapMethods.get(routeCache, routePath);
 			}
 
+			// The proxy's target is a shell of its own, never the namespace object: every trap answers from `value`, held
+			// here, and the engine checks each answer against the shell. So nothing that looks behind the proxy (Node's
+			// util.inspect with `customInspect: false` or `showProxy`) finds a namespace object, and no member the namespace
+			// object holds fixed (a frozen host object's) has to be handed out raw. The shell is the same kind of value
+			// (array, function of the same kind, same prototype), so `Array.isArray`, `typeof` and constructing answer as
+			// for the value; the members it holds fixed are a function's own `prototype` or an array's `length`, both
+			// writable, so each may be reported with the value's member behind a route proxy.
+			// The namespace holds no built-in data object (a Map, a Date) of its own. The host's objects under
+			// `diag.reference` / `diag.context` are never behind a route proxy: `diag` answers host code only, and hands it
+			// its own objects as they are (see HOST_OBJECT_ROUTES).
+			const shell = runtime_routeShell(value);
+			// `diag` and everything under it answers host code only (see assertHostOnly).
+			const hostOnly = isDiagRoute(routePath);
+			/**
+			 * Refuse module code anything of this object when it is `diag` or under it.
+			 * @param {string|symbol|null} prop - The member, or null for the object itself.
+			 * @param {string} operation - What was attempted.
+			 * @returns {void}
+			 */
+			const guardDiag = (prop, operation) => {
+				if (hostOnly) assertHostOnly(typeof prop === "string" ? `${routePath}.${prop}` : routePath, operation);
+			};
+			/**
+			 * Whether `prop` is the namespace's `diag` member and the code asking isn't the host's. For module code the member
+			 * is not there, as with `diagnostics: false`: a read gives `undefined`, and `in`, a listing and a description
+			 * leave it out.
+			 * @param {string|symbol} prop - The member.
+			 * @returns {boolean} True when it is hidden from the code asking.
+			 */
+			const diagHidden = (prop) => routePath === "slothlet" && prop === "diag" && !callerIsHost();
+			const fixedOnShell = (prop) => {
+				const own = Reflect.getOwnPropertyDescriptor(shell, prop);
+				return own !== undefined && (!own.configurable || !Reflect.isExtensible(shell));
+			};
+
+			/**
+			 * Whether the reader is shown an own member of the value: what `ownKeys` lists, what `getOwnPropertyDescriptor`
+			 * describes and what `in` answers for, so no route names a member the reader can't read. A member the shell holds
+			 * fixed (a function's own `prototype`, an array's `length`) is shown to every reader, as a Proxy has to; any other,
+			 * the value's fixed members included, only to a reader that may read it.
+			 * @param {string|symbol} prop - The member.
+			 * @param {PropertyDescriptor} descriptor - Its descriptor on the value.
+			 * @param {boolean} [listing=true] - For a listing; otherwise for a description or `in`, which also show a function
+			 *   a rule refuses that an allow below it opens (`run` refused, `run.self` allowed), as `get` hands it out.
+			 * @param {object|null} [identity] - The caller, when a listing resolved it once for every member; resolved here
+			 *   otherwise.
+			 * @returns {boolean} Whether it is shown.
+			 */
+			const shownTo = (prop, descriptor, listing = true, identity = undefined) => {
+				if (fixedOnShell(prop)) return true;
+				// `diag` is shown to host code only (see assertHostOnly).
+				if (routePath === "slothlet" && prop === "diag") return callerIsHost();
+				// A function's own `name` and `length` are shown as plain JS shows them (see get).
+				if (typeof value === "function" && isLanguageNameDescriptor(prop, descriptor)) return true;
+				// A member named like a function's own (`slothlet.caller`, `pin.caller`) is shown only to a reader that may read it.
+				if (isMetaProperty(prop)) {
+					try {
+						enforceInternalPermission(`${routePath}.${prop}`, identity);
+						return true;
+					} catch (error) {
+						if (error?.code !== "PERMISSION_DENIED") throw error;
+						return false;
+					}
+				}
+				// The inspect hook is slothlet's, not a member of the namespace.
+				if (prop === INSPECT_KEY) return !WeakSetMethods.has(NAMESPACE_INSPECT_HOOKS, descriptor.value);
+				if (typeof prop !== "string") return true;
+				const childRoutePath = `${routePath}.${prop}`;
+				try {
+					enforceInternalPermission(childRoutePath, identity);
+					return true;
+				} catch (error) {
+					if (error?.code !== "PERMISSION_DENIED") throw error;
+				}
+				// Denied, yet reached through it: a namespace an allow rule on a member below it opens, which `get` hands out.
+				const held = "value" in descriptor ? descriptor.value : undefined;
+				if (held === null || (typeof held !== "object" && (listing || typeof held !== "function"))) return false;
+				return canTraverseInternalNamespace(childRoutePath, identity);
+			};
+
+			/**
+			 * The member as the reader is shown it (what `getOwnPropertyDescriptor` reports, before its values are handed out):
+			 * the value's own descriptor, or the shell's for a member the shell holds fixed; `undefined` for one the reader
+			 * isn't shown. For an inheritor's assignment, which only needs its kind and attributes.
+			 * @param {string|symbol} prop - The member.
+			 * @returns {PropertyDescriptor|undefined} The descriptor.
+			 */
+			const shownMember = (prop) => {
+				if (fixedOnShell(prop)) return Reflect.getOwnPropertyDescriptor(shell, prop);
+				const descriptor = Reflect.getOwnPropertyDescriptor(value, prop);
+				return descriptor !== undefined && shownTo(prop, descriptor, false) ? descriptor : undefined;
+			};
+
+			/**
+			 * The accessor wrappers this proxy has handed out, by the accessor they wrap, then kind, member route and re-check:
+			 * describing a member again hands out the same wrapper (and so the same route proxy). Held weakly by accessor.
+			 * Made on the first accessor described.
+			 * @type {WeakMap<Function, Map<string, object>>|null}
+			 */
+			let accessorWrappers = null;
+
+			/**
+			 * The route proxy over the wrapper of `raw` (see {@link describedAs}), made once per accessor.
+			 * @param {"get"|"set"} kind - Which accessor.
+			 * @param {Function} raw - The value's accessor function.
+			 * @param {string} memberPath - The member's route.
+			 * @param {boolean} recheck - Whether the getter checks the read again when called.
+			 * @param {function(): Function} make - Makes the wrapper.
+			 * @returns {object} The route proxy over the wrapper.
+			 */
+			const accessorWrapper = (kind, raw, memberPath, recheck, make) => {
+				if (accessorWrappers === null) accessorWrappers = new WeakMap();
+				let byKey = WeakMapMethods.get(accessorWrappers, raw);
+				if (byKey === undefined) WeakMapMethods.set(accessorWrappers, raw, (byKey = new Map()));
+				const key = `${kind}|${recheck ? 1 : 0}|${memberPath}`;
+				let wrapper = MapMethods.get(byKey, key);
+				if (wrapper === undefined) {
+					wrapper = createInternalRouteProxy(make(), memberPath, seen);
+					MapMethods.set(byKey, key, wrapper);
+				}
+				return wrapper;
+			};
+
+			/**
+			 * A value read at `memberPath` as a read hands it out: a primitive as it is, an object or function behind a route
+			 * proxy at that path, and a function read by a module as that module's (#597).
+			 * @param {*} result - What was read.
+			 * @param {string} memberPath - Its route.
+			 * @param {object|null|undefined} reader - Who read it.
+			 * @returns {*} The value handed out.
+			 */
+			const handOutRead = (result, memberPath, reader) =>
+				result === null || (typeof result !== "object" && typeof result !== "function")
+					? result
+					: captureRouteFunction(createInternalRouteProxy(result, memberPath, seen), reader);
+
+			/**
+			 * A description handed out, its object, function or accessor functions behind route proxies at `memberPath`, so
+			 * a change through any of them is refused; reported configurable unless the shell holds the member fixed (only a
+			 * writable member is), since the shell holds nothing else.
+			 * @param {PropertyDescriptor} descriptor - The member's descriptor on the value.
+			 * @param {string} memberPath - The route its values are handed out at.
+			 * @param {object|null|undefined} reader - Who reads it, for a function's capture (#597).
+			 * @param {boolean} recheck - Whether an accessor's getter checks the member's read again when called (its setter always refuses).
+			 * @returns {PropertyDescriptor} The description.
+			 */
+			const describedAs = (descriptor, memberPath, reader, recheck) => {
+				if (!("value" in descriptor)) {
+					const getter = descriptor.get;
+					const setter = descriptor.set;
+					return {
+						__proto__: null,
+						// The getter handed out hands out what it returns as a read of the member does (behind a route proxy at the
+						// member's path, a function as the reader's), so a description, `__lookupGetter__` or a listing with
+						// descriptors gives nothing a read doesn't.
+						get:
+							typeof getter !== "function"
+								? getter
+								: accessorWrapper(
+										"get",
+										getter,
+										memberPath,
+										recheck,
+										() =>
+											function slothlet_internal_descriptor_getter(...args) {
+												const readBy = recheck
+													? enforceInternalPermission(memberPath)
+													: slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+												return handOutRead(Reflect.apply(getter, this, args), memberPath, readBy);
+											}
+									),
+						// A setter call is the assignment (rulings 90/91): the setter handed out refuses, as the assignment through
+						// the namespace does, so the namespace's setter never runs through a description, `__lookupSetter__` or a
+						// listing with descriptors. The getter stays readable. No member of the namespace has a setter today and
+						// nothing can add one (the namespace refuses every change, the host's too); the refusal is kept so a
+						// setter a later release adds is refused rather than handed out.
+						set:
+							typeof setter !== "function"
+								? setter
+								: /* v8 ignore start */
+									accessorWrapper(
+										"set",
+										setter,
+										memberPath,
+										false,
+										() =>
+											function slothlet_internal_descriptor_setter() {
+												assertNamespaceChange(memberPath, "assignment");
+											}
+									),
+						/* v8 ignore stop */
+						enumerable: descriptor.enumerable,
+						configurable: true
+					};
+				}
+				const held = descriptor.value;
+				const shown =
+					held === null || (typeof held !== "object" && typeof held !== "function")
+						? held
+						: typeof held === "function"
+							? captureRouteFunction(createInternalRouteProxy(held, memberPath, seen), reader)
+							: createInternalRouteProxy(held, memberPath, seen);
+				return { __proto__: null, value: shown, writable: descriptor.writable, enumerable: descriptor.enumerable, configurable: true };
+			};
+
 			const routeHandler = {
-				get(target, prop, receiver) {
+				get(_shell, prop, receiver) {
+					guardDiag(prop, "read");
+					// For module code `diag` is not there, as with `diagnostics: false`.
+					if (diagHidden(prop)) return undefined;
 					if (typeof prop !== "string") {
-						const result = Reflect.get(target, prop, receiver);
-						// The namespace's own inspect hook, as it is: it shows whoever calls it only what that code may read.
-						if (prop === INSPECT_KEY && WeakSetMethods.has(NAMESPACE_INSPECT_HOOKS, result)) return result;
+						const result = Reflect.get(value, prop, receiver);
+						// The namespace's own inspect hook is handed out like the object's other members, so a change through it is
+						// refused too; Node 22 and 24 read it through this trap when a view of the namespace is inspected (Node 26
+						// reads it off the shell). It shows whoever calls it only what that code may read.
 						return createInternalRouteProxy(result, routePath, seen);
 					}
 
 					// A name the object does not hold itself reads as in plain JS, as at an api node: undefined when nothing has it
 					// (serializers and Node 24's util.inspect probe objects for such names, `$$typeof`, `0`), and what the
 					// language's own prototypes give every object or function (`constructor`, `toString`) as it is.
-					const own = Reflect.getOwnPropertyDescriptor(target, prop);
+					const own = Reflect.getOwnPropertyDescriptor(value, prop);
 					if (!own) {
-						if (!Reflect.has(target, prop)) return undefined;
-						if (inheritsBuiltin(target, prop)) return Reflect.get(target, prop, receiver);
+						if (!Reflect.has(value, prop)) return undefined;
+						if (inheritsBuiltin(value, prop)) return Reflect.get(value, prop, receiver);
 					}
 					// A function's own `name` and `length` are read as plain JS reads them, whatever the rules say of the
 					// function: consoles and formatters read them of every function they show.
-					if (typeof target === "function" && isLanguageNameDescriptor(prop, own)) return own.value;
+					if (typeof value === "function" && isLanguageNameDescriptor(prop, own)) return own.value;
 
 					const childRoutePath = `${routePath}.${prop}`;
+					// The host's own object, as it is (host code only gets here).
+					if (own && "value" in own && SetMethods.has(HOST_OBJECT_ROUTES, childRoutePath)) return own.value;
 					let deniedError = null;
 					let reader = null;
 					try {
@@ -1339,7 +1707,7 @@ export class ApiBuilder extends ComponentBase {
 
 					if (deniedError) {
 						if (canTraverseInternalNamespace(childRoutePath)) {
-							const result = Reflect.get(target, prop, receiver);
+							const result = Reflect.get(value, prop, receiver);
 							if (result && (typeof result === "object" || typeof result === "function")) {
 								return captureRouteFunction(
 									createInternalRouteProxy(result, childRoutePath, seen),
@@ -1350,251 +1718,188 @@ export class ApiBuilder extends ComponentBase {
 						throw deniedError;
 					}
 
-					const result = Reflect.get(target, prop, receiver);
+					const result = Reflect.get(value, prop, receiver);
 
-					if (isMetaProperty(prop)) {
-						return result;
-					}
-
-					// Proxy invariants: for non-configurable, non-writable data props,
-					// the trap must return the exact underlying value.
-					const descriptor = Objects.getOwnPropertyDescriptor(target, prop);
-					if (descriptor && "value" in descriptor && descriptor.configurable === false && descriptor.writable === false) {
-						return descriptor.value;
-					}
-
+					// Every object or function is handed out behind a route proxy, a function's own `prototype` included (so a
+					// change through it is refused): the shell fixes nothing that would make the engine require the value itself.
 					// A function read by a module keeps the module as who calls it, whoever calls it later (#597).
 					return captureRouteFunction(createInternalRouteProxy(result, childRoutePath, seen), reader);
 				},
 
-				getOwnPropertyDescriptor(target, prop) {
-					const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
+				getOwnPropertyDescriptor(_shell, prop) {
+					guardDiag(prop, "description");
+					if (diagHidden(prop)) return undefined;
+					const descriptor = Reflect.getOwnPropertyDescriptor(value, prop);
+
+					// A member the shell holds fixed has to be described to every reader as fixed (Proxy invariant): a function's
+					// own `prototype` or an array's `length`, writable on the shell, so it is described with the value's member
+					// behind a route proxy, and with its value withheld from a reader refused it; a read of it stays refused.
+					if (fixedOnShell(prop)) {
+						const own = Reflect.getOwnPropertyDescriptor(shell, prop);
+						const held = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
+						if (typeof prop === "string") {
+							try {
+								enforceInternalPermission(`${routePath}.${prop}`);
+							} catch (error) {
+								if (error?.code !== "PERMISSION_DENIED") throw error;
+								return { __proto__: null, ...own, value: undefined };
+							}
+						}
+						return {
+							__proto__: null,
+							...own,
+							value:
+								held === null || (typeof held !== "object" && typeof held !== "function")
+									? held
+									: prop === "prototype" && typeof value === "function"
+										? handOutPrototype(held, `${routePath}.prototype`, seen)
+										: createInternalRouteProxy(held, `${routePath}.${String(prop)}`, seen)
+						};
+					}
+
 					if (!descriptor) return undefined;
 
 					if (typeof prop !== "string") {
-						return descriptor;
+						// The inspect hook is slothlet's, not a member of the namespace (see ownKeys); a member under a symbol is
+						// read without a check of its own, as `get` reads it, and handed out at the object's route.
+						return shownTo(prop, descriptor, false) ? describedAs(descriptor, routePath, null, false) : undefined;
 					}
 
 					// A function's own `name` and `length` are described without a check, as they are read (see get).
-					if (typeof target === "function" && isLanguageNameDescriptor(prop, descriptor)) return descriptor;
+					if (typeof value === "function" && isLanguageNameDescriptor(prop, descriptor))
+						return { __proto__: null, ...descriptor, configurable: true };
 
 					const childRoutePath = `${routePath}.${prop}`;
 
-					if (isMetaProperty(prop)) {
-						try {
-							enforceInternalPermission(childRoutePath);
-						} catch (error) {
-							// A function's own `prototype` is fixed (non-configurable), so a listing has to report it: it is
-							// described with its value withheld, as the invariants allow for a writable member, and a read of it
-							// stays refused. Any other refused member is refused as before.
-							if (error?.code !== "PERMISSION_DENIED" || descriptor.configurable || !("value" in descriptor) || !descriptor.writable)
-								throw error;
-							return { __proto__: null, ...descriptor, value: undefined };
+					// The host's own object, as it is (host code only gets here); reported configurable, as the shell doesn't hold it.
+					if ("value" in descriptor && SetMethods.has(HOST_OBJECT_ROUTES, childRoutePath))
+						return { __proto__: null, ...descriptor, configurable: true };
+
+					// One check. A member the reader may not read is described as one the object doesn't hold, as it is left out
+					// of the listing, so `Object.hasOwn` and `Object.getOwnPropertyDescriptor` answer as for a name that isn't
+					// there; a namespace or function an allow rule below it opens (`run` refused, `run.self` allowed) is described
+					// as `get` hands it out.
+					const descriptorValue = "value" in descriptor ? descriptor.value : undefined;
+					let reader;
+					try {
+						reader = enforceInternalPermission(childRoutePath);
+					} catch (error) {
+						if (error?.code !== "PERMISSION_DENIED") throw error;
+						if (
+							isMetaProperty(prop) ||
+							descriptorValue === null ||
+							(typeof descriptorValue !== "object" && typeof descriptorValue !== "function") ||
+							!canTraverseInternalNamespace(childRoutePath)
+						)
+							return undefined;
+						reader = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+					}
+
+					// An accessor's functions re-check the reader when called, as a description can be kept.
+					return describedAs(descriptor, childRoutePath, reader, true);
+				},
+
+				// Read-only (rulings 90/91, 12-22): every change is refused with SLOTHLET_NAMESPACE_READ_ONLY, for the host and
+				// module code, in every permissions mode, before any rule and without looking at the member, so the answer
+				// is the same for a member the caller can't read, one it can, and a name that isn't there. Closing is a change
+				// too (`Object.freeze`, `seal`, `preventExtensions`).
+				set(_shell, prop, newValue, receiver) {
+					// An object inheriting from the namespace assigns as plain JS does, from what the reader is shown of the
+					// member: past a member it isn't shown (one it may not read answers as one that isn't there) or a writable one
+					// the value lands on the inheritor; a read-only one refuses it (`false`, a TypeError in strict code); an
+					// accessor's setter is the assignment, which the namespace refuses. Past a member it isn't shown, the
+					// assignment goes on to the namespace object's own prototype, and lands on the inheritor when nothing up the
+					// chain holds it.
+					if (receiver !== proxy) {
+						// Under `diag`, looking at the member is a read, which module code is refused.
+						guardDiag(prop, "assignment");
+						const shown = shownMember(prop);
+						if (shown !== undefined) {
+							if (!("value" in shown)) {
+								if (typeof shown.set !== "function") return false;
+								assertNamespaceChange(typeof prop === "string" ? `${routePath}.${prop}` : routePath, "assignment");
+							}
+							if (!shown.writable) return false;
+							return Reflect.set(Objects.create(null), prop, newValue, receiver);
 						}
-						return descriptor;
+						const parent = Reflect.getPrototypeOf(proxy);
+						return Reflect.set(parent === null ? Objects.create(null) : parent, prop, newValue, receiver);
 					}
-
-					if ("get" in descriptor || "set" in descriptor) {
-						enforceInternalPermission(childRoutePath);
-
-						// For configurable accessors, wrap getter/setter so cached descriptor
-						// functions re-check permissions at invocation time.
-						if (descriptor.configurable === true) {
-							return {
-								__proto__: null,
-								...descriptor,
-								get:
-									typeof descriptor.get === "function"
-										? function slothlet_internal_descriptor_getter(...args) {
-												enforceInternalPermission(childRoutePath);
-												return Reflect.apply(descriptor.get, this, args);
-											}
-										: descriptor.get,
-								set:
-									typeof descriptor.set === "function"
-										? function slothlet_internal_descriptor_setter(...args) {
-												enforceInternalPermission(childRoutePath);
-												return Reflect.apply(descriptor.set, this, args);
-											}
-										: descriptor.set
-							};
-						}
-
-						return descriptor;
-					}
-
-					// Unreachable: Reflect.getOwnPropertyDescriptor always returns a complete data or accessor descriptor, and an
-					// accessor returned above. Kept as a guard.
-					/* v8 ignore if */
-					if (!("value" in descriptor)) {
-						return descriptor;
-					}
-
-					const descriptorValue = descriptor.value;
-
-					// Proxy invariants: non-configurable + non-writable data properties
-					// must expose the exact underlying value.
-					if (descriptor.configurable === false && descriptor.writable === false) {
-						enforceInternalPermission(childRoutePath);
-						return descriptor;
-					}
-
-					if (
-						!descriptorValue ||
-						(typeof descriptorValue !== "object" && typeof descriptorValue !== "function") ||
-						typeof descriptorValue === "function"
-					) {
-						let reader;
-						try {
-							reader = enforceInternalPermission(childRoutePath);
-						} catch (error) {
-							// A function a rule refuses is still reached, as the `get` trap reaches it, when an allow rule on a member
-							// below it opens that member (`run` refused, `run.self` allowed): a call of the function itself is
-							// checked again at the call.
-							if (
-								error?.code !== "PERMISSION_DENIED" ||
-								typeof descriptorValue !== "function" ||
-								descriptor.configurable !== true ||
-								!canTraverseInternalNamespace(childRoutePath)
-							)
-								throw error;
-							reader = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
-						}
-
-						if (typeof descriptorValue === "function" && descriptor.configurable === true) {
-							return {
-								__proto__: null,
-								...descriptor,
-								value: captureRouteFunction(createInternalRouteProxy(descriptorValue, childRoutePath, seen), reader)
-							};
-						}
-
-						return descriptor;
-					}
-
-					return { __proto__: null, ...descriptor, value: createInternalRouteProxy(descriptorValue, childRoutePath, seen) };
+					assertNamespaceChange(typeof prop === "string" ? `${routePath}.${prop}` : routePath, "assignment");
 				},
 
-				// A change under a symbol meets the rules of the member it is made on; one under a string, those of its path.
-				set(target, prop, newValue, receiver) {
-					if (typeof prop !== "string") {
-						assertNamespaceChange(routePath);
-						return Reflect.set(target, prop, newValue, receiver);
-					}
-
-					const childRoutePath = `${routePath}.${prop}`;
-					enforceInternalPermission(childRoutePath);
-					assertNamespaceChange(childRoutePath);
-					return Reflect.set(target, prop, newValue, receiver);
+				defineProperty(_shell, prop) {
+					assertNamespaceChange(typeof prop === "string" ? `${routePath}.${prop}` : routePath, "definition");
 				},
 
-				defineProperty(target, prop, descriptor) {
-					if (typeof prop !== "string") {
-						assertNamespaceChange(routePath);
-						return Reflect.defineProperty(target, prop, descriptor);
-					}
-
-					const childRoutePath = `${routePath}.${prop}`;
-					enforceInternalPermission(childRoutePath);
-					assertNamespaceChange(childRoutePath);
-					return Reflect.defineProperty(target, prop, descriptor);
+				deleteProperty(_shell, prop) {
+					assertNamespaceChange(typeof prop === "string" ? `${routePath}.${prop}` : routePath, "deletion");
 				},
 
-				deleteProperty(target, prop) {
-					if (typeof prop !== "string") {
-						assertNamespaceChange(routePath);
-						return Reflect.deleteProperty(target, prop);
-					}
-
-					const childRoutePath = `${routePath}.${prop}`;
-					enforceInternalPermission(childRoutePath);
-					assertNamespaceChange(childRoutePath);
-					return Reflect.deleteProperty(target, prop);
+				setPrototypeOf() {
+					assertNamespaceChange(routePath, "prototype change");
 				},
 
-				setPrototypeOf(target, prototype) {
-					assertNamespaceChange(routePath);
-					return Reflect.setPrototypeOf(target, prototype);
+				preventExtensions() {
+					assertNamespaceChange(routePath, "closing");
 				},
 
-				preventExtensions(target) {
-					assertNamespaceChange(routePath);
-					return Reflect.preventExtensions(target);
+				// A prototype the language gives every object as it is; any other behind its route proxy (see handOutPrototype).
+				getPrototypeOf() {
+					guardDiag(null, "prototype read");
+					const prototype = Reflect.getPrototypeOf(value);
+					return handOutPrototype(prototype, `${routePath}.__proto__`, seen);
+				},
+
+				// `in` answers as the listing does: false for a member the reader isn't shown.
+				has(_shell, prop) {
+					guardDiag(prop, "read");
+					if (fixedOnShell(prop)) return true;
+					const descriptor = Reflect.getOwnPropertyDescriptor(value, prop);
+					if (descriptor !== undefined) return shownTo(prop, descriptor, false);
+					return Reflect.has(value, prop);
 				},
 
 				// The members listed are the ones the reader is given, as `Object.keys` of a plain object lists what reading it
 				// gives: a member whose read or description would be refused is left out, so listing the namespace, spreading it
-				// or taking its entries never throws. A member the target fixes (non-configurable, or any of a closed target) is
-				// listed whatever the reader may, as a Proxy has to.
-				ownKeys(target) {
-					const keys = Reflect.ownKeys(target);
-					if (!Reflect.isExtensible(target)) return keys;
-					return filterList(keys, (prop) => {
-						const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
-						if (!descriptor?.configurable) return true;
-						// A member named like a function's own (`slothlet.caller`, `pin.caller`) is described only to a reader
-						// that may read it (see getOwnPropertyDescriptor), so it is listed only to that reader.
-						if (isMetaProperty(prop)) {
-							try {
-								enforceInternalPermission(`${routePath}.${prop}`);
-								return true;
-							} catch (error) {
-								if (error?.code !== "PERMISSION_DENIED") throw error;
-								return false;
-							}
-						}
-						// The inspect hook is slothlet's, not a member of the namespace.
-						if (prop === INSPECT_KEY) return !WeakSetMethods.has(NAMESPACE_INSPECT_HOOKS, descriptor.value);
-						if (typeof prop !== "string") return true;
-						const childRoutePath = `${routePath}.${prop}`;
-						try {
-							enforceInternalPermission(childRoutePath);
-							return true;
-						} catch (error) {
-							if (error?.code !== "PERMISSION_DENIED") throw error;
-						}
-						// Denied, yet reached through it: a namespace an allow rule on a member below it opens, which the `get` and
-						// `getOwnPropertyDescriptor` traps both hand out.
-						const value = "value" in descriptor ? descriptor.value : undefined;
-						return value !== null && typeof value === "object" && canTraverseInternalNamespace(childRoutePath);
+				// or taking its entries never throws. A member the shell holds fixed is listed to every reader, as a Proxy has to.
+				ownKeys() {
+					guardDiag(null, "listing");
+					// The caller is resolved once for the whole listing (see enforceInternalPermission).
+					const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID) ?? null;
+					const keys = filterList(Reflect.ownKeys(value), (prop) => {
+						const descriptor = Reflect.getOwnPropertyDescriptor(value, prop);
+						return descriptor !== undefined && shownTo(prop, descriptor, true, identity);
 					});
+					for (let ofIndex = 0, ofList = Reflect.ownKeys(shell); ofIndex < ofList.length; ofIndex++) {
+						const key = ofList[ofIndex];
+						if (fixedOnShell(key) && !ArrayMethods.includes(keys, key)) listPush(keys, key);
+					}
+					return keys;
 				},
 
-				apply(target, thisArg, argArray) {
+				apply(_shell, thisArg, argArray) {
+					guardDiag(null, "call");
 					enforceInternalPermission(routePath);
-					return Reflect.apply(target, thisArg, argArray);
+					return Reflect.apply(value, thisArg, argArray);
 				},
 
-				construct(target, argArray, newTarget) {
+				// `new` through the proxy builds the instance from the prototype the proxy hands out (the proxy is the new
+				// target), so `new C() instanceof C` and `Object.getPrototypeOf(new C()) === C.prototype` hold as in plain JS.
+				// The instance itself is an ordinary object: its own writes land on it, and an assignment that reaches the
+				// prototype lands on the instance too (see set).
+				construct(_shell, argArray, newTarget) {
+					guardDiag(null, "call");
 					enforceInternalPermission(routePath);
-					return Reflect.construct(target, argArray, newTarget);
+					return Reflect.construct(value, argArray, newTarget);
 				}
 			};
-			// A brand call on a namespace value that is a built-in data object runs the language's member on it, held to
-			// what the member path holds it to: the read gate of its path, the namespace's write rules for a member that
-			// changes it, and what comes back (results, iterator steps, what a callback is handed) as route proxies at its
-			// path. A key that is a route proxy is looked up as the object it stands for.
-			const proxy = !standsForData(value)
-				? new NativeProxy(value, routeHandler)
-				: enrollFront(value, routeHandler, () =>
-						objectRoute({
-							raw: () => value,
-							gate: (_prop, access) => {
-								enforceInternalPermission(routePath);
-								if (access !== "read" && access !== "arg0-read") assertNamespaceChange(routePath);
-							},
-							crossIn: (args) =>
-								mapList(args, (arg) =>
-									arg !== null && (typeof arg === "object" || typeof arg === "function")
-										? (WeakMapMethods.get(routeProxyTargets, arg) ?? arg)
-										: arg
-								),
-							held: (held) => createInternalRouteProxy(held, routePath, seen)
-						})
-					);
+			const proxy = new NativeProxy(shell, routeHandler);
+			defineShellInspect(shell, value, proxy, routePath);
 
 			MapMethods.set(routeCache, routePath, markSlothletProxy(proxy));
 			WeakMapMethods.set(routeProxyTargets, proxy, value);
+			WeakMapMethods.set(namespaceShells, proxy, shell);
 			return proxy;
 		};
 
@@ -1659,7 +1964,7 @@ export class ApiBuilder extends ComponentBase {
 					const value = view[key];
 					const held = descriptor.value;
 					if (typeof held === "function") shown[key] = inspectLabel(codeLabel(held));
-					else if (held === null || typeof held !== "object") shown[key] = value;
+					else if (held === null || typeof held !== "object" || SetMethods.has(HOST_OBJECT_ROUTES, childRoutePath)) shown[key] = value;
 					else if (MapMethods.has(made, held)) shown[key] = MapMethods.get(made, held);
 					else if (depth === null || depth > 0)
 						shown[key] = namespaceShown(value, held, childRoutePath, depth === null ? null : depth - 1, made);
@@ -1699,6 +2004,97 @@ export class ApiBuilder extends ComponentBase {
 		};
 
 		/**
+		 * What a route proxy's inspect hook shows for a namespace value that has no namespace hook of its own (a function,
+		 * the host's `reference` / `context`, the shared `types`): a fresh value of the same kind holding what the reader is
+		 * shown of it, as the route proxy lists and describes it, built to `depth` with a value met twice shown as the same
+		 * display (Node then prints `[Circular]`, as for the value itself). Below `depth` a member stays the route proxy,
+		 * whose own hook Node calls.
+		 * @param {object|Function} value - The namespace value.
+		 * @param {object|Function} proxy - Its route proxy.
+		 * @param {string} routePath - Its route.
+		 * @param {number|null} depth - Levels left (`null`: no limit).
+		 * @param {Map<object, object>} made - The displays made so far, by value.
+		 * @returns {object|Function} The display.
+		 */
+		const routeDisplay = (value, proxy, routePath, depth, made) => {
+			if (MapMethods.has(made, value)) return MapMethods.get(made, value);
+			// The display inherits what the route proxy hands out as the value's prototype, never the value's own: code can
+			// call the hook and keep what it returns.
+			const display =
+				typeof value === "function"
+					? runtime_routeShell(value)
+					: Arrays.isArray(value)
+						? []
+						: Objects.create(Reflect.getPrototypeOf(proxy));
+			if (typeof value === "function" || Arrays.isArray(value)) Reflect.setPrototypeOf(display, Reflect.getPrototypeOf(proxy));
+			MapMethods.set(made, value, display);
+			for (let ofIndex = 0, ofList = Reflect.ownKeys(proxy); ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				if (key === INSPECT_KEY) continue;
+				const described = Reflect.getOwnPropertyDescriptor(proxy, key);
+				if (described === undefined) continue;
+				const there = Reflect.getOwnPropertyDescriptor(display, key);
+				if (there !== undefined && !there.configurable) {
+					if (key === "length" && Arrays.isArray(display)) display.length = described.value;
+					continue;
+				}
+				if ("value" in described) {
+					const held = Reflect.getOwnPropertyDescriptor(value, key)?.value;
+					if (
+						held !== null &&
+						(typeof held === "object" || typeof held === "function") &&
+						(depth === null || depth > 0) &&
+						!(typeof key === "string" && SetMethods.has(HOST_OBJECT_ROUTES, `${routePath}.${key}`))
+					) {
+						const own = Reflect.getOwnPropertyDescriptor(held, INSPECT_KEY);
+						if (own === undefined || !("value" in own) || !WeakSetMethods.has(NAMESPACE_INSPECT_HOOKS, own.value)) {
+							const childPath = typeof key === "string" ? `${routePath}.${key}` : routePath;
+							described.value = routeDisplay(
+								held,
+								createInternalRouteProxy(held, childPath, namespaceSeen),
+								childPath,
+								depth === null ? null : depth - 1,
+								made
+							);
+						}
+					}
+				}
+				Reflect.defineProperty(display, key, { __proto__: null, ...described, configurable: true });
+			}
+			return display;
+		};
+
+		/**
+		 * Give a route proxy's shell the `util.inspect` hook Node reads when it formats what is behind the proxy: the
+		 * namespace value's own hook when it has one ({@link defineNamespaceInspect}), otherwise one that shows the value
+		 * as the reader is shown it ({@link routeDisplay}), or runs the value's own `util.inspect.custom` (a host object's)
+		 * with the route proxy as `this`, as Node did when the value itself was the target. Only on the shell: no read of
+		 * the route proxy finds it.
+		 * @param {object|Function} shell - The shell.
+		 * @param {object|Function} value - The namespace value.
+		 * @param {object|Function} proxy - The route proxy.
+		 * @param {string} routePath - Its route.
+		 * @returns {void}
+		 */
+		const defineShellInspect = (shell, value, proxy, routePath) => {
+			const own = Reflect.getOwnPropertyDescriptor(value, INSPECT_KEY);
+			const hook =
+				own !== undefined && "value" in own && WeakSetMethods.has(NAMESPACE_INSPECT_HOOKS, own.value)
+					? own.value
+					: function slothlet_routeInspect(depth, options, inspect) {
+							const custom = Reflect.get(value, INSPECT_KEY);
+							if (typeof custom === "function") return Reflect.apply(custom, proxy, [depth, options, inspect]);
+							if (typeof depth === "number" && depth < 0) {
+								return inspectLabel(
+									typeof value === "function" ? `[Function: ${value.name}]` : Arrays.isArray(value) ? "[Array]" : "[Object]"
+								);
+							}
+							return routeDisplay(value, proxy, routePath, typeof depth === "number" ? depth : null, new Map());
+						};
+			Reflect.defineProperty(shell, INSPECT_KEY, { __proto__: null, value: hook, writable: false, enumerable: false, configurable: true });
+		};
+
+		/**
 		 * Give every object of slothlet's own in the namespace its inspect hook (see {@link defineNamespaceInspect}).
 		 * @param {object} raw - A namespace object.
 		 * @param {string} routePath - Its route.
@@ -1729,10 +2125,20 @@ export class ApiBuilder extends ComponentBase {
 			const copy = Objects.create(Reflect.getPrototypeOf(snapshot));
 			for (let ofIndex = 0, ofList = Reflect.ownKeys(snapshot); ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
-				Reflect.defineProperty(copy, key, Reflect.getOwnPropertyDescriptor(snapshot, key));
+				const held = Reflect.getOwnPropertyDescriptor(snapshot, key);
+				// Open and configurable, so the route proxy can leave out of a listing a variable the reader may not read (a
+				// fixed member must be listed to everyone); changes are refused by the route proxy. The instance's own
+				// snapshot stays frozen.
+				Reflect.defineProperty(copy, key, {
+					__proto__: null,
+					value: held.value,
+					writable: false,
+					enumerable: held.enumerable,
+					configurable: true
+				});
 			}
 			defineNamespaceInspect(copy, "slothlet.env");
-			return Objects.freeze(copy);
+			return copy;
 		};
 
 		// Read version from package.json (Node only; a browser keeps "unknown" — no fs access, #123).
@@ -1742,6 +2148,29 @@ export class ApiBuilder extends ComponentBase {
 			const pkg = loadJson(new URL("../../../package.json", import.meta.url));
 			if (pkg?.version) version = pkg?.version;
 		}
+
+		/**
+		 * What `context.diagnostics()` hands back of the context (the instance's, the flow's and the running call's): a copy,
+		 * plain objects and arrays copied all the way down, so no change through it reaches the context; any other value in
+		 * it (a class instance, a function, a Map) as it is, as `context.get(key)` hands it.
+		 * @param {*} held - What the function would hand back.
+		 * @param {Map<object, object>} [made] - Copies made so far, by original.
+		 * @returns {*} What it hands back.
+		 */
+		const heldAsNamespace = (held, made = new Map()) => {
+			if (held === null || typeof held !== "object") return held;
+			const prototype = Reflect.getPrototypeOf(held);
+			const plain = Arrays.isArray(held) || prototype === null || prototype === Reflect.getPrototypeOf({});
+			if (!plain) return held;
+			if (MapMethods.has(made, held)) return MapMethods.get(made, held);
+			const copy = Arrays.isArray(held) ? [] : Objects.create(prototype);
+			MapMethods.set(made, held, copy);
+			for (let ofIndex = 0, ofList = Objects.keys(held); ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				copy[key] = heldAsNamespace(held[key], made);
+			}
+			return copy;
+		};
 
 		const namespace = {
 			/**
@@ -2897,9 +3326,9 @@ export class ApiBuilder extends ComponentBase {
 						instance: slothlet.instanceID,
 						runtime: info.type,
 						at: info.at,
-						base: slothlet.context,
-						context: info.context,
-						current: info.current
+						base: heldAsNamespace(slothlet.context),
+						context: heldAsNamespace(info.context),
+						current: info.current ? { ...info.current, context: heldAsNamespace(info.current.context) } : info.current
 					};
 				},
 
@@ -4900,6 +5329,15 @@ export class ApiBuilder extends ComponentBase {
 			};
 			return pinner;
 		};
+		// The runtime metadata readers are part of the namespace as built: slothlet assigned them through the namespace
+		// after the build, which the namespace now refuses.
+		const metadataHandler = slothlet.handlers.metadata;
+		namespace.metadata.self = function slothlet_metadata_self_runtime() {
+			return metadataHandler.self();
+		};
+		namespace.metadata.caller = function slothlet_metadata_caller_runtime() {
+			return metadataHandler.caller();
+		};
 		Objects.defineProperty(namespace.pin, "as", {
 			__proto__: null,
 			value: pinAs,
@@ -4909,7 +5347,7 @@ export class ApiBuilder extends ComponentBase {
 		});
 
 		hookNamespace(namespace, "slothlet");
-		namespaceRoutes = createInternalRouteProxy(namespace, "slothlet");
+		namespaceRoutes = createInternalRouteProxy(namespace, "slothlet", namespaceSeen);
 		return namespaceRoutes;
 	}
 

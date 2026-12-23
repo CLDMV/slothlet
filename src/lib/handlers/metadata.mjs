@@ -1126,8 +1126,7 @@ export class Metadata extends ComponentBase {
 	 * Throws `CONTEXT_NOT_ACTIVE` when called outside of a slothlet
 	 * execution context.
 	 *
-	 * Called by the `api.slothlet.metadata.self()` closure injected in
-	 * `slothlet.injectRuntimeMetadataFunctions()`.
+	 * Called by `api.slothlet.metadata.self()`, which the namespace build puts in place.
 	 *
 	 * @returns {{path: string[], module: string|null, metadata: object, version: object|null}} The current leaf, as a caller object
 	 * @public
@@ -1158,8 +1157,7 @@ export class Metadata extends ComponentBase {
 	 *
 	 * Returns `null` when there is no caller in context (e.g. the function was invoked directly from outside the API).
 	 *
-	 * Called by the `api.slothlet.metadata.caller()` closure injected in
-	 * `slothlet.injectRuntimeMetadataFunctions()`.
+	 * Called by `api.slothlet.metadata.caller()`, which the namespace build puts in place.
 	 *
 	 * @returns {{path: string[], module: string|null, metadata: object, version: object|null}|null} The calling leaf, as a caller object, or null
 	 * @public

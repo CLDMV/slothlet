@@ -10,7 +10,8 @@
 			"LiveContextManager",
 			"AddApi",
 			"API",
-			"api"
+			"api",
+			"diag"
 		],
 		"slothlet_methods": [
 			"add",
@@ -572,6 +573,7 @@
 		"AsyncLocalStorage",
 		"URL",
 		"borrowKeys",
-		"setTreeBorrow"
+		"setTreeBorrow",
+		"diag"
 	]
 }
