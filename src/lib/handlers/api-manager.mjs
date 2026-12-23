@@ -50,7 +50,7 @@ import {
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { dataMemberOf, isFrameworkName } from "#helpers/reserved-keys";
-import { builtinCopy, CURRENT, isLanguagePrototype, ownCopy, versionAt } from "#helpers/run-snapshot";
+import { builtinCopy, CURRENT, handOutRaw, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
 import { copyForComposition, isCompositionLayer } from "#helpers/composition";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
@@ -7239,28 +7239,11 @@ export class ApiManager extends ComponentBase {
 			const impl = wrapper !== null ? (wrapper.____impl ?? value) : value;
 			// A layer's write state — the members it holds and hides — is mutable state inside the impl (#2017): a
 			// copy that shared the layer would answer the run's writes on the instance. The copy lays its own layer
-			// over the same value, holding the layer's members and the value's own ones as its own, each value it
-			// holds carried the way the tree carries any value of the instance's (see `carryHeld`), so a change
-			// made through the copy stays in the copy, as one made through any node of it does.
-			return isCompositionLayer(impl) ? copyForComposition(impl, { carry: carryHeld }) : impl;
-		};
-		// What a copy's layer holds for a value the instance's layer held: a node's member as its impl, a built-in
-		// data object as the run's own copy of it, a plain object or array as the run's own copy of it, one per
-		// original object per run, the way a read of the value is handed to the run outside the layer, and anything
-		// else (a function, a class instance) as it is. A value the copy's layer holds is read through the layer's
-		// own traps, which no hand-out of the run's answers for, so the copy is made here — one the run's writes
-		// into it land on, never on the instance's.
-		const carryHeld = (value) => {
-			const carried = carryValue(value);
-			if (carried === null || (typeof carried !== "object" && typeof carried !== "function")) return carried;
-			const builtin = builtinBehind(carried);
-			if (builtin !== null && builtinSnap !== null) return builtinCopy(builtinSnap, builtin);
-			const prototype = Objects.getPrototypeOf(carried);
-			if (prototype === Objects.prototype || prototype === Arrays.prototype || prototype === null) {
-				if (snap === null) return carried;
-				return ownCopy(snap, carried);
-			}
-			return carried;
+			// over the same value, holding the layer's members as its own; every value it answers is handed out
+			// through the run's own hand-out (`handOutRaw`), as a read of the value outside the layer is, and a
+			// write made through the copy lands on the copy instead of reaching the value — no member the value
+			// holds is forwarded to, one the value holds read-only as its own included.
+			return isCompositionLayer(impl) ? copyForComposition(impl, { handOut: (handed) => handOutRaw(snap, handed) }) : impl;
 		};
 		const createdBy = (path) => {
 			// A member under a symbol key has no api path: no module is recorded as having created it.

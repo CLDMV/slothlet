@@ -370,7 +370,7 @@ function layerMember(current, descriptor) {
  * const layer = layerOver(mod.default);
  * layer.extra = mod.extra; // held by the layer; mod.default is unchanged
  */
-function layerOver(underlying, members = [], hidden = []) {
+function layerOver(underlying, members = [], hidden = [], handOut = null) {
 	const added = new Map();
 	// `hidden` is an array, or the set another layer hides.
 	const removed = Arrays.isArray(hidden) ? setFrom(hidden) : setFrom(setToArray(hidden));
@@ -425,21 +425,32 @@ function layerOver(underlying, members = [], hidden = []) {
 	const layerHandler = {
 		__proto__: null,
 		get(_shell, key, receiver) {
-			if (!MapMethods.has(added, key)) return forwards(key) ? read(key) : undefined;
+			// With `handOut`, every value the layer answers is the run's own view of it: a member one step
+			// inside what the layer holds is read as the run reads it, not as the value holds it now (#2017).
+			const out = (value) => (handOut === null ? value : handOut(value));
+			if (!MapMethods.has(added, key)) return forwards(key) ? out(read(key)) : undefined;
 			const member = MapMethods.get(added, key);
 			// An accessor member runs on the layer, as a getter on an object runs on that object.
-			if (!("value" in member)) return member.get ? Reflect.apply(member.get, receiver, []) : undefined;
-			return member.value;
+			if (!("value" in member)) return member.get ? out(Reflect.apply(member.get, receiver, [])) : undefined;
+			return out(member.value);
 		},
 		has: (_shell, key) => MapMethods.has(added, key) || (forwards(key) && Reflect.has(underlying, key)),
 		set(_shell, key, value, receiver) {
 			// A member the value itself holds and the layer does not is the value's: a write to it reaches
 			// the value, as a write to the value would, so its methods and getters see it. The build never
 			// writes this way; it composes members onto a layer by definition (see `holdMember`).
-			if (forwards(key) && Reflect.has(underlying, key)) return Reflect.set(underlying, key, value, underlying);
+			if (handOut === null && forwards(key) && Reflect.has(underlying, key)) return Reflect.set(underlying, key, value, underlying);
 			// An array's element is the array's too, a new one included: written to the array, its `length`
 			// grows as it would on the array itself (#585 review).
-			if (isArray && forwards(key) && isArrayIndex(key)) return Reflect.set(underlying, key, value, underlying);
+			if (handOut === null && isArray && forwards(key) && isArrayIndex(key)) return Reflect.set(underlying, key, value, underlying);
+			// The run's copy never forwards a write to the value it was made for (#2017): the write lands on
+			// the layer, and a member the value holds read-only as its own is refused, as a write to the
+			// value's own would be. An accessor's setter is the value's code writing the value, so a write
+			// through the copy takes the member instead of running it.
+			if (handOut !== null) {
+				const held = Reflect.getOwnPropertyDescriptor(underlying, key);
+				if (held !== undefined && "value" in held && held.writable === false) return false;
+			}
 			const member = MapMethods.get(added, key);
 			if (member && !("value" in member)) {
 				if (!member.set) return false;
@@ -594,10 +605,12 @@ function runtime_holdsMember(value, key) {
  * @param {object} [options={}] - Options.
  * @param {boolean} [options.addsMembers=false] - True when named exports will be added to the result,
  *   so a function, an array or a class instance needs a layer as well.
- * @param {function(*): *} [options.carry=null] - For a copied layer, what each value the copy holds becomes:
- *   the layer's own members and the value's own writable ones the layer forwards are held by the copy with
- *   `carry`'s answer for their values, so a write made through the copy lands on the copy instead of reaching
- *   the value. Null keeps the copy forwarding every member the layer does not hold.
+ * @param {function(*): *} [options.handOut=null] - For a copied layer that stands for a run's own view of the
+ *   value (a run's tree's copy of a mount, #2017): every value the copy answers is handed out through it (the
+ *   run's own hand-out, `handOutRaw`), so a read one step inside what the copy holds answers the run's view of
+ *   it, and a write made through the copy lands on the copy instead of reaching the value — no member the value
+ *   holds is forwarded to. Null keeps the copy forwarding every member the layer does not hold, as any other
+ *   copy does.
  * @returns {unknown} A copy, a layer, or `value` itself.
  * @package
  *
@@ -605,39 +618,20 @@ function runtime_holdsMember(value, key) {
  * const moduleContent = copyForComposition(mod.default, { addsMembers: true });
  * moduleContent.extra = mod.extra; // mod.default is unchanged
  */
-export function copyForComposition(value, { addsMembers = false, carry = null } = {}) {
+export function copyForComposition(value, { addsMembers = false, handOut = null } = {}) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 	// A layer is copied as a fresh layer over the same value, holding what the layer holds and hiding what
 	// it hides: layering the layer itself would bury its members a level down, where only its traps could
-	// reach them. With `carry`, the copy also holds the value's own writable members the layer forwards, so
-	// a write made through the copy takes them instead of reaching the value.
+	// reach them. With `handOut`, the copy answers through the run's own hand-out and takes the writes made
+	// through it, so nothing of the run's reaches the value the layer is over.
 	const layered = WeakMapMethods.get(LAYERS, value);
 	if (layered) {
-		const carried = (member) =>
-			carry === null || !("value" in member) ? { __proto__: null, ...member } : { __proto__: null, ...member, value: carry(member.value) };
-		const members =
-			carry === null
-				? mapList(mapEntriesToArray(layered.added), (entry1) => [entry1[0], carried(entry1[1])])
-				: // The layer's own members, and the value's own ones the layer forwards: a member the copy holds
-					// takes the writes made through it, where a forwarded member would land them on the value —
-					// which is the one the code this copy is made for must not change. A member the layer holds
-					// comes after the value's own, as the layer reports them, and one the layer holds over the
-					// value's own stays the layer's. A member the value holds read-only stays forwarded: no write
-					// reaches it to begin with, and the engine holds the layer to it as it does the value.
-					concatLists(
-						filterList(
-							mapList(Reflect.ownKeys(layered.underlying), (key) => {
-								const descriptor = Reflect.getOwnPropertyDescriptor(layered.underlying, key);
-								if (descriptor === undefined || (!("value" in descriptor) && descriptor.set === undefined)) return null;
-								if (MapMethods.has(layered.added, key) || SetMethods.has(layered.removed, key)) return null;
-								if ("value" in descriptor && descriptor.writable !== true) return null;
-								return [key, carried(descriptor)];
-							}),
-							(entry2) => entry2 !== null
-						),
-						mapList(mapEntriesToArray(layered.added), (entry3) => [entry3[0], carried(entry3[1])])
-					);
-		return layerOver(layered.underlying, members, layered.removed);
+		// The copy holds the layer's own members as its own, each as it stands (the values answered through
+		// `handOut` at a read, so a member's value is the run's view of it, as of the run's start): the write
+		// state is the copy's, so a write made through the copy never reaches the layer's own member on the
+		// value's side, and a member the copy took is read as the value held it when the copy was made.
+		const members = mapList(mapEntriesToArray(layered.added), (entry1) => [entry1[0], { __proto__: null, ...entry1[1] }]);
+		return layerOver(layered.underlying, members, layered.removed, handOut);
 	}
 	if (util.types.isProxy(value)) {
 		// A proxy revoked after it was held answers nothing (#2001): no layer is laid over it, and it is kept
