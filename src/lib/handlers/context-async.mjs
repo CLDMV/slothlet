@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T16:04:57-08:00 (1797984297)
+ *	@Last modified time: 2026-12-23T05:43:13-08:00 (1798033393)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3547,10 +3547,14 @@ export class AsyncContextManager {
 	 * @param {string} instanceID - Instance to run against.
 	 * @param {object} runStore - The run's store.
 	 * @param {function(): *} fn - What to run.
+	 * @param {function(): {wrapper: object, ceiling: object|null}|null} [told=null] - Who the caller is, read before the
+	 *   run is entered and only where it is needed (#1979): the host outside any flow whose code the frames name as a
+	 *   module's is that module, seeded as the caller, so a denied module's write or call through a view the run's
+	 *   work is still pending in is refused the way it is inside the run. Null makes the caller the host, as before.
 	 * @returns {*} What `fn` returned.
 	 * @internal
 	 */
-	runInRunStore(instanceID, runStore, fn) {
+	runInRunStore(instanceID, runStore, fn, told = null) {
 		const held = this.activeStore();
 		// Code that entered the flow by itself (a resource it was handed) is told as outside it: nothing of the flow's is its,
 		// so the view hands it no run. It stays who it is told to be now, as the leaf it is (or as no single leaf's): told
@@ -3560,16 +3564,19 @@ export class AsyncContextManager {
 		const active = this.captureFlow().store;
 		if (!active) {
 			// The host outside any flow (top level, after an await, a timer): the view's run is its, as inside a call, and it
-			// stays the host: no caller, trusted as a call made with no store is.
+			// stays the host: no caller, trusted as a call made with no store is — unless the frames name the code making
+			// this call as a module's, which is that module, read before the run is entered so its own rules hold what it
+			// does through the view (#1979). The trust a call made with no store has is the host's alone.
+			const seeded = told === null ? null : told();
 			const own = {
 				...runStore,
-				currentWrapper: null,
+				currentWrapper: seeded?.wrapper ?? null,
 				callerWrapper: null,
-				currentCeiling: null,
+				currentCeiling: seeded?.ceiling ?? null,
 				callerCeiling: null,
 				record: null
 			};
-			Objects.defineProperty(own, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
+			if (seeded === null) Objects.defineProperty(own, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
 			return this.als.run(own, fn);
 		}
 		if (active === runStore || storeInstanceID(active) === undefined) return fn();
