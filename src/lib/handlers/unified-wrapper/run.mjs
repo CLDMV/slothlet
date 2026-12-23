@@ -782,12 +782,13 @@ function runStoredViewFor(slothlet, impl) {
 /**
  * The value the run the code running now is in holds at an api path: what it stored at the path itself, or what the
  * object it stored higher up holds there (its own record first, then those of the runs it is opened in, the nearest
- * first). The object is followed down by descriptors only, so no getter runs. Undefined when the run holds nothing at
- * the path, or the code is in no run with such a record.
+ * first). The object, and a function met on the way, are followed down by their own descriptors, so no getter runs; a
+ * Proxy met on the way answers its `getOwnPropertyDescriptor` trap, which does run. Undefined when the run holds
+ * nothing at the path, or the code is in no run with such a record.
  * @param {object} slothlet - The instance.
  * @param {string[]} parts - The api path.
  * @returns {{value: *}|undefined} The value the run holds at the path (undefined for a member it deleted); a function
- * stands for itself where the path runs through one.
+ * standing at the path is the value, and one met above it is walked through like an object.
  * @internal
  */
 function runStoredAt(slothlet, parts) {
@@ -801,8 +802,7 @@ function runStoredAt(slothlet, parts) {
 			if (entry === undefined) continue;
 			let value = entry.op === "delete" ? undefined : entry.op === "define" ? entry.descriptor?.value : entry.value;
 			for (let index = length; index < parts.length; index++) {
-				if (typeof value === "function") return { value };
-				if (value === null || typeof value !== "object") return undefined;
+				if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined;
 				const descriptor = Objects.getOwnPropertyDescriptor(value, parts[index]);
 				if (descriptor === undefined || !Objects.hasOwn(descriptor, "value")) return undefined;
 				value = descriptor.value;
