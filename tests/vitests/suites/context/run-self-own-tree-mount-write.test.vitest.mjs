@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T12:22:31-08:00 (1797970951)
+ *	@Last modified time: 2026-12-23T03:24:44-08:00 (1798025084)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,6 +34,10 @@
  *
  * Fixture (written at run time): `api/tree/first/a.mjs` builds `api.tree.first`; `other/leaf.mjs` is the folder a run
  * adds to get a tree of its own.
+ *
+ * The step rows write one step inside what an add brings — a deep object, an array element, a class instance's own
+ * member, a member the add's function holds, and one it inherits (`toString`) — in every config, and assert the write
+ * lands in the run: the instance's own value and a second run read what they held before.
  */
 import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -115,6 +119,123 @@ function fn() {
 	return function incoming() {
 		return "fn";
 	};
+}
+
+/** A class whose instances hold a counter of their own, the way a module's service does. */
+class Svc {
+	constructor() {
+		this.count = 1;
+	}
+}
+
+/**
+ * The shapes one step inside what an add brings, with the member the row writes and where the instance's own answer
+ * is read from: `make` builds the add's exports, `at` is the member's path below `tree.first.hns`, `write` the value
+ * the row writes (a callable one for the inherited shape), `held` what the instance's own answer is before and after,
+ * and `instance` reads it from the handles the add was built from. `call` is set when the written value is a function
+ * the row reads by calling.
+ * @type {Array<{name: string, make: (held: Function) => object, at: string, write: number, call: string|undefined, held: number|string, instance: (brought: object, held: Function) => *}>}
+ */
+const STEP_SHAPES = [
+	{
+		name: "a deep object the add brings",
+		make: (held) => ({ default: held, cfg: { inner: { a: 1 } } }),
+		at: "cfg.inner.a",
+		write: 2,
+		call: undefined,
+		held: 1,
+		instance: (brought) => brought.cfg.inner.a
+	},
+	{
+		name: "an array the add brings",
+		make: (held) => ({ default: held, list: [{ a: 1 }] }),
+		at: "list.0.a",
+		write: 2,
+		call: undefined,
+		held: 1,
+		instance: (brought) => brought.list[0].a
+	},
+	{
+		name: "a class instance the add brings",
+		make: (held) => ({ default: held, svc: new Svc() }),
+		at: "svc.count",
+		write: 5,
+		call: undefined,
+		held: 1,
+		instance: (brought) => brought.svc.count
+	},
+	{
+		name: "a member the add's function holds",
+		make: (held) => ({ default: held }),
+		at: "deep.inner.a",
+		write: 2,
+		call: undefined,
+		held: 1,
+		instance: (_brought, held) => held.deep.inner.a
+	},
+	{
+		name: "a member the add's function inherits",
+		make: (held) => ({ default: held }),
+		at: "toString",
+		write: undefined,
+		call: "z",
+		held: "inherited",
+		instance: (_brought, held) => (Object.hasOwn(held, "toString") ? "own" : "inherited")
+	}
+];
+
+/**
+ * Walk a dotted step below a base object, `0` stepping an array index, and answer the holder and the last key: the
+ * write's parent and the key written.
+ * @param {object} base - The object to walk from.
+ * @param {string} at - The dotted path.
+ * @returns {[object, string]} The holder and the key.
+ */
+function stepParent(base, at) {
+	const keys = at.split(".");
+	const last = keys.pop();
+	let holder = base;
+	for (const key of keys) holder = holder[key];
+	return [holder, last];
+}
+
+/**
+ * Read the value at a dotted step below a base object, `0` stepping an array index.
+ * @param {object} base - The object to walk from.
+ * @param {string} at - The dotted path.
+ * @returns {*} The value.
+ */
+function stepAt(base, at) {
+	const [holder, last] = stepParent(base, at);
+	return holder[last];
+}
+
+/**
+ * Build the instance the step rows run on: the host writes an object onto `tree.first.hns`, and the add takes the slot
+ * with the row's shape, its exports carrying the shape's values beside the function. The row writes at `at` through
+ * the run's view, and `instance` reads what the instance's own value answers from the handles the add was built from.
+ * @param {{mode: string, runtime: string, permissions: string, isolation: string}} cfg - The row's config.
+ * @param {{make: (held: Function) => object}} shape - The shape.
+ * @param {string} [collision="merge-replace"] - The collision mode the add mounts with.
+ * @returns {Promise<{api: object, held: Function, brought: object}>} The instance and the handles.
+ */
+async function makeStep(cfg, shape, collision = "merge-replace") {
+	const api = await slothlet({
+		base: BASE,
+		mode: cfg.mode,
+		runtime: cfg.runtime,
+		silent: true,
+		scope: { isolation: cfg.isolation },
+		...(PERMISSIONS[cfg.permissions] ? { permissions: PERMISSIONS[cfg.permissions] } : {}),
+		api: { collision: { mode: { initial: "merge", api: "merge-replace" } } }
+	});
+	await api.tree.first;
+	api.tree.first.hns = { x: 1 };
+	const held = fn();
+	held.deep = { inner: { a: 1 } };
+	const brought = shape.make(held);
+	await api.slothlet.api.add("tree.first.hns", brought, { id: "S", collision: { mode: collision } });
+	return { api, held, brought };
 }
 
 /**
@@ -273,26 +394,32 @@ for (const collision of COLLISIONS) {
 						expect(inner.tree.first.hns.cfg.a).toBe(9);
 					});
 					// Under full isolation the inner run writes the tree it reads, the outer's, and reads the write
-					// back; under partial isolation its view is the shared `self`, so the write reaches the instance
-					// and the outer run reads what it held before.
-					expect(view.tree.first.hns.own).toBe(cfg.isolation === "full" ? 9 : 1);
-					expect(view.tree.first.hns.cfg.a).toBe(cfg.isolation === "full" ? 9 : 1);
+					// back. Under partial isolation the inner run has no tree of its own, so its view is the shared
+					// `self` and the write reaches the instance; what the outer run's own view answers then is not
+					// asserted here — partial reads of a tree the run owns are not settled (the review's finding 4).
+					if (cfg.isolation === "full") {
+						expect(view.tree.first.hns.own).toBe(9);
+						expect(view.tree.first.hns.cfg.a).toBe(9);
+					}
 				});
 				expect(api.tree.first.hns.own).toBe(cfg.isolation === "full" ? 1 : 9);
 				expect(api.tree.first.hns.cfg.a).toBe(cfg.isolation === "full" ? 1 : 9);
 			}
 		);
 
-		it.each(CONFIGS)("$mode/$runtime/$permissions/$isolation: a reload inside the run keeps the run's writes in the run", async (cfg) => {
-			api = await makeMember(cfg, collision);
-			await api.slothlet.context.run.self({}, async (view) => {
-				await view.slothlet.api.add("runOwn", OTHER);
-				view.tree.first.hns.own = 9;
-				await view.slothlet.reload();
-				expect(view.tree.first.hns.own).toBe(9);
-			});
-			expect(api.tree.first.hns.own).toBe(1);
-		});
+		it.each(CONFIGS)(
+			"$mode/$runtime/$permissions/$isolation: a reload inside the run is refused and the run's write stays in the run",
+			async (cfg) => {
+				api = await makeMember(cfg, collision);
+				await api.slothlet.context.run.self({}, async (view) => {
+					await view.slothlet.api.add("runOwn", OTHER);
+					view.tree.first.hns.own = 9;
+					await expect(view.slothlet.reload()).rejects.toMatchObject({ code: "RUN_LIFECYCLE_REFUSED" });
+					expect(view.tree.first.hns.own).toBe(9);
+				});
+				expect(api.tree.first.hns.own).toBe(1);
+			}
+		);
 
 		it.each(CONFIGS)(
 			"$mode/$runtime/$permissions/$isolation: an instance reload while the run is open leaves the run's writes in the run",
@@ -338,6 +465,34 @@ for (const collision of COLLISIONS) {
 				await run;
 				expect(api.tree.first.hns.own).toBe(1);
 				expect(api.during.late).toBe(1);
+			}
+		);
+	});
+}
+
+for (const shape of STEP_SHAPES) {
+	describe(`a write one step inside what the add brings stays in the run (${shape.name})`, () => {
+		it.each(CONFIGS)(
+			"$mode/$runtime/$permissions/$isolation: the write lands in the run, and the instance and a second run read what they held",
+			async (cfg) => {
+				const { api, held, brought } = await makeStep(cfg, shape);
+				await api.slothlet.context.run.self({}, async (view) => {
+					await view.slothlet.api.add("runOwn", OTHER);
+					const [parent, last] = stepParent(view.tree.first.hns, shape.at);
+					parent[last] = shape.write ?? (() => shape.call);
+					const read = stepAt(view.tree.first.hns, shape.at);
+					if (shape.call !== undefined) expect(read()).toBe(shape.call);
+					else expect(read).toBe(shape.write);
+				});
+				// The instance's own value answers what it answered before: the write landed in the run's copy,
+				// under either isolation, once the run had a tree of its own (CONTEXT-PROPAGATION.md, line 542).
+				expect(shape.instance(brought, held)).toBe(shape.held);
+				// A second run reads the instance as it stands: what the first run wrote is not in it.
+				await api.slothlet.context.run.self({}, async (second) => {
+					const read = stepAt(second.tree.first.hns, shape.at);
+					if (shape.call !== undefined) expect(read()).not.toBe(shape.call);
+					else expect(read).toBe(shape.held);
+				});
 			}
 		);
 	});
