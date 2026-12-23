@@ -383,7 +383,9 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await api.slothlet.api.add("h", path.join(dir, "d"), { id: "d" });
 		// d was mounted after c: its merge loses to the leaf that was live, so c's member stays; under
 		// replace d's content is what goes live. A rank taken from a list position would put d below c
-		// (the removals shifted the positions) and mark c the merge loss instead.
+		// (the removals shifted the positions) and mark c the merge loss instead. Lazy: awaiting the
+		// path materializes it, which is when the registrations and the merge decision happen.
+		await api.h.box;
 		expect(api.h.box.plain).toBe(collision === "merge" ? "c" : "d");
 		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe(collision === "merge" ? "c" : "d");
 	});
@@ -402,8 +404,10 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await api.slothlet.api.remove("e");
 		// m was mounted before x, so its member was there first: loading its still-lazy node now puts its
 		// registration below x's, and x's merge registration loses to it — in both placement modes, where
-		// a replace takes the path over for the module being placed.
-		expect(api.h.deep.deeper.box.plain).toBe("m");
+		// a replace takes the path over for the module being placed. Lazy: the read awaits the path, so
+		// the chain materializes and the registrations land before the assert.
+		const box = await api.h.deep.deeper.box;
+		expect(box.plain).toBe("m");
 	});
 
 	it("the same after a reload(id) of the last add", async () => {
@@ -419,7 +423,8 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
 		await api.slothlet.api.remove("e");
 		await api.slothlet.reload("x");
-		expect(api.h.deep.deeper.box.plain).toBe("m");
+		const box = await api.h.deep.deeper.box;
+		expect(box.plain).toBe("m");
 	});
 
 	it("the same after a full reload", async () => {
@@ -436,7 +441,8 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await api.slothlet.api.remove("e");
 		await api.slothlet.reload();
 		// The replay re-mounts in history order, so the ranks come back in that order: m still below x.
-		expect(api.h.deep.deeper.box.plain).toBe("m");
+		const box = await api.h.deep.deeper.box;
+		expect(box.plain).toBe("m");
 	});
 
 	it("adding, removing and adding the same module again makes the re-add the newest", async () => {
@@ -451,8 +457,10 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await api.slothlet.api.add("h", path.join(dir, "b"), { id: "b" });
 		await api.slothlet.api.remove("a");
 		// The re-add is a new mount: a new, higher rank. Its merge loses to b's live leaf; under replace
-		// its content takes the path over.
+		// its content takes the path over. Lazy: the read awaits the path, so the leaf materializes
+		// first and the registrations land before the assert.
 		await api.slothlet.api.add("h", path.join(dir, "a2"), { id: "a" });
+		await api.h.box;
 		expect(api.h.box.plain).toBe(collision === "merge" ? "b" : "a2");
 	});
 
@@ -467,8 +475,10 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await expect(api.slothlet.api.add("h", path.join(dir, "a"), { id: "a" })).rejects.toThrow();
 		await api.slothlet.api.add("h", path.join(dir, "b"), { id: "b" });
 		// As if the failed add had never been: the retry is the newest mount, so its merge loses to b's
-		// live leaf and its replace takes the path over.
+		// live leaf and its replace takes the path over. Lazy: the read awaits the path, so the leaf
+		// materializes first and the registrations land before the asserts.
 		await api.slothlet.api.add("h", path.join(dir, "a2"), { id: "a" });
+		await api.h.box;
 		expect(api.h.box.plain).toBe(collision === "merge" ? "b" : "a2");
 		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe(collision === "merge" ? "b" : "a");
 	});
@@ -514,6 +524,9 @@ describe.each(["eager", "lazy"])("concurrent adds take their rank in the order t
 		} finally {
 			for (const id of ["a", "b", "c"]) delete globalThis[`__rankConcurrentGate${id.toUpperCase()}`];
 		}
+		// Lazy: awaiting the path materializes it, which is when the registrations and the merge
+		// decision happen; the leaf then answers plain property reads.
+		await api.h.box;
 		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe("a");
 		await api.slothlet.reload("a");
 		expect(api.h.box.plain).toBe("a");
@@ -545,9 +558,11 @@ describe.each(["eager", "lazy"])("a replace re-registration stays the live one a
 		await api.slothlet.api.add("h", path.join(dir, "m4"), { id: "m4", collision: { mode: "replace" } });
 		void api.h.deep.box;
 		// m1's re-registration is what is live now: it moves above m4, whose replace it overwrote. A
-		// stack kept in rank order would report m4 as current with m1's value live.
+		// stack kept in rank order would report m4 as current with m1's value live. Lazy: the read
+		// awaits the path, so the leaf materializes after the reload and answers plain reads.
 		await api.slothlet.reload("m1");
-		expect(api.h.deep.box.plain).toBe("m1");
+		const box = await api.h.deep.box;
+		expect(box.plain).toBe("m1");
 		expect([...(api.slothlet.owner.get("h.deep.box.plain") ?? [])].pop()).toBe("m1");
 	});
 });
@@ -592,6 +607,9 @@ describe.each(["eager", "lazy"])("concurrent replace adds keep owner, value and 
 		} finally {
 			for (const id of ["a", "b", "c"]) delete globalThis[`__rankReplaceGate${id.toUpperCase()}`];
 		}
+		// Lazy: awaiting the path materializes it once, which is when the registrations and the replace
+		// decisions happen; the leaf then answers plain property reads, after the removal too.
+		await api.h.box;
 		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe("c");
 		expect(api.h.box.plain).toBe("c");
 		await api.slothlet.api.remove("c");
