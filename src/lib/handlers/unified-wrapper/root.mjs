@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T09:08:40-08:00 (1798045720)
+ *	@Last modified time: 2026-12-23T10:22:25-08:00 (1798050145)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,6 +21,7 @@
  * @internal
  */
 
+import { refuseStructureClose, isFixedDefinition, handedNow, holdsHanded } from "#helpers/structure-close";
 import { util } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
@@ -43,6 +44,7 @@ import {
 	setValues,
 	String,
 	WeakMap,
+	WeakSet,
 	WeakMapMethods,
 	WeakSetMethods,
 	FunctionMethods,
@@ -475,6 +477,34 @@ function keepRootWrites(api, writes) {
 }
 
 /**
+ * Stamp the values a reload keeps with the placement number the reload ends at: a value written before the reload is written after
+ * every entry the reload pushed, so no entry of the reloaded modules reads as placed after it (#1464). The record is
+ * one object shared by a written node and every node below it, so one stamp covers them. Done at the reload, not when a lazy
+ * node loads what it holds: an add made in between is newer than the write.
+ * @param {{own?: Map<*, *>, changed?: Map<*, *>, children?: Map<*, *>}|null} below - What a node kept.
+ * @param {number} after - The last placement number given.
+ * @param {WeakSet<object>} seen - What was visited.
+ * @returns {void}
+ * @private
+ */
+function stampKeptWrites(below, after, seen) {
+	if (below === null || below === undefined || typeof below !== "object" || WeakSetMethods.has(seen, below)) return;
+	WeakSetMethods.add(seen, below);
+	for (let at = 0, groups = [below.own, below.changed]; at < groups.length; at++) {
+		const group = groups[at];
+		if (!(group instanceof Map)) continue;
+		for (let index = 0, list = mapEntriesToArray(group); index < list.length; index++) {
+			const value = list[index][1]?.value;
+			const node = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+			if (node !== null && holdsHanded(node.____slothletInternal)) node.____slothletInternal.handed.after = after;
+		}
+	}
+	if (below.children instanceof Map)
+		for (let index = 0, list = mapEntriesToArray(below.children); index < list.length; index++)
+			stampKeptWrites(list[index][1], after, seen);
+}
+
+/**
  * The members code wrote onto an api root at runtime and that it still holds, with their descriptors (#707), and the
  * members code deleted from it that it still does not hold, with a null descriptor (#1132).
  * @param {object|Function|null} api - The api object.
@@ -539,11 +569,21 @@ function treeWrites(root, rootOnly = false) {
  * A lazy node holds them until it loads.
  * @param {object|Function|null} root - The reloaded tree's root.
  * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - What was kept.
+ * @param {object|null} [slothlet] - The instance, whose last placement number the kept values are stamped with (#1464).
  * @returns {void}
  * @internal
  */
-function keepTreeWrites(root, writes) {
+function keepTreeWrites(root, writes, slothlet = null) {
 	if (root === null || root === undefined) return;
+	// The values kept were written before this reload, which placed its entries again: they stand above all of them (#1464).
+	const after = slothlet?.handlers?.ownership?.lastRank?.() ?? -1;
+	const seen = new WeakSet();
+	for (let index = 0; index < writes.root.length; index++) {
+		const value = writes.root[index][1]?.value;
+		const node = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+		if (node !== null && holdsHanded(node.____slothletInternal)) node.____slothletInternal.handed.after = after;
+	}
+	for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) stampKeptWrites(list[index][1], after, seen);
 	keepRootWrites(root, writes.root);
 	for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) {
 		let value;
@@ -780,7 +820,8 @@ function rootMemberNode(slothlet, prop, value) {
 	});
 	// What the host assigns to the root is data, as an object assigned on any node is (#826).
 	node.____slothletInternal.assignedData = true;
-	node.___setImpl(value, null);
+	// What the host assigns to the root is a value the api was handed: the set records it with the impl it holds (#1464).
+	node.___setImpl(value, null, false, false, handedNow(slothlet));
 	return node.___createProxy();
 }
 
@@ -920,6 +961,9 @@ function rootClose(slothlet, target, isCallable, prototype, api = slothlet.api) 
 	// Closing a root already closed changes nothing, as on a plain object.
 	if (!Reflect.isExtensible(target)) return true;
 	assertRootChange(slothlet, null);
+	// A caller that may write the root (the host, the module that owns the whole tree) is told the root's structure stays
+	// open; one that may not has been told so by the check above.
+	refuseStructureClose(slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_ROOT", "");
 	// The root holds slothlet's namespace and root functions, which closing it would pin with it: module code may not
 	// change them (the built-in write rules), so it may not close the root. Refused before anything closes.
 	for (const name of setValues(SELF_FRAMEWORK_ROOTS)) if (hasOwn(api, name)) assertRootChange(slothlet, name);
@@ -1148,6 +1192,9 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	} else {
 		const absorbed = absorbsFrameworkName(target, prop, descriptor);
 		if (absorbed !== undefined) return absorbed;
+		// A definition that fixes a member (non-configurable, or a new member with `configurable` left out) closes api
+		// structure: refused, once the caller is one that may write the member.
+		if (isFixedDefinition(api, prop, descriptor)) refuseStructureClose(slothlet, "STRUCTURE_CLOSE_WHERE_DEFINE_ROOT", prop);
 	}
 	// What the change stores, a view `self` handed out unwrapped to the node it stands for, taken before the node the root
 	// holds it as is made: the record of a created member keeps the value itself (see ApiManager#recordCreated).
@@ -1271,6 +1318,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	}
 	// 8. The created-member record and the reload record.
 	if (placed?.created) apiManager.recordCreated([prop], placed.owner, value);
+
 	// A write that left no member the api holds (a `__proto__` set, answered by the inherited setter) notes no record:
 	// there is no member for a reload to keep or a later write to replace (#1717).
 	if (held !== undefined) noteRootWrite(slothlet, api, prop, true);

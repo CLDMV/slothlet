@@ -24,6 +24,7 @@
 // Proxy-detection API, so isProxy returns false — slothlet's OWN wrappers are detected via
 // resolveWrapper(), so only arbitrary USER proxies (rare in browser) lose detection.
 
+import { holdImpl } from "#helpers/structure-close";
 import { isNode, util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { isCompositionLayer, layerUnderlying, internals as compositionInternals } from "#helpers/composition";
 import { SlothletError } from "#errors";
@@ -1114,8 +1115,8 @@ function treeWrites(root, rootOnly) {
  * @returns {*} What it returns.
  * @internal
  */
-function keepTreeWrites(root, writes) {
-	return M.root.keepTreeWrites(root, writes);
+function keepTreeWrites(root, writes, slothlet) {
+	return M.root.keepTreeWrites(root, writes, slothlet);
 }
 
 /**
@@ -1426,6 +1427,10 @@ class UnifiedWrapper extends TrapsLayer(
 	 * @param {{parent: object, key: PropertyKey, byIndex: boolean, sourceValue: *}|null} [options.__position=null] - Internal:
 	 *   set by ___createChildWrapper for a child whose path follows an array position; applied before the constructor
 	 *   adopts members, so the child's own members are built under the position-following path too.
+	 * @param {{after: number}|null} [options.handed=null] - Internal: the node holds a value the api was handed; `after` is the
+	 *   last placement number given when it was written. One object is shared by the node and every node made below it (#1464).
+	 * @param {boolean} [options.holdsMounts=false] - Internal: slothlet made the node to hold a mount (#1464).
+	 * @param {boolean} [options.belowInline=false] - Internal: the node lies below an export of an inline add (#1464).
 	 * @param {boolean} [options.__unindexed=false] - Internal: the node stands for what a getter answered, or lies below
 	 *   one, so it is not indexed at its file nor recorded as its function's node.
 	 *
@@ -1476,7 +1481,14 @@ class UnifiedWrapper extends TrapsLayer(
 			__unindexed = false,
 			// `{ value }` for a node built from a file whose module value is `null` or `undefined` (#792): a read of
 			// the node answers that value (see holdsNullish). initialImpl alone cannot say which it was.
-			nullishDefault = null
+			nullishDefault = null,
+			// `{ after }` for a node that holds a value the api was handed, shared by the written value's node and every node
+			// made below it: `after` is the last placement number given when the value was written (#1464).
+			handed = null,
+			// A node slothlet made to hold a mount: a parent made on the way to one, or the node an inline add mounts (#1464).
+			holdsMounts = false,
+			// A node below an export of an inline add, whose own file is the add's `synthetic:` sentinel (#1464).
+			belowInline = false
 		}
 	) {
 		super(slothlet);
@@ -1643,7 +1655,10 @@ class UnifiedWrapper extends TrapsLayer(
 		// A module's Proxy is held as its stand-in, so every touch of it runs its traps as the module (#597).
 		const adoptedImpl = implToAdopt(this, initialImpl);
 		const isRootLiveIdentity = deferChildAdopt || (EventEmitter && inherits(adoptedImpl, EventEmitter));
-		internal.impl = isRootLiveIdentity ? adoptedImpl : UnifiedWrapper._cloneImpl(adoptedImpl);
+		const heldImpl = isRootLiveIdentity ? adoptedImpl : UnifiedWrapper._cloneImpl(adoptedImpl);
+		// What the api was handed, and the impl it is held as: the node holds the value for as long as its impl is that one.
+		// Putting another value on the node (module content put back) ends it, with nothing to clear (#1464).
+		holdImpl(internal, heldImpl, handed);
 		// The module's own object, when this node is built from a copy of one its file exports (#746).
 		internal.moduleObject = isRootLiveIdentity ? null : moduleObjectFor(this, initialImpl, false);
 		noteInstanceSource(this, initialImpl);
@@ -1651,6 +1666,8 @@ class UnifiedWrapper extends TrapsLayer(
 		registerLeafFunction(this, internal.impl);
 
 		internal.materializeFunc = materializeFunc;
+		internal.holdsMounts = holdsMounts === true;
+		internal.belowInline = belowInline === true;
 
 		// Emit the INTERNAL impl:created contribution event (#398). This is the framework's own
 		// construction/contribution stream — delivered via emitInternal() to metadata/routine/ownership
