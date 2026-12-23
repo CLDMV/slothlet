@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T23:12:41-08:00 (1798009961)
+ *	@Last modified time: 2026-12-23T08:26:46-08:00 (1798043206)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -278,6 +278,81 @@ describe.each(CONFIGS)(
 				return [during, outer.cfg.v];
 			});
 			expect(seen).toEqual([[5, 1], 1]);
+		});
+
+		// Held to it.fails (#2318): a node stored under a symbol key is handed out as the raw node, not the run's view
+		// of it, so the inner run's write through the key reads through the outer run's view too — the outer run loses
+		// the write's isolation while the instance keeps its own value. Wrong on the base and on next alike, so it is a
+		// gap of its own, not this PR's.
+		it.fails("a node the inner run stores under a symbol key keeps its writes in the inner run", async () => {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
+			await api.data.raw();
+			const seen = await api.slothlet.context.run.self({}, async (outer) => {
+				if (tree) await api.slothlet.api.add("ext1", EXT);
+				const key = Symbol("held");
+				outer[key] = outer.data.box;
+				const during = await api.slothlet.context.run.self({}, async (inner) => {
+					inner[key].inner.n = 5;
+					return [inner[key].inner.n, outer[key].inner.n];
+				});
+				return [during, outer[key].inner.n];
+			});
+			expect(seen).toEqual([[5, 1], 1]);
+		});
+
+		// Held to it.fails (#2318): the same gap through a symbol key on an object the run made — the write crosses to
+		// the instance itself, not only the runs' views. Wrong on the base and on next alike, so it is a gap of its
+		// own, not this PR's.
+		it.fails("a node the inner run stores under a symbol key on an object the run made keeps the instance's value", async () => {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
+			await api.data.raw();
+			const seen = await api.slothlet.context.run.self({}, async (outer) => {
+				if (tree) await api.slothlet.api.add("ext1", EXT);
+				const key = Symbol("held");
+				outer.made = {};
+				outer.made[key] = outer.data.box;
+				const during = await api.slothlet.context.run.self({}, async (inner) => {
+					inner.made[key].inner.n = 5;
+					return [inner.made[key].inner.n, outer.made[key].inner.n];
+				});
+				return [during, outer.made[key].inner.n, api.data.box.inner.n];
+			});
+			expect(seen).toEqual([[5, 1], 1, 1]);
+		});
+
+		// A function node stored under a key: a write through the key stays in the run on this fix (and on the base);
+		// on next it reaches the instance. The row holds the fix's answer.
+		it("a function node the inner run stores under a key keeps its writes in the inner run", async () => {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
+			await api.data.raw();
+			const seen = await api.slothlet.context.run.self({}, async (outer) => {
+				if (tree) await api.slothlet.api.add("ext1", EXT);
+				outer.f = outer.data.raw;
+				const during = await api.slothlet.context.run.self({}, async (inner) => {
+					inner.f.marked = true;
+					return [inner.f.marked, outer.f.marked];
+				});
+				return [during, outer.f.marked];
+			});
+			expect(seen).toEqual([[true, undefined], undefined]);
 		});
 	}
 );

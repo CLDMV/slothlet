@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T23:08:10-08:00 (1798009690)
+ *	@Last modified time: 2026-12-23T08:26:46-08:00 (1798043206)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,12 +26,12 @@
  * after the shape's own mount: what the run made before its tree exists is the carried value's question (#2082), not
  * this one's.
  *
- * Three boundaries the design scopes to their own issues are held to the behaviour measured on the base, with the
- * citation in the row: one outer object stored at two keys (the #1442 family — the outer run's root write holds each
- * key's object as its own node, so the two keys are not one object yet), the outer run's read after an inner run
- * builds its own tree inside a run that has one (#2113), and the setter's own write through `this` with the
- * permission system on, which a run with no tree refuses (`PERMISSION_DENIED` — #2112, measured identical on the base
- * and on the fix). Everything else asserts the twin.
+ * Three boundaries the design scopes to their own issues are held to their own answers, with the citation in the
+ * row: one outer object stored at two keys (the #1442 family) is held to the run's own answer cell by cell — the
+ * twin cannot answer it (its deep copy makes the two keys two objects) and plain JS cannot either, the outer run's
+ * read after an inner run builds its own tree inside a run that has one (#2113), and the setter's own write through
+ * `this` with the permission system on, which a run with no tree refuses (`PERMISSION_DENIED` — #2112, measured
+ * identical on the base and on the fix). Everything else asserts the twin.
  *
  * Fixture: written at `tmp/run-inner-run-stored-value` by the suite, so the data module and the mounted module are the
  * suite's own.
@@ -251,8 +251,12 @@ const SHAPES = [
 	},
 	{
 		name: "one outer object at two keys, an inner write through one",
-		// The outer run's root write holds each key's object as its own node, so the two keys are not one object yet: the
-		// #1442 family. Held to the answer measured on the base.
+		// The run's own answer, cell by cell (the #1442 family): the outer run's write holds each key's object as its
+		// own node, so plain JS's one-object answer is not what any cell gives. Under a node or a made object with no
+		// tree of the run's own, the fix resolves the stored node through the place's holder, so the inner write reads
+		// through the second key and stays in the inner run — the outer's read and the shared object keep their own
+		// `1` (on the base the write reached them, `[[5,5],5]`). At the root, and under a tree at every place, the
+		// keys stay separate nodes all the way: `[[1,1],1]`, measured the same on the base and on the fix.
 		hold: "two-keys",
 		steps: async (v, h, place) => {
 			await h.mount(v);
@@ -307,11 +311,12 @@ const PLACES = ["root", "node", "made"];
 const TREES = ["none", "mount"];
 
 /**
- * Whether a shape's row at this place and tree is one held to the behaviour measured on the base instead of the
- * twin: one outer object at two keys (the #1442 family, at every place and tree), the outer run's read after an
- * inner run builds its own tree inside a run that has one (#2113, at the root with the outer run's tree built),
- * and the setter's own write with the permission system on in a run with no tree (the refusal, at the root and
- * under an object the run made — a node's key answers the twin).
+ * Whether a shape's row at this place and tree is one held to its own answer instead of the twin: one outer object
+ * at two keys is held to the run's own answer cell by cell (the #1442 family, at every place and tree — neither the
+ * twin's deep copy nor plain JS's one object is what a cell answers), the outer run's read after an inner run builds
+ * its own tree inside a run that has one (#2113, at the root with the outer run's tree built), and the setter's own
+ * write with the permission system on in a run with no tree (the refusal, at the root and under an object the run
+ * made — a node's key answers the twin).
  * @param {{hold: string}} shape - The shape.
  * @param {string} place - The place.
  * @param {string} tree - The tree shape.
@@ -324,14 +329,16 @@ const isHeld = (shape, place, tree, permissions) =>
 	(shape.hold === "setter-deny" && tree === "none" && permissions === "on" && place !== "node");
 
 /**
- * What the held rows hold, keyed by the hold: what the shapes answer on the base and on the fix alike, measured on
- * both. One outer object at two keys reads the second key's own object (the #1442 family); the outer run's key after
- * an inner run's own tree reads what the tree left there; the setter's refusal names the caller the write gate saw —
- * the object's own node, at the place's path.
- * @type {Record<string, string | ((place: string) => string)>}
+ * What the held rows hold, keyed by the hold. One outer object at two keys is the run's own answer, cell by cell
+ * (the #1442 family): under a node or a made object with no tree of the run's own the inner write reads through the
+ * second key and stays in the inner run, and at the root, and under a tree, the keys stay separate nodes. The outer
+ * run's key after an inner run's own tree reads
+ * what the tree left there; the setter's refusal names the caller the write gate saw — the object's own node, at the
+ * place's path.
+ * @type {Record<string, string | ((place: string, tree: string) => string)>}
  */
 const HOLD = {
-	"two-keys": "[[1,1],1]",
+	"two-keys": (place, tree) => (tree === "none" && place !== "root" ? "[[5,1],1]" : "[[1,1],1]"),
 	"inner-tree": "[[null,1],1]",
 	"setter-deny": (place) => {
 		const path = place === "root" ? "cfg" : `made.cfg`;
@@ -357,9 +364,9 @@ async function twinAnswer(shape, place) {
 }
 
 describe.each(CONFIGS.map((config) => [config.mode, config.runtime, config.permissions]))(
-	"an inner run keeps its changes to a value the outer run stored ($mode, $runtime, permissions $permissions)",
+	"an inner run keeps its changes to a value the outer run stored (%s, %s, permissions %s)",
 	(mode, runtime, permissions) => {
-		describe.each(TREES)("tree $tree", (tree) => {
+		describe.each(TREES)("tree %s", (tree) => {
 			describe.each(PLACES)("stored at the %s", (place) => {
 				/** The api under test, booted once for the config and shared by the shapes. @type {object} */
 				let api;
@@ -416,11 +423,10 @@ describe.each(CONFIGS.map((config) => [config.mode, config.runtime, config.permi
 					const real = await realAnswer(shape, held && shape.hold === "setter-deny");
 					if (held) {
 						const held = HOLD[shape.hold];
-						if (typeof held === "function") {
-							expect(real.error, `held row ${shape.name} at the ${place} (${at})`).toEqual(held(place));
-							return;
-						}
-						expect(real.answered, `held row ${shape.name} at the ${place} (${at})`).toEqual(held);
+						// The setter-deny hold pins the run's refusal; every other held row pins what the run read.
+						const got = shape.hold === "setter-deny" ? real.error : real.answered;
+						const expected = typeof held === "function" ? held(place, tree) : held;
+						expect(got, `held row ${shape.name} at the ${place} (${at})`).toEqual(expected);
 						return;
 					}
 					expect(real.leak, `the instance's own state changed (${shape.name} at the ${place}, ${at})`).toBe(false);
