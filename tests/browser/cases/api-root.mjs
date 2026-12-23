@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:48-08:00 (1795869048)
+ *	@Last modified time: 2026-12-19T02:15:28-08:00 (1797675328)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -66,7 +66,12 @@ const PERMISSIONS = {
  */
 async function build(env, root, options) {
 	const files = ROOT_FILES[root];
-	const api = await env.compose({ fixture: FIXTURE, root, files, options: { diagnostics: true, ...options } });
+	const api = await env.compose({
+		fixture: FIXTURE,
+		root,
+		files,
+		options: { api: { mutations: { freeze: true } }, diagnostics: true, ...options }
+	});
 	await api.slothlet.api.add("zz", env.mountTarget(api, { from: root, files }), { id: "zz" });
 	await api.slothlet.api.add("w", env.mountTarget(api, { from: "writer", files: ["ops.mjs"] }), { id: "w" });
 	for (const member of ["data", "pnum", "tool"]) {

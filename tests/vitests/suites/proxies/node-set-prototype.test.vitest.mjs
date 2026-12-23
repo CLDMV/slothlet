@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:55-08:00 (1795869175)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -265,7 +265,7 @@ describe.each(matrix)("setPrototypeOf on an api node > $mode / $runtime / $name"
 	 */
 	const build = async (overrides) => {
 		const settings = permissions || overrides ? { permissions: { ...permissions, ...overrides } } : {};
-		api = await slothlet({ base: join(FIXTURE, "host"), silent: true, mode, runtime, ...settings });
+		api = await slothlet({ api: { mutations: { freeze: true } }, base: join(FIXTURE, "host"), silent: true, mode, runtime, ...settings });
 		await api.slothlet.api.add("reader", join(FIXTURE, "reader"), { id: "reader" });
 		for (const node of [api.leaf, api.leaf.only, api.grp, api.sub, api.sub.lay, api.sub.other, api.ev, api.ev.em, api.ev.inst, api.reader])
 			await node;
@@ -370,7 +370,14 @@ describe.each(matrix)("setPrototypeOf on an api node > $mode / $runtime / $name"
 	});
 
 	it.runIf(mode === "lazy")("a lazy node that has not loaded refuses a prototype, and takes it once loaded", async () => {
-		api = await slothlet({ base: join(FIXTURE, "host"), silent: true, mode, runtime, ...(permissions ? { permissions } : {}) });
+		api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: join(FIXTURE, "host"),
+			silent: true,
+			mode,
+			runtime,
+			...(permissions ? { permissions } : {})
+		});
 		const prototype = { inherited: 5 };
 		expect(api.slothlet.node(api.sub).materialized).toBe(false);
 		expect(Reflect.setPrototypeOf(api.sub, prototype)).toBe(false);

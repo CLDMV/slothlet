@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:47:45-08:00 (1797630465)
+ *	@Last modified time: 2026-12-19T02:16:38-08:00 (1797675398)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -95,7 +95,7 @@ function shapes(object, keys) {
  * @returns {Promise<object>} The api.
  */
 async function boot({ mode, runtime }) {
-	const api = await slothlet({ base: BASE, mode, runtime, silent: true });
+	const api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode, runtime, silent: true });
 	instances.push(api);
 	await api.user;
 	await api.user.heir;
