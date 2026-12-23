@@ -4715,9 +4715,34 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * @param {boolean} isHost - Whether the host reads through the views (see {@link viewAt}).
 	 * @returns {object|Function|undefined} The view.
 	 */
+	const referenceWalks = new Set();
 	const referenceView = (node, isHost) => {
 		const path = referencePathOf(node);
-		return path === undefined ? undefined : viewAt(splitText(path, "."), node, false, isHost);
+		if (path === undefined) return undefined;
+		// A run opened in another reads the node stacked on the views of the runs it is opened in: the walk hands out what
+		// the run's own read at the node's path hands out, so the key and the path read the same layers, and what an outer
+		// run wrote, defined or deleted through the node reads as it does through the path (#2241, #2242). A run with none
+		// above it reads through the node itself, at its path.
+		if (run.parent === null) return viewAt(splitText(path, "."), node, false, isHost);
+		const name = `${isHost ? "h" : "v"}${path}`;
+		if (SetMethods.has(referenceWalks, name)) return undefined;
+		SetMethods.add(referenceWalks, name);
+		try {
+			let at = viewAt([], parentSelf, false, isHost);
+			const segments = splitText(path, ".");
+			for (let index = 0; index < segments.length; index++) {
+				at = at[segments[index]];
+				if (at === null || (typeof at !== "object" && typeof at !== "function")) return undefined;
+			}
+			const held = referenceNodeOf(at);
+			if (held === undefined) return undefined;
+			const standIn = isLazyStandIn(node);
+			const heldStandIn = isLazyStandIn(held);
+			if (!(standIn || heldStandIn ? referencePathOf(held) === path : nodeWrapperOf(held) === nodeWrapperOf(node))) return undefined;
+			return at;
+		} finally {
+			SetMethods.delete(referenceWalks, name);
+		}
 	};
 	/**
 	 * The view that closed the object a view reads through, when the run closed it: every view of the object reads it
