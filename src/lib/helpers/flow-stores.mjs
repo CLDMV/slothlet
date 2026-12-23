@@ -224,14 +224,6 @@ export const IN_BUILD = Symbol("slothlet.inBuild");
 export const HOST_IN_RELOAD = Symbol("slothlet.hostInReload");
 
 /**
- * The key of the instance's method that runs a path or module-id reload in a flow of its own, so code outside it is told
- * apart from the reload's build while it runs: a change that code makes is its own, though a build is running.
- * @type {symbol}
- * @internal
- */
-export const IN_PART_RELOAD = Symbol("slothlet.inPartReload");
-
-/**
  * The key of the instance's method that hands a copy build the URL the copied tree imported a file from, so the copy
  * uses the very module the tree it copies uses.
  * @type {symbol}

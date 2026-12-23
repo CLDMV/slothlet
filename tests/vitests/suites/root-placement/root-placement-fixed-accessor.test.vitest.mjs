@@ -7,18 +7,17 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T14:08:54-08:00 (1797718134)
+ *	@Last modified time: 2026-12-23T04:54:12-08:00 (1798030452)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview A non-configurable accessor defined on the api root, with permissions on, is refused with a named error
- * whose message says to define it configurable and then close the root (#1717, #1597). The refusal rows are
- * `it.fails` until the error's code is named by the #1597 work and built into the root's placement path. A configurable
- * accessor still works, and with permissions off a fixed one is defined as in plain JavaScript. Eager and lazy, async
- * and live.
+ * @fileoverview A non-configurable accessor defined on the api root, with permissions on, is defined today as in plain
+ * JavaScript; whether permissions on refuse it stands open in #1717. The rows below record the refusal as
+ * `it.fails` until that ruling lands. A configurable accessor still works, and with permissions off a fixed one is
+ * defined as in plain JavaScript. Eager and lazy, async and live.
  *
  * Fixture: `api_tests/api_test_root_placement`.
  */
@@ -51,7 +50,7 @@ describe.each(MATRIX)("a fixed accessor on the api root — $mode / $runtime", (
 	}
 
 	for (const route of Object.keys(DEFINE)) {
-		it.fails(`refuses it by ${route} with permissions on, and nothing lands (its error code comes with #1597)`, async () => {
+		it.fails(`refuses it by ${route} with permissions on, and nothing lands (the ruling stands open in #1717)`, async () => {
 			await load({ mode: "on", policy: "allow" });
 			expect(() => DEFINE[route](api, "fixedAcc", FIXED)).toThrow(TypeError);
 			expect("fixedAcc" in api).toBe(false);
@@ -59,7 +58,7 @@ describe.each(MATRIX)("a fixed accessor on the api root — $mode / $runtime", (
 	}
 
 	it.fails(
-		"refuses it in Object.defineProperties alongside a configurable one, and neither lands (its error code comes with #1597)",
+		"refuses it in Object.defineProperties alongside a configurable one, and neither lands (the ruling stands open in #1717)",
 		async () => {
 			await load({ mode: "on", policy: "allow" });
 			expect(() =>

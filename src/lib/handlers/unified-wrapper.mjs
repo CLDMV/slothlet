@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T00:53:04-08:00 (1797929584)
+ *	@Last modified time: 2026-12-23T04:54:07-08:00 (1798030447)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1116,96 +1116,6 @@ function treeWrites(root, rootOnly) {
  */
 function keepTreeWrites(root, writes) {
 	return M.root.keepTreeWrites(root, writes);
-}
-
-/**
- * Forwards to the Root layer's `forgetReplacedRootWriters`: this file hands it out (see {@link internals}) before the
- * chain may exist.
- * @returns {*} What it returns.
- * @internal
- */
-function forgetReplacedRootWriters(api, keys, since) {
-	return M.root.forgetReplacedRootWriters(api, keys, since);
-}
-
-/**
- * Forwards to the Root layer's `takeAddedRootWriterEntry`: this file hands it out (see {@link internals}) before the
- * chain may exist.
- * @returns {*} What it returns.
- * @internal
- */
-function takeAddedRootWriterEntry(api, key, kept, add, placed) {
-	return M.root.takeAddedRootWriterEntry(api, key, kept, add, placed);
-}
-
-/**
- * Forwards to the Root layer's `rootChangeStamp`: this file hands it out (see {@link internals}) before the chain may
- * exist.
- * @returns {*} What it returns.
- * @internal
- */
-function rootChangeStamp(api) {
-	return M.root.rootChangeStamp(api);
-}
-
-/**
- * Forwards to the Root layer's `rootWriterEntries`: this file hands it out (see {@link internals}) before the chain may
- * exist.
- * @returns {*} What it returns.
- * @internal
- */
-function rootWriterEntries(api, prop) {
-	return M.root.rootWriterEntries(api, prop);
-}
-
-/**
- * Forwards to the Root layer's `rootChangedSince`: this file hands it out (see {@link internals}) before the chain may
- * exist.
- * @returns {*} What it returns.
- * @internal
- */
-function rootChangedSince(api, prop, since) {
-	return M.root.rootChangedSince(api, prop, since);
-}
-
-/**
- * Forwards to the Root layer's `rootWrittenNode`: this file hands it out (see {@link internals}) before the chain may
- * exist.
- * @returns {*} What it returns.
- * @internal
- */
-function rootWrittenNode(api, prop) {
-	return M.root.rootWrittenNode(api, prop);
-}
-
-/**
- * Forwards to the Root layer's `readNodeMembers`: this file hands it out (see {@link internals}) before the chain may
- * exist.
- * @returns {*} What it returns.
- * @internal
- */
-function readNodeMembers(node, restored) {
-	return M.root.readNodeMembers(node, restored);
-}
-
-/**
- * Forwards to the Root layer's `changedNodeMembers`: this file hands it out (see {@link internals}) before the chain may
- * exist.
- * @returns {*} What it returns.
- * @internal
- */
-function changedNodeMembers(reading) {
-	return M.root.changedNodeMembers(reading);
-}
-
-/**
- * Forwards to the Root layer's `forgetRootWritersOf`: this file hands it out (see {@link internals}) before the chain
- * may exist.
- * @returns {*} What it returns.
- * @internal
- */
-function forgetRootWritersOf(api, removed) {
-	return M.root.forgetRootWritersOf(api, removed);
 }
 
 /**
@@ -2430,15 +2340,6 @@ export function internals(consumer) {
 				settleStandInChanges,
 				treeWrites,
 				keepTreeWrites,
-				forgetReplacedRootWriters,
-				rootChangedSince,
-				rootWrittenNode,
-				readNodeMembers,
-				changedNodeMembers,
-				forgetRootWritersOf,
-				takeAddedRootWriterEntry,
-				rootChangeStamp,
-				rootWriterEntries,
 				nodeVersion,
 				sameSnapshotMember,
 				builtinBehind,
