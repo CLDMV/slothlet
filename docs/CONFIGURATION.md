@@ -890,12 +890,24 @@ Available only when `diagnostics: true` is set. Provides runtime introspection f
 
 For module code `slothlet.diag` isn't there, exactly as with `diagnostics: false`: a read gives `undefined` (so `self.slothlet.diag?.inspect` is `undefined` too), `"diag" in self.slothlet` is `false`, and listings and descriptions leave it out. This holds in every permissions mode (`on`, `off` and `disabled`), inside a run or out of one, and through any namespace object the module holds, one the host passed it included. No rule changes it. A `diag` object or function the host hands a module (`api.slothlet.diag`, `api.slothlet.diag.inspect`) refuses every use by module code with `SLOTHLET_NAMESPACE_HOST_ONLY`. A change to anything under `diag` is refused with `SLOTHLET_NAMESPACE_READ_ONLY`, for host and module code alike, as every change to `api.slothlet` is.
 
-Host code here means code of yours with no module's code behind it. A function of yours that a module calls (one in `reference`, a callback, a hook on a call a module makes, a helper you lent it) gets the module's answer, since a general helper such as `get(object, path)` would otherwise read `diag` for whoever called it. So does your function when it runs from a function of a module's that you call. A function you added with `api.slothlet.api.add()` reads `diag` when you call it, and not when a module does. To give a module something out of `diag`, take the value in your own code and pass it on:
+Host code here means code of yours with no module's code behind it. A function of yours that a module calls (one in `reference`, a callback, a hook on a call a module makes, a helper you lent it) gets the module's answer, since a general helper such as `get(object, path)` would otherwise read `diag` for whoever called it. So does your function when it runs from a function of a module's that you call. A function you added with `api.slothlet.api.add()` reads `diag` when you call it, and not when a module does. The host code that is refused `diag`, so that a log hook or a debug function doesn't surprise you:
+
+| Host code                                                             | Reads `diag`                                                                                                           |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| A hook handler you registered                                         | on a call you make; not on a call a module makes                                                                       |
+| A function added with `api.slothlet.api.add()`                        | when you call it; not when a module does                                                                               |
+| A function you assign on the api (`api.tool = () => …`)               | not when a module calls it, and not when you call it either: slothlet can't tell it from a function a module put there |
+| A function in `reference`                                             | when you call it; not when a module does                                                                               |
+| A callback you wrapped with `api.slothlet.pin` or `api.slothlet.bind` | not when a module calls it                                                                                             |
+
+To give a module something out of `diag`, take the value in your own code, outside the call, and pass it on:
 
 ```javascript
 const { instance } = api.slothlet.diag.inspect();
 await api.reports.build({ instance }); // a value you chose to pass
 ```
+
+Module code that reads `self.slothlet.diag.inspect()` without checking gets a plain `TypeError` ("Cannot read properties of undefined"), not a message that says why; code that handles `diagnostics: false` with `self.slothlet.diag?.inspect` handles both. A change to the namespace by a module is refused with `SLOTHLET_NAMESPACE_READ_ONLY`.
 
 On the live runtime with permissions `off` or `disabled`, slothlet can't tell that a module called your function once that function has waited on a timer or I/O, so `diag` answers your code there. Don't lend a module an async helper that waits and then calls or reads what it was given. In an app that bundles slothlet into its own script, slothlet can't tell files apart: only a module's own calls are kept off `diag` there, not a function of a module's that your code runs outside one.
 

@@ -366,6 +366,16 @@ A `run()` / `scope()` open across a `restart()` that fails is refused as after `
 - v3: metadata validation walked plain objects only, so a cycle through an array (or object → array → object) was accepted.
 - v4: it throws `INVALID_ARGUMENT`, like a cycle through plain objects, at every entry point (config `metadata`, `api.add` metadata, `metadata.global` / `set`).
 
+### `api.slothlet` is read-only, and `api.slothlet.diag` is for host code only
+
+- Before: the host could replace a function on `api.slothlet` (a test spy over `api.slothlet.reload`), add members to it, and freeze it; with permissions `disabled` a module could change it; a module read `self.slothlet.diag` like the host did.
+- Now: every change to `api.slothlet` and anything under it is refused with `SLOTHLET_NAMESPACE_READ_ONLY`, for host and module code, in every permissions mode, inside a run or out of one: assignment, definition, deletion, prototype change, `Object.freeze`, `Object.seal` and `Object.preventExtensions`. It is refused, not frozen: `Object.isFrozen(api.slothlet)` is `false`. A "deep freeze" helper run over `api` throws on the namespace. No rule or manifest opens it, and a `:write` rule naming a `slothlet` member that isn't there stops the instance from loading.
+- Tests that replaced `api.slothlet.*` functions wrap the call instead (a spy on your own function, or a hook), or assert on the refusal.
+- Module code reads `self.slothlet.diag` as `undefined`, exactly as with `diagnostics: false`, in every mode: `self.slothlet.diag?.inspect` is `undefined`, `"diag" in self.slothlet` is `false`, and `self.slothlet.diag.inspect()` throws a plain `TypeError`. A `diag` object or function a host hands a module refuses every use with `SLOTHLET_NAMESPACE_HOST_ONLY`.
+- Host code a module calls reads `diag` as the module does: a function you assign on the api (`api.tool = () => …`), a hook handler on a call a module makes, a `reference` function a module calls, and a callback wrapped with `pin` or `bind` that a module calls. Read `diag` in your own code outside the call and pass the value on, or add the function with `api.slothlet.api.add()`, which reads `diag` when you call it.
+- A member a module may not read answers `false` to `in` and `Object.hasOwn`, and has no description, where it used to throw `PERMISSION_DENIED`.
+- `context.diagnostics()` hands back copies of the context: a write to the result no longer changes the context, and comparing a member by identity fails.
+
 ### Node.js 24.15 or later
 
 slothlet requires Node.js 24.15.0 or later, to run it and to develop on it (`engines.node` and `devEngines` are both `>=24.15.0`).
