@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T16:09:29-08:00 (1797984569)
+ *	@Last modified time: 2026-12-22T22:55:48-08:00 (1798008948)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,5 +30,13 @@ export const OPS = {
 		return d === undefined
 			? "none"
 			: JSON.stringify({ value: d.value, writable: d.writable, enumerable: d.enumerable, configurable: d.configurable });
+	},
+	keys: (n) => Object.keys(n).join(","),
+	get_reenter: (n) => n.reenter,
+	gopd_box: (n) => {
+		const d = Object.getOwnPropertyDescriptor(n, "box");
+		return d === undefined
+			? "none"
+			: JSON.stringify({ value: typeof d.value, writable: d.writable, enumerable: d.enumerable, configurable: d.configurable });
 	}
 };
