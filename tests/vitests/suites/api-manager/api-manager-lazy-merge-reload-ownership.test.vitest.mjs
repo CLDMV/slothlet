@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T14:26:18-08:00 (1798064778)
+ *	@Last modified time: 2026-12-23T14:35:41-08:00 (1798065341)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -497,7 +497,13 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await api.slothlet.api.add("h", path.join(dir, "a2"), { id: "a" });
 		await api.h.box;
 		expect(api.h.box.plain).toBe(collision === "merge" ? "b" : "a2");
-		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe(collision === "merge" ? "b" : "a");
+		// A failed add gives its number back (dropMountRecordIfUnused), so the retry is the newest
+		// registration and its entry lands LAST on the stack: owner.get()'s last entry is the retry's
+		// id "a" in both collision modes. If the number were kept, the retry would rank below b and
+		// sit before it, and this assert would fail. The owner the leaf answers as is b under merge
+		// (the retry's merge loses to b's live leaf) and the retry itself under replace.
+		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe("a");
+		expect(currentOwnerOf(api, "h.box.plain")).toBe(collision === "merge" ? "b" : "a");
 	});
 });
 
