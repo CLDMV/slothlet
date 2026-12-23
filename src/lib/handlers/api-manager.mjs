@@ -4756,6 +4756,12 @@ export class ApiManager extends ComponentBase {
 		// markUnregistered()) leaves it permanently blocked from registering again otherwise (#372
 		// review — see OwnershipManager#clearUnregistered's own doc comment for the full reasoning).
 		this.slothlet.handlers.ownership?.clearUnregistered?.(moduleID);
+		// Take the module's mount rank here, when the add starts and before its first registration: the
+		// rank is a number given once per mount, so concurrent adds take theirs in the order they start
+		// and an add's own registrations read the record the number lives on (#2196). The endpoint is
+		// recorded when the mount lands; a failed add leaves the record with no endpoint and an unused
+		// number, which a retry of the same id keeps.
+		this.slothlet.handlers.ownership?.armMountRecord?.(moduleID);
 		// buildDefaultModuleId always returns a non-empty "<prefix>_<random>" string, but a truthy moduleID can still
 		// stringify to "" (an empty array does): a forced add then has no id to record ownership under.
 		if (restOptions.forceOverwrite && !moduleID) {

@@ -604,6 +604,24 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Make a module's mount record before its first registration, so the rank is taken when the add starts:
+	 * concurrent adds take theirs in the order they start, and the add's own registrations read the record the
+	 * number lives on (#2196). The endpoint is recorded by {@link OwnershipManager#setModuleEndpoint} when the
+	 * mount lands; a failed add leaves the record with no endpoint and an unused number, which a retry of the
+	 * same id keeps.
+	 * @param {string} moduleID - Module identifier.
+	 * @returns {void}
+	 * @public
+	 */
+	armMountRecord(moduleID) {
+		// The guard mirrors setModuleEndpoint's: callers pass a real string moduleID.
+		/* v8 ignore else */
+		if (typeof moduleID === "string" && moduleID && !MapMethods.has(this.moduleMounts, moduleID)) {
+			MapMethods.set(this.moduleMounts, moduleID, { rank: this.#nextMountRank++, endpoints: new Set() });
+		}
+	}
+
+	/**
 	 * Record a module's mount endpoint (the apiPath it was loaded/added at).
 	 * This is the module's ownership root — the subtree it is allowed to write
 	 * to via `self.X = …`. Base modules use `"."`.
