@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T09:17:07-08:00 (1798046227)
+ *	@Last modified time: 2026-12-23T14:26:18-08:00 (1798064778)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,6 +45,20 @@ import { TEST_DIRS, suppressSlothletDebugOutput } from "../../setup/vitest-helpe
 const FIXTURE = path.resolve(TEST_DIRS.API_TEST, "../api_test_2139_lazy_merge_reload");
 const BASE = path.join(FIXTURE, "base");
 const XDIR = path.join(FIXTURE, "x");
+
+/**
+ * The module the path answers as: ownership's current owner. `api.slothlet.owner.get()` lists every
+ * moduleID on the path's stack in registration order, so its last entry is the latest registration —
+ * a merge loss included — and is not the owner the member reads as.
+ * @param {object} api - The instance.
+ * @param {string} apiPath - The dotted path to read the owner of.
+ * @returns {string|null} The current owner's moduleID, or null when nothing owns the path.
+ */
+function currentOwnerOf(api, apiPath) {
+	const first = apiPath.split(".")[0];
+	const raw = resolveWrapper(api[first]);
+	return raw?.____slothlet?.handlers?.ownership?.getCurrentOwner?.(apiPath)?.moduleID ?? null;
+}
 
 describe.each([
 	["eager", "async"],
@@ -387,7 +401,10 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		// path materializes it, which is when the registrations and the merge decision happen.
 		await api.h.box;
 		expect(api.h.box.plain).toBe(collision === "merge" ? "c" : "d");
-		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe(collision === "merge" ? "c" : "d");
+		// The owner the path answers as is ownership's current owner, not the raw stack's last entry:
+		// owner.get() lists every moduleID in registration order, so its last entry here is d — the
+		// merge that lost — while the leaf answers as c.
+		expect(currentOwnerOf(api, "h.box.plain")).toBe(collision === "merge" ? "c" : "d");
 	});
 
 	it("removing an earlier module, then loading a lazy one mounted before the last add, keeps the lazy one's member", async () => {
@@ -527,9 +544,14 @@ describe.each(["eager", "lazy"])("concurrent adds take their rank in the order t
 		// Lazy: awaiting the path materializes it, which is when the registrations and the merge
 		// decision happen; the leaf then answers plain property reads.
 		await api.h.box;
-		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe("a");
+		// a registered first, so the leaf the merge keeps answers as a; b and c are the merge losses.
+		// owner.get()'s last entry is c — the latest registration, a loss — so the owner assert reads
+		// the current owner, not the raw stack's last entry.
+		expect(currentOwnerOf(api, "h.box.plain")).toBe("a");
 		await api.slothlet.reload("a");
+		// The reload keeps a's rank, so a stays current and the leaf keeps answering as a.
 		expect(api.h.box.plain).toBe("a");
+		expect(currentOwnerOf(api, "h.box.plain")).toBe("a");
 	});
 });
 describe.each(["eager", "lazy"])("a replace re-registration stays the live one above a later rank ($mode)", (mode) => {
@@ -543,7 +565,7 @@ describe.each(["eager", "lazy"])("a replace re-registration stays the live one a
 		restoreDebugOutput = undefined;
 	});
 
-	it("the re-registered module stays current over the module it replaced and a merge ranked between", async () => {
+	it("a reload keeps the module's rank: the later replace stays current over the module it replaced", async () => {
 		restoreDebugOutput = suppressSlothletDebugOutput();
 		const dir = rankCase("replace-reregister", {
 			"base/idx.mjs": "export const baseValue = 1;\n",
@@ -557,13 +579,15 @@ describe.each(["eager", "lazy"])("a replace re-registration stays the live one a
 		await api.slothlet.api.add("h", path.join(dir, "m2"), { id: "m2" });
 		await api.slothlet.api.add("h", path.join(dir, "m4"), { id: "m4", collision: { mode: "replace" } });
 		void api.h.deep.box;
-		// m1's re-registration is what is live now: it moves above m4, whose replace it overwrote. A
-		// stack kept in rank order would report m4 as current with m1's value live. Lazy: the read
-		// awaits the path, so the leaf materializes after the reload and answers plain reads.
+		// A rank is given once per mount and a reload keeps it: the reload's registration is source
+		// "hot-reload" and never repositions (the move-to-top of a duplicate branch is for source
+		// "core" only). m4 has the higher rank, so after reload("m1") the current owner stays m4 and
+		// its value is what the leaf answers as. Lazy: the read awaits the path, so the leaf
+		// materializes after the reload and answers plain reads.
 		await api.slothlet.reload("m1");
 		const box = await api.h.deep.box;
-		expect(box.plain).toBe("m1");
-		expect([...(api.slothlet.owner.get("h.deep.box.plain") ?? [])].pop()).toBe("m1");
+		expect(box.plain).toBe("m4");
+		expect(currentOwnerOf(api, "h.deep.box.plain")).toBe("m4");
 	});
 });
 
@@ -610,10 +634,14 @@ describe.each(["eager", "lazy"])("concurrent replace adds keep owner, value and 
 		// Lazy: awaiting the path materializes it once, which is when the registrations and the replace
 		// decisions happen; the leaf then answers plain property reads, after the removal too.
 		await api.h.box;
-		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe("c");
+		// The owner the path answers as is the current owner, not the raw stack's last entry.
+		expect(currentOwnerOf(api, "h.box.plain")).toBe("c");
 		expect(api.h.box.plain).toBe("c");
 		await api.slothlet.api.remove("c");
-		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe("b");
-		expect(api.h.box.plain).toBe("b");
+		// Removing c hands over to a, not b: a's replace shadowed b's entry before c's replace shadowed
+		// a, so b is still hidden when c goes — the removal restores the state as it stood under a,
+		// and the top non-shadowed entry is a.
+		expect(currentOwnerOf(api, "h.box.plain")).toBe("a");
+		expect(api.h.box.plain).toBe("a");
 	});
 });
