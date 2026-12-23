@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T03:21:00-08:00 (1798024860)
+ *	@Last modified time: 2026-12-23T07:23:23-08:00 (1798039403)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4705,7 +4705,8 @@ function runtime_replayable(frames) {
 
 /**
  * Each source's text and line starts, made once (see {@link runtime_sourceOf}): by script key and hash for a source the
- * loader recorded, by file path for one read another way.
+ * loader recorded (a CommonJS scope's also by its text, which every copy of the same content shares), by file path for
+ * one read another way.
  * @type {Map<string, {text: string, starts: number[], names: Map<string, Set<string>>|null}|null>}
  * @private
  */
@@ -4753,8 +4754,15 @@ function runtime_sourceOf(filePath, frame = null) {
 		if (known) return known;
 		const recorded = loadedScriptText(frame.key, frame.hash ?? null);
 		if (typeof recorded === "string") {
-			const source = runtime_asSource(recorded);
-			if (MapMethods.size(FILE_SOURCES) >= 4096) MapMethods.clear(FILE_SOURCES);
+			// A CommonJS scope's copy of a file keeps the text it ran, shared by every copy of the same content (see
+			// SCOPE_SCRIPTS): its source is made once for that text, however many scripts, instances and mounts name it.
+			const shared = Boolean(frame.hash) && loadedScriptLookup(frame.key, frame.hash).scope != null;
+			if (MapMethods.size(FILE_SOURCES) >= 4095) MapMethods.clear(FILE_SOURCES);
+			let source = shared ? MapMethods.get(FILE_SOURCES, recorded) : undefined;
+			if (!source) {
+				source = runtime_asSource(recorded);
+				if (shared) MapMethods.set(FILE_SOURCES, recorded, source);
+			}
 			MapMethods.set(FILE_SOURCES, scriptID, source);
 			return source;
 		}
@@ -7093,7 +7101,7 @@ function runtime_helperOwner(frame, only = null) {
 		if (tag ? id !== tag : scope ? id !== scope.instance : !SetMethods.has(runtime_commonJSLocations(id), frame.path)) continue;
 		// A leaf's file is a helper only where an api file of the instance loaded it itself.
 		if (runtime_leavesAtFile(slothlet, frame.path, null, null).length && runtime_leafFileCopyOf(frame) !== slothlet) continue;
-		// A CommonJS helper two running instances load carries no tag to tell them apart (#735): it is no one's here.
+		// A helper no instance's scope loaded, and no tag names, that more than one running instance loads is no one's here.
 		if (found) return null;
 		// A copy loaded for one api file (`helpers: "module"`) names it.
 		found = { slothlet, path: frame.path, importer: tag ? runtime_helperCopyOf(id, frame) : null };
@@ -7710,8 +7718,7 @@ function runtime_nodeLeafFileCopyOf(frame) {
 				const location = typeof frame.location === "string" ? frame.location : null;
 				if (runtime_taggedLeavesAtFile(slothlet, frame.path, tag, runtime_frameModuleTag(frame.line), location, true).length) continue;
 			} else if (!SetMethods.has(runtime_commonJSLocations(id), frame.path)) continue;
-			// A CommonJS file two running instances load carries nothing to tell them apart: still no leaf's, and no one
-			// instance's helper either, as a CommonJS helper they both load is not (#735).
+			// A helper no scope's copy names, that more than one running instance loads, is no one instance's.
 			if (found) {
 				found = UNTOLD_COPY;
 				break;
