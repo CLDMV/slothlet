@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T02:18:08-08:00 (1798021088)
+ *	@Last modified time: 2026-12-23T10:13:28-08:00 (1798049608)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -128,6 +128,8 @@ const {
 	runtime_orphanDefiner,
 	runtime_frameInstanceTag,
 	runtime_captureBudget,
+	runtime_promiseMaker,
+	runtime_instanceLeaves,
 	stackHoldsInstanceCode,
 	supplierChainCeiling
 } = framePlacementInternals("lib/handlers/context-live");
@@ -322,8 +324,11 @@ class Adopt {
  * the call it was created in, while it ran synchronously or in a flow such a promise's reaction ran: the flow's starter.
  * A promise made in a `run()` / `scope()` flow also holds that flow's store, so its jobs run in the flow after the
  * `run()` has returned, for as long as the promise lives (see {@link LiveContextManager#reopenFlowStore}). A promise
- * made in a flow the host started carries `hostStarted` (see {@link LiveContextManager#runningFlowHostStarted}).
- * @typedef {string|null|{flow: string|null, starter: object|null, store?: object, generation?: object, hostStarted?: boolean}} PromiseFlowRecord
+ * made in a flow the host started carries `hostStarted` (see {@link LiveContextManager#runningFlowHostStarted}), and
+ * one made in a run the host opened names the modules whose code was running when it was made (`makers`, with
+ * `hostStarted`), or holds the flow to every module when instance code nobody could name made it (`loose`), decided
+ * from the stack for that promise alone (see {@link LiveContextManager#runningFlowMakers}).
+ * @typedef {string|null|{flow: string|null, starter: object|null, store?: object, generation?: object, hostStarted?: boolean, makers?: Array<object>, loose?: boolean}} PromiseFlowRecord
  * @private
  */
 
@@ -1030,6 +1035,25 @@ export class LiveContextManager {
 	#runningHostFlow = false;
 
 	/**
+	 * The modules whose code was running when the promise whose reaction is running was made, together with the
+	 * makers the reaction's own record named (#1979): the promise hooks carry the answer past the awaits, where the
+	 * stack cannot, so a promise made in the reaction is held to them as well (see
+	 * {@link LiveContextManager#runningFlowMakers}). Read per promise, from the stack alone: no answer is shared by
+	 * the promises of a run.
+	 * @type {Array<object>|null}
+	 */
+	#runningMakers = null;
+
+	/**
+	 * Whether the flow whose promise reaction is running is one instance code nobody can name started (a load's or
+	 * helper's top level, evaluated or foreign code, #1979): what it makes stays held to every module of the
+	 * instance, carried from job to job, whatever the stack names later — the answer the run's marker once gave
+	 * every promise of a host-opened run is not shared by them either.
+	 * @type {boolean}
+	 */
+	#runningLoose = false;
+
+	/**
 	 * The load's generation whose counted promise a reaction of it runs in, for the promises the reaction makes (see
 	 * `countPromise`): set from the stamp the reaction's promise carries, and put back when the job ends.
 	 * @type {object|null}
@@ -1171,6 +1195,18 @@ export class LiveContextManager {
 	}
 
 	/**
+	 * The modules whose code was running when the promise whose reaction is running was made, together with the
+	 * makers the reaction's own record named (see the `#runningMakers` field): the flow the promise carries is held
+	 * to them as well, past the awaits, where the stack cannot name them (#1979). Read per promise, from the stack
+	 * alone: no answer is shared by the promises of a run.
+	 * @returns {Array<object>|null} The makers, or null when the promise was made by the host's own code.
+	 * @internal
+	 */
+	runningFlowMakers() {
+		return this.#runningMakers;
+	}
+
+	/**
 	 * Count a live instance, installing the engine's promise hooks for the first (Node; a browser has none). Each promise
 	 * records the flow it was made in, the store the active-instance field names then, and each of its jobs runs in that
 	 * flow: a `run()` / `scope()` waiting at an `await` picks up in its own store whichever flow was entered last, and
@@ -1245,13 +1281,17 @@ export class LiveContextManager {
 							counted = generation;
 						}
 					}
-					if (manager.#flowStarterInstances === 0) {
+					if (manager.#flowStarterInstances === 0 && !(held !== undefined && held[HOST_RUN_STORE] === true)) {
 						// One record per store, shared by its promises: it never changes. A promise counted toward a load's
 						// generation carries the record, so a reaction of it counts toward the same generation (see before).
+						// A store of a run the host opened is left out: its promises are answered per promise below, never
+						// from the store's marker — a promise a module's code made in the run would otherwise share the
+						// host's standing (#1979). The record here says so for no store: a run a module opened is not the
+						// host's, and the hold to every module keeps applying to what its promises start.
 						promiseFlow.stamp(
 							promise,
 							held !== undefined
-								? (held.__promiseRecord ??= { flow, starter: null, store: held, hostStarted: held[HOST_RUN_STORE] === true })
+								? (held.__promiseRecord ??= { flow, starter: null, store: held, hostStarted: false })
 								: counted !== null
 									? { flow, starter: null, store: undefined, generation: counted }
 									: flow
@@ -1270,6 +1310,9 @@ export class LiveContextManager {
 					// picking up in the flow stays the host's (see runningFlowHostStarted). A promise a module's call
 					// made synchronously inside it is that call's, and its starter wins.
 					let hostStarted = manager.#runningHostFlow;
+					// Whether code runs as no module here (an unattributed entry): what it makes is held to every module
+					// in a run the host opened too (#1979).
+					let entryLoose = false;
 					if (manager.#syncDepth > 0) {
 						const entered = MapMethods.get(manager.instances, flow)?.__enteredCalls;
 						const top = entered?.[entered.length - 1];
@@ -1287,6 +1330,7 @@ export class LiveContextManager {
 							// module keeps applying to what its promises start.
 							starter = null;
 							hostStarted = false;
+							entryLoose = true;
 						} else if (top === null) {
 							// An identity unresolved where the flow was captured (runInFlow): the entry is a looked-through
 							// one, never the host's, and the inherited mark does not travel into it.
@@ -1301,8 +1345,53 @@ export class LiveContextManager {
 						// keeps after that — the one a module was loaded with, in Node's load cache — carries the flow only.
 					} else if (hostStarted && held === undefined && counted === null) {
 						// The host's own flow, told apart from one code runs as no module in (a load's), whose work stays
-						// held to every module of the instance.
-						promiseFlow.stamp(promise, { flow, starter: null, hostStarted: true });
+						// held to every module of the instance. A reaction of a promise whose record named makers keeps
+						// them: its flow is held to them past the run's end too, where no store carries it (#1979).
+						promiseFlow.stamp(
+							promise,
+							manager.#runningMakers === null
+								? { flow, starter: null, hostStarted: true }
+								: { flow, starter: null, hostStarted: true, makers: copyList(manager.#runningMakers, 0) }
+						);
+					} else if (held !== undefined && held[HOST_RUN_STORE] === true) {
+						// A promise made in a run the host opened is held to whoever made it, decided from the stack for
+						// that promise alone (#1979): the modules whose code was running when it was made, together with
+						// those of the job it is made in. Instance code nobody can name — the top level of a load the
+						// host's `api.add` runs inside the run, a helper's, evaluated or foreign code — is held to every
+						// module, and so is everything its promises start, carried from job to job. The host's own code
+						// keeps the flow the host's, as it does outside a run. No record is shared by the run's promises,
+						// and none of them is stamped from the run's marker alone.
+						if (entryLoose || manager.#runningLoose) {
+							promiseFlow.stamp(promise, { flow, starter: null, store: held, loose: true });
+						} else {
+							let made;
+							try {
+								made = runtime_promiseMaker(held.parentInstanceID, manager.#loads);
+							} catch {
+								// A stack that cannot be read names nobody: the promise is held to every module, as code
+								// nobody can name's is, rather than the stamping refusing the access that made it (#1979).
+								made = { loose: true };
+							}
+							if (made !== null && made.loose === true) {
+								promiseFlow.stamp(promise, { flow, starter: null, store: held, loose: true });
+							} else {
+								let makers = made === null ? null : made.makers;
+								if (makers === null) makers = manager.#runningMakers === null ? null : copyList(manager.#runningMakers, 0);
+								else if (manager.#runningMakers !== null) {
+									const running = manager.#runningMakers;
+									for (let index = 0; index < running.length; index++) {
+										const maker = running[index];
+										if (!ArrayMethods.includes(makers, maker)) listPush(makers, maker);
+									}
+								}
+								promiseFlow.stamp(
+									promise,
+									makers === null
+										? { flow, starter: null, store: held, hostStarted: true }
+										: { flow, starter: null, store: held, hostStarted: true, makers }
+								);
+							}
+						}
 					} else
 						promiseFlow.stamp(
 							promise,
@@ -1325,6 +1414,8 @@ export class LiveContextManager {
 					if (record === undefined) {
 						manager.#runningStarter = null;
 						manager.#runningHostFlow = false;
+						manager.#runningMakers = null;
+						manager.#runningLoose = false;
 						manager.#countingGeneration = null;
 						return;
 					}
@@ -1342,12 +1433,19 @@ export class LiveContextManager {
 						}
 						// A reaction of a promise made in a flow the host started is one of the host's own (see init).
 						manager.#runningHostFlow = record.hostStarted === true;
+						// The modules the promise's record names are the job's makers, and what it starts is held to them
+						// together with whoever the stack names now (see init). A flow instance code nobody could name
+						// started stays held to every module, carried from job to job (#1979).
+						manager.#runningMakers = record.makers ?? null;
+						manager.#runningLoose = record.loose === true;
 						// A reaction of a promise counted toward a load's generation counts toward the same generation (see init).
 						manager.#countingGeneration = record.generation ?? null;
 					} else {
 						manager.#activeID = manager.#flowIfOpen(record);
 						manager.#runningStarter = null;
 						manager.#runningHostFlow = false;
+						manager.#runningMakers = null;
+						manager.#runningLoose = false;
 						manager.#countingGeneration = null;
 					}
 				},
@@ -1356,6 +1454,8 @@ export class LiveContextManager {
 					manager.#runningHost = false;
 					manager.#runningHostFamily = null;
 					manager.#runningHostFlow = false;
+					manager.#runningMakers = null;
+					manager.#runningLoose = false;
 					if (manager.#jobDepth > 0) {
 						const host = manager.#jobHost[manager.#jobDepth - 1];
 						if (host !== null && host !== undefined) {
@@ -1457,6 +1557,8 @@ export class LiveContextManager {
 		if (this.#flowStarterInstances === 0) {
 			this.#runningStarter = null;
 			this.#runningHostFlow = false;
+			this.#runningMakers = null;
+			this.#runningLoose = false;
 		}
 	}
 
@@ -1748,6 +1850,19 @@ export class LiveContextManager {
 	 * @private
 	 */
 	#identityFor(store) {
+		// Work of a flow whose maker nobody can name (a load's or helper's top level in a run the host opened, and
+		// everything its promises start, #1979) is held to every module of the instance for as long as it runs: the
+		// run's own standing is not the host's to hand it, and no call accounts for it. The hold is read where no call
+		// is entered or suspended on the store — where one is, the resolution below answers as it does, and the work,
+		// being no call's either, is refused there (see the unaccounted answer).
+		if (
+			this.#runningLoose &&
+			store.instanceID === this.#activeID &&
+			!store.__authoritativeWrapper &&
+			this.#enteredFor(store).length === 0 &&
+			SetMethods.size(this.#suspendedFor(store)) === 0
+		)
+			return this.#looseIdentity(store);
 		// Work a finished run() / scope() left behind runs in the run's store, put back for it, with the run's context but
 		// not the run's standing (see reopenFlowStore): while nothing of the work's own is entered or suspended there, who
 		// runs it is decided on the instance's own store, as for any code running there.
@@ -1848,6 +1963,32 @@ export class LiveContextManager {
 		// calls are in flight, so a read of `self` under this identity is refused rather than handed
 		// the host's exemption (#726).
 		return { ...this.#restingIdentity(store), callsInFlight: true };
+	}
+
+	/**
+	 * The identity of work of a flow whose maker nobody can name (see the loose stamp in the init hook): it is held to
+	 * every module of the instance, so the access is checked against each of them, and refused where any one of them
+	 * would be refused (#1979). The first leaf stands as the caller and the rest as its ceiling; where the instance has
+	 * no leaf, the access is refused outright, as code nobody can name's is.
+	 * @param {object} store - The store the work runs in.
+	 * @returns {{currentWrapper: object, callerWrapper: null, ceiling: object|undefined}|{currentWrapper: null, callerWrapper: null, unresolved: boolean}} The identity.
+	 * @private
+	 */
+	#looseIdentity(store) {
+		const leaves = runtime_instanceLeaves(store.slothlet);
+		const held = [];
+		for (let index = 0; index < leaves.length; index++) {
+			const leaf = leaves[index];
+			// Only leaves the rules can name: a genuine wrapper of this instance whose api path is set. A stand-in
+			// or an unnamed leaf in the ceiling would refuse everything the hold covers, not just what a module
+			// denies (#1979).
+			if (!leaf || leaf.____slothlet !== store.slothlet) continue;
+			if (!WeakSetMethods.has(trustedRootOwn.genuineWrappers, leaf)) continue;
+			if (!leaf.____slothletInternal?.apiPath) continue;
+			listPush(held, leaf);
+		}
+		if (held.length === 0) return UNATTRIBUTED_IDENTITY;
+		return { currentWrapper: held[0], callerWrapper: null, ceiling: Reflect.apply(combineCeilings, undefined, held) };
 	}
 
 	/**
