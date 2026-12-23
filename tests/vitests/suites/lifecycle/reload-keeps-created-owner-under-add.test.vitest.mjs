@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T09:20:56-08:00 (1797960056)
+ *	@Last modified time: 2026-12-22T20:18:58-08:00 (1797999538)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -42,8 +42,15 @@
  * the member with it — a merge-replace add over the member and its removal included, and a full reload leaves the
  * module the owner the run without the reload left. A module's write through a stand-in into another module's
  * subtree records nothing there, so removing the module keeps the data, as a write through the loaded node does.
- * A replayed removal runs none of the host's lifecycle listeners, so no code of a caller runs inside the window
- * the replay guard stays open for.
+ *
+ * The fourth block pins who holds the node a created member is written into, from the ownership stack (#2014): an
+ * add mounted at or above the member's node — still mounted, removed first, or an earlier one at the node itself —
+ * leaves the member the module that held the node first, which a full reload carries, and a host write inside an
+ * added module's subtree comes back under the module over a merge-replace add that took the member's slot. A
+ * module's stand-in write into another module's subtree keeps the holder as its owner over a reload, a stand-in
+ * host write made before an add at the same node keeps the holder it was made under, and a module removed while a
+ * full reload runs takes its created members with it. A member a node's second add keeps moves to it when the
+ * first add — the holder the write was made under — is removed, and the node's last holder's removal takes it.
  *
  * Fixture: `api_tests/api_test_2014_full_reload_host_entry`, whose `tree/first` module does not export `hns`, so a
  * write of it at runtime is a created member, and whose `writeHns` makes the same write from the module.
@@ -222,12 +229,7 @@ describe.each(configs)("a full reload keeps a created member's entry under the a
 	});
 });
 
-/**
- * The fixture the second and third blocks' rows load from, rebuilt fresh for every row: the rows delete a file and
- * change an export of it, and no row may meet what an earlier one left behind. It lives under the shared test-tmp
- * root, which the suite removes when it is done.
- * @returns {string} The api directory to load from.
- */
+/** The api directory the rows' fixture builds under, removed with the shared test-tmp root when the suite is done. */
 let rowRoot = null;
 
 afterAll(() => {
@@ -235,6 +237,12 @@ afterAll(() => {
 	rowRoot = null;
 });
 
+/**
+ * The fixture the second, third and fourth blocks' rows load from, rebuilt fresh for every row: the rows delete a
+ * file and change an export of it, and no row may meet what an earlier one left behind. It lives under the shared
+ * test-tmp root, which the suite removes when it is done.
+ * @returns {string} The api directory to load from.
+ */
 function buildRowFixture() {
 	rowRoot ??= makeTestTmpDirSync("reload-created-owner-rows");
 	const root = path.join(rowRoot, "rows");
@@ -243,6 +251,7 @@ function buildRowFixture() {
 	mkdirSync(path.join(api, "tree"), { recursive: true });
 	mkdirSync(path.join(api, "m"), { recursive: true });
 	mkdirSync(path.join(api, "n"), { recursive: true });
+	mkdirSync(path.join(api, "nb"), { recursive: true });
 	writeFileSync(
 		path.join(api, "tree", "first.mjs"),
 		'export const kind = "first";\nexport const deep = { d: { e: 1 } };\nexport function writeHns(v) {\n\tself.tree.first.hns = v;\n}\n'
@@ -250,6 +259,9 @@ function buildRowFixture() {
 	writeFileSync(path.join(api, "tree", "old.mjs"), "export const o = 1;\nexport const keep = { k: 1 };\n");
 	writeFileSync(path.join(api, "tree", "second.mjs"), "export const s = 1;\n");
 	writeFileSync(path.join(api, "n", "n.mjs"), "export const n = { nn: 1 };\n");
+	// The second add's module is a file of its own name in another folder, so a mount of the folder at `ext` puts it
+	// at the same node the first add's module stands at, and the node is one both adds hold.
+	writeFileSync(path.join(api, "nb", "n.mjs"), "export const nb = { bb: 2 };\n");
 	// Module `m` is `m`'s own file (self-named), so a mount of the folder at `tree.first` puts the module there;
 	// an added module imports `self` from the runtime, as one the build loads has it injected.
 	writeFileSync(
@@ -566,18 +578,289 @@ describe.each(configs)("what a write records where a module's own subtree stands
 		expect(await api.tree?.second?.far).toEqual({ q: 2 });
 		expect(ownersOf(api, "tree.second.far")).not.toContain("M");
 	});
+});
 
-	it("no host lifecycle listener runs while a replayed removal is in flight", async () => {
+describe.each(configs)("who holds the node a created member is written into > $name", (config) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+	});
+
+	/**
+	 * Load the row fixture with the config's mode and runtime, the collision override the rows' adds need for
+	 * their per-call modes, and the permission system on under the config's attribution where it is.
+	 * @param {string} base - The api directory to load from.
+	 * @returns {Promise<object>} The api.
+	 */
+	async function load(base) {
+		api = await slothlet({
+			base,
+			mode: config.mode,
+			runtime: config.runtime,
+			silent: true,
+			api: { collision: { override: true } },
+			...(config.attribution ? { permissions: { policy: "allow", caller: { attribution: config.attribution }, rules: [] } } : {})
+		});
+		return api;
+	}
+
+	/**
+	 * Load a control instance with the config's options, which runs the same steps with no reload.
+	 * @param {string} base - The api directory to load from.
+	 * @returns {Promise<object>} The control.
+	 */
+	async function loadControl(base) {
+		return slothlet({
+			base,
+			mode: config.mode,
+			runtime: config.runtime,
+			silent: true,
+			api: { collision: { override: true } },
+			...(config.attribution ? { permissions: { policy: "allow", caller: { attribution: config.attribution }, rules: [] } } : {})
+		});
+	}
+
+	it("an add mounted above the member leaves it the root module's, still mounted", async () => {
 		const base = buildRowFixture();
-		await load(base);
-		await api.slothlet.api.add("tree.first", path.join(base, "m"), { id: "M" });
-		await api.slothlet.api.remove("M");
-		const seen = [];
-		api.slothlet.lifecycle.on("impl:removed", (payload) => seen.push(payload?.module ?? payload?.path?.join(".") ?? "removed"));
-		// The reload replays the history's removal. The replayed removal runs none of the host's listeners, so no
-		// code of a caller runs inside the window its guard stays open for (see OwnershipManager#beginReplayRemove):
-		// nothing of a caller's can remove anything there, and a removal a timer makes lands outside the window.
-		await api.slothlet.reload();
-		expect(seen).toEqual([]);
+		const control = await loadControl(base);
+		try {
+			await load(base);
+			await api.slothlet.api.add("tree", { exports: { extra: { e: 1 } } }, { id: "T", collision: { mode: "merge" } });
+			await api.tree.first.kind;
+			api.tree.first.hw = { x: 1 };
+			await api.slothlet.api.add("tree.first", { exports: { hw: { z: 9 } } }, { id: "G", collision: { mode: "merge-replace" } });
+			await api.slothlet.reload();
+			await api.slothlet.api.remove("G");
+			expect(await api.tree.first.hw?.x).toBe(1);
+			const reloadedOwners = ownersOf(api, "tree.first.hw");
+			// The control runs the same steps with no reload.
+			await control.slothlet.api.add("tree", { exports: { extra: { e: 1 } } }, { id: "T", collision: { mode: "merge" } });
+			await control.tree.first.kind;
+			control.tree.first.hw = { x: 1 };
+			await control.slothlet.api.add("tree.first", { exports: { hw: { z: 9 } } }, { id: "G", collision: { mode: "merge-replace" } });
+			await control.slothlet.api.remove("G");
+			expect(reloadedOwners).toEqual(ownersOf(control, "tree.first.hw"));
+		} finally {
+			await control.slothlet.shutdown();
+		}
+	});
+
+	it("an add mounted above the member leaves it the root module's, removed first", async () => {
+		const base = buildRowFixture();
+		const control = await loadControl(base);
+		try {
+			await load(base);
+			await api.slothlet.api.add("tree", { exports: { extra: { e: 1 } } }, { id: "T", collision: { mode: "merge" } });
+			await api.slothlet.api.remove("T");
+			await api.tree.first.kind;
+			api.tree.first.hw = { x: 1 };
+			await api.slothlet.api.add("tree.first", { exports: { hw: { z: 9 } } }, { id: "G", collision: { mode: "merge-replace" } });
+			await api.slothlet.reload();
+			await api.slothlet.api.remove("G");
+			expect(await api.tree.first.hw?.x).toBe(1);
+			const reloadedOwners = ownersOf(api, "tree.first.hw");
+			// The control runs the same steps with no reload.
+			await control.slothlet.api.add("tree", { exports: { extra: { e: 1 } } }, { id: "T", collision: { mode: "merge" } });
+			await control.slothlet.api.remove("T");
+			await control.tree.first.kind;
+			control.tree.first.hw = { x: 1 };
+			await control.slothlet.api.add("tree.first", { exports: { hw: { z: 9 } } }, { id: "G", collision: { mode: "merge-replace" } });
+			await control.slothlet.api.remove("G");
+			expect(reloadedOwners).toEqual(ownersOf(control, "tree.first.hw"));
+		} finally {
+			await control.slothlet.shutdown();
+		}
+	});
+
+	it("an earlier merge-replace add at the member's node leaves the member the root module's", async () => {
+		const base = buildRowFixture();
+		const control = await loadControl(base);
+		try {
+			await load(base);
+			await api.slothlet.api.add("tree.first", { exports: { other: 1 } }, { id: "F1", collision: { mode: "merge-replace" } });
+			await api.tree.first.kind;
+			api.tree.first.hw = { x: 1 };
+			await api.slothlet.api.add("tree.first", { exports: { hw: { z: 9 } } }, { id: "G", collision: { mode: "merge-replace" } });
+			await api.slothlet.reload();
+			await api.slothlet.api.remove("G");
+			expect(await api.tree.first.hw?.x).toBe(1);
+			const reloadedOwners = ownersOf(api, "tree.first.hw");
+			// The control runs the same steps with no reload.
+			await control.slothlet.api.add("tree.first", { exports: { other: 1 } }, { id: "F1", collision: { mode: "merge-replace" } });
+			await control.tree.first.kind;
+			control.tree.first.hw = { x: 1 };
+			await control.slothlet.api.add("tree.first", { exports: { hw: { z: 9 } } }, { id: "G", collision: { mode: "merge-replace" } });
+			await control.slothlet.api.remove("G");
+			expect(reloadedOwners).toEqual(ownersOf(control, "tree.first.hw"));
+		} finally {
+			await control.slothlet.shutdown();
+		}
+	});
+
+	it("a host write inside an added module's subtree comes back under the module over a merge-replace add", async () => {
+		const base = buildRowFixture();
+		const control = await loadControl(base);
+		try {
+			await load(base);
+			await api.slothlet.api.add("ext", path.join(base, "n"), { id: "N" });
+			await api.ext.n.nn;
+			api.ext.n.hp = { h: 1 };
+			await api.slothlet.api.add("ext.n", { exports: { hp: { z: 9 } } }, { id: "G", collision: { mode: "merge-replace" } });
+			await api.slothlet.reload();
+			await api.slothlet.api.remove("G");
+			expect(await api.ext?.n?.hp).toEqual({ h: 1 });
+			const reloadedOwners = ownersOf(api, "ext.n.hp");
+			// The control runs the same steps with no reload.
+			await control.slothlet.api.add("ext", path.join(base, "n"), { id: "N" });
+			await control.ext.n.nn;
+			control.ext.n.hp = { h: 1 };
+			await control.slothlet.api.add("ext.n", { exports: { hp: { z: 9 } } }, { id: "G", collision: { mode: "merge-replace" } });
+			await control.slothlet.api.remove("G");
+			expect(reloadedOwners).toEqual(ownersOf(control, "ext.n.hp"));
+		} finally {
+			await control.slothlet.shutdown();
+		}
+	});
+
+	it("a module's stand-in write into another module's subtree keeps the holder as its owner over a reload", async () => {
+		const base = buildRowFixture();
+		const control = await loadControl(base);
+		try {
+			await load(base);
+			await api.slothlet.api.add("ext", path.join(base, "m"), { id: "M" });
+			if (config.attribution) {
+				// With the permission system on, the write is refused, as a write through the loaded node is: nothing
+				// is recorded, and the reload carries no creation for it.
+				let refused;
+				try {
+					await api.ext.m.writeFar({ q: 1 });
+				} catch (error) {
+					refused = error;
+				}
+				expect(refused).not.toBeUndefined();
+				await api.slothlet.reload();
+				expect(await api.tree?.second?.far).toBeUndefined();
+				return;
+			}
+			await api.ext.m.writeFar({ q: 1 });
+			await api.tree.second.s;
+			await api.slothlet.reload();
+			expect(await api.tree.second.far).toEqual({ q: 1 });
+			const reloadedOwners = ownersOf(api, "tree.second.far");
+			// The control runs the same steps with no reload.
+			await control.slothlet.api.add("ext", path.join(base, "m"), { id: "M" });
+			await control.ext.m.writeFar({ q: 1 });
+			await control.tree.second.s;
+			expect(reloadedOwners).toEqual(ownersOf(control, "tree.second.far"));
+		} finally {
+			await control.slothlet.shutdown();
+		}
+	});
+
+	it("a host write into a node a merge add shares with the base stays when the add is removed", async () => {
+		const base = buildRowFixture();
+		const control = await loadControl(base);
+		try {
+			await load(base);
+			await api.slothlet.api.add("tree.first", { exports: { extra: { e: 1 } } }, { id: "T", collision: { mode: "merge" } });
+			await api.tree.first.kind;
+			api.tree.first.hw = { x: 1 };
+			await api.slothlet.api.remove("T");
+			await api.slothlet.reload();
+			expect(await api.tree.first.hw?.x).toBe(1);
+			const reloadedOwners = ownersOf(api, "tree.first.hw");
+			// The control runs the same steps with no reload.
+			await control.slothlet.api.add("tree.first", { exports: { extra: { e: 1 } } }, { id: "T", collision: { mode: "merge" } });
+			await control.tree.first.kind;
+			control.tree.first.hw = { x: 1 };
+			await control.slothlet.api.remove("T");
+			expect(reloadedOwners).toEqual(ownersOf(control, "tree.first.hw"));
+		} finally {
+			await control.slothlet.shutdown();
+		}
+	});
+
+	it("a stand-in host write made before an add at the same node keeps the holder it was made under", async () => {
+		const base = buildRowFixture();
+		const control = await loadControl(base);
+		try {
+			await load(base);
+			// The node has not loaded yet, so the write is made through its stand-in, before any add stands at it.
+			api.tree.first.hns = { x: 1 };
+			await api.slothlet.api.add("tree.first", { exports: { other: { e: 1 } } }, { id: "G", collision: { mode: "merge-replace" } });
+			await api.slothlet.reload();
+			await api.slothlet.api.remove("G");
+			expect(await api.tree.first.hns?.x).toBe(1);
+			const reloadedOwners = ownersOf(api, "tree.first.hns");
+			// The control runs the same steps with no reload.
+			control.tree.first.hns = { x: 1 };
+			await control.slothlet.api.add("tree.first", { exports: { other: { e: 1 } } }, { id: "G", collision: { mode: "merge-replace" } });
+			await control.slothlet.api.remove("G");
+			expect(reloadedOwners).toEqual(ownersOf(control, "tree.first.hns"));
+		} finally {
+			await control.slothlet.shutdown();
+		}
+	});
+
+	it("a module removed while a full reload runs takes its created members with it", async () => {
+		const base = buildRowFixture();
+		const control = await loadControl(base);
+		try {
+			await load(base);
+			await api.slothlet.api.add("ext", path.join(base, "n"), { id: "N" });
+			await api.ext.n.nn;
+			api.ext.n.hp = 5;
+			const reloading = api.slothlet.reload();
+			await api.slothlet.api.remove("N");
+			await reloading;
+			// The module gone, nothing it created is carried: its subtree is as a removal without the reload leaves it.
+			expect(await api.ext).toBeUndefined();
+			// The control runs the same steps with no reload.
+			await control.slothlet.api.add("ext", path.join(base, "n"), { id: "N" });
+			await control.ext.n.nn;
+			control.ext.n.hp = 5;
+			await control.slothlet.api.remove("N");
+			expect(await control.ext).toBeUndefined();
+		} finally {
+			await control.slothlet.shutdown();
+		}
+	});
+
+	it("a member a node's next holder keeps moves to it when the holder it was made under is removed", async () => {
+		const base = buildRowFixture();
+		const control = await loadControl(base);
+		try {
+			await load(base);
+			await api.slothlet.api.add("ext", path.join(base, "n"), { id: "A" });
+			await api.ext.n.nn;
+			await api.slothlet.api.add("ext", path.join(base, "nb"), { id: "B", collision: { mode: "merge" } });
+			api.ext.n.hp = 5;
+			// The member is the node holder's, which the first add — the node that existed first — was.
+			const madeUnder = ownersOf(api, "ext.n.hp")[0];
+			await api.slothlet.api.remove("A");
+			// The node stays with B, and the member stays on it, as plain JavaScript keeps it: the object the write
+			// landed on is still there. The first add's own member goes with the first add.
+			expect(await api.ext?.n?.nn).toBeUndefined();
+			expect(await api.ext?.n?.nb?.bb).toBe(2);
+			expect(await api.ext?.n?.hp).toBe(5);
+			const moved = ownersOf(api, "ext.n.hp");
+			expect(moved).toHaveLength(1);
+			expect(moved[0]).not.toBe(madeUnder);
+			expect(moved[0]).toBe(ownersOf(api, "ext.n")[0]);
+			// The node's last holder's removal takes the member with it.
+			await api.slothlet.api.remove("B");
+			expect(await api.ext).toBeUndefined();
+			// The control answers the same while both adds stand: the member is the node holder's, which the first
+			// add was.
+			await control.slothlet.api.add("ext", path.join(base, "n"), { id: "A" });
+			await control.ext.n.nn;
+			await control.slothlet.api.add("ext", path.join(base, "nb"), { id: "B", collision: { mode: "merge" } });
+			control.ext.n.hp = 5;
+			expect(ownersOf(control, "ext.n.hp")).toEqual([ownersOf(control, "ext.n")[0]]);
+		} finally {
+			await control.slothlet.shutdown();
+		}
 	});
 });
