@@ -4244,8 +4244,11 @@ function inspectMemberShown(wrapper, value, context = null) {
 	}
 	// A function member a composition layer hands out bound to the value under it (#632) is shown as the method
 	// it stands for (#2070), as plain JS shows the member: the bound form prints as `Proxy([Function …])`, where
-	// the member prints `[Function …]`. Nothing of the member runs: the bound form is read off the layer's own
-	// record, as a print reads.
+	// the member prints `[Function …]`. What the print holds is a display stand-in built fresh for this print,
+	// whose own inspect hook shows the original the way plain JS shows it — never the original itself, and
+	// nothing of the member copied, cached or shared. Nothing of the member runs for the print beyond what plain
+	// util.inspect runs of it: the bound form is read off the layer's own record, and the original's getters run
+	// only where inspect is asked to read them.
 	if (util.types.isProxy(source)) {
 		const original = layerMethodOriginal(source);
 		if (typeof original === "function") return layerMethodShown(original);
