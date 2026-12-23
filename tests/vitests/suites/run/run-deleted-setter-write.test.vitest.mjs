@@ -37,7 +37,7 @@
 import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { makeValues, stateOf, takeDown } from "../../../../api_tests/api_test_1823_deleted_setter/lib/values.mjs";
+import { makeValues, makeFx, stateOf, takeDown, SYM_KEY } from "../../../../api_tests/api_test_1823_deleted_setter/lib/values.mjs";
 
 const FIXTURE = path.resolve("api_tests/api_test_1823_deleted_setter");
 
@@ -470,6 +470,20 @@ function twinAnswer(member, tornDown) {
 	}
 }
 
+/**
+ * What the module's own values hold after the same write on the twin.
+ * @param {object} member - The member.
+ * @param {boolean} tornDown - Whether the teardown ran.
+ * @returns {object} The state.
+ */
+function twinState(member, tornDown) {
+	const values = twin(tornDown);
+	// A write the module's object no longer decides stays in the run; a setter it holds now writes to the module's own
+	// value, which is the module's.
+	if (member.node === "trapReplaced") values.trapReplaced.moved = 5;
+	return stateOf(values);
+}
+
 describe.each(CONFIGS)(
 	"a change the module makes outside a run after the run opened is not seen by the run — $mode / $runtime",
 	({ mode, runtime }) => {
@@ -579,13 +593,152 @@ describe.each(CONFIGS)(
 				await load();
 				const seen = await open(api, (data) => answer(() => data[member.viaModule]()));
 				expect(seen).toEqual(twinAnswer(member, true));
+				// The store tells a write the new setter answered from a plain data write: both answer null.
+				expect(await api.data.raw()).toEqual(twinState(member, true));
+			});
+		});
+
+		describe.each(DEPTHS.slice(0, 1))("%s, to a symbol key", (_label, open) => {
+			it("a module write to a symbol-keyed accessor the module deleted", async () => {
+				await load();
+				const seen = await open(api, (data) => answer(() => data.writeSymTrapByModule()));
+				const values = twin(true);
+				let expected = null;
+				try {
+					values.symTrap[SYM_KEY] = 5;
+				} catch (error) {
+					expected = error.message === "the setter from the start ran" ? "setter" : error.name;
+				}
+				expect(seen).toEqual(expected);
+				expect(await api.data.raw()).toEqual(stateOf(values));
 			});
 		});
 	}
 );
 
+describe.each(CONFIGS)("a write in a partial-isolation run is decided as a write outside a run — $mode / $runtime", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		api = null;
+	});
+
+	/**
+	 * Load the fixture.
+	 * @returns {Promise<object>} The api.
+	 */
+	async function load() {
+		api = await slothlet({ base: path.join(FIXTURE, "api"), mode, runtime, silent: true });
+		await api.data.lateGa.store;
+		await api.data.lateGo.store;
+		await api.data.lateReplaced.store;
+		return api;
+	}
+
+	/**
+	 * Open a partial-isolation run and make the module's change before it, or from outside it once it is open.
+	 * @param {boolean} afterOpen - Whether the change is made after the run opened.
+	 * @param {function(): *} body - The run's code.
+	 * @returns {Promise<*>} What the code answered.
+	 */
+	async function partialRun(afterOpen, body) {
+		const scoped = (fn) => api.slothlet.context.scope({ context: {}, isolation: "partial", fn });
+		if (!afterOpen) {
+			await api.data.setup();
+			return scoped(body);
+		}
+		let opened;
+		let release;
+		const open = new Promise((resolve) => (opened = resolve));
+		const go = new Promise((resolve) => (release = resolve));
+		const running = scoped(async () => {
+			opened();
+			await go;
+			return body();
+		});
+		await open;
+		await api.data.setup();
+		release();
+		return running;
+	}
+
+	describe.each([
+		["before the run", false],
+		["outside it after the run opened", true]
+	])("a change the module made %s", (_label, afterOpen) => {
+		it.each(MEMBERS)("a host write through api to a $kind accessor is decided by what the module's object holds", async (member) => {
+			await load();
+			const seen = await partialRun(afterOpen, async () => {
+				api.data[member.node][member.prop] = 5;
+				return api.data[member.node].store;
+			});
+			const written = twin(true);
+			written[member.node][member.prop] = 5;
+			expect(seen).toBe(written[member.node].store);
+			expect(await api.data.raw()).toEqual(stateOf(written));
+		});
+
+		it.each(MEMBERS)("a module write through its own self to a $kind accessor is decided by what its object holds", async (member) => {
+			await load();
+			const seen = await partialRun(afterOpen, () => api.data[member.viaModule]());
+			const written = twin(true);
+			written[member.node][member.prop] = 5;
+			expect(seen).toBe(written[member.node].store);
+			expect(await api.data.raw()).toEqual(stateOf(written));
+		});
+	});
+});
+
+/**
+ * Open a full-isolation run on the api, make the change from outside it once the run is open, and let the run's code go
+ * on.
+ * @param {object} api - The api.
+ * @param {function(object): *} body - The run's code, handed the run's view.
+ * @param {function(): *} change - The change made from outside, after the run opened.
+ * @returns {Promise<*>} What the code answered.
+ */
+async function changedAfterOpenOn(api, body, change) {
+	let opened;
+	let release;
+	const open = new Promise((resolve) => (opened = resolve));
+	const go = new Promise((resolve) => (release = resolve));
+	const running = api.slothlet.context.run.self({}, async (view) => {
+		opened();
+		await go;
+		return body(view);
+	});
+	await open;
+	await change();
+	release();
+	return running;
+}
+
+/**
+ * The twin of the exported function's members, with the teardown applied or not, and what a write to one answers.
+ * @param {"trap"|"trapReplaced"} prop - The member.
+ * @param {boolean} tornDown - Whether the teardown ran first.
+ * @returns {{answer: string|null, state: object}} The answer and the state the setters wrote to.
+ */
+function twinFx(prop, tornDown) {
+	const { fx, state, takeDown } = makeFx();
+	if (tornDown) takeDown();
+	let seen = null;
+	try {
+		fx[prop] = 5;
+	} catch (error) {
+		seen = error.message === "the setter from the start ran" ? "setter" : error.name;
+	}
+	return { answer: seen, state: { ...state } };
+}
+
+const FX_MEMBERS = [
+	{ kind: "get-and-set accessor the module deletes", prop: "trap", viaModule: "writeTrapByModule", viaOther: "writeFxTrap" },
+	{ kind: "accessor the module replaces", prop: "trapReplaced", viaModule: "writeTrapReplacedByModule", viaOther: "writeFxTrapReplaced" }
+];
+
 describe.each(CONFIGS)(
-	"a host write in a partial-isolation run reaches the instance as on next — $mode / $runtime",
+	"an accessor on an exported function: a change the module makes decides a write in a run as it stood when the run started — $mode / $runtime",
 	({ mode, runtime }) => {
 		let api;
 
@@ -600,52 +753,101 @@ describe.each(CONFIGS)(
 		 */
 		async function load() {
 			api = await slothlet({ base: path.join(FIXTURE, "api"), mode, runtime, silent: true });
-			await api.data.lateGa.store;
-			await api.data.lateGo.store;
-			await api.data.lateReplaced.store;
+			await api.fx.raw();
+			return api;
+		}
+
+		const WRITERS = [
+			["a host write", (view, member) => answer(() => (view.fx[member.prop] = 5))],
+			["a module write through its own self", (view, member) => answer(() => view.fx[member.viaModule]())],
+			["another module's write", (view, member) => answer(() => view.other[member.viaOther]())]
+		];
+
+		describe.each(WRITERS)("%s", (_label, write) => {
+			it.each(FX_MEMBERS)("to the $kind, made after the module changed it outside the run that was open", async (member) => {
+				await load();
+				const seen = await changedAfterOpenOn(
+					api,
+					(view) => write(view, member),
+					() => api.fx.setup()
+				);
+				const expected = twinFx(member.prop, false);
+				expect(seen).toEqual(expected.answer);
+			});
+
+			it.each(FX_MEMBERS)("to the $kind, made in a run opened after the module changed it", async (member) => {
+				await load();
+				await api.fx.setup();
+				const seen = await api.slothlet.context.run.self({}, (view) => write(view, member));
+				const expected = twinFx(member.prop, true);
+				expect(seen).toEqual(expected.answer);
+				expect(await api.fx.raw()).toEqual(expected.state);
+			});
+		});
+	}
+);
+
+describe.each(CONFIGS)(
+	"an accessor under a symbol key: a change the module makes decides a write in a run as it stood when the run started — $mode / $runtime",
+	({ mode, runtime }) => {
+		let api;
+
+		afterEach(async () => {
+			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+			api = null;
+		});
+
+		/**
+		 * Load the fixture.
+		 * @returns {Promise<object>} The api.
+		 */
+		async function load() {
+			api = await slothlet({ base: path.join(FIXTURE, "api"), mode, runtime, silent: true });
+			await api.data.symTrap.store;
 			return api;
 		}
 
 		/**
-		 * Open a partial-isolation run and make the module's change before it, or from outside it once it is open.
-		 * @param {boolean} afterOpen - Whether the change is made after the run opened.
-		 * @param {function(): *} body - The run's code.
-		 * @returns {Promise<*>} What the code answered.
+		 * What the same write answers on the twin.
+		 * @param {boolean} tornDown - Whether the teardown ran first.
+		 * @returns {string|null} The answer.
 		 */
-		async function partialRun(afterOpen, body) {
-			if (!afterOpen) {
-				await api.data.setup();
-				return api.slothlet.context.run({ isolation: "partial" }, body);
+		function twinSym(tornDown) {
+			const values = twin(tornDown);
+			try {
+				values.symTrap[SYM_KEY] = 5;
+				return null;
+			} catch (error) {
+				return error.message === "the setter from the start ran" ? "setter" : error.name;
 			}
-			let opened;
-			let release;
-			const open = new Promise((resolve) => (opened = resolve));
-			const go = new Promise((resolve) => (release = resolve));
-			const running = api.slothlet.context.run({ isolation: "partial" }, async () => {
-				opened();
-				await go;
-				return body();
-			});
-			await open;
-			await api.data.setup();
-			release();
-			return running;
 		}
 
-		describe.each([
-			["before the run", false],
-			["outside it after the run opened", true]
-		])("a change the module made %s", (_label, afterOpen) => {
-			it.each(MEMBERS)("a host write through api to a $kind accessor is decided by what the module's object holds", async (member) => {
-				await load();
-				const seen = await partialRun(afterOpen, async () => {
-					api.data[member.node][member.prop] = 5;
-					return api.data[member.node].store;
-				});
-				const written = twin(true);
-				written[member.node][member.prop] = 5;
-				expect(seen).toBe(written[member.node].store);
-			});
+		it("a host write in a run opened after the module deleted it is a plain data write", async () => {
+			await load();
+			await api.data.setup();
+			const seen = await api.slothlet.context.run.self({}, (view) => answer(() => (view.data.symTrap[SYM_KEY] = 5)));
+			expect(seen).toEqual(twinSym(true));
+			expect(await api.data.raw()).toEqual(stateOf(twin(true)));
+		});
+
+		it("a host write made after the module deleted it outside the run that was open runs the setter from the start", async () => {
+			await load();
+			const seen = await changedAfterOpenOn(
+				api,
+				(view) => answer(() => (view.data.symTrap[SYM_KEY] = 5)),
+				() => api.data.setup()
+			);
+			expect(seen).toEqual(twinSym(false));
+		});
+
+		it("a module write made after the module deleted it outside the run that was open runs the setter from the start", async () => {
+			await load();
+			const seen = await changedAfterOpenOn(
+				api,
+				(view) => answer(() => view.data.writeSymTrapByModule()),
+				() => api.data.setup()
+			);
+			expect(seen).toEqual(twinSym(false));
 		});
 	}
 );
