@@ -1497,6 +1497,16 @@ function throughRunView(access) {
 let VIEW_TRAP_DEPTH = 0;
 
 /**
+ * How deep the trap of a run's view that another run's view forwarded to runs (see {@link viewTraps}): the ask it
+ * answers is the forwarding run's reader's own, made of a node of the run the view belongs to. Its value is the one
+ * the descriptor answered — gated the way the read of the member gates it, and asked of no trap the module's own
+ * Proxy runs again (#2093).
+ * @type {number}
+ * @private
+ */
+let RUN_VIEW_FORWARDED = 0;
+
+/**
  * The wrapper a run's view is about to call or construct through, for the one trap that call makes on it (#936). It is
  * set around the view's `apply` and `construct` and cleared by the first trap that reads it, so the body of the leaf
  * the view called runs as module code and not as a view reading through the node. `RUN_VIEW_ACCESS` is not used for
@@ -1906,7 +1916,7 @@ function borrowedHostProxy(slothlet, original, topKey) {
  * @returns {object} The handler the view's proxy is built on.
  * @private
  */
-function viewTraps(record, handler, acts = true) {
+function viewTraps(record, handler, acts = true, askKey = null) {
 	const traps = { __proto__: null };
 	for (let index = 0, keys = Reflect.ownKeys(handler); index < keys.length; index++) {
 		const name = keys[index];
@@ -1940,10 +1950,14 @@ function viewTraps(record, handler, acts = true) {
 							() => FunctionMethods.call(trap, handler, a, b, c, d),
 							() => rvTold(record.owner, writes)
 						);
+			const previousForwarded = RUN_VIEW_FORWARDED;
+			if (forwarded) RUN_VIEW_FORWARDED++;
 			try {
-				if (!windowed) return run();
+				if (!windowed || askKey === null) return run();
+				// The window names the node and member the view asks for (see `rulesShared.viewAsk`, #2093): an ask of
+				// another node or member — another reader's, made inside a trap the view runs — gets its own answer.
 				const previous = rulesShared.viewAsk;
-				rulesShared.viewAsk = true;
+				rulesShared.viewAsk = { key: askKey, prop: b };
 				try {
 					return run();
 				} finally {
@@ -1952,6 +1966,7 @@ function viewTraps(record, handler, acts = true) {
 			} finally {
 				if (owner !== undefined) owner._viewRun = previous;
 				VIEW_TRAP_DEPTH--;
+				RUN_VIEW_FORWARDED = previousForwarded;
 			}
 		};
 	}
@@ -8170,20 +8185,26 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (node === undefined || node === null) return undefined;
 			// The reader's own descriptor ask, forwarded once (Rule B, #2093): marked while it is made, so the
 			// node's descriptor trap forwards it and answers nothing else of the module's Proxy.
-			const forward = nodeWrapperOf(node);
+			// The reader's own descriptor ask, forwarded once (Rule B, #2093): marked while it is made, so the
+			// node's descriptor trap forwards it and answers nothing else of the module's Proxy. A node of an
+			// outer run's is marked through the node the view reads through, so the ask forwards as one ask of
+			// that node and its value is taken from what it answers, which no read of the member asks for
+			// again (#2093).
+			const forward = nodeWrapperOf(node) ?? (WeakMapMethods.has(RUN_OF_VIEW, node) ? nodeWrapperOf(runViewNode(node)) : null);
 			let desc;
 			if (forward === null) {
 				desc = WeakMapMethods.has(RUN_OF_VIEW, node)
 					? readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, prop))
 					: Reflect.getOwnPropertyDescriptor(node, prop);
 			} else {
+				const previous = rulesShared.proxyAsk;
 				rulesShared.proxyAsk = { key: forward, prop };
 				try {
 					desc = WeakMapMethods.has(RUN_OF_VIEW, node)
 						? readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, prop))
 						: Reflect.getOwnPropertyDescriptor(node, prop);
 				} finally {
-					rulesShared.proxyAsk = null;
+					rulesShared.proxyAsk = previous;
 				}
 			}
 			if (!desc) {
@@ -8197,6 +8218,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return { __proto__: null, value: readMember(prop, view), writable: true, enumerable: true, configurable: true };
 				return undefined;
 			}
+			// What the ask hands out as the member's value: a module's own Proxy answers its members live, so a
+			// read of one is a call of the node (#632), gated where the read gates it. A forwarded ask - a run
+			// inside another run's, reading through the outer run's view - takes the value the descriptor
+			// answered, gated the same way but asked of no trap the module's own Proxy runs again (#2093); so
+			// does an ask of a node of an outer run's, whose descriptor the outer run's view already answered.
+			const descriptorValue = () =>
+				RUN_VIEW_FORWARDED > 0 && forward !== null && moduleProxyRoute(forward?.____slothletInternal?.impl, null) !== null
+					? handMember(
+							prop,
+							forward.___runAccessor(() => desc.value, undefined, [], true)
+						)
+					: WeakMapMethods.has(RUN_OF_VIEW, node)
+						? handMember(prop, desc.value)
+						: readMember(prop, view);
 			// A member the node holds non-configurable is described so by the view too: the view's shell holds it fixed, the
 			// target the proxy's invariants are checked against. A function root's own `prototype` is one of those even though
 			// its value is an object (#1739): the function holds it fixed whatever the view virtualizes, so the view answers
@@ -8225,10 +8260,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						"value" in desc
 							? {
 									__proto__: null,
-									value:
-										moduleProxyRoute(nodeWrapperOf(node)?.____slothletInternal?.impl, null) !== null
-											? handMember(prop, desc.value)
-											: readMember(prop, view),
+									value: descriptorValue(),
 									writable: desc.writable,
 									enumerable: desc.enumerable,
 									configurable: false
@@ -8248,10 +8280,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						? {
 								__proto__: null,
 								...heldFixed,
-								value:
-									moduleProxyRoute(nodeWrapperOf(node)?.____slothletInternal?.impl, null) !== null
-										? handMember(prop, desc.value)
-										: readMember(prop, view)
+								value: descriptorValue()
 							}
 						: heldFixed;
 			}
@@ -8264,11 +8293,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return {
 				__proto__: null,
 				...desc,
-				value: forked()
-					? forkedHandOut(prop, desc.value)
-					: moduleProxyRoute(nodeWrapperOf(node)?.____slothletInternal?.impl, null) !== null
-						? handMember(prop, desc.value)
-						: readMember(prop, view),
+				value: forked() ? forkedHandOut(prop, desc.value) : descriptorValue(),
 				configurable: true
 			};
 		};
@@ -8701,7 +8726,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							return done;
 						}
 					},
-					!host
+					!host,
+					real === undefined || real === null ? null : nodeWrapperOf(real)
 				),
 				runRoute
 			)
@@ -9766,7 +9792,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}),
 			// A view the reader closed answers a brand call itself, as its own record reads it (its kept changes included):
 			// a closing the value stands closed by is no closing of the view, which answers through what it reads.
-			() => (closed() ? undefined : forked() ? current() : real)
+			() => (closed() ? undefined : forked() ? current() : real),
+			real === undefined || real === null ? null : nodeWrapperOf(real)
 		);
 		WeakMapMethods.set(RUN_VIEW_REALS, view, real);
 		// A value a node holds, written into the api, is stored as the value (see unwrapSelfView).

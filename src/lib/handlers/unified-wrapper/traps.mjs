@@ -4744,10 +4744,19 @@ export function TrapsLayer(Base) {
 					const implDescriptorOf = () => {
 						if (implDescriptorAsked) return implDescriptor;
 						implDescriptorAsked = true;
-						if (moduleProxyNode && !proxyAskForward && (engineCheck || rulesShared.viewAsk)) {
-							// The engine's check of an answer, or a description a view is making to decide: answered from
-							// the node's own state, never from the module's Proxy (#2093).
-							implDescriptor = null;
+						const viewAsk = rulesShared.viewAsk;
+						if (
+							moduleProxyNode &&
+							!proxyAskForward &&
+							(engineCheck || (viewAsk !== null && viewAsk.key === wrapper && viewAsk.prop === prop))
+						) {
+							// The engine's check of an answer, or a description a view is making to decide about this member:
+							// answered from the node's own state, never from the module's Proxy (#2093). A member the node
+							// holds fixed (the shell was closed over it) is that state: the invariants require the node to
+							// keep reporting it, whoever asks. An ask of another node or member — another reader's, made
+							// inside a trap the view runs — is no part of this answer and gets its own (#2093).
+							const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
+							implDescriptor = fixed && !fixed.configurable ? fixed : null;
 							return implDescriptor;
 						}
 						const impl = wrapper.____slothletInternal.impl;
