@@ -91,7 +91,7 @@ export const CURRENT_COPY = Symbol("slothlet.currentCopy");
 /**
  * Marks a `run()` / `scope()` store the host opened: it descends from the trusted base store and nothing of a
  * module's seeded it (no caller, no record). The flow's promise jobs stay the host's past the callback's `await`s —
- * the promise hooks' host-started mark travels from the store's stamped promise record — so code picking up in the
+ * each promise of the flow carries its own host-started stamp, so code picking up in the
  * flow is told by its frames, the way the async runtime's store tells it, instead of being held to every module of
  * the instance when the frames cannot name the flow's owner (see `runtime_jobLetGo` in `handlers/frame-placement`).
  * A run a module opened inside it carries the module as its caller and is not marked.
