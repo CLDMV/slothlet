@@ -801,7 +801,10 @@ export class ApiManager extends ComponentBase {
 			}
 			if (at === null) continue;
 			const internal = at.____slothletInternal;
-			return internal?.mode === "lazy" && internal?.state?.materialized !== true;
+			// The first node along the path that has not loaded decides: everything below it is one nothing can judge
+			// yet either. A node above that has loaded tells nothing about the one the write lands on, so the walk
+			// goes on to it.
+			if (internal?.mode === "lazy" && internal?.state?.materialized !== true) return true;
 		}
 		return false;
 	}
