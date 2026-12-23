@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T03:51:39-08:00 (1797940299)
+ *	@Last modified time: 2026-12-22T20:18:57-08:00 (1797999537)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -719,7 +719,8 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 			apiManager?.recordStandInCreation?.(
 				filterList(concatLists([holder.____slothletInternal.apiPath], [String(prop)]), Boolean),
 				change.writer,
-				payload
+				payload,
+				change.heldBy
 			);
 		}
 		return true;
@@ -2747,7 +2748,22 @@ export function WaitingLayer(Base) {
 				const writer = identity?.unresolved ? null : (identity?.currentWrapper ?? null);
 				// The flow it was made in goes with it, so a setter it runs reads that flow's context, not the loader's.
 				const flow = contextManager.snapshotFlow(instanceID);
-				return { ...change, writer, ceiling: writer ? (identity.ceiling ?? null) : null, flow, by: changeAuthor(identity) };
+				// A write that can create a member carries the node holder read now (#2014): the write lands inside
+				// whatever load the node gets, an add at the node among them, and the holder is who held it when the
+				// write was made, not who loads it.
+				let heldBy;
+				if (change.op === "set" || change.op === "defineProperty") {
+					const apiManager = wrapper.____slothlet.handlers.apiManager;
+					const at = filterList(
+						concatLists(
+							[splitText(String(wrapper.____slothletInternal.apiPath ?? ""), ".")],
+							[mapList(concatLists(change.chain ?? [], [change.prop]), String)]
+						),
+						Boolean
+					);
+					heldBy = apiManager?.nodeHolderOf ? apiManager.nodeHolderOf(at) : undefined;
+				}
+				return { ...change, writer, heldBy, ceiling: writer ? (identity.ceiling ?? null) : null, flow, by: changeAuthor(identity) };
 			}
 
 			/**

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T09:23:07-08:00 (1797960187)
+ *	@Last modified time: 2026-12-22T20:18:56-08:00 (1797999536)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,6 +45,8 @@ import {
 	SetMethods,
 	setToArray,
 	setValues,
+	splitText,
+	String,
 	StringMethods,
 	WeakMap,
 	WeakMapMethods,
@@ -60,8 +62,8 @@ const { resolveWrapper } = unifiedWrapperInternals("lib/handlers/ownership");
 /**
  * `register()`'s `source` value for a member a write created at runtime: the module that wrote it owns it, as a
  * module owns what it loads, until it is deleted, its module is removed, or the api is rebuilt. A reload's carry
- * re-registers the records still holding it, and a removal made inside a replayed one keeps them
- * (see {@link OwnershipManager#beginReplayRemove}).
+ * seats the records still holding it back into the fresh records after the replay
+ * (see {@link OwnershipManager#seatCreated}).
  * @type {string}
  */
 const CREATED_SOURCE = "created";
@@ -284,11 +286,6 @@ function readWithoutMaterializing(proxy, inner, key) {
  */
 export class OwnershipManager extends ComponentBase {
 	static slothletProperty = "ownership";
-
-	// How many removals of a reload's replayed history are running (see beginReplayRemove): while one is,
-	// a removal keeps the records of members a write created at runtime (`created`), which the reload's
-	// carry registered before the replay and which already sit where the history put them (#2014).
-	#replayDepth = 0;
 
 	/**
 	 * Create an OwnershipManager instance.
@@ -1115,7 +1112,10 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 *
 	 * @description
-	 * Removes all paths owned by the provided moduleID and reports removals and rollbacks.
+	 * Removes all paths owned by the provided moduleID and reports removals and rollbacks. A record of a member a
+	 * write created at runtime (`created`) whose node keeps another holder after the removal moves to that holder,
+	 * so the member stays with the node and leaves with the node's last holder, as plain JavaScript keeps it: the
+	 * object the write landed on is still there (#2014).
 	 *
 	 * @example
 	 * const result = ownership.unregister("module-a");
@@ -1130,6 +1130,15 @@ export class OwnershipManager extends ComponentBase {
 		// Mark this module as unregistered so that late-arriving async registrations
 		// (e.g., from in-flight lazy materialization) are silently rejected.
 		SetMethods.add(this._unregisteredModules, moduleID);
+
+		// The created records the removal may re-home, read before any of the module's entries goes: what the
+		// removal leaves of them is decided by the stacks once the module's own entries are all gone.
+		const created = [];
+		for (const apiPath of setValues(paths)) {
+			const stack = MapMethods.get(this.pathToModule, apiPath);
+			const entry = stack && ArrayMethods.find(stack, (ofEntry) => ofEntry.moduleID === moduleID);
+			if (entry && entry.source === CREATED_SOURCE) listPush(created, [apiPath, entry.value]);
+		}
 
 		const removed = [];
 		const rolledBack = [];
@@ -1156,7 +1165,35 @@ export class OwnershipManager extends ComponentBase {
 		// those members back (rollback and shadow re-attach), and their modules own them again.
 		this.unshadowSubtree("", moduleID);
 
+		// A created record whose node keeps another holder moves to it: the node that existed first, unless a
+		// replace took it off, is what holds the member the write landed in. One whose node keeps none goes with
+		// the module, as a creation inside the module's own subtree does.
+		for (let index = 0; index < created.length; index++) {
+			const holder = this.#holderAfterRemoval(splitText(created[index][0], "."));
+			if (holder !== null) this.seatCreated(holder, created[index][0], created[index][1]);
+		}
+
 		return { removed, rolledBack };
+	}
+
+	/**
+	 * The holder the node a member at `parts` is written into keeps once the removal's module is gone: the nearest
+	 * ancestor of the member's path with an ownership stack, and there the first entry from the bottom that neither
+	 * a replace shadows nor a merge loss marks. Null when no node below the root keeps one.
+	 * @param {string[]} parts - Segments of the member's api path.
+	 * @returns {string|null} The holding module's id, or null.
+	 * @private
+	 */
+	#holderAfterRemoval(parts) {
+		for (let length = parts.length - 1; length > 0; length--) {
+			const stack = MapMethods.get(this.pathToModule, ArrayMethods.join(copyList(parts, 0, length), "."));
+			if (!stack || stack.length === 0) continue;
+			for (let index = 0; index < stack.length; index++) {
+				if (!stack[index].shadowedBy && !stack[index].isMergeLoss) return String(stack[index].moduleID);
+			}
+			return String(stack[0].moduleID);
+		}
+		return null;
 	}
 
 	/**
@@ -1234,50 +1271,46 @@ export class OwnershipManager extends ComponentBase {
 	 * const result = ownership.removePath("plugins.tools", "module-a");
 	 */
 	/**
-	 * Mark the start of a removal the reload's replay of the history makes: until the paired
-	 * {@link OwnershipManager#endReplayRemove}, the removal keeps every record of a member a write created at
-	 * runtime (`created`) it reaches. The reload's carry registered those records before the replay, and they
-	 * already sit where the history put them — a member a remove took off before the write that re-created it
-	 * has no record here to drop, so what the replay finds standing is what the replay must leave standing
-	 * (#2014). A removal made outside a replay drops them as it always did.
-	 *
-	 * The guard is a count on the manager, not a mark on one removal: it stays open across the awaited
-	 * `removeApiComponent` the replayed operation makes, its `impl:removed` emit included. Nothing of a caller's
-	 * can run inside that window, so no removal of another's can land there: a replayed removal runs none of the
-	 * host's lifecycle listeners (pinned by the PR's row), so no code of a caller is in flight to remove anything,
-	 * and a removal a timer or a queued call makes lands outside the window — the guard is open only for the
-	 * removals the replay itself makes, which are the ones it is for.
+	 * Seat a module's record of a member a write created at runtime back into the fresh records after a full
+	 * reload's replay (#2014): where the module already holds an entry at the path — its file exports the key
+	 * again — that entry takes the carried value and the `created` mark, so the kept write stands over the file;
+	 * otherwise the entry is seated at the bottom of the stack, above any entry a replace shadows. A created
+	 * entry is always the bottom live entry when it is made — it is recorded only where nothing owns the path,
+	 * and later adds stack above it — so the bottom is where it was.
+	 * @param {string} moduleID - The module the creation is recorded for.
+	 * @param {string} apiPath - The api path of the created member.
+	 * @param {*} value - The value the record held: the primitive it stored, or nothing for a node.
 	 * @returns {void}
 	 * @public
 	 *
 	 * @example
-	 * ownership.beginReplayRemove();
-	 * try {
-	 * 	await apiManager.removeApiComponent(path, { recordHistory: false });
-	 * } finally {
-	 * 	ownership.endReplayRemove();
-	 * }
+	 * ownership.seatCreated("module-a", "p.counter", 1);
 	 */
-	beginReplayRemove() {
-		this.#replayDepth++;
-	}
-
-	/**
-	 * Close one replayed removal opened with {@link OwnershipManager#beginReplayRemove}.
-	 * @returns {void}
-	 * @public
-	 */
-	endReplayRemove() {
-		this.#replayDepth--;
-	}
-
-	/**
-	 * Whether a removal runs inside a replayed one (see {@link OwnershipManager#beginReplayRemove}).
-	 * @returns {boolean} Whether created records are kept.
-	 * @private
-	 */
-	#keepsCreated() {
-		return this.#replayDepth > 0;
+	seatCreated(moduleID, apiPath, value) {
+		if (SetMethods.has(this._unregisteredModules, moduleID)) return;
+		if (!MapMethods.has(this.pathToModule, apiPath)) MapMethods.set(this.pathToModule, apiPath, []);
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		const own = ArrayMethods.find(stack, (entry) => entry.moduleID === moduleID);
+		if (own) {
+			own.source = CREATED_SOURCE;
+			own.value = value;
+			return;
+		}
+		let at = 0;
+		for (let index = 0; index < stack.length; index++) if (stack[index].shadowedBy) at = index + 1;
+		const entry = {
+			moduleID,
+			source: CREATED_SOURCE,
+			timestamp: this.clock.now(),
+			value,
+			filePath: null,
+			exportPath: null,
+			memberExportPaths: null,
+			isMergeLoss: false
+		};
+		listSplice(stack, at, 0, entry);
+		if (!MapMethods.has(this.moduleToPath, moduleID)) MapMethods.set(this.moduleToPath, moduleID, new Set());
+		SetMethods.add(MapMethods.get(this.moduleToPath, moduleID), apiPath);
 	}
 
 	removePath(apiPath, moduleID = null) {
@@ -1293,10 +1326,6 @@ export class OwnershipManager extends ComponentBase {
 			? ArrayMethods.findIndex(stack, (entry) => entry.moduleID === moduleID)
 			: ArrayMethods.indexOf(stack, this.#currentEntry(stack));
 		if (index === -1) {
-			return { action: "none", removedModuleId: null, restoreModuleId: null };
-		}
-		// A replayed removal keeps a created record, whoever's removal reaches it (see beginReplayRemove).
-		if (this.#keepsCreated() && stack[index]?.source === CREATED_SOURCE) {
 			return { action: "none", removedModuleId: null, restoreModuleId: null };
 		}
 		// Whether the removed entry was the one live at the path: only then does a restore change the live value.
@@ -1362,24 +1391,14 @@ export class OwnershipManager extends ComponentBase {
 				path = ofEntry[0],
 				stack = ofEntry[1];
 			if (!StringMethods.startsWith(path, prefix)) continue;
-			// A replayed removal keeps a created record, whoever's removal reaches it (see beginReplayRemove):
-			// the entries that stay keep the path on the record.
-			const kept = this.#keepsCreated() ? filterList(stack, (entry) => entry.source === CREATED_SOURCE) : [];
 			for (let ofIndex = 0, ofList = stack; ofIndex < ofList.length; ofIndex++) {
-				const entry = ofList[ofIndex];
-				if (ArrayMethods.includes(kept, entry)) continue;
-				const pathSet = MapMethods.get(this.moduleToPath, entry.moduleID);
+				const pathSet = MapMethods.get(this.moduleToPath, ofList[ofIndex].moduleID);
 				// register(), removePath() and unregister() update pathToModule and moduleToPath together, so a module listed
 				// at a path has that path in its set; the check guards maps left out of step.
 				/* v8 ignore if */
 				if (!pathSet) continue;
 				SetMethods.delete(pathSet, path);
-				if (SetMethods.size(pathSet) === 0) MapMethods.delete(this.moduleToPath, entry.moduleID);
-			}
-			if (kept.length > 0) {
-				listSplice(stack, 0, stack.length);
-				for (let ofIndex = 0; ofIndex < kept.length; ofIndex++) listPush(stack, kept[ofIndex]);
-				continue;
+				if (SetMethods.size(pathSet) === 0) MapMethods.delete(this.moduleToPath, ofList[ofIndex].moduleID);
 			}
 			MapMethods.delete(this.pathToModule, path);
 		}
@@ -1403,21 +1422,13 @@ export class OwnershipManager extends ComponentBase {
 		this.removeSubtree(apiPath);
 		const stack = MapMethods.get(this.pathToModule, apiPath);
 		if (!stack) return;
-		// A replayed removal keeps a created record (see beginReplayRemove): what stays keeps the path on the record.
-		const kept = this.#keepsCreated() ? filterList(stack, (entry) => entry.source === CREATED_SOURCE) : [];
 		for (let ofIndex = 0, ofList = stack; ofIndex < ofList.length; ofIndex++) {
-			if (ArrayMethods.includes(kept, ofList[ofIndex])) continue;
 			const pathSet = MapMethods.get(this.moduleToPath, ofList[ofIndex].moduleID);
 			// Kept in step with pathToModule, as in removeSubtree above.
 			/* v8 ignore if */
 			if (!pathSet) continue;
 			SetMethods.delete(pathSet, apiPath);
 			if (SetMethods.size(pathSet) === 0) MapMethods.delete(this.moduleToPath, ofList[ofIndex].moduleID);
-		}
-		if (kept.length > 0) {
-			listSplice(stack, 0, stack.length);
-			for (let ofIndex = 0; ofIndex < kept.length; ofIndex++) listPush(stack, kept[ofIndex]);
-			return;
 		}
 		MapMethods.delete(this.pathToModule, apiPath);
 	}

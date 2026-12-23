@@ -4232,30 +4232,6 @@ class Slothlet {
 	}
 
 	/**
-	 * The api paths of the members a reload keeps (see {@link Slothlet#runtimeWritesOf}).
-	 * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - The writes.
-	 * @returns {string[]} Their paths.
-	 * @private
-	 */
-	#runtimeWritePaths(writes) {
-		const paths = [];
-		for (let index = 0; index < writes.root.length; index++) {
-			// A member deleted at runtime has no owner to keep.
-			if (typeof writes.root[index][0] === "string" && writes.root[index][1] !== null) listPush(paths, writes.root[index][0]);
-		}
-		const walk = (tree, path) => {
-			for (let index = 0, list = mapEntriesToArray(tree.own); index < list.length; index++)
-				if (typeof list[index][0] === "string") listPush(paths, `${path}.${list[index][0]}`);
-			for (let index = 0, list = tree.changed ? mapEntriesToArray(tree.changed) : []; index < list.length; index++)
-				if (typeof list[index][0] === "string" && list[index][1] !== null) listPush(paths, `${path}.${list[index][0]}`);
-			for (let index = 0, list = mapEntriesToArray(tree.children); index < list.length; index++)
-				if (typeof list[index][0] === "string") walk(list[index][1], `${path}.${list[index][0]}`);
-		};
-		for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) walk(list[index][1], list[index][0]);
-		return paths;
-	}
-
-	/**
 	 * The body of {@link Slothlet#reload}, run once the reload's fresh scope (if any) is claimed: in the reload's build
 	 * flow when the instance has a window open (see {@link Slothlet#openReloadWindow}), where `this` answers with the new
 	 * copy's set while every other caller is answered by the set the instance has.
@@ -4363,12 +4339,6 @@ class Slothlet {
 		//    while the new copy builds (a call made before the reload, a timer or listener it set), and is answered there as
 		//    the module it is (see the live context manager's tryGetContext).
 
-		// The members the replaced tree's ownership recorded as created at runtime carry their entries into the fresh
-		// records before the replay mounts the modules that later took their slots over them (#2014): the stack below a
-		// module's entry is what the tree held when the module took the slot, so removing the module puts back what it
-		// took. A member a remove() took off has no record left to carry.
-		this.handlers.apiManager?.carryCreatedOwners?.(oldHandlers.ownership);
-
 		// 7. Replay operation history in chronological order. With a window, that is everything the instance's api manager
 		//    recorded, read until nothing new is left, so an add(), remove() or rule change a call made while this reload
 		//    ran (which reached that api manager) comes along. Without one, the build carried the history's permission
@@ -4439,7 +4409,9 @@ class Slothlet {
 				MapMethods.delete(runtimeWrites.nodes, key);
 		}
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
-		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
+		// The records of the members a write created at runtime are seated back after the replay, at the bottom of
+		// their stacks, where the entries stood when they were made (#2014).
+		this.handlers.apiManager?.carryCreatedOwners?.(oldHandlers.ownership);
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
 		//    reload ran come along.
@@ -4597,25 +4569,18 @@ class Slothlet {
 			// A bare deletePath would prune only `this.api` and leave boundApi / cache /
 			// ownership remnants, so the rebuilt tree would not match a clean
 			// build-up-to-this-point. recordHistory:false avoids re-appending the op.
-			// What the replay's cleanup must not take is a record of a member a write created at runtime: the
-			// carry put those back before the replay, at the position the history had already given them, so a
-			// remove replayed from before that write keeps them (the ownership guard, #2014).
-			const ownership = this.handlers.ownership;
-			ownership?.beginReplayRemove?.();
-			try {
-				if (operation.scopedModuleID) {
-					// Scoped removal (remove(moduleID, apiPath)): replay the two-argument form so only this
-					// module's nodes go. The module's id survives the add replay above, so it resolves; a
-					// plain apiPath removal here would over-delete other modules sharing the path.
-					await this.handlers.apiManager.removeApiComponent(operation.scopedModuleID, {
-						scopedApiPath: operation.apiPath,
-						recordHistory: false
-					});
-				} else {
-					await this.handlers.apiManager.removeApiComponent(operation.apiPath, { recordHistory: false });
-				}
-			} finally {
-				ownership?.endReplayRemove?.();
+			// The records of the members a write created at runtime are seated back after this replay, at the bottom
+			// of their stacks, so nothing of the replay's cleanup reaches them (#2014).
+			if (operation.scopedModuleID) {
+				// Scoped removal (remove(moduleID, apiPath)): replay the two-argument form so only this
+				// module's nodes go. The module's id survives the add replay above, so it resolves; a
+				// plain apiPath removal here would over-delete other modules sharing the path.
+				await this.handlers.apiManager.removeApiComponent(operation.scopedModuleID, {
+					scopedApiPath: operation.apiPath,
+					recordHistory: false
+				});
+			} else {
+				await this.handlers.apiManager.removeApiComponent(operation.apiPath, { recordHistory: false });
 			}
 		} else {
 			this.#replayPermissionOperation(operation);
