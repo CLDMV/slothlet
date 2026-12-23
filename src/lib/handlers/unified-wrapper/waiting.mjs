@@ -21,6 +21,7 @@
  * @internal
  */
 
+import { refuseStructureClose, refusesStructureClose, closeKindIsStructure } from "#helpers/structure-close";
 import { segmentsOf } from "#helpers/segments";
 import {
 	handBack,
@@ -535,6 +536,43 @@ const RESTART_FORWARD_TRAPS = {
 	preventExtensions: (live, target) => Reflect.preventExtensions(target),
 	isExtensible: (live, target) => Reflect.isExtensible(target)
 };
+
+/**
+ * Whether what a stand-in reaches is api structure, whose closings and fixed definitions are refused at once. The
+ * kind is the one on the path's ownership entries (#1464).
+ * @param {UnifiedWrapper} wrapper - The lazy node the chain starts at.
+ * @param {Array<string>} propChain - The chain below it.
+ * @returns {boolean} Whether it is; a chain below a node that has not loaded is not, so the load judges a queued
+ *   change where it lands.
+ * @private
+ */
+function standInIsStructure(wrapper, propChain) {
+	// An instance that may close its structure refuses nothing in advance.
+	if (!refusesStructureClose(wrapper.____slothlet)) return false;
+	const internal = wrapper.____slothletInternal;
+	// A stand-in for a node that has not loaded: the node itself is structure until it loads, so closing it is
+	// refused at once. A chain below it reaches what is not known yet: the change is the load's to judge, not the
+	// call's — it stays queued and the load takes it where it lands, refusing it with WARNING_LAZY_WRITE_REFUSED if
+	// it lands on structure (the lazy await-first rule).
+	if (internal.invalid) return true;
+	if (!internal.state.materialized) return propChain.length === 0;
+	// A loaded node's chain is read the way standInNode reads it: through each node's own descriptor, never running
+	// a getter, and the node the chain reaches answers by the kind on its path's ownership entries.
+	let current = wrapper;
+	for (let index = 0; index < propChain.length; index++) {
+		let descriptor;
+		try {
+			descriptor = Reflect.getOwnPropertyDescriptor(current.___createProxy(), propChain[index]);
+		} catch {
+			return true;
+		}
+		if (descriptor === undefined || !("value" in descriptor)) return false;
+		const child = resolveWrapper(descriptor.value);
+		if (child === null) return false;
+		current = child;
+	}
+	return closeKindIsStructure(wrapper.____slothlet, current);
+}
 
 /**
  * What a stand-in for a chain below a lazy node stands for, once the node has loaded: the chain read off the node now,
@@ -1275,6 +1313,10 @@ export function WaitingLayer(Base) {
 					},
 					preventExtensions(target) {
 						assertChange(null);
+						// Closing api structure is refused at once, as a loaded node's is: the kind is the one on the path's entries
+						// and a chain below a node that has not loaded stays queued for the load to judge (#1464).
+						if (Reflect.isExtensible(target) && standInIsStructure(wrapper, propChain))
+							refuseStructureClose(wrapper.____slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_UNLOADED", nodePath());
 						// Freeze, seal, and preventExtensions all reach a proxy as this one operation, then define its members. The
 						// stand-in is closed as the engine closes it, and the node is closed the same way after the changes made
 						// before it: what the stand-in's target reads as once the operation is done (see lockAsStandIn).

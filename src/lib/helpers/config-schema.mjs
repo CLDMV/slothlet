@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:42-08:00 (1795869042)
+ *	@Last modified time: 2026-12-19T09:54:38-08:00 (1797702878)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,7 +45,7 @@ export const CONFIG_SCHEMA = deepFreeze({
 			mode: { initial: true, api: true },
 			override: true
 		},
-		mutations: { add: true, events: true, permissions: true, reload: true, remove: true }
+		mutations: { add: true, events: true, freeze: true, permissions: true, reload: true, remove: true }
 	},
 	base: true,
 	clock: { now: true, set: true, clear: true },
