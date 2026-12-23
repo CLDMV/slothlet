@@ -4873,6 +4873,15 @@ export function TrapsLayer(Base) {
 						if (!unlistedByQueue("name") && uw_functionHolds("name")) SetMethods.add(keys, "name");
 					}
 
+					// The impl's own keys, gathered before the wrapper's are: a member the node's value holds as
+					// its own lists where the value puts it, whatever the wrapper holds there (see the passes
+					// below), so they take this set with them.
+					const implKeys =
+						wrapper.____slothletInternal.impl &&
+						(typeof wrapper.____slothletInternal.impl === "object" || typeof wrapper.____slothletInternal.impl === "function")
+							? onImpl(wrapper, (impl) => Reflect.ownKeys(impl))
+							: [];
+					const implHeld = setFrom(implKeys);
 					// Add all target keys (wrapper or function), checking configurability: non-configurable properties (required by
 					// proxy invariants) OR enumerable properties (child wrappers). A wrapper that is its own target lists its members
 					// here, in the order they were made; a shell holds only keys it fixed, whenever that was, so they are listed
@@ -4883,6 +4892,10 @@ export function TrapsLayer(Base) {
 							// A member whose last queued change removes it is not listed, written on the wrapper
 							// before the load or not (#1248); the queue holds nothing once the folder has loaded.
 							if (unlistedByQueue(key)) continue;
+							// A member the node's value holds as its own lists where the value puts it, whatever the
+							// wrapper holds there: the node made for the member is the wrapper's answer, and the order
+							// is the value's own, as plain JS lists an object's own before what code added (#971).
+							if (target === wrapper && SetMethods.has(implHeld, key)) continue;
 							const descriptor = Objects.getOwnPropertyDescriptor(target, key);
 							if (!descriptor.configurable || descriptor.enumerable) {
 								SetMethods.add(keys, key);
@@ -4913,8 +4926,10 @@ export function TrapsLayer(Base) {
 						for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
 							const key = ofList[ofIndex];
 							// A member whose last queued change removes it is not listed (#1248); the queue holds
-							// nothing once the folder has loaded.
+							// nothing once the folder has loaded. One the node's value holds as its own lists where
+							// the value puts it, as above.
 							if (unlistedByQueue(key)) continue;
+							if (SetMethods.has(implHeld, key)) continue;
 							if (!isFrameworkReservedKey(key)) SetMethods.add(keys, key);
 						}
 					};
@@ -4924,12 +4939,6 @@ export function TrapsLayer(Base) {
 					const instanceFirst = definesOnInstance(wrapper) || liveView;
 					if (!instanceFirst) addWrapperKeys();
 
-					// Add impl keys
-					const implKeys =
-						wrapper.____slothletInternal.impl &&
-						(typeof wrapper.____slothletInternal.impl === "object" || typeof wrapper.____slothletInternal.impl === "function")
-							? onImpl(wrapper, (impl) => Reflect.ownKeys(impl))
-							: [];
 					// Framework metadata keys ride on a lazy impl (they survive adoption's metadataKeys skip)
 					// but are not api members — leaking them made lazy enumeration differ from eager for the
 					// same module. Filtered by exact name, never by prefix, so a user module exporting an
