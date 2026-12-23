@@ -50,7 +50,7 @@ import {
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { dataMemberOf, isFrameworkName } from "#helpers/reserved-keys";
-import { anyRunOpen, builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
+import { builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
 // Node-only static imports resolved via top-level await so `node:*` never
@@ -1255,7 +1255,10 @@ export class ApiManager extends ComponentBase {
 		// (#1631). Judged as the writer's own new member, which the default policy alone does not refuse, not as a
 		// takeover of a member that exists, which it would refuse: one answer for every form of creating the same new
 		// member, as PERMISSIONS.md promises ("a member that does not exist yet takes over nothing").
-		check(targetPath, filePath, !held, held && typeof value !== "function");
+		// What a lazy node that has not loaded holds is not known yet, so its member is no new one: the default policy decides.
+		const holderNode = resolveWrapper(holder)?.____slothletInternal;
+		const unloaded = holderNode?.mode === "lazy" && !holderNode.state.materialized && !holderNode.invalid;
+		check(targetPath, filePath, !held && !unloaded, held && typeof value !== "function");
 		// Replacing, redefining or deleting a node takes over every member it holds: each is held to its own access.
 		if (held) this.#assertMembersBeneath(targetPath, value, filePath, check, inFlight);
 	}
@@ -8322,13 +8325,7 @@ export class ApiManager extends ComponentBase {
 						// ensures the next access triggers materialization from updated source.
 						// The rebuilt folder's entry names travel with the materializer: until it loads, they are what
 						// tells a `name` / `length` member apart from the node's own answer (#593).
-						// Outside a run no custom-props collection happens here: collecting reads the node before the reset runs, and
-						// that read starts a load the reset throws away (#1937). What was written onto the node at runtime is kept by
-						// ___resetLazy's own capture — the kept writes go back when the node loads again, as
-						// an eager reload keeps them (#707). Inside a run the reload answers as next does: the custom
-						// properties are collected before the reset and restored after it, so a write the run made on
-						// the reloaded folder reads sync right after the reload has (#1937).
-						const customProps = anyRunOpen() ? this._collectCustomProperties(existingAtKey, freshValue) : null;
+						// What was written onto the node at runtime stays on it: ___resetLazy puts it back (#707, #1937).
 						resolveWrapper(existingAtKey).___resetLazy(
 							freshWrapper.____slothletInternal.materializeFunc,
 							freshWrapper.____slothletInternal.memberNames,
@@ -8341,12 +8338,9 @@ export class ApiManager extends ComponentBase {
 						// lazy children stop counting toward the materialization total (#588).
 						freshWrapper.___invalidate();
 
-						if (customProps !== null) this._restoreCustomProperties(existingAtKey, customProps);
-
 						this.slothlet.debug("reload", {
 							key: "DEBUG_MODE_ROOT_KEY_RESET_LAZY",
-							rootKey: key,
-							restoredCustomProps: customProps === null ? [] : Objects.keys(customProps)
+							rootKey: key
 						});
 					} else {
 						// EAGER PATH: Fresh value is concrete (eager mode, or root-level file

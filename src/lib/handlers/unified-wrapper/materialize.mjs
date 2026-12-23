@@ -59,7 +59,6 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { anyRunOpen, domainOf, runsOpen, beforeChange } from "#helpers/run-snapshot";
-import { ownThen } from "#helpers/promise-context";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { isFrameworkInternal, isFrameworkMarkerKey } from "#handlers/framework-internals";
@@ -131,8 +130,7 @@ let trustedRootOwn,
 	checkpointNodeBuiltins,
 	checkpointNodePrototypes,
 	isWrapper,
-	noteInstanceSource,
-	reportWalkActive;
+	noteInstanceSource;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -867,7 +865,7 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 	// ___invalidate runs it.
 	releaseModuleObjectNodes(top);
 	releaseFunctionRecords(top);
-	dropLeafFileReferences(top);
+	dropLeafFileReferences(top, true);
 	// The count first: a re-pointed node never loads again, and the tracker takes nothing of one once it is marked (#1302).
 	top.___trackLazyLoad("discard");
 	top.____slothletInternal.pendingChanges = null;
@@ -908,7 +906,7 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 			// otherwise stay reachable through them, the whole subtree below included.
 			releaseModuleObjectNodes(child);
 			releaseFunctionRecords(child);
-			dropLeafFileReferences(child);
+			dropLeafFileReferences(child, true);
 			walk(child);
 		}
 	};
@@ -989,7 +987,6 @@ export function MaterializeLayer(Base) {
 					memberUnchanged = methods.traps.memberUnchanged;
 					noteRuntimeChange = methods.traps.noteRuntimeChange;
 					unnoteRuntimeChange = methods.traps.unnoteRuntimeChange;
-					reportWalkActive = methods.node.reportWalkActive;
 					checkpointNodeBuiltins = methods.checkpoint.nodeBuiltins;
 					checkpointNodePrototypes = methods.checkpoint.nodePrototypes;
 					isWrapper = methods.brand.isWrapper;
@@ -1965,8 +1962,7 @@ export function MaterializeLayer(Base) {
 				// resets prototypes (#1136).
 				this.____slothletInternal.runPrototype = undefined;
 				this.____slothletInternal.keptWrites = keptWrites;
-				// The touches of the node the reload replaces marked the record that goes with it: a fresh record takes fresh touches.
-				this.____slothletInternal.touchedKept = null;
+				this.___surfaceKeptWrites();
 
 				// Clear waiting proxy caches - stale references from previous materialization.
 				// Unreachable else: the constructor sets waitingProxyCache to a Map and nothing reassigns it. Kept as a guard.
@@ -2580,27 +2576,16 @@ export function MaterializeLayer(Base) {
 						for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++)
 							if (!MapMethods.has(kept.children, list[index][0])) MapMethods.set(kept.children, list[index][0], list[index][1]);
 					} else this.____slothletInternal.keptWrites = writes;
+					this.___surfaceKeptWrites();
 					return;
 				}
-				// A member the node's first touch replayed (#1937) is already on the surface: the apply puts it back where
-				// it lists (#1257), and skips one the host has since changed or removed, whose write is the later one (#707).
-				const touched = this.____slothletInternal.touchedKept;
-				if (touched != null && touched.size > 0) {
-					for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++)
-						if (
-							SetMethods.has(touched, list[index][0]) &&
-							!memberUnchanged(Reflect.getOwnPropertyDescriptor(this, list[index][0]), list[index][1])
-						)
-							MapMethods.delete(writes.own, list[index][0]);
-					if (writes.changed !== undefined && writes.changed.size > 0)
-						for (let index = 0, list = mapEntriesToArray(writes.changed); index < list.length; index++)
-							if (
-								list[index][1] !== null &&
-								SetMethods.has(touched, list[index][0]) &&
-								!memberUnchanged(Reflect.getOwnPropertyDescriptor(this, list[index][0]), list[index][1])
-							)
-								MapMethods.delete(writes.changed, list[index][0]);
-					this.____slothletInternal.touchedKept = null;
+				// A member removed before the reload and written again since is the later write's, and stands after the module's own.
+				for (let index = 0, list = writes.changed ? mapEntriesToArray(writes.changed) : []; index < list.length; index++) {
+					const key = list[index][0];
+					if (list[index][1] !== null || !hasOwn(this, key) || !this.___isUserAssignedKey(key)) continue;
+					MapMethods.delete(writes.changed, key);
+					const written = Reflect.getOwnPropertyDescriptor(this, key);
+					if (written.configurable && delete this[key]) Reflect.defineProperty(this, key, written);
 				}
 				// The members to put back after every member of the module's, in the order they stood (#1257): the ones that
 				// stood there before the reload, and the ones the module no longer has, which the define below appends. A
@@ -2709,82 +2694,30 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
-			 * Replay the writes a reload kept on this node (#707) onto its surface, on the node's first touch after the
-			 * reload (#1937): a lazy node the reload reset stays unloaded, and a read, write, `in`, listing, call or await
-			 * of it — its first touch — puts the kept members back before the touch answers, so a read of a kept member
-			 * answers the kept value and the touch loads the node. The replay runs once: what it puts on the surface is
-			 * taken off the kept record, so the load puts nothing over it, and a write the host made after the reload —
-			 * already on the surface — stays, as plain-JS order holds. A kept deletion and a kept child node stay held:
-			 * the load makes them, once the module's members are there to remove or take them. A node a run is open for
-			 * reads as the run started: nothing replays for it here, and its kept writes go back when the node loads
-			 * (#1937).
+			 * Put the members a reload kept on this unloaded node onto its surface, as if code had written them right after
+			 * the reload (#707, #1937): nothing loads, every read answers them, and a later write or removal is the later one.
+			 * They leave the kept record, so each is held in one place. A removal, an array node's element or `length`, and
+			 * what was kept on the nodes below stay in the record for the load, which brings what they apply to.
 			 * @returns {void}
 			 * @private
 			 */
-			___touchKeptWrites() {
+			___surfaceKeptWrites() {
 				const internal = this.____slothletInternal;
-				if (internal.mode !== "lazy" || internal.state.materialized || internal.invalid) return;
 				const kept = internal.keptWrites;
 				if (kept == null) return;
-				// Inside a run a reload answers as the reload on next does: the run's reads answer as they started, and the
-				// kept writes go back when the node loads (#1937). A walk that reads the node to report it is no touch:
-				// nothing replays for it and it starts no load (#1533).
-				if (anyRunOpen() || reportWalkActive(this.____slothlet)) return;
-				// The replayed members stay in the record: the load puts them back where they list, as its own apply does
-				// (#1257), over nothing the host wrote since — the keys the touch replayed are marked, and the load skips
-				// one the host has since changed or removed (#707).
-				const touched = (internal.touchedKept ??= new Set());
-				// The host's writes first, in the order they were made: a member the surface already holds is a write the
-				// host made after the reload, which stays (#707).
-				for (let index = 0, list = mapEntriesToArray(kept.own); index < list.length; index++) {
-					const key = list[index][0];
-					const descriptor = list[index][1];
-					if (SetMethods.has(touched, key)) {
-						// Surfaced by an earlier touch: what the surface holds now is what the host last left there. The
-						// record's older entry gives way unless it is still the one the touch put there.
-						if (!memberUnchanged(Reflect.getOwnPropertyDescriptor(this, key), descriptor)) MapMethods.delete(kept.own, key);
-						continue;
-					}
-					if (hasOwn(this, key)) {
-						MapMethods.delete(kept.own, key);
-						continue;
-					}
-					Reflect.defineProperty(this, key, descriptor);
-					if (resolveWrapper(descriptor.value)?.____slothletInternal?.userAssigned !== true)
+				const place = (from, key, descriptor) => {
+					if (descriptor === null || key === "length" || isPosition(key)) return;
+					if (!hasOwn(this, key)) {
+						if (!Reflect.defineProperty(this, key, descriptor)) return;
 						SetMethods.add((internal.userAssignedKeys ??= new Set()), key);
-					SetMethods.add(touched, key);
-				}
-				// The members code changed, over what the module puts there: put back as the loaded node's own apply does,
-				// with the note that keeps the next reload's capture telling them from the module's (#1132). An array
-				// node's elements and `length` go onto its array, which is not there yet: they stay held for the load.
-				if (kept.changed !== undefined && kept.changed.size > 0) {
-					const changed = new Map();
-					for (let index = 0, list = mapEntriesToArray(kept.changed); index < list.length; index++) {
-						const key = list[index][0];
-						const member = list[index][1];
-						// A deletion stays held: the load removes the member the module puts back, once it is there. So does an
-						// array node's element or `length`, which go onto the array the load builds (#602) — unless the host
-						// has written the member back since the reload, whose write is the later one and stands (#707).
-						if (member === null || isPosition(key) || key === "length") {
-							if (member === null && hasOwn(this, key)) MapMethods.delete(kept.changed, key);
-							continue;
-						}
-						if (SetMethods.has(touched, key)) {
-							if (!memberUnchanged(Reflect.getOwnPropertyDescriptor(this, key), member)) MapMethods.delete(kept.changed, key);
-							continue;
-						}
-						// A member the surface already holds is a write the host made after the reload, which stays (#707).
-						if (hasOwn(this, key)) {
-							MapMethods.delete(kept.changed, key);
-							continue;
-						}
-						MapMethods.set(changed, key, member);
-						SetMethods.add(touched, key);
+						if (SetMethods.has(kept.after, key)) SetMethods.add((internal.writtenAfterDelete ??= new Set()), key);
 					}
-					this.___keepRuntimeMembers(changed);
-				}
-				// The touch loads the node (#1937): the replay has answered, and the module's own members follow.
-				if (!internal.state.inFlight) ownThen(this.___materialize(), undefined, () => {});
+					MapMethods.delete(from, key);
+				};
+				for (let index = 0, list = mapEntriesToArray(kept.own); index < list.length; index++)
+					place(kept.own, list[index][0], list[index][1]);
+				for (let index = 0, list = kept.changed ? mapEntriesToArray(kept.changed) : []; index < list.length; index++)
+					place(kept.changed, list[index][0], list[index][1]);
 			}
 
 			/**
@@ -3053,6 +2986,8 @@ export function MaterializeLayer(Base) {
 							delete this.____slothletInternal.impl[key];
 							continue;
 						}
+						// A member code holds here since before the load is a definition over the module's accessor (#1937).
+						if (hasOwn(this, key) && this.___isUserAssignedKey(key)) continue;
 						defineAdoptedAccessor(this, key, descriptor, descriptor.enumerable);
 						continue;
 					}

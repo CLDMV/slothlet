@@ -7454,6 +7454,12 @@ function registerLeafFile(wrapper, at = undefined) {
 		let known = MapMethods.get(paths, location);
 		if (!known) MapMethods.set(paths, location, (known = new Map()));
 		MapMethods.set(known, record.apiPath + "\0" + (record.moduleID ?? ""), record);
+		// Newer code of the file is indexed: what a reload left here for the code it replaced goes now.
+		const replaced = held.replaced;
+		if (replaced !== undefined) {
+			held.replaced = undefined;
+			for (const gone of setValues(replaced)) if (gone !== wrapper) dropLeafFileReferences(gone);
+		}
 	}
 }
 
@@ -7462,19 +7468,29 @@ function registerLeafFile(wrapper, at = undefined) {
  * {@link LEAF_FILE_REFERENCES}). The module buckets go with them (see {@link dropDeadLeafRef}, which a live
  * reference leaves the same way a dead one goes), and a file entry left holding nothing goes with its last one.
  * @param {object} wrapper - The wrapper released.
+ * @param {boolean} [whenReplaced=false] - Keep them until newer code of the file is indexed: a lazy reload loads nothing,
+ *   so until the node now at the path loads, the replaced node's code is the file's only code (#1937). The file holds the
+ *   node itself meanwhile, since nothing else need: one replaced generation at most.
  * @returns {void}
  * @internal
  *
  * @example
  * dropLeafFileReferences(replacedWrapper);
  */
-function dropLeafFileReferences(wrapper) {
+function dropLeafFileReferences(wrapper, whenReplaced = false) {
 	placementEpoch++;
 	const slothlet = wrapper?.____slothlet;
 	if (!slothlet) return;
 	const files = WeakMapMethods.get(LEAF_FILES, slothlet);
 	const recorded = WeakMapMethods.get(LEAF_FILE_REFERENCES, wrapper);
 	if (!files || !recorded) return;
+	if (whenReplaced) {
+		for (const ofEntry of mapEntries(recorded)) {
+			const held = MapMethods.get(files, ofEntry[0]);
+			if (held) SetMethods.add((held.replaced ??= new Set()), wrapper);
+		}
+		return;
+	}
 	for (const ofEntry of mapEntries(recorded)) {
 		const held = MapMethods.get(files, ofEntry[0]);
 		if (!held) continue;

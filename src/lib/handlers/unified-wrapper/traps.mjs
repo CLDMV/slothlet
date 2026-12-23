@@ -2033,18 +2033,7 @@ export function TrapsLayer(Base) {
 				defineProxyInspect(wrapper, proxyTarget);
 
 				/**
-				 * A kept write replays on the node's first touch (#1937): a read, an `in`, a listing or a write of a lazy
-				 * node a reload kept writes on puts them back before the touch answers. A framework-reserved key is the
-				 * framework's own read of the node, no touch of a member.
-				 * @param {string|symbol} prop - The key the touch is for.
-				 * @returns {void}
 				 * @private
-				 */
-				const touchKeptWrites = (prop) => {
-					if (!isFrameworkReservedKey(prop)) wrapper.___touchKeptWrites?.();
-				};
-
-				/**
 				 * @param {Object} target - Proxy target (wrapper)
 				 * @param {string|symbol} prop - Property name
 				 * @param {Object} receiver - Proxy receiver
@@ -2057,7 +2046,6 @@ export function TrapsLayer(Base) {
 				const getTrap = (target, prop, ____receiver, access = null) => {
 					// The wrapper's internal record, read once for this call: the wrapper holds the same record for its whole life.
 					const wrapperInternal = wrapper.____slothletInternal;
-					touchKeptWrites(prop);
 					// A node of a run's own tree that took a prototype of its own inherits through it what it does not hold itself.
 					const runPrototype = wrapperInternal.runPrototype;
 					if (
@@ -3892,7 +3880,6 @@ export function TrapsLayer(Base) {
 				 * Checks for properties on impl, target (wrapper), filtering internals.
 				 */
 				const hasTrap = (target, prop) => {
-					touchKeptWrites(prop);
 					// `in` gates nothing: an access a kept node offers here is dropped first, before any code the answer runs
 					// (a Proxy among the impl's prototypes) could take it (#661).
 					takeCapturedAccess(wrapper);
@@ -4443,8 +4430,6 @@ export function TrapsLayer(Base) {
 				 * Returns property keys from target (wrapper), impl, filtering internals.
 				 */
 				const ownKeysTrap = (target, redact = true) => {
-					// The kept writes go back before the listing answers, so the listing shows them, as the loaded node's does (#1937).
-					wrapper.___touchKeptWrites?.();
 					// A node a module kept, listing this one's members, says who it reads for: taken first, and handed to every
 					// gate the listing makes (#661).
 					const kept = takeCapturedAccess(wrapper);
@@ -4728,8 +4713,6 @@ export function TrapsLayer(Base) {
 					// A write the language hands a receiver of its own lands on that receiver (#1278): nothing of the node's
 					// changes, so none of the node's write handling below runs for it (see writeOnReceiver).
 					if (receiverIsForeign(wrapper, receiver)) return writeOnReceiver(wrapper, target, prop, value, receiver);
-					// The kept writes go back before the write lands, so the write is the later one, as plain-JS order holds (#1937).
-					touchKeptWrites(prop);
 					// The framework's own writes (the build, a sibling file merged onto the node) change only the node:
 					// composing never changes a module's value (#1394). Decided once, here, for every route below.
 					const ownWrite = wrapper.____slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper);
