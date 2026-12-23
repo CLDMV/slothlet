@@ -68,6 +68,7 @@ describe.each(matrix)(
 				mode,
 				runtime,
 				silent: true,
+				api: { mutations: { freeze: true } },
 				permissions: { policy: "deny", caller: { attribution }, rules }
 			});
 			Object.defineProperty(api, "hidden", { value: SECRET, enumerable: false, configurable: true });
