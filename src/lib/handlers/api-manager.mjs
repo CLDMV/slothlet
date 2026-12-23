@@ -99,7 +99,7 @@ import {
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
-import { GENERATION_EPOCH, GENERATION_REPLACED } from "#helpers/flow-stores";
+import { GENERATION_EPOCH, GENERATION_REPLACED, RUN_CLOSED, RUN_PROTOTYPE } from "#helpers/flow-stores";
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/handlers/api-manager");
 const {
 	resolveWrapper,
@@ -7497,8 +7497,10 @@ export class ApiManager extends ComponentBase {
 		};
 		for (let ofIndex = 0; ofIndex < log.length; ofIndex++) {
 			const entry = log[ofIndex];
-			if (entry.prop === null) {
-				// A change to the object at the path itself: a prototype given to it, or its closing. Made through the node as
+			if (entry.prop === null || entry.prop === RUN_PROTOTYPE || entry.prop === RUN_CLOSED) {
+				// A change to the object at the path itself: a prototype given to it, or its closing. Kept under the
+				// object's own member map under the framework's own keys (see `keep` in `unified-wrapper/run`), and made
+				// through the node as
 				// the run's own change, so a node of the run's tree that shares a module's value with the instance takes the
 				// prototype as its own and the instance's value keeps its own.
 				let node = root;
