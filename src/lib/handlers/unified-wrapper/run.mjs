@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-23T10:22:26-08:00 (1798050146)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,6 +23,7 @@
  * @internal
  */
 
+import { refuseStructureClose, refusesStructureClose, closeKindIsStructure, setRunWrittenKind } from "#helpers/structure-close";
 import { util } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { ____noteJsonWalkRead } from "#helpers/json-walk-reads";
@@ -626,6 +627,29 @@ function runningRecord(slothlet) {
 	if (viewed !== null) return viewed;
 	return ambientRecord(slothlet);
 }
+
+/**
+ * The kind of a value the run the code is in wrote at an api path (#1464), judged as a writer's value is, for a closing made
+ * through that run's view: the nearest run that holds a write at the path answers, as for the read. Undefined for code outside
+ * any run, for the host's own change through `api`, and when no run holds a write there.
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The dotted api path.
+ * @returns {"structure"|"data"|undefined} The kind.
+ * @private
+ */
+function runWrittenKindAt(slothlet, apiPath) {
+	if (VIEW_TRAP_DEPTH === 0) return undefined;
+	const record = runningRecord(slothlet);
+	if (record === null || record === undefined) return undefined;
+	const path = filterList(splitText(apiPath, "."), Boolean);
+	if (path.length === 0) return undefined;
+	for (let run = record[RUN_SELF]; run !== undefined && run !== null; run = run.parent) {
+		const held = run.writtenAt?.(path);
+		if (held !== undefined) return slothlet.handlers.ownership.kindOfValue(held.value);
+	}
+	return undefined;
+}
+setRunWrittenKind(runWrittenKindAt);
 
 /**
  * The record of the run the code running now is in, whatever view is answering (see {@link runningRecord}).
@@ -5866,6 +5890,27 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return "value" in held ? held.writable === true : typeof held.set === "function";
 		};
 		/**
+		 * Whether what the view reads is api structure (the root, or a node slothlet composed — a function a module
+		 * exports is structure with them) rather than data, whose closings and fixed definitions the run keeps. The kind
+		 * is the one on the path's ownership entries (#1464).
+		 * @returns {boolean} Whether it is.
+		 */
+		const isStructure = () => {
+			// An instance that may close its structure refuses nothing in advance.
+			if (!refusesStructureClose(slothlet)) return false;
+			if (atInstanceRoot) return true;
+			if (real === undefined) return false;
+			const wrapper = resolveWrapper(real);
+			if (wrapper === null) return false;
+			const held = wrapper.____slothletInternal;
+			// A node that has not loaded is structure to the run as to the instance when the view reads THAT node itself:
+			// what it turns out to be does not let a closing or a fixed definition through, exactly as a loaded folder's
+			// does not. A chain below it reaches what is not known yet: the change is the load's to judge, not the run's —
+			// the stand-in queues it and the load takes it where it lands, as outside a run (the lazy await-first rule).
+			if (held.mode === "lazy" && !held.state?.materialized) return ArrayMethods.join(parts, ".") === held.apiPath;
+			return closeKindIsStructure(slothlet, ArrayMethods.join(parts, "."));
+		};
+		/**
 		 * Make a change through the view: on the node, checked by it and kept by the run.
 		 * @param {"set"|"define"|"delete"} op - The change.
 		 * @param {string|symbol} prop - The member.
@@ -6064,7 +6109,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				refuseRunProxyChange(real);
 				return apply(real);
 			}
+			// A definition that fixes a member of api structure is refused, as on the node outside a run: once the node has let
+			// the writer through, before the run keeps anything. Whether a definition that leaves `configurable` out makes a
+			// new member (and so fixes it) is told by what the run reads, which may hold a member the instance does not.
+			let refusesFixed = false;
+			if (op === "define" && payload !== null && typeof payload === "object" && isStructure()) {
+				if (!("configurable" in payload)) {
+					const seen = Reflect.getOwnPropertyDescriptor(view, prop);
+					payload = { __proto__: null, ...payload, configurable: seen !== undefined && seen.configurable === true };
+				}
+				refusesFixed = payload.configurable === false;
+			}
 			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
+			if (refusesFixed) {
+				sink = () => refuseStructureClose(slothlet, "STRUCTURE_CLOSE_WHERE_DEFINE_VIEW", concatLists(parts, [String(prop)]));
+			}
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
 			if (arrayView && delegatedRunSink === null) {
 				const copy = takeArrayCopy();
@@ -6277,6 +6336,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 				return true;
 			};
+			if (op === "close" && isStructure()) {
+				const innerSink = sink;
+				sink = (made) => {
+					if (made.op === "close") refuseStructureClose(slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_VIEW", parts);
+					return innerSink(made);
+				};
+			}
 			// A node the run wrote is the run's own: the change is made on it.
 			if (local && real !== undefined) {
 				refuseRunProxyChange(real);
@@ -7142,6 +7208,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						// answers as (#1133).
 						preventExtensions() {
 							if (closed()) return true;
+							// The run's root is the api root's own structure, whatever tree it reads: it stays open as the root does.
+							if (forked() && parts.length === 0) refuseStructureClose(slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_VIEW_ROOT", "");
 							if (forked()) {
 								const node = treeNode();
 								if (node !== null) {
@@ -8092,6 +8160,32 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			})
 		);
 		run.forked = true;
+	};
+	/**
+	 * The value this run wrote at an api path, the one its view reads there (see {@link own}): the run's own entry for the
+	 * member, or for the nearest member above it when the path lies inside what that write put there. Nothing is stored for
+	 * it; a delete followed by a write is the write, as for the read.
+	 * @param {string[]} path - The api path as segments.
+	 * @returns {{value: *}|undefined} The value (undefined inside it when the written value holds nothing there), or
+	 *   undefined when the run holds no write at the path.
+	 */
+	run.writtenAt = (path) => {
+		for (let length = path.length; length >= 1; length--) {
+			const members = outerHeld(MapMethods.get(run.entries, keyOf(listCopy(path, 0, length - 1))));
+			const entry = members === undefined ? undefined : MapMethods.get(members, path[length - 1]);
+			if (entry === undefined || entry.op === "delete") continue;
+			let value = entry.op === "set" ? entry.value : "value" in entry.descriptor ? entry.descriptor.value : undefined;
+			if (value === undefined) continue;
+			for (let step = length; step < path.length; step++) {
+				const held =
+					value !== null && (typeof value === "object" || typeof value === "function")
+						? Reflect.getOwnPropertyDescriptor(value, path[step])
+						: undefined;
+				value = held !== undefined && "value" in held ? held.value : undefined;
+			}
+			return { value };
+		}
+		return undefined;
 	};
 	// The run's view of a key it borrows (#936), as the run's root view hands it out.
 	run.borrowView = (key) => root[key];

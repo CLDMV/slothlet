@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T09:08:40-08:00 (1798045720)
+ *	@Last modified time: 2026-12-23T09:58:20-08:00 (1798048700)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1055,6 +1055,7 @@ export class ApiManager extends ComponentBase {
 			});
 		}
 		if (written && placed?.created) this.recordCreated(parts, placed.owner, value);
+		else if (written && !isOwnNode) this.recordWritten(parts, value);
 		return written;
 	}
 
@@ -1770,10 +1771,37 @@ export class ApiManager extends ComponentBase {
 			apiPath,
 			value: wrapped ? undefined : value,
 			source: CREATED_SOURCE,
+			// A member module code created at runtime is data of the value it was created with, closing as plain
+			// JavaScript closes it (#1464).
+			kind: "data",
 			collisionMode: "merge"
 		});
 		// What a created object holds is created with it, as what a loaded object holds is loaded with it.
 		if (wrapped && typeof value === "object" && !Arrays.isArray(value)) this.#recordCreatedMembers(value, moduleID, apiPath, new WeakSet());
+	}
+
+	/**
+	 * Record a value written over a member that has an ownership entry (#1464): what the writer places there is data of
+	 * that value, so the path's current entry notes it as `written` (its own `kind` stays what its writer placed). The owner is
+	 * the one the path has: a write over a member transfers nothing. A node stored (an alias) is judged by its own record. A path with no
+	 * entry has nothing to record: it holds plain data.
+	 *
+	 * @param {string[]} parts - Segments of the api path written.
+	 * @param {*} value - The value written.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * apiManager.recordWritten(["folder"], { h: 1 }); // the entry at "folder" notes the object written over it
+	 */
+	recordWritten(parts, value) {
+		const ownership = this.slothlet.handlers.ownership;
+		if (!ownership || parts.length === 0) return;
+		// A member named by a symbol has no api path, so it has no entry to note.
+		if (ArrayMethods.some(parts, (part) => typeof part !== "string")) return;
+		// The value is judged as a writer's is, a node by its own record and a raw value by what it is, and noted on the
+		// current entry as `written`.
+		ownership.markWritten(ArrayMethods.join(parts, "."), unwrapSelfView(value));
 	}
 
 	/**
@@ -1799,7 +1827,15 @@ export class ApiManager extends ComponentBase {
 			for (let at = 0; at < history.length; at++) {
 				const entry = history[at];
 				if (entry?.source !== CREATED_SOURCE || typeof entry.moduleID !== "string") continue;
-				ownership.register({ moduleID: entry.moduleID, apiPath, value: entry.value, source: CREATED_SOURCE, collisionMode: "merge" });
+				// The kept record is a member module code created at runtime: data, as it closed before the reload (#1464).
+				ownership.register({
+					moduleID: entry.moduleID,
+					apiPath,
+					value: entry.value,
+					source: CREATED_SOURCE,
+					kind: "data",
+					collisionMode: "merge"
+				});
 			}
 		}
 	}
@@ -1832,6 +1868,8 @@ export class ApiManager extends ComponentBase {
 				apiPath: memberPath,
 				value: isObject || typeof member === "function" ? undefined : member,
 				source: CREATED_SOURCE,
+				// A member of a created object is data of that object, closing as plain JavaScript closes it (#1464).
+				kind: "data",
 				collisionMode: "merge"
 			});
 			if (isObject && !Arrays.isArray(member)) this.#recordCreatedMembers(member, moduleID, memberPath, visited);
@@ -6778,7 +6816,7 @@ export class ApiManager extends ComponentBase {
 			if (moduleID) await this._reloadByModuleID(moduleID);
 			// ApiPath-based reload: rebuild all contributing caches
 			else await this._reloadByApiPath(apiPath, options);
-			unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites);
+			unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites, this.slothlet);
 			return;
 		}
 

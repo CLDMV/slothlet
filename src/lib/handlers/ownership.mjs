@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T23:58:33-08:00 (1797839913)
+ *	@Last modified time: 2026-12-23T09:58:19-08:00 (1798048699)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,7 @@ import { segmentsOf } from "#helpers/segments";
 import { util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { copySourceOf, isCompositionLayer, layerUnderlying } from "#helpers/composition";
+import { closeKindOfInternal, closeKindOfValue } from "#helpers/structure-close";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import {
 	ArrayMethods,
@@ -743,6 +744,9 @@ export class OwnershipManager extends ComponentBase {
 	 *   has no module origin (#484).
 	 * @param {Object<string, string[]>|null} [options.memberExportPaths=null] - Per-key exportPaths for a
 	 *   value composed from several exports (#484).
+	 * @param {"structure"|"data"|null} [options.kind=null] - The kind of the value a writer places that the entry's own
+	 *   `value` does not carry (#1464): a value a write stores is data of that value, and its entry keeps no value of
+	 *   its own. Worked out from `value` when the caller does not name it.
 	 * @returns {Object|null} Registration entry or null if skipped
 	 * @public
 	 */
@@ -754,7 +758,8 @@ export class OwnershipManager extends ComponentBase {
 		collisionMode = "error",
 		filePath = null,
 		exportPath = null,
-		memberExportPaths = null
+		memberExportPaths = null,
+		kind = null
 	}) {
 		// Validate inputs
 		if (!moduleID || typeof moduleID !== "string") {
@@ -847,6 +852,20 @@ export class OwnershipManager extends ComponentBase {
 			// clears it.
 			if (value !== undefined) {
 				existingEntry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
+			}
+			// The kind (#1464) is the writer's, set when it places a value: a write that names the kind, or the add's own
+			// registration of a new value (a reload places one). A value-less namespace touch, a confirming walk and a
+			// generic re-announcement of a value already on the entry leave it as it is, and so does the registration a lazy
+			// node's own load makes for a node that had no kind: the load then sets it once, by what the node holds as a
+			// whole (see settleKind), which a folder's object default beside other files is not told by the value alone.
+			// A value written over the path after the entry was pushed (`written`) goes when the module's own content is placed
+			// there again, at the same moment its kind is set anew.
+			if (kind === "structure" || kind === "data") {
+				existingEntry.kind = kind;
+				existingEntry.written = null;
+			} else if (value !== undefined && existingEntry.kind !== null && source === REGISTRATION_SOURCE_AUTHORITATIVE) {
+				existingEntry.kind = this.#kindOfPlaced(value, exportPath);
+				existingEntry.written = null;
 			}
 			// A later, more-authoritative registration for the SAME (moduleID, apiPath) pair can
 			// correct an earlier call's `isMergeLoss` determination. The framework's generic
@@ -960,6 +979,11 @@ export class OwnershipManager extends ComponentBase {
 
 		const entry = {
 			moduleID,
+			// The kind of what the writer placed (#1464), set here once. `null` is a lazy node that has not loaded: its own
+			// load sets it, once (see settleKind).
+			kind: kind === "structure" || kind === "data" ? kind : this.#kindOfPlaced(value, exportPath),
+			// The kind of a value written over the path after this entry was pushed, or null (see markWritten).
+			written: null,
 			source,
 			timestamp: this.clock.now(),
 			value,
@@ -1037,6 +1061,110 @@ export class OwnershipManager extends ComponentBase {
 			if (fallback === undefined) fallback = stack[i];
 		}
 		return fallback;
+	}
+
+	/**
+	 * The kind of the value a writer places (#1464), worked out once, as its entry is pushed: a node's proxy is judged by
+	 * the node's own record, and a raw value by what it is (see {@link closeKindOfValue} in `#helpers/structure-close`).
+	 * @param {*} value - The value placed: a node's proxy when one stands for it, otherwise the raw value.
+	 * @param {string[]|null} exportPath - Where the value sits in its file's module namespace, when the registration
+	 *   knows it; null when the value was not read off a file's exports.
+	 * @returns {"structure"|"data"|null} The kind; `null` for a lazy node that has not loaded.
+	 * @private
+	 */
+	#kindOfPlaced(value, exportPath) {
+		const wrapper = resolveWrapper(value);
+		if (wrapper !== null && wrapper !== undefined) return closeKindOfInternal(wrapper.____slothletInternal, wrapper);
+		return closeKindOfValue(value, exportPath);
+	}
+
+	/**
+	 * What a closing of the node at `apiPath` touches (#1464): read from the kinds on the path's stack, which each entry
+	 * took from the value its writer placed and keeps until the entry goes. The top live entry decides when it replaced
+	 * what lies beneath it (an add under `replace`); entries that were merged are all live, so the node is structure when
+	 * any of them is. An entry that has no kind yet (a lazy node not loaded) counts as structure, as the stand-in does. An
+	 * entry a merge lost or a replace took off the api is not live. A path with no live entry holds plain data.
+	 * @param {string} apiPath - The dotted api path the closing is at.
+	 * @returns {"structure"|"data"} The node's kind.
+	 * @public
+	 *
+	 * @example
+	 * ownership.closeKindAt("data.cfg"); // "data": an object default closes as plain data does
+	 * ownership.closeKindAt("math"); // "structure": the folder, or the function a module exports, closes only with the option
+	 * ownership.closeKindAt("assigned.value"); // "data": no entry, a plain value
+	 */
+	closeKindAt(apiPath) {
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		if (!stack) return "data";
+		for (let index = stack.length - 1; index >= 0; index--) {
+			const entry = stack[index];
+			if (entry.shadowedBy || entry.isMergeLoss) continue;
+			// A value written over the path replaced everything that lay at it, so the entry that holds the write answers for
+			// itself and for every entry beneath it (those above it were placed after the write and count as they are).
+			if (entry.written !== null && entry.written !== undefined) return entry.written;
+			if (entry.kind !== "data") return "structure";
+			// An add under `replace` put its content in place of what lies beneath: the entries beneath are not live.
+			if (this.getPlacementMode(entry.moduleID, apiPath) === "replace") return "data";
+		}
+		return "data";
+	}
+
+	/**
+	 * The kind of a value, judged as a writer's value is (#1464): a node by its own record, a raw value by what it is, and
+	 * nothing (a path a written value holds nothing at) as plain data. A node that has not loaded reads as structure.
+	 * @param {*} value - The value.
+	 * @returns {"structure"|"data"} The kind.
+	 * @public
+	 *
+	 * @example
+	 * ownership.kindOfValue({ h: 1 }); // "data"
+	 */
+	kindOfValue(value) {
+		if (value === undefined) return "data";
+		return this.#kindOfPlaced(value, null) ?? "structure";
+	}
+
+	/**
+	 * Note a value stored over the path after the entry current there was pushed (#1464): `written` takes the kind of that
+	 * value on the current entry. The entry's own `kind`, owner, source and timestamp stay as they are: a write over a member
+	 * transfers nothing. The note goes when its entry does, or when the module's own content is placed there again.
+	 * @param {string} apiPath - The dotted api path written.
+	 * @param {*} value - The value stored: its kind is worked out as a writer's value is, a node by its own record, a raw
+	 *   value by what it is.
+	 * @returns {boolean} True when an entry took the note; false when the path has no live entry.
+	 * @public
+	 *
+	 * @example
+	 * ownership.markWritten("folder", { h: 1 }); // api.folder = { h: 1 } stored: the node closes as plain data does
+	 */
+	markWritten(apiPath, value) {
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		if (!stack || stack.length === 0) return false;
+		const entry = this.#currentEntry(stack);
+		if (!entry) return false;
+		entry.written = this.#kindOfPlaced(value, null) ?? "structure";
+		return true;
+	}
+
+	/**
+	 * Set the kind of a module's entry at `apiPath` once the node it stands for has loaded (#1464): the only change an
+	 * entry's kind meets after it is pushed, and only for an entry that had none (a lazy node not loaded when its entry
+	 * was pushed).
+	 * @param {string} apiPath - The dotted api path the node stands at.
+	 * @param {string} moduleID - The module whose entry holds the kind.
+	 * @param {"structure"|"data"|null} kind - The kind of what the load found.
+	 * @returns {void}
+	 * @public
+	 */
+	settleKind(apiPath, moduleID, kind) {
+		if (kind !== "structure" && kind !== "data") return;
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		if (!stack) return;
+		for (let index = stack.length - 1; index >= 0; index--) {
+			if (stack[index].moduleID !== moduleID) continue;
+			if (stack[index].kind === null) stack[index].kind = kind;
+			return;
+		}
 	}
 
 	/**
@@ -1613,7 +1741,9 @@ export class OwnershipManager extends ComponentBase {
 				exportPath: entry.exportPath ?? null,
 				memberExportPaths: entry.memberExportPaths ?? null,
 				source: entry.source,
-				isMergeLoss: entry.isMergeLoss
+				isMergeLoss: entry.isMergeLoss,
+				kind: entry.kind,
+				written: entry.written ?? null
 			});
 		}
 		return snapshot;
@@ -1650,6 +1780,9 @@ export class OwnershipManager extends ComponentBase {
 		entry.memberExportPaths = snapshot.memberExportPaths ?? null;
 		entry.source = snapshot.source;
 		entry.isMergeLoss = snapshot.isMergeLoss;
+		// An entry put back keeps the kind it was pushed with (#1464).
+		entry.kind = snapshot.kind;
+		entry.written = snapshot.written ?? null;
 	}
 
 	/**
@@ -1693,7 +1826,9 @@ export class OwnershipManager extends ComponentBase {
 			exportPath: entry.exportPath ?? null,
 			memberExportPaths: entry.memberExportPaths ?? null,
 			source: entry.source,
-			isMergeLoss: entry.isMergeLoss
+			isMergeLoss: entry.isMergeLoss,
+			kind: entry.kind,
+			written: entry.written ?? null
 		};
 	}
 

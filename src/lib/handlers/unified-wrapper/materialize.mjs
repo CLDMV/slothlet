@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T01:31:20-08:00 (1797759080)
+ *	@Last modified time: 2026-12-23T10:22:25-08:00 (1798050145)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,7 @@
  */
 
 import { util, EventEmitter } from "#helpers/platform";
+import { closeKindOfInternal } from "#helpers/structure-close";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	copyForComposition,
@@ -810,6 +811,23 @@ function replayWrites(node, ops) {
 		}
 		if (done !== true) refuseCarriedWrite(node, op.key, op.kind, cause, op.path);
 	}
+}
+
+/**
+ * Note a value a reload put back over a member of a node as written on that member's ownership entry (#1464), as the write
+ * was before the reload: the node closes as the value it reads does. An accessor stores no value and notes nothing.
+ * @param {object} node - The node's raw wrapper.
+ * @param {string|symbol} key - The member.
+ * @param {PropertyDescriptor|null} descriptor - What was put back.
+ * @returns {void}
+ * @private
+ */
+function noteKeptValue(node, key, descriptor) {
+	if (typeof key !== "string" || descriptor === null || descriptor === undefined || !("value" in descriptor)) return;
+	const base = node.____slothletInternal.apiPath;
+	const parts = base ? filterList(splitText(String(base), "."), Boolean) : [];
+	listPush(parts, key);
+	node.____slothlet.handlers?.apiManager?.recordWritten(parts, assignedValue(descriptor.value));
 }
 
 /**
@@ -1815,6 +1833,13 @@ export function MaterializeLayer(Base) {
 				// which indexes nothing, and the load that made it could not be told what its code runs as.
 				if (typeof this.____slothletInternal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, this))
 					registerLeafFile(this);
+				// What the load found sets the kind of the module's own entry, once, when its push left it without one (#1464): a
+				// lazy node has no kind until it loads, and the kind it has then stays with the entry.
+				this.____slothlet.handlers?.ownership?.settleKind(
+					this.____slothletInternal.apiPath,
+					this.____slothletInternal.moduleID,
+					closeKindOfInternal(this.____slothletInternal, this)
+				);
 
 				// Settle this wrapper's materialization count. Only a wrapper still counted as unloaded is
 				// uncounted, so setting the impl of an eager-mode child or an already-loaded wrapper no longer
@@ -2043,6 +2068,12 @@ export function MaterializeLayer(Base) {
 								// which indexes nothing, and the load that made it could not be told what its code runs as.
 								if (typeof this.____slothletInternal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, this))
 									registerLeafFile(this);
+								// What the load found sets the kind of the module's own entry, once, as the synchronous load does (#1464).
+								this.____slothlet.handlers?.ownership?.settleKind(
+									this.____slothletInternal.apiPath,
+									this.____slothletInternal.moduleID,
+									closeKindOfInternal(this.____slothletInternal, this)
+								);
 								// A module whose value is null loads as null; ___applyNewImpl() leaves null alone because a node
 								// being cleared passes through it too.
 								// So does one whose value is undefined, and its read answers that null or undefined, as the plain
@@ -2564,12 +2595,13 @@ export function MaterializeLayer(Base) {
 					}
 					if (resolveWrapper(entry[1].value)?.____slothletInternal?.userAssigned !== true)
 						SetMethods.add((this.____slothletInternal.userAssignedKeys ??= new Set()), key);
+					noteKeptValue(this, key, entry[1]);
 				}
 				for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++) {
 					const key = list[index][0];
 					if (!SetMethods.has(placeLast, key)) continue;
 					Reflect.deleteProperty(this, key);
-					Reflect.defineProperty(this, key, list[index][1]);
+					if (Reflect.defineProperty(this, key, list[index][1])) noteKeptValue(this, key, list[index][1]);
 				}
 				this.___keepRuntimeMembers(writes.changed);
 				for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++) {
@@ -2630,7 +2662,7 @@ export function MaterializeLayer(Base) {
 					}
 					if (current !== undefined && !current.configurable) continue;
 					if (member !== null) {
-						Reflect.defineProperty(this, key, member);
+						if (Reflect.defineProperty(this, key, member)) noteKeptValue(this, key, member);
 						continue;
 					}
 					if (current !== undefined) {

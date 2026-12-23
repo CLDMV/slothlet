@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T04:54:07-08:00 (1798030447)
+ *	@Last modified time: 2026-12-23T10:22:25-08:00 (1798050145)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1114,8 +1114,8 @@ function treeWrites(root, rootOnly) {
  * @returns {*} What it returns.
  * @internal
  */
-function keepTreeWrites(root, writes) {
-	return M.root.keepTreeWrites(root, writes);
+function keepTreeWrites(root, writes, slothlet) {
+	return M.root.keepTreeWrites(root, writes, slothlet);
 }
 
 /**

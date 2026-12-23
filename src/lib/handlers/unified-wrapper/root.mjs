@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T09:08:40-08:00 (1798045720)
+ *	@Last modified time: 2026-12-23T10:22:25-08:00 (1798050145)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,6 +21,7 @@
  * @internal
  */
 
+import { refuseStructureClose, isFixedDefinition } from "#helpers/structure-close";
 import { util } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
@@ -453,12 +454,15 @@ function noteRootKey(records, api, prop) {
  * Put members a reload kept (see {@link rootWrites}) onto the reloaded api object, over what its modules put there,
  * and note them as written, so the next reload keeps them too (#707). A member deleted at runtime (a null descriptor)
  * is taken off it again and noted as deleted (#1132). A member the reloaded api holds fixed stays as it is.
+ * A value put back over a member the reloaded modules built is noted on that member's ownership entry as written (#1464), as
+ * the write was before the reload, so the node closes as the value it reads does.
  * @param {object|Function} api - The reloaded api object.
  * @param {Array<Array<string|symbol|PropertyDescriptor|null>>} writes - `[key, descriptor]` pairs.
+ * @param {object|null} [slothlet] - The instance, whose ownership notes the values put back.
  * @returns {void}
  * @internal
  */
-function keepRootWrites(api, writes) {
+function keepRootWrites(api, writes, slothlet = null) {
 	for (let index = 0; index < writes.length; index++) {
 		const key = writes[index][0];
 		const descriptor = writes[index][1];
@@ -471,6 +475,7 @@ function keepRootWrites(api, writes) {
 		}
 		if (!Reflect.defineProperty(api, key, descriptor)) continue;
 		noteRootKey(ROOT_WRITES, api, key);
+		if (typeof key === "string" && "value" in descriptor) slothlet?.handlers?.apiManager?.recordWritten([key], descriptor.value);
 	}
 }
 
@@ -539,12 +544,13 @@ function treeWrites(root, rootOnly = false) {
  * A lazy node holds them until it loads.
  * @param {object|Function|null} root - The reloaded tree's root.
  * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - What was kept.
+ * @param {object|null} [slothlet] - The instance, whose ownership notes the values put back (#1464).
  * @returns {void}
  * @internal
  */
-function keepTreeWrites(root, writes) {
+function keepTreeWrites(root, writes, slothlet = null) {
 	if (root === null || root === undefined) return;
-	keepRootWrites(root, writes.root);
+	keepRootWrites(root, writes.root, slothlet);
 	for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) {
 		let value;
 		try {
@@ -920,6 +926,9 @@ function rootClose(slothlet, target, isCallable, prototype, api = slothlet.api) 
 	// Closing a root already closed changes nothing, as on a plain object.
 	if (!Reflect.isExtensible(target)) return true;
 	assertRootChange(slothlet, null);
+	// A caller that may write the root (the host, the module that owns the whole tree) is told the root's structure stays
+	// open; one that may not has been told so by the check above.
+	refuseStructureClose(slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_ROOT", "");
 	// The root holds slothlet's namespace and root functions, which closing it would pin with it: module code may not
 	// change them (the built-in write rules), so it may not close the root. Refused before anything closes.
 	for (const name of setValues(SELF_FRAMEWORK_ROOTS)) if (hasOwn(api, name)) assertRootChange(slothlet, name);
@@ -1148,6 +1157,9 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	} else {
 		const absorbed = absorbsFrameworkName(target, prop, descriptor);
 		if (absorbed !== undefined) return absorbed;
+		// A definition that fixes a member (non-configurable, or a new member with `configurable` left out) closes api
+		// structure: refused, once the caller is one that may write the member.
+		if (isFixedDefinition(api, prop, descriptor)) refuseStructureClose(slothlet, "STRUCTURE_CLOSE_WHERE_DEFINE_ROOT", prop);
 	}
 	// What the change stores, a view `self` handed out unwrapped to the node it stands for, taken before the node the root
 	// holds it as is made: the record of a created member keeps the value itself (see ApiManager#recordCreated).
@@ -1271,6 +1283,8 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	}
 	// 8. The created-member record and the reload record.
 	if (placed?.created) apiManager.recordCreated([prop], placed.owner, value);
+	// A value written over a member that has an ownership entry is data of that value, whoever wrote it (#1464).
+	else if (held !== undefined && !unchanged && value !== undefined) apiManager.recordWritten([prop], value);
 	// A write that left no member the api holds (a `__proto__` set, answered by the inherited setter) notes no record:
 	// there is no member for a reload to keep or a later write to replace (#1717).
 	if (held !== undefined) noteRootWrite(slothlet, api, prop, true);
