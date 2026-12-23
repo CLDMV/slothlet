@@ -1215,6 +1215,11 @@ export function MaterializeLayer(Base) {
 				// would drop its prototype, and with it the methods and getters the instance answers.
 				if (isClassInstance(impl)) return impl;
 
+				// A wrapper already on the walk is a member referring back to it: the object being rebuilt for it (#1951).
+				building ??= new Map();
+				const extractFullImpl_onWalk = MapMethods.get(building, wrapper);
+				if (extractFullImpl_onWalk !== undefined) return extractFullImpl_onWalk;
+
 				// Arrays are never depleted (their indices aren't adopted as children), so the impl is the
 				// faithful array. It is copied with its own members and their descriptors, as an array export is
 				// everywhere else (#585 review); members the wrapper holds beside it (sibling files) need a layer.
@@ -1243,6 +1248,7 @@ export function MaterializeLayer(Base) {
 					// not take its place in the serialization (#1554): the copy is held the member the node answers.
 					// An array keeps the older rule: a wrapper-own key beside its elements is a cache the copy already
 					// answers, not a member of the node's own.
+					MapMethods.set(building, wrapper, extractFullImpl_layer);
 					const extractFullImpl_layerHeld = Arrays.isArray(impl) ? null : setFrom(layerHeldKeys(extractFullImpl_layer));
 					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
@@ -1257,9 +1263,10 @@ export function MaterializeLayer(Base) {
 						holdMember(
 							extractFullImpl_layer,
 							key,
-							extractFullImpl_layerChildW ? UnifiedWrapper._extractFullImpl(extractFullImpl_layerChildW) : wrapper[key]
+							extractFullImpl_layerChildW ? UnifiedWrapper._extractFullImpl(extractFullImpl_layerChildW, null, building) : wrapper[key]
 						);
 					}
+					MapMethods.delete(building, wrapper);
 					return extractFullImpl_layer;
 				}
 
@@ -1267,10 +1274,6 @@ export function MaterializeLayer(Base) {
 				// holds them, which is the order of the module's object, then what only the impl still holds. An accessor is
 				// read through the node, so the module's getter runs as the node runs it (on the node, as the module, behind
 				// the node's checks), where reading it off the emptied impl ran it on an object missing every adopted member.
-				// A wrapper already on the walk is a member referring back to it: the object being rebuilt for it (#1951).
-				building ??= new Map();
-				const extractFullImpl_onWalk = MapMethods.get(building, wrapper);
-				if (extractFullImpl_onWalk !== undefined) return extractFullImpl_onWalk;
 				if (readMember) {
 					const serialized = {};
 					MapMethods.set(building, wrapper, serialized);
