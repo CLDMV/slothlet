@@ -283,3 +283,180 @@ export function exercise(value) {
 export function ownWrites(name) {
 	return exercise(self.owner[name].toJSON());
 }
+
+/** A hook a module registers, for a getter of the data to run while it is serialized. */
+let hook = null;
+
+/**
+ * Register the hook a getter of the data runs.
+ * @param {function(): void} fn - The hook.
+ * @returns {boolean} `true`.
+ */
+export const setHook = (fn) => {
+	hook = fn;
+	return true;
+};
+
+/** Data whose getter runs the hook a module registered, beside members the rules may leave out. */
+export const hooked = {
+	a: 1,
+	hidden: "H",
+	/**
+	 * A getter that runs the registered hook.
+	 * @returns {number} A plain answer.
+	 */
+	get g() {
+		hook?.();
+		return 1;
+	}
+};
+
+/** A counter of the getter's runs, read through its own export. */
+let countedRuns = 0;
+
+/** Data with a getter the rules may leave out, beside members every reader may read. */
+export const counted = {
+	pub: 1,
+	hidden: "H",
+	/**
+	 * A getter that counts its own runs.
+	 * @returns {string} A plain answer.
+	 */
+	get g() {
+		countedRuns++;
+		return "G";
+	}
+};
+
+/**
+ * How often the counted getter has run.
+ * @returns {number} The count.
+ */
+export const countedRunsOf = () => countedRuns;
+
+/** A module's own Proxy whose `get` answers a key its own descriptor describes as a function. */
+const px = new Proxy(
+	{ secret() {}, b: 2 },
+	{
+		/**
+		 * Answers the key the module's own code names, whatever the value under it is.
+		 * @param {object} t - The target.
+		 * @param {string|symbol} k - The key.
+		 * @param {object} r - The receiver.
+		 * @returns {*} What the key answers.
+		 */
+		get: (t, k, r) => (k === "secret" ? "SECRET" : Reflect.get(t, k, r))
+	}
+);
+
+/** An array `Proxy` whose `get` answers index 0 whatever `has` says about it, as plain JavaScript's JSON reads it. */
+const virt = new Proxy(["X"], {
+	/**
+	 * Answers index 0 with the member, and nothing else differently.
+	 * @param {object} t - The target.
+	 * @param {string|symbol} k - The key.
+	 * @param {object} r - The receiver.
+	 * @returns {*} What the key answers.
+	 */
+	get: (t, k, r) => (k === "0" ? "SECRET" : Reflect.get(t, k, r)),
+	/**
+	 * Reports no member of the target, so `in` and a check by `has` find none.
+	 * @returns {boolean} `false`.
+	 */
+	has: () => false
+});
+
+/** An object holding the array `Proxy` whose `get` and `has` disagree. */
+export const virtual = { virt };
+
+/** An object holding the module's own Proxy, as a node holds a member. */
+export const pxnode = { a: 1, p: px };
+
+/** A class whose `toJSON` gives an object holding the module's own Proxy. */
+class ProxyResult {
+	/**
+	 * Data with a member the module's own Proxy answers.
+	 * @returns {object} The serialized form.
+	 */
+	toJSON() {
+		return { a: 1, p: px };
+	}
+}
+
+/** The `toJSON` result holding the module's own Proxy. */
+export const cfg2 = Object.assign(new ProxyResult(), { name: "cfg2" });
+
+/** A class whose `toJSON` gives data with a method that returns the object itself. */
+class MethodResult {
+	/**
+	 * Data with a method that gives back what it was called on.
+	 * @returns {object} The serialized form.
+	 */
+	toJSON() {
+		return {
+			a: 1,
+			hidden: "H",
+			/**
+			 * Gives back the object it was called on.
+			 * @returns {object} The object itself.
+			 */
+			me() {
+				return this;
+			}
+		};
+	}
+}
+
+/** The `toJSON` result with the self-returning method. */
+export const mt = Object.assign(new MethodResult(), { name: "mt" });
+
+/** Plain data a run may write a method of its own at. */
+export const hosted = { a: 1, hidden: "H" };
+
+/** Data with a getter of its own the rules may leave out. */
+export const acc = {
+	pub: 1,
+	hidden: "H",
+	/**
+	 * A getter of the data's own.
+	 * @returns {string} A plain answer.
+	 */
+	get g() {
+		return "G";
+	}
+};
+
+/** A class whose instances read a member through a getter on the class's prototype. */
+class ProtoAccessor {
+	/** A member every reader may read. */
+	pub = 1;
+	/** A member the rules may leave out. */
+	hidden = "H";
+	/**
+	 * A getter on the class's prototype.
+	 * @returns {string} A plain answer.
+	 */
+	get g() {
+		return "G";
+	}
+}
+
+/** The instance reading its member through the class's prototype getter. */
+export const accInh = new ProtoAccessor();
+
+/** A module's own Proxy a node stores, with members of its own the rules may leave out. */
+export const stored = {
+	px: new Proxy(
+		{ pub: 1, secret: "S", hidden: "H" },
+		{
+			/**
+			 * Answers what the value under it holds.
+			 * @param {object} t - The target.
+			 * @param {string|symbol} k - The key.
+			 * @param {object} r - The receiver.
+			 * @returns {*} What the key answers.
+			 */
+			get: (t, k, r) => Reflect.get(t, k, r)
+		}
+	)
+};

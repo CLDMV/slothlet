@@ -564,7 +564,7 @@ describe.each(matrix)("a view made in a run > $mode / $runtime / $attribution", 
 		api = null;
 	});
 
-	const build = async (rules = SPLIT.rules) => {
+	const build = async (rules = SPLIT.rules, warm = true) => {
 		api = await slothlet({
 			base: join(FIXTURE, "host"),
 			mode,
@@ -573,8 +573,10 @@ describe.each(matrix)("a view made in a run > $mode / $runtime / $attribution", 
 			permissions: { policy: "allow", caller: { attribution }, rules }
 		});
 		for (const name of ["owner", "moda", "modb"]) await api.slothlet.api.add(name, join(FIXTURE, name), { id: name });
-		for (const name of ["owner", "moda", "modb"]) await api[name];
-		for (const name of ["split", "snap"]) await api.owner[name];
+		if (warm) {
+			for (const name of ["owner", "moda", "modb"]) await api[name];
+			for (const name of ["split", "snap"]) await api.owner[name];
+		}
 		return api;
 	};
 
@@ -662,6 +664,29 @@ describe.each(matrix)("a view made in a run > $mode / $runtime / $attribution", 
 				expect(await api[reader].look(api.owner[name].toJSON())).toEqual(looks(SPLIT.denies[reader]));
 			}
 		});
+
+		it("reads a view made in a run nested in another as the module it reaches inside it and in the outer run may read it", async () => {
+			await build();
+			for (const [made, reader] of PAIRS) {
+				const view = await run(() =>
+					api.slothlet.context.run({ tag: "inner" }, async () => {
+						touch(source);
+						const madeHere = await api[made].make(name);
+						expect(await api[reader].look(madeHere)).toEqual(looks(left(reader, made, attribution)));
+						return madeHere;
+					})
+				);
+				expect(await api[reader].look(view)).toEqual(looks(left(reader, made, attribution)));
+			}
+		});
+
+		it("loads a module the view's flow reaches first and decides its data for the reader it hands the view to", async () => {
+			await build(undefined, false);
+			for (const [made, reader] of PAIRS) {
+				const got = await run(async () => api[made].pass(reader, name));
+				expect(got).toEqual(looks(left(reader, made, attribution)));
+			}
+		});
 	});
 
 	it("hands the host every member of what a module made in a run, under both attributions", async () => {
@@ -705,7 +730,8 @@ describe.each(matrix)(
 					rules: [
 						{ caller: "ra.**", target: "data.**.aOnly", effect: "deny" },
 						{ caller: "rb.**", target: "data.**.bOnly", effect: "deny" },
-						{ caller: "rb.**", target: "data.**.hidden", effect: "deny" }
+						{ caller: "rb.**", target: "data.**.hidden", effect: "deny" },
+						{ caller: "rb.**", target: "rootprim", effect: "deny" }
 					]
 				}
 			});
@@ -733,6 +759,233 @@ describe.each(matrix)(
 				expect(out.keys).toEqual(Object.keys(value));
 				expect(out.json).toBe(JSON.stringify(value));
 			}
+		});
+
+		it("leaves a root file's own primitive out of the root's JSON for a file the rules refuse it, however the view is made", async () => {
+			await build();
+			const answers = async () => {
+				// A view of the root one file made and handed to the other leaves the denied primitive out.
+				const handed = await api.ra.passRoot("rb");
+				expect(handed.keys).not.toContain("rootprim");
+				expect(JSON.parse(handed.json).rootprim).toBeUndefined();
+				// The file's own JSON text of the root leaves it out too, and the file allowed it reads it.
+				expect(JSON.parse(await api.rb.rootJson()).rootprim).toBeUndefined();
+				expect(JSON.parse(await api.ra.rootJson()).rootprim).toBe("S");
+			};
+			await answers();
+			await api.slothlet.context.run({}, answers);
+		});
+	}
+);
+
+describe.each(matrix)(
+	"the walk takes the data a run holds, and the view decides it > $mode / $runtime / $attribution",
+	({ mode, runtime, attribution }) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.shutdown?.();
+			api = null;
+		});
+
+		const build = async (rules) => {
+			api = await slothlet({
+				base: join(FIXTURE, "host"),
+				mode,
+				runtime,
+				silent: true,
+				permissions: { policy: "allow", caller: { attribution }, rules }
+			});
+			for (const name of ["owner", "moda", "modb"]) await api.slothlet.api.add(name, join(FIXTURE, name), { id: name });
+			for (const name of ["owner", "moda", "modb"]) await api[name];
+			for (const name of ["hooked", "counted", "virtual", "pxnode", "cfg2", "mt", "hosted", "acc", "accInh", "plain", "stored", "split"])
+				await api.owner[name];
+			return api;
+		};
+
+		const run = (fn) => api.slothlet.context.run({ tag: "w" }, fn);
+		const deny = (caller, target) => ({ caller, target, effect: "deny" });
+		// What `look` answers for a view over data: the members it reads that the data does not hold read as
+		// `undefined` and are not listed, and no member the data holds is named by `has` beyond these.
+		const lookOf = (read, keys, json) => ({
+			read: { a: undefined, aOnly: undefined, bOnly: undefined, hidden: undefined, deep: undefined, ...read },
+			has: { aOnly: false, bOnly: false },
+			keys,
+			json
+		});
+
+		it("refuses a read the getter a walk runs makes, as the module the walk runs it for is refused it", async () => {
+			await build([deny("moda.**", "owner.hooked.hidden")]);
+			// Outside a run and inside one, the callback's read throws while the walk runs the getter for the module
+			// serializing: nothing is allowed by path.
+			expect(answer(() => api.moda.hookRead())).toEqual({ threw: "PERMISSION_DENIED" });
+			expect(await run(async () => answer(() => api.moda.hookRead()))).toEqual({ threw: "PERMISSION_DENIED" });
+		});
+
+		it("leaves a getter the module serializing is refused out for every reader, and never runs it", async () => {
+			await build([deny("moda.**", "owner.counted.g")]);
+			const made = await run(async () => api.moda.make("counted"));
+			// The module making the view sees no getter, and the getter's own counter shows it never ran for it.
+			expect(await api.moda.look(made)).toEqual(lookOf({ hidden: "H" }, ["pub", "hidden"], '{"pub":1,"hidden":"H"}'));
+			expect(await api.moda.count()).toBe(0);
+			// A reader it is handed to sees no getter either: whoever makes the call counts, and it was refused.
+			expect(await api.modb.look(made)).toEqual(lookOf({ hidden: "H" }, ["pub", "hidden"], '{"pub":1,"hidden":"H"}'));
+		});
+
+		it("decides a getter member for the read of its path and the call of the object that holds it", async () => {
+			await build([deny("modb.**", "owner.counted:call")]);
+			const made = await api.moda.make("counted");
+			// The maker sees the getter's answer; a reader with the read but not the call of the holder does not.
+			expect(await api.moda.look(made)).toEqual(lookOf({ hidden: "H" }, ["pub", "hidden", "g"], '{"pub":1,"hidden":"H","g":"G"}'));
+			expect(await api.modb.look(made)).toEqual(lookOf({ hidden: "H" }, ["pub", "hidden"], '{"pub":1,"hidden":"H"}'));
+			// The reader's own walk of the node answers the same, and the getter never runs for it.
+			const before = await api.moda.count();
+			expect(await api.modb.json("owner.counted")).toBe('{"pub":1,"hidden":"H"}');
+			expect(await api.moda.count()).toBe(before);
+		});
+
+		it("leaves a getter of a class's prototype out for a reader the rules refuse the call of its holder", async () => {
+			await build([deny("modb.**", "owner.accInh:call")]);
+			const made = await api.moda.make("accInh");
+			expect(await api.modb.look(made)).toEqual(lookOf({ hidden: "H" }, ["pub", "hidden"], '{"pub":1,"hidden":"H"}'));
+		});
+
+		it("decides a member that is a module's own Proxy for the read of its path and the call of the object that holds it", async () => {
+			await build([deny("modb.**", "owner.pxnode:call")]);
+			const made = await api.moda.make("pxnode");
+			expect(await api.modb.look(made)).toEqual(lookOf({ a: 1 }, ["a"], '{"a":1}'));
+		});
+
+		it("ignores what a caller hands a toJSON beside its key, and fills none of its results map", async () => {
+			await build();
+			const got = await run(async () => api.moda.third("split"));
+			expect(got.size).toBe(0);
+			expect(await api.modb.look(got.value)).toEqual(looks(left("modb", "moda", attribution)));
+			const outside = api.moda.third("split");
+			expect(outside.size).toBe(0);
+		});
+
+		it("decides a Proxy's keys by path before Get runs, so a refused reader runs no trap of it", async () => {
+			await build([deny("moda.**", "owner.virtual.virt.0")]);
+			// Outside a run and inside one, the element the rules refuse is absent, and JSON writes null for it, as it
+			// writes null for an element that reads undefined.
+			expect(await api.moda.json("owner.virtual")).toBe('{"virt":[null]}');
+			expect(await run(async () => api.moda.json("owner.virtual"))).toBe('{"virt":[null]}');
+			// A module the rules do not name, and the host, are shown what the get trap answers.
+			expect(await api.modb.json("owner.virtual")).toBe('{"virt":["SECRET"]}');
+			expect(JSON.stringify(api.owner.virtual)).toBe('{"virt":["SECRET"]}');
+		});
+
+		it("refuses a member of a Proxy by its own path, whatever its descriptor or its get says", async () => {
+			await build([deny("moda.**", "owner.pxnode.p.secret")]);
+			// The node's snapshot, outside a run and inside one.
+			expect(await api.moda.json("owner.pxnode")).toBe('{"a":1,"p":{"b":2}}');
+			expect(await run(async () => api.moda.json("owner.pxnode"))).toBe('{"a":1,"p":{"b":2}}');
+			// The `toJSON` result, and reading the member off it.
+			expect(await api.moda.json("owner.cfg2")).toBe('{"a":1,"p":{"b":2}}');
+			const made = await api.moda.make("cfg2");
+			expect(await api.moda.look(made)).toEqual(lookOf({ a: 1 }, ["a", "p"], '{"a":1,"p":{"b":2}}'));
+		});
+
+		it("refuses a member of a Proxy in a toJSON result by its own path, decided before Get runs", async () => {
+			await build([deny("moda.**", "owner.cfg2.p.secret")]);
+			expect(await api.moda.json("owner.cfg2")).toBe('{"a":1,"p":{"b":2}}');
+			expect(await run(async () => api.moda.json("owner.cfg2"))).toBe('{"a":1,"p":{"b":2}}');
+		});
+
+		it("shows the members under a Proxy an exact deny on its own path leaves alone", async () => {
+			await build([deny("moda.**", "owner.pxnode.p")]);
+			// The deny covers the Proxy's own path alone: the members under it are shown, as a function's own path's deny
+			// leaves reads under it alone.
+			expect(await api.moda.json("owner.pxnode")).toBe('{"a":1,"p":{"secret":"SECRET","b":2}}');
+			expect(await run(async () => api.moda.json("owner.pxnode"))).toBe('{"a":1,"p":{"secret":"SECRET","b":2}}');
+		});
+
+		it("hides everything under a Proxy a path.** deny names", async () => {
+			await build([deny("moda.**", "owner.pxnode.p.**")]);
+			expect(await api.moda.json("owner.pxnode")).toBe('{"a":1,"p":{}}');
+			expect(await run(async () => api.moda.json("owner.pxnode"))).toBe('{"a":1,"p":{}}');
+		});
+
+		it("answers a method of a view with the view the object it returns stands for", async () => {
+			await build([deny("moda.**", "owner.mt.hidden")]);
+			// A method that returns the object it was called on hands back the view, so a cycle through it closes as plain
+			// JavaScript's does, and the members the reader may not read stay out of it.
+			const made = await api.moda.make("mt");
+			expect(answer(() => made.me().hidden)).toBeUndefined();
+			expect(answer(() => JSON.stringify(made.me()))).toBe('{"a":1}');
+			// Handed on, the reader it is passed to is answered as it may read it: the maker's refusal holds under
+			// `precise`, and the reader alone decides under `fast`.
+			const handed = await run(async () => api.moda.pass("modb", "mt"));
+			expect(handed.read.hidden).toBe(attribution === "precise" ? undefined : "H");
+		});
+
+		it("answers a method a run wrote at a node with the view the object it returns stands for", async () => {
+			await build([deny("modb.**", "owner.hosted.hidden")]);
+			const made = await run(async () => {
+				api.owner.hosted.me = function () {
+					return this;
+				};
+				return api.modb.make("hosted");
+			});
+			expect(answer(() => made.me().hidden)).toBeUndefined();
+			expect(answer(() => JSON.stringify(made.me()))).toBe('{"a":1}');
+		});
+
+		it("decides a nested node at the path of the node it stands for, for the reader that made the view", async () => {
+			await build([deny("modb.**", "owner.plain.hidden")]);
+			const made = await run(async () => {
+				api.owner.hosted.ref = api.owner.plain;
+				return api.modb.make("hosted");
+			});
+			// The nested node's members are decided where the node is named, not under the member that holds it: the
+			// member the rules refuse at the node's own path is absent, and the holder's own member is shown.
+			expect(await api.modb.look(made)).toEqual(
+				lookOf({ hidden: "H" }, ["a", "hidden", "ref"], '{"a":1,"hidden":"H","ref":{"a":1,"deep":{"x":1,"hidden":"H"}}}')
+			);
+		});
+
+		it("decides a nested node at the path of the node it stands for, for a reader it is handed to", async () => {
+			await build([deny("modb.**", "owner.plain.hidden")]);
+			const made = await run(async () => {
+				api.owner.hosted.ref = api.owner.plain;
+				return api.moda.make("hosted");
+			});
+			// Handed on, the nested node's members are decided where the node is named, for the reader it reaches too.
+			expect(await api.modb.look(made)).toEqual(
+				lookOf({ hidden: "H" }, ["a", "hidden", "ref"], '{"a":1,"hidden":"H","ref":{"a":1,"deep":{"x":1,"hidden":"H"}}}')
+			);
+		});
+
+		it("keeps a member a path through a nested node names, named where the node is not", async () => {
+			await build([deny("modb.**", "owner.hosted.ref.hidden")]);
+			const made = await run(async () => {
+				api.owner.hosted.ref = api.owner.plain;
+				return api.moda.make("hosted");
+			});
+			// The deny names the member under the route through the holder, not where the node is: the nested node's
+			// members are decided at its own path, so the member is shown, and the holder's own member is shown too.
+			expect(await api.modb.look(made)).toEqual(
+				lookOf({ hidden: "H" }, ["a", "hidden", "ref"], '{"a":1,"hidden":"H","ref":{"a":1,"deep":{"x":1,"hidden":"H"}}}')
+			);
+		});
+
+		it("answers a Proxy stored in a run as data to the walk and code to the view", async () => {
+			await build([deny("modb.**", "owner.stored.px.secret")]);
+			const made = await run(async () => {
+				api.owner.hosted.px = api.owner.stored.px;
+				return api.moda.make("hosted");
+			});
+			// The maker is handed the Proxy; the view over it decides each key by path, so the member the rules
+			// refuse is absent and the one allowed is shown.
+			expect(await api.modb.look(made)).toEqual(
+				lookOf({ hidden: "H" }, ["a", "hidden", "px"], '{"a":1,"hidden":"H","px":{"pub":1,"hidden":"H"}}')
+			);
+			// The refused key reads as absent, decided by path before any trap of the Proxy runs.
+			expect(made.px).toBeDefined();
+			expect(made.px.secret).toBeUndefined();
+			expect("secret" in made.px).toBe(false);
+			expect(JSON.stringify(made.px)).toBe('{"pub":1,"hidden":"H"}');
 		});
 	}
 );
