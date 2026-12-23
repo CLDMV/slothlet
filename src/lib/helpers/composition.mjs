@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T12:09:57-08:00 (1797970197)
+ *	@Last modified time: 2026-12-23T15:02:53+00:00 (1798038173)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,7 +53,6 @@ import {
 	concatLists,
 	filterList,
 	FunctionMethods,
-	functionToString,
 	Map,
 	mapEntriesToArray,
 	mapKeysToArray,
@@ -67,7 +66,6 @@ import {
 	Set,
 	Symbol,
 	setFrom,
-	StringMethods,
 	SetMethods,
 	setToArray,
 	WeakMap,
@@ -208,42 +206,114 @@ export function layerMethodOriginal(value) {
 	return typeof value === "function" ? WeakMapMethods.get(BOUND_ORIGINALS, value) : undefined;
 }
 
+/**
+ * The option a member's own render carries, naming the render to the nodes below it (see {@link layerMethodShown}).
+ * Node hands a hook the options its render was given, so the name reaches exactly the nodes of that render. Its
+ * value is an empty object: a module's hook that sees it learns nothing from it.
+ * @type {symbol}
+ * @private
+ */
+const RENDER = Symbol("slothlet.render");
+
+/**
+ * The node each render named by {@link RENDER} stands below, and the render that one is in.
+ * @type {WeakMap<object, {holder: object, outer: object|undefined}>}
+ * @private
+ */
+const RENDERS = new WeakMap();
+
+/** The original each display stand-in shows (see {@link sameMethodShown}). @type {WeakMap<object, Function>} */
 const SHOWN_ORIGINALS = new WeakMap();
 
 /**
- * A display-only stand-in for the original a layer's bound form stands for: what a print shows instead of the
- * original itself, so a reader of a node's print never holds the module's own function (#632, #2070). It prints
- * as the original does — the same kind (class or function), name and length, and the original's own enumerable
- * members — and is not the original. Nothing of the original runs: its members are read by descriptor, and a
- * print never calls the stand-in.
+ * A display stand-in for the original a layer's bound form stands for (#632, #2070): an object holding an inspect hook
+ * and nothing else, so nothing of the original leaves the node. The hook answers the text `util.inspect` gives the
+ * original, with the same options, read anew each time, in a render of its own that names the node it stands below: a
+ * member that leads back to that node ends there (see {@link holderRepeatShown}). Nothing of the original runs beyond
+ * what plain `util.inspect` runs of it: its getters only where inspect is asked to read them (`getters: true`).
  * @param {Function} original - The original function behind a bound form.
- * @returns {Function} The display stand-in.
+ * @param {object} holder - The wrapper of the node being printed.
+ * @returns {object} The display stand-in.
  * @package
  *
  * @example
- * layerMethodShown(layerMethodOriginal(layer.get)) === Map.prototype.get; // false
- * util.inspect(layerMethodShown(layerMethodOriginal(layer.get))); // "[Function: get]"
+ * util.inspect(layerMethodShown(layerMethodOriginal(layer.get), wrapper)); // "[Function: get]", as the member prints
  */
-export function layerMethodShown(original) {
-	let shown = WeakMapMethods.get(SHOWN_ORIGINALS, original);
-	if (shown !== undefined) return shown;
-	shown = StringMethods.startsWith(Reflect.apply(functionToString, original, []), "class") ? class {} : () => {};
-	Objects.defineProperty(shown, "name", { __proto__: null, value: original.name, writable: false, enumerable: false, configurable: true });
-	Objects.defineProperty(shown, "length", {
+export function layerMethodShown(original, holder) {
+	const shown = {};
+	Objects.defineProperty(shown, util.inspect.custom, {
 		__proto__: null,
-		value: original.length,
+		value: (depth, options) => {
+			const render = Objects.freeze({ __proto__: null });
+			WeakMapMethods.set(RENDERS, render, { holder, outer: options?.[RENDER] });
+			// Node hands a symbol option on to a hook only beside a string-keyed option it doesn't know.
+			try {
+				return util.inspect(original, { ...options, depth, slothlet: true, [RENDER]: render });
+			} finally {
+				// The name ends with its render: options a hook kept say nothing to a later print.
+				WeakMapMethods.delete(RENDERS, render);
+			}
+		},
 		writable: false,
 		enumerable: false,
-		configurable: true
+		configurable: false
 	});
-	const keys = Reflect.ownKeys(original);
-	for (let at = 0; at < keys.length; at++) {
-		const descriptor = Reflect.getOwnPropertyDescriptor(original, keys[at]);
-		if (descriptor === undefined || descriptor.enumerable !== true) continue;
-		Reflect.defineProperty(shown, keys[at], descriptor);
-	}
-	WeakMapMethods.set(SHOWN_ORIGINALS, original, shown);
+	Objects.freeze(shown);
+	WeakMapMethods.set(SHOWN_ORIGINALS, shown, original);
 	return shown;
+}
+
+/**
+ * The display stand-in a layer's bound form of a function shows as (see {@link layerMethodShown}), or undefined for
+ * anything else: the one function both the node's print and a view's print ask, so the rule stands once.
+ * @param {*} value - A value a print is about to show.
+ * @param {object} holder - The wrapper of the node being printed.
+ * @returns {object|undefined} The display stand-in, or undefined when the value is no layer's bound form of a function.
+ * @package
+ *
+ * @example
+ * boundFormShown(layer.get, wrapper); // the stand-in, or undefined for a value no layer bound
+ */
+export function boundFormShown(value, holder) {
+	if (!util.types.isProxy(value)) return undefined;
+	const original = layerMethodOriginal(value);
+	return typeof original === "function" ? layerMethodShown(original, holder) : undefined;
+}
+
+/**
+ * Whether two values are display stand-ins of one original (see {@link layerMethodShown}): they print the same.
+ * @param {*} one - A value.
+ * @param {*} other - Another.
+ * @returns {boolean} True for two stand-ins of the same function.
+ * @package
+ *
+ * @example
+ * sameMethodShown(layerMethodShown(fn, wrapper), layerMethodShown(fn, wrapper)); // true
+ */
+export function sameMethodShown(one, other) {
+	const original = WeakMapMethods.get(SHOWN_ORIGINALS, one);
+	return original !== undefined && original === WeakMapMethods.get(SHOWN_ORIGINALS, other);
+}
+
+/**
+ * What a node shows when the render asking it stands below one of the node's own function members, or undefined for
+ * any other.
+ * @param {object} holder - The node's wrapper.
+ * @param {object} [options] - The options the node's hook was asked with, which name the render.
+ * @returns {string|undefined} The cycle marker.
+ * @package
+ *
+ * @example
+ * holderRepeatShown(wrapper, util.inspect.defaultOptions); // undefined
+ */
+export function holderRepeatShown(holder, options) {
+	for (let render = options?.[RENDER]; render !== undefined;) {
+		const at = WeakMapMethods.get(RENDERS, render);
+		if (at === undefined) return undefined;
+		if (at.holder === holder) return options.stylize("[Circular *1]", "special");
+		render = at.outer;
+	}
+	return undefined;
 }
 
 /**

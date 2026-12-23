@@ -32,9 +32,9 @@ import { util, EventEmitter } from "#helpers/platform";
 import {
 	isCompositionLayer,
 	isRevokedProxy,
-	layerMethodOriginal,
-	layerMethodShown,
 	layerUnderlying,
+	boundFormShown,
+	holderRepeatShown,
 	VALUE_REVOKED
 } from "#helpers/composition";
 import { SlothletError } from "#errors";
@@ -3655,16 +3655,14 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		let memberRefused = false;
 		// A function member a layer hands out bound to the value under it (#632) is shown as the method it stands
 		// for (#2070), as plain JS shows the member: the bound form prints as `Proxy([Function …])`, where the
-		// member prints `[Function …]`. Nothing of the member runs: the bound form is read off the layer's own
-		// record, as a print reads. What the print holds is a display stand-in for the original, never the
-		// original itself — a reader of the print may not take the module's own function out of it (#632).
-		const shownMemberValue = (value) => {
-			if (util.types.isProxy(value)) {
-				const original = layerMethodOriginal(value);
-				if (typeof original === "function") return layerMethodShown(original);
-			}
-			return value;
-		};
+		// member prints `[Function …]`. What the print holds is a display stand-in closed to change, whose own
+		// inspect hook shows the original the way plain JS shows it — never the original itself, and nothing of
+		// the member copied, cached or shared; a reader of the print may not take the module's own function out
+		// of it (#632). The stand-in's render names the node it stands below, so a member that leads back to the
+		// node being printed ends there (see holderRepeatShown, #2070). Nothing of the member runs for the print
+		// beyond what plain util.inspect runs of it: the bound form is read off the layer's own record, and the
+		// original's getters run only where inspect is asked to read them.
+		const shownMemberValue = (value) => boundFormShown(value, shownInner) ?? value;
 		const shownMember = (target, key) => {
 			try {
 				let descriptor = Reflect.getOwnPropertyDescriptor(view, key);
@@ -3916,6 +3914,10 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		// the closing closed prints wrapped, as Node shows a hook-less proxy's target (#1192) — over what the
 		// reader may read of it, member by member, as before; the child's own shell is not this reader's.
 		value: (depth, options, inspect = util.inspect) => {
+			// A render that stands below one of this node's own function members asked this node again: it ends here,
+			// as plain JS's cycle check answers the repeat (see holderRepeatShown, #2070).
+			const repeat = holderRepeatShown(inner, options);
+			if (repeat !== undefined) return repeat;
 			if (Reflect.isExtensible(child)) return inspect(shown(), depth === undefined ? { ...options } : { ...options, depth });
 			if (inner.____slothlet?.handlers?.permissionManager?.isEnabled?.())
 				return takenAnswer(inner, { wrapper: capturedCaller, ceiling }, [depth, options, inspect], shownClosed);

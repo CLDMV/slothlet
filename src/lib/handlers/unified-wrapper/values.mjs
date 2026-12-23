@@ -38,8 +38,10 @@ import {
 	layerForwards,
 	layerHeldKeys,
 	layerMethodOriginal,
-	layerMethodShown,
 	layerUnderlying,
+	boundFormShown,
+	holderRepeatShown,
+	sameMethodShown,
 	copySourceOf,
 	VALUE_REVOKED
 } from "#helpers/composition";
@@ -3865,6 +3867,10 @@ function membersOnInstance(members, impl) {
 }
 
 function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModule(), asText = forModule) {
+	// A render that stands below one of this node's own function members asked this node again: it ends here, as
+	// plain JS's cycle check answers the repeat (see holderRepeatShown, #2070).
+	const repeat = holderRepeatShown(wrapper, args[1]);
+	if (repeat !== undefined) return repeat;
 	if (asText) return textAnswer(wrapper, args, () => shownValue(wrapper, args, forModule, asText));
 	return shownValue(wrapper, args, forModule, asText);
 }
@@ -4073,8 +4079,14 @@ function shownMembersUnchanged(cached, members) {
 	if (keys.length !== cached.keys.length) return false;
 	for (let ofIndex = 0; ofIndex < keys.length; ofIndex++) {
 		const key = keys[ofIndex];
-		// `Objects.is`, so a member holding NaN compares equal to itself, as the render shows it (#1275).
-		if (key !== cached.keys[ofIndex] || !Objects.is(members[key], cached.values[key])) return false;
+		// `Objects.is`, so a member holding NaN compares equal to itself, as the render shows it (#1275). Two display
+		// stand-ins of one original compare equal too: each ask of a function member builds its own, and the render
+		// holds the member by the one it shows (see sameMethodShown, #2070).
+		if (
+			key !== cached.keys[ofIndex] ||
+			(!Objects.is(members[key], cached.values[key]) && !sameMethodShown(members[key], cached.values[key]))
+		)
+			return false;
 	}
 	return true;
 }
@@ -4117,12 +4129,16 @@ function inspectMemberShown(wrapper, value, context = null) {
 	}
 	// A function member a composition layer hands out bound to the value under it (#632) is shown as the method
 	// it stands for (#2070), as plain JS shows the member: the bound form prints as `Proxy([Function …])`, where
-	// the member prints `[Function …]`. Nothing of the member runs: the bound form is read off the layer's own
-	// record, as a print reads.
-	if (util.types.isProxy(source)) {
-		const original = layerMethodOriginal(source);
-		if (typeof original === "function") return layerMethodShown(original);
-	}
+	// the member prints `[Function …]`. What the print holds is a display stand-in closed to change, whose own
+	// inspect hook shows the original the way plain JS shows it — never the original itself, and nothing of the
+	// member copied, cached or shared. The stand-in's render names the node it stands below, so a member that
+	// leads back to the node being printed ends there (see holderRepeatShown); and two asks of one member build
+	// stand-ins the render holds as the same member (see sameMethodShown), so the node stays recognised as the
+	// one being printed. Nothing of the member runs for the print beyond what plain util.inspect runs of it:
+	// the bound form is read off the layer's own record, and the original's getters run only where inspect is
+	// asked to read them.
+	const shown = boundFormShown(source, wrapper);
+	if (shown !== undefined) return shown;
 	// A plain data value only: a class instance's member read is the node it reads as already (#1375), and a Proxy's
 	// display is its own (#1285).
 	if (source === null || typeof source !== "object" || util.types.isProxy(source)) return value;
