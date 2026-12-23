@@ -114,7 +114,7 @@ import {
 	declaresPrivate,
 	anyRunOpen
 } from "#helpers/run-snapshot";
-import { IN_BUILD, INSTANCE_FIELD, RUN_COPY, RUN_SELF, viewRunRecord } from "#helpers/flow-stores";
+import { IN_BUILD, INSTANCE_FIELD, RUN_CLOSED, RUN_COPY, RUN_PROTOTYPE, RUN_SELF, viewRunRecord } from "#helpers/flow-stores";
 import { segmentsOf } from "#helpers/segments";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
@@ -4462,8 +4462,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	// now. The view holds the tree its run started on instead, which it may hold — it holds the instance all the same.
 	const startRoot = snap?.root ?? null;
 	const run = {
-		// parent path key → (member → the change the run made there)
+		// The run's changes to members, by what they were made on (see holderOf): an object the run reached (a node's
+		// wrapper, an object the run or a run it is opened in holds) → (member → the change), and, for what has no object
+		// behind it (the root, a namespace only the run wrote), its path key → (member → the change). Keyed by the
+		// object, a change goes with the object wherever a key or a variable holds it, as plain JS keeps one object.
 		entries: new Map(),
+		objectEntries: new WeakMap(),
+		// Whether the run kept a change through a key other than the object's own path (see untouched).
+		aliased: false,
 		// the changes, in the order made
 		log: [],
 		// path key → names below it that the run's changes reach (namespaces only the run wrote)
@@ -4484,12 +4490,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		nsEntries: new Map(),
 		// namespace path key → (what a view reads through → the view)
 		nsViews: new Map(),
-		// path key → the prototype the run gave the node there
-		protos: new Map(),
-		// path key → the node the run closed there and the view that closed it (see closedAt)
-		closes: new Map(),
-		// path key → the run's own copy of the array the node there holds, once the run changed it
+		// the run's own copy of an array, once the run changed it, by what it was made of (see holderOf)
 		arrays: new Map(),
+		objectArrays: new WeakMap(),
 		// array copy → the tick of the run's clock it was made at (see `outerHeld`)
 		arraysMade: new WeakMap(),
 		// object `new` made through a view → the run's view of it (see constructedView)
@@ -4574,12 +4577,39 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	};
 	const keyOf = (parts) => ArrayMethods.join(parts, RUN_PATH_SEPARATOR);
 	/**
-	 * What a view of the node at a path stands for, the same for every view of it whoever read it: the node's wrapper,
-	 * or what the view reads through when that is no node (an object the run wrote, a namespace only the run wrote).
+	 * What a view's changes are kept by: the object it reads through, not the path it was reached at. A node's wrapper
+	 * for a node (of the instance, or of a tree a run this one is opened in built), the object itself for any other object
+	 * (one the run, or a run this one is opened in, holds), followed through the views of the runs this one is opened in
+	 * to the object they stand for. Only what has no object behind it is kept by its path: the root, a namespace only the
+	 * run wrote, and a stand-in for a node not loaded yet (the node it stands for is known by its path until it loads).
+	 * @param {string[]} parts - The view's path.
 	 * @param {*} real - What the view reads through.
-	 * @returns {*} The node.
+	 * @returns {object|string} The holder.
 	 */
-	const nodeOfView = (real) => (real === undefined ? run : (nodeWrapperOf(real) ?? real));
+	const holderOf = (parts, real) => {
+		if (real === undefined || (parts.length === 0 && real === parentSelf)) return keyOf(parts);
+		let base = unwrapSelfView(real);
+		while (base !== null && (typeof base === "object" || typeof base === "function") && WeakMapMethods.has(RUN_VIEW_REALS, base))
+			base = unwrapSelfView(WeakMapMethods.get(RUN_VIEW_REALS, base));
+		if (base === null || (typeof base !== "object" && typeof base !== "function") || isLazyStandIn(base)) return keyOf(parts);
+		return nodeWrapperOf(base) ?? base;
+	};
+	/**
+	 * Whether a holder is reached at a path other than its own: a node reached through a key, or any object the run keeps
+	 * changes to (see untouched).
+	 * @param {object|string} holder - The holder.
+	 * @param {string[]} parts - The path the change was made through.
+	 * @returns {boolean} True when it is.
+	 */
+	const reachedElsewhere = (holder, parts) => {
+		if (typeof holder === "string") return false;
+		const own = holder.____slothletInternal?.apiPath;
+		return typeof own !== "string" || own !== ArrayMethods.join(parts, ".");
+	};
+	const heldIn = (paths, objects, holder) =>
+		typeof holder === "string" ? MapMethods.get(paths, holder) : WeakMapMethods.get(objects, holder);
+	const holdIn = (paths, objects, holder, value) =>
+		typeof holder === "string" ? MapMethods.set(paths, holder, value) : WeakMapMethods.set(objects, holder, value);
 	/**
 	 * Whether a node belongs to the tree a run above this one built of its own (see `Slothlet#ownTree`): a run opened in
 	 * a run that has a tree reads that tree's nodes as the instance's, so one of them stored under a key is a reference as
@@ -4645,17 +4675,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		return path === undefined ? undefined : viewAt(splitText(path, "."), node, false, isHost);
 	};
 	/**
-	 * The view that closed the node at a path in the run, when the run closed that node there: every view of the node
-	 * reads it closed as that view holds it (a run opened in this one, as of its own start). A node the run put at the
-	 * path after it closed another is not closed by that.
-	 * @param {string} key - The path key.
-	 * @param {*} real - What a view of the node there reads through.
+	 * The view that closed the object a view reads through, when the run closed it: every view of the object reads it
+	 * closed as that view holds it (a run opened in this one, as of its own start). The close is kept under the
+	 * object's own record (see `keep`), so whoever reads through the object reads it closed, at its path or at a key
+	 * that holds it.
+	 * @param {object|string} holder - What the asking view's changes are kept by (see `holderOf`).
 	 * @returns {object|Function|undefined} The view.
 	 */
-	const closedAt = (key, real) => {
-		const closes = outerHeld(run.closes);
-		const held = closes === undefined ? undefined : MapMethods.get(closes, key);
-		return held !== undefined && held.node === nodeOfView(real) ? held.view : undefined;
+	const closedAt = (holder) => {
+		const members = outerHeld(heldIn(run.entries, run.objectEntries, holder));
+		const held = members === undefined ? undefined : MapMethods.get(members, RUN_CLOSED);
+		return held === undefined ? undefined : held.view;
 	};
 	/**
 	 * Keep a change the run made.
@@ -4664,18 +4694,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * @param {object} change - The change as the node's trap handed it.
 	 * @returns {boolean} True.
 	 */
-	const keep = (parts, prop, change) => {
+	const keep = (parts, prop, change, holder = keyOf(parts)) => {
 		if (change.parts) {
-			parts = listCopy(change.parts, 0, change.parts.length - 1);
+			const moved = listCopy(change.parts, 0, change.parts.length - 1);
+			// A change the node made at another path than the view's is kept by that path.
+			if (keyOf(moved) !== keyOf(parts)) holder = keyOf(moved);
+			parts = moved;
 			prop = change.parts[change.parts.length - 1];
 		}
-		const key = keyOf(parts);
-		let members = MapMethods.get(run.entries, key);
+		let members = heldIn(run.entries, run.objectEntries, holder);
 		if (members === undefined) {
 			members = new Map();
-			MapMethods.set(run.entries, key, members);
+			holdIn(run.entries, run.objectEntries, holder, members);
 		}
-		const entry = { __proto__: null, ...change, parts, prop, tick: ++RUN_CHANGE_TICK };
+		if (!run.aliased && reachedElsewhere(holder, parts)) run.aliased = true;
+		const entry = { __proto__: null, ...change, parts, prop, holder, tick: ++RUN_CHANGE_TICK };
 		// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
 		if (snap !== null) beforeChange(snap, members, shallowCopy);
 		MapMethods.set(members, prop, entry);
@@ -4717,7 +4750,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const key = keyOf(parts);
 		const readingNow = () => slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID)?.currentWrapper ?? NO_READER;
 		// A node the run closed reads as the view that closed it holds it (#1133).
-		const shut = closedAt(key, real);
+		const shut = closedAt(holderOf(parts, real));
 		if (shut !== undefined) return shut;
 		const views = host ? run.hostViews : run.views;
 		const synthetic = host ? run.hostSynthetic : run.synthetic;
@@ -4798,9 +4831,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// The framework's own inspect member the shell starts with (see runViewShell): what a closing drops, unless the
 		// closing took the value's own over it (#1166).
 		const frameworkInspect = Reflect.getOwnPropertyDescriptor(shell, INSPECT_KEY)?.value;
+		// What the view's changes are kept by: the object it reads through (see holderOf).
+		const holder = holderOf(parts, real);
 		const own = (prop) => {
 			// A run opened in this one reads what this one had written when it opened (see readThroughOuter).
-			const members = outerHeld(MapMethods.get(run.entries, key));
+			const members = outerHeld(heldIn(run.entries, run.objectEntries, holder));
 			return members === undefined ? undefined : MapMethods.get(members, prop);
 		};
 		const below = (prop) => {
@@ -5023,7 +5058,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const node = treeNode();
 				if (node !== null && !Reflect.isExtensible(node)) mirrorNode(node);
 			} else {
-				const other = closedAt(key, real);
+				const other = closedAt(holder);
 				if (other !== undefined && other !== view) syncShell(other);
 				if (Reflect.isExtensible(shell) && contentClosed()) closeContent();
 			}
@@ -5034,9 +5069,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * answers as (see closed). The content's closing is not the run's (#1166).
 		 * @returns {boolean} True when the run closed it.
 		 */
-		const shutByRun = () => closedAt(key, real) !== undefined;
+		const shutByRun = () => closedAt(holder) !== undefined;
 		// The run's own copy of the array, once the run changed it: every view of the node at this path reads it.
-		const arrayCopy = () => (arrayView ? outerHeld(MapMethods.get(run.arrays, key), true) : undefined);
+		const arrayCopy = () => (arrayView ? outerHeld(heldIn(run.arrays, run.objectArrays, holder), true) : undefined);
 		// Whether the run's copy of the array answers for `prop`: its elements and `length`, and any member it holds.
 		const copyAnswers = (copy, prop) => copy !== undefined && (Objects.hasOwn(copy, prop) || isArrayIndexKey(prop));
 		/**
@@ -5044,7 +5079,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {Array<*>} The copy.
 		 */
 		const takeArrayCopy = () => {
-			let copy = MapMethods.get(run.arrays, key);
+			let copy = heldIn(run.arrays, run.objectArrays, holder);
 			if (copy === undefined) {
 				copy = [];
 				// Copied from what the run reads: the array as of the run's start, when the instance changed it since.
@@ -5061,7 +5096,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					else if (version === null && Reflect.getOwnPropertyDescriptor(real, name) !== undefined) copy[index] = Reflect.get(real, name);
 				}
 				copy.length = length;
-				MapMethods.set(run.arrays, key, copy);
+				holdIn(run.arrays, run.objectArrays, holder, copy);
 				if (snap !== null) WeakMapMethods.set(run.arraysMade, copy, snap.clock);
 			}
 			return copy;
@@ -5474,10 +5509,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			WeakMapMethods.set(ACTING_FUNCTION_RUNS, fn, record);
 			return fn;
 		};
-		// The prototype the run gave the node, if it gave one.
+		// The prototype the run gave the object, if it gave one: kept in the object's own record (see `keep`), so it
+		// answers at the node's path and at a key that holds it alike, as of a run opened in this one's start.
 		const given = () => {
-			const protos = outerHeld(run.protos);
-			return MapMethods.has(protos, key) ? { prototype: MapMethods.get(protos, key) } : null;
+			const members = outerHeld(heldIn(run.entries, run.objectEntries, holder));
+			const held = members === undefined ? undefined : MapMethods.get(members, RUN_PROTOTYPE);
+			return held === undefined ? null : { prototype: held.prototype };
 		};
 		/**
 		 * Hold a read of what the run wrote at `prop` to the read rules of the member it stands in for: the member read
@@ -5998,7 +6035,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return done;
 				}
 				// Made on what the view that closed the node holds, as the language makes it on a closed object.
-				const other = closedAt(key, real);
+				const other = closedAt(holder);
 				if (other !== undefined && other !== view) {
 					const done = apply(other);
 					syncShell(other);
@@ -6148,9 +6185,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// A node the run wrote is the run's own: the change is made on it, by its own checks.
 			if (local && real !== undefined) {
 				refuseRunProxyChange(real);
-				return apply(real);
+				// A run opened in this one keeps the change in its own record: the node checks it and makes none (see runWrite).
+				if (delegatedRunSink === null || nodeWrapperOf(real) == null) return apply(real);
 			}
-			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
+			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made, holder));
 			// A value the run stores under a key of its own or of a node (#1567, #1577, #1580) that is one of the instance's
 			// nodes, or a view of one (this run's or a run's this one is opened in), is a reference to it, kept as one (see
 			// keep): the entry keeps the node, and the key reads as the run's view of the node at its own path (see
@@ -6366,21 +6404,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const keepHere = sink === undefined;
 			sink ??= (made) => {
 				if (made.op === "prototype") {
-					// A run opened in this one reads the prototypes this one gave as they were when it opened.
-					if (snap !== null) beforeChange(snap, run.protos, shallowCopy);
-					MapMethods.set(run.protos, key, made.prototype);
-					// Kept in the order made, for the tree the run gets later (see run.adopted).
-					listPush(run.log, {
-						__proto__: null,
-						op: "prototype",
-						parts: listCopy(parts),
-						prop: null,
-						prototype: made.prototype,
-						tick: ++RUN_CHANGE_TICK
-					});
+					// A run opened in this one reads the prototypes this one gave as they were when it opened: the change is
+					// kept in the object's own record, which `keep` versions for it, and answers at the node's path and at a
+					// key that holds the object alike (see given).
+					keep(parts, RUN_PROTOTYPE, { __proto__: null, op: "prototype", prototype: made.prototype }, holder);
 				} else if (made.op === "close" && !local && parts.length !== 0) {
-					// Kept in the order made, for the tree the run gets later (see run.adopted, #1133).
-					listPush(run.log, { __proto__: null, op: "close", parts: listCopy(parts), prop: null, tick: ++RUN_CHANGE_TICK });
+					// Kept in the order made, for the tree the run gets later (see run.adopted, #1133): kept in the object's
+					// own record, so every view of the object reads it closed (see closedAt).
+					keep(parts, RUN_CLOSED, { __proto__: null, op: "close", view }, holder);
 				}
 				return true;
 			};
@@ -7079,7 +7110,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								keys = listed;
 							}
 							if (!forked()) {
-								const members = outerHeld(MapMethods.get(run.entries, key));
+								const members = outerHeld(heldIn(run.entries, run.objectEntries, holder));
 								if (members !== undefined) {
 									for (const entry of mapValues(members)) {
 										if (entry.op === "delete") SetMethods.delete(keys, entry.prop);
@@ -7282,13 +7313,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							}
 							Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
 							dropInspectKey();
-							const done = Reflect.preventExtensions(shell);
-							if (!forked()) {
-								// A run opened in this one reads the nodes this one closed as they were when it opened.
-								if (snap !== null) beforeChange(snap, run.closes, shallowCopy);
-								MapMethods.set(run.closes, key, { __proto__: null, node: nodeOfView(real), view });
-							}
-							return done;
+							// The closing is kept by `nodeChange` above, in the object's own record: every view of the object
+							// reads it closed (see closedAt), and the tree the run gets later replays it (see run.adopted).
+							return Reflect.preventExtensions(shell);
 						}
 					},
 					!host
@@ -7316,8 +7343,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (snap.copyList.length !== 0) return false;
 			// What the run wrote is looked at first: it costs the records of the run, where reading the node's tree costs
 			// the tree.
+			// A change kept through a key other than its object's own path may lie below this node by no path of the run's.
+			if (run.aliased) return false;
+			if (heldIn(run.entries, run.objectEntries, holder) !== undefined || heldIn(run.arrays, run.objectArrays, holder) !== undefined)
+				return false;
 			const under = `${key}${RUN_PATH_SEPARATOR}`;
-			const helds = [run.entries, run.below, run.protos, run.closes, run.arrays, run.synthetic, run.nsEntries];
+			const helds = [run.entries, run.below, run.arrays, run.synthetic, run.nsEntries];
 			for (let index = 0; index < helds.length; index++) {
 				for (const name of mapKeys(helds[index])) if (key === "" || name === key || StringMethods.startsWith(name, under)) return false;
 			}
@@ -7440,9 +7471,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (viewForked() || borrowedHere() || WeakMapMethods.has(RUN_OF_VIEW, real) || snapshotOf() !== null) return false;
 			// A name the run created below, a prototype it set, a closing, an array change, a synthetic or namespace
 			// member, at the node or below it, is answered by the view's own walk: the serializer's answer plus the
-			// node's write entries does not cover it.
+			// node's write entries does not cover it. Anything the run holds for the object itself — a member, a
+			// prototype, a closing — is in the object's own record (see `keep`), which the serializer's answer does
+			// not carry, so the walk answers whenever it holds anything (run-per-object-design.md section 2.7).
+			if (
+				run.aliased ||
+				heldIn(run.entries, run.objectEntries, holder) !== undefined ||
+				heldIn(run.arrays, run.objectArrays, holder) !== undefined
+			)
+				return false;
 			const under = `${key}${RUN_PATH_SEPARATOR}`;
-			const helds = [run.below, run.protos, run.closes, run.arrays, run.synthetic, run.nsEntries];
+			const helds = [run.below, run.arrays, run.synthetic, run.nsEntries];
 			for (let index = 0; index < helds.length; index++) {
 				for (const name of mapKeys(helds[index])) if (key === "" || name === key || StringMethods.startsWith(name, under)) return false;
 			}
@@ -7474,7 +7513,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			// What the run wrote at the node answers as the view's own read of it does, and one this reader may not
 			// read is left out, as the node's serializer leaves one out.
-			const members = outerHeld(MapMethods.get(run.entries, key));
+			const members = outerHeld(heldIn(run.entries, run.objectEntries, holder));
 			let written = null;
 			if (members !== undefined) {
 				written = setFrom([]);
