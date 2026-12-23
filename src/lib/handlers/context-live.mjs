@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:10:44-08:00 (1797804644)
+ *	@Last modified time: 2026-12-23T02:18:08-08:00 (1798021088)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,6 +28,7 @@ import { combineCeilings, internals as trustedRootInternals } from "#handlers/tr
 import {
 	forgetInstanceWeakly,
 	GENERATION_RECORD,
+	HOST_RUN_STORE,
 	holdInstanceWeakly,
 	holdRunWorkOnce,
 	hostKeepsMadeIn,
@@ -1250,7 +1251,7 @@ export class LiveContextManager {
 						promiseFlow.stamp(
 							promise,
 							held !== undefined
-								? (held.__promiseRecord ??= { flow, starter: null, store: held })
+								? (held.__promiseRecord ??= { flow, starter: null, store: held, hostStarted: held[HOST_RUN_STORE] === true })
 								: counted !== null
 									? { flow, starter: null, store: undefined, generation: counted }
 									: flow
@@ -1306,7 +1307,7 @@ export class LiveContextManager {
 						promiseFlow.stamp(
 							promise,
 							held !== undefined
-								? (held.__promiseRecord ??= { flow, starter: null, store: held })
+								? (held.__promiseRecord ??= { flow, starter: null, store: held, hostStarted: held[HOST_RUN_STORE] === true })
 								: counted !== null
 									? { flow, starter: null, store: undefined, generation: counted }
 									: flow

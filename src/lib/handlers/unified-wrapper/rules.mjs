@@ -872,14 +872,31 @@ function assertOwnedWriteAt(wrapper, parts) {
 	if (!slothlet.handlers.apiManager.writeChecked(parts)) return;
 	// The executing call's identity, never the store's own caller field: under the live runtime that field
 	// names whichever call entered last, which is not who is running once calls overlap.
-	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	let identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 	// Code the live runtime cannot attribute to one of several suspended calls is module code with no
 	// owner to check against: refused, rather than handed the host's standing.
 	if (identity?.unresolved) {
 		throw new wrapper.____SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 	}
-	const caller = identity?.currentWrapper;
-	if (!caller) return;
+	let caller = identity?.currentWrapper;
+	if (!caller) {
+		// Code no call of its own is running made this write: whose it is, the frames tell, the way they do for
+		// that code's reads and calls (#1979) — a callback the host runs that a module supplied, or a module's
+		// code no call accounts for, writes as that module, checked as an owned write, every write told by the
+		// stack it runs in, so no write is ever held to a definer another code's write resolved. The host's own
+		// code is told by its frames first (see {@link hostCodeStart}): it resolves no definer, and its writes
+		// are checked no further.
+		const stack = readNearStack();
+		if (hostCodeStart(slothlet.instanceID, stack) === true) return;
+		// The code writing is told by its frames the way the read and call gates tell code that runs with no
+		// call of its own (#1524, #661) — the same resolution, made here, where a run's view reads and writes
+		// through its own stored identity and so no gate of its flow ran to name a caller.
+		const held = {};
+		const definer = hostRunDefiner(slothlet, false, null, held, identity, stack);
+		if (!definer) return;
+		identity = { currentWrapper: definer, ceiling: held.ceiling ?? undefined };
+		caller = definer;
+	}
 	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597).
 	for (let ofIndex = 0, ofList = concatLists([caller], identityCeilings(identity)); ofIndex < ofList.length; ofIndex++) {
 		const writer = ofList[ofIndex];
@@ -1184,7 +1201,9 @@ function resolveEnforcedCaller(wrapper, ctxOverride, kept = null, preResolved = 
 	if (identity?.unresolved && identity.unaccounted && !kept && !preResolved && ctxOverride === undefined) {
 		const held = {};
 		const definer = hostRunDefiner(wrapper.____slothlet, false, null, held, identity);
-		if (definer) identity = { currentWrapper: definer, callerWrapper: identity.callerWrapper, ceiling: held.ceiling ?? undefined };
+		if (definer) {
+			identity = { currentWrapper: definer, callerWrapper: identity.callerWrapper, ceiling: held.ceiling ?? undefined };
+		}
 	}
 	if (identity?.unresolved) {
 		if (!kept || !identity.unaccounted) return { verdict: "deny", identity, ctx };
@@ -1203,7 +1222,9 @@ function resolveEnforcedCaller(wrapper, ctxOverride, kept = null, preResolved = 
 		// points (the checks above are straight-line reads of the identity's fields), so the definer read takes
 		// it instead of resolving who is calling once more.
 		const definer = hostRunDefiner(wrapper.____slothlet, false, null, held, identity);
-		if (definer) identity = { ...identity, currentWrapper: definer, ceiling: held.ceiling ?? undefined };
+		if (definer) {
+			identity = { ...identity, currentWrapper: definer, ceiling: held.ceiling ?? undefined };
+		}
 	}
 	const callerWrapper = identity?.currentWrapper;
 	if (!callerWrapper) {
@@ -1623,10 +1644,12 @@ function frontsLiveValue(wrapper) {
  *   code is held to.
  * @param {object|undefined|null} [identityRead=null] - The caller identity a read moments before resolved, in the same
  *   synchronous flow (see resolveEnforcedCaller); taken instead of resolving who is calling again.
+ * @param {Iterable<object>|null} [stack=null] - The stack, when already read a moment before in the same step (see
+ *   `readNearStack`); read here when none is handed in, so a check that reads it twice captures it once.
  * @returns {object|null} The definer's wrapper.
  * @private
  */
-function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = resolved, identityRead = null) {
+function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = resolved, identityRead = null, stack = null) {
 	const contextManager = slothlet?.contextManager;
 	if (!contextManager?.runInContext || !slothlet.handlers?.permissionManager?.isEnabled?.()) return null;
 	if (slothlet.config?.permissions?.caller?.provenance === false) return null;
@@ -1643,15 +1666,16 @@ function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = r
 	if (identity?.unresolved && !(identity.unaccounted && (unaccounted || calledByHost(slothlet.instanceID)))) return null;
 	// The host's own code started it, told by the scripts on the stack alone: no frame is converted for a file placed already.
 	if (!identity?.pinnedToHost && hostStartedByNames(slothlet.instanceID, hostRunDefiner)) return null;
-	const stack = readNearStack();
+	// The stack a caller read a moment before in the same step is taken as it is; read here when none is handed in.
+	const near = stack ?? readNearStack();
 	// The host's code: run as the host only where the host started it. Host code a module's code called runs as far as that
 	// code may (#717, #726), told by the frames further out (see hostCodeStart); code pinned to the host stays the host's.
 	if (!identity?.pinnedToHost) {
-		const started = hostCodeStart(slothlet.instanceID, stack);
+		const started = hostCodeStart(slothlet.instanceID, near);
 		if (started === true) return null;
 		if (started.caller !== null) return started.caller.____slothlet === slothlet ? started.caller : null;
 	}
-	const definer = frameDefiner(contextManager.runningInstanceID?.() ?? null, stack);
+	const definer = frameDefiner(contextManager.runningInstanceID?.() ?? null, near);
 	// Code of a file several running instances hold, with nothing naming which of them is running, or code at a file of
 	// theirs running in a script that is not the file's: it names some module's file, so it is not run as the host's.
 	if (definer?.shared || definer?.foreign) {
