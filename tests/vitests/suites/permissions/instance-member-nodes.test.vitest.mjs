@@ -469,6 +469,19 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 		});
 	});
 
+	// The listing's key order is plain JavaScript's: a member the node's value holds as its own lists where the value
+	// puts it, in the value's own order, whatever order the wrapper made its members in — the members the node and the
+	// plain instance share, in the instance's own order (the JSON of the node walks the same keys).
+	describe.each(nodes)("the listing's key order, $name", (layout) => {
+		it("lists the members the plain instance lists in the instance's own order", async () => {
+			const api = await boot(config);
+			const node = await nodeAt(api, layout.node);
+			const own = Object.keys(makeK());
+			expect(Object.keys(node).filter((key) => own.includes(key))).toEqual(own);
+			await api.slothlet.shutdown();
+		});
+	});
+
 	describe("hooks and caller", () => {
 		it.each(nodes)("a wide before hook fires for a member's call, $name", async (layout) => {
 			const path = layout.node.join(".");
