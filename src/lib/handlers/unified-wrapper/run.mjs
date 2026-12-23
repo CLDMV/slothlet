@@ -4631,92 +4631,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const path = ArrayMethods.join(names, ".");
 		return path === "" || StringMethods.includes(path, "Symbol(") ? undefined : path;
 	};
-	// The nodes a walk of referenceView is resolving now: a key holding the node at its own path answers the node's view
-	// as any read there does, and never walks to itself again.
-	const referenceWalks = new Set();
-	// The views a walk of referenceView resolved, by the path they stand at (a host's reading apart from the run's), and the
-	// names kept on each path key they lie on, so a change the run makes at a path drops what was resolved through it.
-	const referenceViews = new Map();
-	const referenceOn = new Map();
-	// The same views by the node they were resolved for (the host's apart): a read of a key holding the node finds its view
-	// without making its path again, until the run changes the path or one above it.
-	const referenceByNode = new WeakMap();
-	const referenceByHostNode = new WeakMap();
 	/**
-	 * Drop the views resolved through a path the run changed: a change at a path, or above it, may leave another node there.
-	 * @param {string[]} parts - The path of the node changed.
-	 * @param {string|symbol|null} prop - The member, null for the node itself.
-	 * @returns {void}
-	 */
-	const dropReferences = (parts, prop) => {
-		if (referenceViews.size === 0 || typeof prop === "symbol") return;
-		const on = keyOf(prop === null ? parts : concatLists(parts, [prop]));
-		const names = MapMethods.get(referenceOn, on);
-		if (names === undefined) return;
-		MapMethods.delete(referenceOn, on);
-		for (const name of setValues(names)) {
-			const kept = MapMethods.get(referenceViews, name);
-			if (kept !== undefined) kept.live = false;
-			MapMethods.delete(referenceViews, name);
-		}
-	};
-	/**
-	 * The run's view of a node at the node's own path, as the run's `self` reads it there (#1567, #1577, #1580): what a
-	 * key the run stored a reference to the node under reads, so the key and the node's path are the same node in the
-	 * run, with the same changes, and a change made through the key is judged at the node's path, as plain JS makes the
-	 * two the same object. Undefined when the run's `self` holds another value at that path now (the run replaced or
-	 * removed the node there since) or the node has no path of its own: a view at the key reads it through. A view
-	 * resolved is kept for the path, until the run changes the path or one above it.
+	 * The run's view of a node at the node's own path (#1567, #1577, #1580): what a key the run stored a reference to the
+	 * node under reads, so a change made through the key is judged at the node's path, whatever key holds the node and
+	 * whatever the run put at its path since, as outside a run. Undefined when the node has no path of its own: a view at
+	 * the key reads it through.
 	 * @param {object|Function} node - The node.
 	 * @param {boolean} isHost - Whether the host reads through the views (see {@link viewAt}).
 	 * @returns {object|Function|undefined} The view.
 	 */
 	const referenceView = (node, isHost) => {
-		const known = WeakMapMethods.get(isHost ? referenceByHostNode : referenceByNode, node);
-		if (known !== undefined && known.live) return known.view;
 		const path = referencePathOf(node);
-		if (path === undefined) return undefined;
-		const standIn = isLazyStandIn(node);
-		const wrapper = nodeWrapperOf(node);
-		const name = `${isHost ? "h" : "v"}${path}`;
-		const kept = MapMethods.get(referenceViews, name);
-		if (kept !== undefined && kept.wrapper === wrapper) {
-			WeakMapMethods.set(isHost ? referenceByHostNode : referenceByNode, node, kept);
-			return kept.view;
-		}
-		if (SetMethods.has(referenceWalks, name)) return undefined;
-		SetMethods.add(referenceWalks, name);
-		try {
-			let at = viewAt([], parentSelf, false, isHost);
-			const segments = splitText(path, ".");
-			for (let index = 0; index < segments.length; index++) {
-				at = at[segments[index]];
-				if (at === null || (typeof at !== "object" && typeof at !== "function")) return undefined;
-			}
-			const held = referenceNodeOf(at);
-			if (held === undefined) return undefined;
-			// A node not loaded yet is the node at its path once it loads: the path is what tells.
-			const heldStandIn = isLazyStandIn(held);
-			if (!(standIn || heldStandIn ? referencePathOf(held) === path : nodeWrapperOf(held) === wrapper)) return undefined;
-			// A view over a node not loaded yet is read again once it has loaded, and is not kept.
-			if (!standIn && !heldStandIn) {
-				const resolved = { wrapper, view: at, live: true };
-				MapMethods.set(referenceViews, name, resolved);
-				WeakMapMethods.set(isHost ? referenceByHostNode : referenceByNode, node, resolved);
-				for (let index = 0; index <= segments.length; index++) {
-					const on = keyOf(listCopy(segments, 0, index));
-					let names = MapMethods.get(referenceOn, on);
-					if (names === undefined) {
-						names = new Set();
-						MapMethods.set(referenceOn, on, names);
-					}
-					SetMethods.add(names, name);
-				}
-			}
-			return at;
-		} finally {
-			SetMethods.delete(referenceWalks, name);
-		}
+		return path === undefined ? undefined : viewAt(splitText(path, "."), node, false, isHost);
 	};
 	/**
 	 * The view that closed the node at a path in the run, when the run closed that node there: every view of the node
@@ -4754,7 +4680,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		if (snap !== null) beforeChange(snap, members, shallowCopy);
 		MapMethods.set(members, prop, entry);
 		listPush(run.log, entry);
-		dropReferences(parts, prop);
 		for (let index = 0; index < parts.length; index++) {
 			const above = keyOf(listCopy(parts, 0, index));
 			let names = MapMethods.get(run.below, above);
@@ -4768,7 +4693,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// A reference to a node of the instance the run stored under a key (#1567, #1577, #1580) is kept as one: the key reads
 		// and writes as the node's own view does (see the view's reads), and the node is none of the run's own — a read
 		// through the key hands out the node's view as the node's own path reads it, not one the run holds.
-		if (change.reference !== true && value !== null && (typeof value === "object" || typeof value === "function"))
+		if (change.node === undefined && value !== null && (typeof value === "object" || typeof value === "function"))
 			WeakSetMethods.add(run.local, value);
 		return true;
 	};
@@ -5768,7 +5693,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// the node at its own path, so the key and the path are the same node, with the same changes, judged at the node's
 				// path. A node the run's `self` no longer holds at its path reads through a view at the key, which is none of the
 				// run's own either.
-				if (entry.reference === true) return referenceView(value, host) ?? handOut(prop, value, false);
+				if (entry.node !== undefined) return referenceView(entry.node, host) ?? handOut(prop, entry.node, false);
 				return handOut(prop, value, true);
 			}
 			// A member the node does not hold itself is inherited from the prototype the run gave it, if it gave one: a namespace
@@ -6098,7 +6023,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						...(op === "set" ? { value: payload } : op === "define" ? { descriptor: { __proto__: null, ...payload } } : {}),
 						tick: ++RUN_CHANGE_TICK
 					});
-					dropReferences(parts, prop);
 				}
 				return done;
 			}
@@ -6245,12 +6169,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const stored = referenceNodeOf(held);
 				if (stored !== undefined) {
 					const passed = sink;
-					sink = (made) =>
-						passed(
-							op === "set"
-								? { __proto__: null, ...made, reference: true, value: stored }
-								: { __proto__: null, ...made, reference: true, descriptor: { __proto__: null, ...made.descriptor, value: stored } }
-						);
+					sink = (made) => passed({ __proto__: null, ...made, node: stored });
 				}
 			}
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
@@ -6450,7 +6369,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// A run opened in this one reads the prototypes this one gave as they were when it opened.
 					if (snap !== null) beforeChange(snap, run.protos, shallowCopy);
 					MapMethods.set(run.protos, key, made.prototype);
-					dropReferences(parts, null);
 					// Kept in the order made, for the tree the run gets later (see run.adopted).
 					listPush(run.log, {
 						__proto__: null,
@@ -6463,7 +6381,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				} else if (made.op === "close" && !local && parts.length !== 0) {
 					// Kept in the order made, for the tree the run gets later (see run.adopted, #1133).
 					listPush(run.log, { __proto__: null, op: "close", parts: listCopy(parts), prop: null, tick: ++RUN_CHANGE_TICK });
-					dropReferences(parts, null);
 				}
 				return true;
 			};
@@ -8282,10 +8199,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			})
 		);
 		run.forked = true;
-		// The run reads its own tree from now on: no view resolved through the instance's paths stands.
-		for (const resolved of mapValues(referenceViews)) resolved.live = false;
-		MapMethods.clear(referenceViews);
-		MapMethods.clear(referenceOn);
 	};
 	// The run's view of a key it borrows (#936), as the run's root view hands it out.
 	run.borrowView = (key) => root[key];
