@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T08:26:46-08:00 (1798043206)
+ *	@Last modified time: 2026-12-23T11:08:20-08:00 (1798052900)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -282,9 +282,8 @@ describe.each(CONFIGS)(
 
 		// Held to it.fails (#2318): a node stored under a symbol key is handed out as the raw node, not the run's view
 		// of it, so the inner run's write through the key reads through the outer run's view too — the outer run loses
-		// the write's isolation while the instance keeps its own value. Wrong on the base and on next alike, so it is a
-		// gap of its own, not this PR's.
-		it.fails("a node the inner run stores under a symbol key keeps its writes in the inner run", async () => {
+		// the write's isolation while the instance keeps its own value.
+		it.fails("a node the outer run stores under a symbol key keeps the inner run's writes in the inner run", async () => {
 			api = await slothlet({
 				base: BASE,
 				mode,
@@ -307,9 +306,8 @@ describe.each(CONFIGS)(
 		});
 
 		// Held to it.fails (#2318): the same gap through a symbol key on an object the run made — the write crosses to
-		// the instance itself, not only the runs' views. Wrong on the base and on next alike, so it is a gap of its
-		// own, not this PR's.
-		it.fails("a node the inner run stores under a symbol key on an object the run made keeps the instance's value", async () => {
+		// the instance itself, not only the runs' views.
+		it.fails("a node the outer run stores under a symbol key on an object it made keeps the instance's value", async () => {
 			api = await slothlet({
 				base: BASE,
 				mode,
@@ -332,8 +330,7 @@ describe.each(CONFIGS)(
 			expect(seen).toEqual([[5, 1], 1, 1]);
 		});
 
-		// A function node stored under a key: a write through the key stays in the run on this fix (and on the base);
-		// on next it reaches the instance. The row holds the fix's answer.
+		// A function node stored under a key: a write through the key stays in the run.
 		it("a function node the inner run stores under a key keeps its writes in the inner run", async () => {
 			api = await slothlet({
 				base: BASE,

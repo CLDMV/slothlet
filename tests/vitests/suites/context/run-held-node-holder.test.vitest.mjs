@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T08:26:46-08:00 (1798043206)
+ *	@Last modified time: 2026-12-23T11:08:20-08:00 (1798052900)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -297,8 +297,7 @@ const SHAPES = [
 	},
 	// Held to it.fails (#2319): after the run itself mounts a module (the run then has a tree of its own) the run's
 	// read of the member below a class instance's member is answered through a holder the write was not kept by, so
-	// the write reads back as lost. Wrong on the base and on next alike, so it is a gap of its own, not this PR's
-	// (the shape without the run's own mount reads back right).
+	// the write reads back as lost. The shape without the run's own mount reads back right.
 	{
 		name: "a write below a class instance's member, then the run mounts a module",
 		fails: true,
@@ -499,8 +498,7 @@ describe.each(CONFIGS.map((config) => [config.mode, config.runtime, config.permi
 					if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
 				}
 			});
-			// The shapes held to it.fails: known-lost writes that are wrong on the base and on next alike — a gap of
-			// their own, not this PR's (see the shape's comment).
+			// The shapes held to it.fails: known-lost writes (see the shape's comment).
 			it.fails.each(SHAPES.filter((shape) => shape.fails === true))("$name", async (shape) => {
 				const api = await slothlet({
 					base: BASE,
