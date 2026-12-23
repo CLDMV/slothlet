@@ -162,6 +162,7 @@ let trustedRootOwn,
 	resolveEnforcedCaller,
 	readGateDecision,
 	enforceCodeMember,
+	hostRunDefiner,
 	moduleObjectOf,
 	STAND_IN_RECORDS,
 	INBOUND_VIEWS,
@@ -4380,6 +4381,7 @@ export function ValuesLayer(Base) {
 					WAITING_CHAINS = methods.nodes.WAITING_CHAINS;
 					resolveEnforcedCaller = methods.rules.resolveEnforcedCaller;
 					enforceCodeMember = methods.rules.enforceCodeMember;
+					hostRunDefiner = methods.rules.hostRunDefiner;
 					hasOwnMember = methods.has.ownMember;
 					memberHoldsCode = methods.rules.memberHoldsCode;
 					readGateDecision = methods.read.gateDecision;
@@ -4760,7 +4762,15 @@ export function ValuesLayer(Base) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
 				const wrapper = this;
 				const identity = wrapper.____slothlet?.contextManager?.getCallerIdentity?.(wrapper.____slothlet.instanceID);
-				return Boolean(identity?.currentWrapper || identity?.unresolved);
+				if (identity?.currentWrapper || identity?.unresolved) return true;
+				// Module code no flow names a caller for (a display hook or a handed-out function the host runs) is told
+				// by its frames, as the member read gate tells it (see resolveEnforcedCaller): one answer to who is asking.
+				try {
+					return hostRunDefiner(wrapper.____slothlet, false, null, {}, identity) !== null;
+				} catch (error) {
+					if (error?.code !== "PERMISSION_DENIED") throw error;
+					return true;
+				}
 			}
 		}
 	);
