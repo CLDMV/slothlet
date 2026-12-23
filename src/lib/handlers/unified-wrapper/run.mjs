@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-23T10:48:28-08:00 (1798051708)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3508,7 +3508,19 @@ function snapshotBarrier(wrapper) {
 	if (runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper) return;
 	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
 	const internal = wrapper.____slothletInternal;
-	if (internal.mode === "lazy" && !internal.state.materialized) return;
+	if (internal.mode === "lazy" && !internal.state.materialized) {
+		// An unloaded node the reload kept writes on holds them on its surface (#1937, #2018): the surface is what a
+		// run that started since reads, so it is saved here like a loaded node's value is, before the change lands —
+		// from the one record, nothing copied twice. A node with nothing on it has nothing to save: its reads load it.
+		if (internal.keptWrites == null) return;
+		let holds = false;
+		for (let index = 0, keys = Reflect.ownKeys(wrapper); index < keys.length; index++)
+			if (!isFrameworkReservedKey(keys[index])) {
+				holds = true;
+				break;
+			}
+		if (!holds) return;
+	}
 	// A node of a run's own tree is saved for the runs opened in that run, which read it as of their start on it.
 	if (inRunTree(wrapper)) {
 		beforeChange(slothlet._runTreeSnapshot?.(internal.epoch) ?? null, wrapper, captureNode);
