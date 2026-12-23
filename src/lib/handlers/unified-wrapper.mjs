@@ -1120,15 +1120,6 @@ function keepTreeWrites(root, writes) {
 }
 
 /**
- * Forwards to the Root layer's `materializeKeptWrites`: this file hands it out (see {@link internals}) before the chain may exist.
- * @returns {Promise<void>} What it returns.
- * @internal
- */
-function materializeKeptWrites(root, writes, read = null) {
-	return M.root.materializeKeptWrites(root, writes, read);
-}
-
-/**
  * Forwards to the Root layer's `rootProxy`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2367,7 +2358,6 @@ export function internals(consumer) {
 				settleStandInChanges,
 				treeWrites,
 				keepTreeWrites,
-				materializeKeptWrites,
 				nodeVersion,
 				sameSnapshotMember,
 				builtinBehind,
@@ -2435,7 +2425,6 @@ export function internals(consumer) {
 				rootProxy,
 				treeWrites,
 				keepTreeWrites,
-				materializeKeptWrites,
 				checkpointLoaded,
 				carryRunChanges,
 				takeHandedBuiltins,
