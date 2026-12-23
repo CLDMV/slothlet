@@ -1,0 +1,424 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/context/run-inner-run-stored-value.test.vitest.mjs
+ *	@Date: 2026-12-22T00:00:00-08:00 (1797926400)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-22T00:00:00-08:00 (1797926400)
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A run opened in another run keeps its changes to a value the outer run stored, and the changes go with
+ * the value (#2027).
+ *
+ * @description
+ * Each shape runs at three places — the run's root (`cfg`), a node's key (`data.h`) and below an object the run made
+ * (`made.cfg`) — with no tree and with the outer run's tree built first (a module mounted before the store), over eager
+ * and lazy, async and live, permissions off and on. The expected answer is a plain-JS twin's: a plain object world where
+ * a run opened in another is an identity-keeping deep copy of the outer world, and a mount does nothing. The instance's
+ * own state is checked unchanged after every run. The object a shape stores at is taken after the shape's own mount, as
+ * the design's probe orders it (run-per-object-design.md section 4): what the run made before its tree exists is the
+ * carried value's question (#2082), not this one's.
+ *
+ * Three boundaries the design scopes to their own issues are held to the behaviour measured on the base, with the
+ * citation in the row: one outer object stored at two keys (the #1442 family — the outer run's root write holds each
+ * key's object as its own node, so the two keys are not one object yet), the outer run's read after an inner run
+ * builds its own tree inside a run that has one (the inner-tree draft), and the setter's own write through `this`
+ * with the permission system on, which a run with no tree refuses (`PERMISSION_DENIED` — the design's own draft,
+ * measured identical on the base and on the fix). Everything else asserts the twin.
+ *
+ * Fixture: written at `tmp/run-inner-run-stored-value` by the suite, so the data module and the mounted module are the
+ * suite's own.
+ * @module tests/vitests/suites/context/run-inner-run-stored-value
+ */
+
+import path from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
+import slothlet from "@cldmv/slothlet";
+
+const ROOT = path.join(process.cwd(), "tmp", "run-inner-run-stored-value");
+const BASE = path.join(ROOT, "api");
+const EXT = path.join(ROOT, "ext");
+
+beforeAll(() => {
+	rmSync(ROOT, { recursive: true, force: true });
+	mkdirSync(path.join(BASE, "data"), { recursive: true });
+	mkdirSync(EXT, { recursive: true });
+	writeFileSync(
+		path.join(BASE, "data", "data.mjs"),
+		[
+			"export const box = { inner: { n: 1 } };",
+			"export const list = { items: [1, 2] };",
+			"export function raw() {",
+			"\treturn JSON.stringify({ box, list });",
+			"}",
+			"export function ready() {",
+			"\treturn true;",
+			"}"
+		].join("\n") + "\n"
+	);
+	writeFileSync(path.join(EXT, "ext.mjs"), "export function ready() {\n\treturn true;\n}\n");
+});
+
+afterAll(() => {
+	rmSync(ROOT, { recursive: true, force: true });
+});
+
+const def = (o, k, v) => Object.defineProperty(o, k, { value: v, enumerable: true, configurable: true, writable: true });
+const json = (x) => {
+	try {
+		return JSON.stringify(x);
+	} catch (error) {
+		return `!${error.name}`;
+	}
+};
+
+/**
+ * A deep copy of a plain world, keeping the identity of the objects it reaches twice.
+ * @param {*} value - What to copy.
+ * @param {Map<*, *>} [seen] - The copies made so far.
+ * @returns {*} The copy.
+ */
+function cloneWorld(value, seen = new Map()) {
+	if (value === null || typeof value !== "object") return value;
+	if (seen.has(value)) return seen.get(value);
+	const copy = Array.isArray(value) ? [] : {};
+	seen.set(value, copy);
+	for (const key of Reflect.ownKeys(value)) {
+		const described = Object.getOwnPropertyDescriptor(value, key);
+		if ("value" in described) described.value = cloneWorld(described.value, seen);
+		Object.defineProperty(copy, key, described);
+	}
+	return copy;
+}
+
+const twinWorld = () => ({ data: { box: { inner: { n: 1 } }, list: { items: [1, 2] } } });
+
+/** The place a shape stores at, on the run's self or on the twin world. */
+const at = (v, place) => {
+	if (place === "root") return v;
+	if (place === "node") return v.data;
+	if (v.made === undefined) v.made = {};
+	return v.made;
+};
+const keyAt = (place) => (place === "node" ? "h" : "cfg");
+
+/**
+ * The shapes. Each runs on the run's self (`v`) with the run helpers (`h`: `mount` gives the run a tree of its own when
+ * the tree shape asks for one, `nested` opens a run in the one running) and the place (`place`), and answers what the
+ * run saw.
+ * @type {Array<{name: string, steps: function(object, object, string): Promise<*>, hold: string}>}
+ */
+const SHAPES = [
+	{
+		name: "the inner write stays in the inner run",
+		steps: async (v, h, place) => {
+			await h.mount(v);
+			const o = at(v, place);
+			const k = keyAt(place);
+			o[k] = { n: 1 };
+			const seen = await h.nested(v, async (inner) => {
+				at(inner, place)[k].n = 5;
+				return [at(inner, place)[k].n, o[k].n];
+			});
+			return [seen, o[k].n];
+		}
+	},
+	{
+		name: "an inner write, then a new value at the key",
+		steps: async (v, h, place) => {
+			await h.mount(v);
+			const o = at(v, place);
+			const k = keyAt(place);
+			o[k] = { a: 1 };
+			const seen = await h.nested(v, async (inner) => {
+				const p = at(inner, place)[k];
+				p.a = 2;
+				at(inner, place)[k] = { a: 5 };
+				const r = at(inner, place)[k].a;
+				at(inner, place)[k].a = 6;
+				return [r, at(inner, place)[k].a, o[k].a];
+			});
+			return [seen, o[k].a];
+		}
+	},
+	{
+		name: "an inner write and define, then a new value without the member",
+		steps: async (v, h, place) => {
+			await h.mount(v);
+			const o = at(v, place);
+			const k = keyAt(place);
+			o[k] = { a: 1 };
+			const seen = await h.nested(v, async (inner) => {
+				const p = at(inner, place)[k];
+				p.a = 2;
+				def(p, "z", 1);
+				at(inner, place)[k] = { b: 5 };
+				return [json(at(inner, place)[k]), Object.keys(at(inner, place)[k]).join(",")];
+			});
+			return [seen, json(o[k])];
+		}
+	},
+	{
+		name: "a deep member the inner run writes, then a new object for it",
+		steps: async (v, h, place) => {
+			await h.mount(v);
+			const o = at(v, place);
+			const k = keyAt(place);
+			o[k] = { x: { y: 1 } };
+			const seen = await h.nested(v, async (inner) => {
+				at(inner, place)[k].x.y = 2;
+				const r = [at(inner, place)[k].x.y, o[k].x.y];
+				at(inner, place)[k].x = { y: 7 };
+				return [r, at(inner, place)[k].x.y];
+			});
+			return [seen, o[k].x.y];
+		}
+	},
+	{
+		name: "an array the inner run pushes to and writes by index, then a new array",
+		steps: async (v, h, place) => {
+			await h.mount(v);
+			const o = at(v, place);
+			const k = keyAt(place);
+			o[k] = { list: [1, 2] };
+			const seen = await h.nested(v, async (inner) => {
+				const list = at(inner, place)[k].list;
+				list.push(3);
+				list[0] = 9;
+				const r = [json(list), json(o[k].list)];
+				at(inner, place)[k].list = [4];
+				return [r, json(at(inner, place)[k].list)];
+			});
+			return [seen, json(o[k].list)];
+		}
+	},
+	{
+		name: "a setter the inner run writes through, then a new value",
+		// With the permission system on, the setter's own write through `this` is refused in a run with no tree: the
+		// executing code lands on the object's node and the write gate refuses it (run-per-object-design.md section 4,
+		// "the setter with permissions on" — next's answer, on the base and the fix alike; the design's draft is its
+		// own issue). Held to that refusal at the root and under an object the run made; a node's key answers.
+		hold: "setter-deny",
+		steps: async (v, h, place) => {
+			await h.mount(v);
+			const o = at(v, place);
+			const k = keyAt(place);
+			o[k] = {
+				_v: 1,
+				get v() {
+					return this._v;
+				},
+				set v(x) {
+					this._v = x;
+				}
+			};
+			const seen = await h.nested(v, async (inner) => {
+				at(inner, place)[k].v = 5;
+				const r = [at(inner, place)[k].v, o[k].v];
+				at(inner, place)[k] = { v: 3 };
+				return [r, at(inner, place)[k].v];
+			});
+			return [seen, o[k].v];
+		}
+	},
+	{
+		name: "three runs deep, each keeping its own change",
+		steps: async (v, h, place) => {
+			await h.mount(v);
+			const o = at(v, place);
+			const k = keyAt(place);
+			o[k] = { a: 1 };
+			const seen = await h.nested(v, async (mid) => {
+				at(mid, place)[k].a = 2;
+				const deep = await h.nested(mid, async (inner) => {
+					const r = at(inner, place)[k].a;
+					at(inner, place)[k].a = 3;
+					const w = [at(inner, place)[k].a, at(mid, place)[k].a];
+					at(inner, place)[k] = { a: 9 };
+					return [r, w, at(inner, place)[k].a, at(mid, place)[k].a];
+				});
+				return [deep, at(mid, place)[k].a, o[k].a];
+			});
+			return [seen, o[k].a];
+		}
+	},
+	{
+		name: "one outer object at two keys, an inner write through one",
+		// The outer run's root write holds each key's object as its own node, so the two keys are not one object yet: the
+		// #1442 family, its own design (run-per-object-design.md section 4). Held to the answer measured on the base.
+		hold: "two-keys",
+		steps: async (v, h, place) => {
+			await h.mount(v);
+			const o = at(v, place);
+			const k = keyAt(place);
+			const shared = { a: 1 };
+			o[k] = shared;
+			o[k + "2"] = shared;
+			const seen = await h.nested(v, async (inner) => {
+				at(inner, place)[k].a = 5;
+				return [at(inner, place)[k + "2"].a, o[k + "2"].a];
+			});
+			return [seen, shared.a];
+		}
+	},
+	{
+		name: "the inner run mounts after its write and its new value",
+		// With the outer run's tree built, an inner run that builds its own tree leaves the outer run's key undefined: the
+		// inner-tree draft, its own issue (run-per-object-design.md section 4). The outer read is held to that answer.
+		hold: "inner-tree",
+		steps: async (v, h, place) => {
+			await h.mount(v);
+			const o = at(v, place);
+			const k = keyAt(place);
+			o[k] = { a: 1 };
+			const seen = await h.nested(v, async (inner) => {
+				at(inner, place)[k].a = 2;
+				at(inner, place)[k] = { a: 5 };
+				await h.mount(inner);
+				return [at(inner, place)[k].a, o[k].a];
+			});
+			return [seen, o[k].a];
+		}
+	}
+];
+
+const CONFIGS = [];
+for (const mode of ["eager", "lazy"]) {
+	for (const runtime of ["async", "live"]) {
+		for (const permissions of ["off", "on"]) CONFIGS.push({ mode, runtime, permissions });
+	}
+}
+const PLACES = ["root", "node", "made"];
+const TREES = ["none", "mount"];
+
+/**
+ * Whether a shape's row at this place and tree is one the design scopes to its own issue, held to the behaviour
+ * measured on the base instead of the twin (run-per-object-design.md section 4): one outer object at two keys (the
+ * #1442 family, at every place and tree), the outer run's read after an inner run builds its own tree inside a run
+ * that has one (the inner-tree draft, at the root with the outer run's tree built), and the setter's own write with
+ * the permission system on in a run with no tree (the refusal, at the root and under an object the run made — a
+ * node's key answers the twin).
+ * @param {{hold: string}} shape - The shape.
+ * @param {string} place - The place.
+ * @param {string} tree - The tree shape.
+ * @param {string} permissions - The config's permissions setting.
+ * @returns {boolean} True when the row is held.
+ */
+const isHeld = (shape, place, tree, permissions) =>
+	shape.hold === "two-keys" ||
+	(shape.hold === "inner-tree" && place === "root" && tree === "mount") ||
+	(shape.hold === "setter-deny" && tree === "none" && permissions === "on" && place !== "node");
+
+/**
+ * What the held rows hold, keyed by the hold: what the shapes answer on the base and on the fix alike, measured on
+ * both (run-per-object-design.md section 4). One outer object at two keys reads the second key's own object (the
+ * #1442 family); the outer run's key after an inner run's own tree reads what the tree left there; the setter's
+ * refusal names the caller the write gate saw — the object's own node, at the place's path.
+ * @type {Record<string, string | ((place: string) => string)>}
+ */
+const HOLD = {
+	"two-keys": "[[1,1],1]",
+	"inner-tree": "[[null,1],1]",
+	"setter-deny": (place) => {
+		const path = place === "root" ? "cfg" : `made.cfg`;
+		return `SlothletError: [PERMISSION_DENIED] Access denied: caller '${path}' is not permitted to access '${path}._v'`;
+	}
+};
+
+/**
+ * The twin's answer for a shape at a place: the same steps on a plain world, a nested run a deep copy, a mount nothing.
+ * @param {{steps: Function}} shape - The shape.
+ * @param {string} place - The place.
+ * @returns {Promise<*>} What the twin answered, as JSON.
+ */
+async function twinAnswer(shape, place) {
+	const world = twinWorld();
+	const h = {
+		mount: async () => {},
+		nested: async (outer, fn) => fn(cloneWorld(outer)),
+		same: (a, b) => a === b
+	};
+	const answered = await shape.steps(world, h, place);
+	return json(answered);
+}
+
+describe.each(CONFIGS.map((config) => [config.mode, config.runtime, config.permissions]))(
+	"an inner run keeps its changes to a value the outer run stored ($mode, $runtime, permissions $permissions)",
+	(mode, runtime, permissions) => {
+		describe.each(TREES)("tree $tree", (tree) => {
+			describe.each(PLACES)("stored at the %s", (place) => {
+				/** The api under test, booted once for the config and shared by the shapes. @type {object} */
+				let api;
+
+				afterEach(async () => {
+					if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+					api = null;
+				});
+
+				/**
+				 * Run a shape on the instance, in a run that has a tree of its own when the tree shape asks for one. A held
+				 * row whose hold is a refusal catches the run's error instead of letting it fail the test.
+				 * @param {{steps: Function}} shape - The shape.
+				 * @param {boolean} [denied=false] - Whether the row's hold is a refusal.
+				 * @returns {Promise<{answered: string, leak: boolean, error: string|null}>} What the run answered, as JSON;
+				 *   whether the instance's own state changed; and the run's error, when one was caught.
+				 */
+				async function realAnswer(shape, denied = false) {
+					const before = await api.data.raw();
+					// A mount gives the run a tree of its own only when the tree shape asks for one; every shape mounts at
+					// its own mount points, so a run of the "none" shape mounts nowhere.
+					const h = {
+						mount:
+							tree === "mount"
+								? async (view) => view.slothlet.api.add(`ext${Math.random().toString(36).slice(2, 7)}`, EXT)
+								: async () => {},
+						nested: (_outer, fn) => api.slothlet.context.run.self({}, fn),
+						same: (a, b) => a === b
+					};
+					let answered;
+					let error = null;
+					try {
+						answered = await api.slothlet.context.run.self({}, async (outer) => shape.steps(outer, h, place));
+					} catch (caught) {
+						if (!denied) throw caught;
+						error = `${caught.name}: ${caught.message}`;
+					}
+					const after = await api.data.raw();
+					return { answered: json(answered), leak: before !== after, error };
+				}
+
+				it.each(SHAPES)("$name", async (shape) => {
+					api = await slothlet({
+						base: BASE,
+						mode,
+						runtime,
+						silent: true,
+						...(permissions === "on" ? { permissions: { mode: "on", policy: "allow", rules: [] } } : {})
+					});
+					const twin = await twinAnswer(shape, place);
+					// The instance's own state is unchanged after the run.
+					const at = `${mode}/${runtime}, permissions ${permissions}`;
+					const held = isHeld(shape, place, tree, permissions);
+					const real = await realAnswer(shape, held && shape.hold === "setter-deny");
+					if (held) {
+						const held = HOLD[shape.hold];
+						if (typeof held === "function") {
+							expect(real.error, `held row ${shape.name} at the ${place} (${at})`).toEqual(held(place));
+							return;
+						}
+						expect(real.answered, `held row ${shape.name} at the ${place} (${at})`).toEqual(held);
+						return;
+					}
+					expect(real.leak, `the instance's own state changed (${shape.name} at the ${place}, ${at})`).toBe(false);
+					expect(real.answered, `${shape.name} at the ${place} (${at})`).toEqual(twin);
+				});
+			});
+		});
+	}
+);
