@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T11:08:20-08:00 (1798052900)
+ *	@Last modified time: 2026-12-23T11:40:02-08:00 (1798054802)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -251,7 +251,7 @@ describe.each(["eager", "lazy"])("what a run changed is kept by one key (%s)", (
 					expect(op.read(TARGETS.plain(api))).toEqual(op.kept);
 				});
 
-				// A push called on a member of a file that has not loaded is no change at all: the call lands on a stand-in.
+				// A call made on a member of a file that has not loaded is documented as await first, so a push has no row here.
 				if (name !== "push") {
 					it("a change made before the file loads reads back after it", async () => {
 						await api.slothlet.context.run.self({}, async (self) => {
@@ -261,6 +261,55 @@ describe.each(["eager", "lazy"])("what a run changed is kept by one key (%s)", (
 						});
 						await api.fold.leaf.ping();
 						expect(op.read(TARGETS.leaf(api))).toEqual(op.kept);
+					});
+				}
+
+				it("a change made through a key an outer run with a tree of its own stored reads back through the key and the path", async () => {
+					await api.data.ping();
+					await api.slothlet.context.run.self({}, async (outer) => {
+						await outer.slothlet.api.add("ext", EXT);
+						outer.k = outer.data.box;
+						await api.slothlet.context.run.self({}, async (inner) => {
+							op.act(inner.k.inner);
+							expect(op.read(inner.k.inner)).toEqual(op.changed);
+							expect(op.read(inner.data.box.inner)).toEqual(op.changed);
+							expect(op.read(inner.k.inner)).toEqual(op.changed);
+						});
+						expect(op.read(outer.k.inner)).toEqual(op.kept);
+						expect(op.read(outer.data.box.inner)).toEqual(op.kept);
+					});
+					expect(op.read(api.data.box.inner)).toEqual(op.kept);
+				});
+
+				it("a change made through that key reads back through the key and the path after the host removes the module", async () => {
+					await api.data.ping();
+					await api.slothlet.context.run.self({}, async (outer) => {
+						await outer.slothlet.api.add("ext", EXT);
+						outer.k = outer.data.box;
+						await api.slothlet.context.run.self({}, async (inner) => {
+							op.act(inner.k.inner);
+							await outside(() => api.slothlet.api.remove("data"));
+							expect(op.read(inner.k.inner)).toEqual(op.changed);
+							expect(op.read(inner.data.box.inner)).toEqual(op.changed);
+						});
+						expect(op.read(outer.k.inner)).toEqual(op.kept);
+					});
+				});
+
+				if (name !== "push") {
+					it("a change made through that key before the file loads reads back through the key and the path after it", async () => {
+						await api.slothlet.context.run.self({}, async (outer) => {
+							await outer.slothlet.api.add("ext", EXT);
+							outer.k = outer.fold.leaf.cfg;
+							await api.slothlet.context.run.self({}, async (inner) => {
+								op.act(inner.k.c);
+								await api.fold.leaf.ping();
+								expect(op.read(inner.k.c)).toEqual(op.changed);
+								expect(op.read(inner.fold.leaf.cfg.c)).toEqual(op.changed);
+							});
+						});
+						await api.fold.leaf.ping();
+						expect(op.read(api.fold.leaf.cfg.c)).toEqual(op.kept);
 					});
 				}
 

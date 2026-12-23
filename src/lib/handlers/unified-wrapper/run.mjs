@@ -4857,10 +4857,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	const keep = (parts, prop, change, holder = keyOf(parts)) => {
 		if (change.parts) {
 			const moved = listCopy(change.parts, 0, change.parts.length - 1);
-			// A change the node made at another path than the view's is kept by that path: the moved write comes from the
-			// run's tree (see takeRunWrite's sink), whose places the record reads by path while it is read at all — a view
-			// over a place with an object behind it reads by the object, so this answers while no object backs the moved
-			// path.
+			// A change made at another path than the view's (one a run's tree made at the node's own path, handed on through
+			// the outer run's view) is kept by the path it was made at, the one holder here that is not the object's. A view
+			// reads through the object behind its place (see holderOf), so this key answers a read while no object backs the
+			// moved path; the rows of run-changes-one-key that change through a key and read through the path and the key
+			// hold the case (inner run, outer tree, lazy load, host remove).
 			if (keyOf(moved) !== keyOf(parts)) holder = keyOf(moved);
 			parts = moved;
 			prop = change.parts[change.parts.length - 1];
