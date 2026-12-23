@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T02:18:08-08:00 (1798021088)
+ *	@Last modified time: 2026-12-23T05:47:48-08:00 (1798033668)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -133,7 +133,7 @@ beforeAll(() => {
 		"}",
 		"// An async one that picks up after awaits, nested in data as well.",
 		"export function makeNestedAcb() {",
-		"\treturn { cb: async (view) => { await null; await setImmediate; return tryIt(() => { view.data.obj.x = " +
+		"\treturn { cb: async (view) => { await null; await new Promise((r) => setImmediate(r)); return tryIt(() => { view.data.obj.x = " +
 			value +
 			"; return view.data.obj.x; }); } };",
 		"}",
