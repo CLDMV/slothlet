@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:48:28-08:00 (1798051708)
+ *	@Last modified time: 2026-12-23T12:04:16-08:00 (1798056256)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,9 +16,10 @@
 /**
  * @fileoverview A module's write on a member of a node that has not loaded yet is judged from the rules alone
  * (#2264): under a deny default the write is refused at the write, also when the member would turn out to be new,
- * because nobody can tell before the file loads what the module's own file brings. An explicit allow rule still
- * allows it, the host is never refused, and with the system off or disabled nothing is refused. Once the node has
- * loaded, the write answers as it does on a loaded node.
+ * because nobody can tell before the file loads what the module's own file brings â€” the refusal's hint (the error's
+ * `hint`, not its message) says the node has not loaded and to await it first. An explicit allow rule still allows
+ * it, the host is never refused, and with the system off or disabled nothing is refused. Once the node has loaded,
+ * the write answers as it does on a loaded node.
  *
  * Fixture: written at `tmp/permissions-lazy-unloaded-node-writes` by the suite, so the writer module is the suite's
  * own.
@@ -74,7 +75,7 @@ function WRITER_CODE(names) {
 			"\t\tself.math.n = 5;",
 			"\t\treturn `done: ${self.math.n}`;",
 			"\t} catch (error) {",
-			"\t\treturn `refused: ${error.code ?? error.name}: ${error.message}`;",
+			'\t\treturn `refused: ${error.code ?? error.name}: ${error.message}${error.hint ? ` â€” ${error.hint}` : ""}`;',
 			"\t}",
 			"}"
 		],
@@ -84,7 +85,7 @@ function WRITER_CODE(names) {
 			'\t\tself.math.pi = "mod";',
 			"\t\treturn `done: ${self.math.pi}`;",
 			"\t} catch (error) {",
-			"\t\treturn `refused: ${error.code ?? error.name}: ${error.message}`;",
+			'\t\treturn `refused: ${error.code ?? error.name}: ${error.message}${error.hint ? ` â€” ${error.hint}` : ""}`;',
 			"\t}",
 			"}"
 		],
@@ -94,7 +95,7 @@ function WRITER_CODE(names) {
 			'\t\tObject.defineProperty(self.math, "pi", { value: "mod", configurable: true });',
 			"\t\treturn `done: ${self.math.pi}`;",
 			"\t} catch (error) {",
-			"\t\treturn `refused: ${error.code ?? error.name}: ${error.message}`;",
+			'\t\treturn `refused: ${error.code ?? error.name}: ${error.message}${error.hint ? ` â€” ${error.hint}` : ""}`;',
 			"\t}",
 			"}"
 		],
@@ -104,7 +105,7 @@ function WRITER_CODE(names) {
 			"\t\tdelete self.math.pi;",
 			"\t\treturn `done: ${String(self.math.pi)}`;",
 			"\t} catch (error) {",
-			"\t\treturn `refused: ${error.code ?? error.name}: ${error.message}`;",
+			'\t\treturn `refused: ${error.code ?? error.name}: ${error.message}${error.hint ? ` â€” ${error.hint}` : ""}`;',
 			"\t}",
 			"}"
 		],
@@ -153,7 +154,10 @@ describe.each(CONFIGS)("a module's write on an unloaded node's member (#2264) â€
 	it("a deny default refuses the write, and the message says the node has not loaded", async () => {
 		const outcome = await writeOutcome({ mode: "on", policy: "deny", rules: [] });
 		expect(outcome).toMatch(/^refused: PERMISSION_DENIED/);
+		// The hint rides on the error (`error.hint`), not in the message: the writer answers it beside the message.
 		expect(outcome).toMatch(/has not loaded/);
+		// Nothing landed, so the member is not there once the node has loaded.
+		await api.math;
 		expect(api.math.n).toBeUndefined();
 	});
 
@@ -188,19 +192,25 @@ describe.each(CONFIGS)("a module's write on an unloaded node's member (#2264) â€
 	it("a write at a member the node's file brings is refused before the load, and the member stands", async () => {
 		const outcome = await writeOutcome({ mode: "on", policy: "deny", rules: [] });
 		expect(outcome).toMatch(/^refused: PERMISSION_DENIED/);
-		expect(api.math.pi).toBe(3);
+		// A member the file brings answers once the node has loaded; before that the node hands a waiting stand-in.
+		await api.math;
+		expect(api.math.pi.pi).toBe(3);
 	});
 
 	it("a definition over a member the node's file brings is refused before the load, and the member stands", async () => {
 		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true, permissions: { mode: "on", policy: "deny", rules: [] } });
 		expect(await api.writer.defineExisting()).toMatch(/^refused: PERMISSION_DENIED/);
-		expect(api.math.pi).toBe(3);
+		// A member the file brings answers once the node has loaded; before that the node hands a waiting stand-in.
+		await api.math;
+		expect(api.math.pi.pi).toBe(3);
 	});
 
 	it("a delete of a member the node's file brings is refused before the load, and the member stands", async () => {
 		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true, permissions: { mode: "on", policy: "deny", rules: [] } });
 		expect(await api.writer.deleteExisting()).toMatch(/^refused: PERMISSION_DENIED/);
-		expect(api.math.pi).toBe(3);
+		// A member the file brings answers once the node has loaded; before that the node hands a waiting stand-in.
+		await api.math;
+		expect(api.math.pi.pi).toBe(3);
 	});
 
 	it("an explicit deny on the write refuses it as a loaded node would", async () => {
@@ -218,7 +228,9 @@ describe.each(CONFIGS)("a module's write on an unloaded node's member (#2264) â€
 		// The mounted writer is its own module: the base module's math is not its tree, and the ownership rule
 		// refuses the write as it does on a loaded node.
 		expect(await api.writer2.writer.writeExisting()).toMatch(/^refused: LOOSE_SET_NOT_OWNED/);
-		expect(api.math.pi).toBe(3);
+		// A member the file brings answers once the node has loaded; before that the node hands a waiting stand-in.
+		await api.math;
+		expect(api.math.pi.pi).toBe(3);
 	});
 
 	it("a kept member's refused delete throws and the member survives", async () => {

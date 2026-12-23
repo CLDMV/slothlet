@@ -790,7 +790,15 @@ export class ApiManager extends ComponentBase {
 	 */
 	#writeOnUnloadedNode(parts) {
 		for (let length = 1; length <= parts.length; length++) {
-			const at = resolveWrapper(this.#memberAtPath(this.slothlet.api, copyList(parts, 0, length)));
+			let at = resolveWrapper(this.#memberAtPath(this.slothlet.api, copyList(parts, 0, length)));
+			// The walk is handed what a reader is handed: a view of the node fronts the node's proxy through one
+			// (see `selfView`), and the view's own record is not the node's. Unwrap the views to the wrapper, whose
+			// record tells the mode and the load state.
+			for (let guard = 0; at !== null && guard < 8; guard++) {
+				const inner = resolveWrapper(at);
+				if (inner === null || inner === at) break;
+				at = inner;
+			}
 			if (at === null) continue;
 			const internal = at.____slothletInternal;
 			return internal?.mode === "lazy" && internal?.state?.materialized !== true;
