@@ -23,6 +23,7 @@ import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { copySourceOf, isCompositionLayer, layerUnderlying } from "#helpers/composition";
+import { closeKindOfInternal, closeKindOfValue, holdsHanded, frontedNodeOf, nodeStoodFor } from "#helpers/structure-close";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import {
 	ArrayMethods,
@@ -36,6 +37,7 @@ import {
 	Map,
 	mapEntries,
 	mapEntriesToArray,
+	mapKeysToArray,
 	mapFrom,
 	mapList,
 	MapMethods,
@@ -345,6 +347,9 @@ export class OwnershipManager extends ComponentBase {
 		// module's api.add() calls placed its content under (#524). See setPlacementMode().
 		/** @type {Map<string, Map<string, string>>} */
 		this.placementModes = new Map();
+		// moduleID → Map<endpoint, number>: the placement number of each of the module's mounts (#1464). See takeMountNumber().
+		/** @type {Map<string, Map<string, number>>} */
+		this.mountNumbers = new Map();
 		// filePath → { values: WeakMap<value, exportPath>, members: WeakMap<value, {key: exportPath}> } —
 		// where each value a loaded file exported sits inside that file's module namespace (#484).
 		this.exportIndex = new Map();
@@ -690,6 +695,8 @@ export class OwnershipManager extends ComponentBase {
 		const mounts = MapMethods.get(this.moduleMounts, moduleID);
 		if (!mounts) return 0;
 		SetMethods.delete(mounts, endpoint);
+		const numbers = MapMethods.get(this.mountNumbers, moduleID);
+		if (numbers) MapMethods.delete(numbers, endpoint);
 		if (SetMethods.size(mounts) === 0) {
 			MapMethods.delete(this.moduleMounts, moduleID);
 			return 0;
@@ -757,20 +764,86 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.getPlacementMode("shadow", "launcher.session.store.create"); // "replace"
 	 */
 	getPlacementMode(moduleID, apiPath) {
-		const modes = MapMethods.get(this.placementModes, moduleID);
-		if (!modes || typeof apiPath !== "string") return null;
-		let match = null;
+		if (typeof apiPath !== "string") return null;
+		return this.#atDeepestEndpoint(MapMethods.get(this.placementModes, moduleID), apiPath) ?? null;
+	}
+
+	/**
+	 * What a module's per-endpoint record holds for the deepest of its endpoints that lies at or above `apiPath`.
+	 * @param {Map<string, *>|undefined} byEndpoint - Endpoint to recorded value (`""` covers every path).
+	 * @param {string} apiPath - The dotted api path.
+	 * @returns {*} The value, or `undefined` when no endpoint covers the path.
+	 * @private
+	 */
+	#atDeepestEndpoint(byEndpoint, apiPath) {
+		if (!byEndpoint) return undefined;
+		let match;
 		let matchLength = -1;
-		for (const ofEntry of mapEntries(modes)) {
+		for (const ofEntry of mapEntries(byEndpoint)) {
 			const endpoint = ofEntry[0],
-				mode = ofEntry[1];
+				recorded = ofEntry[1];
 			const covers = endpoint === "" || apiPath === endpoint || StringMethods.startsWith(apiPath, `${endpoint}.`);
 			if (covers && endpoint.length > matchLength) {
-				match = mode;
+				match = recorded;
 				matchLength = endpoint.length;
 			}
 		}
 		return match;
+	}
+
+	/**
+	 * Give a module's mount at `endpoint` its placement number (#1464), as an add of it starts. Every entry the mount
+	 * pushes holds that number, the ones a lazy folder pushes when it loads later included, so a load never reads as
+	 * something placed after a value was written. A later add of the module at the same endpoint takes a new one.
+	 * @param {string} moduleID - Module identifier.
+	 * @param {string} endpoint - The mount path (`""` for a root-level add).
+	 * @returns {number|null} The number the mount held before, for {@link OwnershipManager#restoreMountNumber}.
+	 * @public
+	 *
+	 * @example
+	 * const previous = ownership.takeMountNumber("shadow", "launcher.session");
+	 */
+	takeMountNumber(moduleID, endpoint) {
+		const numbers = MapMethods.get(this.mountNumbers, moduleID);
+		const previous = (numbers == null ? undefined : MapMethods.get(numbers, endpoint)) ?? null;
+		if (numbers) MapMethods.set(numbers, endpoint, this.#nextRank++);
+		else MapMethods.set(this.mountNumbers, moduleID, mapFrom([[endpoint, this.#nextRank++]]));
+		return previous;
+	}
+
+	/**
+	 * Put a mount's placement number back when the add that took a new one is abandoned.
+	 * @param {string} moduleID - Module identifier.
+	 * @param {string} endpoint - The mount path.
+	 * @param {number|null} previous - What {@link OwnershipManager#takeMountNumber} returned.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.restoreMountNumber("shadow", "launcher.session", previous);
+	 */
+	restoreMountNumber(moduleID, endpoint, previous) {
+		const numbers = MapMethods.get(this.mountNumbers, moduleID);
+		if (!numbers) return;
+		if (previous === null) MapMethods.delete(numbers, endpoint);
+		else MapMethods.set(numbers, endpoint, previous);
+		if (MapMethods.size(numbers) === 0) MapMethods.delete(this.mountNumbers, moduleID);
+	}
+
+	/**
+	 * The placement number an entry of `moduleID` at `apiPath` holds: the number of the mount it lies in. A module
+	 * with no mount covering the path (the base module, and the parents made on the way to a mount) is given one at its
+	 * first entry there, and keeps it.
+	 * @param {string} moduleID - Module identifier.
+	 * @param {string} apiPath - The entry's api path.
+	 * @returns {number} The number.
+	 * @private
+	 */
+	#mountNumber(moduleID, apiPath) {
+		const found = this.#atDeepestEndpoint(MapMethods.get(this.mountNumbers, moduleID), apiPath);
+		if (found !== undefined) return found;
+		this.takeMountNumber(moduleID, "");
+		return MapMethods.get(MapMethods.get(this.mountNumbers, moduleID), "");
 	}
 
 	/**
@@ -792,6 +865,9 @@ export class OwnershipManager extends ComponentBase {
 	 *   `"moduleID/source"` marks names the entries the replaced tree's record showed BELOW the creation — the entry
 	 *   then goes directly above the topmost of them the stack holds now, beneath everything above them; `true` (or
 	 *   an empty list) puts it at the bottom of the stack, which is where it belongs when nothing stood below it.
+	 * @param {"structure"|"data"|null} [options.kind=null] - The kind of the value a writer places that the entry's own
+	 *   `value` does not carry (#1464): a value a write stores is data of that value, and its entry keeps no value of
+	 *   its own. Worked out from `value` when the caller does not name it.
 	 * @returns {Object|null} Registration entry or null if skipped
 	 * @public
 	 */
@@ -805,6 +881,7 @@ export class OwnershipManager extends ComponentBase {
 		exportPath = null,
 		memberExportPaths = null,
 		accessor = null,
+		kind = null,
 		beneath = false
 	}) {
 		// Validate inputs
@@ -949,6 +1026,21 @@ export class OwnershipManager extends ComponentBase {
 			if (value !== undefined) {
 				existingEntry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
 			}
+			// The kind (#1464) is the writer's, set when it places a value: a write that names the kind, or the add's own
+			// registration of a new value (a reload places one). A value-less namespace touch, a confirming walk and a
+			// generic re-announcement of a value already on the entry leave it as it is, and so does the registration a lazy
+			// node's own load makes for a node that had no kind: the load then sets it once, by what the node holds as a
+			// whole (see settleKind), which a folder's object default beside other files is not told by the value alone.
+			// An add of the module again took a new number for the mount (#1464): what it places now is placed by that add.
+			existingEntry.rank = this.#mountNumber(moduleID, apiPath);
+			if (kind === "structure" || kind === "data") {
+				existingEntry.kind = kind;
+			} else if (value !== undefined && existingEntry.kind !== null && source === REGISTRATION_SOURCE_AUTHORITATIVE) {
+				existingEntry.kind = this.#kindOfPlaced(value, exportPath);
+			} else if (value !== undefined && existingEntry.kind === null && existingEntry.anew === true) {
+				// A reload is placing the path's value again (see placeReloadedKinds): the first node built for it says its kind.
+				existingEntry.kind = this.#kindOfPlaced(value, exportPath);
+			}
 			// A later, more-authoritative registration for the SAME (moduleID, apiPath) pair can
 			// correct an earlier call's `isMergeLoss` determination. The framework's generic
 			// `impl:created` listener (slothlet.mjs) registers every construction with the
@@ -1066,6 +1158,12 @@ export class OwnershipManager extends ComponentBase {
 
 		const entry = {
 			moduleID,
+			// The placement number of the mount the entry lies in (#1464): read only to tell whether it was placed after a
+			// value was written.
+			rank: this.#mountNumber(moduleID, apiPath),
+			// The kind of what the writer placed (#1464), set here once. `null` is a lazy node that has not loaded: its own
+			// load sets it, once (see settleKind).
+			kind: kind === "structure" || kind === "data" ? kind : this.#kindOfPlaced(value, exportPath),
 			source,
 			timestamp: this.clock.now(),
 			value,
@@ -1143,6 +1241,13 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * The counter the mounts' placement numbers are given from: it only goes up, so a mount made later, a reload's
+	 * included, has a higher number than one made before it (#1464).
+	 * @type {number}
+	 */
+	#nextRank = 0;
+
+	/**
 	 * Find the entry a stack's readers should treat as "current": the last entry, in registration
 	 * order, that isn't flagged `isMergeLoss`.
 	 * @param {Array<{moduleID: string, isMergeLoss?: boolean}>} stack - A path's ownership stack.
@@ -1190,6 +1295,263 @@ export class OwnershipManager extends ComponentBase {
 	 */
 	standingEntry(history) {
 		return history.length === 0 ? null : (this.#currentEntry(history) ?? null);
+	}
+
+	/**
+	 * The kind of the value a writer places (#1464), worked out once, as its entry is pushed: a node's proxy is judged by
+	 * the node's own record, and a raw value by what it is (see {@link closeKindOfValue} in `#helpers/structure-close`).
+	 * @param {*} value - The value placed: a node's proxy when one stands for it, otherwise the raw value.
+	 * @param {string[]|null} exportPath - Where the value sits in its file's module namespace, when the registration
+	 *   knows it; null when the value was not read off a file's exports.
+	 * @returns {"structure"|"data"|null} The kind; `null` for a lazy node that has not loaded.
+	 * @private
+	 */
+	#kindOfPlaced(value, exportPath) {
+		const wrapper = resolveWrapper(value);
+		if (wrapper !== null && wrapper !== undefined) return closeKindOfInternal(wrapper.____slothletInternal, wrapper);
+		return closeKindOfValue(value, exportPath);
+	}
+
+	/**
+	 * Take the kinds of a module's entries from what a reload of the module places (#1464): a file may hold another kind
+	 * of value than it did. Each node of the fresh build says the kind of its path, as the value the module placed there,
+	 * before anything is composed onto it. A node that has not loaded says none: the module's entries there and below
+	 * have no kind until a load places their values.
+	 * @param {string} moduleID - The reloaded module.
+	 * @param {string} endpoint - Its mount path (`""` or `"."` for the root).
+	 * @param {*} fresh - What the reload built for the mount.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.placeReloadedKinds("plugins", "plugins", freshApi); // t.mjs now exports a function: structure
+	 */
+	placeReloadedKinds(moduleID, endpoint, fresh) {
+		const seen = new WeakSet();
+		const entryAt = (path) => {
+			const stack = MapMethods.get(this.pathToModule, path);
+			return stack === undefined ? undefined : ArrayMethods.find(stack, (entry) => entry.moduleID === moduleID);
+		};
+		const place = (entry, kind) => {
+			// The reload places no value for a member written at runtime: its write gave it its kind.
+			if (entry === undefined || entry.source === CREATED_SOURCE) return;
+			entry.kind = kind;
+			entry.anew = kind === null;
+		};
+		const visit = (value, path) => {
+			if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
+			const wrapper = resolveWrapper(value);
+			const held = wrapper ?? value;
+			if (WeakSetMethods.has(seen, held)) return;
+			WeakSetMethods.add(seen, held);
+			if (wrapper !== null) {
+				const kind = this.#kindOfPlaced(value, wrapper.____slothletInternal.exportPath ?? null);
+				if (path !== "") place(entryAt(path), kind);
+				if (kind === null) {
+					for (const held of setValues(MapMethods.get(this.moduleToPath, moduleID)))
+						if (path === "" || StringMethods.startsWith(held, `${path}.`)) place(entryAt(held), null);
+					return;
+				}
+			} else if (typeof value === "function" || util.types.isProxy(value)) {
+				return;
+			}
+			const keys = Reflect.ownKeys(held);
+			for (let index = 0; index < keys.length; index++) {
+				const key = keys[index];
+				if (typeof key !== "string" || isFrameworkReservedKey(key)) continue;
+				const descriptor = Reflect.getOwnPropertyDescriptor(held, key);
+				if (descriptor !== undefined && "value" in descriptor) visit(descriptor.value, path === "" ? key : `${path}.${key}`);
+			}
+		};
+		visit(fresh, endpoint === "." ? "" : endpoint);
+	}
+
+	/**
+	 * What a closing of the node at `apiPath` touches (#1464): read from the kinds on the path's stack, which each entry
+	 * took from the value its writer placed and keeps until the entry goes. The top live entry decides when it replaced
+	 * what lies beneath it (an add under `replace`); entries that were merged are all live, so the node is structure when
+	 * any of them is. An entry that has no kind yet (a lazy node not loaded) counts as structure, as the stand-in does. An
+	 * entry a replace took off the api is not live, and one a merge lost counts only when it is all that is left, as the
+	 * owner of the path. A path with no live entry holds plain data.
+	 *
+	 * This does not ask which module owns the path ({@link OwnershipManager#getCurrentOwner} does): it asks whether any
+	 * module whose content is on the node, the owner or one merged beside it, put structure there.
+	 * @param {string} apiPath - The dotted api path the closing is at.
+	 * @param {number|null} [after=null] - For a node holding a value written at runtime: count only entries placed after
+	 *   the write (see {@link OwnershipManager#lastRank}).
+	 * @returns {"structure"|"data"} The node's kind.
+	 * @public
+	 *
+	 * @example
+	 * ownership.closeKindAt("data.cfg"); // "data": an object default closes as plain data does
+	 * ownership.closeKindAt("math"); // "structure": the folder, or the function a module exports, closes only with the option
+	 * ownership.closeKindAt("assigned.value"); // "data": no entry, a plain value
+	 */
+	closeKindAt(apiPath, after = null) {
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		if (!stack) return "data";
+		// The entry that owns the path. It counts even when a merge lost it: with no other entry left, its value stands there.
+		const owner = this.#closingOwner(apiPath);
+		for (let index = stack.length - 1; index >= 0; index--) {
+			const entry = stack[index];
+			if (entry.shadowedBy || (entry.isMergeLoss && entry !== owner)) continue;
+			// A value the api was handed stands at the path: only what was mounted after it was written counts.
+			if (after !== null && !(entry.rank > after)) continue;
+			if (entry.kind !== "data") return "structure";
+			// An add under `replace` put its content in place of what lies beneath: the entries beneath are not live.
+			if (this.getPlacementMode(entry.moduleID, apiPath) === "replace") return "data";
+		}
+		return "data";
+	}
+
+	/**
+	 * The entry a closing takes to answer at a path, whose kind it counts even when a merge lost it. Both reads of the
+	 * closing rule come here. It is the path's owner, except where the owner holds plain data and a function or class
+	 * was merged beside it: the function is what answers there, whichever of them the record names as the owner.
+	 * @param {string} apiPath - The dotted api path.
+	 * @returns {object|null} The entry, or `null` when the path holds none.
+	 * @private
+	 */
+	#closingOwner(apiPath) {
+		const owner = this.getCurrentOwner(apiPath);
+		if (owner === null || owner.kind !== "data") return owner;
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		for (let index = stack.length - 1; index >= 0; index--)
+			if (!stack[index].shadowedBy && stack[index].kind !== "data") return stack[index];
+		return owner;
+	}
+
+	/**
+	 * The last placement number given (-1 before any entry): a value written now stands above every entry that has it or less.
+	 * @returns {number} The number.
+	 * @public
+	 */
+	lastRank() {
+		return this.#nextRank - 1;
+	}
+
+	/**
+	 * Whether closing a node is closing api structure (#1464): the node itself is judged, or for an alias the node it stands
+	 * for, never the path it was reached on.
+	 * 1. A node whose impl is another node (see `frontedNodeOf` in `#helpers/structure-close`) is that node.
+	 * 2. The node's own answer: a node a delete or a removal took off the api is judged by what stands at its path now
+	 *    (nothing standing there is data); a node that holds a value the api was handed by the entries mounted after the
+	 *    value was written (`entry.rank` above `handed.after`); a node that has not loaded is structure; any other node
+	 *    by the live entries at its own path, where a path with no entry is data unless slothlet made the node to hold a
+	 *    mount.
+	 * 3. Whatever that answer is, a node with structure standing below it can't be closed. The walk reads each member by its
+	 *    descriptor, so no getter runs, and takes only nodes that stand at this node's path plus the key, not the ones stored there from elsewhere.
+	 * A node a reader holds as it was (`readAs` gives its saved content) is judged by that content: the kind it had and
+	 * the members it held.
+	 * @param {object} wrapper - The node's wrapper.
+	 * @param {((function(object): (object|null))|null)} [readAs=null] - The saved content of a node, or null to read it as it is.
+	 * @returns {boolean} Whether the node is api structure.
+	 * @public
+	 */
+	nodeIsStructure(wrapper, readAs = null) {
+		return this.#nodeIsStructure(wrapper, new WeakSet(), readAs);
+	}
+
+	/**
+	 * The node's own kind, apart from what stands below it: the answer of point 2 of
+	 * {@link OwnershipManager#nodeIsStructure}. A closing made now reads it, and so does what is saved of a node for a
+	 * reader that holds it as it was.
+	 * @param {object} wrapper - The node's wrapper.
+	 * @returns {"structure"|"data"} The node's kind.
+	 * @public
+	 *
+	 * @example
+	 * ownership.ownKind(resolveWrapper(api.data.cfg)); // "data": an object default closes as plain data does
+	 */
+	ownKind(wrapper) {
+		const internal = wrapper.____slothletInternal;
+		const path = internal.apiPath;
+		// A delete leaves the module's entries in place (a reload brings the member back): they describe the path, not a
+		// node that was taken off it.
+		if (internal.removed === true) return this.#standingKind(path);
+		if (holdsHanded(internal)) return this.closeKindAt(path, internal.handed.after);
+		// A node that has not loaded is structure until it does. A node a reload replaced never loads: its path's entries
+		// answer.
+		if (internal.invalid !== true && internal.mode === "lazy" && !internal.state?.materialized) return "structure";
+		if (this.#closingOwner(path) !== null) return this.closeKindAt(path);
+		return internal.holdsMounts === true && internal.invalid !== true ? "structure" : "data";
+	}
+
+	/**
+	 * The kind of what stands at a path in the api now, for a node that was taken off it. Each step reads a member by its
+	 * descriptor, so no getter runs and nothing loads.
+	 * @param {string} apiPath - The dotted api path the node stood at.
+	 * @returns {"structure"|"data"} The kind of the node standing there; `"data"` when no node does; `"structure"` when a
+	 *   node on the way has not loaded, so what stands below it is not known.
+	 * @private
+	 */
+	#standingKind(apiPath) {
+		const segments = segmentsOf(apiPath);
+		let holder = this.slothlet.api;
+		let node = null;
+		for (let index = 0; index < segments.length; index++) {
+			if (node !== null && node.____slothletInternal.mode === "lazy" && !node.____slothletInternal.state?.materialized) return "structure";
+			const descriptor = Reflect.getOwnPropertyDescriptor(holder, segments[index]);
+			const value = descriptor?.value;
+			if (value === null || (typeof value !== "object" && typeof value !== "function")) return "data";
+			node = resolveWrapper(value);
+			holder = node ?? value;
+		}
+		// A node taken off the api stands nowhere, wherever it may still be held.
+		return node === null || node.____slothletInternal.removed === true ? "data" : this.ownKind(node);
+	}
+
+	/**
+	 * One node's answer for {@link OwnershipManager#nodeIsStructure}.
+	 * @param {object} wrapper - The node's wrapper.
+	 * @param {WeakSet<object>} seen - The nodes on the way down.
+	 * @param {((function(object): (object|null))|null)} readAs - The saved content of a node, or null to read it as it is.
+	 * @returns {boolean} Whether it is structure.
+	 * @private
+	 */
+	#nodeIsStructure(wrapper, seen, readAs) {
+		const node = nodeStoodFor(wrapper);
+		const internal = node.____slothletInternal;
+		if (internal === undefined || WeakSetMethods.has(seen, node)) return false;
+		WeakSetMethods.add(seen, node);
+		const path = internal.apiPath;
+		const saved = readAs === null ? null : readAs(node);
+		if ((saved === null ? this.ownKind(node) : saved.kind) !== "data") return true;
+		const keys = saved === null ? Reflect.ownKeys(node) : mapKeysToArray(saved.members);
+		for (let index = 0; index < keys.length; index++) {
+			const key = keys[index];
+			if (typeof key !== "string") continue;
+			const descriptor = saved === null ? Reflect.getOwnPropertyDescriptor(node, key) : MapMethods.get(saved.members, key);
+			if (descriptor === null || typeof descriptor !== "object" || !("value" in descriptor)) continue;
+			const child = resolveWrapper(descriptor.value);
+			if (child === null || child === undefined || child.____slothletInternal === undefined) continue;
+			if (child.____slothletInternal.apiPath !== `${path}.${key}`) continue;
+			// A node stored here stands elsewhere: it is not below this one.
+			if (frontedNodeOf(child.____slothletInternal.impl) !== null) continue;
+			if (this.#nodeIsStructure(child, seen, readAs)) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Set the kind of a module's entry at `apiPath` once the node it stands for has loaded (#1464): the only change an
+	 * entry's kind meets after it is pushed, and only for an entry that had none (a lazy node not loaded when its entry
+	 * was pushed).
+	 * @param {string} apiPath - The dotted api path the node stands at.
+	 * @param {string} moduleID - The module whose entry holds the kind.
+	 * @param {"structure"|"data"|null} kind - The kind of what the load found.
+	 * @returns {void}
+	 * @public
+	 */
+	settleKind(apiPath, moduleID, kind) {
+		if (kind !== "structure" && kind !== "data") return;
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		if (!stack) return;
+		for (let index = stack.length - 1; index >= 0; index--) {
+			if (stack[index].moduleID !== moduleID) continue;
+			if (stack[index].kind === null) stack[index].kind = kind;
+			return;
+		}
 	}
 
 	/**
@@ -1303,6 +1665,7 @@ export class OwnershipManager extends ComponentBase {
 		MapMethods.delete(this.moduleEndpoints, moduleID);
 		MapMethods.delete(this.moduleMounts, moduleID);
 		MapMethods.delete(this.placementModes, moduleID);
+		MapMethods.delete(this.mountNumbers, moduleID);
 		// The module is gone, so nothing it took off the api with a replace stays hidden: the removal puts
 		// those members back (rollback and shadow re-attach), and their modules own them again.
 		this.unshadowSubtree("", moduleID);
@@ -1341,6 +1704,7 @@ export class OwnershipManager extends ComponentBase {
 		MapMethods.delete(this.moduleEndpoints, moduleID);
 		MapMethods.delete(this.moduleMounts, moduleID);
 		MapMethods.delete(this.placementModes, moduleID);
+		MapMethods.delete(this.mountNumbers, moduleID);
 	}
 
 	/**
@@ -2273,6 +2637,8 @@ export class OwnershipManager extends ComponentBase {
 				memberExportPaths: entry.memberExportPaths ?? null,
 				source: entry.source,
 				isMergeLoss: entry.isMergeLoss,
+				rank: entry.rank,
+				kind: entry.kind,
 				accessor: entry.accessor ?? null
 			});
 		}
@@ -2310,6 +2676,9 @@ export class OwnershipManager extends ComponentBase {
 		entry.source = snapshot.source;
 		entry.isMergeLoss = snapshot.isMergeLoss;
 		entry.accessor = snapshot.accessor ?? null;
+		// The put-back entry keeps its own placement number and the kind it was pushed with (#1464).
+		entry.rank = snapshot.rank;
+		entry.kind = snapshot.kind;
 	}
 
 	/**
@@ -2353,6 +2722,8 @@ export class OwnershipManager extends ComponentBase {
 			memberExportPaths: entry.memberExportPaths ?? null,
 			source: entry.source,
 			isMergeLoss: entry.isMergeLoss,
+			rank: entry.rank,
+			kind: entry.kind,
 			accessor: entry.accessor ?? null
 		};
 	}
@@ -2650,6 +3021,7 @@ export class OwnershipManager extends ComponentBase {
 		MapMethods.clear(this.moduleEndpoints);
 		MapMethods.clear(this.moduleMounts);
 		MapMethods.clear(this.placementModes);
+		MapMethods.clear(this.mountNumbers);
 		MapMethods.clear(this.exportIndex);
 	}
 
