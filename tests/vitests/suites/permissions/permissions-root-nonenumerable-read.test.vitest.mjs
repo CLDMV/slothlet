@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T14:00:24-08:00 (1797631224)
+ *	@Last modified time: 2026-12-23T15:56:14-08:00 (1798070174)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -68,6 +68,7 @@ describe.each(matrix)(
 				mode,
 				runtime,
 				silent: true,
+				api: { mutations: { freeze: true } },
 				permissions: { policy: "deny", caller: { attribution }, rules }
 			});
 			Object.defineProperty(api, "hidden", { value: SECRET, enumerable: false, configurable: true });

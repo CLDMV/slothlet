@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T15:24:28-08:00 (1797722668)
+ *	@Last modified time: 2026-12-23T15:56:15-08:00 (1798070175)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -103,7 +103,7 @@ describe.each(MATRIX)(
 
 		describe.each(Object.entries(ROOTS))("%s", (_name, root) => {
 			it("takes the fixing definition and holds the member read-only and non-configurable, as its plain twin", async () => {
-				const config = { base: root.base(), mode, runtime, silent: true };
+				const config = { base: root.base(), mode, runtime, silent: true, api: { mutations: { freeze: true } } };
 				if (permissions === "on") config.permissions = { mode: "on", policy: "allow" };
 				api = await slothlet(config);
 				const twin = assignedThenFixed(root.twin());
@@ -112,7 +112,7 @@ describe.each(MATRIX)(
 			});
 
 			it("Object.defineProperty fixes the member without throwing, as on its plain twin", async () => {
-				const config = { base: root.base(), mode, runtime, silent: true };
+				const config = { base: root.base(), mode, runtime, silent: true, api: { mutations: { freeze: true } } };
 				if (permissions === "on") config.permissions = { mode: "on", policy: "allow" };
 				api = await slothlet(config);
 				const fix = (target) => {
