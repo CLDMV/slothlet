@@ -410,10 +410,11 @@ const SNAPSHOT_LIVE_MEMBER = Objects.freeze({ __proto__: null, live: true });
  * deep chain cannot run it away.
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
  * @param {object} snap - The run's snapshot.
+ * @param {Set<object>} over - Filled with what each node and object walked is one object by (see {@link nodeIdentity}).
  * @returns {boolean} True when nothing below it changed.
  * @private
  */
-function subtreeAsStarted(wrapper, snap) {
+function subtreeAsStarted(wrapper, snap, over) {
 	const seen = new Set();
 	const work = [wrapper.____slothletInternal.proxy];
 	SetMethods.add(seen, work[0]);
@@ -437,12 +438,14 @@ function subtreeAsStarted(wrapper, snap) {
 		const held = resolveWrapper(item);
 		if (held !== null) {
 			if (versionAt(snap.instance, held, snap.base) !== CURRENT) return false;
+			SetMethods.add(over, nodeIdentity(held));
 			if (!take(held)) return false;
 			const object = inRunTree(held) ? null : moduleObjectOf(held);
 			if (object !== null && !util.types.isProxy(object) && !take(object)) return false;
 			continue;
 		}
 		if (util.types.isProxy(item) || versionAt(snap.instance, item, snap.base) !== CURRENT) return false;
+		SetMethods.add(over, item);
 		if (typeof item !== "function" && !take(item)) return false;
 	}
 	return true;
@@ -4127,6 +4130,32 @@ function nodeSource(node) {
 }
 
 /**
+ * What a node is one and the same object by, whichever node reaches it: what a run's changes to it are kept by (see
+ * `holderOf` in {@link makeRunSelf}).
+ *
+ * - A node built for a member (an object, an array, a function) is the value it was built from: every node built over
+ *   that value is one object, and a node the instance builds again for the next read is still it. The value is
+ *   recorded once, as the node is built, and stays when a reload hands the node another.
+ * - A file's own node is the node itself. Its value arrives with the load and changes with a reload (a class instance
+ *   the file defaults to is noted as its source then, see `noteInstanceSource`), while the node stays.
+ * - A node built over another node is what that node is.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {object|Function} The value, or the wrapper.
+ * @private
+ */
+function nodeIdentity(wrapper) {
+	for (let depth = 0; depth < 64; depth++) {
+		const internal = wrapper.____slothletInternal;
+		const source = internal.sourceValue;
+		if (internal.instanceSource === true || source === null || (typeof source !== "object" && typeof source !== "function")) return wrapper;
+		const under = nodeWrapperOf(source);
+		if (under === null || under === wrapper) return source;
+		wrapper = under;
+	}
+	return wrapper;
+}
+
+/**
  * Mark a node made to stand for what a run held, and every node it has built below it already (see `savedMember`).
  * @param {object|null} wrapper - The node's wrapper.
  * @param {number} depth - How deep the walk is.
@@ -4481,8 +4510,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// object, a change goes with the object wherever a key or a variable holds it, as plain JS keeps one object.
 		entries: new Map(),
 		objectEntries: new WeakMap(),
-		// Whether the run kept a change through a key other than the object's own path (see untouched).
-		aliased: false,
+		// The objects the run kept a change to: one may lie below a node by another path than it was changed at (see
+		// untouched).
+		changed: new Set(),
+		// One mark for each node the run reached before it loaded: its changes are kept by the mark before the load and
+		// after it (see holderOf). `reached` has every mark by the node's own path, `waiting` those of nodes still to load;
+		// `marks` finds a mark from the loaded node, `marked` the node from its mark.
+		reached: new Map(),
+		waiting: new Map(),
+		marks: new WeakMap(),
+		marked: new WeakMap(),
 		// the changes, in the order made
 		log: [],
 		// path key → names below it that the run's changes reach (namespaces only the run wrote)
@@ -4591,11 +4628,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	const keyOf = (parts) => ArrayMethods.join(parts, RUN_PATH_SEPARATOR);
 	/**
 	 * What a view's changes are kept by: the object it reads through, not the path it was reached at. The object a node
-	 * fronts for a node of the instance (its `sourceValue`, so every wrapper built over the same object is one holder,
-	 * whatever the host does to the node's path or wrapper between calls), the object itself for any other object (one
-	 * the run, or a run this one is opened in, holds), followed through the views of the runs this one is opened in to
-	 * the object they stand for. Only what has no object behind it is kept by its path: the root, a namespace only the
-	 * run wrote, and a stand-in for a node not loaded yet (the node it stands for is known by its path until it loads).
+	 * fronts for a node of the instance (see {@link nodeIdentity}), so every wrapper built over the same object is one
+	 * holder, whatever the host does to the node's path or wrapper between calls. The object itself for any other object
+	 * (one the run, or a run this one is opened in, holds), followed through the views of the runs this one is opened in
+	 * to the object they stand for. A node the run reached before it loaded has one mark, found by the node's own path,
+	 * which stays its key after the load, whichever way the node is read. Only what has no object behind it is kept by
+	 * its path: the root, a namespace only the run wrote, and a stand-in with no path of its own.
 	 * @param {string[]} parts - The view's path.
 	 * @param {*} real - What the view reads through.
 	 * @returns {object|string} The holder.
@@ -4605,19 +4643,99 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		let base = unwrapSelfView(real);
 		while (base !== null && (typeof base === "object" || typeof base === "function") && WeakMapMethods.has(RUN_VIEW_REALS, base))
 			base = unwrapSelfView(WeakMapMethods.get(RUN_VIEW_REALS, base));
-		if (base === null || (typeof base !== "object" && typeof base !== "function") || isLazyStandIn(base)) return keyOf(parts);
-		const wrapper = nodeWrapperOf(base);
-		if (wrapper === null || wrapper === undefined) return base;
-		const internal = wrapper.____slothletInternal;
-		if (internal.heldNode === true) {
-			const stood = heldHolder(wrapper);
-			const under = stood === null || typeof stood !== "object" ? null : nodeWrapperOf(stood);
-			const front = under?.____slothletInternal?.sourceValue;
-			return front !== null && typeof front === "object" ? front : stood;
+		if (base === null || (typeof base !== "object" && typeof base !== "function")) return keyOf(parts);
+		if (isLazyStandIn(base)) {
+			const loaded = loadedNodeOf(base);
+			if (loaded !== null) return nodeHolder(loaded);
+			const path = referencePathOf(base);
+			if (path === undefined) return keyOf(parts);
+			let mark = MapMethods.get(run.reached, path);
+			if (mark === undefined) {
+				mark = { __proto__: null };
+				MapMethods.set(run.reached, path, mark);
+				MapMethods.set(run.waiting, path, { __proto__: null, mark, standIn: base });
+			}
+			return mark;
 		}
-		if (inRunTree(wrapper)) return wrapper;
-		const front = internal.sourceValue;
-		return front !== null && typeof front === "object" ? front : wrapper;
+		const wrapper = nodeWrapperOf(base);
+		return wrapper === null || wrapper === undefined ? base : nodeHolder(wrapper);
+	};
+	/**
+	 * What a node's changes are kept by (see holderOf): the mark the run gave it when it reached the node before it
+	 * loaded, else what the node is one object by.
+	 * @param {object} wrapper - The node's wrapper.
+	 * @returns {object|Function} The holder.
+	 */
+	const nodeHolder = (wrapper) => {
+		let node = wrapper;
+		if (wrapper.____slothletInternal.heldNode === true) {
+			const stood = heldHolder(wrapper);
+			node = nodeWrapperOf(stood);
+			if (node === null) return stood;
+		} else if (run.forked && inRunTree(wrapper) && !ofTreeAbove(wrapper)) {
+			// A node of the run's own tree is itself: the run's changes are made on it. One of the tree of a run above, or
+			// of the copy kept of the tree a run started on when the host changes it since, is read as a node of the
+			// instance is.
+			return wrapper;
+		}
+		const identity = nodeIdentity(node);
+		if (run.reached.size === 0) return identity;
+		if (run.waiting.size !== 0) settleMarks();
+		const known = WeakMapMethods.get(run.marks, identity);
+		if (known !== undefined) return known;
+		// The node the run reads at a path it reached before the load, where the host reloaded or replaced the file since:
+		// the run reads the node as it started, the instance holds another one there.
+		const mark = MapMethods.get(run.reached, node.____slothletInternal.apiPath);
+		if (mark === undefined) return identity;
+		WeakMapMethods.set(run.marks, identity, mark);
+		WeakMapMethods.set(run.marked, mark, identity);
+		return mark;
+	};
+	/**
+	 * Give each node that has loaded since the run reached it the mark its changes are kept by, so every way to the node
+	 * finds that mark. Two marks for one object (a file exporting it under two names) share one record.
+	 * @returns {void}
+	 */
+	const settleMarks = () => {
+		for (let index = 0, waits = mapEntriesToArray(run.waiting); index < waits.length; index++) {
+			const { mark, standIn } = waits[index][1];
+			const node = loadedNodeOf(standIn);
+			if (node === null) continue;
+			MapMethods.delete(run.waiting, waits[index][0]);
+			const identity = nodeIdentity(node);
+			const first = WeakMapMethods.get(run.marks, identity);
+			if (first === undefined) {
+				WeakMapMethods.set(run.marks, identity, mark);
+				WeakMapMethods.set(run.marked, mark, identity);
+				continue;
+			}
+			const kept = WeakMapMethods.get(run.objectEntries, mark);
+			const members = WeakMapMethods.get(run.objectEntries, first);
+			if (kept !== undefined && members !== undefined) {
+				for (let at = 0, entries = mapEntriesToArray(kept); at < entries.length; at++) {
+					const other = MapMethods.get(members, entries[at][0]);
+					if (other === undefined || other.tick < entries[at][1].tick) MapMethods.set(members, entries[at][0], entries[at][1]);
+				}
+			}
+			const shared = members ?? kept;
+			if (shared === undefined) continue;
+			WeakMapMethods.set(run.objectEntries, first, shared);
+			WeakMapMethods.set(run.objectEntries, mark, shared);
+		}
+	};
+	/**
+	 * The node a stand-in stands for, once it has loaded, read off the nodes' own stores: nothing loads and no code runs.
+	 * @param {object|Function} standIn - The stand-in.
+	 * @returns {object|null} The node's wrapper, null before the load.
+	 */
+	const loadedNodeOf = (standIn) => {
+		let wrapper = nodeWrapperOf(standIn);
+		const chain = WeakMapMethods.get(WAITING_CHAINS, standIn) ?? [];
+		for (let index = 0; index < chain.length && wrapper !== null; index++) {
+			const described = Reflect.getOwnPropertyDescriptor(wrapper, chain[index]);
+			wrapper = described === undefined || !("value" in described) ? null : resolveWrapper(described.value);
+		}
+		return wrapper;
 	};
 	/**
 	 * What a node made to stand for what the run held (see savedMember) is to the run: what the node's own record says it
@@ -4630,27 +4748,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	const heldHolder = (wrapper) => {
 		const stood = wrapper.____slothletInternal.heldFor;
 		if (stood !== undefined) return stood;
-		const source = wrapper.____slothletInternal.sourceValue;
-		if (source !== null && typeof source === "object") {
+		const source = nodeIdentity(wrapper);
+		if (source !== wrapper) {
 			// A node the run built from a dropped node's saved content stands for the node the content was made for (see
 			// droppedContent): the run's changes to it are kept by the dropped node, as they were kept by the live node
 			// before the instance dropped it. Read by identity, off the content's own keys (see DROPPED_HOLDERS).
 			const dropped = WeakMapMethods.get(DROPPED_HOLDERS, source);
 			if (dropped !== undefined) return dropped;
 		}
-		return source !== null && typeof source === "object" ? source : wrapper;
-	};
-	/**
-	 * Whether a holder is reached at a path other than its own: a node reached through a key, or any object the run keeps
-	 * changes to (see untouched).
-	 * @param {object|string} holder - The holder.
-	 * @param {string[]} parts - The path the change was made through.
-	 * @returns {boolean} True when it is.
-	 */
-	const reachedElsewhere = (holder, parts) => {
-		if (typeof holder === "string") return false;
-		const own = holder.____slothletInternal?.apiPath;
-		return typeof own !== "string" || own !== ArrayMethods.join(parts, ".");
+		return source;
 	};
 	const heldIn = (paths, objects, holder) =>
 		typeof holder === "string" ? MapMethods.get(paths, holder) : WeakMapMethods.get(objects, holder);
@@ -4764,7 +4870,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			members = new Map();
 			holdIn(run.entries, run.objectEntries, holder, members);
 		}
-		if (!run.aliased && reachedElsewhere(holder, parts)) run.aliased = true;
+		if (typeof holder !== "string") SetMethods.add(run.changed, holder);
 		const entry = { __proto__: null, ...change, parts, prop, holder, tick: ++RUN_CHANGE_TICK };
 		// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
 		if (snap !== null) beforeChange(snap, members, shallowCopy);
@@ -5294,8 +5400,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// before the instance replaced it and after. Recorded here, where the node and what it stands for are known —
 					// a node already marked (built below a held node as that one was made) is marked held again by markHeldNode,
 					// which returns early without reaching the record.
-					const stoodFor =
-						dropped !== null ? dropped : content !== value && content !== null && typeof content === "object" ? value : undefined;
+					const stoodFor = dropped !== null ? dropped : content !== value && typeof content === "object" ? value : undefined;
 					if (stoodFor !== undefined) {
 						const wrapper = resolveWrapper(node);
 						if (wrapper !== null && wrapper !== undefined && wrapper.____slothletInternal.heldFor === undefined)
@@ -6279,8 +6384,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (stored !== undefined) {
 					const passed = sink;
 					sink = (made) => passed({ __proto__: null, ...made, node: stored });
-					// The view the run's read handed the node out as reads through the views of the runs above it (see
-					// referenceView): a key the run stores the node under reads it, so the key is kept by the node itself.
 				}
 			}
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
@@ -7433,13 +7536,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// since answers the same, so it is read again only after one has.
 		let walkedAt = -1;
 		let walked = false;
+		// What the nodes of that tree are one object by (see nodeIdentity).
+		let walkedOver = new Set();
 		const untouched = () => {
 			if (snap === null || snap.closed || snap.parent !== null || run.forked || atInstanceRoot || local) return false;
 			if (snap.copyList.length !== 0) return false;
 			// What the run wrote is looked at first: it costs the records of the run, where reading the node's tree costs
 			// the tree.
-			// A change kept through a key other than its object's own path may lie below this node by no path of the run's.
-			if (run.aliased) return false;
 			if (heldIn(run.entries, run.objectEntries, holder) !== undefined || heldIn(run.arrays, run.objectArrays, holder) !== undefined)
 				return false;
 			const under = `${key}${RUN_PATH_SEPARATOR}`;
@@ -7450,10 +7553,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (run.nsLog.length !== 0) return false;
 			const held = nodeWrapperOf(real);
 			if (held === null) return false;
-			if (walkedAt === snap.instance.saves) return walked;
-			walked = subtreeAsStarted(held, snap);
-			walkedAt = snap.instance.saves;
-			return walked;
+			if (walkedAt !== snap.instance.saves) {
+				walkedOver = new Set();
+				walked = subtreeAsStarted(held, snap, walkedOver);
+				walkedAt = snap.instance.saves;
+			}
+			if (!walked) return false;
+			// An object the run changed at another path (one the instance holds at two) lies below this node too.
+			const changed = setToArray(run.changed);
+			for (let index = 0; index < changed.length; index++)
+				if (SetMethods.has(walkedOver, WeakMapMethods.get(run.marked, changed[index]) ?? changed[index])) return false;
+			return true;
 		};
 		/**
 		 * Answer the walk of a node's view that a member of a result holds, inside the walk that reached it (#1441):
@@ -7571,7 +7681,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// member overlay does not carry — sends the walk to the view's own.
 			const held = outerHeld(heldIn(run.entries, run.objectEntries, holder));
 			if (
-				run.aliased ||
 				(held !== undefined && (MapMethods.has(held, RUN_PROTOTYPE) || MapMethods.has(held, RUN_CLOSED))) ||
 				heldIn(run.arrays, run.objectArrays, holder) !== undefined
 			)
