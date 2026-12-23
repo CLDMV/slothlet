@@ -186,7 +186,13 @@ describe.each(configs)("every kind of api root's own prototype is a plain functi
 			["described first", true]
 		])("%s", (_when, describeFirst) => {
 			it.each(Object.entries(operations))("%s", async (_name, operation) => {
-				const api = await slothlet({ base: path.join(ROOT, "kinds", kind), mode, runtime, silent: true });
+				const api = await slothlet({
+					api: { mutations: { freeze: true } },
+					base: path.join(ROOT, "kinds", kind),
+					mode,
+					runtime,
+					silent: true
+				});
 				try {
 					await api.helper;
 					const twin = TWINS[kind]();
@@ -206,7 +212,14 @@ describe.each(configs)("every kind of api root's own prototype is a plain functi
 describe.each(configs)("a module's self answers for a function root's prototype as the api does ($mode, $runtime)", ({ mode, runtime }) => {
 	describe.each(permissionAxes)("%s", (_axis, extra) => {
 		it("describes and refuses a removal as the host's api does", async () => {
-			const api = await slothlet({ base: path.join(ROOT, "self"), mode, runtime, silent: true, ...extra });
+			const api = await slothlet({
+				api: { mutations: { freeze: true } },
+				base: path.join(ROOT, "self"),
+				mode,
+				runtime,
+				silent: true,
+				...extra
+			});
 			try {
 				await api.helper;
 				const twin = TWINS.function();
@@ -225,7 +238,14 @@ describe.each(configs)("a module's self answers for a function root's prototype 
 describe.each(configs)("a class root's prototype redefined as non-configurable is refused ($mode, $runtime)", ({ mode, runtime }) => {
 	// The root describes the class's `prototype` as configurable, so a definition fixing it as non-configurable is refused, not thrown.
 	it.each(permissionAxes)("through the api and through self, %s", async (_axis, extra) => {
-		const api = await slothlet({ base: path.join(ROOT, "selfclass"), mode, runtime, silent: true, ...extra });
+		const api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: path.join(ROOT, "selfclass"),
+			mode,
+			runtime,
+			silent: true,
+			...extra
+		});
 		try {
 			await api.helper;
 			expect(Reflect.defineProperty(api, "prototype", { configurable: false })).toBe(false);
@@ -258,7 +278,7 @@ describe.each(configs)(
 				const base = path.join(ROOT, "reload", `${mode}-${runtime}-${_pinName.replace(/\W+/g, "")}-${kinds.join("-")}`);
 				mkdirSync(base, { recursive: true });
 				writeFileSync(path.join(base, "root.mjs"), SOURCES.function);
-				const api = await slothlet({ base, mode, runtime, silent: true });
+				const api = await slothlet({ api: { mutations: { freeze: true } }, base, mode, runtime, silent: true });
 				try {
 					await api.helper;
 					pin(api);
@@ -289,7 +309,14 @@ describe.each(configs)(
 				path.join(base, "probe.mjs"),
 				`import { self } from "@cldmv/slothlet/runtime";\nexport const close = () => {\n\ttry {\n\t\treturn Reflect.preventExtensions(self);\n\t} catch (error) {\n\t\treturn error.code ?? error.constructor.name;\n\t}\n};\n`
 			);
-			const api = await slothlet({ base, mode, runtime, silent: true, permissions: { policy: "allow" } });
+			const api = await slothlet({
+				api: { mutations: { freeze: true } },
+				base,
+				mode,
+				runtime,
+				silent: true,
+				permissions: { policy: "allow" }
+			});
 			try {
 				await api.helper;
 				const refused = await api.probe.close();
@@ -327,7 +354,7 @@ describe.each(configs)(
 		it.each(Object.entries(classDefinitions))(
 			"class node: a definition of prototype made %s answers as a class does",
 			async (_label, definition) => {
-				const api = await slothlet({ base: path.join(ROOT, "nodes"), mode, runtime, silent: true });
+				const api = await slothlet({ api: { mutations: { freeze: true } }, base: path.join(ROOT, "nodes"), mode, runtime, silent: true });
 				try {
 					await api.klass.extra;
 					expect(Reflect.defineProperty(api.klass, "prototype", { ...definition })).toBe(
@@ -356,7 +383,7 @@ describe.each(configs)(
 		])("%s", (name, twinOf) => {
 			describe.each(Object.entries(closers))("%s", (_closeName, close) => {
 				it.each(Object.entries(DEFINITIONS))("defined %s", async (_label, definition) => {
-					const api = await slothlet({ base: path.join(ROOT, "nodes"), mode, runtime, silent: true });
+					const api = await slothlet({ api: { mutations: { freeze: true } }, base: path.join(ROOT, "nodes"), mode, runtime, silent: true });
 					try {
 						const twin = twinOf();
 						expect(Reflect.defineProperty(api[name], "prototype", { ...definition })).toBe(
