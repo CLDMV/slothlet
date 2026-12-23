@@ -4617,7 +4617,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// it reads without the record, and the definition's flags apply to what lists and describes it.
 		if (entry.op === "define" && !("value" in entry.descriptor) && !("get" in entry.descriptor) && !("set" in entry.descriptor)) {
 			const before = MapMethods.get(members, prop);
-			if (before !== undefined && before.op === "set")
+			if (before !== undefined && before.op === "set") {
 				entry.descriptor = {
 					__proto__: null,
 					value: before.value,
@@ -4626,9 +4626,25 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					configurable: true,
 					...entry.descriptor
 				};
-			else if (before !== undefined && before.op === "define")
-				entry.descriptor = { __proto__: null, ...before.descriptor, ...entry.descriptor };
-			else if (before !== undefined && before.op === "delete")
+				// A node the write stored at the member stays one the run stored (#2040): the merged definition carries
+				// the write's reference mark.
+				if (before.reference !== undefined) entry.reference = before.reference;
+			} else if (before !== undefined && before.op === "define") {
+				const accessorHeld = !("value" in before.descriptor) && ("get" in before.descriptor || "set" in before.descriptor);
+				if (accessorHeld && "writable" in entry.descriptor) {
+					// A definition that names `writable` over an accessor the run defined turns the member into data with no
+					// value, as plain JS builds one: the accessor is gone, and the flags the definition names are set, the
+					// rest as the accessor held them — the flags a definition that made the accessor left unnamed are false,
+					// as plain JS defines one.
+					entry.descriptor = {
+						__proto__: null,
+						value: undefined,
+						writable: entry.descriptor.writable,
+						enumerable: entry.descriptor.enumerable ?? before.descriptor.enumerable ?? false,
+						configurable: entry.descriptor.configurable ?? before.descriptor.configurable ?? false
+					};
+				} else entry.descriptor = { __proto__: null, ...before.descriptor, ...entry.descriptor };
+			} else if (before !== undefined && before.op === "delete")
 				// The member the run removed is gone: the definition makes it again, as plain JS defines one new, with no
 				// value until one is given.
 				entry.descriptor = { __proto__: null, value: undefined, ...entry.descriptor };
@@ -4756,6 +4772,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const members = outerHeld(MapMethods.get(run.entries, key));
 			return members === undefined ? undefined : MapMethods.get(members, prop);
 		};
+		/**
+		 * The descriptor the node holds at `prop`, as the run reads it: through the outer run's view when the node is
+		 * one (see readThroughOuter), else the node's own.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {object|undefined} The descriptor.
+		 */
+		const memberDescriptor = (prop) =>
+			real === undefined || real === null
+				? undefined
+				: WeakMapMethods.has(RUN_OF_VIEW, real)
+					? readThroughOuter(() => Reflect.getOwnPropertyDescriptor(real, prop))
+					: Reflect.getOwnPropertyDescriptor(real, prop);
 		const below = (prop) => {
 			const names = typeof prop === "string" ? MapMethods.get(run.below, key) : undefined;
 			return names !== undefined && SetMethods.has(names, prop);
@@ -5607,8 +5635,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				!("value" in entry.descriptor) &&
 				!("get" in entry.descriptor) &&
 				!("set" in entry.descriptor)
-			)
+			) {
+				// A definition that names `writable` over an accessor the node holds turns the member into data with no
+				// value, as plain JS keeps it: the accessor is gone, and its getter answers no longer. The node's own
+				// member is untouched, so the read consults it only for the kind, and never runs it.
+				if ("writable" in entry.descriptor) {
+					const held = memberDescriptor(prop);
+					if (held !== undefined && !("value" in held)) {
+						const gate = atInstanceRoot ? rootGate(slothlet) : nodeWrapperOf(real);
+						if (gate) enforceRead(gate, prop, undefined);
+						return undefined;
+					}
+				}
 				entry = undefined;
+			}
 			if (entry !== undefined) {
 				if (entry.op === "delete") {
 					// The view reports the member gone: what the instance held itself there is shadowed by the delete, and
@@ -5996,6 +6036,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// with the view as `this`, so what it writes stays in the run: the write is held to the node's ownership and
 			// call checks as any setter write is, and never becomes an own data member of the run's copy. A member the
 			// instance holds itself, or one the chain holds as data, stays a data write.
+			// The flags a definition that names only attributes set, when the write it decides on is one it allows: the
+			// record the write keeps carries them (see the sink below), as plain JS keeps the member's attributes.
+			let keptFlags = null;
 			if (op === "set" && !atInstanceRoot && delegatedRunSink === null && !instanceMade && !forked()) {
 				// What the run holds of the node decides the lookup as the instance's own members do (#1445): a member the
 				// run defined is its own to write, one it deleted is gone, and a prototype it gave the node decides what the
@@ -6004,17 +6047,60 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// The node the view reads through: for a run opened in this one, the instance behind the outer run's view,
 				// whose chain the receiver's own chain ends in (#1445, see instanceNodeOf).
 				const effective = instanceNodeOf(real);
+				// A member the run's record defines read-only refuses the write, as plain JS refuses one: the node's own
+				// member is untouched where the record came from a definition, so it alone would let the write through.
+				if (recorded !== undefined && recorded.op === "define" && "value" in recorded.descriptor && recorded.descriptor.writable === false)
+					return false;
 				// A definition that names only attributes keeps the member as it was: the write decides as one on the member
-				// the run did not touch, an accessor the node held then included. One the run wrote or defined before it
-				// kept what it held there (see keep), so its record answers as one with a value.
+				// the node holds, with the flags the definition named set, as plain JS writes on it. One the run wrote or
+				// defined before it kept what it held there (see keep), so its record answers as one with a value.
+				// A member the definition made new, or one the node holds read-only under the definition, refuses the write
+				// the same way.
 				if (
 					recorded !== undefined &&
 					recorded.op === "define" &&
 					!("value" in recorded.descriptor) &&
 					!("get" in recorded.descriptor) &&
 					!("set" in recorded.descriptor)
-				)
-					recorded = undefined;
+				) {
+					// A definition that names `writable: false` fixes the member read-only for the run: the write is refused,
+					// as plain JS refuses one — the node's own member is untouched, so it alone would let the write through.
+					if (recorded.descriptor.writable === false) return false;
+					const held = memberDescriptor(prop);
+					if (held === undefined) return false;
+					if (!("value" in held)) {
+						// A definition that names `writable` over an accessor the node holds turns the member into data with
+						// no value, as plain JS keeps it: the accessor is gone (a read-only one was refused above). The write
+						// sets the data member's value without reaching the accessor, and keeps the flags the accessor held.
+						if ("writable" in recorded.descriptor) {
+							mayWriteSetter(prop, payload);
+							return keep(parts, prop, {
+								__proto__: null,
+								op: "define",
+								descriptor: {
+									__proto__: null,
+									value: payload,
+									writable: true,
+									enumerable: "enumerable" in recorded.descriptor ? recorded.descriptor.enumerable : held.enumerable === true,
+									configurable: "configurable" in recorded.descriptor ? recorded.descriptor.configurable : held.configurable === true
+								}
+							});
+						}
+						// Without `writable` named, the accessor stays: the write runs its setter, as plain JS does, and the
+						// flags the definition named stay.
+						recorded = undefined;
+					} else {
+						if (held.writable === false) return false;
+						// A data member takes the write and keeps the flags the definition named, the rest as the node holds
+						// them (see the sink below).
+						keptFlags = {
+							__proto__: null,
+							enumerable: "enumerable" in recorded.descriptor ? recorded.descriptor.enumerable : held.enumerable === true,
+							configurable: "configurable" in recorded.descriptor ? recorded.descriptor.configurable : held.configurable === true
+						};
+						recorded = undefined;
+					}
+				}
 				// An accessor the run defined is the run's own, which the node holds nothing of: its setter runs on the view.
 				if (recorded !== undefined && recorded.op === "define" && !("value" in recorded.descriptor)) {
 					if (typeof recorded.descriptor.set !== "function") return false;
@@ -6110,6 +6196,24 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				return apply(real);
 			}
 			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
+			// A write a definition that names only attributes allowed keeps the flags it set: the record is a definition
+			// that carries the value, with the member's flags as the definition left them — a write record would report
+			// them reset, as plain JS does not.
+			if (keptFlags !== null) {
+				const recorded = sink;
+				sink = (made) =>
+					recorded({
+						__proto__: null,
+						op: "define",
+						descriptor: {
+							__proto__: null,
+							value: made.value,
+							writable: true,
+							enumerable: keptFlags.enumerable,
+							configurable: keptFlags.configurable
+						}
+					});
+			}
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
 			if (arrayView && delegatedRunSink === null) {
 				const copy = takeArrayCopy();
@@ -7176,7 +7280,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								!("set" in entry.descriptor)
 							) {
 								const base = describeMember(prop, undefined);
-								if (base === undefined) return { __proto__: null, ...entry.descriptor, configurable: true };
+								// A definition that names `writable` over an accessor the node holds turns the member into data with
+								// no value, as plain JS builds one: the accessor is gone, and the flags the definition names are
+								// set, the rest kept.
+								if (base !== undefined && !("value" in base) && "writable" in entry.descriptor)
+									return {
+										__proto__: null,
+										value: undefined,
+										writable: entry.descriptor.writable,
+										enumerable: "enumerable" in entry.descriptor ? entry.descriptor.enumerable : base.enumerable,
+										configurable: true
+									};
+								if (base === undefined)
+									// A member the definition makes new is data with no value, as plain JS defines one: the flags it
+									// does not name default to false.
+									return { __proto__: null, value: undefined, writable: false, ...entry.descriptor, configurable: true };
 								return { __proto__: null, ...base, ...entry.descriptor, configurable: true };
 							}
 							return describeMember(prop, entry);
