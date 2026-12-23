@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T15:27:27-08:00 (1797982047)
+ *	@Last modified time: 2026-12-22T18:22:27-08:00 (1797992547)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,10 +20,13 @@
  * value, and the flags it names are updated. Inside a run, a definition that carries no `value`, `get` or `set` made the
  * member read `undefined` afterwards, as if it had been defined new with no value. The rows here read the member, its
  * nested members, what lists it and what describes it after such a definition, in a run and outside one, and compare a
- * plain object doing the same.
+ * plain object doing the same. A write after such a definition decides as one on the member the node holds, with the
+ * flags the definition named set: read-only, the write is refused; writable, it lands and the member keeps those flags.
+ * A definition that names `writable` over an accessor turns the member into data with no value, as plain JS builds one.
  *
- * Fixture (written at run time): `data/data.mjs`, `box` (with `inner.deep`, `inner.flat`), `other` (with `keep`) and
- * `prim`.
+ * Fixture (written at run time): `data/data.mjs`, `box` (with `inner.deep`, `inner.flat`), `other` (with `keep`),
+ * `prim`, `holder` (with the getter `g`) and `fixed` (with the non-configurable `pinned`); `extra/extra.mjs` for the row
+ * that gives the run a tree of its own.
  * @module tests/vitests/suites/run/run-attribute-only-define-value
  */
 
@@ -42,15 +45,32 @@ const ROOT = path.join(process.cwd(), "tmp", "run-attribute-only-define-value");
  */
 function writeFixture(id) {
 	const BASE = path.join(ROOT, `api-${id}`);
+	fixtureBase = BASE;
 	mkdirSync(path.join(BASE, "data"), { recursive: true });
+	mkdirSync(path.join(BASE, "extra"), { recursive: true });
 	writeFileSync(
 		path.join(BASE, "data", "data.mjs"),
-		["export const box = { inner: { deep: 1 }, flat: 2 };", "export const other = { keep: 3 };", "export const prim = 5;"].join("\n") + "\n"
+		[
+			"export const box = { inner: { deep: 1 }, flat: 2 };",
+			"export const other = { keep: 3 };",
+			"export const prim = 5;",
+			"export const holder = (() => {",
+			"\tconst held = { v: 1 };",
+			'\tObject.defineProperty(held, "g", { get() { return 11; }, enumerable: true, configurable: true });',
+			"\treturn held;",
+			"})();",
+			"export const fixed = Object.defineProperties({}, {",
+			"\tpinned: { value: 7, enumerable: true, writable: true, configurable: false }",
+			"});"
+		].join("\n") + "\n"
 	);
+	writeFileSync(path.join(BASE, "extra", "extra.mjs"), "export const made = { deep: { er: 4 } };\n");
 	return BASE;
 }
 
 let loads = 0;
+// The folder the last load wrote its fixture into, for the row that mounts another module of it in the run.
+let fixtureBase = "";
 
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
@@ -72,7 +92,9 @@ const RULES = {
 	"a deny policy and an allow on data": {
 		policy: "deny",
 		rules: [{ caller: "**", target: "data.**", effect: "allow" }]
-	}
+	},
+	"permissions on with an allow-all policy": { mode: "on", policy: "allow" },
+	"the permission system disabled": { mode: "disabled" }
 };
 
 /**
@@ -103,6 +125,24 @@ const readOf = (holder, name) => {
  * @returns {object} What it answers.
  */
 const selfRead = (self, name) => readOf(self.data, name);
+
+/**
+ * What the instance holds after the run, and what a second run reads: the record the run kept reaches neither, so
+ * both answer the member as it was before the run.
+ * @param {object} api - The api.
+ * @param {string[]} names - The members to read.
+ * @returns {Promise<object>} What each answers outside the run and in a second run.
+ */
+const kept = async (api, names) => {
+	const outside = {};
+	for (const name of names) outside[name] = readOf(api.data, name);
+	const second = await api.slothlet.context.run.self({}, (self) => {
+		const read = {};
+		for (const name of names) read[name] = selfRead(self, name);
+		return read;
+	});
+	return { outside, second };
+};
 
 describe.each(CONFIGS)("an attribute-only definition inside a run keeps the member's value ($mode, $runtime)", ({ mode, runtime }) => {
 	describe.each(Object.entries(RULES))("with %s", (_label, permissions) => {
@@ -306,6 +346,370 @@ describe.each(CONFIGS)("an attribute-only definition inside a run keeps the memb
 			}
 		});
 
+		it("a write after a definition that names writable false is refused, and the member keeps what it held", async () => {
+			const api = await load();
+			try {
+				const got = await api.slothlet.context.run.self({}, (self) => {
+					Object.defineProperty(self.data, "box", { writable: false });
+					let refused = false;
+					try {
+						self.data.box = 9;
+					} catch (error) {
+						refused = error instanceof TypeError;
+					}
+					return { refused, read: selfRead(self, "box") };
+				});
+				// Plain JS refuses the write and keeps the member as it was: the definition fixed it read-only.
+				expect(got.refused).toBe(true);
+				expect(got.read.nested).toBe(1);
+				expect(got.read.flat).toBe(2);
+				expect(got.read.hasValue).toBe(true);
+				expect(got.read.writable).toBe(false);
+				expect(got.read.enumerable).toBe(true);
+				expect(got.read.listed).toBe(true);
+				// The record reaches neither the instance nor a second run: the member is as it was.
+				const after = await kept(api, ["box"]);
+				expect(after.outside.box.nested).toBe(1);
+				expect(after.outside.box.writable).toBe(true);
+				expect(after.outside.box.enumerable).toBe(true);
+				expect(after.outside.box.listed).toBe(true);
+				expect(after.second.box.nested).toBe(1);
+				expect(after.second.box.writable).toBe(true);
+				expect(after.second.box.enumerable).toBe(true);
+			} finally {
+				await api.shutdown();
+			}
+		});
+
+		it("a write after a definition that names the listing keeps the member's flags", async () => {
+			const api = await load();
+			try {
+				const got = await api.slothlet.context.run.self({}, (self) => {
+					Object.defineProperty(self.data, "box", { enumerable: false });
+					let refused = false;
+					try {
+						self.data.box = 9;
+					} catch (error) {
+						refused = error instanceof TypeError;
+					}
+					return { refused, read: selfRead(self, "box") };
+				});
+				// Plain JS takes the write and keeps the attributes the definition set: the member stays unlisted.
+				expect(got.refused).toBe(false);
+				expect(got.read.value).toBe(9);
+				expect(got.read.nested).toBeUndefined();
+				expect(got.read.writable).toBe(true);
+				expect(got.read.enumerable).toBe(false);
+				expect(got.read.listed).toBe(false);
+				// The record reaches neither the instance nor a second run: the member is as it was.
+				const after = await kept(api, ["box"]);
+				expect(after.outside.box.nested).toBe(1);
+				expect(after.outside.box.enumerable).toBe(true);
+				expect(after.outside.box.listed).toBe(true);
+				expect(after.second.box.nested).toBe(1);
+				expect(after.second.box.enumerable).toBe(true);
+			} finally {
+				await api.shutdown();
+			}
+		});
+
+		it("a member a definition makes new refuses a write, as plain JS does", async () => {
+			const api = await load();
+			try {
+				const got = await api.slothlet.context.run.self({}, (self) => {
+					Object.defineProperty(self.data, "nm", { enumerable: true });
+					let refused = false;
+					try {
+						self.data.nm = 1;
+					} catch (error) {
+						refused = error instanceof TypeError;
+					}
+					return { refused, read: selfRead(self, "nm") };
+				});
+				// Plain JS refuses the write: a member made new by a definition that names no writable is read-only.
+				expect(got.refused).toBe(true);
+				expect(got.read.value).toBeUndefined();
+				expect(got.read.writable).toBe(false);
+				expect(got.read.enumerable).toBe(true);
+				expect(got.read.listed).toBe(true);
+				expect(got.read.inObject).toBe(true);
+				// The record reaches neither the instance nor a second run: the member exists in neither.
+				const after = await kept(api, ["nm"]);
+				expect(after.outside.nm.inObject).toBe(false);
+				expect(after.outside.nm.listed).toBe(false);
+				expect(after.second.nm.inObject).toBe(false);
+			} finally {
+				await api.shutdown();
+			}
+		});
+
+		it("a definition that names writable over an accessor the run defined makes the member data with no value", async () => {
+			const api = await load();
+			try {
+				const got = await api.slothlet.context.run.self({}, (self) => {
+					let gotGetter = false;
+					Object.defineProperty(self.data, "acc", {
+						get() {
+							gotGetter = true;
+							return 7;
+						},
+						set() {},
+						configurable: true
+					});
+					Object.defineProperty(self.data, "acc", { writable: false });
+					let refused = false;
+					try {
+						self.data.acc = 1;
+					} catch (error) {
+						refused = error instanceof TypeError;
+					}
+					return { gotGetter, refused, read: selfRead(self, "acc"), keys: Object.keys(self.data).includes("acc") };
+				});
+				// Plain JS turns the accessor into data with no value: the getter answers no longer, the member is
+				// read-only and unlisted, and a write is refused.
+				expect(got.gotGetter).toBe(false);
+				expect(got.refused).toBe(true);
+				expect(got.read.value).toBeUndefined();
+				expect(got.read.hasValue).toBe(true);
+				expect(got.read.writable).toBe(false);
+				expect(got.read.enumerable).toBe(false);
+				expect(got.read.listed).toBe(false);
+				expect(got.read.inObject).toBe(true);
+				expect(got.keys).toBe(false);
+				// The record reaches neither the instance nor a second run: the instance holds no such member.
+				const after = await kept(api, ["acc"]);
+				expect(after.outside.acc.inObject).toBe(false);
+				expect(after.second.acc.inObject).toBe(false);
+			} finally {
+				await api.shutdown();
+			}
+		});
+
+		it("a definition that names writable over a getter the module holds makes the member data with no value", async () => {
+			const api = await load();
+			try {
+				const got = await api.slothlet.context.run.self({}, (self) => {
+					Object.defineProperty(self.data.holder, "g", { writable: false });
+					let refused = false;
+					try {
+						self.data.holder.g = 5;
+					} catch (error) {
+						refused = error instanceof TypeError;
+					}
+					return {
+						refused,
+						read: readOf(self.data.holder, "g"),
+						keys: Object.keys(self.data.holder).includes("g"),
+						v: self.data.holder.v
+					};
+				});
+				// Plain JS turns the getter into data with no value and keeps the flags it held: the member stays listed,
+				// read-only, and a write is refused.
+				expect(got.read.value).toBeUndefined();
+				expect(got.read.writable).toBe(false);
+				expect(got.read.enumerable).toBe(true);
+				expect(got.read.listed).toBe(true);
+				expect(got.read.inObject).toBe(true);
+				expect(got.keys).toBe(true);
+				expect(got.refused).toBe(true);
+				// The member beside it is untouched.
+				expect(got.v).toBe(1);
+				// The record reaches neither the instance nor a second run: the getter answers as it did.
+				expect(api.data.holder.g).toBe(11);
+				expect(Object.keys(api.data.holder).includes("g")).toBe(true);
+				const second = await api.slothlet.context.run.self({}, (self) => self.data.holder.g);
+				expect(second).toBe(11);
+			} finally {
+				await api.shutdown();
+			}
+		});
+
+		it("a write after a definition that names the listing of an accessor runs its setter, and the accessor stays", async () => {
+			const api = await load();
+			try {
+				const got = await api.slothlet.context.run.self({}, (self) => {
+					let setTo;
+					Object.defineProperty(self.data, "acc", {
+						get() {
+							return 7;
+						},
+						set(value) {
+							setTo = value;
+						},
+						enumerable: true,
+						configurable: true
+					});
+					Object.defineProperty(self.data, "acc", { enumerable: false });
+					self.data.acc = 42;
+					return { setTo, read: selfRead(self, "acc") };
+				});
+				// Plain JS runs the setter and keeps the accessor, with the listing the definition named.
+				expect(got.setTo).toBe(42);
+				expect(got.read.value).toBe(7);
+				expect(got.read.hasValue).toBe(false);
+				expect(got.read.enumerable).toBe(false);
+				expect(got.read.listed).toBe(false);
+				// The record reaches neither the instance nor a second run: the instance holds no such member.
+				const after = await kept(api, ["acc"]);
+				expect(after.outside.acc.inObject).toBe(false);
+				expect(after.second.acc.inObject).toBe(false);
+			} finally {
+				await api.shutdown();
+			}
+		});
+
+		it("a member the module holds non-configurable reads and describes as plain JS does", async () => {
+			const api = await load();
+			try {
+				const got = await api.slothlet.context.run.self({}, (self) => ({ read: readOf(self.data.fixed, "pinned") }));
+				// Plain JS: the member is listed, writable and fixed against attribute changes. A definition that names
+				// the listing of a non-configurable member throws on the plain object; the run accepts it (issue #2209) —
+				// so the row makes no such definition and asserts nothing about it. The member reads and describes as
+				// plain JS holds it, but for `configurable`: the node and the run report it configurable, as they report
+				// their members, where plain JS holds it fixed.
+				expect(got.read.value).toBe(7);
+				expect(got.read.hasValue).toBe(true);
+				expect(got.read.writable).toBe(true);
+				expect(got.read.enumerable).toBe(true);
+				expect(got.read.listed).toBe(true);
+				expect(got.read.inObject).toBe(true);
+				// The record reaches neither the instance nor a second run.
+				const after = await kept(api, ["fixed"]);
+				expect(after.outside.fixed.value.pinned).toBe(7);
+				expect(after.second.fixed.value.pinned).toBe(7);
+			} finally {
+				await api.shutdown();
+			}
+		});
+
+		it("a definition inside a run opened in a partial scope decides as plain JS does", async () => {
+			const api = await load();
+			try {
+				const got = await api.slothlet.context.scope({
+					context: {},
+					isolation: "partial",
+					self: true,
+					fn: async () =>
+						await api.slothlet.context.run.self({}, (v) => {
+							Object.defineProperty(v.data, "box", { enumerable: false });
+							let refused = false;
+							try {
+								v.data.box = 9;
+							} catch (error) {
+								refused = error instanceof TypeError;
+							}
+							return { refused, read: selfRead(v, "box") };
+						})
+				});
+				// The write is allowed and keeps the listing the definition named.
+				expect(got.refused).toBe(false);
+				expect(got.read.value).toBe(9);
+				expect(got.read.enumerable).toBe(false);
+				expect(got.read.listed).toBe(false);
+				// The record reaches neither the instance nor a second run: the member is as the scope left it.
+				const after = await kept(api, ["box"]);
+				expect(after.outside.box.nested).toBe(1);
+				expect(after.outside.box.enumerable).toBe(true);
+				expect(after.outside.box.listed).toBe(true);
+				expect(after.second.box.nested).toBe(1);
+				expect(after.second.box.enumerable).toBe(true);
+			} finally {
+				await api.shutdown();
+			}
+		});
+
+		it("a definition inside a run with a tree of its own decides as plain JS does", async () => {
+			const api = await load();
+			try {
+				const got = await api.slothlet.context.run.self({}, async (self) => {
+					await api.slothlet.api.add("extra", path.join(fixtureBase, "extra"), { id: "extra" });
+					Object.defineProperty(self.data, "box", { enumerable: false });
+					let refused = false;
+					try {
+						self.data.box = 9;
+					} catch (error) {
+						refused = error instanceof TypeError;
+					}
+					return { refused, read: selfRead(self, "box") };
+				});
+				// The run's own tree takes the definition and the write the way a plain object does.
+				expect(got.refused).toBe(false);
+				expect(got.read.value).toBe(9);
+				expect(got.read.enumerable).toBe(false);
+				expect(got.read.listed).toBe(false);
+				// The record reaches neither the instance nor a second run: the member is as it was.
+				const after = await kept(api, ["box"]);
+				expect(after.outside.box.nested).toBe(1);
+				expect(after.outside.box.enumerable).toBe(true);
+				expect(after.second.box.nested).toBe(1);
+			} finally {
+				await api.shutdown();
+			}
+		});
+
+		it("a definition inside a run opened in a run decides as plain JS does", async () => {
+			const api = await load();
+			try {
+				const got = await api.slothlet.context.run.self({}, async (outer) => {
+					const inner = await api.slothlet.context.run.self({}, (v) => {
+						Object.defineProperty(v.data, "box", { enumerable: false });
+						let refused = false;
+						try {
+							v.data.box = 9;
+						} catch (error) {
+							refused = error instanceof TypeError;
+						}
+						return { refused, read: selfRead(v, "box") };
+					});
+					return { inner, outer: selfRead(outer, "box") };
+				});
+				// The inner run takes the write and keeps the listing the definition named.
+				expect(got.inner.refused).toBe(false);
+				expect(got.inner.read.value).toBe(9);
+				expect(got.inner.read.enumerable).toBe(false);
+				expect(got.inner.read.listed).toBe(false);
+				// The outer run reads the member as it was when it started, and so does the instance and a second run.
+				expect(got.outer.nested).toBe(1);
+				expect(got.outer.enumerable).toBe(true);
+				expect(got.outer.listed).toBe(true);
+				const after = await kept(api, ["box"]);
+				expect(after.outside.box.nested).toBe(1);
+				expect(after.outside.box.enumerable).toBe(true);
+				expect(after.second.box.nested).toBe(1);
+			} finally {
+				await api.shutdown();
+			}
+		});
+
+		it("a write after a definition made before an await decides as plain JS does", async () => {
+			const api = await load();
+			try {
+				const got = await api.slothlet.context.run.self({}, async (self) => {
+					Object.defineProperty(self.data, "box", { enumerable: false });
+					await Promise.resolve();
+					let refused = false;
+					try {
+						self.data.box = 9;
+					} catch (error) {
+						refused = error instanceof TypeError;
+					}
+					return { refused, read: selfRead(self, "box") };
+				});
+				// The write is allowed and keeps the listing the definition named, as plain JS keeps it across the await.
+				expect(got.refused).toBe(false);
+				expect(got.read.value).toBe(9);
+				expect(got.read.enumerable).toBe(false);
+				expect(got.read.listed).toBe(false);
+				// The record reaches neither the instance nor a second run: the member is as it was.
+				const after = await kept(api, ["box"]);
+				expect(after.outside.box.nested).toBe(1);
+				expect(after.outside.box.enumerable).toBe(true);
+				expect(after.second.box.nested).toBe(1);
+			} finally {
+				await api.shutdown();
+			}
+		});
+
 		it("outside a run, the same definition keeps the member's value", async () => {
 			const api = await load();
 			try {
@@ -355,5 +759,132 @@ describe("a plain object answering the same definitions", () => {
 		plain.made = { a: 1 };
 		Object.defineProperty(plain, "made", { enumerable: false });
 		expect(readOf(plain, "made").value).toEqual({ a: 1 });
+	});
+
+	it("refuses a write after a definition that names writable false, and keeps the member", () => {
+		const plain = { box: { inner: { deep: 1 }, flat: 2 } };
+		Object.defineProperty(plain, "box", { writable: false });
+		let refused = false;
+		try {
+			plain.box = 9;
+		} catch (error) {
+			refused = error instanceof TypeError;
+		}
+		expect(refused).toBe(true);
+		const read = readOf(plain, "box");
+		expect(read.nested).toBe(1);
+		expect(read.flat).toBe(2);
+		expect(read.writable).toBe(false);
+		expect(read.enumerable).toBe(true);
+		expect(read.listed).toBe(true);
+	});
+
+	it("keeps the flags a definition named through a write it allows", () => {
+		const plain = { made: { a: 1 } };
+		Object.defineProperty(plain, "made", { enumerable: false });
+		plain.made = 9;
+		const read = readOf(plain, "made");
+		expect(read.value).toBe(9);
+		expect(read.writable).toBe(true);
+		expect(read.enumerable).toBe(false);
+		expect(read.listed).toBe(false);
+	});
+
+	it("refuses a write to a member a definition makes new", () => {
+		const plain = {};
+		Object.defineProperty(plain, "nm", { enumerable: true });
+		let refused = false;
+		try {
+			plain.nm = 1;
+		} catch (error) {
+			refused = error instanceof TypeError;
+		}
+		expect(refused).toBe(true);
+		const read = readOf(plain, "nm");
+		expect(read.value).toBeUndefined();
+		expect(read.writable).toBe(false);
+		expect(read.enumerable).toBe(true);
+		expect(read.listed).toBe(true);
+	});
+
+	it("turns an accessor into data with no value when a definition names writable", () => {
+		const plain = {};
+		Object.defineProperty(plain, "acc", {
+			get() {
+				return 7;
+			},
+			set() {},
+			configurable: true
+		});
+		Object.defineProperty(plain, "acc", { writable: false });
+		expect(plain.acc).toBeUndefined();
+		const read = readOf(plain, "acc");
+		expect(read.hasValue).toBe(true);
+		expect(read.writable).toBe(false);
+		expect(read.enumerable).toBe(false);
+		expect(read.configurable).toBe(true);
+		expect(read.listed).toBe(false);
+		let refused = false;
+		try {
+			plain.acc = 1;
+		} catch (error) {
+			refused = error instanceof TypeError;
+		}
+		expect(refused).toBe(true);
+		// The getter member the module holds turns the same way, and keeps the flags it held.
+		const holder = { v: 1 };
+		Object.defineProperty(holder, "g", {
+			get() {
+				return 11;
+			},
+			enumerable: true,
+			configurable: true
+		});
+		Object.defineProperty(holder, "g", { writable: false });
+		expect(holder.g).toBeUndefined();
+		const getter = readOf(holder, "g");
+		expect(getter.writable).toBe(false);
+		expect(getter.enumerable).toBe(true);
+		expect(getter.listed).toBe(true);
+	});
+
+	it("runs an accessor's setter through a write after a definition that names the listing, and keeps the accessor", () => {
+		const plain = {};
+		Object.defineProperty(plain, "acc", {
+			get() {
+				return 7;
+			},
+			set(value) {
+				plain.setTo = value;
+			},
+			enumerable: true,
+			configurable: true
+		});
+		Object.defineProperty(plain, "acc", { enumerable: false });
+		plain.acc = 42;
+		expect(plain.setTo).toBe(42);
+		const read = readOf(plain, "acc");
+		expect(read.value).toBe(7);
+		expect(read.hasValue).toBe(false);
+		expect(read.enumerable).toBe(false);
+		expect(read.listed).toBe(false);
+	});
+
+	it("throws when a definition names the listing of a non-configurable member", () => {
+		const plain = {};
+		Object.defineProperty(plain, "pinned", { value: 7, enumerable: true, writable: true, configurable: false });
+		const read = readOf(plain, "pinned");
+		expect(read.value).toBe(7);
+		expect(read.writable).toBe(true);
+		expect(read.configurable).toBe(false);
+		expect(read.enumerable).toBe(true);
+		expect(read.listed).toBe(true);
+		let threw = false;
+		try {
+			Object.defineProperty(plain, "pinned", { enumerable: false });
+		} catch (error) {
+			threw = error instanceof TypeError;
+		}
+		expect(threw).toBe(true);
 	});
 });
