@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T12:51:21-08:00 (1798059081)
+ *	@Last modified time: 2026-12-23T15:50:56-08:00 (1798069856)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2819,9 +2819,11 @@ export function MaterializeLayer(Base) {
 					if (descriptor === null || key === "length" || isPosition(key)) return;
 					if (!hasOwn(this, key)) {
 						if (!Reflect.defineProperty(this, key, descriptor)) return;
-						// A member the module does not hold is code's own; a kept change to one it holds is judged against
-						// the module's member at the next capture (#1132), so only the first is an assigned key.
-						if (from === kept.own) SetMethods.add((internal.userAssignedKeys ??= new Set()), key);
+						// A placed member is findable by the next capture in exactly one way: one the record carries a
+						// built state for is noted again below, and is judged against that state; one it carries none for
+						// is an assigned key, whichever map it came from (#1132).
+						if (from === kept.own || kept.built == null || !MapMethods.has(kept.built, key))
+							SetMethods.add((internal.userAssignedKeys ??= new Set()), key);
 						if (SetMethods.has(kept.after, key)) SetMethods.add((internal.writtenAfterDelete ??= new Set()), key);
 					}
 					MapMethods.delete(from, key);
