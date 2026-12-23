@@ -3197,7 +3197,14 @@ export function MaterializeLayer(Base) {
 				const kept = internal.keptWrites;
 				if (kept == null) return;
 				const place = (from, key, descriptor) => {
-					if (descriptor === null || key === "length" || isPosition(key)) return;
+					// A held deletion whose member the host wrote back after the reload is the later write: the touch
+					// takes the held removal off the record, so the load does not remove what the host wrote (#707).
+					// An array node's element or `length` stays held for the load, which brings what it applies to (#602).
+					if (descriptor === null) {
+						if (hasOwn(this, key)) MapMethods.delete(from, key);
+						return;
+					}
+					if (key === "length" || isPosition(key)) return;
 					if (!hasOwn(this, key)) {
 						if (!Reflect.defineProperty(this, key, descriptor)) return;
 						// A placed member is findable by the next capture in exactly one way: one the record carries a
