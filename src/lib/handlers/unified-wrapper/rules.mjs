@@ -903,8 +903,30 @@ const rulesShared = {
 	__proto__: null,
 	capturedAccess: null,
 	describingAsHeld: null,
-	handedEntry: null
+	handedEntry: null,
+	// The reader's own descriptor ask a view is forwarding to a node (see the views' descriptor traps), while it is
+	// made: the node's descriptor trap forwards it once (Rule B, #2093), and every other ask of the node's descriptor
+	// — the engine's check of an answer, a description slothlet makes to decide — is answered from the node's own
+	// state, never from the module's Proxy.
+	proxyAsk: null,
+	// Whether a view's read or description of a node is being made now, with the engine's check of its answer that
+	// follows it still to come: while it is, the node's descriptor asks are the node's own to answer from its state.
+	viewAsk: false
 };
+
+/**
+ * Take the reader's own descriptor ask a view is forwarding, when it is this node's (see `rulesShared.proxyAsk`).
+ * @param {object} wrapper - The node's wrapper whose descriptor is read.
+ * @param {string|symbol} prop - The member described.
+ * @returns {boolean} True when this ask is the reader's own, forwarded.
+ * @private
+ */
+function takeProxyAsk(wrapper, prop) {
+	const pending = rulesShared.proxyAsk;
+	if (pending === null || pending.key !== wrapper || pending.prop !== prop) return false;
+	rulesShared.proxyAsk = null;
+	return true;
+}
 
 /**
  * The access a node a module kept is making through a getter of the node it stands for, while it makes it: that node,
@@ -3234,6 +3256,7 @@ export function RulesLayer(Base) {
 					enforceUnloadedCall,
 					rulesShared,
 					takeCapturedAccess,
+					takeProxyAsk,
 					withKeptAccessorRead,
 					beginAccess,
 					endAccess,
