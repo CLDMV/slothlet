@@ -4756,12 +4756,6 @@ export class ApiManager extends ComponentBase {
 		// markUnregistered()) leaves it permanently blocked from registering again otherwise (#372
 		// review — see OwnershipManager#clearUnregistered's own doc comment for the full reasoning).
 		this.slothlet.handlers.ownership?.clearUnregistered?.(moduleID);
-		// Take the module's mount rank here, when the add starts and before its first registration: the
-		// rank is a number given once per mount, so concurrent adds take theirs in the order they start
-		// and an add's own registrations read the record the number lives on (#2196). The endpoint is
-		// recorded when the mount lands; a failed add leaves the record with no endpoint and an unused
-		// number, which a retry of the same id keeps.
-		this.slothlet.handlers.ownership?.armMountRecord?.(moduleID);
 		// buildDefaultModuleId always returns a non-empty "<prefix>_<random>" string, but a truthy moduleID can still
 		// stringify to "" (an empty array does): a forced add then has no id to record ownership under.
 		if (restOptions.forceOverwrite && !moduleID) {
@@ -4828,7 +4822,15 @@ export class ApiManager extends ComponentBase {
 		};
 
 		let newApi;
+		// Whether this add made the mount record it armed: an add that gives nothing back (it throws, or a
+		// skip/warn collision rejects it outright) drops that record again, so the number it took does not
+		// stay with the id (#2196).
+		let armedMountRecord;
 		try {
+			// Take the module's mount rank here, when the add starts and before its first registration: the
+			// rank is a number given once per mount, so concurrent adds take theirs in the order they start
+			// and an add's own registrations read the record the number lives on (#2196).
+			armedMountRecord = this.slothlet.handlers.ownership?.armMountRecord?.(moduleID) === true;
 			// #2139: a merge keeps the existing side's leaves where both sides have one. Lazy mode would load an
 			// untouched existing node only inside the merge (syncWrapper), after this build registered the added
 			// module's leaves, so ownership saw the base's leaves arrive second and recorded them as the merge
@@ -5238,6 +5240,7 @@ export class ApiManager extends ComponentBase {
 				this.invalidateSpeculativeWrappers(apiToMerge);
 			}
 			restorePlacementMode();
+			if (armedMountRecord) this.slothlet.handlers.ownership?.dropMountRecordIfUnused?.(moduleID);
 			throw err;
 		}
 
@@ -5351,7 +5354,12 @@ export class ApiManager extends ComponentBase {
 			);
 		}
 		// Nothing of this add went live (skip/warn), so the placement it recorded does not apply (#524).
-		if (!anyAssignmentSucceeded) restorePlacementMode();
+		if (!anyAssignmentSucceeded) {
+			restorePlacementMode();
+			// It recorded no endpoint either, so it drops the record it armed: the number it took must not
+			// stay with the id (#2196).
+			if (armedMountRecord) this.slothlet.handlers.ownership?.dropMountRecordIfUnused?.(moduleID);
+		}
 
 		// Store API in cache (PRIMARY STORAGE). Gated on anyAssignmentSucceeded — the same guard the
 		// ownership registration above uses — and, for a root-level add, filtered to only the keys

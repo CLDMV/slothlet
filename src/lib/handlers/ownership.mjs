@@ -607,10 +607,10 @@ export class OwnershipManager extends ComponentBase {
 	 * Make a module's mount record before its first registration, so the rank is taken when the add starts:
 	 * concurrent adds take theirs in the order they start, and the add's own registrations read the record the
 	 * number lives on (#2196). The endpoint is recorded by {@link OwnershipManager#setModuleEndpoint} when the
-	 * mount lands; a failed add leaves the record with no endpoint and an unused number, which a retry of the
-	 * same id keeps.
+	 * mount lands; an add that gives nothing back drops the record it made (see
+	 * {@link OwnershipManager#dropMountRecordIfUnused}), so its number is not kept by a later add of the same id.
 	 * @param {string} moduleID - Module identifier.
-	 * @returns {void}
+	 * @returns {boolean} Whether this call made the record.
 	 * @public
 	 */
 	armMountRecord(moduleID) {
@@ -618,7 +618,23 @@ export class OwnershipManager extends ComponentBase {
 		/* v8 ignore else */
 		if (typeof moduleID === "string" && moduleID && !MapMethods.has(this.moduleMounts, moduleID)) {
 			MapMethods.set(this.moduleMounts, moduleID, { rank: this.#nextMountRank++, endpoints: new Set() });
+			return true;
 		}
+		return false;
+	}
+
+	/**
+	 * Drop a mount record the caller's add made when that add gave nothing back — a failed add, or one a
+	 * skip/warn collision rejected outright: the number it took must not stay with the id, so a later add of
+	 * the same id is the newest (#2196). Only a record with no endpoint goes: a record that existed before the
+	 * add, or one whose endpoint another mount of the id recorded meanwhile, stays.
+	 * @param {string} moduleID - Module identifier.
+	 * @returns {void}
+	 * @public
+	 */
+	dropMountRecordIfUnused(moduleID) {
+		const record = typeof moduleID === "string" && moduleID ? MapMethods.get(this.moduleMounts, moduleID) : undefined;
+		if (record && SetMethods.size(record.endpoints) === 0) MapMethods.delete(this.moduleMounts, moduleID);
 	}
 
 	/**

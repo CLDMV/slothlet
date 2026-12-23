@@ -455,6 +455,23 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await api.slothlet.api.add("h", path.join(dir, "a2"), { id: "a" });
 		expect(api.h.box.plain).toBe(collision === "merge" ? "b" : "a2");
 	});
+
+	it("a failed add does not keep its number: a retry after another add is the newest", async () => {
+		const dir = rankCase("failed-add-retry", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"a/box.mjs": 'throw new Error("a fails to load");\n',
+			"b/box.mjs": 'export const plain = "b";\n',
+			"a2/box.mjs": 'export const plain = "a2";\n'
+		});
+		await build(dir);
+		await expect(api.slothlet.api.add("h", path.join(dir, "a"), { id: "a" })).rejects.toThrow();
+		await api.slothlet.api.add("h", path.join(dir, "b"), { id: "b" });
+		// As if the failed add had never been: the retry is the newest mount, so its merge loses to b's
+		// live leaf and its replace takes the path over.
+		await api.slothlet.api.add("h", path.join(dir, "a2"), { id: "a" });
+		expect(api.h.box.plain).toBe(collision === "merge" ? "b" : "a2");
+		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe(collision === "merge" ? "b" : "a");
+	});
 });
 
 describe.each(["eager", "lazy"])("concurrent adds take their rank in the order they start ($mode)", (mode) => {
@@ -520,5 +537,40 @@ describe.each(["eager", "lazy"])("a replace re-registration stays the live one a
 		await api.slothlet.reload("m1");
 		expect(api.h.deep.box.plain).toBe("m1");
 		expect([...(api.slothlet.owner.get("h.deep.box.plain") ?? [])].pop()).toBe("m1");
+	});
+});
+
+describe.each(["eager", "lazy"])("concurrent replace adds keep owner, value and the post-removal state one answer ($mode)", (mode) => {
+	let api;
+	let restoreDebugOutput;
+
+	afterEach(async () => {
+		if (api?.shutdown) await api.shutdown();
+		api = null;
+		restoreDebugOutput?.();
+		restoreDebugOutput = undefined;
+	});
+
+	it("the highest-ranked module is current, its value is live, and removing it hands over to the next", async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		const dir = rankCase("concurrent-replace", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"a/box.mjs": 'await new Promise((resolve) => setTimeout(resolve, 50));\nexport const plain = "a";\n',
+			"b/box.mjs": 'await new Promise((resolve) => setTimeout(resolve, 20));\nexport const plain = "b";\n',
+			"c/box.mjs": 'export const plain = "c";\n'
+		});
+		api = await slothlet({ base: path.join(dir, "base"), mode, runtime: "async", silent: true, api: { collision: { override: true } } });
+		// a starts first and finishes last: its replace is the last placement to land, but the ranks say
+		// c is current. Owner, live value and the handover after removing the owner must fit together.
+		await Promise.all([
+			api.slothlet.api.add("h", path.join(dir, "a"), { id: "a", collision: { mode: "replace" } }),
+			api.slothlet.api.add("h", path.join(dir, "b"), { id: "b", collision: { mode: "replace" } }),
+			api.slothlet.api.add("h", path.join(dir, "c"), { id: "c", collision: { mode: "replace" } })
+		]);
+		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe("c");
+		expect(api.h.box.plain).toBe("c");
+		await api.slothlet.api.remove("c");
+		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe("b");
+		expect(api.h.box.plain).toBe("b");
 	});
 });
