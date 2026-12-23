@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T12:01:53-08:00 (1797969713)
+ *	@Last modified time: 2026-12-23T14:19:36+00:00 (1798035576)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,6 +17,7 @@ import util from "node:util";
 import { self } from "@cldmv/slothlet/runtime";
 
 let calls = 0;
+let getterRuns = 0;
 
 class C {
 	constructor() {
@@ -25,8 +26,32 @@ class C {
 			return 1;
 		};
 		this.fn.extra = "E";
+		// The shapes a print must carry as the plain member carries them: a function of each kind, one with a getter
+		// member, one with a non-enumerable own member, one with nested members, and a class that extends another.
+		this.afn = async function afn() {};
+		this.afn.tag = "A";
+		this.gen = function* gen() {};
+		this.gen.tag = "G";
+		this.K = class K extends Base {};
+		this.np = Object.setPrototypeOf(function np() {}, null);
+		this.nf = function nf(___a, ___b) {};
+		Object.defineProperty(this.nf, "hidden", { value: "H", enumerable: false });
+		this.gfn = function gfn() {};
+		Object.defineProperty(this.gfn, "g", {
+			get() {
+				getterRuns++;
+				return "G";
+			},
+			set() {},
+			enumerable: true
+		});
+		this.wfn = function wfn() {};
+		this.wfn.inner = function inner() {};
+		this.wfn.obj = { deep: 1 };
 	}
 }
+
+class Base {}
 
 const instance = new C();
 
@@ -42,4 +67,8 @@ export function showRun() {
 
 export function count() {
 	return calls;
+}
+
+export function getterCount() {
+	return getterRuns;
 }
