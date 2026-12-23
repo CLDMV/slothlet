@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T22:55:47-08:00 (1798008947)
+ *	@Last modified time: 2026-12-23T05:24:32-08:00 (1798032272)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,9 +24,11 @@ import { OPS } from "../ops.mjs";
 import { REC } from "../rec.mjs";
 
 /**
- * Run one operation on the module's own Proxy. The Proxy is acquired with the recorder on, tagged `acquire`, so the
- * load's asks stay out of the row's trap list; the operation itself is tagged `op`.
- * @param {string} name - The operation.
+ * Run one operation on a node of the module's `self`. The node is acquired with the recorder off, so the load's asks stay
+ * out of the row's trap list; the operation itself is tagged `op`.
+ * @param {string} name - The member of `self` the operation runs on.
+ * @param {string} op - The operation, a key of the shared operations.
+ * @param {function(object): *} [runner] - An operation of the row's own, run in place of `op`.
  * @returns {Promise<*>} What the operation answered.
  */
 export async function opNode(name, op, runner) {
@@ -79,23 +81,6 @@ export async function useKept(name, op) {
 }
 
 /**
- * Run `n` `in` checks on a member and return the microseconds the loop took, so the cost of `in` is measured inside
- * module code (#2093).
- * @param {string} name - The member checked.
- * @param {number} n - How many checks.
- * @returns {Promise<number>} The microseconds per check.
- */
-export async function benchIn(name, n) {
-	const node = self[name];
-	for (let i = 0; i < n; i++) if ("a" in node);
-	const start = process.hrtime.bigint();
-	let hits = 0;
-	for (let i = 0; i < n; i++) if ("a" in node) hits++;
-	const end = process.hrtime.bigint();
-	return (Number(end - start) + (hits === -1 ? 1 : 0)) / 1000 / n;
-}
-
-/**
  * Ask a descriptor of a member through a scoped `self` view the module opens itself, so the view acts for the
  * module while the run it opens holds it (#2093).
  * @param {string} name - The member asked.
@@ -106,6 +91,11 @@ export async function opScopedSelf(name, op) {
 	return self.slothlet.context.scope({ context: {}, self: true, fn: (v) => OPS[op](v[name]) });
 }
 
+/**
+ * Run one operation on the module's own Proxy, tagging the acquisition `acquire` so the row's trap list leaves it out.
+ * @param {string} name - The operation, a key of the shared operations.
+ * @returns {Promise<*>} What the operation answered.
+ */
 export async function op(name) {
 	REC.phase = "acquire";
 	REC.on = true;
@@ -116,4 +106,24 @@ export async function op(name) {
 	} finally {
 		REC.on = false;
 	}
+}
+
+/**
+ * Run an operation of the row's own on a view the module kept (see {@link keep}).
+ * @param {string} name - The member kept.
+ * @param {function(object): *} runner - The operation.
+ * @returns {Promise<*>} What the operation answered.
+ */
+export async function useKeptWith(name, runner) {
+	return await runner(KEPT.get(name));
+}
+
+/**
+ * Run an operation of the row's own on a scoped `self` view the module opens itself (see {@link opScopedSelf}).
+ * @param {string} name - The member of the view the operation runs on.
+ * @param {function(object): *} runner - The operation.
+ * @returns {Promise<*>} What the operation answered.
+ */
+export async function opScopedWith(name, runner) {
+	return self.slothlet.context.scope({ context: {}, self: true, fn: (v) => runner(v[name]) });
 }
