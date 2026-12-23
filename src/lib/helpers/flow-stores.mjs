@@ -130,8 +130,7 @@ export const RUN_DONE = Symbol("slothlet.runDone");
 
 /**
  * The key a run's member map holds a prototype the run gave the object under (see `run.protos` folded into the
- * per-object record, run-per-object-design.md section 2.2): one map per object holds everything the run changed on
- * it, the prototype among the members.
+ * per-object record): one map per object holds everything the run changed on it, the prototype among the members.
  * @type {symbol}
  * @internal
  */
@@ -139,7 +138,7 @@ export const RUN_PROTOTYPE = Symbol("slothlet.runPrototype");
 
 /**
  * The key a run's member map holds the view that closed the object under, beside the members (see `run.closes`
- * folded into the per-object record, run-per-object-design.md section 2.2).
+ * folded into the per-object record).
  * @type {symbol}
  * @internal
  */
