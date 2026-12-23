@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:04-08:00 (1795869064)
+ *	@Last modified time: 2026-12-19T02:15:47-08:00 (1797675347)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -92,7 +92,13 @@ const ATTRIBUTION_FREE = new Set(["the permission system off", "the permission s
  * @returns {Promise<object>} The api.
  */
 async function build(root, options) {
-	const api = await slothlet({ base: join(FIXTURE, root), silent: true, diagnostics: true, ...options });
+	const api = await slothlet({
+		api: { mutations: { freeze: true } },
+		base: join(FIXTURE, root),
+		silent: true,
+		diagnostics: true,
+		...options
+	});
 	await api.slothlet.api.add("zz", join(FIXTURE, root), { id: "zz" });
 	await api.slothlet.api.add("w", join(FIXTURE, "writer"), { id: "w" });
 	for (const member of ["data", "pnum", "tool"]) {

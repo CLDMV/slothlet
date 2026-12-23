@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:31-08:00 (1795869151)
+ *	@Last modified time: 2026-12-19T10:00:44-08:00 (1797703244)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -55,7 +55,14 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			["on", { permissions: {} }, "LOOSE_SET_NOT_OWNED"],
 			["off", {}, "done"]
 		])("holds another module's change to the same rule as a loaded node (permissions %s)", async (_label, options, expected) => {
-			api = await slothlet({ base: apiPart(FIXTURE), mode: "lazy", runtime, silent: true, ...options });
+			api = await slothlet({
+				api: { mutations: { freeze: true } },
+				base: apiPart(FIXTURE),
+				mode: "lazy",
+				runtime,
+				silent: true,
+				...options
+			});
 			await api.slothlet.api.add("holder", apiPart(FIXTURE, "holder"), { id: "holder" });
 			await api.slothlet.api.add("guest", apiPart(FIXTURE, "guest"), { id: "guest" });
 			globalThis[Symbol.for(PROBE)] = (self) => {
@@ -100,7 +107,14 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 				{ permissions: { rules: [{ caller: "guest.**", target: "holder.**:write", effect: "allow" }], caller: { capture: false } } }
 			]
 		])("lets a module %s freeze its view of another module's unloaded node without an error", async (_label, options) => {
-			api = await slothlet({ base: apiPart(FIXTURE), mode: "lazy", runtime, silent: true, ...options });
+			api = await slothlet({
+				api: { mutations: { freeze: true } },
+				base: apiPart(FIXTURE),
+				mode: "lazy",
+				runtime,
+				silent: true,
+				...options
+			});
 			await api.slothlet.api.add("holder", apiPart(FIXTURE, "holder"), { id: "holder" });
 			await api.slothlet.api.add("guest", apiPart(FIXTURE, "guest"), { id: "guest" });
 			globalThis[Symbol.for(PROBE)] = (self) => {
@@ -119,7 +133,14 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			["on", { permissions: {} }],
 			["off", {}]
 		])("an unloaded node frozen by the host still answers for its prototype (permissions %s)", async (_label, options) => {
-			api = await slothlet({ base: apiPart(FIXTURE), mode: "lazy", runtime, silent: true, ...options });
+			api = await slothlet({
+				api: { mutations: { freeze: true } },
+				base: apiPart(FIXTURE),
+				mode: "lazy",
+				runtime,
+				silent: true,
+				...options
+			});
 			await api.slothlet.api.add("holder", apiPart(FIXTURE, "holder"), { id: "holder" });
 			const inner = api.holder.deep.inner;
 			Object.freeze(inner);
@@ -167,7 +188,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			};
 			const reports = {};
 			for (const mode of ["eager", "lazy"]) {
-				api = await slothlet({ base: apiPart(FIXTURE), mode, runtime, silent: true, ...options });
+				api = await slothlet({ api: { mutations: { freeze: true } }, base: apiPart(FIXTURE), mode, runtime, silent: true, ...options });
 				await api.slothlet.api.add("holder", apiPart(FIXTURE, "holder"), { id: "holder", version: { tag: "v1", default: true } });
 				await api.slothlet.api.add("guest", apiPart(FIXTURE, "guest"), { id: "guest" });
 				reports[mode] = await withSuppressedSlothletErrorOutput(() => api.guest.x.runWithSelf(PROBE));
