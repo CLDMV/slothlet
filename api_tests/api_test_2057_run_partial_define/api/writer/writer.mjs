@@ -21,16 +21,27 @@
 import { self } from "@cldmv/slothlet/runtime";
 
 /**
- * Assign a member at the run's root or at the node `data.obj`, and report how it went.
- * @param {"root"|"node"} place - Where the member stands.
+ * The object a place names: the run's root, the node `data.obj`, the object a run stored as `data.made`, or the namespace `deep`.
+ * @param {"root"|"node"|"made"|"deep"} place - Where the member stands.
+ * @returns {Promise<object>} The holder.
+ */
+async function holderOf(place) {
+	if (place === "root") return self;
+	if (place === "made") return (await self.data).made;
+	if (place === "deep") return self.deep;
+	return (await self.data).obj;
+}
+
+/**
+ * Assign a member at the run's root, at the node `data.obj`, at the object a run stored as `data.made`, or at the namespace `deep`, and report how it went.
+ * @param {"root"|"node"|"made"|"deep"} place - Where the member stands.
  * @param {string} name - The member.
  * @param {*} value - What to assign.
  * @returns {Promise<string>} `wrote`, `TypeError`, or the code of the error the write gave.
  */
 export async function assign(place, name, value) {
 	try {
-		if (place === "root") self[name] = value;
-		else (await self.data).obj[name] = value;
+		(await holderOf(place))[name] = value;
 		return "wrote";
 	} catch (error) {
 		return error instanceof TypeError ? "TypeError" : (error?.code ?? error?.name ?? "threw");

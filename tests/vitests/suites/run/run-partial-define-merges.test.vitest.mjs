@@ -1130,3 +1130,219 @@ describe.each(configs)("a node a run held from before it got a tree of its own i
 		}
 	);
 });
+
+describe.each(DENY_CONFIGS)(
+	"a write a run makes to a member it fixed is refused as on a plain object, by the rules first — $mode / $runtime / $attribution attribution",
+	({ mode, runtime, attribution }) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.slothlet?.shutdown?.();
+			api = null;
+		});
+
+		/**
+		 * Load the fixture with every write allowed and, when asked, a deny on the member a module writes.
+		 * @param {string|null} deny - The path of the member to deny writes to, or null for no deny.
+		 * @returns {Promise<object>} The api.
+		 */
+		async function load(deny) {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				permissions: {
+					policy: "allow",
+					caller: { attribution },
+					rules: [
+						{ caller: "**", target: "**:write", effect: "allow" },
+						...(deny === null ? [] : [{ caller: "writer.**", target: `${deny}:write`, effect: "deny" }])
+					]
+				}
+			});
+			return api;
+		}
+
+		const FIXED = { value: 1, writable: false, configurable: false };
+		const settle = (fn) => {
+			try {
+				return fn();
+			} catch (error) {
+				return error instanceof TypeError ? "TypeError" : "threw";
+			}
+		};
+
+		/**
+		 * The steps on a plain object: the member fixed, then a write.
+		 * @returns {{write: boolean, read: *}} What the write answers and the member reads.
+		 */
+		const plain = () => {
+			const holder = {};
+			Object.defineProperty(holder, "k", FIXED);
+			return { write: Reflect.set(holder, "k", 42), read: holder.k };
+		};
+
+		/**
+		 * Hold an object the run made, fix `k` on it before or after the run mounts a module, and write to it.
+		 * @param {"before"|"after"} when - Whether the member is fixed before the run gets its tree, or after.
+		 * @param {"direct"|"module"} writer - Whether the run's own code writes, or a module assigns.
+		 * @returns {Promise<*>} What the write answered and what the member reads.
+		 */
+		const heldMade = (when, writer) =>
+			api.slothlet.context.run.self({}, async (view) => {
+				const data = await view.data;
+				data.made = {};
+				const held = data.made;
+				if (when === "before") Object.defineProperty(held, "k", FIXED);
+				await api.slothlet.api.add("extra2057", EXTRA, { id: "extra2057" });
+				if (when === "after") Object.defineProperty(held, "k", FIXED);
+				if (writer === "module") return { answer: await api.writer.assign("made", "k", 42), read: settle(() => held.k) };
+				return { write: settle(() => Reflect.set(held, "k", 42)), read: settle(() => held.k) };
+			});
+
+		it.each(["before", "after"])("a write to a member fixed %s the run got its tree is refused on a held run-made object", async (when) => {
+			await load(null);
+			expect(await heldMade(when, "direct")).toEqual(plain());
+		});
+
+		it.each(["before", "after"])(
+			"a module's write the rules allow to a member fixed %s the run got its tree is a TypeError on a held run-made object",
+			async (when) => {
+				await load(null);
+				expect(await heldMade(when, "module")).toEqual({ answer: "TypeError", read: 1 });
+			}
+		);
+
+		it.each(["before", "after"])(
+			"a module's write the rules deny to a member fixed %s the run got its tree is PERMISSION_DENIED on a held run-made object",
+			async (when) => {
+				await load("data.made.k");
+				expect(await heldMade(when, "module")).toEqual({ answer: "PERMISSION_DENIED", read: 1 });
+			}
+		);
+
+		/**
+		 * In a run nested in another, fix `k` on a node and write to it.
+		 * @param {"direct"|"module"} writer - Whether the nested run's own code writes, or a module assigns.
+		 * @returns {Promise<*>} What the write answered and what the member reads.
+		 */
+		const nestedNode = (writer) =>
+			api.slothlet.context.run.self({}, () =>
+				api.slothlet.context.run.self({}, async (inner) => {
+					const node = (await inner.data).obj;
+					settle(() => Reflect.defineProperty(node, "k", FIXED));
+					if (writer === "module") return { answer: await api.writer.assign("node", "k", 42), read: settle(() => node.k) };
+					return { write: settle(() => Reflect.set(node, "k", 42)), read: settle(() => node.k) };
+				})
+			);
+
+		it("a write to a member fixed in a nested run is refused", async () => {
+			await load(null);
+			expect(await nestedNode("direct")).toEqual(plain());
+		});
+
+		it("a module's write the rules allow to a member fixed in a nested run is a TypeError", async () => {
+			await load(null);
+			expect(await nestedNode("module")).toEqual({ answer: "TypeError", read: 1 });
+		});
+
+		it("a module's write the rules deny to a member fixed in a nested run is PERMISSION_DENIED", async () => {
+			await load("data.obj.k");
+			expect(await nestedNode("module")).toEqual({ answer: "PERMISSION_DENIED", read: 1 });
+		});
+
+		/**
+		 * On a namespace only the run wrote, make `k` read-only and write to it.
+		 * @param {"direct"|"module"} writer - Whether the run's own code writes, or a module assigns.
+		 * @returns {Promise<*>} What the write answered and what the member reads.
+		 */
+		const deepNamespace = (writer) =>
+			api.slothlet.context.run.self({}, async (view) => {
+				view["deep.z"] = 1;
+				Object.defineProperty(view.deep, "k", { value: 5, writable: false, configurable: true });
+				if (writer === "module") return { answer: await api.writer.assign("deep", "k", 42), read: settle(() => view.deep.k) };
+				return { write: settle(() => Reflect.set(view.deep, "k", 42)), read: settle(() => view.deep.k) };
+			});
+
+		it("a write to a read-only member of a namespace only the run wrote is refused", async () => {
+			await load(null);
+			const holder = {};
+			Object.defineProperty(holder, "k", { value: 5, writable: false, configurable: true });
+			expect(await deepNamespace("direct")).toEqual({ write: Reflect.set(holder, "k", 42), read: 5 });
+		});
+
+		it("a module's write the rules allow to a read-only member of a namespace only the run wrote is a TypeError", async () => {
+			await load(null);
+			expect(await deepNamespace("module")).toEqual({ answer: "TypeError", read: 5 });
+		});
+
+		it("a module's write the rules deny to a read-only member of a namespace only the run wrote is PERMISSION_DENIED", async () => {
+			await load("deep.k");
+			expect(await deepNamespace("module")).toEqual({ answer: "PERMISSION_DENIED", read: 5 });
+		});
+
+		/**
+		 * The outer run defines `ax` on an object it stored; a run nested in it defines it again with a partial definition.
+		 * @param {object} first - The outer run's definition.
+		 * @param {object} partial - The nested run's definition.
+		 * @param {"stored"|"node"} place - Whether the member stands on an object the outer run stored, or on a node.
+		 * @returns {Promise<*>} What the nested run's definition answered, the member reads and its descriptor.
+		 */
+		const nestedDefine = (first, partial, place) =>
+			api.slothlet.context.run.self({}, async (outer) => {
+				const outerHolder = place === "node" ? (await outer.data).obj : (outer.cfg = {});
+				Object.defineProperty(outerHolder, "ax", first);
+				return api.slothlet.context.run.self({}, async (inner) => {
+					const holder = place === "node" ? (await inner.data).obj : inner.cfg;
+					const answer = settle(() => Reflect.defineProperty(holder, "ax", partial));
+					const d = settle(() => Object.getOwnPropertyDescriptor(holder, "ax"));
+					return {
+						answer,
+						read: settle(() => holder.ax),
+						value: d?.value,
+						writable: d?.writable,
+						get: typeof d?.get,
+						enumerable: d?.enumerable,
+						configurable: d?.configurable
+					};
+				});
+			});
+
+		const plainDefine = (first, partial) => {
+			const holder = {};
+			Object.defineProperty(holder, "ax", first);
+			const answer = Reflect.defineProperty(holder, "ax", partial);
+			const d = Object.getOwnPropertyDescriptor(holder, "ax");
+			return {
+				answer,
+				read: holder.ax,
+				value: d?.value,
+				writable: d?.writable,
+				get: typeof d?.get,
+				enumerable: d?.enumerable,
+				configurable: d?.configurable
+			};
+		};
+
+		it.each(["stored", "node"])(
+			"a nested run's definition over a data member the outer run defined completes from what the nested run holds (%s)",
+			async (place) => {
+				await load(null);
+				const first = { value: 1, writable: true, enumerable: true, configurable: true };
+				const partial = { writable: false, configurable: false };
+				expect(await nestedDefine(first, partial, place)).toEqual(plainDefine(first, partial));
+			}
+		);
+
+		it.each(["stored", "node"])(
+			"a nested run's definition over an accessor the outer run defined completes from what the nested run holds (%s)",
+			async (place) => {
+				await load(null);
+				const first = { get: GETTER, configurable: true };
+				const partial = { get: undefined, configurable: false };
+				expect(await nestedDefine(first, partial, place)).toEqual(plainDefine(first, partial));
+			}
+		);
+	}
+);

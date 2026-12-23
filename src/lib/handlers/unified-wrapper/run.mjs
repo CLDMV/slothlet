@@ -5907,8 +5907,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// value standing in for one, which the view's reads would contradict.
 			const namesAccessor = "get" in descriptor || "set" in descriptor;
 			const namesData = "value" in descriptor || "writable" in descriptor;
-			// A run opened in another keeps next's answer here (#2149): the completion is an ordinary run's own.
-			const ordinary = run.parent === null;
+			// A run opened in another, and a definition one delegated to this view, keep next's answer here (#2149): the completion is an ordinary run's own.
+			const ordinary = run.parent === null && delegatedRunSink === null;
 			if (namesAccessor || (ordinary && !namesData && before !== undefined && ("get" in before || "set" in before))) {
 				Reflect.defineProperty(shell, prop, {
 					__proto__: null,
@@ -6283,8 +6283,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// A namespace only the run wrote: a write below it is checked as a write at its full path.
 				const path = ArrayMethods.join(concatLists(parts, [String(prop)]), ".");
 				if (op === "set" && typeof prop === "string") {
-					runWrite(slothlet.boundApi, path, sink, () => apiManager.setOwnedProperty(path, payload, writers()));
-					return true;
+					// The sink's refusal is the write's: a member the run holds read-only takes no write (#2146).
+					let taken = true;
+					runWrite(
+						slothlet.boundApi,
+						path,
+						(made) => {
+							taken = sink(made);
+							return taken;
+						},
+						() => apiManager.setOwnedProperty(path, payload, writers())
+					);
+					return taken;
 				}
 				const writing = writers();
 				for (let index = 0; index < writing.length; index++)
@@ -7042,7 +7052,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// then reported against the shell (#936).
 							// An ordinary run's refusal comes once the rules have allowed the write, in the sink (#2146), so a write the
 							// rules deny answers as they do. A run opened in another has no such sink and refuses here.
-							if (run.parent !== null && !closed() && !fixedTakesWrite(prop)) return false;
+							// A run opened in another, or a write delegated to this view by one, a write below a node the run owns, and a write
+							// to an object the run made, have no such sink to ask, and refuse here: the rules first where this view's own
+							// node answers for them.
+							if (
+								(run.parent !== null || delegatedRunSink !== null || (forked() && parts.length !== 0) || (local && real !== undefined)) &&
+								!closed() &&
+								!fixedTakesWrite(prop)
+							) {
+								if (run.parent === null && delegatedRunSink === null) {
+									const holder = nodeWrapperOf(forked() ? current() : real);
+									if (holder !== null && holder !== undefined) assertOwnedWrite(holder, prop);
+								}
+								return false;
+							}
 							return change("set", prop, value);
 						},
 						defineProperty(_t, prop, descriptor) {
@@ -7083,7 +7106,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// invariants are checked against: the view reports a fixed member only when its target holds it (#936).
 							// The run completed the definition from what the member held (#2057), so the shell takes what the record
 							// holds — a partial one names too little and would hold a fixed member the view's reads contradict.
-							const kept = forked() ? undefined : own(prop);
+							const kept = forked() || delegatedRunSink !== null ? undefined : own(prop);
 							if (made && fixing) fixOnShell(prop, kept !== undefined && kept.op === "define" ? kept.descriptor : descriptor, before);
 							return made;
 						},
