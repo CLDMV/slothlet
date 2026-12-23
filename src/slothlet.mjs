@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T09:33:01-08:00 (1798047181)
+ *	@Last modified time: 2026-12-23T11:28:05-08:00 (1798054085)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5002,6 +5002,21 @@ class Slothlet {
 	}
 
 	/**
+	 * Whether the instance starts no load now: it has shut down, and neither a restart nor a reload that brings it back is
+	 * building (a full reload's window, or the build of a runtime that cannot carry the window's mark). A lazy node asks
+	 * before it imports its file, so no file runs on an instance that has ended (#2351).
+	 * @returns {boolean} True when a load is refused.
+	 * @internal
+	 *
+	 * @example
+	 * if (slothlet._loadsRefused()) return;
+	 */
+	_loadsRefused() {
+		// Answers false for any receiver that is not the instance itself, as ____ended does.
+		return #ended in this && this.#ended === true && this._restarting !== true && this.#reloadWindow === null && this.#carryOnLoad === null;
+	}
+
+	/**
 	 * Note a lazy node's load as it starts, so a teardown waits for it (see {@link Slothlet#_drainInFlightLoads}). The
 	 * instance holds the load itself, not the node: a node a reload resets, replaces or removes lets go of the load it
 	 * had, and the file that load imports still runs (#2261).
@@ -5067,11 +5082,15 @@ class Slothlet {
 		// Drain any in-flight lazy-mode module loads before tearing down, so that
 		// background import() calls can complete and won't cause "Closing rpc while
 		// fetch was pending" errors in Vitest workers.
-		await this._drainInFlightLoads();
+		// Asked again after the runs' teardown, which gives other code a turn: a load it starts there is waited for too, and
+		// nothing between the last look and `#ended` gives one, so every load is either waited for or refused (#2351).
+		do {
+			await this._drainInFlightLoads();
 
-		// The stop gap: what runs still hold (work that never finishes, such as a listener left on an emitter) is torn
-		// down now, and the scopes of IDs kept copies loaded from are retired. A restart keeps open runs' copies.
-		if (!this._restarting) await this.#teardownAllRuns();
+			// The stop gap: what runs still hold (work that never finishes, such as a listener left on an emitter) is torn
+			// down now, and the scopes of IDs kept copies loaded from are retired. A restart keeps open runs' copies.
+			if (!this._restarting) await this.#teardownAllRuns();
+		} while (SetMethods.size(this._loadsInFlight) > 0);
 
 		// The declared patches (see helpers/patch-system): what this instance holds goes, and each patch comes off once no
 		// instance or restart token holds it. Unpatching while another instance is live would leave its deferred work

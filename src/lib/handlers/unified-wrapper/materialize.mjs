@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T09:33:01-08:00 (1798047181)
+ *	@Last modified time: 2026-12-23T11:44:11-08:00 (1798055051)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1971,6 +1971,10 @@ export function MaterializeLayer(Base) {
 					});
 					return this.____slothletInternal.materializationPromise;
 				}
+
+				// An instance that has shut down starts no load: the file would import and run its top level on an instance that
+				// is gone. A restart or a reload that brings the instance back loads again (#2351).
+				if (this.____slothlet._loadsRefused() === true) return;
 
 				if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
 					this.____slothlet.debug("wrapper", {

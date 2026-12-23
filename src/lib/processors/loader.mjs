@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T14:41:35-08:00 (1797979295)
+ *	@Last modified time: 2026-12-23T11:44:11-08:00 (1798055051)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -602,6 +602,9 @@ export class Loader extends ComponentBase {
 	 * @public
 	 */
 	async loadModule(filePath, instanceID, moduleID, cacheBust = null, paths = null) {
+		// An instance that has shut down imports no file: its top level would run on an instance that is gone. A restart or a
+		// reload that brings the instance back loads again (#2351).
+		if (this.slothlet._loadsRefused() === true) throw new SlothletError("INSTANCE_SHUT_DOWN", { operation: ["slothlet", "api", "load"] });
 		const entry = {
 			path: toComparablePath(filePath),
 			moduleID: moduleID ?? null,
@@ -610,9 +613,12 @@ export class Loader extends ComponentBase {
 			url: null
 		};
 		SetMethods.add(this.#loadingFiles, entry);
+		// Every file's load is noted, an add()'s and an eager reload's too, not only a lazy node's: a teardown waits for it (#2351).
+		const loadEnded = this.slothlet._loadStarted();
 		try {
 			return await this.#loadModuleTracked(filePath, instanceID, moduleID, cacheBust, entry);
 		} finally {
+			loadEnded();
 			SetMethods.delete(this.#loadingFiles, entry);
 		}
 	}

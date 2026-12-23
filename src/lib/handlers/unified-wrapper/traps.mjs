@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T14:01:31-08:00 (1797976891)
+ *	@Last modified time: 2026-12-23T11:44:11-08:00 (1798055051)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2267,11 +2267,14 @@ export function TrapsLayer(Base) {
 						// `___materialize()` that returns at once and resolve with the node itself — thenable
 						// again, and the await never settles. As eager's removed node answers, an await of a
 						// reference kept before the removal settles with the emptied removed node.
+						//
+						// A node an ended instance will not load is not thenable either (#2351), for the same reason: the load
+						// returns at once, so the await would resolve with the node itself, thenable again, and never settle.
 						if (
 							!holdsWrittenThen() &&
 							!wrapperInternal.invalid &&
 							wrapperInternal.mode === "lazy" &&
-							(!wrapperInternal.state.materialized ||
+							((!wrapperInternal.state.materialized && (wrapperInternal.state.inFlight || wrapper.____slothlet._loadsRefused() !== true)) ||
 								((nodePrimitive(wrapper) !== NO_NODE_PRIMITIVE || wrapper.___holdsNullish()) && !hasOwn(wrapper, "then")))
 						) {
 							// A node that loads as a primitive, or as a file's `null` or `undefined`, resolves with the value, as an
@@ -3420,8 +3423,12 @@ export function TrapsLayer(Base) {
 							ownThen(wrapper.___materialize(), undefined, () => {});
 						}
 
-						// Wait for materialization if in flight (returns Promise)
-						if (wrapperInternal.mode === "lazy" && wrapperInternal.state.inFlight) {
+						// Wait for materialization if in flight (returns Promise). A node an ended instance will not load is answered
+						// here too: the wait settles at once with INSTANCE_SHUT_DOWN, as a call through a stand-in does (#2351).
+						if (
+							wrapperInternal.mode === "lazy" &&
+							(wrapperInternal.state.inFlight || (!wrapperInternal.state.materialized && wrapper.____slothlet._loadsRefused() === true))
+						) {
 							// The call's result is handed on into the promise already returned by one of slothlet's own reactions,
 							// never by `resolve(result)`, whose job the engine runs would read as the caller handling it (#745).
 							const ___waitingCell = { outer: undefined };
@@ -5535,6 +5542,19 @@ export function TrapsLayer(Base) {
 								received: typeof impl
 							});
 						});
+					}
+
+					// A node an ended instance will not load is refused as its call is (#2351): a rejected promise, marked handled as
+					// the call's is.
+					if (
+						wrapper.____slothletInternal.mode === "lazy" &&
+						!wrapper.____slothletInternal.state.materialized &&
+						wrapper.____slothlet._loadsRefused() === true
+					) {
+						const ended = new wrapper.____slothlet.SlothletError("INSTANCE_SHUT_DOWN", { operation: ["slothlet", "api", "call"] });
+						const refused = Promises.reject(ended);
+						ownThen(refused, undefined, () => {});
+						return refused;
 					}
 
 					// Eager or already-materialized: construct directly from impl.
