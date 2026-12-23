@@ -1292,7 +1292,15 @@ function holdsOwnMember(node, prop) {
 	if (wrapper === null || isFrameworkReservedKey(prop)) return false;
 	if (hasOwn(wrapper, prop)) return true;
 	const impl = wrapper.____slothletInternal.impl;
-	if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || (util.types.isProxy(impl) && !isCompositionLayer(impl)))
+	// A module's own Proxy answers for itself (#2093): the run holds no snapshot of its members, and nothing a
+	// layer over it holds is the run's either — a member added after the run started is read live, as on the
+	// Proxy itself.
+	if (
+		impl === null ||
+		(typeof impl !== "object" && typeof impl !== "function") ||
+		(util.types.isProxy(impl) && !isCompositionLayer(impl)) ||
+		moduleProxyRoute(impl, null) !== null
+	)
 		return false;
 	return hasOwn(layerUnderlying(impl), prop);
 }
@@ -2933,10 +2941,14 @@ function answersWithModuleCode(value) {
  * @param {object|null} [access=null] - The access the read is part of (see {@link beginAccess}).
  * @param {boolean} [listing=false] - Whether the key is being listed (`ownKeys`): a getter is withheld from a listing
  *   too, while its description is still given.
+ * @param {PropertyDescriptor|null|undefined} [descriptor] - The descriptor the caller already asked the impl for, when
+ *   it did (the node's descriptor trap shares its one ask with this check, #2093): taken instead of asking the impl
+ *   again. `null` is an answer of the impl's (it holds no descriptor of its own there) and falls through to the
+ *   wrapper's, as an undefined one does.
  * @returns {boolean} True when the key must be withheld.
  * @private
  */
-function isReadRedacted(wrapper, prop, kept = null, access = null, listing = false) {
+function isReadRedacted(wrapper, prop, kept = null, access = null, listing = false, descriptor) {
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
 	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return false;
 	// A function's own `name` and `length` are never withheld (see isBuiltinFunctionMember).
@@ -2947,8 +2959,11 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// and is gated at its parent instead — so the arm exists for a shape this path is not handed.
 	/* v8 ignore next 2 */
 	const desc =
-		(impl && (typeof impl === "object" || typeof impl === "function") ? Objects.getOwnPropertyDescriptor(impl, prop) : undefined) ??
-		Objects.getOwnPropertyDescriptor(wrapper, prop);
+		(descriptor !== undefined
+			? descriptor
+			: impl && (typeof impl === "object" || typeof impl === "function")
+				? Objects.getOwnPropertyDescriptor(impl, prop)
+				: undefined) ?? Objects.getOwnPropertyDescriptor(wrapper, prop);
 	if (!desc) return false;
 	// A getter is listed only to a caller that may read its path (#747): what it answers is not known without running
 	// it, and a read of it is refused to a caller the rules deny, so `Object.keys` and a spread leave it out as

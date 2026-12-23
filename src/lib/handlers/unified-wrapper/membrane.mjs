@@ -2190,7 +2190,10 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 			const snap = from === original ? runSnap() : null;
 			if (snap !== null) return write(prop, into, runReceiver(snap, from), rawContent(snap, original), viewOf(snap, original));
 			const done = isProxy ? asMaker(() => Reflect.set(original, prop, into, from), false) : write(prop, into, from);
-			if (from === original) sync(prop, reported(exec(() => Reflect.getOwnPropertyDescriptor(original, prop))));
+			// The original is not asked for the member's descriptor after the write (S3, #2104): a non-configurable
+			// member's copy was fixed from its descriptor when it was described, and the write the language allowed
+			// cannot change that; a configurable member is described live at every ask, so the copy keeps no answer
+			// of its own to go stale.
 			return done;
 		},
 		has: (_shadow, prop) => {
@@ -2207,7 +2210,9 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 			return done;
 		},
 		ownKeys: () => {
-			if (!exec(() => Reflect.isExtensible(original))) settle();
+			// The original is never asked whether it is extensible here (S1, #2104): the shadow settles only when the
+			// original itself answers an isExtensible or preventExtensions ask, which is the answer of the reader's own
+			// operation, and a listed key of a since-sealed original is still the original's to list.
 			const snap = Reflect.isExtensible(shadow) ? runSnap() : null;
 			const keys = snap !== null ? Reflect.ownKeys(rawContent(snap, original)) : exec(() => Reflect.ownKeys(original));
 			// The shadow was just settled to hold exactly these keys; they are listed in the original's order, as the
@@ -2230,7 +2235,9 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 				snap !== null
 					? Reflect.getOwnPropertyDescriptor(rawContent(snap, original), prop)
 					: exec(() => Reflect.getOwnPropertyDescriptor(original, prop));
-			if (!Reflect.isExtensible(shadow) || !exec(() => Reflect.isExtensible(original))) {
+			// The original is not asked whether it is extensible here either (S2, #2104): the shadow settles from its
+			// own state, and from a descriptor of the original's that says non-configurable, which the asks below sync.
+			if (!Reflect.isExtensible(shadow)) {
 				settle();
 				return Reflect.getOwnPropertyDescriptor(shadow, prop);
 			}

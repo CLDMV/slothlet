@@ -121,6 +121,7 @@ let runtime_unwrapClassInstance,
 	markFrameworkInternal,
 	versionDispatcherRecord,
 	isUnchangingDefinition,
+	moduleProxyRoute,
 	INSPECT_CUSTOM,
 	refuseEndedAccess,
 	SEALED_SHELL_READER,
@@ -3813,8 +3814,11 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		// property classifies as terminal data. Gating those would turn a denied *enumeration*, which
 		// is answered by redaction, into a thrown read.
 		// A symbol-keyed member the node holds is gated like a string-keyed one; any other symbol (the wrapper's
-		// own `Symbol.toStringTag`, an inspect hook) is no member and reads as it did.
-		const isMember = typeof prop === "string" || (typeof prop === "symbol" && inner.___hasOwnSymbolMember(prop));
+		// own `Symbol.toStringTag`, an inspect hook) is no member and reads as it did. A module's own Proxy answers
+		// every symbol as a member of its own (#2093): membership is the route's, asked of nothing.
+		const isMember =
+			typeof prop === "string" ||
+			(typeof prop === "symbol" && (moduleProxyRoute(inner.____slothletInternal.impl, null) !== null || inner.___hasOwnSymbolMember(prop)));
 		// A node standing for a plain value (a leaf a descriptor hands out as its node) is read as that value; a lazy
 		// node not loaded yet holds no value of its own (`impl` is empty) and stays a node.
 		const leaf = resolved !== undefined && !isTerminalData(resolved) ? resolveWrapper(resolved) : null;
@@ -4131,23 +4135,30 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				try {
 					mirrorClosed();
 					if (prop === util.inspect.custom && !Reflect.isExtensible(shadow)) return Reflect.get(shadow, prop);
-					// The member is described first to tell whether it is fixed, which only the shadow's own description binds the view
-					// to. A module's own Proxy answers that description through its traps, so a member of one the shadow has not
-					// fixed is read without it: plain JavaScript runs one get trap for the read, and so does the view (#1469).
-					const descriptor = proxyBacked() && !Reflect.getOwnPropertyDescriptor(shadow, prop) ? undefined : rawDescriptor(prop, access);
-					if (descriptor && !descriptor.configurable && "value" in descriptor && !descriptor.writable) {
-						// Read through the child, so its own read rules run, then gated against the reader; what is handed out
-						// is what the shadow holds, as the engine requires.
+					// The read is decided from the rules and the reader's own read is forwarded once (22, 32, #2093): the
+					// read gate runs as the read is made, and no member is described to decide it. A member the shadow
+					// holds fixed is answered as the shadow holds it — the engine checks the get against the shadow — with
+					// the read through the child running for its checks. A member the child holds fixed that the shadow
+					// does not hold yet is mirrored now, from the descriptor the mirror asks for, and answered as the
+					// shadow then holds it; the descriptor is asked only for a value the mirror wraps a view over (a
+					// built-in data object of the module's), which every other value hands out as the read hands it.
+					const held = Reflect.getOwnPropertyDescriptor(shadow, prop);
+					if (held && !held.configurable && "value" in held && !held.writable) {
 						handOut(
 							prop,
 							asKept(() => readWithAccess(access, inner, child, prop, child))
 						);
-						return mirror(prop, true, access).value;
+						return Reflect.get(shadow, prop);
 					}
-					return handOut(
-						prop,
-						readKept(() => readWithAccess(access, inner, child, prop, receiver === view ? child : receiver))
-					);
+					const value = readKept(() => readWithAccess(access, inner, child, prop, receiver === view ? child : receiver));
+					if (value !== undefined && value !== null && typeof value === "object" && dataKind(value) !== null) {
+						const descriptor = rawDescriptor(prop, access);
+						if (descriptor && !descriptor.configurable && "value" in descriptor && !descriptor.writable) {
+							handOut(prop, value);
+							return mirror(prop, true, access).value;
+						}
+					}
+					return handOut(prop, value);
 				} finally {
 					if (handed === null) endAccess(access);
 				}
@@ -4509,6 +4520,7 @@ export function ViewsLayer(Base) {
 					isSharedValue = methods.is.sharedValue;
 					isTerminalData = methods.is.terminalData;
 					isUnchangingDefinition = methods.is.unchangingDefinition;
+					moduleProxyRoute = methods.is.moduleProxyRoute;
 					ownsPrototype = methods.values.ownsPrototype;
 					capturedViewNodes = methods.captured.viewNodes;
 					FUNCTION_NODES = methods.nodes.FUNCTION_NODES;
