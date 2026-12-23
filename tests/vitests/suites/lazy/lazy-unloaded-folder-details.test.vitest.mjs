@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T21:16:52-08:00 (1797052612)
+ *	@Last modified time: 2026-12-13T22:05:53-08:00 (1797228353)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -50,7 +50,7 @@ afterEach(async () => {
  * @returns {Promise<object>} What the read answered.
  */
 async function readAfter({ mode, runtime, base = FIXTURE, steps, read }) {
-	api = await slothlet({ base, mode, runtime, silent: true });
+	api = await slothlet({ api: { mutations: { freeze: true } }, base, mode, runtime, silent: true });
 	await steps(api);
 	const answer = await read(api);
 	await api.shutdown();
@@ -317,7 +317,7 @@ describe.each(matrix)(
 			 * @returns {Promise<object>} What the steps answered, and the node's state read fresh after the load.
 			 */
 			const answer = async (buildMode, steps) => {
-				const fresh = await slothlet({ base: folder.base, mode: buildMode, runtime, silent: true });
+				const fresh = await slothlet({ api: { mutations: { freeze: true } }, base: folder.base, mode: buildMode, runtime, silent: true });
 				api = fresh;
 				if (folder.mount) await folder.mount(fresh);
 				const node = folder.node(fresh);

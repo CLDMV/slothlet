@@ -126,7 +126,7 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 		 * @returns {Promise<object>} The composed api.
 		 */
 		async function load() {
-			const api = await slothlet({ base: apiPart(FIXTURE), mode, runtime, silent: true, ...options });
+			const api = await slothlet({ api: { mutations: { freeze: true } }, base: apiPart(FIXTURE), mode, runtime, silent: true, ...options });
 			instances.push(api);
 			await api.slothlet.api.add("victim", apiPart(FIXTURE, "victim"), { id: "victim" });
 			await api.slothlet.api.add("guest", apiPart(FIXTURE, "guest"), { id: "guest" });
@@ -225,6 +225,7 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 
 		it("refuses a later write through members another module holds frozen with captured references off", async () => {
 			const api = await slothlet({
+				api: { mutations: { freeze: true } },
 				base: apiPart(FIXTURE),
 				mode,
 				runtime,
@@ -372,6 +373,7 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 
 		it("keeps a change base-module code makes to self inside a fully isolated scope in that scope", async () => {
 			const isolated = await slothlet({
+				api: { mutations: { freeze: true } },
 				base: apiPart(FIXTURE),
 				mode,
 				runtime,
@@ -402,7 +404,14 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 		});
 
 		it.runIf(off)("leaves the framework namespace stored on another module's class to a module with the system disabled", async () => {
-			const api = await slothlet({ base: apiPart(FIXTURE), mode, runtime, silent: true, permissions: { mode: "disabled" } });
+			const api = await slothlet({
+				api: { mutations: { freeze: true } },
+				base: apiPart(FIXTURE),
+				mode,
+				runtime,
+				silent: true,
+				permissions: { mode: "disabled" }
+			});
 			instances.push(api);
 			await api.slothlet.api.add("victim", apiPart(FIXTURE, "victim"), { id: "victim" });
 			await api.slothlet.api.add("guest", apiPart(FIXTURE, "guest"), { id: "guest" });
@@ -492,6 +501,7 @@ describe.each(CONFIGS)("reading back a member a module made on a folder — $mod
 	 */
 	async function load(rules) {
 		const api = await slothlet({
+			api: { mutations: { freeze: true } },
 			base: MADE,
 			mode,
 			runtime,
