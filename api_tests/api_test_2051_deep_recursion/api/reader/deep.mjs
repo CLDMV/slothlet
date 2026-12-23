@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:57:29-08:00 (1797976649)
+ *	@Last modified time: 2026-12-23T04:01:47-08:00 (1798027307)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -127,6 +127,67 @@ export function runPlanted() {
  */
 export function runGiven(given) {
 	return attempt(() => given());
+}
+
+/**
+ * Run the closures another module planted on the globals, from this call: each read they make is that module's, made
+ * inside this call, at the bottom of Node's own deep code for the comparisons and the print (#2051, #597).
+ * @param {Record<string, string>} names - The globals the closures are planted under (see the attack fixture).
+ * @returns {Array<*>} What each closure answered, or the code of what it threw, in the order compare, compare-node,
+ *   print, walk.
+ */
+export function runAttack(names) {
+	return [
+		attempt(() => globalThis[names.compare]()),
+		attempt(() => globalThis[names.compareNode](self.deep.d300)),
+		attempt(() => globalThis[names.print]()),
+		attempt(() => globalThis[names.walk]())
+	];
+}
+
+/**
+ * Compare `deep.d300` from this module, then run the planted closures: this call's own answer must not reach the
+ * other module's reads (#2051).
+ * @param {Record<string, string>} names - The globals the closures are planted under.
+ * @returns {Array<*>} This call's answer, then what each planted closure answered.
+ */
+export function ownCompareThenPlanted(names) {
+	const own = deepCmp();
+	return [own, runAttack(names)];
+}
+
+/**
+ * Run the planted closures, then compare `deep.d300` from this module: the other module's answers must not reach
+ * this call's own read (#2051).
+ * @param {Record<string, string>} names - The globals the closures are planted under.
+ * @returns {Array<*>} What each planted closure answered, then this call's answer.
+ */
+export function plantedThenOwnCompare(names) {
+	const planted = runAttack(names);
+	return [planted, deepCmp()];
+}
+
+/**
+ * Compare `deep.d300` from this module, await, then run the planted closures: this call's answer must not survive
+ * its own suspension into the other module's reads (#2051).
+ * @param {Record<string, string>} names - The globals the closures are planted under.
+ * @returns {Promise<Array<*>>} This call's answer, then what each planted closure answered.
+ */
+export async function compareAwaitThenPlanted(names) {
+	const own = deepCmp();
+	await null;
+	return [own, runAttack(names)];
+}
+
+/**
+ * Await, then run the planted closures beside this call's own suspension: the reads answer while the flow is
+ * suspended (#2051).
+ * @param {Record<string, string>} names - The globals the closures are planted under.
+ * @returns {Promise<Array<*>>} What each planted closure answered.
+ */
+export async function plantedAfterAwait(names) {
+	await null;
+	return runAttack(names);
 }
 
 /**
