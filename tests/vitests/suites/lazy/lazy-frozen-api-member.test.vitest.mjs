@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T06:23:07-08:00 (1796826187)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -41,14 +41,14 @@ describe.each(configs)("a member of a frozen api answers as in eager mode (#1251
 	});
 
 	it("a top-level member and a nested one load and answer after the freeze", async () => {
-		const eager = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
+		const eager = await slothlet({ api: { mutations: { freeze: true } }, base: FIXTURE, mode: "eager", runtime, silent: true });
 		Object.freeze(eager);
 		const expectedTop = await eager.vault.get();
 		const expectedNested = await eager.ns.inner.value;
 		expect(Object.isFrozen(eager)).toBe(true);
 		await eager.shutdown();
 
-		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true });
+		api = await slothlet({ api: { mutations: { freeze: true } }, base: FIXTURE, mode: "lazy", runtime, silent: true });
 		Object.freeze(api);
 		expect(Object.isFrozen(api)).toBe(true);
 		expect(await api.vault.get()).toBe(expectedTop);
@@ -56,12 +56,12 @@ describe.each(configs)("a member of a frozen api answers as in eager mode (#1251
 	});
 
 	it("the frozen member lists its keys and reads the same twice, as eager's does", async () => {
-		const eager = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
+		const eager = await slothlet({ api: { mutations: { freeze: true } }, base: FIXTURE, mode: "eager", runtime, silent: true });
 		Object.freeze(eager);
 		const expectedKeys = Object.keys(eager.vault);
 		await eager.shutdown();
 
-		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true });
+		api = await slothlet({ api: { mutations: { freeze: true } }, base: FIXTURE, mode: "lazy", runtime, silent: true });
 		Object.freeze(api);
 		await api.vault.get();
 		expect(Object.keys(api.vault)).toEqual(expectedKeys);
@@ -73,25 +73,25 @@ describe.each(configs)("a member of a frozen api answers as in eager mode (#1251
 	});
 
 	it("a member of a sealed api settles and answers as eager's does", async () => {
-		const eager = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
+		const eager = await slothlet({ api: { mutations: { freeze: true } }, base: FIXTURE, mode: "eager", runtime, silent: true });
 		Object.seal(eager);
 		await eager.vault.get();
 		const expectedType = typeof eager.vault;
 		await eager.shutdown();
 
-		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true });
+		api = await slothlet({ api: { mutations: { freeze: true } }, base: FIXTURE, mode: "lazy", runtime, silent: true });
 		Object.seal(api);
 		await api.vault.get();
 		expect(typeof api.vault).toBe(expectedType);
 	});
 
 	it("freezing after the member has loaded changes nothing", async () => {
-		const eager = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
+		const eager = await slothlet({ api: { mutations: { freeze: true } }, base: FIXTURE, mode: "eager", runtime, silent: true });
 		await eager.vault.get();
 		const expected = await eager.vault.get();
 		await eager.shutdown();
 
-		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true });
+		api = await slothlet({ api: { mutations: { freeze: true } }, base: FIXTURE, mode: "lazy", runtime, silent: true });
 		await api.vault.get();
 		Object.freeze(api);
 		expect(Object.isFrozen(api)).toBe(true);
@@ -99,13 +99,13 @@ describe.each(configs)("a member of a frozen api answers as in eager mode (#1251
 	});
 
 	it("a member frozen before its load keeps its placeholder's `typeof` — the pinned gap", async () => {
-		const eager = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
+		const eager = await slothlet({ api: { mutations: { freeze: true } }, base: FIXTURE, mode: "eager", runtime, silent: true });
 		Object.freeze(eager);
 		await eager.vault.get();
 		const eagerType = typeof eager.vault;
 		await eager.shutdown();
 
-		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true });
+		api = await slothlet({ api: { mutations: { freeze: true } }, base: FIXTURE, mode: "lazy", runtime, silent: true });
 		Object.freeze(api);
 		await api.vault.get();
 		// The frozen-shell pin (a design 58 item) keeps the placeholder the api was frozen with: reads,

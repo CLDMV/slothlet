@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:11:29-08:00 (1796152289)
+ *	@Last modified time: 2026-12-19T02:15:49-08:00 (1797675349)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -193,7 +193,7 @@ export function describeRunHostWritesBeforeTree({ mode, runtime }) {
 			 * @returns {Promise<object>} The api.
 			 */
 			async function load() {
-				api = await slothlet({ base: BASE, mode, runtime, silent: true, scope: { isolation } });
+				api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode, runtime, silent: true, scope: { isolation } });
 				await api.writer.warm();
 				return api;
 			}
@@ -216,7 +216,14 @@ export function describeRunHostWritesBeforeTree({ mode, runtime }) {
 			 * @returns {Promise<*>} The read.
 			 */
 			async function forkedRead(before, write, own, read) {
-				const other = await slothlet({ base: BASE, mode, runtime, silent: true, scope: { isolation } });
+				const other = await slothlet({
+					api: { mutations: { freeze: true } },
+					base: BASE,
+					mode,
+					runtime,
+					silent: true,
+					scope: { isolation }
+				});
 				try {
 					await other.writer.warm();
 					if (before) evaluate(other, before);
