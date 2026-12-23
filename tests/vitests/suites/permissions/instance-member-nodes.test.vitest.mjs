@@ -72,21 +72,20 @@ const MEMBERS = ["box", "nested", "hoc", "list", "str", "map", "fn", "m", "g", "
 
 /**
  * The layouts whose members sit behind the layer, with the segments of the node each reads. `lazy` marks a layout the
- * bug shape reaches in lazy mode only. `getterRaw` marks one whose getter's answer the layer hands out as itself, so
- * a read rule on the member does not reach the answer's members (see the survey row).
- * @type {Array<{name: string, node: Array<string>, lazy?: boolean, getterRaw?: boolean}>}
+ * bug shape reaches in lazy mode only.
+ * @type {Array<{name: string, node: Array<string>, lazy?: boolean}>}
  */
 const LAYOUTS = [
-	{ name: "self-named (ns/ns)", node: ["ns"], getterRaw: true },
-	{ name: "addapi with a sibling", node: ["sib"], getterRaw: true },
-	{ name: "addapi alone", node: ["solo"], lazy: true, getterRaw: true },
-	{ name: "beside a named export", node: ["named", "other"], getterRaw: true },
-	{ name: "beside a built-in default", node: ["mapdef", "map", "inst"], getterRaw: true },
+	{ name: "self-named (ns/ns)", node: ["ns"] },
+	{ name: "addapi with a sibling", node: ["sib"] },
+	{ name: "addapi alone", node: ["solo"], lazy: true },
+	{ name: "beside a named export", node: ["named", "other"] },
+	{ name: "beside a built-in default", node: ["mapdef", "map", "inst"] },
 	{ name: "own prototype", node: ["ownproto", "own"] },
-	{ name: "frozen instance", node: ["frozen"], getterRaw: true },
-	{ name: "the module's own Proxy", node: ["proxied"], getterRaw: true },
-	{ name: "mounted self-named", node: ["mt", "sub"], getterRaw: true },
-	{ name: "mounted inner self-named", node: ["mt", "sub", "in"], getterRaw: true }
+	{ name: "frozen instance", node: ["frozen"] },
+	{ name: "the module's own Proxy", node: ["proxied"] },
+	{ name: "mounted self-named", node: ["mt", "sub"] },
+	{ name: "mounted inner self-named", node: ["mt", "sub", "in"] }
 ];
 
 /**
@@ -399,11 +398,6 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 				delete expected.described;
 				delete got.described;
 			}
-			// A getter's answer on a node the layer holds is handed out as itself, as next hands the member's own answer
-			// out (#590): the rules never reach the answer's members (the read beneath it is #1715's), so the layout
-			// answers what the plain instance gives where the instance-alone control's node redacts its own. The shapes
-			// whose rules deny the member's own read are the ones the transfer breaks for.
-			if (layout.getterRaw === true && (ruleName === "members" || ruleName === "every read")) expected.getter = base.getter;
 			// The module's own Proxy answers its members as the module, whoever reads it (#597): its reads and calls run
 			// as the module's own, so the rules naming the reader never reach what it answers. Under a shape whose rules
 			// deny the members' reads — a call deny refuses the handout itself, and the listing shapes refuse it
@@ -525,18 +519,29 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			await api.slothlet.shutdown();
 		});
 
+		// Reading a getter needs the read and the call of its path, and the instance-alone control decides (docs/PERMISSIONS.md):
+		// under a deny of the getter's path the answer is refused, as the control's is, not handed out as the plain
+		// instance's getter hands it.
 		it.each([
 			["self-named (ns/ns)", ["ns"]],
 			["beside a built-in default", ["mapdef", "map", "inst"]]
-		])("a getter's answer reads as the plain instance gives it, $name", async (name, node) => {
+		])("a getter's answer is held to the control's under a deny of the getter's path, $name", async (name, node) => {
 			const path = node.join(".");
+			const control = await boot(config, {
+				rules: [
+					{ caller: "user.**", target: "alone.other.g", effect: "deny" },
+					{ caller: "user.**", target: "alone.other.g.**", effect: "deny" }
+				]
+			});
+			const expected = await control.user.getterAnswerAt(["alone", "other"]);
+			await control.slothlet.shutdown();
 			const api = await boot(config, {
 				rules: [
 					{ caller: "user.**", target: `${path}.g`, effect: "deny" },
 					{ caller: "user.**", target: `${path}.g.**`, effect: "deny" }
 				]
 			});
-			expect(await api.user.getterAnswerAt(node)).toEqual("SECRET");
+			expect(await api.user.getterAnswerAt(node)).toEqual(expected);
 			await api.slothlet.shutdown();
 		});
 
