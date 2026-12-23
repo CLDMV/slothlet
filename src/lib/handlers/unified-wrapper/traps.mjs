@@ -668,7 +668,7 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 	// layer still hands the value it was kept for, as the ordinary path answers a member it inherits (#913).
 	// Without this a layer whose value under it holds no descriptor for the member (a `Map` with a member held
 	// beside it) rebuilt the node on every read, and nothing of the member was ever the walk's to find. A member
-	// a module's own Proxy answers is handed out as itself (#597), as next hands it out: no node is kept for it.
+	// a module's own Proxy answers is handed out as itself (#597): no node is kept for it.
 	const keptNode = isModuleProxy(impl) ? undefined : inheritedMemberNode(wrapper, prop, value);
 	if (keptNode !== undefined) {
 		// A member holding the module's code is checked as a call of the node before the kept node is handed out
@@ -3151,7 +3151,7 @@ export function TrapsLayer(Base) {
 						// If ____impl is already set and is a custom proxy, delegate even during inFlight.
 						if (wrapperInternal.impl && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
 							// A member the module's own Proxy does not have is not gated here: a lazy read, which the view
-							// does not gate, is, as next hands it out (#597).
+							// does not gate, is (#597).
 							return layerMemberOut(
 								wrapper,
 								prop,
@@ -3175,7 +3175,7 @@ export function TrapsLayer(Base) {
 					) {
 						// A module's own Proxy answers as that module, whoever reads it (#597); a member the composition
 						// layer hands out is made a node of, as the get trap's own delegation answers it above. A member
-						// the module's own Proxy does not have is not gated here, as next hands it out (#597).
+						// the module's own Proxy does not have is not gated here (#597).
 						return layerMemberOut(
 							wrapper,
 							prop,
