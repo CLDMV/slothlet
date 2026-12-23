@@ -3893,7 +3893,10 @@ export class ApiManager extends ComponentBase {
 		for (const owned of mapKeys(ownership.pathToModule)) {
 			if (!StringMethods.startsWith(owned, prefix) || owned === path) continue;
 			const owner = String(ownership.getCurrentOwner(owned)?.moduleID ?? "");
-			if (owner !== moduleID && MapMethods.has(ownership.moduleMounts, owner)) return true;
+			// A mount record counts as mounted when it has an endpoint: a record an add made and holds
+			// through its build has none yet, and an add that gives nothing back drops it (#2196).
+			const ownerRecord = MapMethods.get(ownership.moduleMounts, owner);
+			if (owner !== moduleID && ownerRecord && SetMethods.size(ownerRecord.endpoints) > 0) return true;
 		}
 		return false;
 	}

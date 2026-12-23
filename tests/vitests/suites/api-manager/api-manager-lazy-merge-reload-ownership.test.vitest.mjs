@@ -489,19 +489,31 @@ describe.each(["eager", "lazy"])("concurrent adds take their rank in the order t
 		restoreDebugOutput = suppressSlothletDebugOutput();
 		const dir = rankCase("concurrent-adds", {
 			"base/idx.mjs": "export const baseValue = 1;\n",
-			"a/box.mjs": 'await new Promise((resolve) => setTimeout(resolve, 50));\nexport const plain = "a";\n',
-			"b/box.mjs": 'export const plain = "b";\n',
-			"c/box.mjs": 'export const plain = "c";\n'
+			"a/box.mjs": 'await globalThis.__rankConcurrentGateA;\nexport const plain = "a";\n',
+			"b/box.mjs": 'await globalThis.__rankConcurrentGateB;\nexport const plain = "b";\n',
+			"c/box.mjs": 'await globalThis.__rankConcurrentGateC;\nexport const plain = "c";\n'
 		});
 		api = await slothlet({ base: path.join(dir, "base"), mode, runtime: "async", silent: true });
-		// Adds are not serialized: all three run at once. a starts first and takes the first number,
-		// so it is the current owner at the leaf even though b and c finish loading first; reloading a
-		// places its value as the merge's own.
-		await Promise.all([
-			api.slothlet.api.add("h", path.join(dir, "a"), { id: "a" }),
-			api.slothlet.api.add("h", path.join(dir, "b"), { id: "b" }),
-			api.slothlet.api.add("h", path.join(dir, "c"), { id: "c" })
-		]);
+		// Adds are not serialized: all three run at once. a starts first and takes the first number, and
+		// the gates load the files in the order b, c, a — no timing, so the order is sure on a slow
+		// machine too — so a is the current owner at the leaf even though b and c finish loading first;
+		// reloading a places its value as the merge's own.
+		const release = {};
+		for (const id of ["a", "b", "c"])
+			globalThis[`__rankConcurrentGate${id.toUpperCase()}`] = new Promise((resolve) => (release[id] = resolve));
+		try {
+			const adds = Promise.all([
+				api.slothlet.api.add("h", path.join(dir, "a"), { id: "a" }),
+				api.slothlet.api.add("h", path.join(dir, "b"), { id: "b" }),
+				api.slothlet.api.add("h", path.join(dir, "c"), { id: "c" })
+			]);
+			release.b();
+			release.c();
+			release.a();
+			await adds;
+		} finally {
+			for (const id of ["a", "b", "c"]) delete globalThis[`__rankConcurrentGate${id.toUpperCase()}`];
+		}
 		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe("a");
 		await api.slothlet.reload("a");
 		expect(api.h.box.plain).toBe("a");
@@ -555,18 +567,31 @@ describe.each(["eager", "lazy"])("concurrent replace adds keep owner, value and 
 		restoreDebugOutput = suppressSlothletDebugOutput();
 		const dir = rankCase("concurrent-replace", {
 			"base/idx.mjs": "export const baseValue = 1;\n",
-			"a/box.mjs": 'await new Promise((resolve) => setTimeout(resolve, 50));\nexport const plain = "a";\n',
-			"b/box.mjs": 'await new Promise((resolve) => setTimeout(resolve, 20));\nexport const plain = "b";\n',
-			"c/box.mjs": 'export const plain = "c";\n'
+			"a/box.mjs": 'await globalThis.__rankReplaceGateA;\nexport const plain = "a";\n',
+			"b/box.mjs": 'await globalThis.__rankReplaceGateB;\nexport const plain = "b";\n',
+			"c/box.mjs": 'await globalThis.__rankReplaceGateC;\nexport const plain = "c";\n'
 		});
 		api = await slothlet({ base: path.join(dir, "base"), mode, runtime: "async", silent: true, api: { collision: { override: true } } });
-		// a starts first and finishes last: its replace is the last placement to land, but the ranks say
-		// c is current. Owner, live value and the handover after removing the owner must fit together.
-		await Promise.all([
-			api.slothlet.api.add("h", path.join(dir, "a"), { id: "a", collision: { mode: "replace" } }),
-			api.slothlet.api.add("h", path.join(dir, "b"), { id: "b", collision: { mode: "replace" } }),
-			api.slothlet.api.add("h", path.join(dir, "c"), { id: "c", collision: { mode: "replace" } })
-		]);
+		// The gates load the files in the order b, c, a — no timing, so the order is sure on a slow
+		// machine too: a starts first and finishes last, its replace is the last placement to land, but
+		// the ranks say c is current. Owner, live value and the handover after removing the owner must
+		// fit together.
+		const release = {};
+		for (const id of ["a", "b", "c"])
+			globalThis[`__rankReplaceGate${id.toUpperCase()}`] = new Promise((resolve) => (release[id] = resolve));
+		try {
+			const adds = Promise.all([
+				api.slothlet.api.add("h", path.join(dir, "a"), { id: "a", collision: { mode: "replace" } }),
+				api.slothlet.api.add("h", path.join(dir, "b"), { id: "b", collision: { mode: "replace" } }),
+				api.slothlet.api.add("h", path.join(dir, "c"), { id: "c", collision: { mode: "replace" } })
+			]);
+			release.b();
+			release.c();
+			release.a();
+			await adds;
+		} finally {
+			for (const id of ["a", "b", "c"]) delete globalThis[`__rankReplaceGate${id.toUpperCase()}`];
+		}
 		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe("c");
 		expect(api.h.box.plain).toBe("c");
 		await api.slothlet.api.remove("c");
