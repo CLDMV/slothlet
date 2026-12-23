@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T14:13:32-08:00 (1797977612)
+ *	@Last modified time: 2026-12-23T02:32:09-08:00 (1798021929)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -8101,17 +8101,6 @@ const FAR_FRAMES = 1024;
 const ALL_FRAMES = 2147483647;
 
 /**
- * The whole-stack answer of {@link runtime_foreignCodeRunning}, by call record and access site, for the record's turn:
- * a deep run of Node's own code between the record's frame and the access asks for it at every member it walks, and
- * the answer is the record's own for all of them (the deciding frame is the record's, only further out as the walk
- * goes deeper). The record lives for one synchronous run of its code, so the answer never outlives the stack it was
- * read from.
- * @type {WeakMap<object, {site: string, answer: object}>}
- * @private
- */
-const WHOLE_STACK_ANSWERS = new WeakMap();
-
-/**
  * The placers of single calls, by wrapper and description, so a call read again reuses its own.
  * @type {WeakMap<object, {description: object, place: Function}>}
  * @private
@@ -8171,7 +8160,7 @@ function runtime_foreignCodeRunning(record, capture = null) {
 	// `sawPlain` says the walk passed a frame that is neither slothlet's own nor Node's own verified script — code of
 	// someone's, or of no one's — so the window did not hold only slothlet's and Node's own frames.
 	let sawPlain = false;
-	const decide = (frames, whole) => {
+	const decide = (frames, whole, deepStack = false) => {
 		// Whether a builtin ran between the innermost code of anyone's (slothlet's own included) and the frames read
 		// since, which are only Node's own: Node's code calling a builtin acts for no one more than the builtin does.
 		let builtinSince = false;
@@ -8202,7 +8191,14 @@ function runtime_foreignCodeRunning(record, capture = null) {
 			}
 			sawPlain = true;
 			const placement = cached.place(frame);
-			if (placement?.matches.length) return isUnverifiedCode(frame, placement) ? UNACCOUNTED_SUPPLIER : null;
+			if (placement?.matches.length) {
+				// On the whole-stack read, only the record's own frame settles the access: a frame of a call the record runs
+				// under (a pinned call's ceiling — a function node a module read, run by another from inside its own call)
+				// says the pinned call is that call's, never that the access is the ceiling's own code's, and past the depth
+				// the stack is read to it is refused, as every access past the read depth is (#2051).
+				if (deepStack && !ArrayMethods.some(placement.matches, (match) => match.record)) return UNACCOUNTED_SUPPLIER;
+				return isUnverifiedCode(frame, placement) ? UNACCOUNTED_SUPPLIER : null;
+			}
 			if (!whole) return undefined;
 			// Code of no module's folder and no instance: a file some module loaded is that module's. A package the call's
 			// own code loads, and the host's own code, act for the code that called them, as Node's own code does: the next
@@ -8234,40 +8230,28 @@ function runtime_foreignCodeRunning(record, capture = null) {
 	// Cut off inside slothlet's and Node's own frames, with the stack going on: Node's own code recursing between the
 	// record's frame and the access (a deep comparison, say `util.inspect` walking a value, or Node's own deep equality)
 	// can outgrow any window, and when the far window holds only slothlet's and Node's own frames the record's frame is
-	// found only on the whole stack. Read on uncapped and decide on it; the answer is kept for the record at this
-	// access site, so a deep walk pays one full read per site, not one per member. When the far window held code of
-	// someone's or of no one's (a package recursing past it, say), the window's own reading stands: nothing says whose
-	// access it is, and it is refused, not taken to be the leaf's own, and not settled by a node a module read and kept
-	// either.
+	// found only on the whole stack. Read on uncapped and decide on it, for every gated read that lands here: nothing of
+	// the stack is reused across reads or callers, since another module's code can run inside this one's call past the
+	// window (a raw closure of its own planted on a global, run by this call's code — #597), and an answer read for one
+	// member is not the answer for the next. The whole stack is read to find the record's own frame, which the recursion
+	// hid (#2051): when it is found — the leaf's own code is running — the access is the record's own and is settled.
+	// Anything else the whole stack names — another module's code running inside the call, or code of no one's — is past
+	// the depth the stack is read to for it, and is refused as the access past the read depth always was: not attributed
+	// from a read no window stands behind, and not settled by a node a module read and kept either.
+	// When the far window held code of someone's or of no one's (a package recursing past it, say), the window's own
+	// reading stands: nothing says whose access it is, and it is refused, not taken to be the leaf's own.
 	// One pass over the window's raw call sites, before any frame is converted: when every frame the window read is
 	// slothlet's own (entering nothing) or a verified script of Node's own, the window's own reading decides nothing,
-	// so the whole-stack answer is taken without converting the window at all. The first frame that fails — the
-	// record's own among them, a package's, a fake `node:` name's — is decided by the window's own reading, as before.
+	// so the whole-stack read is taken without converting the window at all. The first frame that fails — the record's
+	// own among them, a package's, a fake `node:` name's — is decided by the window's own reading, as before.
 	const farFrames = runtime_captureFrames(FAR_FRAMES);
 	if (!farFrames.truncated || !runtime_windowHoldsOnlyOwn(farFrames, FAR_FRAMES)) {
 		const far = decide(farFrames, true);
 		if (far !== undefined) return far;
 		if (sawPlain) return REFUSED_SUPPLIER;
 	}
-	const site = wholeStackSite(near);
-	const kept = WeakMapMethods.get(WHOLE_STACK_ANSWERS, record);
-	if (kept && kept.site === site) return kept.answer;
-	const whole = decide(runtime_captureFrames(ALL_FRAMES), true);
-	const answer = whole === undefined ? REFUSED_SUPPLIER : whole;
-	WeakMapMethods.set(WHOLE_STACK_ANSWERS, record, { site, answer });
-	return answer;
-}
-
-/**
- * What names the access site a whole-stack answer was read at: the innermost frame's path, line and head, which are
- * the same for every member the walk reads at one site and change when another site's is read.
- * @param {Iterable<object>} frames - The capture taken nearest the access.
- * @returns {string} The site's key.
- * @private
- */
-function wholeStackSite(frames) {
-	for (const frame of framesOf(frames)) return `${frame.path}\u0000${frame.line}\u0000${frame.head}`;
-	return "";
+	const whole = decide(runtime_captureFrames(ALL_FRAMES), true, true);
+	return whole === null ? null : REFUSED_SUPPLIER;
 }
 
 /**
@@ -8294,8 +8278,10 @@ function runtime_windowHoldsOnlyOwn(capture, limit) {
 		const site = sites[index];
 		const path = runtime_loadedPath(site);
 		if (path !== null && isFrameworkPath(path)) {
-			// A frame of slothlet's that enters a call decides (see decide): the pass fails on it.
-			if (runtime_entryKind(site.getFunctionName?.()) !== null) return false;
+			// A frame of slothlet's that enters a call decides (see decide): the pass fails on it. A script compiled
+			// under the name of the file slothlet wraps a built-in member with is evaluated code (see
+			// runtime_siteFrames): the pass fails on it too, as decide reads it.
+			if (runtime_entryKind(site.getFunctionName?.()) !== null || runtime_compiledUnder(site, path)) return false;
 			continue;
 		}
 		// A frame that resumed across an `await`, or one of the job's runners, decides wherever it is from (see
