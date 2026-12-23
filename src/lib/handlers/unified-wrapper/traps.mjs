@@ -107,6 +107,27 @@ const { enrollFront, objectRoute } = brandRecordInternals("lib/handlers/unified-
 const enforceReadGate = (wrapper, prop, resolvedValue, kept, access) => enforceRead(wrapper, prop, resolvedValue, undefined, kept, access);
 
 /**
+ * Whether a member's cached value is the node itself or one of its ancestors — the echo of a cycle, which the node
+ * answers from the node it points back to (#1061) and which the build cached on the node holding the member. Its read
+ * and description are decided by the rule the node's listing uses for the member (#2180).
+ * @param {object} wrapper - The node holding the member.
+ * @param {object} cachedWrapper - The wrapper the cached value resolves to.
+ * @returns {boolean} True when it is.
+ * @private
+ *
+ * @example
+ * // things.mjs: const x = { conn: {} }; x.conn.self = x;
+ * isCycleEchoWrapper(nodeOf("things.x.conn"), nodeOf("things.x.conn").self); // true
+ * isCycleEchoWrapper(nodeOf("things.x.conn"), nodeOf("things.x.conn.plain")); // false: a node below, not an echo
+ */
+function isCycleEchoWrapper(wrapper, cachedWrapper) {
+	const path = String(wrapper.____slothletInternal.apiPath ?? "");
+	const cachedPath = String(cachedWrapper.____slothletInternal.apiPath ?? "");
+	if (cachedPath === path) return true;
+	return cachedPath !== "" && StringMethods.startsWith(path, `${cachedPath}.`);
+}
+
+/**
  * The read gate for the member a lazy node hands back that its view does not gate: it decides what a module reads and
  * leaves the host's read as it is, as the view's gate does for an eager node.
  * @param {object} wrapper - The node the read went through.
@@ -276,6 +297,7 @@ let reservedKeysOwn,
 	originalAccessor,
 	nodesShared,
 	memberHoldsCode,
+	memberPathOf,
 	searchDepth,
 	searchBudget,
 	noteHandedArguments,
@@ -1819,6 +1841,7 @@ export function TrapsLayer(Base) {
 					fixedDescriptor = methods.rules.fixedDescriptor;
 					hasOwnMember = methods.has.ownMember;
 					memberHoldsCode = methods.rules.memberHoldsCode;
+					memberPathOf = methods.membrane.memberPathOf;
 					onImpl = methods.rules.onImpl;
 					placingTrap = methods.rules.placingTrap;
 					readAsReader = methods.read.asReader;
@@ -2735,6 +2758,22 @@ export function TrapsLayer(Base) {
 						}
 						// For objects and functions, return the proxy as-is.
 						// A raw cached built-in (Buffer/Map/Date/…) is gated; child wrappers are not.
+						// A member whose cached value is the node itself or a node above it — the echo of a cycle the build
+						// cached (#1061) — is answered from that node, never from a node of its own, so what the reader may do
+						// with it is what the listing of this node decides: a read deny that leaves the member out of the
+						// listing refuses the read, at the member's own path (#2180).
+						if (
+							_cachedWrapper !== null &&
+							isCycleEchoWrapper(wrapper, _cachedWrapper) &&
+							isReadRedacted(wrapper, prop, kept, access, true)
+						) {
+							const echoTargetPath = memberPathOf(wrapper, prop);
+							const echoDecision = readGateDecision(wrapper, echoTargetPath, undefined, kept, access);
+							throw new wrapper.____SlothletError("PERMISSION_DENIED", {
+								caller: echoDecision.caller,
+								target: segmentsOf(echoTargetPath)
+							});
+						}
 						enforceReadGate(wrapper, prop, cached, kept, access);
 						return cached;
 					}
@@ -2821,6 +2860,20 @@ export function TrapsLayer(Base) {
 								) {
 									ownThen(cachedWrapper.___materialize(), undefined, () => {});
 								}
+							}
+							// The echo of a cycle the build cached (#1061), decided by the rule the node's listing uses, as the
+							// first cached hand-out above is (#2180).
+							if (
+								_cachedWrapper4 !== null &&
+								isCycleEchoWrapper(wrapper, _cachedWrapper4) &&
+								isReadRedacted(wrapper, prop, kept, access, true)
+							) {
+								const echoTargetPath = memberPathOf(wrapper, prop);
+								const echoDecision = readGateDecision(wrapper, echoTargetPath, undefined, kept, access);
+								throw new wrapper.____SlothletError("PERMISSION_DENIED", {
+									caller: echoDecision.caller,
+									target: segmentsOf(echoTargetPath)
+								});
 							}
 							enforceReadGate(wrapper, prop, cached, kept, access);
 							return cached;
@@ -3006,7 +3059,20 @@ export function TrapsLayer(Base) {
 					// A function member that is this node's own function, or an ancestor's, is that node, as in plain JS: it closes
 					// the cycle where a new node below would open another level on every read.
 					const cycle = nodeInCycle(wrapper, value);
-					if (cycle !== null) return cycle.___createProxy();
+					if (cycle !== null) {
+						// The member is answered from the node it points back to, never from a node of its own (#1061), so what
+						// the reader may do with it is what the listing of the node holding it decides: a read deny that leaves
+						// it out of the listing refuses the read here as it refuses the member there, at the member's own path.
+						if (isReadRedacted(wrapper, prop, kept, access, true)) {
+							const cycleTargetPath = memberPathOf(wrapper, prop);
+							const cycleDecision = readGateDecision(wrapper, cycleTargetPath, undefined, kept, access);
+							throw new wrapper.____SlothletError("PERMISSION_DENIED", {
+								caller: cycleDecision.caller,
+								target: segmentsOf(cycleTargetPath)
+							});
+						}
+						return cycle.___createProxy();
+					}
 
 					// An inherited member read before with the same value is the node made for it then (#913).
 					if (isInherited) {
@@ -3905,6 +3971,28 @@ export function TrapsLayer(Base) {
 				};
 
 				/**
+				 * Whether a member's value is the node itself or one of its ancestors, the cycle the read answers from the
+				 * node it points back to (#1061): its description is decided by the rule its listing uses, as its read is.
+				 * Decided only while read gating is on, and from the impl's descriptor alone, so nothing of the value runs.
+				 * @param {string|symbol} prop - The member.
+				 * @returns {boolean} True when it is.
+				 * @private
+				 */
+				const cycleEchoMember = (prop) => {
+					const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
+					if (!permissionManager?.isEnabled?.() || !permissionManager.isReadGatingEnabled?.()) return false;
+					const impl = wrapper.____slothletInternal.impl;
+					const held =
+						impl !== null && (typeof impl === "object" || typeof impl === "function")
+							? Objects.getOwnPropertyDescriptor(impl, prop)
+							: undefined;
+					if (!held || !("value" in held)) return false;
+					const value = held.value;
+					if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
+					return nodeInCycle(wrapper, value) !== null;
+				};
+
+				/**
 				 * @private
 				 * @param {Object} target - Proxy target (wrapper)
 				 * @param {string|symbol} prop - Property name
@@ -4126,7 +4214,11 @@ export function TrapsLayer(Base) {
 						(wrapper.___loadedAsNamespace() || wrapper.____slothletInternal.invalid || (!engineCheck && unlistedByQueue(prop)))
 					)
 						ownDesc = undefined;
-					if (redact && (!ownDesc || ownDesc.configurable) && isReadRedacted(wrapper, prop, kept, access)) {
+					// A member whose value is the node itself or a node above it (#1061) is answered from that node, never from
+					// a node of its own, so its description is decided by the rule its listing uses, as its read is: a read deny
+					// that leaves it out of the listing withholds it here too.
+					const cycleEcho = cycleEchoMember(prop);
+					if (redact && (!ownDesc || ownDesc.configurable) && isReadRedacted(wrapper, prop, kept, access, cycleEcho)) {
 						return undefined;
 					}
 
