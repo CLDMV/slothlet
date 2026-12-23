@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T23:13:14-08:00 (1798009994)
+ *	@Last modified time: 2026-12-23T05:24:32-08:00 (1798032272)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,7 +25,7 @@
  * relay reads under the ceiling the relay gives it; after the host closes the node, its members are reported as the
  * node holds them, sealed or frozen, to a module reading it fresh and to one reading a view it kept; a module Proxy's
  * own trap running while a view's read is answered asks its own questions and gets its own answers, not the view's;
- * a descriptor ask in a run inside another run, and in a run with a tree of its own, runs only the descriptor trap;
+ * a descriptor ask in a run inside another run, and in a run with a tree of its own, runs only the descriptor trap; code the Proxy's own traps, getters and a rule's condition run, asking the node for the member being read, gets the answer plain JS gives it;
  * and with the permission system off or disabled every ask answers as it does with no rules.
  *
  * @module tests/vitests/suites/unified-wrapper/module-proxy-ask-gates
@@ -35,7 +35,7 @@ import { describe, it, expect } from "vitest";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import slothlet from "@cldmv/slothlet";
-import { REC } from "../../../../api_tests/api_test_2093_proxy_member_reads/rec.mjs";
+import { REC, makeRec, target } from "../../../../api_tests/api_test_2093_proxy_member_reads/rec.mjs";
 
 const FIXTURE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_2093_proxy_member_reads");
 
@@ -96,14 +96,6 @@ const HOST_OPS = {
 };
 
 /**
- * Run one operation for one reader. `module*` reads through the reader module's `self`; `viewFull` and `runSelf` read
- * through the run's own view of `self`; the `*Full`/`*Partial` readers run inside a full or partial isolation run.
- * @param {object} api - The instance.
- * @param {string} reader - Which reader runs it.
- * @param {string} op - Which operation.
- * @returns {Promise<*>} What the operation answered.
- */
-/**
  * Run one ask, answering a refusal as the probes record it: `throw: <the error's code or message>`, so a refused
  * ask is one the row compares.
  * @param {function(): Promise<*>} run - The ask.
@@ -117,6 +109,14 @@ const attempt = async (run) => {
 	}
 };
 
+/**
+ * Run one operation for one reader. `module*` reads through the reader module's `self`; `viewFull` and `runSelf` read
+ * through the run's own view of `self`; the `*Full`/`*Partial` readers run inside a full or partial isolation run.
+ * @param {object} api - The instance.
+ * @param {string} reader - Which reader runs it.
+ * @param {string} op - Which operation.
+ * @returns {Promise<*>} What the operation answered.
+ */
 const ask = (api, reader, op) =>
 	attempt(() => {
 		if (reader === "module") return MODULE_OPS[op](api.reader);
@@ -442,10 +442,7 @@ describe.each(GATED_CONFIGS)("a module's own Proxy answers the asks the rules le
 			});
 			const traps = REC.log.splice(0).map((asked) => `${asked.trap}:${asked.key}`);
 			expect(value, "own tree: what the descriptor ask answered").toBe(OPEN_A);
-			// The tree borrows the node, so the ask is the module's own in a run as any other: its value is read as it
-			// is read outside the run, gated where the read gates it - the nested ask's plain count is the pinned one,
-			// not this one (see MEDIUM 4, #2093).
-			expect(traps, "own tree: the traps the descriptor ask ran").toStrictEqual(["getOwnPropertyDescriptor:a", "get:a"]);
+			expect(traps, "own tree: the traps the descriptor ask ran").toStrictEqual(["getOwnPropertyDescriptor:a"]);
 		} finally {
 			await api.slothlet.shutdown();
 		}
@@ -505,14 +502,18 @@ describe.each(UNGATED_CONFIGS)("a host-closed module Proxy answers as the node h
 	}
 });
 
-describe.each([{ mode: "off" }, { mode: "disabled" }])("with the permission system $mode, every ask answers as with none", (mode) => {
+describe.each([
+	{ label: "off", permissions: { mode: "off" } },
+	{ label: "disabled", permissions: { mode: "disabled" } },
+	{ label: "off, with no permissions config", permissions: undefined }
+])("with the permission system $label, every ask answers as with none", ({ permissions }) => {
 	it("a read, a descriptor ask and a listing answer the node, for the host and for a module in a full run", async () => {
 		const instance = await slothlet({
 			base: path.join(FIXTURE, "api"),
 			mode: "eager",
 			runtime: "async",
 			silent: true,
-			...(mode.mode === "off" ? {} : { permissions: { mode: mode.mode } })
+			...(permissions === undefined ? {} : { permissions })
 		});
 		await instance.reader;
 		try {
@@ -547,4 +548,253 @@ describe("a plain frozen export read through a view the module kept", () => {
 			await api.slothlet.shutdown();
 		}
 	});
+});
+
+/**
+ * The readers a row runs an operation for, on the node of the module at `name`: the host, a module and the run's own view
+ * of `self`, outside a run, in a full run and in a partial one.
+ * @param {object} api - The instance.
+ * @param {object} mod - The reader module.
+ * @param {string} name - The module whose node is read.
+ * @returns {Record<string, function(function(object): *): Promise<*>>} Each reader, taking the operation to run on the node.
+ */
+const readersOf = (api, mod, name) => {
+	const full = (fn) => api.slothlet.context.scope({ context: {}, isolation: "full", fn });
+	const partial = (fn) => api.slothlet.context.scope({ context: {}, isolation: "partial", fn });
+	return {
+		host: (run) => attempt(() => run(api[name])),
+		hostFull: (run) => attempt(() => full(() => run(api[name]))),
+		viewFull: (run) => attempt(() => api.slothlet.context.scope({ context: {}, isolation: "full", self: true, fn: (v) => run(v[name]) })),
+		runSelf: (run) => attempt(() => api.slothlet.context.run.self({}, (v) => run(v[name]))),
+		module: (run) => attempt(() => mod.opNode(name, undefined, run)),
+		moduleFull: (run) => attempt(() => full(() => mod.opNode(name, undefined, run))),
+		modulePartial: (run) => attempt(() => partial(() => mod.opNode(name, undefined, run)))
+	};
+};
+
+/** What each of the three asks a re-entrant caller makes answers for the member `a` of the open node. */
+const REENTRANT = { descriptor: OPEN_A, own: true, keys: "box,a" };
+/** The three asks a caller running inside the Proxy's own code makes of the node for the member being read. */
+const reentrantAsks = (node) => ({ descriptor: gopdOf(node, "a"), own: Object.hasOwn(node, "a"), keys: keysOf(node) });
+
+describe.each(GATED_CONFIGS)(
+	"code that runs while a member of a module's own Proxy is read gets its own answers ($mode, $runtime, $attribution)",
+	(config) => {
+		for (const trap of ["get", "getOwnPropertyDescriptor"]) {
+			it(`the Proxy's ${trap} trap asking the node for the same member is answered as plain JS answers it, for every reader`, async () => {
+				const api = await make(config);
+				const mod = await api.reader;
+				const readers = readersOf(api, mod, "rpx");
+				const read = trap === "get" ? (n) => n.a : gopdA;
+				try {
+					for (const [reader, through] of Object.entries(readers)) {
+						const seen = [];
+						REC.reenter = { trap, run: () => seen.push(reentrantAsks(api.rpx)) };
+						let value;
+						try {
+							value = await through(read);
+						} finally {
+							REC.reenter = null;
+						}
+						expect(value, `${reader}: what the read answered`).toBe(trap === "get" ? 1 : OPEN_A);
+						// A descriptor ask through a full run's view runs the Proxy's trap twice, which #2104 tracks: each run asks once.
+						const runs = trap === "getOwnPropertyDescriptor" && (reader === "viewFull" || reader === "runSelf") ? 2 : 1;
+						expect(seen, `${reader}: the asks made inside the ${trap} trap`).toStrictEqual(Array.from({ length: runs }, () => REENTRANT));
+					}
+				} finally {
+					await api.slothlet.shutdown();
+				}
+			});
+		}
+
+		it("a getter the Proxy's target holds, asking the node for its own member, is answered as plain JS answers it, for every reader", async () => {
+			const api = await make(config);
+			const mod = await api.reader;
+			const readers = readersOf(api, mod, "rpx2");
+			const asks = () =>
+				JSON.stringify({
+					descriptor: typeof Object.getOwnPropertyDescriptor(api.rpx2, "reenter")?.get,
+					own: Object.hasOwn(api.rpx2, "reenter"),
+					keys: Object.keys(api.rpx2).join(",")
+				});
+			try {
+				for (const [reader, through] of Object.entries(readers)) {
+					globalThis.rpx2Reenter = asks;
+					let value;
+					try {
+						value = await through((n) => n.reenter);
+					} finally {
+						delete globalThis.rpx2Reenter;
+					}
+					expect(value, `${reader}: what the getter's own asks answered`).toBe(
+						'{"descriptor":"function","own":true,"keys":"a,box,reenter"}'
+					);
+				}
+			} finally {
+				await api.slothlet.shutdown();
+			}
+		});
+
+		for (const rulePath of ["rpx.a", "rpx.a:read", "rpx:call"]) {
+			it(`a rule's condition on ${rulePath} asking the node for the member being read is answered as plain JS answers it, for every reader`, async () => {
+				const api = await make(config);
+				const mod = await api.reader;
+				const readers = readersOf(api, mod, "rpx");
+				const seen = [];
+				let inside = false;
+				api.slothlet.permissions.rules.add({
+					caller: "**",
+					target: rulePath,
+					effect: "deny",
+					condition: () => {
+						// The asks the condition makes are gated by this rule too; they are not asked again from inside it.
+						if (inside) return false;
+						inside = true;
+						try {
+							seen.push(reentrantAsks(api.rpx));
+						} finally {
+							inside = false;
+						}
+						return false;
+					}
+				});
+				try {
+					for (const [reader, through] of Object.entries(readers)) {
+						for (const [op, read, expected] of [
+							["read", (n) => n.a, 1],
+							["descriptor", gopdA, OPEN_A]
+						]) {
+							const value = await through(read);
+							expect(value, `${reader}: the ${op}`).toBe(expected);
+						}
+					}
+					expect(seen.length, "the condition ran").toBeGreaterThan(0);
+					for (const asked of seen) expect(asked, "what the condition's own asks answered").toStrictEqual(REENTRANT);
+				} finally {
+					await api.slothlet.shutdown();
+				}
+			});
+		}
+
+		it("a deny answers in a run opened inside another run as it answers in one", async () => {
+			const api = await make(config);
+			api.slothlet.permissions.rules.add({ caller: "**", target: "rpx.a", effect: "deny" });
+			const mod = await api.reader;
+			const nested = (fn) =>
+				api.slothlet.context.scope({
+					context: {},
+					isolation: "full",
+					fn: () => api.slothlet.context.scope({ context: {}, isolation: "full", fn })
+				});
+			try {
+				expect(await attempt(() => nested(() => mod.opNode("rpx", "gopd"))), "nested: the denied member's descriptor").toBe("none");
+				expect(await attempt(() => nested(() => mod.opNode("rpx", "keys"))), "nested: the module's listing").toBe("box");
+				expect(await attempt(() => nested(() => gopdA(api.rpx))), "nested: the host's own descriptor").toBe(OPEN_A);
+				expect(await attempt(() => nested(() => keysOf(api.rpx))), "nested: the host's own listing").toBe("box,a");
+			} finally {
+				await api.slothlet.shutdown();
+			}
+		});
+
+		it("a ceiling answers in a run opened inside another run as it answers in one", async () => {
+			const api = await make(config);
+			api.slothlet.permissions.rules.add({ caller: "gate.**", target: "rpx", effect: "deny" });
+			api.slothlet.permissions.rules.add({ caller: "gate.**", target: "rpx.**", effect: "deny" });
+			await api.gate;
+			const nested = (fn) =>
+				api.slothlet.context.scope({
+					context: {},
+					isolation: "full",
+					fn: () => api.slothlet.context.scope({ context: {}, isolation: "full", fn })
+				});
+			try {
+				expect(await nested(() => api.gate.relay(() => gopdA(api.rpx))), "nested ceiling: the denied member's descriptor").toBe("none");
+				expect(await nested(() => api.gate.relay(() => gopdBox(api.rpx))), "nested ceiling: the object member's descriptor").toBe(OPEN_BOX);
+				expect(await nested(() => api.gate.relay(() => keysOf(api.rpx))), "nested ceiling: the listing").toBe("");
+			} finally {
+				await api.slothlet.shutdown();
+			}
+		});
+
+		// Under fast attribution the host's read of a function member answers the function itself while its descriptor answers the
+		// stand-in the module's hand-out makes, so the two differ for the host and for a module's view of it; under precise
+		// attribution they are the one stand-in. The row holds the precise answer and stays open for fast.
+		const sameFunction = config.attribution === "fast" ? it.fails : it;
+		sameFunction(
+			"a function member's descriptor hands out the function a read of the member hands out, in a run and in one inside another",
+			async () => {
+				const api = await make(config);
+				const mod = await api.reader;
+				const same = (n) => Object.getOwnPropertyDescriptor(n, "f").value === n.f;
+				const full = (fn) => api.slothlet.context.scope({ context: {}, isolation: "full", fn });
+				try {
+					expect(same(makeRec({ a: 1, f: () => "f" })), "the plain twin").toBe(true);
+					expect(await mod.opNode("rpx3", undefined, same), "a module").toBe(true);
+					expect(await full(() => mod.opNode("rpx3", undefined, same)), "a module in a full run").toBe(true);
+					expect(await full(() => full(() => mod.opNode("rpx3", undefined, same))), "a module in a run inside another run").toBe(true);
+					expect(await full(() => full(() => same(api.rpx3))), "the host in a run inside another run").toBe(true);
+				} finally {
+					await api.slothlet.shutdown();
+				}
+			}
+		);
+	}
+);
+
+describe.each([
+	{ mode: "eager", runtime: "async" },
+	{ mode: "lazy", runtime: "live", attribution: "precise" }
+])("a module's own Proxy the host closed answers every reader as a closed plain object does ($mode, $runtime, $attribution)", (config) => {
+	/** The operations the closed node answers: a read, a descriptor ask, a listing, a spread and every descriptor. */
+	const CLOSED_OPS = {
+		get_a: (n) => n.a,
+		gopd: gopdA,
+		keys: keysOf,
+		spread: (n) => JSON.stringify({ ...n }),
+		descriptors: (n) =>
+			Object.entries(Object.getOwnPropertyDescriptors(n))
+				.map(([key, d]) => `${key}:${d.writable}:${d.configurable}`)
+				.join(",")
+	};
+
+	for (const close of ["preventExtensions", "seal", "freeze"]) {
+		it(`${close}: seven module readers x five operations answer what the closed plain twin answers`, async () => {
+			const api = await make(config, config.attribution === undefined ? {} : null);
+			const mod = await api.reader;
+			await mod.keep("rpx");
+			Object[close](api.rpx);
+			const twin = makeRec(target());
+			Object[close](twin);
+			const full = (fn) => api.slothlet.context.scope({ context: {}, isolation: "full", fn });
+			const readers = {
+				module: (run) => mod.opNode("rpx", undefined, run),
+				moduleFull: (run) => full(() => mod.opNode("rpx", undefined, run)),
+				modulePartial: (run) =>
+					api.slothlet.context.scope({ context: {}, isolation: "partial", fn: () => mod.opNode("rpx", undefined, run) }),
+				nested: (run) => full(() => full(() => mod.opNode("rpx", undefined, run))),
+				scopedSelf: (run) => mod.opScopedWith("rpx", run),
+				kept: (run) => mod.useKeptWith("rpx", run),
+				ownTree: (run) =>
+					api.slothlet.context.scope({
+						context: {},
+						isolation: "full",
+						self: true,
+						fn: (v) => {
+							v.store.n = 2;
+							return mod.opNode("rpx", undefined, run);
+						}
+					})
+			};
+			try {
+				for (const [reader, through] of Object.entries(readers)) {
+					for (const [op, run] of Object.entries(CLOSED_OPS)) {
+						const answered = await attempt(() => through(run));
+						expect(answered, `${close}, ${reader}: ${op}`).toBe(run(twin));
+					}
+				}
+			} finally {
+				await api.slothlet.shutdown();
+			}
+		});
+	}
 });

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T16:11:42-08:00 (1797984702)
+ *	@Last modified time: 2026-12-23T05:24:32-08:00 (1798032272)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,7 +19,7 @@
  * @description
  * Fixture `api_test_2093_proxy_member_reads`: `api/rpx.mjs` default-exports a recording Proxy over a plain target,
  * and `api/reader.mjs` runs an operation on it. The plain twin is the same target and handler, never mounted. For a
- * member read, a read two members deep, a symbol read, `in` and a descriptor ask, every reader — the host, a module,
+ * member read, a read two members deep, a symbol read, the tag read, `in` and a descriptor ask, every reader — the host, a module,
  * the host, a module and the run's view in a full run and in a partial run, and `run.self` — runs exactly the plain
  * twin's traps, in its order, and answers exactly what it answers: the host's read of a member runs one `get` where
  * it ran a prototype ask first, a module's read runs one `get` where it described the member first and read it a
@@ -28,12 +28,9 @@
  * stand-in sealed its shadow with an extensibility ask of its own around every ask. The values are the plain twin's
  * in every reader and config.
  *
- * Two places a run answers through the rules instead of plain JS, and pin what the rules run there (next answers the
- * same values and refusals): a full run's view answers a descriptor ask through the read the rules run, whose `get`
- * follows the descriptor — next asks the descriptor and the prototype around its read again, so the count here is the
- * gate's minimal form, and a view over the run and `run.self` ask the descriptor once more before it. A listing's
- * cells hold one sequence per attribution: with the permission manager running, the redaction describes each member
- * once more (next describes once more still).
+ * A descriptor ask through a view over the run and through `run.self`, and every listing, still run more than the plain
+ * twin's traps; those cells are pinned as they are, each under #2104 (see `RUN_TRAPS`). Their values and refusals are
+ * next's.
  *
  * @module tests/vitests/suites/unified-wrapper/module-proxy-trap-parity
  */
@@ -96,54 +93,18 @@ const READERS = {
 const READER_NAMES = Object.keys(READERS);
 
 /**
- * The cells a run answers through the rules instead of plain JS (#2093), pinned to what the rules run there. A full
- * run's view answers a descriptor ask through the read the rules run, whose `get` follows the descriptor, and a
- * listing runs that read per member; next asks the descriptor and the prototype around its read again, so these are
- * the gate's minimal form — the values and the refusals are next's. A view over the run and `run.self` ask the
- * descriptor once more before it, and a partial run's view takes the reader's own path (the plain twin's), so it is
- * not listed here. A listing's cells hold one sequence per attribution: with the permission manager running, the
- * redaction describes each member once more (next describes once more still), so `off` and `permissions` differ.
- * @type {Record<string, string[] | {off: string[], permissions: string[]}>}
+ * The cells that still run more than the plain twin's traps, and what they run (#2104). Every other cell is the plain
+ * twin's. Two shapes remain, both next's own habit that the same issue removes: a view over the run and `run.self` ask a
+ * member's descriptor a second time, and a listing describes each member again (with the permission manager running, the
+ * redaction describes it once more; a module's or a full run's listing once more still). A cell with a single list holds
+ * for every attribution; one with `off` and `permissions` holds `off` for the system off (the plain twin's when `off` is
+ * left out) and `permissions` for precise and fast attribution.
+ * @type {Record<string, string[] | {off?: string[], permissions: string[]}>}
  */
 const RUN_TRAPS = {
-	"moduleFull:gopd": ["getOwnPropertyDescriptor:a", "get:a"],
-	"moduleFull:gopd_box": ["getOwnPropertyDescriptor:box", "get:box"],
-	"viewFull:gopd": ["getOwnPropertyDescriptor:a", "getOwnPropertyDescriptor:a", "get:a"],
-	"viewFull:gopd_box": ["getOwnPropertyDescriptor:box", "getOwnPropertyDescriptor:box", "get:box"],
-	"runSelf:gopd": ["getOwnPropertyDescriptor:a", "getOwnPropertyDescriptor:a", "get:a"],
-	"runSelf:gopd_box": ["getOwnPropertyDescriptor:box", "getOwnPropertyDescriptor:box", "get:box"],
+	"viewFull:gopd": ["getOwnPropertyDescriptor:a", "getOwnPropertyDescriptor:a"],
+	"runSelf:gopd": ["getOwnPropertyDescriptor:a", "getOwnPropertyDescriptor:a"],
 	"host:keys": {
-		off: ["ownKeys:", "getOwnPropertyDescriptor:box", "getOwnPropertyDescriptor:a"],
-		permissions: [
-			"ownKeys:",
-			"getOwnPropertyDescriptor:box",
-			"getOwnPropertyDescriptor:a",
-			"getOwnPropertyDescriptor:box",
-			"getOwnPropertyDescriptor:a"
-		]
-	},
-	"hostFull:keys": {
-		off: ["ownKeys:", "getOwnPropertyDescriptor:box", "getOwnPropertyDescriptor:a"],
-		permissions: [
-			"ownKeys:",
-			"getOwnPropertyDescriptor:box",
-			"getOwnPropertyDescriptor:a",
-			"getOwnPropertyDescriptor:box",
-			"getOwnPropertyDescriptor:a"
-		]
-	},
-	"hostPartial:keys": {
-		off: ["ownKeys:", "getOwnPropertyDescriptor:box", "getOwnPropertyDescriptor:a"],
-		permissions: [
-			"ownKeys:",
-			"getOwnPropertyDescriptor:box",
-			"getOwnPropertyDescriptor:a",
-			"getOwnPropertyDescriptor:box",
-			"getOwnPropertyDescriptor:a"
-		]
-	},
-	"viewPartial:keys": {
-		off: ["ownKeys:", "getOwnPropertyDescriptor:box", "getOwnPropertyDescriptor:a"],
 		permissions: [
 			"ownKeys:",
 			"getOwnPropertyDescriptor:box",
@@ -170,6 +131,68 @@ const RUN_TRAPS = {
 			"getOwnPropertyDescriptor:a"
 		]
 	},
+	"hostFull:keys": {
+		permissions: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a"
+		]
+	},
+	"moduleFull:keys": {
+		off: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a"
+		],
+		permissions: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a"
+		]
+	},
+	"viewFull:keys": {
+		off: [
+			"ownKeys:",
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:a"
+		],
+		permissions: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:a"
+		]
+	},
+	"hostPartial:keys": {
+		permissions: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a"
+		]
+	},
 	"modulePartial:keys": {
 		off: [
 			"ownKeys:",
@@ -188,56 +211,13 @@ const RUN_TRAPS = {
 			"getOwnPropertyDescriptor:a"
 		]
 	},
-	"moduleFull:keys": {
-		off: [
-			"ownKeys:",
-			"getOwnPropertyDescriptor:box",
-			"getOwnPropertyDescriptor:a",
-			"getOwnPropertyDescriptor:box",
-			"get:box",
-			"getOwnPropertyDescriptor:a",
-			"get:a"
-		],
+	"viewPartial:keys": {
 		permissions: [
 			"ownKeys:",
 			"getOwnPropertyDescriptor:box",
 			"getOwnPropertyDescriptor:a",
 			"getOwnPropertyDescriptor:box",
-			"getOwnPropertyDescriptor:a",
-			"getOwnPropertyDescriptor:box",
-			"get:box",
-			"getOwnPropertyDescriptor:a",
-			"get:a"
-		]
-	},
-	"viewFull:keys": {
-		off: [
-			"ownKeys:",
-			"ownKeys:",
-			"getOwnPropertyDescriptor:box",
-			"getOwnPropertyDescriptor:a",
-			"getOwnPropertyDescriptor:box",
-			"getOwnPropertyDescriptor:box",
-			"get:box",
-			"getOwnPropertyDescriptor:a",
-			"getOwnPropertyDescriptor:a",
-			"get:a"
-		],
-		permissions: [
-			"ownKeys:",
-			"getOwnPropertyDescriptor:box",
-			"getOwnPropertyDescriptor:a",
-			"ownKeys:",
-			"getOwnPropertyDescriptor:box",
-			"getOwnPropertyDescriptor:a",
-			"getOwnPropertyDescriptor:box",
-			"getOwnPropertyDescriptor:a",
-			"getOwnPropertyDescriptor:box",
-			"getOwnPropertyDescriptor:box",
-			"get:box",
-			"getOwnPropertyDescriptor:a",
-			"getOwnPropertyDescriptor:a",
-			"get:a"
+			"getOwnPropertyDescriptor:a"
 		]
 	},
 	"runSelf:keys": {
@@ -248,10 +228,8 @@ const RUN_TRAPS = {
 			"getOwnPropertyDescriptor:a",
 			"getOwnPropertyDescriptor:box",
 			"getOwnPropertyDescriptor:box",
-			"get:box",
 			"getOwnPropertyDescriptor:a",
-			"getOwnPropertyDescriptor:a",
-			"get:a"
+			"getOwnPropertyDescriptor:a"
 		],
 		permissions: [
 			"ownKeys:",
@@ -264,12 +242,12 @@ const RUN_TRAPS = {
 			"getOwnPropertyDescriptor:a",
 			"getOwnPropertyDescriptor:box",
 			"getOwnPropertyDescriptor:box",
-			"get:box",
 			"getOwnPropertyDescriptor:a",
-			"getOwnPropertyDescriptor:a",
-			"get:a"
+			"getOwnPropertyDescriptor:a"
 		]
-	}
+	},
+	"viewFull:gopd_box": ["getOwnPropertyDescriptor:box", "getOwnPropertyDescriptor:box"],
+	"runSelf:gopd_box": ["getOwnPropertyDescriptor:box", "getOwnPropertyDescriptor:box"]
 };
 
 /**
@@ -304,20 +282,23 @@ async function probe(config, reader, name) {
 }
 
 describe.each(CONFIGS)("a module's own Proxy runs the traps plain JS runs ($mode, $runtime, $attribution)", (config) => {
-	it.each(Object.keys(OPS))("%s: every reader runs the plain twin's traps and answers its value", async (name) => {
-		for (const reader of READER_NAMES) {
-			const { value, traps } = await probe(config, reader, name);
-			const runTraps = RUN_TRAPS[`${reader}:${name}`];
-			const expected =
-				runTraps === undefined
-					? PLAIN[name].traps
-					: Array.isArray(runTraps)
-						? runTraps
-						: config.attribution === "off"
-							? runTraps.off
-							: runTraps.permissions;
-			expect(traps, `${reader}: the traps the operation ran`).toStrictEqual(expected);
-			expect(value, `${reader}: what the operation answered`).toBe(PLAIN[name].value);
+	it.each(Object.keys(OPS))(
+		"%s: every reader answers the plain twin's value, and runs its traps but for the cells under #2104",
+		async (name) => {
+			for (const reader of READER_NAMES) {
+				const { value, traps } = await probe(config, reader, name);
+				const runTraps = RUN_TRAPS[`${reader}:${name}`];
+				const expected =
+					runTraps === undefined
+						? PLAIN[name].traps
+						: Array.isArray(runTraps)
+							? runTraps
+							: config.attribution === "off"
+								? (runTraps.off ?? PLAIN[name].traps)
+								: runTraps.permissions;
+				expect(traps, `${reader}: the traps the operation ran`).toStrictEqual(expected);
+				expect(value, `${reader}: what the operation answered`).toBe(PLAIN[name].value);
+			}
 		}
-	});
+	);
 });

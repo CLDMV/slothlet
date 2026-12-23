@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T16:09:29-08:00 (1797984569)
+ *	@Last modified time: 2026-12-23T05:24:32-08:00 (1798032272)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -41,12 +41,14 @@ const TRAPS = [
 ];
 
 /**
- * Whether the recorder also captures a stack per `get:a` ask, for tracing where a read comes from (#2093).
- * @type {boolean}
+ * The re-entry a row sets: the Proxy's `trap` for member `a` runs `run` once while it answers, so a row can ask the node
+ * the Proxy fronts for the member the Proxy is answering, from inside the Proxy's own code (#2093).
+ * @type {{trap: string, run: function(): void}|null}
  */
-REC.stackOn = false;
-/** The stacks captured while {@link REC.stackOn}. */
-REC.stacks = [];
+REC.reenter = null;
+
+/** Whether `REC.reenter` is running now: its own asks reach the traps again and must not start it twice. */
+let reentering = false;
 
 /** A key as the log names it: a symbol as its description, anything else as it is. */
 const keyOf = (key) => (typeof key === "symbol" ? key.toString() : key);
@@ -71,7 +73,14 @@ export const makeRec = (target) => {
 						? keyOf(asked[1])
 						: "";
 				REC.log.push({ phase: REC.phase, trap, key });
-				if (trap === "get" && key === "a" && REC.stackOn) REC.stacks.push(new Error().stack);
+			}
+			if (REC.reenter !== null && !reentering && trap === REC.reenter.trap && asked[1] === "a") {
+				reentering = true;
+				try {
+					REC.reenter.run();
+				} finally {
+					reentering = false;
+				}
 			}
 			return Reflect[trap](...asked);
 		};
