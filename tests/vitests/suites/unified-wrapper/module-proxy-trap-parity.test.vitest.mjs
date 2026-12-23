@@ -28,6 +28,13 @@
  * stand-in sealed its shadow with an extensibility ask of its own around every ask. The values are the plain twin's
  * in every reader and config.
  *
+ * Two places a run answers through the rules instead of plain JS, and pin what the rules run there (next answers the
+ * same values and refusals): a full run's view answers a descriptor ask through the read the rules run, whose `get`
+ * follows the descriptor — next asks the descriptor and the prototype around its read again, so the count here is the
+ * gate's minimal form, and a view over the run and `run.self` ask the descriptor once more before it. A listing's
+ * cells hold one sequence per attribution: with the permission manager running, the redaction describes each member
+ * once more (next describes once more still).
+ *
  * @module tests/vitests/suites/unified-wrapper/module-proxy-trap-parity
  */
 
@@ -89,6 +96,183 @@ const READERS = {
 const READER_NAMES = Object.keys(READERS);
 
 /**
+ * The cells a run answers through the rules instead of plain JS (#2093), pinned to what the rules run there. A full
+ * run's view answers a descriptor ask through the read the rules run, whose `get` follows the descriptor, and a
+ * listing runs that read per member; next asks the descriptor and the prototype around its read again, so these are
+ * the gate's minimal form — the values and the refusals are next's. A view over the run and `run.self` ask the
+ * descriptor once more before it, and a partial run's view takes the reader's own path (the plain twin's), so it is
+ * not listed here. A listing's cells hold one sequence per attribution: with the permission manager running, the
+ * redaction describes each member once more (next describes once more still), so `off` and `permissions` differ.
+ * @type {Record<string, string[] | {off: string[], permissions: string[]}>}
+ */
+const RUN_TRAPS = {
+	"moduleFull:gopd": ["getOwnPropertyDescriptor:a", "get:a"],
+	"moduleFull:gopd_box": ["getOwnPropertyDescriptor:box", "get:box"],
+	"viewFull:gopd": ["getOwnPropertyDescriptor:a", "getOwnPropertyDescriptor:a", "get:a"],
+	"viewFull:gopd_box": ["getOwnPropertyDescriptor:box", "getOwnPropertyDescriptor:box", "get:box"],
+	"runSelf:gopd": ["getOwnPropertyDescriptor:a", "getOwnPropertyDescriptor:a", "get:a"],
+	"runSelf:gopd_box": ["getOwnPropertyDescriptor:box", "getOwnPropertyDescriptor:box", "get:box"],
+	"host:keys": {
+		off: ["ownKeys:", "getOwnPropertyDescriptor:box", "getOwnPropertyDescriptor:a"],
+		permissions: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a"
+		]
+	},
+	"hostFull:keys": {
+		off: ["ownKeys:", "getOwnPropertyDescriptor:box", "getOwnPropertyDescriptor:a"],
+		permissions: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a"
+		]
+	},
+	"hostPartial:keys": {
+		off: ["ownKeys:", "getOwnPropertyDescriptor:box", "getOwnPropertyDescriptor:a"],
+		permissions: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a"
+		]
+	},
+	"viewPartial:keys": {
+		off: ["ownKeys:", "getOwnPropertyDescriptor:box", "getOwnPropertyDescriptor:a"],
+		permissions: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a"
+		]
+	},
+	"module:keys": {
+		off: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a"
+		],
+		permissions: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a"
+		]
+	},
+	"modulePartial:keys": {
+		off: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a"
+		],
+		permissions: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a"
+		]
+	},
+	"moduleFull:keys": {
+		off: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"get:box",
+			"getOwnPropertyDescriptor:a",
+			"get:a"
+		],
+		permissions: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"get:box",
+			"getOwnPropertyDescriptor:a",
+			"get:a"
+		]
+	},
+	"viewFull:keys": {
+		off: [
+			"ownKeys:",
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:box",
+			"get:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:a",
+			"get:a"
+		],
+		permissions: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:box",
+			"get:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:a",
+			"get:a"
+		]
+	},
+	"runSelf:keys": {
+		off: [
+			"ownKeys:",
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:box",
+			"get:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:a",
+			"get:a"
+		],
+		permissions: [
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"ownKeys:",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:box",
+			"getOwnPropertyDescriptor:box",
+			"get:box",
+			"getOwnPropertyDescriptor:a",
+			"getOwnPropertyDescriptor:a",
+			"get:a"
+		]
+	}
+};
+
+/**
  * Run one operation for one reader on a fresh instance, and report the traps the operation ran and what it answered.
  * The recorder's `acquire` phase keeps the reader's own acquisition of the Proxy out of the row's trap list.
  * @param {{mode: string, runtime: string, attribution: string}} config - The config the row runs under.
@@ -123,7 +307,16 @@ describe.each(CONFIGS)("a module's own Proxy runs the traps plain JS runs ($mode
 	it.each(Object.keys(OPS))("%s: every reader runs the plain twin's traps and answers its value", async (name) => {
 		for (const reader of READER_NAMES) {
 			const { value, traps } = await probe(config, reader, name);
-			expect(traps, `${reader}: the traps the operation ran`).toStrictEqual(PLAIN[name].traps);
+			const runTraps = RUN_TRAPS[`${reader}:${name}`];
+			const expected =
+				runTraps === undefined
+					? PLAIN[name].traps
+					: Array.isArray(runTraps)
+						? runTraps
+						: config.attribution === "off"
+							? runTraps.off
+							: runTraps.permissions;
+			expect(traps, `${reader}: the traps the operation ran`).toStrictEqual(expected);
 			expect(value, `${reader}: what the operation answered`).toBe(PLAIN[name].value);
 		}
 	});
