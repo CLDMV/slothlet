@@ -4130,6 +4130,7 @@ function nodeSource(node) {
  * Mark a node made to stand for what a run held, and every node it has built below it already (see `savedMember`).
  * @param {object|null} wrapper - The node's wrapper.
  * @param {number} depth - How deep the walk is.
+ * @param {object|null} [module=null] - The module the node runs from, when one is known.
  * @returns {void}
  * @private
  */
@@ -4149,6 +4150,9 @@ function markHeldNode(wrapper, depth, module = null) {
 			? null
 			: { moduleID: internal.moduleID ?? module?.moduleID ?? null, filePath: internal.filePath ?? module.filePath };
 	for (let index = 0, keys = Reflect.ownKeys(wrapper); index < keys.length; index++) {
+		// The dropped content's own record (`____droppedWrapper`, see droppedContent) names a node of the instance's: the
+		// mark does not walk it, so no node the instance still holds is marked held.
+		if (keys[index] === "____droppedWrapper") continue;
 		const described = Reflect.getOwnPropertyDescriptor(wrapper, keys[index]);
 		const value = described !== undefined && "value" in described ? described.value : undefined;
 		if (value !== null && (typeof value === "object" || typeof value === "function")) markHeldNode(resolveWrapper(value), depth + 1, below);
@@ -4170,15 +4174,6 @@ const DROPPED_CONTENT = new WeakMap();
  * @private
  */
 const HELD_NODES = new WeakMap();
-
-/**
- * What the content a node standing for what a run held was made from stands for (see `savedMember` and
- * {@link droppedContent}): the node the instance dropped, or the object the instance replaced. A run's changes to that
- * node or object are kept by it (see `holderOf`), and the node made for its content is the same object to the run.
- * @type {WeakMap<object, object>}
- * @private
- */
-const HELD_FOR = new WeakMap();
 
 /**
  * What a node the instance dropped held when a run started, as a plain object: the members its saved version holds,
@@ -4207,7 +4202,16 @@ function droppedContent(run, node, snap, depth = 0) {
 	if (made !== undefined) return made;
 	made = {};
 	WeakMapMethods.set(ofRun, cacheKey, made);
-	WeakMapMethods.set(HELD_FOR, made, wrapper);
+	// What the content was made for, on its own record: a node the run builds from it stands for this node (see
+	// heldHolder), the same before the instance dropped it and after. Hidden, as `____childFilePaths` below is: the
+	// content becomes a node's content, and the key is the framework's own.
+	Reflect.defineProperty(made, "____droppedWrapper", {
+		__proto__: null,
+		value: wrapper,
+		enumerable: false,
+		writable: true,
+		configurable: true
+	});
 	// The file each member node was built from, by member, as a lazy folder's node records it: the content stands for nodes
 	// that are gone, and a node built for a member of it runs from the file the member's node did, not the folder's.
 	const childFilePaths = {};
@@ -4478,8 +4482,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// object, a change goes with the object wherever a key or a variable holds it, as plain JS keeps one object.
 		entries: new Map(),
 		objectEntries: new WeakMap(),
-		// the object a node the run keeps changes by fronts → that node (see heldHolder)
-		fronting: new WeakMap(),
 		// Whether the run kept a change through a key other than the object's own path (see untouched).
 		aliased: false,
 		// the changes, in the order made
@@ -4610,34 +4612,25 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			: (wrapper ?? base);
 	};
 	/**
-	 * What a node made to stand for what the run held (see savedMember) is to the run: the node the instance dropped or the
-	 * object it replaced, which the content the node was made from stands for (see HELD_FOR), or the node of the run's
-	 * that fronted the object the held node was made from (see run.fronting). The run's changes are kept by it, the same
-	 * before the instance replaced it and after.
+	 * What a node made to stand for what the run held (see savedMember) is to the run: what the node's own record says it
+	 * stands for — the node the instance dropped, or the object it replaced, set where the node was made (see
+	 * savedMember) — else the content the node was made from. The run's changes are kept by it, the same before the
+	 * instance replaced it and after.
 	 * @param {object} wrapper - The held node's wrapper.
 	 * @returns {object} The holder.
 	 */
 	const heldHolder = (wrapper) => {
-		const source = wrapper.____slothletInternal.sourceValue;
-		if (source === null || typeof source !== "object") return wrapper;
-		const stood = WeakMapMethods.get(HELD_FOR, source);
+		const stood = wrapper.____slothletInternal.heldFor;
 		if (stood !== undefined) return stood;
-		for (let at = run; at !== null && at !== undefined; at = at.parent) {
-			const front = WeakMapMethods.get(at.fronting, source);
-			if (front !== undefined) return front;
+		const source = wrapper.____slothletInternal.sourceValue;
+		if (source !== null && typeof source === "object") {
+			// A node the run built from a dropped node's saved content stands for the node the content was made for (see
+			// droppedContent): the run's changes to it are kept by the dropped node, as they were kept by the live node
+			// before the instance dropped it.
+			const dropped = source.____droppedWrapper;
+			if (dropped !== undefined) return dropped;
 		}
-		return source;
-	};
-	/**
-	 * Note the object a node the run keeps changes by fronts (see heldHolder).
-	 * @param {object|string} holder - The holder.
-	 * @returns {void}
-	 */
-	const noteFronting = (holder) => {
-		if (typeof holder === "string") return;
-		const source = holder.____slothletInternal?.sourceValue;
-		if (source !== null && typeof source === "object" && !WeakMapMethods.has(run.fronting, source))
-			WeakMapMethods.set(run.fronting, source, holder);
+		return source !== null && typeof source === "object" ? source : wrapper;
 	};
 	/**
 	 * Whether a holder is reached at a path other than its own: a node reached through a key, or any object the run keeps
@@ -4707,42 +4700,30 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		return path === "" || StringMethods.includes(path, "Symbol(") ? undefined : path;
 	};
 	/**
-	 * The run's view of a node at the node's own path (#1567, #1577, #1580): what a key the run stored a reference to the
-	 * node under reads, so a change made through the key is judged at the node's path, whatever key holds the node and
-	 * whatever the run put at its path since, as outside a run. Undefined when the node has no path of its own: a view at
-	 * the key reads it through.
+	 * The run's view of a node at the node's own path (#1567, #1577, #1580): what a key the run stored a reference to
+	 * the node under reads, so a change made through the key is judged at the node's path, whatever key holds the node and
+	 * whatever the run put at its path since, as outside a run. A run opened in another reads the node stacked on the view
+	 * of it the run above keeps: the view the run's own read of the node handed out, which reads through the run above's
+	 * view of it, and that run's through the one above it, up to the run with no run above it, which reads through the
+	 * node itself, at its path. So the key and the path read the same layers, and what an outer run wrote, defined or
+	 * deleted through the node reads as it does through the path (#2241, #2242) — with no path read to find the view, so
+	 * what the path holds since does not matter and an accessor on it runs as a read of the path runs. Undefined when the
+	 * node has no path of its own, or the run read it as no view: a view at the key reads it through.
 	 * @param {object|Function} node - The node.
 	 * @param {boolean} isHost - Whether the host reads through the views (see {@link viewAt}).
 	 * @returns {object|Function|undefined} The view.
 	 */
-	const referenceWalks = new Set();
+	const referenceViews = new WeakMap();
 	const referenceView = (node, isHost) => {
 		const path = referencePathOf(node);
 		if (path === undefined) return undefined;
-		// A run opened in another reads the node stacked on the views of the runs it is opened in: the walk hands out what
-		// the run's own read at the node's path hands out, so the key and the path read the same layers, and what an outer
-		// run wrote, defined or deleted through the node reads as it does through the path (#2241, #2242). A run with none
-		// above it reads through the node itself, at its path.
 		if (run.parent === null) return viewAt(splitText(path, "."), node, false, isHost);
-		const name = `${isHost ? "h" : "v"}${path}`;
-		if (SetMethods.has(referenceWalks, name)) return undefined;
-		SetMethods.add(referenceWalks, name);
-		try {
-			let at = viewAt([], parentSelf, false, isHost);
-			const segments = splitText(path, ".");
-			for (let index = 0; index < segments.length; index++) {
-				at = at[segments[index]];
-				if (at === null || (typeof at !== "object" && typeof at !== "function")) return undefined;
-			}
-			const held = referenceNodeOf(at);
-			if (held === undefined) return undefined;
-			const standIn = isLazyStandIn(node);
-			const heldStandIn = isLazyStandIn(held);
-			if (!(standIn || heldStandIn ? referencePathOf(held) === path : nodeWrapperOf(held) === nodeWrapperOf(node))) return undefined;
-			return at;
-		} finally {
-			SetMethods.delete(referenceWalks, name);
-		}
+		const made = WeakMapMethods.get(referenceViews, node);
+		if (made === undefined) return undefined;
+		// A view of this run's own reads through the view of the node the run above keeps (its real); a view of a run
+		// above's own is that view, and this run's reads it as of this run's start on it.
+		const above = WeakMapMethods.get(RUN_OF_VIEW, made) === run ? (WeakMapMethods.get(RUN_VIEW_REALS, made) ?? made) : made;
+		return viewAt(splitText(path, "."), above, false, isHost);
 	};
 	/**
 	 * The view that closed the object a view reads through, when the run closed it: every view of the object reads it
@@ -4779,7 +4760,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		if (members === undefined) {
 			members = new Map();
 			holdIn(run.entries, run.objectEntries, holder, members);
-			noteFronting(holder);
 		}
 		if (!run.aliased && reachedElsewhere(holder, parts)) run.aliased = true;
 		const entry = { __proto__: null, ...change, parts, prop, holder, tick: ++RUN_CHANGE_TICK };
@@ -5171,7 +5151,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 				copy.length = length;
 				holdIn(run.arrays, run.objectArrays, holder, copy);
-				noteFronting(holder);
 				if (snap !== null) WeakMapMethods.set(run.arraysMade, copy, snap.clock);
 			}
 			return copy;
@@ -5262,7 +5241,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			else if (isApiNode(value) || WeakMapMethods.has(RUN_OF_VIEW, value) || util.types.isProxy(value)) return value;
 			else if (snap !== null && !snap.closed) {
 				content = rawContent(snap, value);
-				if (content !== value && content !== null && typeof content === "object") WeakMapMethods.set(HELD_FOR, content, value);
 			}
 			// What makes the node: the one holding the member now, or at the root the dropped node itself, whose path is then set.
 			const parent = atInstanceRoot ? dropped : nodeWrapperOf(real);
@@ -5307,6 +5285,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					for (let length = parts.length; length >= 1 && module === null; length--) {
 						const above = resolveWrapper(nodeAtPath(slothlet, copyList(parts, 0, length)))?.____slothletInternal;
 						if (above?.filePath) module = { moduleID: above.moduleID ?? null, filePath: above.filePath };
+					}
+					// What the node stands for, on its own record: the node the instance dropped, or the object it replaced, which
+					// the content it was made from stands for. The run's changes to it are kept by it (see heldHolder), the same
+					// before the instance replaced it and after. Recorded here, where the node and what it stands for are known —
+					// a node already marked (built below a held node as that one was made) is marked held again by markHeldNode,
+					// which returns early without reaching the record.
+					const stoodFor =
+						dropped !== null ? dropped : content !== value && content !== null && typeof content === "object" ? value : undefined;
+					if (stoodFor !== undefined) {
+						const wrapper = resolveWrapper(node);
+						if (wrapper !== null && wrapper !== undefined && wrapper.____slothletInternal.heldFor === undefined)
+							wrapper.____slothletInternal.heldFor = stoodFor;
 					}
 					markHeldNode(resolveWrapper(node), 0, module);
 				}
@@ -6286,6 +6276,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (stored !== undefined) {
 					const passed = sink;
 					sink = (made) => passed({ __proto__: null, ...made, node: stored });
+					// The view the run's read handed the node out as reads through the views of the runs above it (see
+					// referenceView): a key the run stores the node under reads it, so the key is kept by the node itself.
+					if (WeakMapMethods.has(RUN_VIEW_REALS, held)) WeakMapMethods.set(referenceViews, stored, held);
 				}
 			}
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
@@ -7555,7 +7548,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// answered by the view's own walk: the serializer's answer plus the node's write entries does not cover it.
 			// What the run holds for the object itself is in the object's own record (see `keep`): its written members go
 			// on top of the serializer's answer below, so only a prototype the run gave or a closing it made — which the
-			// member overlay does not carry — sends the walk to the view's own (run-per-object-design.md section 2.7).
+			// member overlay does not carry — sends the walk to the view's own.
 			const held = outerHeld(heldIn(run.entries, run.objectEntries, holder));
 			if (
 				run.aliased ||
