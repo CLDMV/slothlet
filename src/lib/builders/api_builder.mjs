@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T14:41:15-08:00 (1797979275)
+ *	@Last modified time: 2026-12-23T02:18:08-08:00 (1798021088)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -43,7 +43,16 @@ import { getLanguage, t, translate, internals as translationsInternals } from "#
 import { assertOptionKeys } from "#helpers/config-schema";
 import { rulePathPattern } from "#handlers/permission-manager";
 import { internals as instanceImportsInternals } from "#helpers/instance-imports";
-import { copyForRun, recordOperation, recordRunStore, releaseRunWork, RUN_COPY, trackFlowStore, treeWrite } from "#helpers/flow-stores";
+import {
+	copyForRun,
+	HOST_RUN_STORE,
+	recordOperation,
+	recordRunStore,
+	releaseRunWork,
+	RUN_COPY,
+	trackFlowStore,
+	treeWrite
+} from "#helpers/flow-stores";
 import { setViewMarker } from "#helpers/run-snapshot";
 import { pinScopeToCurrentCaller, internals as callerPinningInternals } from "#helpers/caller-pinning";
 import {
@@ -5259,6 +5268,11 @@ export class ApiBuilder extends ComponentBase {
 					// as an inter-module call regardless of this marker.
 					if (currentStore[trustedRootOwn.TRUSTED_ROOT] === true) {
 						Objects.defineProperty(childStore, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
+						// A run nothing of a module's seeded is the host's own: its flow's jobs stay the host's past the
+						// callback's `await`s, told by their frames (see HOST_RUN_STORE in `helpers/flow-stores`).
+						if (childStore.currentWrapper == null && childStore.record == null) {
+							Objects.defineProperty(childStore, HOST_RUN_STORE, { __proto__: null, value: true, configurable: true });
+						}
 					}
 
 					// A run opened in a flow that carries slothlet's marks (a reload's build, say) carries them too.
@@ -5375,6 +5389,11 @@ export class ApiBuilder extends ComponentBase {
 					// as an inter-module call regardless of this marker.
 					if (currentStore[trustedRootOwn.TRUSTED_ROOT] === true) {
 						Objects.defineProperty(childStore, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
+						// A run nothing of a module's seeded is the host's own: its flow's jobs stay the host's past the
+						// callback's `await`s, told by their frames (see HOST_RUN_STORE in `helpers/flow-stores`).
+						if (childStore.currentWrapper == null && childStore.record == null) {
+							Objects.defineProperty(childStore, HOST_RUN_STORE, { __proto__: null, value: true, configurable: true });
+						}
 					}
 
 					// Register child instance
