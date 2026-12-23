@@ -4829,226 +4829,6 @@ export class ApiManager extends ComponentBase {
 		// skip/warn collision rejects it outright) drops that record again, so the number it took does not
 		// stay with the id (#2196).
 		let armedMountRecord;
-		try {
-			// Take the module's mount rank here, when the add starts and before its first registration: the
-			// rank is a number given once per mount, so concurrent adds take theirs in the order they start
-			// and an add's own registrations read the record the number lives on (#2196).
-			armedMountRecord = this.slothlet.handlers.ownership?.armMountRecord?.(moduleID) === true;
-			// #2139: a merge keeps the existing side's leaves where both sides have one. Lazy mode would load an
-			// untouched existing node only inside the merge (syncWrapper), after this build registered the added
-			// module's leaves, so ownership saw the base's leaves arrive second and recorded them as the merge
-			// loss: the reverse of eager mode. Load the existing nodes first, as eager mode has them; the merge
-			// loads them anyway, so this only moves the load. The scan the walk needs is handed to the build, so
-			// the add's folder is scanned once. Inside the try so a throwing load or scan reverts the
-			// speculative state like a throwing build does.
-			const preloadedStructure =
-				collisionMode === "merge" && this.____config.mode === "lazy"
-					? await this.#materializeExistingAt(effectiveParts, isFile || isSynthetic ? null : dirForBuild, {
-							fileFilter,
-							hidden: restOptions.hidden ?? null
-						})
-					: null;
-			newApi = await this.slothlet.builders.builder.buildAPI({
-				dir: dirForBuild,
-				mode: this.____config.mode,
-				// Use apiPathPrefix so wrappers have correct full API paths
-				// User specified the path, folder loads normally under that path
-				// Empty string means root level (no prefix)
-				// When versioned, effectivePath = "v1.auth" so wrappers get versioned paths
-				apiPathPrefix: effectivePath,
-				// The actual key Config#normalizeCollision's { initial, api } object uses (#367).
-				// "addApi" (the former value here) matched neither "initial" nor "api", so every
-				// config-driven collision-mode fallback keyed by this value — getOwnershipCollisionMode()
-				// AND api-assignment.mjs's own identical inline fallback, which decides the real
-				// file-vs-folder merge outcome for a same-name collision within one module directory —
-				// silently used its own hardcoded "merge" default instead of the instance's actually
-				// configured api-level collision mode.
-				collisionContext: "api",
-				moduleID: moduleID,
-				// CRITICAL: Pass collision mode so lifecycle handlers can register ownership correctly
-				collisionMode: collisionMode,
-				// For single file loading, pass file filter
-				fileFilter: fileFilter,
-				// A single-file / synthetic mount exposes the file's exports directly at the mount path
-				// (the intermediate filename key is unwrapped below), so the builder must not path that
-				// level either — otherwise every leaf keeps a filename segment the api never exposes.
-				rootUnwrap: isFile || isSynthetic,
-				cacheBust,
-				hidden: restOptions.hidden ?? null,
-				// The lazy merge's pre-build walk already scanned the add's folder (#2139); reuse it.
-				preloadedStructure,
-				// Synthetic / in-memory leaf (#117): supply the raw inline exports + a name for the
-				// intermediate key (unwrapped below, exactly like a single file).
-				...(isSynthetic
-					? {
-							syntheticExports,
-							syntheticName: parts.length ? parts[parts.length - 1] : "synthetic"
-						}
-					: {})
-			});
-		} catch (err) {
-			revertSpeculativeState();
-			throw err;
-		} finally {
-			// Whatever the build imported is in Node's cache under this id now, whether or not the add goes live.
-			if (!isSynthetic) SetMethods.add(this.#builtModuleIDs(), splitText(String(moduleID), MODULE_ID_SEPARATOR)[0]);
-		}
-
-		this.slothlet.debug("api", {
-			key: "DEBUG_MODE_ADD_API_COMPONENT_BUILD_RETURN",
-			topLevelKeys: Objects.keys(newApi),
-			dottedKeys: filterList(Objects.keys(newApi), (k) => StringMethods.includes(k, ".")),
-			wrappers: mapList(
-				filterList(Objects.keys(newApi), (k) => resolveWrapper(newApi[k]) !== null),
-				(k) => {
-					const _w = resolveWrapper(newApi[k]);
-					return {
-						key: k,
-						apiPath: _w.apiPath,
-						implKeys: Objects.keys(_w.____slothletInternal.impl || {}),
-						childCacheSize: filterList(Objects.keys(_w), (k) => !isFrameworkReservedKey(k)).length,
-						childCacheKeys: filterList(Objects.keys(_w), (k) => !isFrameworkReservedKey(k))
-					};
-				}
-			),
-			nonWrappers: mapList(
-				filterList(Objects.keys(newApi), (k) => resolveWrapper(newApi[k]) === null),
-				(k) => ({ key: k, type: typeof newApi[k] })
-			)
-		});
-
-		// Use the full newApi structure - user specified the path, folder loads under it
-		// Example: api.add("math", folder_with_math.mjs) creates api.math.math.add
-		// Example: api.add("", folder) or api.add(null, folder) loads directly to root
-		// This is expected - user said "load under math", folder creates "math" namespace
-		let apiToMerge = newApi;
-
-		// Special handling for single file loads:
-		// When loading a single file, buildAPI returns { filename: exports }
-		// We want to expose the exports directly at the target path, not nested under filename.
-		// A callable newApi is not that `{ filename: exports }` holder: it is the module's default
-		// function itself, already flattened to the build root, and its keys are the module's other
-		// exports (`{ default: fn, extra }` → fn with member `extra`), which stay its members.
-		if ((isFile || isSynthetic) && typeof newApi !== "function" && Objects.keys(newApi).length === 1) {
-			const fileName = Objects.keys(newApi)[0];
-			apiToMerge = newApi[fileName];
-		}
-
-		// Rule 13 (F08) - C25: AddApi Path Deduplication Flattening
-		// When api.add("config", folder) produces newApi containing a key that matches the last
-		// segment of the mount path (e.g. newApi.config), the user already scoped the mount point
-		// so "config" inside produces a duplicate level.  Hoist: spread newApi[lastPart]'s own
-		// keys directly into newApi and delete the duplicate key.  Conditions:
-		//   1. normalizedPath is non-empty (not a root-level add)
-		//   2. newApi contains a key equal to the last segment of normalizedPath
-		//   3. The value at that key is an object or function (a real namespace, not a primitive)
-		//   4. The matching value comes from a direct child of the mounted directory: a FILE at its root
-		//      (config.mjs), or a file of its subfolder of that name (config/config.mjs), that subfolder being the one
-		//      Rule 22 leaves standing for it (config/config/config.mjs when config/ holds nothing else). A FOLDER of
-		//      that name inside the hoisted one is a nested namespace and stays (config/z.mjs + config/config/x.mjs is
-		//      config.z and config.config.x).
-		//   The builder decides (4) as it places the entry and records the mount path itself on a node this hoists
-		//   (modes-processor's `hoistedOntoMount`); the node's recorded path is read here, so the tree and the recorded
-		//   path cannot disagree (#743).
-		if (!isFile && normalizedPath) {
-			const lastPart = StringMethods.includes(normalizedPath, ".") ? ArrayMethods.pop(splitText(normalizedPath, ".")) : normalizedPath;
-			if (lastPart && Objects.hasOwn(apiToMerge, lastPart)) {
-				const dupValue = apiToMerge[lastPart];
-				const dupType = typeof dupValue;
-				// dupValue from buildAPI is always a wrapper proxy (object/function); null and non-object arms unreachable.
-				/* v8 ignore else */
-				if (dupValue !== null && (dupType === "object" || dupType === "function")) {
-					// The builder recorded the mount path itself on a node it places for this hoist; any other node at
-					// the key keeps its own segment (a folder nested in the hoisted one, an entry from deeper down).
-					const dupWrapper = resolveWrapper(dupValue);
-					// dupValue from buildAPI is always a wrapper proxy; the optional arms are defensive.
-					const isDirectChild = dupWrapper?.____slothletInternal?.apiPath === effectivePath;
-
-					if (isDirectChild) {
-						// isDirectChild is true only when dupWrapper exists (its apiPath matched), so the FALSE arm is unreachable.
-						const dupChildKeys = dupWrapper
-							? filterList(Objects.keys(dupWrapper), (k) => !isFrameworkReservedKey(k))
-							: /* v8 ignore next */ Objects.keys(dupValue);
-
-						// Alone at the mounted folder's root, the duplicate is the whole mount: it is used as it is, so
-						// what its value answers (a getter reading a later write, a Proxy's trapped members) stays live
-						// instead of being copied key by key into a new object (#585 review).
-						const dupHasSiblings = ArrayMethods.some(Objects.keys(apiToMerge), (k) => k !== lastPart);
-						// A primitive default (`cfg/cfg.mjs` is `export default 42`) can't carry the other files of the
-						// folder as members: the mount holds it under `default` beside them, as the same folder in the base
-						// does (#1053).
-						const dupImpl = dupWrapper?.____slothletInternal?.impl;
-						const dupIsPrimitive =
-							dupImpl === null || (typeof dupImpl !== "object" && typeof dupImpl !== "function" && dupImpl !== undefined);
-						if (dupIsPrimitive && dupHasSiblings) {
-							const held = { default: dupImpl };
-							for (let ofIndex = 0, ofList = Objects.keys(apiToMerge); ofIndex < ofList.length; ofIndex++) {
-								const k = ofList[ofIndex];
-								if (k !== lastPart) held[k] = apiToMerge[k];
-							}
-							apiToMerge = held;
-						} else if (dupChildKeys.length === 0 || !dupHasSiblings) {
-							// The duplicate value is a leaf with nothing to hoist (e.g. a single self-named
-							// exported function) — it already IS what belongs at the mount path. Rebuilding it
-							// as a fresh plain object below would silently drop its callable nature and impl
-							// (the leaf turns into `{}`), so use it directly instead. A sibling key alongside
-							// the leaf (another file at the mounted folder's root) rides along as a property
-							// on the leaf itself, mirroring the callable-namespace-with-children pattern this
-							// function already supports below.
-							const siblingKeys = filterList(Objects.keys(apiToMerge), (k) => k !== lastPart);
-							for (let ofIndex = 0, ofList = siblingKeys; ofIndex < ofList.length; ofIndex++) {
-								const k = ofList[ofIndex];
-								dupValue[k] = apiToMerge[k];
-							}
-							apiToMerge = dupValue;
-						} else {
-							// Hoist all children of the duplicate key up to the same level
-							const hoisted = {};
-							for (let ofIndex = 0, ofList = Objects.keys(apiToMerge); ofIndex < ofList.length; ofIndex++) {
-								const k = ofList[ofIndex];
-								if (k !== lastPart) hoisted[k] = apiToMerge[k];
-							}
-							// Spread the duplicate namespace's own keys (the wrapper's child cache or plain keys). A module's accessor is
-							// carried as the accessor it is, never run and kept as what it answered, as a fresh import runs no getter
-							// (#1469).
-							for (let ofIndex = 0, ofList = dupChildKeys; ofIndex < ofList.length; ofIndex++) {
-								const k = ofList[ofIndex];
-								// isDirectChild is true only when dupWrapper exists (its apiPath matched), so the dupValue[k] arm is unreachable.
-								/* v8 ignore next */
-								if (!dupWrapper) {
-									hoisted[k] = dupValue[k];
-									continue;
-								}
-								const held = Reflect.getOwnPropertyDescriptor(dupWrapper, k);
-								if (held !== undefined && !("value" in held)) {
-									const own =
-										dupImpl !== null && (typeof dupImpl === "object" || typeof dupImpl === "function")
-											? Reflect.getOwnPropertyDescriptor(dupImpl, k)
-											: undefined;
-									if (own !== undefined && !("value" in own)) Reflect.defineProperty(hoisted, k, own);
-									continue;
-								}
-								hoisted[k] = dupWrapper[k];
-							}
-							apiToMerge = hoisted;
-						}
-						this.slothlet.debug("api", {
-							key: "DEBUG_MODE_RULE_13_DEDUP_HOISTED_KEY",
-							lastPart,
-							newKeys: Objects.keys(apiToMerge)
-						});
-					}
-				}
-			}
-		}
-
-		if (this.____config.debug?.api) {
-			this.slothlet.debug("api", {
-				key: "DEBUG_MODE_ADD_API_COMPONENT_MERGE_KEYS",
-				keys: Objects.keys(apiToMerge),
-				isRootLevel: parts.length === 0
-			});
-		}
 
 		// For root-level additions (empty path), merge keys directly into API
 		// For nested paths, wrap in container
@@ -5066,304 +4846,529 @@ export class ApiManager extends ComponentBase {
 		// up each succeeded key's own value without re-deriving the isSynthetic conditional.
 		let rootSource = null;
 
-		// The "error" collisionMode branch inside setValueAtPath() throws synchronously from within
-		// this block (both the root-level per-key loop and the nested single-value branch below) —
-		// revert the same speculative ownership/raw state buildAPI's construction already created for
-		// moduleID before this decision ran, mirroring the buildAPI() try/catch above (#372 review).
-		// Module code: every path the content writes, checked before any of it is placed (#625). Nothing of the add is
-		// live yet, so a refusal reverts everything it registered, what loading lazy content for the check registered
-		// included: the instance is left as a reload would rebuild it.
-		if (writer !== null) {
-			const content = parts.length === 0 ? (isSynthetic ? apiToMerge : newApi) : apiToMerge;
+		// Where the mount landed, when it landed through an alias — computed in the ownership block
+		// below and read by the history recording further down, so it is hoisted here: an add that
+		// did not reach the ownership block records at the path it was asked at (#1167).
+		let landingPath = effectivePath;
+		// Take the module's mount rank here, when the add starts and before its first registration: the
+		// rank is a number given once per mount, so concurrent adds take theirs in the order they start
+		// and an add's own registrations read the record the number lives on (#2196).
+		armedMountRecord = this.slothlet.handlers.ownership?.armMountRecord?.(moduleID) === true;
+		// One way out for the record: the finally below drops it unless the mount landed an endpoint, so
+		// every exit between the arm and the endpoint — a throwing build or scan, a skipped placement, a
+		// later throw — gives the number back, in one place instead of a call per catch (#2196).
+		try {
 			try {
-				await this.#assertModuleContent(
-					parts.length === 0 ? [] : effectiveParts,
-					content,
-					writer,
-					{ moduleID: String(moduleID), prior: priorEntriesForModule },
-					callerCeilings
-				);
+				// #2139: a merge keeps the existing side's leaves where both sides have one. Lazy mode would load an
+				// untouched existing node only inside the merge (syncWrapper), after this build registered the added
+				// module's leaves, so ownership saw the base's leaves arrive second and recorded them as the merge
+				// loss: the reverse of eager mode. Load the existing nodes first, as eager mode has them; the merge
+				// loads them anyway, so this only moves the load. The scan the walk needs is handed to the build, so
+				// the add's folder is scanned once. Inside the try so a throwing load or scan reverts the
+				// speculative state like a throwing build does.
+				const preloadedStructure =
+					collisionMode === "merge" && this.____config.mode === "lazy"
+						? await this.#materializeExistingAt(effectiveParts, isFile || isSynthetic ? null : dirForBuild, {
+								fileFilter,
+								hidden: restOptions.hidden ?? null
+							})
+						: null;
+				newApi = await this.slothlet.builders.builder.buildAPI({
+					dir: dirForBuild,
+					mode: this.____config.mode,
+					// Use apiPathPrefix so wrappers have correct full API paths
+					// User specified the path, folder loads normally under that path
+					// Empty string means root level (no prefix)
+					// When versioned, effectivePath = "v1.auth" so wrappers get versioned paths
+					apiPathPrefix: effectivePath,
+					// The actual key Config#normalizeCollision's { initial, api } object uses (#367).
+					// "addApi" (the former value here) matched neither "initial" nor "api", so every
+					// config-driven collision-mode fallback keyed by this value — getOwnershipCollisionMode()
+					// AND api-assignment.mjs's own identical inline fallback, which decides the real
+					// file-vs-folder merge outcome for a same-name collision within one module directory —
+					// silently used its own hardcoded "merge" default instead of the instance's actually
+					// configured api-level collision mode.
+					collisionContext: "api",
+					moduleID: moduleID,
+					// CRITICAL: Pass collision mode so lifecycle handlers can register ownership correctly
+					collisionMode: collisionMode,
+					// For single file loading, pass file filter
+					fileFilter: fileFilter,
+					// A single-file / synthetic mount exposes the file's exports directly at the mount path
+					// (the intermediate filename key is unwrapped below), so the builder must not path that
+					// level either — otherwise every leaf keeps a filename segment the api never exposes.
+					rootUnwrap: isFile || isSynthetic,
+					cacheBust,
+					hidden: restOptions.hidden ?? null,
+					// The lazy merge's pre-build walk already scanned the add's folder (#2139); reuse it.
+					preloadedStructure,
+					// Synthetic / in-memory leaf (#117): supply the raw inline exports + a name for the
+					// intermediate key (unwrapped below, exactly like a single file).
+					...(isSynthetic
+						? {
+								syntheticExports,
+								syntheticName: parts.length ? parts[parts.length - 1] : "synthetic"
+							}
+						: {})
+				});
 			} catch (err) {
-				// A live node handed in as content is left alone: only what the add built is dropped.
-				this.invalidateSpeculativeWrappers(content, new WeakSet(), []);
 				revertSpeculativeState();
 				throw err;
+			} finally {
+				// Whatever the build imported is in Node's cache under this id now, whether or not the add goes live.
+				if (!isSynthetic) SetMethods.add(this.#builtModuleIDs(), splitText(String(moduleID), MODULE_ID_SEPARATOR)[0]);
 			}
-		}
 
-		try {
-			if (parts.length === 0) {
-				// Root level - merge each key from newApi directly into api
-				// For a synthetic add (#117) the exports were unwrapped out of the placeholder "synthetic"
-				// key into apiToMerge; iterate that so they land at root, not nested under the placeholder.
-				// File adds keep newApi (each file is already a top-level key).
-				rootSource = isSynthetic ? apiToMerge : newApi;
-				rootKeys = Objects.keys(rootSource);
-				// Nothing to mount at root: an empty synthetic export map, an empty directory, or a callable
-				// default with no named exports flattens to a value with no enumerable keys, so the merge
-				// loop below assigns nothing. A root add is allowed — this is a no-op, not a hard error
-				// (#136 review r3360502555): it follows the same warn-on-empty rule a normal directory add
-				// does. A directory source is already warned by the Loader (WARNING_FOLDER_EMPTY); a
-				// synthetic source has no scan, so surface the equivalent warning here, then fall through
-				// (the merge loop iterates nothing and the add completes having mounted nothing).
-				if (rootKeys.length === 0 && isSynthetic) {
-					// Console warning prints unless the instance is silent; the impl:warning event fires regardless of `silent`
-					// so a no-op root add is still observable programmatically (#148).
-					new this.SlothletWarning("WARNING_INLINE_ROOT_EMPTY", {
-						path: segmentsOf(normalizedPath)
-					});
-					await this.emitImplDiagnostic("warning", {
-						apiPath: normalizedPath,
-						code: "WARNING_INLINE_ROOT_EMPTY",
-						context: { path: segmentsOf(normalizedPath) },
-						source: "addApi",
-						moduleID
-					});
+			this.slothlet.debug("api", {
+				key: "DEBUG_MODE_ADD_API_COMPONENT_BUILD_RETURN",
+				topLevelKeys: Objects.keys(newApi),
+				dottedKeys: filterList(Objects.keys(newApi), (k) => StringMethods.includes(k, ".")),
+				wrappers: mapList(
+					filterList(Objects.keys(newApi), (k) => resolveWrapper(newApi[k]) !== null),
+					(k) => {
+						const _w = resolveWrapper(newApi[k]);
+						return {
+							key: k,
+							apiPath: _w.apiPath,
+							implKeys: Objects.keys(_w.____slothletInternal.impl || {}),
+							childCacheSize: filterList(Objects.keys(_w), (k) => !isFrameworkReservedKey(k)).length,
+							childCacheKeys: filterList(Objects.keys(_w), (k) => !isFrameworkReservedKey(k))
+						};
+					}
+				),
+				nonWrappers: mapList(
+					filterList(Objects.keys(newApi), (k) => resolveWrapper(newApi[k]) === null),
+					(k) => ({ key: k, type: typeof newApi[k] })
+				)
+			});
+
+			// Use the full newApi structure - user specified the path, folder loads under it
+			// Example: api.add("math", folder_with_math.mjs) creates api.math.math.add
+			// Example: api.add("", folder) or api.add(null, folder) loads directly to root
+			// This is expected - user said "load under math", folder creates "math" namespace
+			let apiToMerge = newApi;
+
+			// Special handling for single file loads:
+			// When loading a single file, buildAPI returns { filename: exports }
+			// We want to expose the exports directly at the target path, not nested under filename.
+			// A callable newApi is not that `{ filename: exports }` holder: it is the module's default
+			// function itself, already flattened to the build root, and its keys are the module's other
+			// exports (`{ default: fn, extra }` → fn with member `extra`), which stay its members.
+			if ((isFile || isSynthetic) && typeof newApi !== "function" && Objects.keys(newApi).length === 1) {
+				const fileName = Objects.keys(newApi)[0];
+				apiToMerge = newApi[fileName];
+			}
+
+			// Rule 13 (F08) - C25: AddApi Path Deduplication Flattening
+			// When api.add("config", folder) produces newApi containing a key that matches the last
+			// segment of the mount path (e.g. newApi.config), the user already scoped the mount point
+			// so "config" inside produces a duplicate level.  Hoist: spread newApi[lastPart]'s own
+			// keys directly into newApi and delete the duplicate key.  Conditions:
+			//   1. normalizedPath is non-empty (not a root-level add)
+			//   2. newApi contains a key equal to the last segment of normalizedPath
+			//   3. The value at that key is an object or function (a real namespace, not a primitive)
+			//   4. The matching value comes from a direct child of the mounted directory: a FILE at its root
+			//      (config.mjs), or a file of its subfolder of that name (config/config.mjs), that subfolder being the one
+			//      Rule 22 leaves standing for it (config/config/config.mjs when config/ holds nothing else). A FOLDER of
+			//      that name inside the hoisted one is a nested namespace and stays (config/z.mjs + config/config/x.mjs is
+			//      config.z and config.config.x).
+			//   The builder decides (4) as it places the entry and records the mount path itself on a node this hoists
+			//   (modes-processor's `hoistedOntoMount`); the node's recorded path is read here, so the tree and the recorded
+			//   path cannot disagree (#743).
+			if (!isFile && normalizedPath) {
+				const lastPart = StringMethods.includes(normalizedPath, ".") ? ArrayMethods.pop(splitText(normalizedPath, ".")) : normalizedPath;
+				if (lastPart && Objects.hasOwn(apiToMerge, lastPart)) {
+					const dupValue = apiToMerge[lastPart];
+					const dupType = typeof dupValue;
+					// dupValue from buildAPI is always a wrapper proxy (object/function); null and non-object arms unreachable.
+					/* v8 ignore else */
+					if (dupValue !== null && (dupType === "object" || dupType === "function")) {
+						// The builder recorded the mount path itself on a node it places for this hoist; any other node at
+						// the key keeps its own segment (a folder nested in the hoisted one, an entry from deeper down).
+						const dupWrapper = resolveWrapper(dupValue);
+						// dupValue from buildAPI is always a wrapper proxy; the optional arms are defensive.
+						const isDirectChild = dupWrapper?.____slothletInternal?.apiPath === effectivePath;
+
+						if (isDirectChild) {
+							// isDirectChild is true only when dupWrapper exists (its apiPath matched), so the FALSE arm is unreachable.
+							const dupChildKeys = dupWrapper
+								? filterList(Objects.keys(dupWrapper), (k) => !isFrameworkReservedKey(k))
+								: /* v8 ignore next */ Objects.keys(dupValue);
+
+							// Alone at the mounted folder's root, the duplicate is the whole mount: it is used as it is, so
+							// what its value answers (a getter reading a later write, a Proxy's trapped members) stays live
+							// instead of being copied key by key into a new object (#585 review).
+							const dupHasSiblings = ArrayMethods.some(Objects.keys(apiToMerge), (k) => k !== lastPart);
+							// A primitive default (`cfg/cfg.mjs` is `export default 42`) can't carry the other files of the
+							// folder as members: the mount holds it under `default` beside them, as the same folder in the base
+							// does (#1053).
+							const dupImpl = dupWrapper?.____slothletInternal?.impl;
+							const dupIsPrimitive =
+								dupImpl === null || (typeof dupImpl !== "object" && typeof dupImpl !== "function" && dupImpl !== undefined);
+							if (dupIsPrimitive && dupHasSiblings) {
+								const held = { default: dupImpl };
+								for (let ofIndex = 0, ofList = Objects.keys(apiToMerge); ofIndex < ofList.length; ofIndex++) {
+									const k = ofList[ofIndex];
+									if (k !== lastPart) held[k] = apiToMerge[k];
+								}
+								apiToMerge = held;
+							} else if (dupChildKeys.length === 0 || !dupHasSiblings) {
+								// The duplicate value is a leaf with nothing to hoist (e.g. a single self-named
+								// exported function) — it already IS what belongs at the mount path. Rebuilding it
+								// as a fresh plain object below would silently drop its callable nature and impl
+								// (the leaf turns into `{}`), so use it directly instead. A sibling key alongside
+								// the leaf (another file at the mounted folder's root) rides along as a property
+								// on the leaf itself, mirroring the callable-namespace-with-children pattern this
+								// function already supports below.
+								const siblingKeys = filterList(Objects.keys(apiToMerge), (k) => k !== lastPart);
+								for (let ofIndex = 0, ofList = siblingKeys; ofIndex < ofList.length; ofIndex++) {
+									const k = ofList[ofIndex];
+									dupValue[k] = apiToMerge[k];
+								}
+								apiToMerge = dupValue;
+							} else {
+								// Hoist all children of the duplicate key up to the same level
+								const hoisted = {};
+								for (let ofIndex = 0, ofList = Objects.keys(apiToMerge); ofIndex < ofList.length; ofIndex++) {
+									const k = ofList[ofIndex];
+									if (k !== lastPart) hoisted[k] = apiToMerge[k];
+								}
+								// Spread the duplicate namespace's own keys (the wrapper's child cache or plain keys). A module's accessor is
+								// carried as the accessor it is, never run and kept as what it answered, as a fresh import runs no getter
+								// (#1469).
+								for (let ofIndex = 0, ofList = dupChildKeys; ofIndex < ofList.length; ofIndex++) {
+									const k = ofList[ofIndex];
+									// isDirectChild is true only when dupWrapper exists (its apiPath matched), so the dupValue[k] arm is unreachable.
+									/* v8 ignore next */
+									if (!dupWrapper) {
+										hoisted[k] = dupValue[k];
+										continue;
+									}
+									const held = Reflect.getOwnPropertyDescriptor(dupWrapper, k);
+									if (held !== undefined && !("value" in held)) {
+										const own =
+											dupImpl !== null && (typeof dupImpl === "object" || typeof dupImpl === "function")
+												? Reflect.getOwnPropertyDescriptor(dupImpl, k)
+												: undefined;
+										if (own !== undefined && !("value" in own)) Reflect.defineProperty(hoisted, k, own);
+										continue;
+									}
+									hoisted[k] = dupWrapper[k];
+								}
+								apiToMerge = hoisted;
+							}
+							this.slothlet.debug("api", {
+								key: "DEBUG_MODE_RULE_13_DEDUP_HOISTED_KEY",
+								lastPart,
+								newKeys: Objects.keys(apiToMerge)
+							});
+						}
+					}
 				}
-				for (let ofIndex = 0, ofList = rootKeys; ofIndex < ofList.length; ofIndex++) {
-					const key = ofList[ofIndex];
-					const result1 = await this.setValueAtPath(this.slothlet.api, [key], rootSource[key], {
+			}
+
+			if (this.____config.debug?.api) {
+				this.slothlet.debug("api", {
+					key: "DEBUG_MODE_ADD_API_COMPONENT_MERGE_KEYS",
+					keys: Objects.keys(apiToMerge),
+					isRootLevel: parts.length === 0
+				});
+			}
+
+			// The "error" collisionMode branch inside setValueAtPath() throws synchronously from within
+			// this block (both the root-level per-key loop and the nested single-value branch below) —
+			// revert the same speculative ownership/raw state buildAPI's construction already created for
+			// moduleID before this decision ran, mirroring the buildAPI() try/catch above (#372 review).
+			// Module code: every path the content writes, checked before any of it is placed (#625). Nothing of the add is
+			// live yet, so a refusal reverts everything it registered, what loading lazy content for the check registered
+			// included: the instance is left as a reload would rebuild it.
+			if (writer !== null) {
+				const content = parts.length === 0 ? (isSynthetic ? apiToMerge : newApi) : apiToMerge;
+				try {
+					await this.#assertModuleContent(
+						parts.length === 0 ? [] : effectiveParts,
+						content,
+						writer,
+						{ moduleID: String(moduleID), prior: priorEntriesForModule },
+						callerCeilings
+					);
+				} catch (err) {
+					// A live node handed in as content is left alone: only what the add built is dropped.
+					this.invalidateSpeculativeWrappers(content, new WeakSet(), []);
+					revertSpeculativeState();
+					throw err;
+				}
+			}
+
+			try {
+				if (parts.length === 0) {
+					// Root level - merge each key from newApi directly into api
+					// For a synthetic add (#117) the exports were unwrapped out of the placeholder "synthetic"
+					// key into apiToMerge; iterate that so they land at root, not nested under the placeholder.
+					// File adds keep newApi (each file is already a top-level key).
+					rootSource = isSynthetic ? apiToMerge : newApi;
+					rootKeys = Objects.keys(rootSource);
+					// Nothing to mount at root: an empty synthetic export map, an empty directory, or a callable
+					// default with no named exports flattens to a value with no enumerable keys, so the merge
+					// loop below assigns nothing. A root add is allowed — this is a no-op, not a hard error
+					// (#136 review r3360502555): it follows the same warn-on-empty rule a normal directory add
+					// does. A directory source is already warned by the Loader (WARNING_FOLDER_EMPTY); a
+					// synthetic source has no scan, so surface the equivalent warning here, then fall through
+					// (the merge loop iterates nothing and the add completes having mounted nothing).
+					if (rootKeys.length === 0 && isSynthetic) {
+						// Console warning prints unless the instance is silent; the impl:warning event fires regardless of `silent`
+						// so a no-op root add is still observable programmatically (#148).
+						new this.SlothletWarning("WARNING_INLINE_ROOT_EMPTY", {
+							path: segmentsOf(normalizedPath)
+						});
+						await this.emitImplDiagnostic("warning", {
+							apiPath: normalizedPath,
+							code: "WARNING_INLINE_ROOT_EMPTY",
+							context: { path: segmentsOf(normalizedPath) },
+							source: "addApi",
+							moduleID
+						});
+					}
+					for (let ofIndex = 0, ofList = rootKeys; ofIndex < ofList.length; ofIndex++) {
+						const key = ofList[ofIndex];
+						const result1 = await this.setValueAtPath(this.slothlet.api, [key], rootSource[key], {
+							mutateExisting,
+							collisionMode,
+							moduleID,
+							sourceFolder: resolvedFolderPath
+						});
+
+						const result2 = await this.setValueAtPath(this.slothlet.boundApi, [key], rootSource[key], {
+							mutateExisting,
+							collisionMode,
+							moduleID,
+							sourceFolder: resolvedFolderPath
+						});
+
+						// If at least one succeeded, mark as successful
+						if (result1 || result2) {
+							anyAssignmentSucceeded = true;
+							SetMethods.add(rootSucceededKeys, key);
+						} else {
+							// Both the api and boundApi assignments were rejected (skip/warn): the live tree
+							// never adopted this key, so revert the speculative registrations buildAPI's
+							// construction triggered via impl:created before this decision ran — restoring a
+							// genuinely pre-existing entry rather than deleting it (#366 review, #372/#373).
+							// An add cannot complete without the ownership handler (it reads module mounts unguarded), so
+							// the ownership FALSE arm is unreachable; the routine handler is optional, and without it there is nothing to revert.
+							/* v8 ignore else */
+							if (this.slothlet.handlers.ownership) {
+								this.slothlet.handlers.ownership.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorEntriesForModule);
+							}
+							if (this.slothlet.handlers.routineManager) {
+								this.slothlet.handlers.routineManager.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorRawEntriesForModule);
+							}
+							// Also invalidate any wrapper in this rejected key's subtree: with
+							// loader.materialize: true its materialization may already be in flight, and
+							// left alone its later completion would re-emit impl:changed and re-capture this
+							// never-mounted content, undoing the revert above (#372 review).
+							this.invalidateSpeculativeWrappers(rootSource[key]);
+						}
+					}
+				} else {
+					// Nested path - wrap apiToMerge in a UnifiedWrapper for the container
+					// This ensures metadata.get(api.lookup) and slothlet.node(api.lookup) work
+					// The wrapper acts as a namespace container for the loaded API modules
+					if (resolveWrapper(apiToMerge) === null) {
+						// Check if apiToMerge is a function (root contributor pattern).
+						// Functions with properties should remain callable even when loaded at nested paths.
+						// This supports patterns like: api.logger() callable + api.logger.utils.debug()
+						const isCallableNamespace = typeof apiToMerge === "function";
+
+						const containerWrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
+							apiPath: effectivePath,
+							mode: this.____config.mode,
+							isCallable: isCallableNamespace, // Preserve callable nature
+							moduleID: moduleID,
+							filePath: resolvedFolderPath,
+							sourceFolder: resolvedFolderPath
+						});
+						// Set apiToMerge as the impl (function or object)
+						containerWrapper.___setImpl(apiToMerge, moduleID);
+						// Replace apiToMerge with the wrapped proxy
+						apiToMerge = containerWrapper.___createProxy();
+					}
+
+					const result1 = await this.setValueAtPath(this.slothlet.api, effectiveParts, apiToMerge, {
 						mutateExisting,
 						collisionMode,
-						moduleID,
-						sourceFolder: resolvedFolderPath
+						moduleID, // Pass moduleID for lifecycle events
+						sourceFolder: resolvedFolderPath // Pass sourceFolder for wrapper creation
 					});
 
-					const result2 = await this.setValueAtPath(this.slothlet.boundApi, [key], rootSource[key], {
+					const result2 = await this.setValueAtPath(this.slothlet.boundApi, effectiveParts, apiToMerge, {
 						mutateExisting,
 						collisionMode,
-						moduleID,
-						sourceFolder: resolvedFolderPath
+						moduleID, // Pass moduleID for lifecycle events (boundApi container needs it too)
+						sourceFolder: resolvedFolderPath // Pass sourceFolder for wrapper creation
 					});
 
 					// If at least one succeeded, mark as successful
 					if (result1 || result2) {
 						anyAssignmentSucceeded = true;
-						SetMethods.add(rootSucceededKeys, key);
 					} else {
-						// Both the api and boundApi assignments were rejected (skip/warn): the live tree
-						// never adopted this key, so revert the speculative registrations buildAPI's
-						// construction triggered via impl:created before this decision ran — restoring a
-						// genuinely pre-existing entry rather than deleting it (#366 review, #372/#373).
+						// Both the api and boundApi assignments were rejected (skip/warn): the live tree never
+						// adopted this subtree, so revert the speculative registrations buildAPI's construction
+						// triggered via impl:created before this decision ran — restoring a genuinely
+						// pre-existing entry rather than deleting it (#366 review, #372/#373).
 						// An add cannot complete without the ownership handler (it reads module mounts unguarded), so
 						// the ownership FALSE arm is unreachable; the routine handler is optional, and without it there is nothing to revert.
 						/* v8 ignore else */
 						if (this.slothlet.handlers.ownership) {
-							this.slothlet.handlers.ownership.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorEntriesForModule);
+							this.slothlet.handlers.ownership.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorEntriesForModule);
 						}
 						if (this.slothlet.handlers.routineManager) {
-							this.slothlet.handlers.routineManager.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorRawEntriesForModule);
+							this.slothlet.handlers.routineManager.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorRawEntriesForModule);
 						}
-						// Also invalidate any wrapper in this rejected key's subtree: with
-						// loader.materialize: true its materialization may already be in flight, and
-						// left alone its later completion would re-emit impl:changed and re-capture this
-						// never-mounted content, undoing the revert above (#372 review).
+						this.invalidateSpeculativeWrappers(apiToMerge);
+					}
+				}
+			} catch (err) {
+				// Not the blanket revertSpeculativeState() the buildAPI() try/catch above uses: for a
+				// root-level add, an EARLIER key in this same loop may have already succeeded and gone
+				// fully live before a LATER key's collision throws (a mixed batch under a global "error"
+				// policy) — reverting moduleID's entire current state would incorrectly wipe out that
+				// already-live, legitimate key too, since it has no entry in priorEntriesForModule
+				// (it's genuinely new, not pre-existing) and would read as purely speculative. Revert
+				// only the keys NOT in rootSucceededKeys instead; a nested (single-value, all-or-nothing)
+				// add has nothing that could have partially succeeded before the same throw, so the
+				// original apiToMerge/effectivePath subtree is always the correct, complete scope there.
+				if (parts.length === 0) {
+					for (let ofIndex = 0, ofList = rootKeys; ofIndex < ofList.length; ofIndex++) {
+						const key = ofList[ofIndex];
+						if (SetMethods.has(rootSucceededKeys, key)) continue;
+						this.slothlet.handlers.ownership?.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorEntriesForModule);
+						this.slothlet.handlers.routineManager?.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorRawEntriesForModule);
 						this.invalidateSpeculativeWrappers(rootSource[key]);
 					}
-				}
-			} else {
-				// Nested path - wrap apiToMerge in a UnifiedWrapper for the container
-				// This ensures metadata.get(api.lookup) and slothlet.node(api.lookup) work
-				// The wrapper acts as a namespace container for the loaded API modules
-				if (resolveWrapper(apiToMerge) === null) {
-					// Check if apiToMerge is a function (root contributor pattern).
-					// Functions with properties should remain callable even when loaded at nested paths.
-					// This supports patterns like: api.logger() callable + api.logger.utils.debug()
-					const isCallableNamespace = typeof apiToMerge === "function";
-
-					const containerWrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
-						apiPath: effectivePath,
-						mode: this.____config.mode,
-						isCallable: isCallableNamespace, // Preserve callable nature
-						moduleID: moduleID,
-						filePath: resolvedFolderPath,
-						sourceFolder: resolvedFolderPath
-					});
-					// Set apiToMerge as the impl (function or object)
-					containerWrapper.___setImpl(apiToMerge, moduleID);
-					// Replace apiToMerge with the wrapped proxy
-					apiToMerge = containerWrapper.___createProxy();
-				}
-
-				const result1 = await this.setValueAtPath(this.slothlet.api, effectiveParts, apiToMerge, {
-					mutateExisting,
-					collisionMode,
-					moduleID, // Pass moduleID for lifecycle events
-					sourceFolder: resolvedFolderPath // Pass sourceFolder for wrapper creation
-				});
-
-				const result2 = await this.setValueAtPath(this.slothlet.boundApi, effectiveParts, apiToMerge, {
-					mutateExisting,
-					collisionMode,
-					moduleID, // Pass moduleID for lifecycle events (boundApi container needs it too)
-					sourceFolder: resolvedFolderPath // Pass sourceFolder for wrapper creation
-				});
-
-				// If at least one succeeded, mark as successful
-				if (result1 || result2) {
-					anyAssignmentSucceeded = true;
 				} else {
-					// Both the api and boundApi assignments were rejected (skip/warn): the live tree never
-					// adopted this subtree, so revert the speculative registrations buildAPI's construction
-					// triggered via impl:created before this decision ran — restoring a genuinely
-					// pre-existing entry rather than deleting it (#366 review, #372/#373).
-					// An add cannot complete without the ownership handler (it reads module mounts unguarded), so
-					// the ownership FALSE arm is unreachable; the routine handler is optional, and without it there is nothing to revert.
-					/* v8 ignore else */
-					if (this.slothlet.handlers.ownership) {
-						this.slothlet.handlers.ownership.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorEntriesForModule);
-					}
-					if (this.slothlet.handlers.routineManager) {
-						this.slothlet.handlers.routineManager.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorRawEntriesForModule);
-					}
+					this.slothlet.handlers.ownership?.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorEntriesForModule);
+					this.slothlet.handlers.routineManager?.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorRawEntriesForModule);
 					this.invalidateSpeculativeWrappers(apiToMerge);
 				}
+				restorePlacementMode();
+				throw err;
 			}
-		} catch (err) {
-			// Not the blanket revertSpeculativeState() the buildAPI() try/catch above uses: for a
-			// root-level add, an EARLIER key in this same loop may have already succeeded and gone
-			// fully live before a LATER key's collision throws (a mixed batch under a global "error"
-			// policy) — reverting moduleID's entire current state would incorrectly wipe out that
-			// already-live, legitimate key too, since it has no entry in priorEntriesForModule
-			// (it's genuinely new, not pre-existing) and would read as purely speculative. Revert
-			// only the keys NOT in rootSucceededKeys instead; a nested (single-value, all-or-nothing)
-			// add has nothing that could have partially succeeded before the same throw, so the
-			// original apiToMerge/effectivePath subtree is always the correct, complete scope there.
-			if (parts.length === 0) {
-				for (let ofIndex = 0, ofList = rootKeys; ofIndex < ofList.length; ofIndex++) {
-					const key = ofList[ofIndex];
-					if (SetMethods.has(rootSucceededKeys, key)) continue;
-					this.slothlet.handlers.ownership?.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorEntriesForModule);
-					this.slothlet.handlers.routineManager?.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorRawEntriesForModule);
-					this.invalidateSpeculativeWrappers(rootSource[key]);
+
+			// CRITICAL: Await any fire-and-forget materializations before proceeding
+			// During collision handling, lazy folder wrappers trigger materialization in the background
+			// We must wait for these to complete before returning, otherwise:
+			// 1. Metadata may not be fully registered for nested children
+			// 2. Immediate remove() calls may not clean up all metadata
+			// 3. Tests may see inconsistent state
+			// The drain is the framework's own bookkeeping walk: its reads are marked as bookkeeping reads
+			// (see readApiMember), so a member a module's own Proxy answers is not refused as a call by the
+			// walk that carries no caller (#1548). Code the answers themselves run resolves its own caller.
+			if (anyAssignmentSucceeded) {
+				await unifiedWrapperOwn.asBookRead(() => this.#drainPendingMaterializations(effectiveParts, rootKeys, normalizedPath));
+			}
+
+			// Only register user metadata if the API was actually set (not skipped due to collision)
+			// Metadata will be looked up via apiPath stored in system metadata on each wrapper
+			// CRITICAL: Use root segment only (first part) for metadata key to ensure proper merging
+			// e.g., "testMerge.config" → "testMerge", "nested.deep.path" → "nested"
+			// For root level (empty path), register metadata on each top-level key
+			if (anyAssignmentSucceeded && metadata && Objects.keys(metadata).length > 0 && this.slothlet.handlers.metadata) {
+				if (parts.length === 0) {
+					// Root level - register metadata only on the keys that actually landed. The full
+					// newApi includes keys a skip/warn collision rejected (never assigned onto the live
+					// tree) — registering metadata for those attaches it to a placeholder/rejected key,
+					// the same class of bug the ownership/cache gating below this block already fixed
+					// (#372 review — suppressed finding, api-manager.mjs:2366).
+					for (const key of setValues(rootSucceededKeys)) {
+						this.slothlet.handlers.metadata.registerUserMetadata(key, metadata);
+					}
+				} else {
+					// For versioned adds effectiveParts[0] is the version tag (e.g. "v1"), matching
+					// the apiPath root that wrappers receive from buildAPI( apiPathPrefix: effectivePath ).
+					// For non-versioned adds effectiveParts === parts, so effectiveParts[0] equals
+					// normalizedPath.split(".")[0] — behaviour is identical.
+					const rootSegment = effectiveParts[0];
+					this.slothlet.handlers.metadata.registerUserMetadata(rootSegment, metadata);
 				}
-			} else {
-				this.slothlet.handlers.ownership?.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorEntriesForModule);
-				this.slothlet.handlers.routineManager?.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorRawEntriesForModule);
-				this.invalidateSpeculativeWrappers(apiToMerge);
 			}
-			restorePlacementMode();
-			if (armedMountRecord) this.slothlet.handlers.ownership?.dropMountRecordIfUnused?.(moduleID);
-			throw err;
-		}
 
-		// CRITICAL: Await any fire-and-forget materializations before proceeding
-		// During collision handling, lazy folder wrappers trigger materialization in the background
-		// We must wait for these to complete before returning, otherwise:
-		// 1. Metadata may not be fully registered for nested children
-		// 2. Immediate remove() calls may not clean up all metadata
-		// 3. Tests may see inconsistent state
-		// The drain is the framework's own bookkeeping walk: its reads are marked as bookkeeping reads
-		// (see readApiMember), so a member a module's own Proxy answers is not refused as a call by the
-		// walk that carries no caller (#1548). Code the answers themselves run resolves its own caller.
-		if (anyAssignmentSucceeded) {
-			await unifiedWrapperOwn.asBookRead(() => this.#drainPendingMaterializations(effectiveParts, rootKeys, normalizedPath));
-		}
+			// A package mount's manifest is reported by slothlet.node(target) for every node of the module, never as metadata.
+			if (anyAssignmentSucceeded && this.slothlet.handlers.metadata) {
+				this.slothlet.handlers.metadata.setModuleManifest(moduleID, restOptions[MODULE_MANIFEST]);
+			}
 
-		// Only register user metadata if the API was actually set (not skipped due to collision)
-		// Metadata will be looked up via apiPath stored in system metadata on each wrapper
-		// CRITICAL: Use root segment only (first part) for metadata key to ensure proper merging
-		// e.g., "testMerge.config" → "testMerge", "nested.deep.path" → "nested"
-		// For root level (empty path), register metadata on each top-level key
-		if (anyAssignmentSucceeded && metadata && Objects.keys(metadata).length > 0 && this.slothlet.handlers.metadata) {
-			if (parts.length === 0) {
-				// Root level - register metadata only on the keys that actually landed. The full
-				// newApi includes keys a skip/warn collision rejected (never assigned onto the live
-				// tree) — registering metadata for those attaches it to a placeholder/rejected key,
-				// the same class of bug the ownership/cache gating below this block already fixed
-				// (#372 review — suppressed finding, api-manager.mjs:2366).
-				for (const key of setValues(rootSucceededKeys)) {
-					this.slothlet.handlers.metadata.registerUserMetadata(key, metadata);
+			// Register ownership for added API
+			// For versioned adds effectivePath is the actual mount point (e.g. "v1.auth"); for non-versioned
+			// effectivePath === normalizedPath, so this is always correct for both cases.
+			// Gated on anyAssignmentSucceeded (same guard the metadata registration above uses): a
+			// skip/warn collision means setValueAtPath rejected the assignment and the live tree still
+			// holds the PRIOR value, so registering this module's subtree as owned here would let a
+			// rejected module become getCurrentOwner() and get invoked by the routine system even though
+			// it was never actually composed onto the api (#366 review).
+			// Nothing assigned (a skip / warn collision) registers nothing.
+			if (anyAssignmentSucceeded && this.slothlet.handlers.ownership && moduleID) {
+				// Where the mount really landed: a mount path that runs through an alias — another node stored at
+				// one of its segments — merges into the node the alias stands for (#625), so the ownership of what
+				// the add placed is recorded where the content is, not at the path it was asked for (#673).
+				// Otherwise removing the module takes the alias off the tree and leaves the content where it
+				// landed, owned by nobody's removal. The walk runs after the assignment, so it sees the tree as
+				// the mount left it: a merge into an alias reads the aliased node's own api path, while a replace
+				// that swapped a node in at the path reads the path itself. A path through an accessor (or a
+				// stored Proxy) is not walked — what it answers is not known without running it — and registers
+				// at the path as asked, as before.
+				const landed = this.#walkReach(effectiveParts);
+				landingPath =
+					landed.opaque || landed.paths.length === 0 ? effectivePath : ArrayMethods.join(landed.paths[landed.paths.length - 1], ".");
+				if (landingPath !== effectivePath) {
+					// Nothing of this add is live at the path it was asked for: the registrations the build's
+					// construction made there are speculative and come off — restored where the module genuinely
+					// owned a path before — before the subtree is recorded where it landed. The same revert a
+					// rejected candidate gets, taken for a mount that landed through an alias (#673). Driven by
+					// the module's own registrations, not a walk of the content: reading a built wrapper's
+					// members through its traps is held to the read rules like any read, and a gated walk
+					// silently misses them. The routine captures the build recorded keep the path they were
+					// asked at: a revert here tears down the wrappers it captured, and they are the content
+					// now live where the mount landed.
+					this.slothlet.handlers.ownership.revertSpeculativeState(moduleID, priorEntriesForModule);
+					// The routine captures the build recorded keep the path they were asked at, while
+					// ownership is recorded where the content landed — a contribution still keyed at the
+					// asked-for path fails the current-owner check and never joins the cascade (#1167).
+					// They follow the landing path.
+					this.slothlet.handlers.routineManager?.rekeyModulePath(moduleID, effectivePath, landingPath);
 				}
-			} else {
-				// For versioned adds effectiveParts[0] is the version tag (e.g. "v1"), matching
-				// the apiPath root that wrappers receive from buildAPI( apiPathPrefix: effectivePath ).
-				// For non-versioned adds effectiveParts === parts, so effectiveParts[0] equals
-				// normalizedPath.split(".")[0] — behaviour is identical.
-				const rootSegment = effectiveParts[0];
-				this.slothlet.handlers.metadata.registerUserMetadata(rootSegment, metadata);
-			}
-		}
-
-		// A package mount's manifest is reported by slothlet.node(target) for every node of the module, never as metadata.
-		if (anyAssignmentSucceeded && this.slothlet.handlers.metadata) {
-			this.slothlet.handlers.metadata.setModuleManifest(moduleID, restOptions[MODULE_MANIFEST]);
-		}
-
-		// Where the mount landed, when it landed through an alias — computed in the ownership block
-		// below and read by the history recording further down, so it is hoisted here: an add that
-		// did not reach the ownership block records at the path it was asked at (#1167).
-		let landingPath = effectivePath;
-		// Register ownership for added API
-		// For versioned adds effectivePath is the actual mount point (e.g. "v1.auth"); for non-versioned
-		// effectivePath === normalizedPath, so this is always correct for both cases.
-		// Gated on anyAssignmentSucceeded (same guard the metadata registration above uses): a
-		// skip/warn collision means setValueAtPath rejected the assignment and the live tree still
-		// holds the PRIOR value, so registering this module's subtree as owned here would let a
-		// rejected module become getCurrentOwner() and get invoked by the routine system even though
-		// it was never actually composed onto the api (#366 review).
-		// Nothing assigned (a skip / warn collision) registers nothing.
-		if (anyAssignmentSucceeded && this.slothlet.handlers.ownership && moduleID) {
-			// Where the mount really landed: a mount path that runs through an alias — another node stored at
-			// one of its segments — merges into the node the alias stands for (#625), so the ownership of what
-			// the add placed is recorded where the content is, not at the path it was asked for (#673).
-			// Otherwise removing the module takes the alias off the tree and leaves the content where it
-			// landed, owned by nobody's removal. The walk runs after the assignment, so it sees the tree as
-			// the mount left it: a merge into an alias reads the aliased node's own api path, while a replace
-			// that swapped a node in at the path reads the path itself. A path through an accessor (or a
-			// stored Proxy) is not walked — what it answers is not known without running it — and registers
-			// at the path as asked, as before.
-			const landed = this.#walkReach(effectiveParts);
-			landingPath =
-				landed.opaque || landed.paths.length === 0 ? effectivePath : ArrayMethods.join(landed.paths[landed.paths.length - 1], ".");
-			if (landingPath !== effectivePath) {
-				// Nothing of this add is live at the path it was asked for: the registrations the build's
-				// construction made there are speculative and come off — restored where the module genuinely
-				// owned a path before — before the subtree is recorded where it landed. The same revert a
-				// rejected candidate gets, taken for a mount that landed through an alias (#673). Driven by
-				// the module's own registrations, not a walk of the content: reading a built wrapper's
-				// members through its traps is held to the read rules like any read, and a gated walk
-				// silently misses them. The routine captures the build recorded keep the path they were
-				// asked at: a revert here tears down the wrappers it captured, and they are the content
-				// now live where the mount landed.
-				this.slothlet.handlers.ownership.revertSpeculativeState(moduleID, priorEntriesForModule);
-				// The routine captures the build recorded keep the path they were asked at, while
-				// ownership is recorded where the content landed — a contribution still keyed at the
-				// asked-for path fails the current-owner check and never joins the cascade (#1167).
-				// They follow the landing path.
-				this.slothlet.handlers.routineManager?.rekeyModulePath(moduleID, effectivePath, landingPath);
-			}
-			if (parts.length === 0) {
-				// Root-level add: register ownership per succeeded key only. Walking the whole
-				// apiToMerge (as the nested branch below does) would re-register every key, including
-				// one whose own assignment was rejected under skip/warn and already had its
-				// speculative registration reverted above — silently undoing that revert (#366 review).
-				for (const key of setValues(rootSucceededKeys)) {
-					this.slothlet.handlers.ownership.registerSubtree(rootSource[key], moduleID, key, { collisionMode });
+				if (parts.length === 0) {
+					// Root-level add: register ownership per succeeded key only. Walking the whole
+					// apiToMerge (as the nested branch below does) would re-register every key, including
+					// one whose own assignment was rejected under skip/warn and already had its
+					// speculative registration reverted above — silently undoing that revert (#366 review).
+					for (const key of setValues(rootSucceededKeys)) {
+						this.slothlet.handlers.ownership.registerSubtree(rootSource[key], moduleID, key, { collisionMode });
+					}
+				} else {
+					// Passing the real collision mode lets a "replace"/"merge-replace" add claim every path it
+					// placed, over registrations that landed during the collision itself — in lazy mode the
+					// replaced module's wrappers materialize there and register after this module's (#524).
+					this.slothlet.handlers.ownership.registerSubtree(apiToMerge, moduleID, landingPath, { collisionMode });
 				}
-			} else {
-				// Passing the real collision mode lets a "replace"/"merge-replace" add claim every path it
-				// placed, over registrations that landed during the collision itself — in lazy mode the
-				// replaced module's wrappers materialize there and register after this module's (#524).
-				this.slothlet.handlers.ownership.registerSubtree(apiToMerge, moduleID, landingPath, { collisionMode });
+				// Record the mount endpoint so setOwnedProperty can resolve this
+				// module's ownership root without consulting apiCacheManager.
+				this.slothlet.handlers.ownership.setModuleEndpoint(moduleID, landingPath);
+				MapMethods.set(
+					this.mountedBy,
+					this.mountKey(moduleID, landingPath),
+					mountedBy === null ? null : splitText(String(mountedBy), MODULE_ID_SEPARATOR)[0]
+				);
 			}
-			// Record the mount endpoint so setOwnedProperty can resolve this
-			// module's ownership root without consulting apiCacheManager.
-			this.slothlet.handlers.ownership.setModuleEndpoint(moduleID, landingPath);
-			MapMethods.set(
-				this.mountedBy,
-				this.mountKey(moduleID, landingPath),
-				mountedBy === null ? null : splitText(String(mountedBy), MODULE_ID_SEPARATOR)[0]
-			);
-		}
-		// Nothing of this add went live (skip/warn), so the placement it recorded does not apply (#524).
-		if (!anyAssignmentSucceeded) {
-			restorePlacementMode();
-			// It recorded no endpoint either, so it drops the record it armed: the number it took must not
-			// stay with the id (#2196).
+			// Nothing of this add went live (skip/warn), so the placement it recorded does not apply (#524).
+			if (!anyAssignmentSucceeded) {
+				restorePlacementMode();
+			}
+		} finally {
+			// The number goes back unless the mount landed: setModuleEndpoint gave the record its
+			// endpoint, and dropMountRecordIfUnused keeps a record that has one (#2196).
 			if (armedMountRecord) this.slothlet.handlers.ownership?.dropMountRecordIfUnused?.(moduleID);
 		}
-
 		// Store API in cache (PRIMARY STORAGE). Gated on anyAssignmentSucceeded — the same guard the
 		// ownership registration above uses — and, for a root-level add, filtered to only the keys
 		// that actually succeeded, matching rootSucceededKeys' own scoping there. Caching the FULL
