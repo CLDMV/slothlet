@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T02:18:08-08:00 (1798021088)
+ *	@Last modified time: 2026-12-23T05:43:17-08:00 (1798033397)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -882,16 +882,13 @@ function assertOwnedWriteAt(wrapper, parts) {
 		// Code no call of its own is running made this write: whose it is, the frames tell, the way they do for
 		// that code's reads and calls (#1979) — a callback the host runs that a module supplied, or a module's
 		// code no call accounts for, writes as that module, checked as an owned write, every write told by the
-		// stack it runs in, so no write is ever held to a definer another code's write resolved. The host's own
-		// code is told by its frames first (see {@link hostCodeStart}, as {@link isHostSetterOwnWrite} tells the
-		// setter's own body): it resolves no definer, and its writes are checked no further.
-		const stack = readNearStack();
-		if (hostCodeStart(slothlet.instanceID, stack) === true) return;
-		// The code writing is told by its frames the way the read and call gates tell code that runs with no
-		// call of its own (#1524, #661) — the same resolution, made here, where a run's view reads and writes
-		// through its own stored identity and so no gate of its flow ran to name a caller.
+		// stack it runs in, so no write is ever held to a definer another code's write resolved. The cheap proof
+		// that the host's own code started it runs first (see {@link hostStartedByNames}, inside
+		// {@link hostRunDefiner}), and the stack is read once there, shared with the walk that names the writer —
+		// a full stack read before it is wasted on a write the cheap proof settles, and on one
+		// `caller.provenance` is off for, which reads nothing at all.
 		const held = {};
-		const definer = hostRunDefiner(slothlet, false, null, held, identity, stack);
+		const definer = hostRunDefiner(slothlet, false, null, held, identity);
 		if (!definer) return;
 		identity = { currentWrapper: definer, ceiling: held.ceiling ?? undefined };
 		caller = definer;
