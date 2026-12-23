@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:48:28-08:00 (1798051708)
+ *	@Last modified time: 2026-12-23T11:40:25-08:00 (1798054825)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,8 +18,9 @@
  * as the first touch keeps the value, a descriptor read shows it, a run open on another instance hides nothing, and a
  * host write made while a run is open wins over the kept value. A run opened after the reload reads what was there
  * when it started — the kept value — also for a member the reload kept defined or deleted, in a run in a run, across
- * two host writes, and when its first read comes after the host's write. A member put back to what the module exports
- * is no change: the file's new value wins at the next reload, eager and lazy alike (#1132).
+ * two host writes, and when its first read comes after the host's write. A partial scope keeps no snapshot, so a
+ * module reading through its `self` there sees the host's write made while the scope is open. A member put back to
+ * what the module exports is no change: the file's new value wins at the next reload, eager and lazy alike (#1132).
  *
  * Fixture: written at `tmp/reload-kept-first-touch` by the suite, so the data module and the mounted module are the
  * suite's own.
@@ -53,7 +54,18 @@ const CONFIGS = [
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 	mkdirSync(path.join(BASE, "math"), { recursive: true });
-	writeFileSync(path.join(BASE, "math", "pi.mjs"), "export const pi = 3;\n");
+	// `readFlag` reads through the module's own `self`, for the partial-scope row: inside a scope with isolation
+	// "partial" a module's `self` is the instance's own, so it answers what the instance answers now.
+	writeFileSync(
+		path.join(BASE, "math", "pi.mjs"),
+		[
+			'import { self } from "@cldmv/slothlet/runtime";',
+			"export const pi = 3;",
+			"export function readFlag() {",
+			"\treturn self.math.flag;",
+			"}"
+		].join("\n") + "\n"
+	);
 	// A file module under a folder: `data.counter.count` is a member the module itself exports, which the set-back
 	// rows redefine. A folder-file node, so a lazy reload resets it and the put-back is judged on the node that
 	// loads again (a file at the api root is always eager, even in lazy mode).
@@ -90,14 +102,6 @@ describe.each(CONFIGS)("a kept member answers every first touch — $name", ({ m
 		return api;
 	}
 
-	/**
-	 * Wait out a run the host opened, after making a write.
-	 * @param {Promise<*>} gate - The run's promise.
-	 * @param {number} [ms=30] - How long the run waits before its answer.
-	 * @returns {Promise<*>} The run's answer.
-	 */
-	const hold = (gate, ms = 30) => new Promise((resolve) => setTimeout(() => resolve(gate), ms));
-
 	it("a partial definition as the first touch keeps the value", async () => {
 		await kept();
 		api.math.customFlag = "kept";
@@ -122,26 +126,33 @@ describe.each(CONFIGS)("a kept member answers every first touch — $name", ({ m
 		api.math.customFlag = "kept";
 		await api.slothlet.api.reload("math");
 		other = await slothlet({ base: BASE, mode, runtime, silent: true });
-		const gate = other.slothlet.context.run.self({}, async () => {
-			await new Promise((resolve) => setTimeout(resolve, 30));
+		// The run stays open until the row releases it, so the read below provably happens while it is open.
+		let releaseRun;
+		const runGate = new Promise((resolve) => (releaseRun = resolve));
+		const answer = other.slothlet.context.run.self({}, async () => {
+			await runGate;
 			return "run";
 		});
 		// The read is the node's first touch, made while the other instance's run is open.
 		expect(api.math.customFlag).toBe("kept");
-		expect(await gate).toBe("run");
+		releaseRun();
+		expect(await answer).toBe("run");
 	});
 
 	it("a host write made while a run is open wins over the kept value (#2265)", async () => {
 		await kept();
 		api.math.flag = "kept";
 		await api.slothlet.api.reload("math");
-		const gate = api.slothlet.context.run.self({}, async (v) => {
-			await new Promise((resolve) => setTimeout(resolve, 30));
+		let releaseRun;
+		const runGate = new Promise((resolve) => (releaseRun = resolve));
+		const answer = api.slothlet.context.run.self({}, async (v) => {
+			await runGate;
 			return v.math.flag;
 		});
 		api.math.flag = "host";
+		releaseRun();
 		// The run reads what was there when it started; the host's write wins on the instance.
-		expect(await hold(gate)).toBe("kept");
+		expect(await answer).toBe("kept");
 		expect(api.math.flag).toBe("host");
 	});
 
@@ -149,12 +160,15 @@ describe.each(CONFIGS)("a kept member answers every first touch — $name", ({ m
 		await kept();
 		api.math.added = "kept";
 		await api.slothlet.api.reload("math");
-		const gate = api.slothlet.context.run.self({}, async (v) => {
-			await new Promise((resolve) => setTimeout(resolve, 30));
+		let releaseRun;
+		const runGate = new Promise((resolve) => (releaseRun = resolve));
+		const answer = api.slothlet.context.run.self({}, async (v) => {
+			await runGate;
 			return v.math.added;
 		});
 		api.math.added = "host";
-		expect(await hold(gate)).toBe("kept");
+		releaseRun();
+		expect(await answer).toBe("kept");
 		expect(api.math.added).toBe("host");
 	});
 
@@ -162,12 +176,15 @@ describe.each(CONFIGS)("a kept member answers every first touch — $name", ({ m
 		await kept();
 		delete api.math.flag;
 		await api.slothlet.api.reload("math");
-		const gate = api.slothlet.context.run.self({}, async (v) => {
-			await new Promise((resolve) => setTimeout(resolve, 30));
+		let releaseRun;
+		const runGate = new Promise((resolve) => (releaseRun = resolve));
+		const answer = api.slothlet.context.run.self({}, async (v) => {
+			await runGate;
 			return [v.math.flag, "flag" in v.math];
 		});
 		api.math.flag = "host";
-		expect(await hold(gate)).toEqual([undefined, false]);
+		releaseRun();
+		expect(await answer).toEqual([undefined, false]);
 		expect("flag" in api.math).toBe(true);
 		expect(api.math.flag).toBe("host");
 	});
@@ -176,31 +193,36 @@ describe.each(CONFIGS)("a kept member answers every first touch — $name", ({ m
 		await kept();
 		api.math.flag = "kept";
 		await api.slothlet.api.reload("math");
-		const gate = api.slothlet.context.run.self({}, async (v) => {
+		let releaseInner;
+		const innerGate = new Promise((resolve) => (releaseInner = resolve));
+		const answer = api.slothlet.context.run.self({}, async (v) => {
 			const inner = api.slothlet.context.run.self({}, async () => {
-				await new Promise((resolve) => setTimeout(resolve, 20));
+				await innerGate;
 				return v.math.flag;
 			});
 			api.math.flag = "host";
+			releaseInner();
 			return [await inner, api.math.flag];
 		});
-		expect(await gate).toEqual(["kept", "host"]);
+		expect(await answer).toEqual(["kept", "host"]);
 	});
 
 	it("two host writes during the run leave the run at the kept value", async () => {
 		await kept();
 		api.math.flag = "kept";
 		await api.slothlet.api.reload("math");
-		const gate = api.slothlet.context.run.self({}, async (v) => {
+		let releaseRun;
+		const runGate = new Promise((resolve) => (releaseRun = resolve));
+		const answer = api.slothlet.context.run.self({}, async (v) => {
 			const first = v.math.flag;
-			await new Promise((resolve) => setTimeout(resolve, 20));
+			await runGate;
 			const second = v.math.flag;
 			return [first, second];
 		});
 		api.math.flag = "host1";
-		await new Promise((resolve) => setTimeout(resolve, 10));
 		api.math.flag = "host2";
-		expect(await gate).toEqual(["kept", "kept"]);
+		releaseRun();
+		expect(await answer).toEqual(["kept", "kept"]);
 		expect(api.math.flag).toBe("host2");
 	});
 
@@ -208,39 +230,56 @@ describe.each(CONFIGS)("a kept member answers every first touch — $name", ({ m
 		await kept();
 		api.math.flag = "kept";
 		await api.slothlet.api.reload("math");
-		const gate = api.slothlet.context.run.self({}, async (v) => {
-			await new Promise((resolve) => setTimeout(resolve, 30));
+		let releaseRun;
+		const runGate = new Promise((resolve) => (releaseRun = resolve));
+		const answer = api.slothlet.context.run.self({}, async (v) => {
+			await runGate;
 			return v.math.flag;
 		});
 		api.math.flag = "host";
-		await new Promise((resolve) => setTimeout(resolve, 5));
-		expect(await hold(gate)).toBe("kept");
+		releaseRun();
+		expect(await answer).toBe("kept");
 	});
 
 	it("a host write after the run's first read leaves the run at the kept value", async () => {
 		await kept();
 		api.math.flag = "kept";
 		await api.slothlet.api.reload("math");
-		const gate = api.slothlet.context.run.self({}, async (v) => {
+		// The run reports its first read, so the row writes only after it: no clock, the row orders it.
+		let releaseRun, readDone;
+		const runGate = new Promise((resolve) => (releaseRun = resolve));
+		const readGate = new Promise((resolve) => (readDone = resolve));
+		const answer = api.slothlet.context.run.self({}, async (v) => {
 			const first = v.math.flag;
-			await new Promise((resolve) => setTimeout(resolve, 30));
+			readDone();
+			await runGate;
 			return [first, v.math.flag];
 		});
-		await new Promise((resolve) => setTimeout(resolve, 5));
+		await readGate;
 		api.math.flag = "host";
-		expect(await gate).toEqual(["kept", "kept"]);
+		releaseRun();
+		expect(await answer).toEqual(["kept", "kept"]);
 	});
 
-	it("a member of a partial-isolation run reads the kept value as a full run does", async () => {
+	it("a partial scope's self reads the host's write made while it is open", async () => {
 		await kept();
 		api.math.flag = "kept";
 		await api.slothlet.api.reload("math");
-		const gate = api.slothlet.context.run.self({ isolation: "partial" }, async (v) => {
-			await new Promise((resolve) => setTimeout(resolve, 30));
-			return v.math.flag;
+		let releaseScope;
+		const scopeGate = new Promise((resolve) => (releaseScope = resolve));
+		// A partial run keeps no snapshot: its `self` is the instance's own, so a module reading through it sees
+		// what the host writes while the scope is open (docs/CONTEXT-PROPAGATION.md, Partial Isolation).
+		const answer = api.slothlet.context.scope({
+			context: {},
+			isolation: "partial",
+			fn: async () => {
+				await scopeGate;
+				return api.math.pi.readFlag();
+			}
 		});
 		api.math.flag = "host";
-		expect(await hold(gate)).toBe("kept");
+		releaseScope();
+		expect(await answer).toBe("host");
 	});
 });
 
