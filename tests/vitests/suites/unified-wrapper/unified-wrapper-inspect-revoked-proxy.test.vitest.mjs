@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:24:35-08:00 (1797974675)
+ *	@Last modified time: 2026-12-23T05:24:32-08:00 (1798032272)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -102,12 +102,6 @@ const ASKS_NODE = [
 	["Array.isArray", (t) => Array.isArray(t)],
 	["Object.isExtensible", (t) => Object.isExtensible(t)]
 ];
-
-/**
- * The asks of a twin-error row that stay open on the permission settings that gate the read (#2001).
- * @type {Set<string>}
- */
-const OPEN_TWIN_ASKS = new Set(["Object.keys", "Reflect.ownKeys", "a spread"]);
 
 /** Every ask of a revoked member that is no print, the twin's rows and the engine's rows together. */
 const ASKS = [...ASKS_TWIN, ...ASKS_REVOKED];
@@ -280,18 +274,12 @@ describe.each(configs)(
 			hits.length = 0;
 			util.inspect(api.w, { depth: null });
 			// The one ask of the value is the hook ask. With the permission system on, the listing's classification of
-			// the member asks the value's descriptor and extensibility first, as the read gate's walk does; the display
+			// the member asks the value's descriptor first, as the read gate's walk does; the display
 			// adds none of its own beyond what that walk made.
 			expect(hits).toEqual(
 				permissions === "off"
 					? ["get:Symbol(nodejs.util.inspect.custom)"]
-					: [
-							"gopd:____slothletInternal",
-							"isExtensible",
-							"gopd:____slothletInternal",
-							"isExtensible",
-							"get:Symbol(nodejs.util.inspect.custom)"
-						]
+					: ["gopd:____slothletInternal", "gopd:____slothletInternal", "get:Symbol(nodejs.util.inspect.custom)"]
 			);
 			// The plain twin's `util.inspect` runs none at all: it reads the Proxy's target, not its traps.
 			const plainHits = [];
@@ -312,8 +300,7 @@ describe.each(configs)(
 			const revoked = plain.b.p;
 			expect(askOf(ask, api.v.b.p)).toBe(askOf(ask, revoked));
 		}
-		it.each(ASKS_TWIN.filter(([label]) => !OPEN_TWIN_ASKS.has(label)))("a member ask throws the twin's error, %s", memberAskThrowsTwin);
-		itOpen.each(ASKS_TWIN.filter(([label]) => OPEN_TWIN_ASKS.has(label)))("a member ask throws the twin's error, %s", memberAskThrowsTwin);
+		it.each(ASKS_TWIN)("a member ask throws the twin's error, %s", memberAskThrowsTwin);
 
 		it.each(ASKS_REVOKED)("a member ask throws the engine's revocation TypeError, %s", async (_label, ask) => {
 			await build();
