@@ -129,6 +129,23 @@ export const FORK = Symbol("slothlet.fork");
 export const RUN_DONE = Symbol("slothlet.runDone");
 
 /**
+ * The key a run's member map holds a prototype the run gave the object under (see `run.protos` folded into the
+ * per-object record, run-per-object-design.md section 2.2): one map per object holds everything the run changed on
+ * it, the prototype among the members.
+ * @type {symbol}
+ * @internal
+ */
+export const RUN_PROTOTYPE = Symbol("slothlet.runPrototype");
+
+/**
+ * The key a run's member map holds the view that closed the object under, beside the members (see `run.closes`
+ * folded into the per-object record, run-per-object-design.md section 2.2).
+ * @type {symbol}
+ * @internal
+ */
+export const RUN_CLOSED = Symbol("slothlet.runClosed");
+
+/**
  * The key a module load's record is held under on the load's own objects: the loading object `createModuleLoad`
  * makes and the store the async runtime builds for the load. Work made in the load's store counts toward it (see
  * `holdRunWork`), and a reload that replaces the load drains it once nothing of its generation holds on (#1041).
