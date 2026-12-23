@@ -537,10 +537,12 @@ export class OwnershipManager extends ComponentBase {
 	getOrigin(apiPath) {
 		const owner = this.getCurrentOwner(apiPath);
 		if (!owner) return null;
+		// An inline add's members are built under a `synthetic:` sentinel, which is no file to take an export path in.
+		const inline = typeof owner.filePath === "string" && StringMethods.startsWith(owner.filePath, "synthetic:");
 		return {
 			moduleID: owner.moduleID,
 			filePath: owner.filePath ?? null,
-			exportPath: owner.exportPath ? copyList(owner.exportPath) : null,
+			exportPath: owner.exportPath && !inline ? copyList(owner.exportPath) : null,
 			members: owner.memberExportPaths ?? null
 		};
 	}
