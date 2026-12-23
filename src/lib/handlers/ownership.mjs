@@ -295,8 +295,11 @@ export class OwnershipManager extends ComponentBase {
 		this.moduleLoads = new Map();
 		this._unregisteredModules = new Set(); // moduleIDs that have been explicitly unregistered
 		this.moduleEndpoints = new Map(); // moduleID → mount endpoint (e.g. ".", "lib.config")
-		/** @type {Map<string, Set<string>>} */
-		this.moduleMounts = new Map(); // moduleID → every live mount endpoint (a host may mount one id at several paths, #625)
+		// moduleID → { rank, endpoints: Set<string> } — the module's mount record: its place in the mount order
+		// (a number given once, when the record is made, from a counter that only goes up; never changed, never
+		// reused, so removing an earlier module never shifts a later one's place, #2196) and every live mount
+		// endpoint (a host may mount one id at several paths, #625).
+		this.moduleMounts = new Map();
 		// moduleID → Map<endpoint, "replace"|"merge-replace"> — the winning collision mode each of the
 		// module's api.add() calls placed its content under (#524). See setPlacementMode().
 		/** @type {Map<string, Map<string, string>>} */
@@ -615,12 +618,15 @@ export class OwnershipManager extends ComponentBase {
 		/* v8 ignore else */
 		if (typeof moduleID === "string" && moduleID) {
 			MapMethods.set(this.moduleEndpoints, moduleID, endpoint);
-			let mounts = MapMethods.get(this.moduleMounts, moduleID);
-			if (!mounts) {
-				mounts = new Set();
-				MapMethods.set(this.moduleMounts, moduleID, mounts);
+			let record = MapMethods.get(this.moduleMounts, moduleID);
+			if (!record) {
+				// The rank is given once, when the record is made; a second mount of the same module keeps it.
+				// It never changes afterwards and is never reused, so removing an earlier module never shifts
+				// a later module's place (#2196).
+				record = { rank: this.#nextMountRank++, endpoints: new Set() };
+				MapMethods.set(this.moduleMounts, moduleID, record);
 			}
-			SetMethods.add(mounts, endpoint);
+			SetMethods.add(record.endpoints, endpoint);
 		}
 	}
 
@@ -631,7 +637,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	getModuleMounts(moduleID) {
-		return setToArray(MapMethods.get(this.moduleMounts, moduleID));
+		return setToArray(MapMethods.get(this.moduleMounts, moduleID)?.endpoints);
 	}
 
 	/**
@@ -643,16 +649,16 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	releaseMount(moduleID, endpoint) {
-		const mounts = MapMethods.get(this.moduleMounts, moduleID);
-		if (!mounts) return 0;
-		SetMethods.delete(mounts, endpoint);
-		if (SetMethods.size(mounts) === 0) {
+		const record = MapMethods.get(this.moduleMounts, moduleID);
+		if (!record) return 0;
+		SetMethods.delete(record.endpoints, endpoint);
+		if (SetMethods.size(record.endpoints) === 0) {
 			MapMethods.delete(this.moduleMounts, moduleID);
 			return 0;
 		}
 		if (MapMethods.get(this.moduleEndpoints, moduleID) === endpoint)
-			MapMethods.set(this.moduleEndpoints, moduleID, ArrayMethods.at(setToArray(mounts), -1));
-		return SetMethods.size(mounts);
+			MapMethods.set(this.moduleEndpoints, moduleID, ArrayMethods.at(setToArray(record.endpoints), -1));
+		return SetMethods.size(record.endpoints);
 	}
 
 	/**
@@ -871,6 +877,11 @@ export class OwnershipManager extends ComponentBase {
 			// branch below uses — a container/namespace entry is never flagged a merge loss,
 			// matching that restriction.
 			if (typeof existingEntry.value === "function" && source === REGISTRATION_SOURCE_AUTHORITATIVE) {
+				// The entry carries the mode its writer registered with: an authoritative re-registration
+				// replaces the mode a construction-time subscriber clamped in, so the merge re-decision
+				// (which reads collisionMode off the entries above a late arrival) decides on the mode
+				// that actually chose the placement (#2139).
+				existingEntry.collisionMode = collisionMode;
 				if (collisionMode === "replace" || collisionMode === "merge-replace") {
 					existingEntry.isMergeLoss = false;
 					// #currentEntry() returns the LAST non-loss entry, so clearing isMergeLoss alone
@@ -949,24 +960,33 @@ export class OwnershipManager extends ComponentBase {
 		// A primitive member (an exported string or number) is a leaf like a function: merge keeps whatever
 		// already sits at the key (syncWrapper adds only keys the existing namespace lacks), so an incoming value
 		// loses to an existing leaf of either kind, and an incoming primitive also loses to an existing namespace.
-		const isMergeLoss =
-			source !== REGISTRATION_SOURCE_CONFIRM &&
-			Boolean(currentOwner) &&
-			currentOwner.moduleID !== moduleID &&
-			collisionMode === "merge" &&
-			((isLeafValue(value) && isLeafValue(currentOwner.value)) ||
-				(isLeafValue(currentOwner.value) && typeof value === "object" && value !== null) ||
-				(isLeafValue(value) && typeof value !== "function" && typeof currentOwner.value === "object" && currentOwner.value !== null));
+		// Decided against the modules mounted before this one: a lazy node of an earlier module can load, and register,
+		// after a later add did, and the member it brings was there first all the same (#2139).
+		// The rank rides the entry: the module's place in the mount order, given once when its mount record was
+		// made and never changed afterwards (#2196). A registration with no mount record ranks above every
+		// assigned rank — that is an add's own registrations, which run before addApiComponent records the
+		// mount endpoint (api-manager.mjs), and the record it then makes takes the same counter value.
+		const rank = MapMethods.get(this.moduleMounts, moduleID)?.rank ?? this.#nextMountRank;
+		const before = filterList(stack, (held) => !(held.rank > rank));
+		const isMergeLoss = this.#losesMerge(
+			before.length === stack.length ? currentOwner : this.#currentEntry(before),
+			moduleID,
+			value,
+			source,
+			collisionMode
+		);
 
 		const entry = {
 			moduleID,
+			rank,
 			source,
 			timestamp: this.clock.now(),
 			value,
 			filePath,
 			exportPath,
 			memberExportPaths,
-			isMergeLoss
+			isMergeLoss,
+			collisionMode
 		};
 		// The same mark the duplicate branch keeps current (#1627): whatever site recorded the node — the load's
 		// confirming walk, the generic impl:created subscriber a lazy materialization fires, a merge — an entry whose
@@ -975,7 +995,16 @@ export class OwnershipManager extends ComponentBase {
 			entry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
 		}
 
-		listPush(stack, entry);
+		// Stacked in mount order, and the merges stacked above a member arriving late are decided against it again.
+		listSplice(stack, before.length, 0, entry);
+		for (let index = before.length + 1; index < stack.length; index++) {
+			const above = stack[index];
+			if (
+				above.collisionMode === "merge" &&
+				this.#losesMerge(this.#currentEntry(copyList(stack, 0, index)), above.moduleID, above.value, above.source, "merge")
+			)
+				above.isMergeLoss = true;
+		}
 		return entry;
 	}
 
@@ -1006,6 +1035,35 @@ export class OwnershipManager extends ComponentBase {
 	noteModuleLoad(moduleID) {
 		if (typeof moduleID !== "string" || moduleID === "") return;
 		MapMethods.set(this.moduleLoads, moduleID, (MapMethods.get(this.moduleLoads, moduleID) ?? 0) + 1);
+	}
+
+	/**
+	 * The counter the mount ranks are given from: it only goes up, so a rank is never reused and removing
+	 * an earlier module never shifts a later one's place (#2196).
+	 * @type {number}
+	 */
+	#nextMountRank = 0;
+
+	/**
+	 * Whether a merge registration loses to the entry that was there before it.
+	 * @param {object|null|undefined} currentOwner - The entry current before it.
+	 * @param {string} moduleID - The module registering.
+	 * @param {*} value - What it registers.
+	 * @param {string} source - The registration source.
+	 * @param {string} collisionMode - The collision mode.
+	 * @returns {boolean} True when the earlier entry stays the live one.
+	 * @private
+	 */
+	#losesMerge(currentOwner, moduleID, value, source, collisionMode) {
+		return (
+			source !== REGISTRATION_SOURCE_CONFIRM &&
+			Boolean(currentOwner) &&
+			currentOwner.moduleID !== moduleID &&
+			collisionMode === "merge" &&
+			((isLeafValue(value) && isLeafValue(currentOwner.value)) ||
+				(isLeafValue(currentOwner.value) && typeof value === "object" && value !== null) ||
+				(isLeafValue(value) && typeof value !== "function" && typeof currentOwner.value === "object" && currentOwner.value !== null))
+		);
 	}
 
 	/**
@@ -1613,7 +1671,9 @@ export class OwnershipManager extends ComponentBase {
 				exportPath: entry.exportPath ?? null,
 				memberExportPaths: entry.memberExportPaths ?? null,
 				source: entry.source,
-				isMergeLoss: entry.isMergeLoss
+				isMergeLoss: entry.isMergeLoss,
+				rank: entry.rank,
+				collisionMode: entry.collisionMode
 			});
 		}
 		return snapshot;
@@ -1650,6 +1710,10 @@ export class OwnershipManager extends ComponentBase {
 		entry.memberExportPaths = snapshot.memberExportPaths ?? null;
 		entry.source = snapshot.source;
 		entry.isMergeLoss = snapshot.isMergeLoss;
+		// The put-back entry keeps its own rank and its own collision mode: the snapshot carries both, and
+		// the restore writes both back with the fields they belong to (#2196, the entry-shape record).
+		entry.rank = snapshot.rank;
+		entry.collisionMode = snapshot.collisionMode;
 	}
 
 	/**
@@ -1693,7 +1757,9 @@ export class OwnershipManager extends ComponentBase {
 			exportPath: entry.exportPath ?? null,
 			memberExportPaths: entry.memberExportPaths ?? null,
 			source: entry.source,
-			isMergeLoss: entry.isMergeLoss
+			isMergeLoss: entry.isMergeLoss,
+			rank: entry.rank,
+			collisionMode: entry.collisionMode
 		};
 	}
 
