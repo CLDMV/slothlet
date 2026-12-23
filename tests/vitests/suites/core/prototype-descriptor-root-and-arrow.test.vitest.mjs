@@ -115,7 +115,7 @@ describe.each(configs)("a function api root's own prototype is a plain function'
 				["closed after being described", true, true]
 			])("%s", (_when, describeFirst, closeAfter) => {
 				it.each(Object.entries(operations))("%s", async (_name, operation) => {
-					const api = await slothlet({ base: ROOT_BASE, mode, runtime, silent: true, ...extra });
+					const api = await slothlet({ api: { mutations: { freeze: true } }, base: ROOT_BASE, mode, runtime, silent: true, ...extra });
 					try {
 						expect(typeof api).toBe("function");
 						await api.helper;
@@ -176,7 +176,7 @@ describe.each(configs)("an arrow or async node's defined prototype is a plain fu
 	describe.each(Object.entries(closers))("%s", (_closeName, close) => {
 		describe.each(Object.keys(nodeTwins))("%s", (name) => {
 			it.each(Object.entries(definitions))("defined %s", async (_label, definition) => {
-				const api = await slothlet({ base: NODES_BASE, mode, runtime, silent: true });
+				const api = await slothlet({ api: { mutations: { freeze: true } }, base: NODES_BASE, mode, runtime, silent: true });
 				try {
 					await api[name].extra;
 					const twin = nodeTwins[name]();

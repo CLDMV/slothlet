@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T14:53:24+00:00 (1797260004)
+ *	@Last modified time: 2026-12-19T02:15:29-08:00 (1797675329)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -60,6 +60,7 @@ describe.each(["eager", "lazy"].flatMap((mode) => ["on", "off"].map((permissionM
 			const mod = await import("@cldmv/slothlet");
 			const slothlet = mod.default ?? mod.slothlet;
 			const api = await slothlet({
+				api: { mutations: { freeze: true } },
 				loader: {
 					platform: "browser"
 				},
