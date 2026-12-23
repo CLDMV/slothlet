@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T23:05:58-08:00 (1798009558)
+ *	@Last modified time: 2026-12-23T05:24:32-08:00 (1798032272)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -258,6 +258,7 @@ let reservedKeysOwn,
 	snapshotBarrier,
 	takeCapturedAccess,
 	takeProxyAsk,
+	takeViewCheck,
 	withKeptAccessorRead,
 	isRestartStale,
 	takeAccess,
@@ -1850,6 +1851,7 @@ export function TrapsLayer(Base) {
 					endAccess = methods.rules.endAccess;
 					takeCapturedAccess = methods.rules.takeCapturedAccess;
 					takeProxyAsk = methods.rules.takeProxyAsk;
+					takeViewCheck = methods.rules.takeViewCheck;
 					withKeptAccessorRead = methods.rules.withKeptAccessorRead;
 					isRestartStale = methods.is.restartStale;
 					withRestartForwarding = methods.rules.withRestartForwarding;
@@ -2471,7 +2473,11 @@ export function TrapsLayer(Base) {
 						// the getter run as the read runs it. Where the value holds none, the node answers the kind's
 						// label: "Function" for a namespace whose default export is a function, "Object" for any other.
 						holdsSymbolMember =
-							isModuleProxy(impl) || wrapper.___hasOwnSymbolMember(prop) || inheritsSymbol(wrapper, prop) || wrapper.___symbolOnImpl(prop);
+							isModuleProxy(impl) ||
+							moduleProxyRoute(impl, null) !== null ||
+							wrapper.___hasOwnSymbolMember(prop) ||
+							inheritsSymbol(wrapper, prop) ||
+							wrapper.___symbolOnImpl(prop);
 						if (!holdsSymbolMember) {
 							if (impl && typeof impl === "object" && typeof impl.default === "function") {
 								return "Function";
@@ -4001,6 +4007,11 @@ export function TrapsLayer(Base) {
 				 * Provides descriptors for target (wrapper), impl properties, filtering internals.
 				 */
 				const getOwnPropertyDescriptorTrap = (target, prop, redact = true, access = null) => {
+					// Taken first, before any code this description runs could ask the node of the same member (#2093): the
+					// reader's own descriptor ask, which a view forwards once (Rule B), and the engine's check of a view's
+					// answer, which no reader made (see `rulesShared.viewCheckKey`).
+					const proxyAskForward = takeProxyAsk(wrapper, prop);
+					const viewCheck = takeViewCheck(wrapper, prop);
 					// The engine's check of a definition a view just made reads the node's fixed members ungated (#625).
 					const engineCheck = takeInvariantRead(wrapper, prop);
 					// A node a module kept, describing a member through this one, says who it reads for: taken first, before
@@ -4214,24 +4225,15 @@ export function TrapsLayer(Base) {
 					// A node fronting a module's own Proxy answers slothlet's own questions from the route (#2093): its
 					// members are read live, so only the reader's own descriptor ask describes the impl.
 					const moduleProxyNode = moduleProxyRoute(wrapper.____slothletInternal.impl, null) !== null;
-					// The reader's own descriptor ask, forwarded once (Rule B, #2093); every other ask of this node's
-					// descriptor — the engine's check of an answer, a description slothlet makes to decide — is answered
-					// from the node's own state, never from the module's Proxy.
-					const proxyAskForward = moduleProxyNode && takeProxyAsk(wrapper, prop);
 					const implDescriptorOf = () => {
 						if (implDescriptorAsked) return implDescriptor;
 						implDescriptorAsked = true;
-						const viewAsk = rulesShared.viewAsk;
-						if (
-							moduleProxyNode &&
-							!proxyAskForward &&
-							(engineCheck || (viewAsk !== null && viewAsk.key === wrapper && viewAsk.prop === prop))
-						) {
-							// The engine's check of an answer, or a description a view is making to decide about this member:
-							// answered from the node's own state, never from the module's Proxy (#2093). A member the node
-							// holds fixed (the shell was closed over it) is that state: the invariants require the node to
-							// keep reporting it, whoever asks. An ask of another node or member — another reader's, made
-							// inside a trap the view runs — is no part of this answer and gets its own (#2093).
+						if (moduleProxyNode && !proxyAskForward && (engineCheck || viewCheck)) {
+							// The engine's check of an answer: answered from the node's own state, never from the module's Proxy
+							// (#2093), which the reader's own ask already asked once. A member the node holds fixed (the shell was
+							// closed over it) is that state: the invariants require the node to keep reporting it, whoever asks.
+							// Any other ask of the node's descriptor, made by whatever code runs while an answer is made, is that
+							// code's own ask and gets its own answer.
 							const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
 							implDescriptor = fixed && !fixed.configurable ? fixed : null;
 							return implDescriptor;
