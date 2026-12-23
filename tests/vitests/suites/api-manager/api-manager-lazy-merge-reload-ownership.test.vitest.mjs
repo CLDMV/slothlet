@@ -490,3 +490,35 @@ describe.each(["eager", "lazy"])("concurrent adds take their rank in the order t
 		expect(api.h.box.plain).toBe("a");
 	});
 });
+describe.each(["eager", "lazy"])("a replace re-registration stays the live one above a later rank ($mode)", (mode) => {
+	let api;
+	let restoreDebugOutput;
+
+	afterEach(async () => {
+		if (api?.shutdown) await api.shutdown();
+		api = null;
+		restoreDebugOutput?.();
+		restoreDebugOutput = undefined;
+	});
+
+	it("the re-registered module stays current over the module it replaced and a merge ranked between", async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		const dir = rankCase("replace-reregister", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"m1/deep/box.mjs": 'export const plain = "m1";\n',
+			"m2/deep/box.mjs": 'export const plain = "m2";\n',
+			"m4/deep/box.mjs": 'export const plain = "m4";\n'
+		});
+		api = await slothlet({ base: path.join(dir, "base"), mode, runtime: "async", silent: true, api: { collision: { override: true } } });
+		await api.slothlet.api.add("h", path.join(dir, "m1"), { id: "m1", collision: { mode: "replace" } });
+		// m2's rank sits between m1's and m4's, and its merge loses to m1's leaf.
+		await api.slothlet.api.add("h", path.join(dir, "m2"), { id: "m2" });
+		await api.slothlet.api.add("h", path.join(dir, "m4"), { id: "m4", collision: { mode: "replace" } });
+		void api.h.deep.box;
+		// m1's re-registration is what is live now: it moves above m4, whose replace it overwrote. A
+		// stack kept in rank order would report m4 as current with m1's value live.
+		await api.slothlet.reload("m1");
+		expect(api.h.deep.box.plain).toBe("m1");
+		expect([...(api.slothlet.owner.get("h.deep.box.plain") ?? [])].pop()).toBe("m1");
+	});
+});
