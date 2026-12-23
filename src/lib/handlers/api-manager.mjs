@@ -1050,26 +1050,40 @@ export class ApiManager extends ComponentBase {
 	 * @param {object|null} callerWrapper - The executing module's wrapper, or null for host code.
 	 * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight whose content is
 	 *   being checked (see {@link ApiManager#ownsPath}).
+	 * @param {function(): boolean|null} [hostWrite=null] - Asked only where the write would otherwise be refused, and
+	 *   only while a host setter call is live: when it answers true, the write is the host's, made through a setter it
+	 *   writes on the setter's own node, and write rules and the read a write needs do not decide it; ownership and
+	 *   the framework's own keys do. Null decides as for any write.
 	 * @returns {void}
 	 * @throws {SlothletError} `PERMISSION_DENIED` when a write rule denies the write or the module would be refused a read
 	 *   of the member it changes, and `LOOSE_SET_NOT_OWNED` when the path is outside the caller's mount point.
 	 * @public
 	 */
-	assertOwnedWrite(parts, callerWrapper, inFlight = null) {
+	assertOwnedWrite(parts, callerWrapper, inFlight = null, hostWrite = null) {
 		if (!this.frameworkProtected()) return;
+		// A write the host makes through a setter it writes is no module's: no write rule decides it, except where a
+		// built-in rule covers the path (the framework's own namespace and keys). Asked, once, only where the write would be
+		// refused, and before the refusal is reported: a write that goes through emits no `permission:denied`.
+		let hostAnswer = null;
+		const excused =
+			typeof hostWrite === "function"
+				? () =>
+						(hostAnswer ??= !this.slothlet.handlers.permissionManager.coversWrite(ArrayMethods.join(parts, ".")) && hostWrite() === true)
+				: null;
 		if (callerWrapper) {
 			const callerPath = String(callerWrapper.____slothletInternal?.apiPath ?? "");
 			const targetPath = ArrayMethods.join(parts, ".");
 			const runtimeContext = this.slothlet.contextManager?.tryGetContext?.(this.slothlet.instanceID)?.context ?? null;
-			const decision = this.slothlet.handlers.permissionManager.decideWrite(callerPath, targetPath, runtimeContext);
+			const decision = this.slothlet.handlers.permissionManager.decideWrite(callerPath, targetPath, runtimeContext, excused);
 			if (decision === "deny") {
 				throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(`${targetPath}:write`) });
 			}
 			// An allowing write rule grants the write, whatever the module owns — to a module that is still there.
-			if (decision === "grant" && !this.isRemovedCaller(callerWrapper)) return this.#assertWriteAccess(parts, callerWrapper, inFlight);
+			if (decision === "grant" && !this.isRemovedCaller(callerWrapper))
+				return this.#assertWriteAccess(parts, callerWrapper, inFlight, excused);
 		}
 		if (!this.ownershipEnforced() || this.ownsPath(parts, callerWrapper, inFlight)) {
-			if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight);
+			if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight, excused);
 			return;
 		}
 		// The caller has a recorded mount point (or it would own the whole tree), so it has a module; its
@@ -1096,11 +1110,12 @@ export class ApiManager extends ComponentBase {
 	 * @param {object} callerWrapper - The executing module's wrapper.
 	 * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight whose content is being
 	 *   checked: what it registered already is new, not a member it takes over (see {@link ApiManager#ownsPath}).
+	 * @param {function(): boolean|null} [excused=null] - Whether a refusal does not hold the write (see {@link ApiManager#assertOwnedWrite}).
 	 * @returns {void}
 	 * @throws {SlothletError} `PERMISSION_DENIED` when the module would be refused a read of the target.
 	 * @private
 	 */
-	#assertWriteAccess(parts, callerWrapper, inFlight = null) {
+	#assertWriteAccess(parts, callerWrapper, inFlight = null, excused = null) {
 		const permissionManager = this.slothlet.handlers.permissionManager;
 		if (!permissionManager.isEnabled() || parts.length === 0) return;
 		const internal = callerWrapper.____slothletInternal;
@@ -1117,7 +1132,8 @@ export class ApiManager extends ComponentBase {
 			moduleCaller: true,
 			newMember: false,
 			operation: "read",
-			dataMember: dataReadOptions(this.slothlet).dataMember
+			dataMember: dataReadOptions(this.slothlet).dataMember,
+			excused
 		};
 		// With read gating off no rule gates a read of data, so a data member is held to no read rule either.
 		const readGated = permissionManager.isReadGatingEnabled();
@@ -1135,7 +1151,7 @@ export class ApiManager extends ComponentBase {
 		// member of a module's data (`dataMember`, the same test a read beneath the path is held to, #1598). A folder,
 		// a file's own node and a file's default export are not, so their own rules decide a write to a member of
 		// them, as a deny on the exact path of a file does not cover what is beneath it.
-		if (parts.length >= 2 && permissionManager.decideWrite(callerPath, targetPath, runtimeContext) === null) {
+		if (parts.length >= 2 && permissionManager.decideWrite(callerPath, targetPath, runtimeContext, excused) === null) {
 			for (let end = parts.length - 1; end >= 1; end--) {
 				const ancestorParts = copyList(parts, 0, end);
 				const ancestorAt = this.#memberAt(ancestorParts);
@@ -1150,7 +1166,7 @@ export class ApiManager extends ComponentBase {
 							typeof ancestorAt.value === "object" &&
 							(Arrays.isArray(ancestorAt.value) || this.#isPlainObject(ancestorAt.value));
 				if (!ancestorHoldsData) continue;
-				if (permissionManager.decideWrite(callerPath, ancestor, runtimeContext) === "deny") {
+				if (permissionManager.decideWrite(callerPath, ancestor, runtimeContext, excused) === "deny") {
 					throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(`${ancestor}:write`) });
 				}
 			}
@@ -1869,6 +1885,19 @@ export class ApiManager extends ComponentBase {
 		// External code (no callerWrapper) and base-module code (endpoint "." or "") own the whole tree.
 		if (ownedRoot !== null && (!ownedRoot || ownedRoot === ".")) return true;
 		return this.#ownsAt(parts, String(callerWrapper?.____slothletInternal?.moduleID), ownedRoot, inFlight);
+	}
+
+	/**
+	 * Whether a module holds an api path by the registry's record of it alone: as {@link ApiManager#ownsPath}, except that
+	 * the base module, which may write the whole tree, holds only what it loaded, never what another module mounted.
+	 *
+	 * @param {string[]} parts - Segments of the api path.
+	 * @param {object} wrapper - The module's wrapper.
+	 * @returns {boolean} Whether the path is the module's own.
+	 * @public
+	 */
+	holdsPath(parts, wrapper) {
+		return this.#ownsAt(parts, String(wrapper.____slothletInternal?.moduleID), this.#ownedRoot(wrapper));
 	}
 
 	/**

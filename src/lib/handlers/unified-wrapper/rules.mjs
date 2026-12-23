@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T07:55:17-08:00 (1797954917)
+ *	@Last modified time: 2026-12-23T15:13:37-08:00 (1798067617)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -97,6 +97,7 @@ let trustedRootOwn,
 	frameDefiner,
 	calledByHost,
 	hostCodeStart,
+	setterBodyCode,
 	hostStartedByNames,
 	readNearStack,
 	runtime_codeWritersOnStack,
@@ -871,7 +872,9 @@ function assertOwnedWriteAt(wrapper, parts) {
 	if (!slothlet.handlers.apiManager.writeChecked(parts)) return;
 	// The executing call's identity, never the store's own caller field: under the live runtime that field
 	// names whichever call entered last, which is not who is running once calls overlap.
-	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	// While a setter the host writes runs, the stack this identity is read from is kept for the check of its own write.
+	const read = liveHostSetters !== 0 ? { capture: null } : null;
+	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID, read);
 	// Code the live runtime cannot attribute to one of several suspended calls is module code with no
 	// owner to check against: refused, rather than handed the host's standing.
 	if (identity?.unresolved) {
@@ -879,10 +882,13 @@ function assertOwnedWriteAt(wrapper, parts) {
 	}
 	const caller = identity?.currentWrapper;
 	if (!caller) return;
+	// What a setter the host is writing writes on its own node is the host's write: no write rule decides it, and the
+	// ownership and the framework's own keys are checked as for any write (#1516).
+	const hostWrite = read ? () => isHostSetterOwnWrite(slothlet, identity, parts, read.capture) : null;
 	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597).
 	for (let ofIndex = 0, ofList = concatLists([caller], identityCeilings(identity)); ofIndex < ofList.length; ofIndex++) {
 		const writer = ofList[ofIndex];
-		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer);
+		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, writer === caller ? hostWrite : null);
 	}
 	// A function another module handed over to run, which runs none of that module's code (a bound built-in), makes the
 	// write for that module too, which has to be allowed it.
@@ -905,6 +911,75 @@ const rulesShared = {
 	describingAsHeld: null,
 	handedEntry: null
 };
+
+/**
+ * The host's setter calls whose body is running now, by the call record the body runs in (#1516).
+ * @type {WeakMap<object, {record: object|null, store: object|null, wrapper: object, parts: string[], live: boolean, handoff: Function|null}>}
+ * @private
+ */
+const HOST_SETTER_MARKS = new WeakMap();
+
+/** How many host setter calls are live right now, in every instance: none means no write needs the check. */
+let liveHostSetters = 0;
+
+/**
+ * Whether the write at `parts` is one the setter the host is writing makes on its own node, from the setter body's own
+ * code, in the call record and store the body runs in.
+ * @param {object} slothlet - The instance the write is made in.
+ * @param {object} identity - The executing identity.
+ * @param {string[]} parts - Segments of the api path changed.
+ * @param {Iterable<object>|null} [capture=null] - The capture of the stack the identity was read from, taken for this same write.
+ * @returns {boolean} True when the host's write is making it.
+ * @private
+ */
+function isHostSetterOwnWrite(slothlet, identity, parts, capture = null) {
+	if (liveHostSetters === 0) return false;
+	const record = identity.record;
+	if (!record) return false;
+	const mark = WeakMapMethods.get(HOST_SETTER_MARKS, record);
+	if (mark === undefined || !mark.live) return false;
+	if (!identity.currentWrapper || makerOf(identity.currentWrapper) !== makerOf(mark.wrapper)) return false;
+	if (identityCeilings(identity).length !== 0) return false;
+	if (mark.wrapper.____slothlet !== slothlet) return false;
+	if (slothlet.contextManager?.tryGetContext?.(slothlet.instanceID) !== mark.store) return false;
+	if (mark.parts.length === 0 || parts.length < mark.parts.length) return false;
+	for (let index = 0; index < mark.parts.length; index++) if (parts[index] !== mark.parts[index]) return false;
+	const maker = makerOf(mark.wrapper);
+	// Both walks below read the same stack: the capture this write's identity was read from (or one read here), and, where
+	// it ends before a walk does, one full read that the second walk takes from the first.
+	const shared = { full: null };
+	let near = capture;
+	try {
+		near ??= readNearStack();
+	} catch {
+		// The stack cannot be read with slothlet's own formatter: the write is not taken for the host's.
+		return false;
+	}
+	// A setter the host defined on the node: its body is the host's own code, with no module's code anywhere on the stack.
+	if (hostCodeStart(slothlet.instanceID, near, shared) === true) return true;
+	return (
+		slothlet.handlers.apiManager.holdsPath(parts, mark.wrapper) &&
+		setterBodyCode(slothlet.instanceID, (leaf) => leaf.____slothlet === slothlet && makerOf(leaf) === maker, near, shared)
+	);
+}
+
+/**
+ * What {@link ApiManager#assertOwnedWrite} asks before it refuses the executing module a change to a built-in data object
+ * (a `Map`, a `Date`) it holds through a view, as a run hands it one: whether the setter the host is writing makes it.
+ * @param {object} slothlet - The instance the change is made in.
+ * @param {object} writer - The module the change is checked for.
+ * @param {string[]} parts - Segments of the api path changed.
+ * @returns {function(): boolean|null} The question, or null when no setter the host writes is running.
+ * @private
+ */
+function hostSetterWriteOf(slothlet, writer, parts) {
+	if (liveHostSetters === 0) return null;
+	return () => {
+		const read = { capture: null };
+		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID, read);
+		return identity?.currentWrapper === writer && isHostSetterOwnWrite(slothlet, identity, parts, read.capture);
+	};
+}
 
 /**
  * The access a node a module kept is making through a getter of the node it stands for, while it makes it: that node,
@@ -1665,6 +1740,25 @@ function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = r
 	// every other module importing the helper.
 	if (held && definer.callers?.length) held.ceiling = Reflect.apply(combineCeilings, undefined, definer.callers);
 	return leaf;
+}
+
+/**
+ * Whether the host's own code is what runs now, with rules on that could refuse a module what the host may do. Code nothing
+ * can be told of (a file several running instances hold, a script that only has a module's file name) is not the host's:
+ * it keeps its module's answers, and asking refuses nothing.
+ * @param {object} slothlet - The instance.
+ * @param {object|undefined|null} [identityRead=null] - The caller identity read a moment before, in the same synchronous flow
+ *   (see {@link hostRunDefiner}).
+ * @returns {boolean} True for the host's own code.
+ * @private
+ */
+function startedByHost(slothlet, identityRead = null) {
+	if (!slothlet.handlers?.permissionManager?.isEnabled?.()) return false;
+	try {
+		return !hostRunDefiner(slothlet, false, null, null, identityRead);
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -3223,6 +3317,7 @@ export function RulesLayer(Base) {
 					registerRunView,
 					refuseWriteWithoutStanding,
 					assertReaderWrite,
+					hostSetterWriteOf,
 					FRAMEWORK_MEMBER_NAMES,
 					FRAMEWORK_VIEW_TARGETS,
 					registerFrameworkMember,
@@ -3356,6 +3451,7 @@ export function RulesLayer(Base) {
 					frameDefiner = methods.uw.frameDefiner;
 					calledByHost = methods.uw.calledByHost;
 					hostCodeStart = methods.uw.hostCodeStart;
+					setterBodyCode = methods.uw.setterBodyCode;
 					hostStartedByNames = methods.uw.hostStartedByNames;
 					readNearStack = methods.uw.readNearStack;
 					handedLeafFunctions = methods.uw.handedLeafFunctions;
@@ -3450,9 +3546,78 @@ export function RulesLayer(Base) {
 					if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
 					else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
 				}
+				// A setter the host writes (no module's code on the stack) makes its own node's writes as the host (#1516).
+				// On some routes the accessor this run runs is an adopted half, and its body runs one record deeper, with
+				// the node as reader — a test here would not see it. The record the host's setter body runs in carries a
+				// pending handoff (the original the half will run): the first accessor run entered while that body runs
+				// takes the handoff out, whatever happens next. Between the host's entry and that call only slothlet's own
+				// code runs — the wrapper, the adopted closure, `runAsReceiver`, which only compares identities and checks
+				// `typeof` — so no module code can take it, and the body's own run (whose mark has no handoff left) is the
+				// only one that becomes the host's. A recursion through the descriptor from the body is a fresh accessor
+				// run from a record with no pending handoff, and stays the module's (#1516).
+				const instanceID = wrapper.____slothlet.instanceID;
+				let handed = false;
+				if (liveHostSetters !== 0 && reader?.record) {
+					const from = WeakMapMethods.get(HOST_SETTER_MARKS, reader.record);
+					if (from !== undefined && from.handoff !== null) {
+						const pass = from.handoff;
+						from.handoff = null;
+						handed =
+							pass === accessor &&
+							from.live &&
+							from.wrapper === wrapper &&
+							reader.currentWrapper === wrapper &&
+							contextManager.tryGetContext?.(instanceID) === from.store;
+					}
+				}
+				const hostWrites =
+					handed ||
+					(args.length > 0 &&
+						!kept &&
+						!reader?.unresolved &&
+						!reader?.currentWrapper &&
+						startedByHost(wrapper.____slothlet, accessorReader === undefined ? reader : null));
+				let ownRun = accessor;
+				if (hostWrites) {
+					// The body runs in one call record of its own — the one the context manager makes when the call enters —
+					// and the mark goes on that record: a write is the host's only while the code making it executes in that
+					// record and store, the frames say it is the setter module's own, and the body's synchronous part is
+					// still running (see `isHostSetterOwnWrite`). Nothing is shared across the instance and nothing is
+					// cleared, so only the one exact call ever matches (#1516).
+					const mark = {
+						record: null,
+						store: null,
+						wrapper,
+						parts: filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), Boolean),
+						live: true,
+						handoff: WeakMapMethods.get(ADOPTED_ACCESSORS, accessor) ?? null
+					};
+					ownRun = function slothlet_hostSetter(...given) {
+						// Read as the body's first line, before anything of the body's runs: the record executing now is the
+						// call the body runs as, and only that one is marked (a nested accessor run already made its own).
+						const record = contextManager.executingRecord?.(instanceID) ?? null;
+						if (record !== null && record.wrapper === wrapper) {
+							mark.record = record;
+							mark.store = contextManager.tryGetContext?.(instanceID) ?? null;
+							WeakMapMethods.set(HOST_SETTER_MARKS, mark.record, mark);
+							liveHostSetters++;
+						}
+						try {
+							return Reflect.apply(accessor, this, given);
+						} finally {
+							// The synchronous part is done — on a throw too. The mark dies here: a write after an `await`, in
+							// a timer or from a closure kept and called later, is the module's (#1516).
+							mark.live = false;
+							if (mark.record !== null) {
+								WeakMapMethods.delete(HOST_SETTER_MARKS, mark.record);
+								liveHostSetters--;
+							}
+						}
+					};
+				}
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
-				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
-				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
+				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, ownRun, thisArg, args, attribute, true);
+				return runAsMaker(wrapper, ownRun, thisArg, args, attribute, true);
 			}
 
 			/**

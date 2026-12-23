@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T16:04:57-08:00 (1797984297)
+ *	@Last modified time: 2026-12-23T10:00:10-08:00 (1798048810)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4165,6 +4165,17 @@ export class AsyncContextManager {
 	}
 
 	/**
+	 * The call record executing in this instance's flow right now, read without resolving who is calling (#1516).
+	 * @param {string} instanceID - The instance.
+	 * @returns {object|null} The record, or null.
+	 * @internal
+	 */
+	executingRecord(instanceID) {
+		const store = this.tryGetContext(instanceID);
+		return store ? this.#recordOf(store) : null;
+	}
+
+	/**
 	 * Resolve the caller identity for the executing async flow.
 	 *
 	 * Counterpart to the live manager's accessor of the same name, so enforcement can ask for
@@ -4178,15 +4189,16 @@ export class AsyncContextManager {
 	 *   instance's own store reports no caller for that nested boot (base store has none) while still
 	 *   returning the real caller when this instance's own flow is active (#290). Omit for the legacy
 	 *   "active flow caller" behavior.
+	 * @param {{capture: Iterable<object>|null}|null} [told=null] - Told, as `capture`, the capture of the stack the answer was read from, for a reader at this same point.
 	 * @returns {{currentWrapper: object, callerWrapper: object, made: boolean}|undefined} Identity (`made` when the call
 	 *   runs code a module made and handed out), or undefined
 	 *   when there is no active context.
 	 * @public
 	 */
-	getCallerIdentity(instanceID) {
+	getCallerIdentity(instanceID, told = null) {
 		const store = this.tryGetContext(instanceID);
 		if (!store) return undefined;
-		const identity = this.#identityOf(store);
+		const identity = this.#identityOf(store, told);
 		// Code no call accounts for (#597): no caller, unresolved, as the live manager answers it.
 		if (identity.unaccounted) return { currentWrapper: null, callerWrapper: store.callerWrapper, unresolved: true, unaccounted: true };
 		// Code a file started while it loaded whose module cannot be found: no caller, and not the host.
@@ -4219,10 +4231,11 @@ export class AsyncContextManager {
 	 * above it and that code is what is running — the supplier, with the call as its ceiling (#597).
 	 *
 	 * @param {object} store - A context store.
+	 * @param {{capture: Iterable<object>|null}|null} [told=null] - Told, as `capture`, the capture of the stack the answer was read from, for a reader at this same point.
 	 * @returns {{currentWrapper: object|undefined, ceiling: object|undefined}} The identity.
 	 * @private
 	 */
-	#identityOf(store) {
+	#identityOf(store, told = null) {
 		const record = this.#recordOf(store);
 		if (!record) {
 			// The store of a file's load (#726) while the file's module cannot be found: its code is no one's.
@@ -4235,7 +4248,7 @@ export class AsyncContextManager {
 		// was told, and the code runs as far as that leaf may, whatever the stack says now (a job of the leaf's, with no
 		// frame of the leaf's below it).
 		if (store[HOST_CALLED] === true) return { currentWrapper: record.wrapper, ceiling: record.ceiling ?? undefined };
-		const supplier = resolveSupplier(record);
+		const supplier = resolveSupplier(record, null, told);
 		// Code no call accounts for: no caller, and unresolved, so only a node a module kept can settle it, as that
 		// module (#597, #661), as the live manager answers it.
 		// Code that is accounted for and refused (a leaf's own function entered by a caller that may not call it).

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-23T15:13:37-08:00 (1798067617)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -836,6 +836,20 @@ function* runtime_keptFrames(held, callSites, budget) {
  */
 function runtime_walkOf(frames) {
 	return !Arrays.isArray(frames) && typeof frames.kept === "function" ? frames.kept() : framesOf(frames);
+}
+
+/**
+ * The walk of a reader that passes over slothlet's own frames by where they are and what they enter: the capture's lean
+ * frames, converted afresh for this one walk, or, when the capture is kept for another reader of the same write (`read`),
+ * the frames converted once for both (see {@link runtime_walkOf}).
+ * @param {Iterable<object>} frames - A capture, or an array of frames.
+ * @param {{capture: Iterable<object>|null}|null} read - Set when the capture is passed on to another reader of the same write.
+ * @returns {Iterable<object>} The frames.
+ * @private
+ */
+function runtime_leanWalk(frames, read) {
+	if (read) return runtime_walkOf(frames);
+	return framesOf(!Arrays.isArray(frames) && typeof frames.lean === "function" ? frames.lean() : frames);
 }
 
 /**
@@ -3012,12 +3026,13 @@ function supplierChainCeiling(record) {
  * @param {Iterable<object>|null} [capture=null] - A capture of the stack taken at this same point, inside slothlet's own
  *   code, by a caller that read it already: read first instead of a capture of its own (see
  *   runtime_foreignCodeRunning).
+ * @param {{capture: Iterable<object>|null}|null} [read=null] - Told, as `capture`, the capture of the stack the answer was read from, for a reader at this same point.
  * @returns {{wrapper: object, ceiling: object|ReadonlyArray<object>}|{unaccounted: true}|null} The supplier's wrapper and
  *   the ceiling it runs under when it is a call above the leaf, `{unaccounted: true}` for code no call accounts for,
  *   otherwise null (the leaf's own code is running).
  * @internal
  */
-function resolveSupplier(record, capture = null) {
+function resolveSupplier(record, capture = null, read = null) {
 	// Code a file started while it loaded: its module is the caller, and the code doing the access is told by its frames.
 	if (record?.topLevel)
 		return WeakSetMethods.has(trustedRootOwn.genuineWrappers, record.wrapper) && runtime_guardsForeignCode(record)
@@ -3026,18 +3041,18 @@ function resolveSupplier(record, capture = null) {
 	// Code a module handed out, run through the stand-in recording its definer: the stack names the definer wherever it
 	// can, and the record stands only where it cannot (#726).
 	if (record?.made && WeakSetMethods.has(trustedRootOwn.genuineWrappers, record.wrapper) && runtime_guardsForeignCode(record)) {
-		const told = runtime_madeCodeDefiner(record);
+		const told = runtime_madeCodeDefiner(record, read);
 		if (told !== undefined) return told;
 	}
 	if (!record?.flagged)
 		return runtime_guardsForeignCode(record) && WeakSetMethods.has(trustedRootOwn.genuineWrappers, record.wrapper)
-			? runtime_foreignCodeRunning(record, capture)
+			? runtime_foreignCodeRunning(record, capture, read)
 			: null;
 	const leaf = record.wrapper;
 	if (!WeakSetMethods.has(trustedRootOwn.genuineWrappers, leaf)) return null;
 	if (!record.parent?.wrapper) {
 		if (record.unaccountedCaller) return runtime_unaccountedInside(record);
-		return runtime_guardsForeignCode(record) ? runtime_foreignCodeRunning(record, capture) : null;
+		return runtime_guardsForeignCode(record) ? runtime_foreignCodeRunning(record, capture, read) : null;
 	}
 	const chain = [];
 	const seen = setFrom([leaf]);
@@ -3071,7 +3086,7 @@ function resolveSupplier(record, capture = null) {
 	// running inside it is still told by its frames (#726).
 	if (!fallback) {
 		if (record.unaccountedCaller) return runtime_unaccountedInside(record);
-		return runtime_guardsForeignCode(record) ? runtime_foreignCodeRunning(record, capture) : null;
+		return runtime_guardsForeignCode(record) ? runtime_foreignCodeRunning(record, capture, read) : null;
 	}
 	// Any other leaf with no file of its own (a node a module made): none of the code running inside it can be told to be
 	// its own.
@@ -3636,16 +3651,18 @@ function runtime_outerHelperModules(frames, index, slothlet) {
  * (evaluated code, a package's or the host's own, a frame past the stand-in's entry), the stack cannot tell, and the
  * stand-in's record is read as before.
  * @param {{wrapper: object, ceiling?: object|null}} record - The stand-in's call.
+ * @param {{capture: Iterable<object>|null}|null} [read=null] - Told, as `capture`, the capture of the stack the answer was read from, for a reader at this same point.
  * @returns {{wrapper: object, ceiling: object|ReadonlyArray<object>|null}|null|undefined} The definer the stack names,
  *   null when it is the recorded one, or undefined when the stack cannot tell.
  * @private
  */
-function runtime_madeCodeDefiner(record) {
+function runtime_madeCodeDefiner(record, read = null) {
 	const recorded = record.wrapper;
 	const frames = runtime_captureFrames(24);
+	if (read) read.capture = frames;
 	let index = -1;
 	// Slothlet's own frames are passed over by their path, the script they run in, and what they enter, so they are read no further.
-	for (const frame of framesOf(!Arrays.isArray(frames) && typeof frames.lean === "function" ? frames.lean() : frames)) {
+	for (const frame of framesOf(runtime_leanWalk(frames, read))) {
 		index++;
 		if (isFrameworkPath(frame.path) && !frame.evaluated) {
 			if (frame.enter) return undefined;
@@ -6054,12 +6071,14 @@ function runtime_isScopeOverride(frame) {
  * @param {string} instanceID - The instance.
  * @param {Iterable<object>|null} [stack=null] - The stack as read a moment before in the same step (see `stack` in
  *   {@link runningOutsideFlow}); read here when none is handed in.
+ * @param {{full: Iterable<object>|null}|null} [shared=null] - Where the full read goes when the capture ends too soon, and
+ *   where one a reader of the same decision made already is taken from, so a decision reads the stack in full once.
  * @returns {true|{caller: object|null}} `true` for the host's own code. Otherwise `caller`: for host code a module's
  *   code called, the leaf whose code called it (null when no single leaf stands for that code), and null for a module's
  *   code, evaluated code, code inside a call slothlet entered, and when the frames say nothing or cannot be read in full.
  * @internal
  */
-function hostCodeStart(instanceID, stack = null) {
+function hostCodeStart(instanceID, stack = null, shared = null) {
 	const none = { caller: null };
 	const reference = MapMethods.get(LIVE_INSTANCES, instanceID);
 	const slothlet = reference ? WeakRefMethods.deref(reference) : null;
@@ -6088,7 +6107,7 @@ function hostCodeStart(instanceID, stack = null) {
 		leaves?.length > 1 ? runtime_narrowToLeaf(leaves, frame, runtime_framesAfter(frames, index)) : leaves;
 	let index = -1;
 	// Nearly always a few frames settle it: the walk stops at the first frame that does, and only one that reaches the end
-	// of a capture cut off goes on in the stack read in full, from the frame after the last one read.
+	// of a capture cut off goes again over the stack read in full.
 	let steps = runtime_walkOf(frames);
 	for (;;) {
 		for (const frame of framesOf(steps)) {
@@ -6151,13 +6170,20 @@ function hostCodeStart(instanceID, stack = null) {
 		}
 		if (!frames.truncated) break;
 		try {
-			frames = runtime_captureFrames(Infinity);
+			frames = runtime_fullFrames(shared);
 		} catch {
 			// Read a moment before, so it can only fail where the settings were changed between: not taken for the host's.
 			return none;
 		}
 		if (frames.truncated) return none;
-		steps = runtime_framesAfter(frames, index);
+		// The walk starts again on the full read: a capture handed in was taken at another call, so a frame's place in it
+		// is not its place in this read, and the frames after the last one read cannot be told by that count.
+		host = false;
+		override = null;
+		helper = null;
+		calling = false;
+		index = -1;
+		steps = runtime_walkOf(frames);
 	}
 	if (override !== null) return override;
 	// The helper's own code the host's frame followed, with no module's code further out (a module's frame would have
@@ -6165,6 +6191,55 @@ function hostCodeStart(instanceID, stack = null) {
 	// runtime_leafOfHelper), and the caller of this read runs it on the same frames (see hostRunDefiner).
 	if (host && helper !== null) return none;
 	return host ? true : none;
+}
+
+/**
+ * The whole stack, read once for the readers of one decision: the first that needs it reads it, and the others of the
+ * same decision take that read.
+ * @param {{full: Iterable<object>|null}|null} shared - The decision's holder, or null for a read of its own.
+ * @returns {Iterable<object>} The frames.
+ * @throws {SlothletError} PERMISSION_DENIED when the stack cannot be read with slothlet's own formatter.
+ * @private
+ */
+function runtime_fullFrames(shared) {
+	if (shared === null) return runtime_captureFrames(Infinity);
+	shared.full ??= runtime_captureFrames(Infinity);
+	return shared.full;
+}
+
+/**
+ * Whether every frame between here and the innermost call slothlet entered is code of the setter's own module (#1516).
+ * @param {string} instanceID - The instance.
+ * @param {function(object): boolean} isOwnLeaf - Whether a leaf is one of the setter's module's.
+ * @param {Iterable<object>|null} [capture=null] - The capture the identity of this same write was read from: the frames further
+ *   out than the write's check are the same in it. Its own capture is read when there is none, or when it ends too soon.
+ * @param {{full: Iterable<object>|null}|null} [shared=null] - As for {@link hostCodeStart}: the full read of this decision.
+ * @returns {boolean} True when the code writing is the setter body's own.
+ * @internal
+ */
+function setterBodyCode(instanceID, isOwnLeaf, capture = null, shared = null) {
+	// Every frame out to the entered call answers; undefined when the capture ends before it.
+	const decide = (frames) => {
+		let seenOwn = false;
+		for (const frame of framesOf(runtime_walkOf(frames))) {
+			if (isFrameworkPath(frame.path) && !frame.evaluated) {
+				if (frame.enter) return seenOwn;
+				continue;
+			}
+			if (StringMethods.startsWith(frame.path, "node:")) return false;
+			if (frame.evaluated || isForeignScript(frame) || runtime_leafFileCopyOf(frame) !== null) return false;
+			const leaves = runtime_leavesAtLocation(frame.path, frame.line, instanceID, frame.location ?? null);
+			if (!leaves?.length) return false;
+			for (let i = 0; i < leaves.length; i++) if (!isOwnLeaf(leaves[i])) return false;
+			seenOwn = true;
+		}
+		return frames.truncated ? undefined : false;
+	};
+	try {
+		return decide(capture ?? runtime_captureFrames(NEAR_FRAMES)) ?? decide(runtime_fullFrames(shared)) ?? false;
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -8090,11 +8165,12 @@ const SINGLE_PLACERS = new WeakMap();
  * @param {Iterable<object>|null} [capture=null] - A capture already taken at this same point, inside slothlet's own code
  *   (the live runtime's, placing a waiting call): read in place of the first, short one. Only slothlet's own frames on
  *   top differ, and those are passed over, so it reads the same frames the short one would, a few further out at most.
+ * @param {{capture: Iterable<object>|null}|null} [read=null] - Told, as `capture`, the capture of the stack the answer was read from, for a reader at this same point.
  * @returns {{wrapper: object, ceiling: object|ReadonlyArray<object>}|{unaccounted: true}|null} The leaf whose code it is
  *   and its ceiling, unaccounted code, or null when the leaf's own code (or the host's) is running.
  * @private
  */
-function runtime_foreignCodeRunning(record, capture = null) {
+function runtime_foreignCodeRunning(record, capture = null, read = null) {
 	const leaf = record.wrapper;
 	const description = describeCall(leaf);
 	if (!description.filePath) return null;
@@ -8132,7 +8208,7 @@ function runtime_foreignCodeRunning(record, capture = null) {
 		let builtinSince = false;
 		let index = -1;
 		// Slothlet's own frames are passed over by their path, the script they run in, and what they enter, so they are read no further.
-		for (const frame of framesOf(!Arrays.isArray(frames) && typeof frames.lean === "function" ? frames.lean() : frames)) {
+		for (const frame of framesOf(runtime_leanWalk(frames, read))) {
 			index++;
 			if (isFrameworkPath(frame.path) && !frame.evaluated) {
 				if (frame.enter) return null;
@@ -8180,6 +8256,7 @@ function runtime_foreignCodeRunning(record, capture = null) {
 	// Both are read at this same point, so the short one's frames are the full one's first frames, and what they decide
 	// is what the full capture would decide.
 	const near = capture ?? runtime_captureFrames(NEAR_FRAMES);
+	if (read) read.capture = near;
 	const settled = decide(near, !near.truncated);
 	if (settled !== undefined || !near.truncated) return settled ?? null;
 	const full = decide(runtime_captureFrames(48), true);
@@ -8492,6 +8569,7 @@ export function internals(consumer) {
 		pendingLoadAtStack,
 		hostCodeRunning,
 		hostCodeStart,
+		setterBodyCode,
 		hostStartedByNames,
 		makingLeaf,
 		microtaskMadeByNode,
