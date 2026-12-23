@@ -28,7 +28,14 @@ import { segmentsOf } from "#helpers/segments";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter } from "#helpers/platform";
-import { isCompositionLayer, isRevokedProxy, layerMethodOriginal, layerMethodShown, layerUnderlying, VALUE_REVOKED } from "#helpers/composition";
+import {
+	isCompositionLayer,
+	isRevokedProxy,
+	layerMethodOriginal,
+	layerMethodShown,
+	layerUnderlying,
+	VALUE_REVOKED
+} from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
