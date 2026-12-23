@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T06:47:15-08:00 (1796050035)
+ *	@Last modified time: 2026-12-13T20:47:52-08:00 (1797223672)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,8 +18,10 @@
  * @description
  * A versioned node answers for every version registered at its path, so it lists the union of their members and stays
  * open to new ones: it can't hold the invariants a closed object must keep. `Object.preventExtensions`, `Object.seal`
- * and `Object.freeze` are refused on it (a `TypeError`, and `Reflect.preventExtensions` answers `false`), and the node
- * keeps working afterwards: its keys, descriptors and definitions answer as before.
+ * and `Object.freeze` are still refused on it: the closing consults the structure-close gate (the option-off refusal
+ * is pinned by `versioning-dispatcher-close-refusal`), and with the gate open the dispatcher's own trap answers
+ * `false`, so the host gets the engine's `TypeError` and `Reflect.preventExtensions` answers `false`. The node keeps
+ * working afterwards: its keys, descriptors and definitions answer as before.
  * @module tests/vitests/suites/versioning/versioning-dispatcher-close
  */
 
@@ -35,7 +37,7 @@ const BASE = TEST_DIRS.API_TEST_VERSIONED;
  * @returns {Promise<object>} The api.
  */
 async function makeApi(config) {
-	const api = await slothlet({ ...config, base: `${BASE}/callers` });
+	const api = await slothlet({ ...config, base: `${BASE}/callers`, api: { mutations: { freeze: true } } });
 	await api.slothlet.api.add("auth", `${BASE}/v1`, { version: { tag: "v1", default: true } });
 	await api.slothlet.api.add("auth", `${BASE}/v2`, { version: { tag: "v2" } });
 	return api;
