@@ -835,14 +835,17 @@ export class ApiManager extends ComponentBase {
 			}
 		};
 		await load(parts);
-		if (dir === null || parts.length === 0) return null;
+		// A root-level add has no mount path to load and no transparent folder to match, but its own
+		// top-level files still collide with existing lazy nodes at their paths (a file named like a
+		// base's lazy root folder), so the scan and the files loop run for it too.
+		if (dir === null) return null;
 		const structure = await this.slothlet.processors.loader.scanDirectory(dir, {
 			maxDepth: this.slothlet.config.depth,
 			fileFilter: scanOptions.fileFilter,
 			hidden: scanOptions.hidden
 		});
 		const sanitize = this.slothlet.helpers.sanitize;
-		const mountName = parts[parts.length - 1];
+		const mountName = parts.length === 0 ? null : parts[parts.length - 1];
 		const walk = async (level, path) => {
 			// A file in the add named like an existing lazy folder collides with it: the build registers
 			// the file's leaf first, so the existing folder loads before it, the way eager has it (#2139).
@@ -858,7 +861,7 @@ export class ApiManager extends ComponentBase {
 		};
 		for (let index = 0; index < structure.directories.length; index++) {
 			const top = structure.directories[index];
-			if (sanitize.sanitizePropertyName(top.name) === mountName) await walk(top.children, parts);
+			if (mountName !== null && sanitize.sanitizePropertyName(top.name) === mountName) await walk(top.children, parts);
 		}
 		// The mount's own top-level files too: one named like an existing lazy folder collides with it.
 		for (let index = 0; index < structure.files.length; index++) {
@@ -3863,9 +3866,9 @@ export class ApiManager extends ComponentBase {
 		for (let ofIndex = 0, ofList = mapEntriesToArray(ownership.moduleMounts); ofIndex < ofList.length; ofIndex++) {
 			const ofEntry = ofList[ofIndex],
 				id = ofEntry[0],
-				mounts = ofEntry[1];
+				record = ofEntry[1];
 			if (onlyModuleID !== null && id !== onlyModuleID) continue;
-			for (let ofIndex = 0, ofList = setToArray(mounts); ofIndex < ofList.length; ofIndex++) {
+			for (let ofIndex = 0, ofList = setToArray(record.endpoints); ofIndex < ofList.length; ofIndex++) {
 				const mount = ofList[ofIndex];
 				if (mount === "." || mount === "" || (mount !== path && !StringMethods.startsWith(mount, `${path}.`))) continue;
 				this.#releaseMount(id, mount, recordHistory);
