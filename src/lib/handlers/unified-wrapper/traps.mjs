@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T21:03:23-08:00 (1798002203)
+ *	@Last modified time: 2026-12-22T21:29:04-08:00 (1798003744)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2033,17 +2033,6 @@ export function TrapsLayer(Base) {
 				defineProxyInspect(wrapper, proxyTarget);
 
 				/**
-				 * @private
-				 * @param {Object} target - Proxy target (wrapper)
-				 * @param {string|symbol} prop - Property name
-				 * @param {Object} receiver - Proxy receiver
-				 * @returns {unknown} Resolved property value
-				 *
-				 * @description
-				 * Resolves properties from wrapper properties (children), impl values, or target properties.
-				 * Filters internal properties (starting with _ or __) from external access.
-				 */
-				/**
 				 * A kept write replays on the node's first touch (#1937): a read, an `in`, a listing or a write of a lazy
 				 * node a reload kept writes on puts them back before the touch answers. A framework-reserved key is the
 				 * framework's own read of the node, no touch of a member.
@@ -2055,6 +2044,16 @@ export function TrapsLayer(Base) {
 					if (!isFrameworkReservedKey(prop)) wrapper.___touchKeptWrites?.();
 				};
 
+				/**
+				 * @param {Object} target - Proxy target (wrapper)
+				 * @param {string|symbol} prop - Property name
+				 * @param {Object} receiver - Proxy receiver
+				 * @returns {unknown} Resolved property value
+				 *
+				 * @description
+				 * Resolves properties from wrapper properties (children), impl values, or target properties.
+				 * Filters internal properties (starting with _ or __) from external access.
+				 */
 				const getTrap = (target, prop, ____receiver, access = null) => {
 					// The wrapper's internal record, read once for this call: the wrapper holds the same record for its whole life.
 					const wrapperInternal = wrapper.____slothletInternal;
