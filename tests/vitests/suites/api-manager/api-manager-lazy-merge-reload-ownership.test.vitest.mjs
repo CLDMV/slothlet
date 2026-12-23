@@ -456,3 +456,37 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		expect(api.h.box.plain).toBe(collision === "merge" ? "b" : "a2");
 	});
 });
+
+describe.each(["eager", "lazy"])("concurrent adds take their rank in the order they start ($mode)", (mode) => {
+	let api;
+	let restoreDebugOutput;
+
+	afterEach(async () => {
+		if (api?.shutdown) await api.shutdown();
+		api = null;
+		restoreDebugOutput?.();
+		restoreDebugOutput = undefined;
+	});
+
+	it("the first add to start owns the leaf the merge keeps, and reloading it places its value", async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		const dir = rankCase("concurrent-adds", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"a/box.mjs": 'await new Promise((resolve) => setTimeout(resolve, 50));\nexport const plain = "a";\n',
+			"b/box.mjs": 'export const plain = "b";\n',
+			"c/box.mjs": 'export const plain = "c";\n'
+		});
+		api = await slothlet({ base: path.join(dir, "base"), mode, runtime: "async", silent: true });
+		// Adds are not serialized: all three run at once. a starts first and takes the first number,
+		// so it is the current owner at the leaf even though b and c finish loading first; reloading a
+		// places its value as the merge's own.
+		await Promise.all([
+			api.slothlet.api.add("h", path.join(dir, "a"), { id: "a" }),
+			api.slothlet.api.add("h", path.join(dir, "b"), { id: "b" }),
+			api.slothlet.api.add("h", path.join(dir, "c"), { id: "c" })
+		]);
+		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe("a");
+		await api.slothlet.reload("a");
+		expect(api.h.box.plain).toBe("a");
+	});
+});
