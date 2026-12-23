@@ -4172,6 +4172,15 @@ const DROPPED_CONTENT = new WeakMap();
 const HELD_NODES = new WeakMap();
 
 /**
+ * What the content a node standing for what a run held was made from stands for (see `savedMember` and
+ * {@link droppedContent}): the node the instance dropped, or the object the instance replaced. A run's changes to that
+ * node or object are kept by it (see `holderOf`), and the node made for its content is the same object to the run.
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const HELD_FOR = new WeakMap();
+
+/**
  * What a node the instance dropped held when a run started, as a plain object: the members its saved version holds,
  * a child node among them as the object its own saved version makes. A dropped node keeps nothing of its own to read,
  * so this is the content its path stood for.
@@ -4198,6 +4207,7 @@ function droppedContent(run, node, snap, depth = 0) {
 	if (made !== undefined) return made;
 	made = {};
 	WeakMapMethods.set(ofRun, cacheKey, made);
+	WeakMapMethods.set(HELD_FOR, made, wrapper);
 	// The file each member node was built from, by member, as a lazy folder's node records it: the content stands for nodes
 	// that are gone, and a node built for a member of it runs from the file the member's node did, not the folder's.
 	const childFilePaths = {};
@@ -4468,6 +4478,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// object, a change goes with the object wherever a key or a variable holds it, as plain JS keeps one object.
 		entries: new Map(),
 		objectEntries: new WeakMap(),
+		// the object a node the run keeps changes by fronts → that node (see heldHolder)
+		fronting: new WeakMap(),
 		// Whether the run kept a change through a key other than the object's own path (see untouched).
 		aliased: false,
 		// the changes, in the order made
@@ -4592,7 +4604,40 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		while (base !== null && (typeof base === "object" || typeof base === "function") && WeakMapMethods.has(RUN_VIEW_REALS, base))
 			base = unwrapSelfView(WeakMapMethods.get(RUN_VIEW_REALS, base));
 		if (base === null || (typeof base !== "object" && typeof base !== "function") || isLazyStandIn(base)) return keyOf(parts);
-		return nodeWrapperOf(base) ?? base;
+		const wrapper = nodeWrapperOf(base);
+		return wrapper !== null && wrapper !== undefined && wrapper.____slothletInternal.heldNode === true
+			? heldHolder(wrapper)
+			: (wrapper ?? base);
+	};
+	/**
+	 * What a node made to stand for what the run held (see savedMember) is to the run: the node the instance dropped or the
+	 * object it replaced, which the content the node was made from stands for (see HELD_FOR), or the node of the run's
+	 * that fronted the object the held node was made from (see run.fronting). The run's changes are kept by it, the same
+	 * before the instance replaced it and after.
+	 * @param {object} wrapper - The held node's wrapper.
+	 * @returns {object} The holder.
+	 */
+	const heldHolder = (wrapper) => {
+		const source = wrapper.____slothletInternal.sourceValue;
+		if (source === null || typeof source !== "object") return wrapper;
+		const stood = WeakMapMethods.get(HELD_FOR, source);
+		if (stood !== undefined) return stood;
+		for (let at = run; at !== null && at !== undefined; at = at.parent) {
+			const front = WeakMapMethods.get(at.fronting, source);
+			if (front !== undefined) return front;
+		}
+		return source;
+	};
+	/**
+	 * Note the object a node the run keeps changes by fronts (see heldHolder).
+	 * @param {object|string} holder - The holder.
+	 * @returns {void}
+	 */
+	const noteFronting = (holder) => {
+		if (typeof holder === "string") return;
+		const source = holder.____slothletInternal?.sourceValue;
+		if (source !== null && typeof source === "object" && !WeakMapMethods.has(run.fronting, source))
+			WeakMapMethods.set(run.fronting, source, holder);
 	};
 	/**
 	 * Whether a holder is reached at a path other than its own: a node reached through a key, or any object the run keeps
@@ -4697,7 +4742,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	const keep = (parts, prop, change, holder = keyOf(parts)) => {
 		if (change.parts) {
 			const moved = listCopy(change.parts, 0, change.parts.length - 1);
-			// A change the node made at another path than the view's is kept by that path.
+			// A change the node made at another path than the view's is kept by that path: the moved write comes from the
+			// run's tree (see takeRunWrite's sink), whose places the record reads by path while it is read at all — a view
+			// over a place with an object behind it reads by the object, so this answers while no object backs the moved
+			// path. No failing shape is known where one does.
 			if (keyOf(moved) !== keyOf(parts)) holder = keyOf(moved);
 			parts = moved;
 			prop = change.parts[change.parts.length - 1];
@@ -4706,6 +4754,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		if (members === undefined) {
 			members = new Map();
 			holdIn(run.entries, run.objectEntries, holder, members);
+			noteFronting(holder);
 		}
 		if (!run.aliased && reachedElsewhere(holder, parts)) run.aliased = true;
 		const entry = { __proto__: null, ...change, parts, prop, holder, tick: ++RUN_CHANGE_TICK };
@@ -5097,6 +5146,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 				copy.length = length;
 				holdIn(run.arrays, run.objectArrays, holder, copy);
+				noteFronting(holder);
 				if (snap !== null) WeakMapMethods.set(run.arraysMade, copy, snap.clock);
 			}
 			return copy;
@@ -5185,7 +5235,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			let content = value;
 			if (dropped !== null) content = snap === null ? null : droppedContent(run, dropped, snap);
 			else if (isApiNode(value) || WeakMapMethods.has(RUN_OF_VIEW, value) || util.types.isProxy(value)) return value;
-			else if (snap !== null && !snap.closed) content = rawContent(snap, value);
+			else if (snap !== null && !snap.closed) {
+				content = rawContent(snap, value);
+				if (content !== value && content !== null && typeof content === "object") WeakMapMethods.set(HELD_FOR, content, value);
+			}
 			// What makes the node: the one holding the member now, or at the root the dropped node itself, whose path is then set.
 			const parent = atInstanceRoot ? dropped : nodeWrapperOf(real);
 			if (content === null || parent === null || parent === undefined || typeof parent.___createChildWrapper !== "function") return value;
@@ -6408,9 +6461,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// kept in the object's own record, which `keep` versions for it, and answers at the node's path and at a
 					// key that holds the object alike (see given).
 					keep(parts, RUN_PROTOTYPE, { __proto__: null, op: "prototype", prototype: made.prototype }, holder);
-				} else if (made.op === "close" && !local && parts.length !== 0) {
+				} else if (made.op === "close" && !local) {
 					// Kept in the order made, for the tree the run gets later (see run.adopted, #1133): kept in the object's
-					// own record, so every view of the object reads it closed (see closedAt).
+					// own record, so every view of the object reads it closed (see closedAt). The root's close is kept the
+					// same way, at the root's own record, so the root's view answers closed as plain JS does.
 					keep(parts, RUN_CLOSED, { __proto__: null, op: "close", view }, holder);
 				}
 				return true;
@@ -7113,6 +7167,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								const members = outerHeld(heldIn(run.entries, run.objectEntries, holder));
 								if (members !== undefined) {
 									for (const entry of mapValues(members)) {
+										// The framework's own keys in the member map (the prototype the run gave, its closing) are
+										// none of the value's: no listing hands them out, as a plain object has none.
+										if (entry.prop === RUN_PROTOTYPE || entry.prop === RUN_CLOSED) continue;
 										if (entry.op === "delete") SetMethods.delete(keys, entry.prop);
 										else SetMethods.add(keys, entry.prop);
 									}
@@ -7469,14 +7526,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const serializerShape = (shape) => {
 			if (snap === null || snap.closed || snap.parent !== null || run.forked) return false;
 			if (viewForked() || borrowedHere() || WeakMapMethods.has(RUN_OF_VIEW, real) || snapshotOf() !== null) return false;
-			// A name the run created below, a prototype it set, a closing, an array change, a synthetic or namespace
-			// member, at the node or below it, is answered by the view's own walk: the serializer's answer plus the
-			// node's write entries does not cover it. Anything the run holds for the object itself — a member, a
-			// prototype, a closing — is in the object's own record (see `keep`), which the serializer's answer does
-			// not carry, so the walk answers whenever it holds anything (run-per-object-design.md section 2.7).
+			// A name the run created below, an array change, a synthetic or namespace member, at the node or below it, is
+			// answered by the view's own walk: the serializer's answer plus the node's write entries does not cover it.
+			// What the run holds for the object itself is in the object's own record (see `keep`): its written members go
+			// on top of the serializer's answer below, so only a prototype the run gave or a closing it made — which the
+			// member overlay does not carry — sends the walk to the view's own (run-per-object-design.md section 2.7).
+			const held = outerHeld(heldIn(run.entries, run.objectEntries, holder));
 			if (
 				run.aliased ||
-				heldIn(run.entries, run.objectEntries, holder) !== undefined ||
+				(held !== undefined && (MapMethods.has(held, RUN_PROTOTYPE) || MapMethods.has(held, RUN_CLOSED))) ||
 				heldIn(run.arrays, run.objectArrays, holder) !== undefined
 			)
 				return false;
