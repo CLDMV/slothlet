@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:01-08:00 (1795869181)
+ *	@Last modified time: 2026-12-19T10:02:14-08:00 (1797703334)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -157,6 +157,7 @@ describe.each(CONFIGS)("a module's self takes the api root's form > $mode / $run
 
 			beforeAll(async () => {
 				api = await slothlet({
+					api: { mutations: { freeze: true } },
 					base: rootDir(root.folder),
 					mode,
 					runtime,
@@ -187,6 +188,7 @@ describe.each(CONFIGS)("a module's self takes the api root's form > $mode / $run
 
 			beforeAll(async () => {
 				api = await slothlet({
+					api: { mutations: { freeze: true } },
 					base: rootDir(root.folder),
 					mode,
 					runtime,
@@ -228,6 +230,7 @@ describe.each(CONFIGS)("self is closed as the api root is > $mode / $runtime / $
 			"%s, %s: Object.isExtensible, isSealed and isFrozen of self answer as they do of api (#827)",
 			async (_label, how, policy) => {
 				const api = await slothlet({
+					api: { mutations: { freeze: true } },
 					base: rootDir(root.folder),
 					mode,
 					runtime,
@@ -249,8 +252,8 @@ describe.each(CONFIGS)("self is closed as the api root is > $mode / $runtime / $
 
 describe.each(["async", "live"])("self's form per instance > %s", (runtime) => {
 	it("instances of both kinds running at once each give their files the form of their own api", async () => {
-		const fn = await slothlet({ base: rootDir("fnroot"), runtime, silent: true });
-		const obj = await slothlet({ base: rootDir("objroot"), runtime, silent: true });
+		const fn = await slothlet({ api: { mutations: { freeze: true } }, base: rootDir("fnroot"), runtime, silent: true });
+		const obj = await slothlet({ api: { mutations: { freeze: true } }, base: rootDir("objroot"), runtime, silent: true });
 		try {
 			expectMirror(await moduleShape(fn), hostShape(fn), false);
 			expectMirror(await moduleShape(obj), hostShape(obj), false);
@@ -263,7 +266,7 @@ describe.each(["async", "live"])("self's form per instance > %s", (runtime) => {
 	});
 
 	it("a file of a folder beneath the root, taking self at its top level, takes the callable form", async () => {
-		const api = await slothlet({ base: rootDir("subroot"), runtime, silent: true });
+		const api = await slothlet({ api: { mutations: { freeze: true } }, base: rootDir("subroot"), runtime, silent: true });
 		try {
 			const rows = await api.sub.capture.report();
 			expect(rows.typeof).toBe("function");
@@ -276,7 +279,7 @@ describe.each(["async", "live"])("self's form per instance > %s", (runtime) => {
 	it.each(["eager", "lazy"])(
 		"%s: a file beside the root file, taking self at its top level, takes the callable form when the root plainly exports a function",
 		async (mode) => {
-			const api = await slothlet({ base: rootDir("siblingroot"), mode, runtime, silent: true });
+			const api = await slothlet({ api: { mutations: { freeze: true } }, base: rootDir("siblingroot"), mode, runtime, silent: true });
 			try {
 				const rows = await api.capture.report();
 				expect(rows.typeof).toBe("function");
@@ -289,7 +292,7 @@ describe.each(["async", "live"])("self's form per instance > %s", (runtime) => {
 	);
 
 	it("a CommonJS file reading self from the runtime's namespace takes the callable form", async () => {
-		const api = await slothlet({ base: rootDir("cjsroot"), runtime, silent: true });
+		const api = await slothlet({ api: { mutations: { freeze: true } }, base: rootDir("cjsroot"), runtime, silent: true });
 		try {
 			expect(await api.cjsprobe.report()).toEqual({
 				typeof: "function",
@@ -305,14 +308,14 @@ describe.each(["async", "live"])("self's form per instance > %s", (runtime) => {
 	});
 
 	it("a full reload keeps the form, from the reloaded files' first import", async () => {
-		const api = await slothlet({ base: rootDir("fnroot"), runtime, silent: true });
+		const api = await slothlet({ api: { mutations: { freeze: true } }, base: rootDir("fnroot"), runtime, silent: true });
 		try {
 			await api.slothlet.reload();
 			expectMirror(await moduleShape(api), hostShape(api), false);
 		} finally {
 			await api.shutdown();
 		}
-		const sub = await slothlet({ base: rootDir("subroot"), runtime, silent: true });
+		const sub = await slothlet({ api: { mutations: { freeze: true } }, base: rootDir("subroot"), runtime, silent: true });
 		try {
 			await sub.slothlet.reload();
 			expect((await sub.sub.capture.report()).typeof).toBe("function");
@@ -322,7 +325,7 @@ describe.each(["async", "live"])("self's form per instance > %s", (runtime) => {
 	});
 
 	it("a partial reload keeps the form", async () => {
-		const api = await slothlet({ base: rootDir("fnroot"), runtime, silent: true });
+		const api = await slothlet({ api: { mutations: { freeze: true } }, base: rootDir("fnroot"), runtime, silent: true });
 		try {
 			await api.slothlet.api.reload("probe");
 			expectMirror(await moduleShape(api), hostShape(api), false);
@@ -335,7 +338,7 @@ describe.each(["async", "live"])("self's form per instance > %s", (runtime) => {
 describe.each(["async", "live"])("self in a scope the host opens > %s", (runtime) => {
 	describe.each(["fnroot", "objroot"])("root %s", (folder) => {
 		it.each(["partial", "full"])("with %s isolation, self answers as the host's api does", async (isolation) => {
-			const api = await slothlet({ base: rootDir(folder), runtime, silent: true });
+			const api = await slothlet({ api: { mutations: { freeze: true } }, base: rootDir(folder), runtime, silent: true });
 			try {
 				const rows = await api.slothlet.context.scope({ context: {}, isolation, fn: () => moduleShape(api) });
 				expectMirror(rows, hostShape(api), false);
@@ -348,13 +351,13 @@ describe.each(["async", "live"])("self in a scope the host opens > %s", (runtime
 
 describe.each(["async", "live"])("a callable self on the global object > %s", (runtime) => {
 	it("a later instance's scan of the global object's interfaces passes over it", async () => {
-		const first = await slothlet({ base: rootDir("fnroot"), runtime, silent: true });
+		const first = await slothlet({ api: { mutations: { freeze: true } }, base: rootDir("fnroot"), runtime, silent: true });
 		const key = "__slothletSelfParity803";
 		try {
 			globalThis[key] = (await first.probe.expose()).self;
 			expect(typeof globalThis[key]).toBe("function");
 			await first.shutdown();
-			const second = await slothlet({ base: rootDir("objroot"), runtime, silent: true });
+			const second = await slothlet({ api: { mutations: { freeze: true } }, base: rootDir("objroot"), runtime, silent: true });
 			expect(await second.math.add(1, 2)).toBe(3);
 			await second.shutdown();
 		} finally {
@@ -396,7 +399,7 @@ describe.each(CONFIGS)("self() runs the root as the api root > $mode / $runtime 
 
 		beforeAll(async () => {
 			const permissions = policy.permissions === undefined ? undefined : { caller: { attribution }, ...policy.permissions };
-			api = await slothlet({ base: rootDir("ownleaf"), mode, runtime, silent: true, permissions });
+			api = await slothlet({ api: { mutations: { freeze: true } }, base: rootDir("ownleaf"), mode, runtime, silent: true, permissions });
 		}, 60000);
 
 		afterAll(async () => {
@@ -490,6 +493,7 @@ describe.each(CONFIGS)("JSON.stringify(self) > $mode / $runtime / $attribution",
 
 		beforeAll(async () => {
 			api = await slothlet({
+				api: { mutations: { freeze: true } },
 				base: rootDir("jsonroot"),
 				mode,
 				runtime,
