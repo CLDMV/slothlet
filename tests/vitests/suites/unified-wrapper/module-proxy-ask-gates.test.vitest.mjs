@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T05:24:32-08:00 (1798032272)
+ *	@Last modified time: 2026-12-23T08:49:54-08:00 (1798044594)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -429,8 +429,8 @@ describe.each(GATED_CONFIGS)("a module's own Proxy answers the asks the rules le
 				context: {},
 				isolation: "full",
 				self: true,
-				fn: async (v) => {
-					v.store.n = 2;
+				fn: async () => {
+					await api.slothlet.api.add("extra", path.join(FIXTURE, "extra"));
 					REC.phase = "op";
 					REC.on = true;
 					try {
@@ -716,28 +716,22 @@ describe.each(GATED_CONFIGS)(
 			}
 		});
 
-		// Under fast attribution the host's read of a function member answers the function itself while its descriptor answers the
-		// stand-in the module's hand-out makes, so the two differ for the host and for a module's view of it; under precise
-		// attribution they are the one stand-in. The row holds the precise answer and stays open for fast.
-		const sameFunction = config.attribution === "fast" ? it.fails : it;
-		sameFunction(
-			"a function member's descriptor hands out the function a read of the member hands out, in a run and in one inside another",
-			async () => {
-				const api = await make(config);
-				const mod = await api.reader;
-				const same = (n) => Object.getOwnPropertyDescriptor(n, "f").value === n.f;
-				const full = (fn) => api.slothlet.context.scope({ context: {}, isolation: "full", fn });
-				try {
-					expect(same(makeRec({ a: 1, f: () => "f" })), "the plain twin").toBe(true);
-					expect(await mod.opNode("rpx3", undefined, same), "a module").toBe(true);
-					expect(await full(() => mod.opNode("rpx3", undefined, same)), "a module in a full run").toBe(true);
-					expect(await full(() => full(() => mod.opNode("rpx3", undefined, same))), "a module in a run inside another run").toBe(true);
-					expect(await full(() => full(() => same(api.rpx3))), "the host in a run inside another run").toBe(true);
-				} finally {
-					await api.slothlet.shutdown();
-				}
+		// A function member's descriptor hands out the function a read of the member hands out, under both attributions.
+		it("a function member's descriptor hands out the function a read of the member hands out, in a run and in one inside another", async () => {
+			const api = await make(config);
+			const mod = await api.reader;
+			const same = (n) => Object.getOwnPropertyDescriptor(n, "f").value === n.f;
+			const full = (fn) => api.slothlet.context.scope({ context: {}, isolation: "full", fn });
+			try {
+				expect(same(makeRec({ a: 1, f: () => "f" })), "the plain twin").toBe(true);
+				expect(await mod.opNode("rpx3", undefined, same), "a module").toBe(true);
+				expect(await full(() => mod.opNode("rpx3", undefined, same)), "a module in a full run").toBe(true);
+				expect(await full(() => full(() => mod.opNode("rpx3", undefined, same))), "a module in a run inside another run").toBe(true);
+				expect(await full(() => full(() => same(api.rpx3))), "the host in a run inside another run").toBe(true);
+			} finally {
+				await api.slothlet.shutdown();
 			}
-		);
+		});
 	}
 );
 
