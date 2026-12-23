@@ -50,7 +50,7 @@ import {
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { dataMemberOf, isFrameworkName, memberKeys } from "#helpers/reserved-keys";
-import { anyRunOpen, builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
+import { builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
 // Node-only static imports resolved via top-level await so `node:*` never
