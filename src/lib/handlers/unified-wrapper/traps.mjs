@@ -2502,10 +2502,14 @@ export function TrapsLayer(Base) {
 					// A symbol the module's value holds as its own key is a member, as in plain JS (`obj[sym]`); any other
 					// symbol is not one, and the wrapper has no answer of its own for it. One the node inherits from a
 					// prototype set on it, or one the value holds or inherits, is read below, as a member by any other key
-					// is — the decision is the one the tag branch above took (`holdsSymbolMember`), run once (#2059).
+					// is — the decision is the one the tag branch above took (`holdsSymbolMember`), run once (#2059). A
+					// module's own Proxy is not asked here at all — a plain read of it runs only its get trap, and the read
+					// below takes that path; the route decides that from slothlet's own records (#2093), so the stand-in
+					// and the raw Proxy alike skip the probe.
 					if (typeof prop === "symbol") {
 						holdsSymbolMember ??=
 							isModuleProxy(wrapperInternal.impl) ||
+							moduleProxyRoute(wrapperInternal.impl, null) !== null ||
 							wrapper.___hasOwnSymbolMember(prop) ||
 							inheritsSymbol(wrapper, prop) ||
 							wrapper.___symbolOnImpl(prop);
@@ -2708,11 +2712,15 @@ export function TrapsLayer(Base) {
 					// below re-resolves from impl instead of serving a stale child: a cached child wrapper
 					// fronting a value the key no longer holds, or a primitive live accessor whose key now holds
 					// an object (the accessor would hand that object back raw, unwrapped).
-					// A class-instance impl is a live view too (#590): its methods change its own fields.
+					// A class-instance impl is a live view too (#590): its methods change its own fields. A module's own
+					// Proxy answers for itself (#2093): its members are read live through its traps, never off a cached
+					// child. The cheap conditions are tested first and the route only when they pass, so a read pays it
+					// only where the cached child would have been consulted at all.
 					if (
-						(wrapperInternal.deferChildAdopt || isClassInstance(wrapperInternal.impl)) &&
 						hasOwn(wrapper, prop) &&
-						!runTreeHolds(wrapper, prop)
+						!runTreeHolds(wrapper, prop) &&
+						(wrapperInternal.deferChildAdopt ||
+							(moduleProxyRoute(wrapperInternal.impl, null) === null && isClassInstance(wrapperInternal.impl)))
 					) {
 						const liveImpl = wrapperInternal.impl;
 						if (liveImpl !== null && (typeof liveImpl === "object" || typeof liveImpl === "function") && prop in liveImpl) {
@@ -4194,6 +4202,29 @@ export function TrapsLayer(Base) {
 							);
 						}
 					}
+					const isInternal = isFrameworkReservedKey(prop);
+					// The impl's descriptor of the member, asked once and shared (32, 36, #2093): the redaction check and
+					// the description both need it, and asking twice runs a module's own Proxy's descriptor trap twice.
+					// `redact` asks it where the redaction check runs; the description reuses what was asked, and asks
+					// here only when the redaction check did not.
+					let implDescriptor;
+					let implDescriptorAsked = false;
+					const implDescriptorOf = () => {
+						if (implDescriptorAsked) return implDescriptor;
+						implDescriptorAsked = true;
+						const impl = wrapper.____slothletInternal.impl;
+						implDescriptor =
+							!isInternal && impl && (typeof impl === "object" || typeof impl === "function")
+								? onImpl(wrapper, (at) =>
+										util.types.isProxy(at)
+											? (Objects.getOwnPropertyDescriptor(at, prop) ?? null)
+											: prop in at
+												? Objects.getOwnPropertyDescriptor(at, prop)
+												: null
+									)
+								: null;
+						return implDescriptor;
+					};
 					let ownDesc = Objects.getOwnPropertyDescriptor(target, prop);
 					// A lazy folder that loaded as a namespace has no `length` or `name` of a function, as the eager node has none:
 					// its function target's own only stood in while it loaded. Nor has a folder still to load one whose removal is queued
@@ -4206,7 +4237,7 @@ export function TrapsLayer(Base) {
 						(wrapper.___loadedAsNamespace() || wrapper.____slothletInternal.invalid || (!engineCheck && unlistedByQueue(prop)))
 					)
 						ownDesc = undefined;
-					if (redact && (!ownDesc || ownDesc.configurable) && isReadRedacted(wrapper, prop, kept, access)) {
+					if (redact && (!ownDesc || ownDesc.configurable) && isReadRedacted(wrapper, prop, kept, access, false, implDescriptorOf())) {
 						return undefined;
 					}
 
@@ -4245,7 +4276,7 @@ export function TrapsLayer(Base) {
 							prop !== "prototype" &&
 							!isFrameworkReservedKey(prop) &&
 							!engineCheck &&
-							!(redact && isReadRedacted(wrapper, prop, kept, access))
+							!(redact && isReadRedacted(wrapper, prop, kept, access, false, implDescriptorOf()))
 						)
 							return { __proto__: null, ...ownDesc, value: readNode() };
 						return ownDesc;
@@ -4270,7 +4301,6 @@ export function TrapsLayer(Base) {
 					// with enumerable false is described as non-enumerable, as the loaded folder's is. A member
 					// whose last queued change removes it is described as gone (#1248), as the loaded folder's
 					// descriptor is.
-					const isInternal = isFrameworkReservedKey(prop);
 					if (!isInternal && hasOwn(wrapper, prop) && unlistedByQueue(prop)) return undefined;
 					// A member written through a node holding a class instance is the instance's, which the node only reads through
 					// (see the set trap): it is described below as the instance holds it, a value as a value (#971).
@@ -4338,13 +4368,7 @@ export function TrapsLayer(Base) {
 						// `getOwnPropertyDescriptor` traps answer, its target holding none of it (#1441). Its descriptor is
 						// asked for whatever `in` says, so what its own listing lists is describable too, as it is on the
 						// value itself.
-						let implDescriptor = onImpl(wrapper, (impl) =>
-							util.types.isProxy(impl)
-								? (Objects.getOwnPropertyDescriptor(impl, prop) ?? null)
-								: prop in impl
-									? Objects.getOwnPropertyDescriptor(impl, prop)
-									: null
-						);
+						let implDescriptor = implDescriptorOf();
 						// A layer reports every member it forwards configurable, as it must; a function's own `prototype`, which the
 						// function holds writable and not configurable, is described as the function holds it (#1644).
 						if (implDescriptor !== null && prop === "prototype" && implDescriptor.configurable && "value" in implDescriptor) {
