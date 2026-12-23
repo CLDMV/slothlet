@@ -27,6 +27,7 @@
  * @internal
  */
 import { SlothletError } from "#errors";
+import { refuseStructureClose, isFixedDefinition } from "#helpers/structure-close";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	FunctionMethods,
@@ -468,7 +469,9 @@ function runtimeTraps(contextManager, runtime) {
 				throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			}
 			const target = selfChangeTarget(ctx, prop);
-			// A member `self` reported fixed would have to be fixed on that shared object: such a definition is refused.
+			// A member `self` reported fixed would have to be fixed on that shared object: such a definition is refused. That
+			// includes a new member whose descriptor leaves `configurable` out, which the language makes non-configurable.
+			if (isFixedDefinition(target, prop, descriptor)) refuseStructureClose(ctx.slothlet, "STRUCTURE_CLOSE_WHERE_DEFINE_SELF", prop);
 			if (descriptor.configurable === false) return false;
 			if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
 			return Reflect.defineProperty(target, prop, descriptor);
@@ -491,6 +494,7 @@ function runtimeTraps(contextManager, runtime) {
 			// there, so the instance's option cannot apply.
 			if (!ctx) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			selfChangeTarget(ctx, null);
+			if (Reflect.isExtensible(ctx.self)) refuseStructureClose(ctx.slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_SELF", "");
 			return false;
 		},
 		set(_, prop, value) {
