@@ -247,7 +247,7 @@ describe.each(matrix)("a module stringifies the outer array node — $mode, $run
 		} catch (error) {
 			twinLast = error.message.split("\n").at(-1);
 		}
-		expect(api.reader.readUp()).toBe("same node");
+		expect(api.reader.readUp()).toBe("node");
 		const walked = api.reader.stringifyOuter();
 		expect(walked.ok).toBe(false);
 		// The reader answers the closing line trimmed; the twin's keeps the walk's indentation.
@@ -266,12 +266,10 @@ describe.each(matrix)("a module stringifies the outer array node — $mode, $run
 		await api.outer;
 		await api.reader;
 		// The walk the module runs withholds the member it may not read, so the cycle never opens and the
-		// stringify answers what the plain twin answers without its cycle member. Reading the member itself
-		// hands the node for the walk to traverse (docs/PERMISSIONS.md, namespace traversal); what lies under
-		// the denied member is refused (#2180 asks whether that read should be refused too).
+		// stringify answers what the plain twin answers without its cycle member. What a read of the member
+		// itself and of what lies under it answers is the cycle-own-path-decides suite's (#2072).
 		const walked = api.reader.stringifyOuter();
 		expect(walked).toEqual({ ok: true, json: '[1,2,{"a":1}]' });
-		expect(api.reader.readUpUnder()).toBe("PERMISSION_DENIED");
 		await api.shutdown();
 	});
 });
