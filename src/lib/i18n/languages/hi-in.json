@@ -460,6 +460,7 @@
 		"DEBUG_VERSION_UNREGISTERED": "संस्करण {version} को {logicalPath} से हटाया गया",
 		"PERMISSION_DENIED": "पहुँच अस्वीकृत: कॉलर '{caller}' को '{target}' तक पहुँचने की अनुमति नहीं है",
 		"HINT_PERMISSION_DENIED": "इस कॉलर/लक्ष्य जोड़ी के लिए अनुमति नियम जाँचें। सक्रिय नियमों का निरीक्षण करने के लिए api.slothlet.permissions.global.rules.path('{target}') का उपयोग करें।",
+		"HINT_PERMISSION_DENIED_UNLOADED": "'{target}' पर नोड अभी लोड नहीं हुआ है, इसलिए इसकी फ़ाइल लोड होने से पहले लेखन का निर्णय नहीं हो सकता। पहले नोड का इंतज़ार करें, फिर लिखें।",
 		"HINT_UNREAD_GETTER_REFUSED": "'{target}' पर गेटर को एक ऐसे फ़ंक्शन को तय करने के लिए चलाया गया जिसे कोई नहीं पहचान सका, और वह विफल रहा। जब तक मॉड्यूल का एक पढ़ना फ़ंक्शन का उत्तर नहीं देता, तब तक कॉल अस्वीकृत है।",
 		"PERMISSION_CAPABILITY_REFUSED": "अनुमति प्रणाली चालू रहने तक अंतर्निहित क्षमता '{capability}' ({route}) '{caller}' के लिए अस्वीकृत है: {reason}।",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "होस्ट इसे ऐसे नियम से खोलता है जिसका target 'capability:{capability}' और effect 'allow' हो, और जो '{caller}' या उससे मेल खाता पैटर्न बताए।",

@@ -460,6 +460,7 @@
 		"DEBUG_VERSION_UNREGISTERED": "版本 {version} 已从 {logicalPath} 注销",
 		"PERMISSION_DENIED": "访问被拒绝：调用方 '{caller}' 无权访问 '{target}'",
 		"HINT_PERMISSION_DENIED": "请检查此调用方/目标对的权限规则。使用 api.slothlet.permissions.global.rules.path('{target}') 检查活动规则。",
+		"HINT_PERMISSION_DENIED_UNLOADED": "'{target}' 处的节点尚未加载，因此在其文件加载之前无法判定该写入。请先等待节点加载，然后再写入。",
 		"HINT_UNREAD_GETTER_REFUSED": "已运行 '{target}' 处的 getter 来判定一个无人能识别的函数，但它失败了。在模块的一次读取回答该函数之前，调用将被拒绝。",
 		"PERMISSION_CAPABILITY_REFUSED": "权限系统开启时，内置能力 '{capability}'（{route}）对 '{caller}' 被拒绝：{reason}。",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "主机通过 target 为 'capability:{capability}'、effect 为 'allow'，并指定 '{caller}' 或与之匹配的模式的规则来开放它。",

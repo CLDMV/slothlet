@@ -460,6 +460,7 @@
 		"DEBUG_VERSION_UNREGISTERED": "Versão {version} removida de {logicalPath}",
 		"PERMISSION_DENIED": "Acesso negado: o chamador '{caller}' não tem permissão para acessar '{target}'",
 		"HINT_PERMISSION_DENIED": "Verifique as regras de permissão para este par chamador/alvo. Use api.slothlet.permissions.global.rules.path('{target}') para inspecionar as regras ativas.",
+		"HINT_PERMISSION_DENIED_UNLOADED": "O nó em '{target}' ainda não carregou, então a escrita não pode ser julgada antes de o arquivo dele carregar. Aguarde primeiro o nó e depois escreva.",
 		"HINT_UNREAD_GETTER_REFUSED": "O getter em '{target}' foi executado para decidir uma função que ninguém conseguiu nomear, e falhou. A chamada é recusada até que uma leitura do módulo responda a função.",
 		"PERMISSION_CAPABILITY_REFUSED": "A capacidade interna '{capability}' ({route}) é recusada a '{caller}' enquanto o sistema de permissões está ativo: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "O host a libera com uma regra cujo target é 'capability:{capability}' e effect 'allow', nomeando '{caller}' ou um padrão que o inclua.",

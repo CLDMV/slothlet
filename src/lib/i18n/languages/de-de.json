@@ -460,6 +460,7 @@
 		"DEBUG_VERSION_UNREGISTERED": "Version {version} von {logicalPath} abgemeldet",
 		"PERMISSION_DENIED": "Zugriff verweigert: Aufrufer '{caller}' darf nicht auf '{target}' zugreifen",
 		"HINT_PERMISSION_DENIED": "Prüfen Sie die Berechtigungsregeln für dieses Aufrufer/Ziel-Paar. Verwenden Sie api.slothlet.permissions.global.rules.path('{target}'), um die aktiven Regeln einzusehen.",
+		"HINT_PERMISSION_DENIED_UNLOADED": "Der Knoten bei '{target}' ist noch nicht geladen, daher kann der Schreibzugriff erst bewertet werden, wenn seine Datei geladen ist. Warten Sie zuerst auf den Knoten und schreiben Sie dann.",
 		"HINT_UNREAD_GETTER_REFUSED": "Der Getter bei '{target}' wurde ausgeführt, um eine Funktion zu bestimmen, die niemand zuordnen konnte, und er ist fehlgeschlagen. Der Aufruf wird abgelehnt, bis ein Lesezugriff auf das Modul die Funktion beantwortet.",
 		"PERMISSION_CAPABILITY_REFUSED": "Die eingebaute Fähigkeit '{capability}' ({route}) wird '{caller}' verweigert, solange das Berechtigungssystem aktiv ist: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "Der Host gibt sie mit einer Regel frei, deren target 'capability:{capability}' und effect 'allow' ist und die '{caller}' oder ein passendes Muster nennt.",

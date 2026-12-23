@@ -779,6 +779,26 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether the node a write at `parts` lands on has not loaded yet (#2264): the nearest wrapper at or above
+	 * the member's path is a lazy node whose file has not loaded or is still loading. A member of a node below
+	 * such a node is one nothing can judge yet either, so the first wrapper the walk meets answers. Reads here
+	 * go through the wrappers' own descriptors, never through the proxies, so nothing starts a load.
+	 *
+	 * @param {string[]} parts - Segments of the api path being written.
+	 * @returns {boolean} True when the write would land on a node whose file has not loaded.
+	 * @private
+	 */
+	#writeOnUnloadedNode(parts) {
+		for (let length = 1; length <= parts.length; length++) {
+			const at = resolveWrapper(this.#memberAtPath(this.slothlet.api, copyList(parts, 0, length)));
+			if (at === null) continue;
+			const internal = at.____slothletInternal;
+			return internal?.mode === "lazy" && internal?.state?.materialized !== true;
+		}
+		return false;
+	}
+
+	/**
 	 * Materialize every lazy, not yet loaded namespace on the live api from the root down to `parts`' parent.
 	 * @param {string[]} parts - Path segments.
 	 * @returns {Promise<void>}
@@ -1198,6 +1218,26 @@ export class ApiManager extends ComponentBase {
 		};
 		// With read gating off no rule gates a read of data, so a data member is held to no read rule either.
 		const readGated = permissionManager.isReadGatingEnabled();
+		// A member of a node that has not loaded yet cannot be judged (#2264): nobody can tell before the file
+		// loads whether the member is one the module's own file brings, so under a deny default the write is
+		// refused at the write, also when the member would turn out to be new, and the message says the node
+		// has not loaded and to await it first. An explicit allow rule that covers the caller's read of the
+		// member's path still allows the write; the host is never refused (only module code reaches here), and
+		// with the system off, read gating off or a policy of allow nothing is. Once the node has loaded — an
+		// `await` first — the write answers as eager does.
+		if (readGated && this.#writeOnUnloadedNode(parts)) {
+			if (
+				permissionManager.isDefaultPolicyDeny() &&
+				!permissionManager.explicitRuleAllowsRead(callerPath, targetPath, callerFilePath, runtimeContext)
+			)
+				throw new this.SlothletError(
+					"PERMISSION_DENIED",
+					{ caller: callerPath, target: segmentsOf(targetPath) },
+					{
+						hint: "HINT_PERMISSION_DENIED_UNLOADED"
+					}
+				);
+		}
 		const check = (path, targetFile, newMember = false, data = false) => {
 			if (data && !readGated) return;
 			options.newMember = newMember;

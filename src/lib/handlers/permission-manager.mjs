@@ -3621,6 +3621,52 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether the default policy denies what no rule grants. Under it a write to a member of a node that
+	 * has not loaded yet cannot be judged from the rules alone (#2264): nobody can tell before the file
+	 * loads whether the member is one the module's own file brings, so the write is refused until the
+	 * node has loaded, unless an explicit allow rule covers the caller's read of the member's path.
+	 *
+	 * @returns {boolean} True when the policy default is "deny".
+	 * @example
+	 * if (pm.isDefaultPolicyDeny()) { ... }
+	 */
+	isDefaultPolicyDeny() {
+		return this.#defaultPolicy !== "allow";
+	}
+
+	/**
+	 * Whether an explicit allow rule of the caller grants the read of the target path, decided from the rules
+	 * alone: the owner grant and the default policy are stand-ins for what a node's own file brings, so on a
+	 * node that has not loaded yet (#2264) neither may answer the write's read question — only a rule the host
+	 * wrote does.
+	 *
+	 * @param {string} callerPath - The calling module's API path.
+	 * @param {string} targetPath - The target API path the read of it is asked for.
+	 * @param {string|null} callerFilePath - Caller's source file path.
+	 * @param {object|null} [runtimeContext=null] - Per-request ALS context for condition evaluation.
+	 * @returns {boolean} True when a rule allows the caller's read of the target.
+	 * @example
+	 * if (!pm.explicitRuleAllowsRead(caller, target, callerFile)) { ... }
+	 */
+	explicitRuleAllowsRead(callerPath, targetPath, callerFilePath, runtimeContext = null) {
+		const entry = this.#resolveAccess(
+			callerPath,
+			targetPath,
+			callerFilePath,
+			null,
+			runtimeContext,
+			true,
+			null,
+			false,
+			null,
+			false,
+			false,
+			"read"
+		);
+		return entry.allowed && entry.event === "permission:allowed";
+	}
+
+	/**
 	 * Whether a function read out of the api keeps the identity of the module that read it.
 	 *
 	 * Consulted on the read path, so it is a method rather than a config lookup: reading it off the
