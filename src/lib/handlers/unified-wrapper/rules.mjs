@@ -983,16 +983,17 @@ const rulesShared = {
 	capturedAccess: null,
 	describingAsHeld: null,
 	handedEntry: null,
-	// The reader's own descriptor ask a view is forwarding to a node (see the views' descriptor traps), while it is
-	// made: the node's descriptor trap forwards it once (Rule B, #2093), and every other ask of the node's descriptor
-	// — the engine's check of an answer, a description slothlet makes to decide — is answered from the node's own
-	// state, never from the module's Proxy.
+	// The reader's own descriptor ask a view is forwarding to a node (see the views' descriptor traps), set for that one
+	// ask and taken by the first line of the node's descriptor trap (Rule B, #2093): the trap forwards it once. Every
+	// other ask of the node's descriptor is the asker's own and gets its own answer, whatever code is running.
 	proxyAsk: null,
-	// The view's read or description of a node being made now, with the engine's check of its answer that follows it
-	// still to come: the node's wrapper and the member the view asks for. While it is held, that node's descriptor
-	// asks of the same member are the node's own to answer from its state; an ask of another node or member — another
-	// reader's, made inside a trap the view runs — gets its own answer (#2093).
-	viewAsk: null
+	// The node and member a view just answered, with the engine's check of that answer still to come: the view's target
+	// is the node, so the language asks the node's descriptor of the member once the view's trap has returned, and
+	// nothing runs between the two. Set as the trap returns, and taken by the next descriptor ask of any node, which is
+	// that check; it is answered from the node's own state, never from the module's Proxy (#2093). No code of a
+	// module's runs while it is set, so it is never held open around any.
+	viewCheckKey: null,
+	viewCheckProp: undefined
 };
 
 /**
@@ -1007,6 +1008,23 @@ function takeProxyAsk(wrapper, prop) {
 	if (pending === null || pending.key !== wrapper || pending.prop !== prop) return false;
 	rulesShared.proxyAsk = null;
 	return true;
+}
+
+/**
+ * Take the engine's check of a view's answer when it is this node's and member's (see `rulesShared.viewCheckKey`). Every
+ * descriptor ask of a node takes it, so a check the language did not make leaves nothing behind.
+ * @param {object} wrapper - The node's wrapper whose descriptor is read.
+ * @param {string|symbol} prop - The member described.
+ * @returns {boolean} True when this ask is the engine's check of a view's answer.
+ * @private
+ */
+function takeViewCheck(wrapper, prop) {
+	const key = rulesShared.viewCheckKey;
+	if (key === null) return false;
+	const asked = rulesShared.viewCheckProp;
+	rulesShared.viewCheckKey = null;
+	rulesShared.viewCheckProp = undefined;
+	return key === wrapper && asked === prop;
 }
 
 /**
@@ -3783,8 +3801,9 @@ export function RulesLayer(Base) {
 					enforceUnloadedCall,
 					rulesShared,
 					takeCapturedAccess,
-runningModuleReader,
-takeProxyAsk,
+					runningModuleReader,
+					takeProxyAsk,
+					takeViewCheck,
 					withKeptAccessorRead,
 					beginAccess,
 					endAccess,
