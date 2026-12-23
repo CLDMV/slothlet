@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:44:38-08:00 (1798040678)
+ *	@Last modified time: 2026-12-23T12:51:22-08:00 (1798059082)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,11 +20,9 @@
  *
  * @description
  * Plain JS throws the converting-circular `TypeError` from `JSON.stringify` straight away, and `structuredClone` copies
- * the cycle. A node of such an array hung both: `JSON.stringify` reached the node's `toJSON`, whose reconstruction of
- * the data walked the element that is the array again as a new node at each level, and the clone walk met a new view of
- * the array at each level too. The element that is the array answers the node (#2072), so the reconstruction hands back
- * the module's own array, whose cycle `JSON.stringify` refuses as it refuses the plain one's, and the clone walk meets
- * the node it is copying and hands the copy its own cycle back.
+ * the cycle. For a node of such an array, `JSON.stringify` reaches the node's `toJSON`, which hands back the module's
+ * own array, whose cycle `JSON.stringify` refuses as it refuses the plain one's, and the clone walk meets the node it
+ * is copying and hands the copy its own cycle back (#2072).
  *
  * @module tests/vitests/suites/unified-wrapper/array-self-reference-serialization
  */
@@ -164,7 +162,7 @@ describe.each(matrix)(
 				expect(api.outer[2].up).toBe(api.outer);
 				// Reading the api's elements fills the element cache; the walk still closes at one level, at the
 				// same member: the snapshot answers the module's own array, whose cycle the walk refuses as it
-				// refuses the plain one's (#2296).
+				// refuses the plain one's (#2072).
 				expect([api.outer[0], api.outer[1]]).toEqual([1, 2]);
 				expect(api.outer[2].a).toBe(1);
 				let after = null;

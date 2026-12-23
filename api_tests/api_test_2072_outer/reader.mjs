@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:59:37-08:00 (1798052377)
+ *	@Last modified time: 2026-12-23T12:47:36-08:00 (1798058856)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -130,6 +130,56 @@ export function readUp0() {
 export function readOwn0() {
 	try {
 		return self.outer[0];
+	} catch (error) {
+		return error?.code ?? "threw";
+	}
+}
+
+/**
+ * Read `self.elem[0].n` from inside the instance, answering the value or the code of what it threw.
+ * @returns {string|number} What the read answers.
+ */
+export function readElemN() {
+	try {
+		return self.elem[0].n;
+	} catch (error) {
+		return error?.code ?? "threw";
+	}
+}
+
+/**
+ * Read `self.elem[2].up[0].n` from inside the instance, answering the value or the code of what it threw.
+ * @returns {string|number} What the read answers.
+ */
+export function readElemUpN() {
+	try {
+		return self.elem[2].up[0].n;
+	} catch (error) {
+		return error?.code ?? "threw";
+	}
+}
+
+/**
+ * Read `self.elem[2].up` from inside the instance, answering "node" or the code of what it threw.
+ * @returns {string} What the read answers.
+ */
+export function readElemUp() {
+	try {
+		return self.elem[2].up === self.elem ? "node" : "other";
+	} catch (error) {
+		return error?.code ?? "threw";
+	}
+}
+
+/**
+ * Write `self.outer[0] = 5`, then read `self.outer[2].up[0]` from inside the instance, answering the value or the code
+ * of what it threw.
+ * @returns {string|number} What the read answers.
+ */
+export function writeThenReadUp() {
+	try {
+		self.outer[0] = 5;
+		return self.outer[2].up[0];
 	} catch (error) {
 		return error?.code ?? "threw";
 	}

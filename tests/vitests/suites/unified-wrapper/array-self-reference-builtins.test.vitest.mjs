@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:44:37-08:00 (1798040677)
+ *	@Last modified time: 2026-12-23T16:28:31-08:00 (1798072111)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,10 +20,9 @@
  *
  * @description
  * Plain JS answers a self-referencing array's element as the array itself (`arr[2] === arr`), so a member cycling back
- * to it from inside answers it too, and `util.inspect` prints the cycle once. A node made one child below itself for
- * every read of that element instead — a new node at each level, never finishing — where the function member that is
- * the node's own and the class instance cycling back already answer the node (#913, #1375). An array joins them: the
- * element that is the array is the node, and the array shows its cycle to `util.inspect` the way plain JS prints it.
+ * to it from inside answers it too, and `util.inspect` prints the cycle once. The element that is the array is the
+ * node, as a class instance cycling back and a function's own member are (#913, #1375), and the node shows its cycle
+ * to `util.inspect` the way plain JS prints it.
  *
  * The prints of an ordinary array whose length changed (#1982) don't depend on the cycle; they guard that such an array
  * still prints in full.
@@ -171,6 +170,19 @@ describe.each(matrix)("an array export that contains itself answers as the plain
 		await api.arr;
 		api.alias = api.arr;
 		expect(api.alias[2]).toBe(api.arr);
+	});
+
+	it("one file exporting the array under two names: each name's element that is the array is that name's node", async () => {
+		api = await slothlet({ base: resolve("api_tests/api_test_2072_arr"), mode, runtime, silent: true });
+		await api.twice;
+		const twin = { list: [{ s: 1 }, 2] };
+		twin.list.push(twin.list);
+		twin.same = twin.list;
+		expect(twin.same[2]).toBe(twin.list);
+		expect(api.twice.list[2]).toBe(api.twice.list);
+		expect(api.twice.same[2]).toBe(api.twice.same);
+		expect(api.twice.list[2][0].s).toBe(twin.list[2][0].s);
+		expect(api.twice.same[2][0].s).toBe(twin.same[2][0].s);
 	});
 
 	it("two arrays that hold each other answer the nodes around the loop, as plain JS answers", async () => {
