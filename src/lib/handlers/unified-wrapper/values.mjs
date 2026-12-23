@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T00:53:03-08:00 (1797929583)
+ *	@Last modified time: 2026-12-22T23:05:58-08:00 (1798009558)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2960,7 +2960,7 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// A node fronting a module's own Proxy decides from the rules alone (#2093): a member read is refused by the gate
 	// before anything is described, and a descriptor ask is the reader's own, forwarded once it is allowed — so a
 	// read's redaction reads nothing of the Proxy. A listing keeps describing until #2104 removes it.
-	if (!listing && moduleProxyRoute(impl, null) !== null) return false;
+	if (!listing && moduleProxyRoute(impl, null) !== null && descriptor == null) return false;
 	// The non-object/function arm guards a wrapper whose impl is a primitive. Every wrapper the read
 	// gate is consulted for is built over an object or a function — a primitive becomes a terminal value
 	// and is gated at its parent instead — so the arm exists for a shape this path is not handed.
