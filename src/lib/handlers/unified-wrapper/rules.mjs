@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:44:35-08:00 (1798040675)
+ *	@Last modified time: 2026-12-23T14:48:20-08:00 (1798066100)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -35,6 +35,7 @@ import { internals as brandRecordInternals } from "#handlers/unified-wrapper/bra
 import { isNode, util, EventEmitter } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
+import { refuseStructureClose, refusesStructureClose, isFixedDefinition, closeKindIsStructure } from "#helpers/structure-close";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
 import { absorbsFrameworkName, isFrameworkInternal, isFrameworkMarkerKey } from "#handlers/framework-internals";
@@ -741,6 +742,7 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		}
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
+		// The host's write is no module's, so it takes no owner.
 		if (writer === null) return FunctionMethods.apply(trap, undefined, args);
 		// An accessor defined on the node stores no value: it is read by running its getter, which no gate checks, and
 		// nothing is created for anyone to own.
@@ -3201,7 +3203,28 @@ function forwardHandlerTo(trapHandler, resolveLive, wrapper) {
 			handedAccessKey = null;
 			handedAccess = null;
 			rulesShared.handedEntry = null;
-			return forward(resolveLive(), a, b, c, nameOf ?? d);
+			const live = resolveLive();
+			// A reference kept from before the node loaded reaches the node through here: closing it, or defining a member of it
+			// non-configurable, is judged as it is on the node itself, so what the node refuses it refuses too. The write rules
+			// go first, as the node's own traps run them: a caller that may not write the node is refused as one before the
+			// structure is named, and a definition that leaves `configurable` out reads no descriptor of the member before its
+			// caller is checked. They are read only when the structure answer stands behind them — an api whose option leaves
+			// the structure open changes nothing here, as the node's own forwarding did not (a mount the add machinery makes
+			// through a reference kept from before a settle runs as the caller the settle left, not the module mounting).
+			const structureRefused = refusesStructureClose(wrapper.____slothlet);
+			if (structureRefused && trap === "preventExtensions") assertOwnedWrite(wrapper, null);
+			else if (structureRefused && trap === "defineProperty") assertOwnedWrite(wrapper, b);
+			if (
+				(trap === "preventExtensions" || (trap === "defineProperty" && isFixedDefinition(live, b, c))) &&
+				!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+				closeKindIsStructure(wrapper.____slothlet, wrapper)
+			)
+				refuseStructureClose(
+					wrapper.____slothlet,
+					trap === "preventExtensions" ? "STRUCTURE_CLOSE_WHERE_CLOSING_NODE" : "STRUCTURE_CLOSE_WHERE_DEFINE_NODE",
+					wrapper.____slothletInternal.apiPath
+				);
+			return forward(live, a, b, c, nameOf ?? d);
 		};
 	}
 }

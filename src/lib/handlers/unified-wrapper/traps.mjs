@@ -21,6 +21,7 @@
  * @internal
  */
 
+import { refuseStructureClose, refusesStructureClose, closeKindIsStructure, handedNow } from "#helpers/structure-close";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
@@ -1667,7 +1668,7 @@ function definedValueNode(wrapper, target, prop, descriptor) {
 	const currentNode = current && "value" in current ? resolveWrapper(current.value) : null;
 	if (currentNode && hasOwn(currentNode.____slothletInternal, "sourceValue") && currentNode.____slothletInternal.sourceValue === value)
 		return current.value;
-	const wrapped = wrapper.___createChildWrapper(prop, value, null, true);
+	const wrapped = wrapper.___createChildWrapper(prop, value, null, true, handedNow(wrapper.____slothlet));
 	const wrappedInternal = wrapped === null || wrapped === undefined ? null : resolveWrapper(wrapped);
 	if (!wrappedInternal) return null;
 	wrappedInternal.____slothletInternal.userAssigned = true;
@@ -5930,6 +5931,14 @@ export function TrapsLayer(Base) {
 							// and never a framework-reserved key (the built-in write rules).
 							assertOwnedWrite(wrapper, prop);
 							fixPrototypeFirst(target, prop);
+							// A definition that fixes a member (non-configurable, or a new member with `configurable` left
+							// out) closes the node it is made on: refused on api structure — a function a module exports
+							// is structure with the folders — and allowed on data.
+							const fixes =
+								descriptor.configurable === false ||
+								(!("configurable" in descriptor) &&
+									Reflect.getOwnPropertyDescriptor(target, prop) === undefined &&
+									(target === wrapper || Reflect.getOwnPropertyDescriptor(wrapper, prop) === undefined));
 							if (refusesClassPrototype(prop, descriptor)) return false;
 							// A view `self` handed out stands for its node: the node is what is defined (#625).
 							if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
@@ -5939,6 +5948,14 @@ export function TrapsLayer(Base) {
 							// is stored and nothing reads back (the framework's own `___materialize`, metadata and branded markers excepted).
 							const absorbed = absorbsFrameworkName(target, prop, descriptor, wrapper);
 							if (absorbed !== undefined) return absorbed;
+							// Absorbed before the structure check: a name that never becomes a member closes nothing. The kind
+							// is the one on the path's ownership entries (#1464).
+							if (fixes && !MapMethods.has(FRAMEWORK_WRITES, wrapper) && closeKindIsStructure(wrapper.____slothlet, wrapper))
+								refuseStructureClose(
+									wrapper.____slothlet,
+									"STRUCTURE_CLOSE_WHERE_DEFINE_NODE",
+									`${wrapper.____slothletInternal.apiPath}.${String(prop)}`
+								);
 							// A framework-reserved key never reads through the node, so it stays off the wrapper's own state.
 							if (isFrameworkReservedKey(prop)) return Reflect.defineProperty(target, prop, descriptor);
 							// A member fixed in one step holding an object would be handed out as it is: refused while permissions are on.
@@ -6210,6 +6227,19 @@ export function TrapsLayer(Base) {
 							if (!closed) return false;
 							return sealShell(target);
 						}
+						// Sealing reads the node's members to fix them on its shell, and every read is held to the reader's
+						// access as a call of the node is: a caller those reads refuse meets that refusal, not the structure
+						// answer, which comes after (#1464 — the permission check first, as the write check above is). A write
+						// the framework makes is not a reader's: the api adopting a frozen source's integrity arrives here
+						// through a reference kept from before a settle, whose caller the forwarding clears, and the reads it
+						// seals with are the build's own.
+						if (refusesStructureClose(wrapper.____slothlet) && !MapMethods.has(FRAMEWORK_WRITES, wrapper))
+							enforcePermission(wrapper, [], false);
+						// Closing api structure is refused, once the fronted node's own answers had their say and this node
+						// closes only itself: a refused close leaves the node as it was (#1259). The kind is the one on the path's
+						// ownership entries (#1464).
+						if (!MapMethods.has(FRAMEWORK_WRITES, wrapper) && closeKindIsStructure(wrapper.____slothlet, wrapper))
+							refuseStructureClose(wrapper.____slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_NODE", wrapper.____slothletInternal.apiPath);
 						// A node fronting a module's own object closes that object too, as closing the object does (#757): the
 						// object refusing it refuses it here, before the node changes. Composing never changes a module's value, and
 						// neither does a node of a run's own tree, which shares the module's values with the instance: it closes itself.
