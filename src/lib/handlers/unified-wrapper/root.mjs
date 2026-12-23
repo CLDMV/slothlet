@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T14:56:21-08:00 (1797980181)
+ *	@Last modified time: 2026-12-22T20:18:56-08:00 (1797999536)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1078,7 +1078,7 @@ function rootDefine(slothlet, target, prop, descriptor) {
 			? slothlet.handlers.apiManager.hostWriteOwnerOf([prop])
 			: slothlet.handlers.apiManager.writeOwnerOf([prop], creator);
 	if (!Reflect.defineProperty(api, prop, descriptor)) return false;
-	if (placed?.created) slothlet.handlers.apiManager.recordCreated([prop], placed.owner, defined);
+	if (placed?.created) slothlet.handlers.apiManager.recordCreated([prop], placed.owner, defined, placed.at);
 	noteRootWrite(slothlet, api, prop, true);
 	const held = Reflect.getOwnPropertyDescriptor(api, prop);
 	// What the target holds fixed follows the definition: the root's own `prototype` stays fixed, its writable state kept.
@@ -1157,7 +1157,7 @@ function rootAssign(slothlet, target, prop, value) {
 			: null;
 	const api = slothlet.api;
 	if (!Reflect.set(api, prop, stored)) return false;
-	if (placed?.created) slothlet.handlers.apiManager.recordCreated([prop], placed.owner, value);
+	if (placed?.created) slothlet.handlers.apiManager.recordCreated([prop], placed.owner, value, placed.at);
 	noteRootWrite(slothlet, api, prop, true);
 	return true;
 }

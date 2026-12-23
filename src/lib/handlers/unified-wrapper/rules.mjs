@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T09:20:55-08:00 (1797960055)
+ *	@Last modified time: 2026-12-22T20:18:57-08:00 (1797999537)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -744,7 +744,7 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		} finally {
 			internal.adoptOwner = priorOwner;
 		}
-		if (written && placed.created) apiManager.recordCreated(parts, placed.owner, stored);
+		if (written && placed.created) apiManager.recordCreated(parts, placed.owner, stored, placed.at);
 		return written;
 	};
 }
