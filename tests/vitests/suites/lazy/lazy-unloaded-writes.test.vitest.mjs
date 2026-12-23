@@ -620,20 +620,25 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 			"byWriter"
 		);
 		expect(answers.unloaded).toEqual(answers.loaded);
-		expect(answers.loaded[0]).toMatch(/^refused: PERMISSION_DENIED/);
+		// A denying write rule refuses the write with PERMISSION_DENIED, whatever the module owns
+		// (docs/PERMISSIONS.md, Write Permissions) — the fixture answers the code alone.
+		expect(answers.loaded[0]).toBe("PERMISSION_DENIED");
 	});
 
-	it("the node's own module creating a new member under a deny default is accepted, unloaded as loaded", async () => {
-		// The default policy alone does not refuse a new member where the writer's module owns the place it lands
-		// (docs/PERMISSIONS.md, Write Permissions) — on a loaded node and on one that has not loaded yet.
-		const answers = await answeredTwice(
-			{ mode: "on", policy: "deny", rules: [], caller: { provenance: false } },
-			(api) => Promise.resolve(api.holder.owner.writeOwnInner("byOwner", 3)),
-			"byOwner"
-		);
-		expect(answers.unloaded).toEqual(answers.loaded);
-		expect(answers.loaded[0]).toBe("done");
-		expect(answers.loaded[2]).toBe(3);
+	it("the node's own module's write on a member of its unloaded node is refused at the call, and lands once it has loaded", async () => {
+		// Under a deny default with no rule that allows it, a module's write on a member of a node that has not
+		// loaded is refused at the write, whether the member turns out to be new or not, its own module's too —
+		// nobody can tell before the file loads what the file brings (docs/PERMISSIONS.md, Write Permissions). After
+		// the node has loaded the same write answers as it does on a loaded node: the module's own new member.
+		await load("lazy", { permissions: { mode: "on", policy: "deny", rules: [], caller: { provenance: false } } });
+		expect(api.holder.owner.writeOwnInner("byOwner", 3)).toMatch(/^refused: PERMISSION_DENIED/);
+		// Nothing queued, so the load replays nothing and warns nothing.
+		expect(await settled(api.holder.deep.inner)).toBe("ok");
+		expect(api.holder.deep.inner.byOwner).toBeUndefined();
+		expect(api.slothlet.warnings.get().filter((warning) => warning.code === "WARNING_LAZY_WRITE_REFUSED")).toEqual([]);
+		// After the node has loaded the same write is accepted: the place is the module's own.
+		expect(api.holder.owner.writeOwnInner("byOwner", 3)).toBe("done");
+		expect(api.holder.deep.inner.byOwner).toBe(3);
 	});
 
 	it("handles a whole-instance reload as eager mode does, with nothing left to replay or refuse", async () => {
