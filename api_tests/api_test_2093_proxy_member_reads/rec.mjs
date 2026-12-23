@@ -40,6 +40,14 @@ const TRAPS = [
 	"construct"
 ];
 
+/**
+ * Whether the recorder also captures a stack per `get:a` ask, for tracing where a read comes from (#2093).
+ * @type {boolean}
+ */
+REC.stackOn = false;
+/** The stacks captured while {@link REC.stackOn}. */
+REC.stacks = [];
+
 /** A key as the log names it: a symbol as its description, anything else as it is. */
 const keyOf = (key) => (typeof key === "symbol" ? key.toString() : key);
 
@@ -63,6 +71,7 @@ export const makeRec = (target) => {
 						? keyOf(asked[1])
 						: "";
 				REC.log.push({ phase: REC.phase, trap, key });
+				if (trap === "get" && key === "a" && REC.stackOn) REC.stacks.push(new Error().stack);
 			}
 			return Reflect[trap](...asked);
 		};
