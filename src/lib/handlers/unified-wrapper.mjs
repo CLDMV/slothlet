@@ -1119,6 +1119,96 @@ function keepTreeWrites(root, writes) {
 }
 
 /**
+ * Forwards to the Root layer's `forgetReplacedRootWriters`: this file hands it out (see {@link internals}) before the
+ * chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function forgetReplacedRootWriters(api, keys, since) {
+	return M.root.forgetReplacedRootWriters(api, keys, since);
+}
+
+/**
+ * Forwards to the Root layer's `takeAddedRootWriterEntry`: this file hands it out (see {@link internals}) before the
+ * chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function takeAddedRootWriterEntry(api, key, kept, add, placed) {
+	return M.root.takeAddedRootWriterEntry(api, key, kept, add, placed);
+}
+
+/**
+ * Forwards to the Root layer's `rootChangeStamp`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function rootChangeStamp(api) {
+	return M.root.rootChangeStamp(api);
+}
+
+/**
+ * Forwards to the Root layer's `rootWriterEntries`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function rootWriterEntries(api, prop) {
+	return M.root.rootWriterEntries(api, prop);
+}
+
+/**
+ * Forwards to the Root layer's `rootChangedSince`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function rootChangedSince(api, prop, since) {
+	return M.root.rootChangedSince(api, prop, since);
+}
+
+/**
+ * Forwards to the Root layer's `rootWrittenNode`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function rootWrittenNode(api, prop) {
+	return M.root.rootWrittenNode(api, prop);
+}
+
+/**
+ * Forwards to the Root layer's `readNodeMembers`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function readNodeMembers(node, restored) {
+	return M.root.readNodeMembers(node, restored);
+}
+
+/**
+ * Forwards to the Root layer's `changedNodeMembers`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function changedNodeMembers(reading) {
+	return M.root.changedNodeMembers(reading);
+}
+
+/**
+ * Forwards to the Root layer's `forgetRootWritersOf`: this file hands it out (see {@link internals}) before the chain
+ * may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function forgetRootWritersOf(api, removed) {
+	return M.root.forgetRootWritersOf(api, removed);
+}
+
+/**
  * Forwards to the Root layer's `rootProxy`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -1598,6 +1688,9 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.waitingProxyCacheByContext = new WeakMap(); // context object → inner Map of cache key → waiting proxy
 		internal.pendingChanges = null; // Changes made through stand-ins while it has not loaded, made once it has (#653)
 		internal.changeGeneration = 0; // Bumped when the node is reloaded or removed, so its old refusals are not its own (#653)
+		// Set while a module's write at the top of the api gives this new node its value: the root's placement announces
+		// that member, so the value set announces nothing in public (see ApiManager#setOwnedProperty, #1717).
+		internal.announcedByPlacement = false;
 		internal.proxy = null;
 		// The module's own object this node was built from a copy of, which a write through the node reaches (#746).
 		internal.moduleObject = null;
@@ -2337,6 +2430,15 @@ export function internals(consumer) {
 				settleStandInChanges,
 				treeWrites,
 				keepTreeWrites,
+				forgetReplacedRootWriters,
+				rootChangedSince,
+				rootWrittenNode,
+				readNodeMembers,
+				changedNodeMembers,
+				forgetRootWritersOf,
+				takeAddedRootWriterEntry,
+				rootChangeStamp,
+				rootWriterEntries,
 				nodeVersion,
 				sameSnapshotMember,
 				builtinBehind,

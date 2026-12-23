@@ -1797,6 +1797,9 @@ export function MaterializeLayer(Base) {
 						wrapper: Objects.freeze({ ____impl: this.____slothletInternal.impl }),
 						____wrapperRef: this,
 						source: "hot-reload",
+						// The root's placement announces this member itself (see ApiManager#setOwnedProperty): the public
+						// re-emit of this change is left to it.
+						announced: this.____slothletInternal.announcedByPlacement === true,
 						moduleID: extractedModuleId,
 						filePath: wrapperMetadata?.filePath,
 						exportPath: this.____slothletInternal.exportPath ?? null,

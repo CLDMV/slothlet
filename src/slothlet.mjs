@@ -118,6 +118,7 @@ import {
 	SILENT_BUILD,
 	IN_BUILD,
 	HOST_IN_RELOAD,
+	IN_PART_RELOAD,
 	TREE_WRITE,
 	untrackRunStores,
 	whenIdle,
@@ -246,6 +247,14 @@ const BUILD_MARK = Symbol("slothlet.buildMark");
  * @private
  */
 const LOAD_AS_MARK = Symbol("slothlet.loadAs");
+
+/**
+ * The mark of a path or module-id reload under way (see {@link Slothlet#[IN_PART_RELOAD]}): the reload's own code carries
+ * it, so code outside the reload is told apart from its build while it runs (see {@link runMarked}).
+ * @type {symbol}
+ * @private
+ */
+const PART_RELOAD_MARK = Symbol("slothlet.partReload");
 
 /**
  * The async runtime's flows of {@link BUILD_MARK} and {@link LOAD_AS_MARK}: one AsyncLocalStorage each, made on its
@@ -619,6 +628,13 @@ class Slothlet {
 	 * @private
 	 */
 	#reloadWindow = null;
+
+	/**
+	 * How many path or module-id reloads are under way (see {@link Slothlet#[IN_PART_RELOAD]}).
+	 * @type {number}
+	 * @private
+	 */
+	#partReloads = 0;
 
 	/**
 	 * The instance's own values of the copy fields (its component namespaces and {@link RELOAD_COPY_FIELDS}) while those
@@ -1313,7 +1329,9 @@ class Slothlet {
 
 			this.handlers.lifecycle.subscribe("impl:removed", (data) => {
 				// Clean up user metadata for the removed impl, keyed by its root segment. The payload's `path` is the
-				// removed member's api path as segments.
+				// removed member's api path as segments. A member deleted at runtime from a key an add placed, after code
+				// wrote over the add's node there, takes nothing of the add's: the add stays registered with its metadata.
+				if (data.source === "runtime" && this.handlers.apiManager.holdsAddMount(data.path[0])) return;
 				this.handlers.metadata.removeUserMetadataByApiPath(data.path[0]);
 			});
 		}
@@ -1426,7 +1444,9 @@ class Slothlet {
 				// A merge-loser or a skipped/"warn" registration never becomes the current owner, so it
 				// never fires publicly (fixing "impl:created announces a leaf that merge then discards").
 				// The public payload carries the wrapped callable + metadata, never the raw impl.
-				if (ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID) {
+				// A member the root's placement announces itself (a node module code puts back at the top of the api after a
+				// delete, #1717) is not announced again here.
+				if (data.announced !== true && ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID) {
 					// Fire-and-forget: keeps this handler synchronous (see the note above) — emit() isolates
 					// its own handler errors and never rejects, so no unhandled rejection can escape.
 					void this.handlers.lifecycle.emit(
@@ -1512,7 +1532,9 @@ class Slothlet {
 				// #398: surface the PUBLIC, post-placement impl:changed — only when this contribution is
 				// the placed owner of the path (a change to a shadowed/merge-lost contribution is not a
 				// public change). Wrapped callable + metadata, never the raw impl.
-				if (ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID) {
+				// A member the root's placement announces itself (a module's write at the top of the api, #1717) is not
+				// announced again here.
+				if (data.announced !== true && ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID) {
 					// Fire-and-forget — see the impl:created subscriber's note.
 					void this.handlers.lifecycle.emit(
 						"impl:changed",
@@ -3942,9 +3964,38 @@ class Slothlet {
 	 * @internal
 	 */
 	[HOST_IN_RELOAD]() {
-		return (
-			this.#reloadWindow !== null && !this.#reloadWindow.closed && markOf(this, BUILD_MARK) !== this.#reloadWindow.mark && !this[IN_BUILD]()
-		);
+		if (
+			this.#reloadWindow !== null &&
+			!this.#reloadWindow.closed &&
+			markOf(this, BUILD_MARK) !== this.#reloadWindow.mark &&
+			!this[IN_BUILD]()
+		)
+			return true;
+		// A path or module-id reload under way: code whose flow carries no open mark of one is not its build.
+		if (this.#partReloads === 0) return false;
+		const mark = markOf(this, PART_RELOAD_MARK);
+		return (mark === undefined || mark.closed === true) && !this[IN_BUILD]();
+	}
+
+	/**
+	 * [IN_PART_RELOAD] - Run a path or module-id reload in a flow carrying a mark of its own (see
+	 * {@link PART_RELOAD_MARK}), closed once the reload settles: a change code outside that flow makes while the reload
+	 * builds is that code's, as one the host makes while a full reload builds is (see {@link Slothlet#[HOST_IN_RELOAD]}).
+	 * A runtime that carries no marks runs the reload as it is.
+	 * @param {function(): Promise<*>} reload - The reload.
+	 * @returns {Promise<*>} What it resolves to.
+	 * @internal
+	 */
+	async [IN_PART_RELOAD](reload) {
+		if (!buildCarriesMark(this)) return reload();
+		const mark = { closed: false };
+		this.#partReloads++;
+		try {
+			return await runMarked(this, PART_RELOAD_MARK, mark, reload);
+		} finally {
+			mark.closed = true;
+			this.#partReloads--;
+		}
 	}
 
 	/**
@@ -4406,7 +4457,7 @@ class Slothlet {
 				MapMethods.delete(runtimeWrites.nodes, key);
 		}
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
-		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
+		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites), runtimeWrites.root);
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
 		//    reload ran come along.
