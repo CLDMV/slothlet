@@ -807,13 +807,17 @@ export class ApiManager extends ComponentBase {
 	 * The build registers the leaves it builds eagerly: the mount's own files, and the whole of a folder named
 	 * like the mount (Rule 13's transparent folder, built as eager mode builds it, #743). Their existing
 	 * counterparts must register first, as eager mode has them, so this loads the existing node at the mount
-	 * path and, below a same-named folder, the existing node at each of that folder's subfolders. Those are
-	 * the nodes the merge itself would load — it loads an untouched existing node wherever both sides have
-	 * one — so this only moves the load from inside the merge (after the build registered the added module's
-	 * leaves, which recorded the base's leaves as the merge loss, the reverse of eager) to before the build.
-	 * Ordinary lazy subfolders of the add load inside the merge after their existing counterparts already, so
-	 * they need nothing here. The folder scan the walk needs is returned for the build to reuse, so the add's
-	 * folder is scanned once, not twice.
+	 * path and, below it, the existing node at each file's and subfolder's path of that build-eager content —
+	 * a file in the add named like an existing lazy folder collides with it exactly as a subfolder does
+	 * (#2139). Those are the nodes the merge itself would load — it loads an untouched existing node wherever
+	 * both sides have one — so this only moves the load from inside the merge (after the build registered the
+	 * added module's leaves, which recorded the base's leaves as the merge loss, the reverse of eager) to
+	 * before the build. Ordinary lazy subfolders of the add load inside the merge after their existing
+	 * counterparts already, so they need nothing here. The folder scan the walk needs is returned for the
+	 * build to reuse, so the add's folder is scanned once, not twice.
+	 *
+	 * The scan is taken before the walk's loads run the base's module code (awaited), so a change the base's
+	 * code makes to the add's own folder in that window is not seen by the build.
 	 */
 	async #materializeExistingAt(parts, dir, scanOptions) {
 		const load = async (path) => {
@@ -821,7 +825,9 @@ export class ApiManager extends ComponentBase {
 				let current = trees[treeIndex];
 				if (!current) continue;
 				for (let index = 0; index < path.length; index++) {
-					current = this.#memberAtPath(current, [path[index]]);
+					// Read off the node's own record: a member an accessor or a module's Proxy answers runs that module's
+					// code, and what loads there later is stacked in mount order all the same.
+					current = dataMemberOf(resolveWrapper(current) ?? current, path[index]);
 					const raw = resolveWrapper(current);
 					if (!raw) break;
 					if (raw.____slothletInternal.mode === "lazy" && !raw.____slothletInternal.state.materialized) await raw.___materialize();
@@ -837,17 +843,26 @@ export class ApiManager extends ComponentBase {
 		});
 		const sanitize = this.slothlet.helpers.sanitize;
 		const mountName = parts[parts.length - 1];
-		const walk = async (directories, path) => {
-			for (let index = 0; index < directories.length; index++) {
-				const sub = directories[index];
+		const walk = async (level, path) => {
+			// A file in the add named like an existing lazy folder collides with it: the build registers
+			// the file's leaf first, so the existing folder loads before it, the way eager has it (#2139).
+			for (let index = 0; index < level.files.length; index++) {
+				await load(concatLists(path, [sanitize.sanitizePropertyName(level.files[index].name)]));
+			}
+			for (let index = 0; index < level.directories.length; index++) {
+				const sub = level.directories[index];
 				const subPath = concatLists(path, [sanitize.sanitizePropertyName(sub.name)]);
 				await load(subPath);
-				await walk(sub.children.directories, subPath);
+				await walk(sub.children, subPath);
 			}
 		};
 		for (let index = 0; index < structure.directories.length; index++) {
 			const top = structure.directories[index];
-			if (sanitize.sanitizePropertyName(top.name) === mountName) await walk(top.children.directories, parts);
+			if (sanitize.sanitizePropertyName(top.name) === mountName) await walk(top.children, parts);
+		}
+		// The mount's own top-level files too: one named like an existing lazy folder collides with it.
+		for (let index = 0; index < structure.files.length; index++) {
+			await load(concatLists(parts, [sanitize.sanitizePropertyName(structure.files[index].name)]));
 		}
 		return structure;
 	}
@@ -4806,20 +4821,21 @@ export class ApiManager extends ComponentBase {
 		};
 
 		let newApi;
-		// #2139: a merge keeps the existing side's leaves where both sides have one. Lazy mode would load an
-		// untouched existing node only inside the merge (syncWrapper), after this build registered the added
-		// module's leaves, so ownership saw the base's leaves arrive second and recorded them as the merge
-		// loss: the reverse of eager mode. Load the existing nodes first, as eager mode has them; the merge
-		// loads them anyway, so this only moves the load. The scan the walk needs is handed to the build, so
-		// the add's folder is scanned once.
-		const preloadedStructure =
-			collisionMode === "merge" && this.____config.mode === "lazy"
-				? await this.#materializeExistingAt(effectiveParts, isFile || isSynthetic ? null : dirForBuild, {
-						fileFilter,
-						hidden: restOptions.hidden ?? null
-					})
-				: null;
 		try {
+			// #2139: a merge keeps the existing side's leaves where both sides have one. Lazy mode would load an
+			// untouched existing node only inside the merge (syncWrapper), after this build registered the added
+			// module's leaves, so ownership saw the base's leaves arrive second and recorded them as the merge
+			// loss: the reverse of eager mode. Load the existing nodes first, as eager mode has them; the merge
+			// loads them anyway, so this only moves the load. The scan the walk needs is handed to the build, so
+			// the add's folder is scanned once. Inside the try so a throwing load or scan reverts the
+			// speculative state like a throwing build does.
+			const preloadedStructure =
+				collisionMode === "merge" && this.____config.mode === "lazy"
+					? await this.#materializeExistingAt(effectiveParts, isFile || isSynthetic ? null : dirForBuild, {
+							fileFilter,
+							hidden: restOptions.hidden ?? null
+						})
+					: null;
 			newApi = await this.slothlet.builders.builder.buildAPI({
 				dir: dirForBuild,
 				mode: this.____config.mode,
