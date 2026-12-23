@@ -1241,6 +1241,9 @@ function inheritedAtStart(node, version, snap, prop, inherited) {
 	if (snap === null || snap === undefined || snap.closed || isFrameworkReservedKey(prop)) return undefined;
 	const wrapper = nodeWrapperOf(node);
 	if (wrapper === null) return undefined;
+	// A node fronting a module's own Proxy holds no snapshot of the run's (#2093): its members are read live, so
+	// nothing at the run's start is inherited from it, and nothing of its own is asked to tell.
+	if (moduleProxyRoute(wrapper.____slothletInternal.impl, null) !== null) return undefined;
 	// A node fronting a module's own object holds what the object holds itself; what the node took on from its
 	// prototype (a method read through it) is still the prototype's.
 	const object = moduleObjectOf(wrapper);
@@ -2954,6 +2957,10 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// A function's own `name` and `length` are never withheld (see isBuiltinFunctionMember).
 	if (isBuiltinFunctionMember(wrapper, prop)) return false;
 	const impl = wrapper.____slothletInternal?.impl;
+	// A node fronting a module's own Proxy decides from the rules alone (#2093): a member read is refused by the gate
+	// before anything is described, and a descriptor ask is the reader's own, forwarded once it is allowed — so a
+	// read's redaction reads nothing of the Proxy. A listing keeps describing until #2104 removes it.
+	if (!listing && moduleProxyRoute(impl, null) !== null) return false;
 	// The non-object/function arm guards a wrapper whose impl is a primitive. Every wrapper the read
 	// gate is consulted for is built over an object or a function — a primitive becomes a terminal value
 	// and is gated at its parent instead — so the arm exists for a shape this path is not handed.

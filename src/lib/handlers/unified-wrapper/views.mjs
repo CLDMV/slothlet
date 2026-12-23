@@ -2149,14 +2149,17 @@ function selfView(node, reader, from = null, access = null) {
 			return hasInstance;
 		}
 		if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
-		// Over a module's own Proxy, a member is described through the Proxy's traps, which plain JavaScript does not run for
-		// a read: the engine checks the answer against what the view stands over, so that is what tells it fixed (#1469).
-		const impl = inner?.____slothletInternal.impl;
-		const described =
-			impl !== null && (typeof impl === "object" || typeof impl === "function") && util.types.isProxy(layerUnderlying(impl))
-				? Reflect.getOwnPropertyDescriptor(WeakMapMethods.get(capturedViewShadows, node) ?? node, prop)
-				: describeWithAccess(access, node, node, prop);
-		if (isFixed(described)) return value;
+		// A node fronting a module's own Proxy answers every member live through its traps (#2093): the value the read
+		// handed back is wrapped as the read hands it out, and nothing of the Proxy is described to decide. A member
+		// the view's target holds fixed is answered as the target holds it — the engine checks the read against it — and
+		// the read through the node handed back exactly that (#2093).
+		if (moduleProxyRoute(inner?.____slothletInternal?.impl, null) !== null) {
+			const shadow = WeakMapMethods.get(capturedViewShadows, node);
+			const held = shadow === undefined ? undefined : Reflect.getOwnPropertyDescriptor(shadow, prop);
+			if (held !== undefined && !held.configurable && "value" in held && !held.writable) return value;
+			return viewMember(prop, value);
+		}
+		if (isFixed(describeWithAccess(access, node, node, prop))) return value;
 		return viewMember(prop, value);
 	};
 	// A view over a captured view stands over that view's shadow, which holds what the captured view has reported
@@ -2229,8 +2232,18 @@ function selfView(node, reader, from = null, access = null) {
 	// the run's start. Null for every other access, which keeps the view's own answer: for the host's code, whose change
 	// through `api` in a run reaches the instance (#1111), and for a dispatcher's view, which resolves to the node it
 	// answers for on each access.
+	// A node fronting a module's own Proxy is read live and keeps nothing of a run's (Rule A, #2093): the run's `self`
+	// answers it exactly as the node does, so the access is answered as one through the node, and the run's `self` is
+	// not resolved for it — resolving it reads the member again, which nothing of the Proxy is asked for.
 	const runServed = () => {
-		if (inner === null || dispatch !== null || reader === HOST_READER || !anyRunOpen()) return null;
+		if (
+			inner === null ||
+			dispatch !== null ||
+			reader === HOST_READER ||
+			!anyRunOpen() ||
+			moduleProxyRoute(nodeWrapperOf(node)?.____slothletInternal?.impl, null) !== null
+		)
+			return null;
 		// A node standing for its own object reads that object, as plain JavaScript reads the object a reference holds (#1469):
 		// one made for what a getter answered, or below one, is answered by the run's `self` only where it reads that very
 		// node; a data member's node whose object the module has since replaced in its export answers for itself.
@@ -2249,7 +2262,7 @@ function selfView(node, reader, from = null, access = null) {
 	const view = enrollFront(
 		WeakMapMethods.get(capturedViewShadows, node) ?? node,
 		{
-			get(_, prop, receiver) {
+			get: askWindow(function (_, prop, receiver) {
 				refuseEnded();
 				const at = runServed();
 				if (at !== null) return runSelfDelegated(() => Reflect.get(at, prop, at));
@@ -2260,10 +2273,22 @@ function selfView(node, reader, from = null, access = null) {
 				} finally {
 					endAccess(access);
 				}
-			},
-			getOwnPropertyDescriptor(_, prop) {
+			}),
+			getOwnPropertyDescriptor: askWindow(function (_, prop) {
 				refuseEnded();
-				const descriptor = Reflect.getOwnPropertyDescriptor(node, prop);
+				// The reader's own descriptor ask, forwarded once (Rule B, #2093): marked while it is made, so the node's
+				// descriptor trap forwards it and answers nothing else of the module's Proxy.
+				const forward = nodeWrapperOf(node);
+				let descriptor;
+				if (forward === null) descriptor = Reflect.getOwnPropertyDescriptor(node, prop);
+				else {
+					rulesShared.proxyAsk = { key: forward, prop };
+					try {
+						descriptor = Reflect.getOwnPropertyDescriptor(node, prop);
+					} finally {
+						rulesShared.proxyAsk = null;
+					}
+				}
 				if (!descriptor || isFixed(descriptor)) return descriptor;
 				if (!("value" in descriptor)) {
 					// An accessor's functions are plain values the node holds; a fixed one is reported as it is. A node reports
@@ -2274,7 +2299,7 @@ function selfView(node, reader, from = null, access = null) {
 					return { __proto__: null, ...descriptor, get: viewMember(prop, descriptor.get), set: viewMember(prop, descriptor.set) };
 				}
 				return { __proto__: null, ...descriptor, value: viewMember(prop, descriptor.value) };
-			},
+			}),
 			ownKeys(_) {
 				refuseEnded();
 				return Reflect.ownKeys(node);
@@ -2904,6 +2929,25 @@ const STAND_INS = new WeakSet();
  * @type {{standIn: object, reader: object}|null}
  * @private
  */
+/**
+ * Run a view's read or description of a node inside the window the node's descriptor trap answers from its own state
+ * (see `rulesShared.viewAsk`, #2093): the engine's check of the view's answer follows the trap still inside this call,
+ * so the window spans it.
+ * @param {Function} fn - The trap.
+ * @returns {Function} The wrapped trap.
+ * @private
+ */
+const askWindow = (fn) =>
+	function (a, b, c, d) {
+		const previous = rulesShared.viewAsk;
+		rulesShared.viewAsk = true;
+		try {
+			return FunctionMethods.call(fn, this, a, b, c, d);
+		} finally {
+			rulesShared.viewAsk = previous;
+		}
+	};
+
 const viewsShared = {
 	__proto__: null,
 	standInKeptRead: null,
@@ -4127,7 +4171,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				}
 				return asKept(construct);
 			},
-			get(_, prop, receiver) {
+			get: askWindow(function (_, prop, receiver) {
 				// The access a view of `self` over this one is making, taken as the trap starts; a read made on this view
 				// itself is an access of its own. Its checks of the node ask who is reading once (see beginAccess).
 				const handed = takeAccess(view);
@@ -4138,10 +4182,8 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 					// The read is decided from the rules and the reader's own read is forwarded once (22, 32, #2093): the
 					// read gate runs as the read is made, and no member is described to decide it. A member the shadow
 					// holds fixed is answered as the shadow holds it — the engine checks the get against the shadow — with
-					// the read through the child running for its checks. A member the child holds fixed that the shadow
-					// does not hold yet is mirrored now, from the descriptor the mirror asks for, and answered as the
-					// shadow then holds it; the descriptor is asked only for a value the mirror wraps a view over (a
-					// built-in data object of the module's), which every other value hands out as the read hands it.
+					// the read through the child running for its checks. Every other member is answered as the read
+					// answers it, wrapped as the read hands it out.
 					const held = Reflect.getOwnPropertyDescriptor(shadow, prop);
 					if (held && !held.configurable && "value" in held && !held.writable) {
 						handOut(
@@ -4150,23 +4192,45 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 						);
 						return Reflect.get(shadow, prop);
 					}
-					const value = readKept(() => readWithAccess(access, inner, child, prop, receiver === view ? child : receiver));
-					if (value !== undefined && value !== null && typeof value === "object" && dataKind(value) !== null) {
-						const descriptor = rawDescriptor(prop, access);
-						if (descriptor && !descriptor.configurable && "value" in descriptor && !descriptor.writable) {
-							handOut(prop, value);
-							return mirror(prop, true, access).value;
-						}
-					}
-					return handOut(prop, value);
+					return handOut(
+						prop,
+						readKept(() => readWithAccess(access, inner, child, prop, receiver === view ? child : receiver))
+					);
 				} finally {
 					if (handed === null) endAccess(access);
 				}
-			},
-			getOwnPropertyDescriptor(_, prop) {
+			}),
+			getOwnPropertyDescriptor: askWindow(function (_, prop) {
 				const handed = takeAccess(view);
 				const access = handed ?? beginAccess();
 				try {
+					// A node fronting a module's own Proxy answers its members live through its traps (#2093): the
+					// reader's own descriptor ask is forwarded once and its value wrapped as a read hands it out, and
+					// nothing of the Proxy is described to mirror it first.
+					if (moduleProxyRoute(nodeWrapperOf(child)?.____slothletInternal?.impl, null) !== null) {
+						const forward = nodeWrapperOf(child);
+						rulesShared.proxyAsk = { key: forward, prop };
+						let descriptor;
+						try {
+							descriptor = Reflect.getOwnPropertyDescriptor(child, prop);
+						} finally {
+							rulesShared.proxyAsk = null;
+						}
+						if (descriptor === undefined) return undefined;
+						// A member the node holds fixed is described as the node holds it: the engine checks the view's
+						// answers against it, and a fixed member's value is the node's own (a read of it is refused or
+						// answers the same value).
+						if (descriptor.configurable === false && "value" in descriptor) return descriptor;
+						if (!("value" in descriptor)) {
+							return {
+								__proto__: null,
+								...descriptor,
+								get: handOut(prop, descriptor.get),
+								set: handOut(prop, descriptor.set)
+							};
+						}
+						return { __proto__: null, ...descriptor, value: handOut(prop, descriptor.value) };
+					}
 					const descriptor = describeMember(prop, access);
 					// The description hands out what a read of the member hands the same reader: the get trap's own hand-out
 					// (a node as its view, over the wrapper as a captured view of it), so both paths hand the same object
@@ -4178,7 +4242,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				} finally {
 					if (handed === null) endAccess(access);
 				}
-			},
+			}),
 			has(_, prop) {
 				mirrorClosed();
 				pruneClosed();
