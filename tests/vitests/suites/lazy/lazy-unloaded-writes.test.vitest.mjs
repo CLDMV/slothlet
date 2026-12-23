@@ -631,7 +631,8 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 		// nobody can tell before the file loads what the file brings (docs/PERMISSIONS.md, Write Permissions). After
 		// the node has loaded the same write answers as it does on a loaded node: the module's own new member.
 		await load("lazy", { permissions: { mode: "on", policy: "deny", rules: [], caller: { provenance: false } } });
-		expect(api.holder.owner.writeOwnInner("byOwner", 3)).toMatch(/^refused: PERMISSION_DENIED/);
+		// The fixture answers the code alone.
+		expect(await api.holder.owner.writeOwnInner("byOwner", 3)).toBe("PERMISSION_DENIED");
 		// Nothing queued, so the load replays nothing and warns nothing.
 		expect(await settled(api.holder.deep.inner)).toBe("ok");
 		expect(api.holder.deep.inner.byOwner).toBeUndefined();

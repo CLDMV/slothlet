@@ -192,28 +192,25 @@ describe.each(CONFIGS)("a module's write on an unloaded node's member (#2264) �
 	it("a write at a member the node's file brings is refused before the load, and the member stands", async () => {
 		const outcome = await writeOutcome({ mode: "on", policy: "deny", rules: [] });
 		expect(outcome).toMatch(/^refused: PERMISSION_DENIED/);
-		// A member the file brings answers once its node has loaded; before that the node hands a waiting stand-in,
-		// and awaiting the folder node does not load the file's node — await the member's own node.
-		await api.math.pi;
-		expect(api.math.pi.pi).toBe(3);
+		// A member the file brings answers once its node has loaded; awaiting the member read loads it and
+		// resolves the value the file exports.
+		expect(await api.math.pi).toBe(3);
 	});
 
 	it("a definition over a member the node's file brings is refused before the load, and the member stands", async () => {
 		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true, permissions: { mode: "on", policy: "deny", rules: [] } });
 		expect(await api.writer.defineExisting()).toMatch(/^refused: PERMISSION_DENIED/);
-		// A member the file brings answers once its node has loaded; before that the node hands a waiting stand-in,
-		// and awaiting the folder node does not load the file's node — await the member's own node.
-		await api.math.pi;
-		expect(api.math.pi.pi).toBe(3);
+		// A member the file brings answers once its node has loaded; awaiting the member read loads it and
+		// resolves the value the file exports.
+		expect(await api.math.pi).toBe(3);
 	});
 
 	it("a delete of a member the node's file brings is refused before the load, and the member stands", async () => {
 		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true, permissions: { mode: "on", policy: "deny", rules: [] } });
 		expect(await api.writer.deleteExisting()).toMatch(/^refused: PERMISSION_DENIED/);
-		// A member the file brings answers once its node has loaded; before that the node hands a waiting stand-in,
-		// and awaiting the folder node does not load the file's node — await the member's own node.
-		await api.math.pi;
-		expect(api.math.pi.pi).toBe(3);
+		// A member the file brings answers once its node has loaded; awaiting the member read loads it and
+		// resolves the value the file exports.
+		expect(await api.math.pi).toBe(3);
 	});
 
 	it("an explicit deny on the write refuses it as a loaded node would", async () => {
@@ -231,10 +228,9 @@ describe.each(CONFIGS)("a module's write on an unloaded node's member (#2264) �
 		// The mounted writer is its own module: the base module's math is not its tree, and the ownership rule
 		// refuses the write as it does on a loaded node.
 		expect(await api.writer2.writer.writeExisting()).toMatch(/^refused: LOOSE_SET_NOT_OWNED/);
-		// A member the file brings answers once its node has loaded; before that the node hands a waiting stand-in,
-		// and awaiting the folder node does not load the file's node — await the member's own node.
-		await api.math.pi;
-		expect(api.math.pi.pi).toBe(3);
+		// A member the file brings answers once its node has loaded; awaiting the member read loads it and
+		// resolves the value the file exports.
+		expect(await api.math.pi).toBe(3);
 	});
 
 	it("a kept member's refused delete throws and the member survives", async () => {
