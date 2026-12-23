@@ -149,6 +149,7 @@ const { isCallerLocked } = callerPinningInternals("lib/handlers/unified-wrapper/
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let trustedRootOwn,
+	hostRunDefiner,
 	fileNodes,
 	outerCallerCeiling,
 	hasOwn,
@@ -870,6 +871,23 @@ function actingStore(record) {
 }
 
 /**
+ * Who the code using a view outside any flow is, read before the view's run is entered (#1979): the host's own code
+ * stays the host, and code the frames name as a module's is that module, so a denied module's write or call through a
+ * view the run's work is still pending in is refused the way it is inside the run. The live runtime tells the caller
+ * from the frames at the access itself, and is left as it is. Read once per use, from the stack alone: no answer is
+ * shared and none is kept.
+ * @param {object} slothlet - The instance the view belongs to.
+ * @returns {{wrapper: object, ceiling: object|null}|null} The caller, or null for the host's own code.
+ * @private
+ */
+function rvTold(slothlet) {
+	if (slothlet.contextManager.kind === "live") return null;
+	const held = {};
+	const wrapper = hostRunDefiner(slothlet, false, null, held);
+	return wrapper === null ? null : { wrapper, ceiling: held.ceiling ?? null };
+}
+
+/**
  * Run `fn` for the run a view belongs to: its `self`, context and tree, with the identity of the code making the call (a
  * view gives its caller nothing). Code running in that run already, or a run that is over, runs `fn` as it is (#1277).
  * @param {object|null} record - The record of the run the view belongs to.
@@ -881,7 +899,7 @@ function inRunOf(record, fn) {
 	const store = actingStore(record);
 	if (store === undefined) return fn();
 	const slothlet = record.owner;
-	return slothlet.contextManager.runInRunStore(slothlet.instanceID, store, fn);
+	return slothlet.contextManager.runInRunStore(slothlet.instanceID, store, fn, () => rvTold(slothlet));
 }
 
 /**
@@ -900,7 +918,12 @@ function callInRunOf(record, acts, fn) {
 	if (takeForward(record) || !acts) return asUserCode(slothlet, fn);
 	const store = actingStore(record);
 	if (store === undefined) return asUserCode(slothlet, fn);
-	const result = slothlet.contextManager.runInRunStore(slothlet.instanceID, store, () => asUserCode(slothlet, fn));
+	const result = slothlet.contextManager.runInRunStore(
+		slothlet.instanceID,
+		store,
+		() => asUserCode(slothlet, fn),
+		() => rvTold(slothlet)
+	);
 	return util.types.isGeneratorObject(result) ? stepsInRunOf(record, result) : result;
 }
 
@@ -1437,8 +1460,11 @@ function viewTraps(record, handler, acts = true) {
 			try {
 				return store === undefined
 					? FunctionMethods.call(trap, handler, a, b, c, d)
-					: record.owner.contextManager.runInRunStore(record.owner.instanceID, store, () =>
-							FunctionMethods.call(trap, handler, a, b, c, d)
+					: record.owner.contextManager.runInRunStore(
+							record.owner.instanceID,
+							store,
+							() => FunctionMethods.call(trap, handler, a, b, c, d),
+							() => rvTold(record.owner)
 						);
 			} finally {
 				if (owner !== undefined) owner._viewRun = previous;
@@ -8256,6 +8282,7 @@ export function RunLayer(Base) {
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
 					enforceCallAtPath = methods.rules.enforceCallAtPath;
+					hostRunDefiner = methods.rules.hostRunDefiner;
 					readOnBehalf = methods.read.onBehalf;
 					gateDecision = methods.read.gateDecision;
 					hasOwn = methods.has.own;
