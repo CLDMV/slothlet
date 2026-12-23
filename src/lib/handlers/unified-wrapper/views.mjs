@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T23:05:58-08:00 (1798009558)
+ *	@Last modified time: 2026-12-23T05:24:32-08:00 (1798032272)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2259,22 +2259,30 @@ function selfView(node, reader, from = null, access = null) {
 		const chain = WeakMapMethods.get(WAITING_CHAINS, WeakMapMethods.get(capturedViewTargets, node) ?? node);
 		return chain && chain.length > 0 ? concatLists(apiPathParts(inner), mapList(chain, String)) : apiPathParts(inner);
 	};
+	// The node's wrapper when the view stands over the node itself, so the language checks each answer of the view against
+	// the node's own descriptor (see armCheck); a view over a shadow of its own is checked against that.
+	const checkKey = WeakMapMethods.has(capturedViewShadows, node) ? null : nodeWrapperOf(node);
 	const view = enrollFront(
 		WeakMapMethods.get(capturedViewShadows, node) ?? node,
 		{
-			get: askWindow(nodeWrapperOf(node), function (_, prop, receiver) {
+			get(_, prop, receiver) {
 				refuseEnded();
 				const at = runServed();
-				if (at !== null) return runSelfDelegated(() => Reflect.get(at, prop, at));
+				if (at !== null)
+					return armCheck(
+						checkKey,
+						prop,
+						runSelfDelegated(() => Reflect.get(at, prop, at))
+					);
 				// The read, and the description of the member that follows it, are one access by the same code.
 				const access = WeakMapMethods.has(capturedViewShadows, node) ? beginAccess() : null;
 				try {
-					return readMember(prop, access, receiver === view ? node : receiver);
+					return armCheck(checkKey, prop, readMember(prop, access, receiver === view ? node : receiver));
 				} finally {
 					endAccess(access);
 				}
-			}),
-			getOwnPropertyDescriptor: askWindow(nodeWrapperOf(node), function (_, prop) {
+			},
+			getOwnPropertyDescriptor(_, prop) {
 				refuseEnded();
 				// The reader's own descriptor ask, forwarded once (Rule B, #2093): marked while it is made, so the node's
 				// descriptor trap forwards it and answers nothing else of the module's Proxy.
@@ -2290,17 +2298,22 @@ function selfView(node, reader, from = null, access = null) {
 						rulesShared.proxyAsk = previous;
 					}
 				}
-				if (!descriptor || isFixed(descriptor)) return descriptor;
+				if (!descriptor || isFixed(descriptor)) return armCheck(checkKey, prop, descriptor);
 				if (!("value" in descriptor)) {
 					// An accessor's functions are plain values the node holds; a fixed one is reported as it is. A node reports
 					// its accessors configurable, and a node frozen through a view reports data members, so the suite has no
 					// node that reports a fixed accessor; the guard keeps the proxy's answer valid if one ever does.
 					/* v8 ignore if */
-					if (!descriptor.configurable) return descriptor;
-					return { __proto__: null, ...descriptor, get: viewMember(prop, descriptor.get), set: viewMember(prop, descriptor.set) };
+					if (!descriptor.configurable) return armCheck(checkKey, prop, descriptor);
+					return armCheck(checkKey, prop, {
+						__proto__: null,
+						...descriptor,
+						get: viewMember(prop, descriptor.get),
+						set: viewMember(prop, descriptor.set)
+					});
 				}
-				return { __proto__: null, ...descriptor, value: viewMember(prop, descriptor.value) };
-			}),
+				return armCheck(checkKey, prop, { __proto__: null, ...descriptor, value: viewMember(prop, descriptor.value) });
+			},
 			ownKeys(_) {
 				refuseEnded();
 				return Reflect.ownKeys(node);
@@ -2917,6 +2930,25 @@ function builtinBehind(value) {
 }
 
 /**
+ * Mark a view's answer as the one the language checks next, and hand the answer back (see `rulesShared.viewCheckKey`,
+ * #2093). A view whose target is the node is checked against the node's own descriptor of the member the moment its
+ * trap returns, and that check is no reader's ask: the node answers it from its own state. The mark is made after the
+ * answer is made, as the trap returns, so no code of a module's runs while it is set, and a trap that throws marks nothing.
+ * @param {object|null} key - The node's wrapper when the view's target is the node; null for a view over a shadow of its own.
+ * @param {string|symbol} prop - The member answered.
+ * @param {*} answer - What the trap answers.
+ * @returns {*} The answer.
+ * @private
+ */
+function armCheck(key, prop, answer) {
+	if (key !== null) {
+		rulesShared.viewCheckKey = key;
+		rulesShared.viewCheckProp = prop;
+	}
+	return answer;
+}
+
+/**
  * The stand-ins a lazy node hands out for members it has not loaded yet (waiting proxies). A kept node never hands
  * one its reader: a stand-in reads its node's members, running their code, before any gate (#661).
  * @type {WeakSet<object>}
@@ -2930,28 +2962,6 @@ const STAND_INS = new WeakSet();
  * @type {{standIn: object, reader: object}|null}
  * @private
  */
-/**
- * Run a view's read or description of a node inside the window the node's descriptor trap answers from its own state
- * (see `rulesShared.viewAsk`, #2093): the window names the node and member the view asks for, and the engine's check of
- * the view's answer follows the trap still inside this call, so it is answered in the window too. An ask of another
- * node or member — another reader's, made inside a trap the view runs — is no part of this answer and gets its own
- * (#2093).
- * @param {object|null} key - The wrapper of the node the view asks for, as the node's descriptor trap sees it.
- * @param {Function} fn - The trap.
- * @returns {Function} The wrapped trap.
- * @private
- */
-const askWindow = (key, fn) =>
-	function (a, b, c, d) {
-		const previous = rulesShared.viewAsk;
-		rulesShared.viewAsk = { key, prop: b };
-		try {
-			return FunctionMethods.call(fn, this, a, b, c, d);
-		} finally {
-			rulesShared.viewAsk = previous;
-		}
-	};
-
 const viewsShared = {
 	__proto__: null,
 	standInKeptRead: null,
@@ -4169,7 +4179,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				}
 				return asKept(construct);
 			},
-			get: askWindow(nodeWrapperOf(child), function (_, prop, receiver) {
+			get(_, prop, receiver) {
 				// The access a view of `self` over this one is making, taken as the trap starts; a read made on this view
 				// itself is an access of its own. Its checks of the node ask who is reading once (see beginAccess).
 				const handed = takeAccess(view);
@@ -4206,15 +4216,17 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				} finally {
 					if (handed === null) endAccess(access);
 				}
-			}),
-			getOwnPropertyDescriptor: askWindow(nodeWrapperOf(child), function (_, prop) {
+			},
+			getOwnPropertyDescriptor(_, prop) {
 				const handed = takeAccess(view);
 				const access = handed ?? beginAccess();
 				try {
 					// A node fronting a module's own Proxy answers its members live through its traps (#2093): the
 					// reader's own descriptor ask is forwarded once and its value wrapped as a read hands it out, and
-					// nothing of the Proxy is described to mirror it first.
-					if (moduleProxyRoute(nodeWrapperOf(child)?.____slothletInternal?.impl, null) !== null) {
+					// nothing of the Proxy is described to mirror it first. A node the host closed is mirrored whole first,
+					// and its view answers from its shadow as any closed node's does, the members it holds fixed among them.
+					mirrorClosed();
+					if (Reflect.isExtensible(shadow) && moduleProxyRoute(nodeWrapperOf(child)?.____slothletInternal?.impl, null) !== null) {
 						const forward = nodeWrapperOf(child);
 						const previous = rulesShared.proxyAsk;
 						rulesShared.proxyAsk = { key: forward, prop };
@@ -4260,7 +4272,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				} finally {
 					if (handed === null) endAccess(access);
 				}
-			}),
+			},
 			has(_, prop) {
 				mirrorClosed();
 				pruneClosed();
