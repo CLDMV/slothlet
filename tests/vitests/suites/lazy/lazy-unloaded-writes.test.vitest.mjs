@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:01-08:00 (1795869121)
+ *	@Last modified time: 2026-12-23T12:11:50-08:00 (1798056710)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -36,10 +36,12 @@
  * ```
  * Reading a member of a node a lazy instance has not loaded hands back a stand-in for it until it loads. An
  * assignment, a definition, a deletion, or a new prototype made through the stand-in is judged at once, as the same
- * change on a loaded node is, and made on the node when it loads, as the module that made it. One the loaded node
- * refuses fails the next await or call through that node with `LAZY_WRITE_REFUSED`, and is named in a
- * `WARNING_LAZY_WRITE_REFUSED` warning when it is refused. Freezing, sealing, or closing the stand-in to extension
- * closes it at once and closes the node the same way when it loads, after the changes made before.
+ * change on a loaded node is, and made on the node when it loads, as the module that made it — host, the node's own
+ * module, or another module alike, and a write the rules refuse at the call (a deny default on a node that has not
+ * loaded, #2264) is never queued. One the loaded node refuses fails the next await or call through that node with
+ * `LAZY_WRITE_REFUSED`, and is named in a `WARNING_LAZY_WRITE_REFUSED` warning when it is refused. Freezing,
+ * sealing, or closing the stand-in to extension closes it at once and closes the node the same way when it loads,
+ * after the changes made before.
  *
  * @module tests/vitests/suites/lazy/lazy-unloaded-writes
  */
@@ -515,6 +517,123 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 		await api.slothlet.api.reload("holder");
 		const warnings = api.slothlet.warnings.get().filter((warning) => warning.code === "WARNING_LAZY_WRITE_REFUSED");
 		expect(warnings.map((warning) => warning.details.path)).toEqual([["holder", "deep", "cfg", "getterOnly"]]);
+	});
+
+	// A write is decided once, by who makes it: one the node accepts at the call lands when the node loads, made as
+	// its writer, and warns nothing. An unloaded node answers a module's write as the loaded node answers it — the
+	// rows below measure the loaded node and pin the unloaded one beside it. The replay refusals the suite warns of
+	// above are another kind: plain JavaScript's own (a getter-only member, a node closed to extension), which
+	// nobody could know at the call because the node had not loaded — the same writes throw at the call in eager
+	// mode.
+	it("a write queued by the host lands when the node loads, and warns nothing", async () => {
+		await load("lazy");
+		api.holder.deep.inner.byHost = 1;
+		expect(await settled(api.holder.deep.inner)).toBe("ok");
+		expect(api.holder.deep.inner.byHost).toBe(1);
+		expect(api.slothlet.warnings.get().filter((warning) => warning.code === "WARNING_LAZY_WRITE_REFUSED")).toEqual([]);
+	});
+
+	it("a write queued by the node's own module lands when the node loads, and warns nothing", async () => {
+		await load("lazy");
+		expect(api.holder.owner.writeOwnInner("byOwner", 3)).toBe("done");
+		expect(await settled(api.holder.deep.inner)).toBe("ok");
+		expect(api.holder.deep.inner.byOwner).toBe(3);
+		expect(api.slothlet.warnings.get().filter((warning) => warning.code === "WARNING_LAZY_WRITE_REFUSED")).toEqual([]);
+	});
+
+	it("a write queued by another module lands when the node loads, and warns nothing", async () => {
+		await load("lazy");
+		expect(await api.writer.ops.assign("byWriter", 4)).toBe("done");
+		expect(await settled(api.holder.deep.inner)).toBe("ok");
+		expect(api.holder.deep.inner.byWriter).toBe(4);
+		expect(api.slothlet.warnings.get().filter((warning) => warning.code === "WARNING_LAZY_WRITE_REFUSED")).toEqual([]);
+	});
+
+	/**
+	 * Answer a module's write on `holder.deep.inner` twice — once on the node loaded, once on it not loaded — and
+	 * report what the call came to, what the member holds after the load, and what the load warned.
+	 * @param {object} permissions - The permissions config for both boots.
+	 * @param {function(object): Promise<string>} write - The write, made as its writer; takes the api.
+	 * @param {string} key - The member the write names.
+	 * @returns {Promise<object>} The loaded and the unloaded answers, each `[call, member, warnings]`.
+	 */
+	async function answeredTwice(permissions, write, key) {
+		const answers = {};
+		for (const when of ["loaded", "unloaded"]) {
+			await load("lazy", { permissions });
+			if (when === "loaded") await api.holder.deep.inner;
+			const call = await write(api);
+			const node = await Promise.resolve(api.holder.deep.inner).then(
+				() => "ok",
+				(error) => `${error?.code ?? error?.name}: ${error?.message ?? ""}`
+			);
+			const held = api.holder.deep.inner[key];
+			answers[when] = [
+				call,
+				node,
+				typeof held === "function" ? "function" : held,
+				api.slothlet.warnings
+					.get()
+					.filter((warning) => warning.code === "WARNING_LAZY_WRITE_REFUSED")
+					.map((warning) => warning.details.path)
+			];
+			await api.slothlet.shutdown();
+			api = null;
+		}
+		return answers;
+	}
+
+	it("another module's write answers on an unloaded node as it does on a loaded one", async () => {
+		// Where the ownership rule refuses the write, its LOOSE_SET_NOT_OWNED comes first
+		// (docs/PERMISSIONS.md, Write Permissions) — on a loaded node and on one that has not loaded yet.
+		const answers = await answeredTwice(
+			{ mode: "on", policy: "deny", rules: [], caller: { provenance: false } },
+			(api) => api.writer.ops.assign("byWriter", 4),
+			"byWriter"
+		);
+		expect(answers.unloaded).toEqual(answers.loaded);
+	});
+
+	it("another module's write at a member the file brings answers on an unloaded node as it does on a loaded one", async () => {
+		const answers = await answeredTwice(
+			{ mode: "on", policy: "deny", rules: [], caller: { provenance: false } },
+			(api) => api.writer.ops.assign("leaf", "mod"),
+			"leaf"
+		);
+		expect(answers.unloaded).toEqual(answers.loaded);
+	});
+
+	it("an explicit deny on the write answers on an unloaded node as it does on a loaded one", async () => {
+		// A denying write rule refuses the write with PERMISSION_DENIED, whatever the module owns
+		// (docs/PERMISSIONS.md, Write Permissions).
+		const answers = await answeredTwice(
+			{
+				mode: "on",
+				policy: "allow",
+				rules: [
+					{ caller: "writer.**", target: "holder.**:write", effect: "deny" },
+					{ caller: "holder.**", target: "holder.**:write", effect: "deny" }
+				],
+				caller: { provenance: false }
+			},
+			(api) => api.writer.ops.assign("byWriter", 4),
+			"byWriter"
+		);
+		expect(answers.unloaded).toEqual(answers.loaded);
+		expect(answers.loaded[0]).toMatch(/^refused: PERMISSION_DENIED/);
+	});
+
+	it("the node's own module creating a new member under a deny default is accepted, unloaded as loaded", async () => {
+		// The default policy alone does not refuse a new member where the writer's module owns the place it lands
+		// (docs/PERMISSIONS.md, Write Permissions) — on a loaded node and on one that has not loaded yet.
+		const answers = await answeredTwice(
+			{ mode: "on", policy: "deny", rules: [], caller: { provenance: false } },
+			(api) => Promise.resolve(api.holder.owner.writeOwnInner("byOwner", 3)),
+			"byOwner"
+		);
+		expect(answers.unloaded).toEqual(answers.loaded);
+		expect(answers.loaded[0]).toBe("done");
+		expect(answers.loaded[2]).toBe(3);
 	});
 
 	it("handles a whole-instance reload as eager mode does, with nothing left to replay or refuse", async () => {
