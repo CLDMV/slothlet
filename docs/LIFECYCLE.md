@@ -745,7 +745,7 @@ Calling something that isn't a function throws at once in eager mode. In lazy mo
 A change made through the stand-in is made on the node:
 
 - **Assigning, defining, or deleting a member, or setting the prototype**, is checked at once, by the same write rules and ownership checks a loaded node applies (see [PERMISSIONS.md](PERMISSIONS.md#write-permissions)), and refused there exactly as it would be in eager mode. A change that passes is made on the node when it loads, in the order the changes were made, as the code that made it and in the context it was made in (the `context.run()` data a setter reads), whoever's access loads the node. An `await` of the node, or a call through it, then sees the change. A stand-in kept after its node has loaded makes the change at once.
-- **Freezing, sealing, or closing the node to extension** closes the stand-in at once, so a later change through it fails as it would on the closed object: an assignment to a frozen stand-in, or a new member defined on a closed one, is refused there and then. When the node loads it is closed the same way, after the changes made before the close, as the code that closed it and in the context it was closed in; if several stand-ins for the node were closed, the node ends up in the strongest state any of them reached.
+- **Freezing, sealing, or closing the node to extension** is refused at once with `API_STRUCTURE_CLOSE_REFUSED`, as it is on a folder or a function a module exports: a node that has not loaded counts as api structure until it loads (see [CONFIGURATION.md](CONFIGURATION.md)). With the creation option `api.mutations.freeze` on, it closes the stand-in at once, so a later change through it fails as it would on the closed object, and when the node loads it is closed the same way, after the changes made before the close, as the code that closed it and in the context it was closed in; if several stand-ins for the node were closed, the node ends up in the strongest state any of them reached. Plain data, once loaded, closes with the option off too.
 - **Assigning a callable `then`** is refused at once with `API_MEMBER_THEN_RESERVED`, as on any node.
 - **Assigning a `then` that is no function** to a folder that is a node of its own (a top-level folder, or a subfolder whose parent has loaded) holds it as written, as on a loaded node. The assignment starts the folder's load, but an `await` of the folder does not wait for it, because `then` reads as written: `(await folder).alpha()` gives a promise until the folder has loaded. To wait for the load, await a call or a member (`await folder.alpha()`), or delete the `then` again and await the folder.
 
@@ -756,9 +756,8 @@ api.holder.deep.inner.planted = 1; // checked now, made when `inner` loads
 const inner = await api.holder.deep.inner;
 inner.planted; // 1, as in eager mode
 
-Object.freeze(api.other.node); // the stand-in is frozen now
-api.other.node.late = 1; // refused: the stand-in is frozen
-Object.isFrozen(await api.other.node); // true once it loads
+Object.freeze(api.other.node); // throws API_STRUCTURE_CLOSE_REFUSED: the node has not loaded
+Object.isFrozen(await api.other.node); // false: nothing was closed
 ```
 
 ### Built-in methods called on a stand-in
