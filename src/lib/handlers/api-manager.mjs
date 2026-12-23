@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T11:08:20-08:00 (1798052900)
+ *	@Last modified time: 2026-12-23T12:45:26-08:00 (1798058726)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -7565,6 +7565,7 @@ export class ApiManager extends ComponentBase {
 				continue;
 			}
 			note(parent, key, had, runtimeMemberChanged(before, runtimeMemberState(parent, key)));
+			resolveWrapper(parent)?.___carryToShared(key);
 			if (entry.created && typeof key === "string") this.recordCreated(mapList(parts, String), entry.created, value);
 		}
 	}

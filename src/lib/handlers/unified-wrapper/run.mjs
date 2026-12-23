@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T11:40:02-08:00 (1798054802)
+ *	@Last modified time: 2026-12-23T12:45:26-08:00 (1798058726)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -107,6 +107,8 @@ import {
 	handOutRaw,
 	handOutSettled,
 	noteHandedIn,
+	copyVersionAt,
+	heldCopy,
 	ownCopy,
 	rawBehind,
 	builtinOrigin,
@@ -4061,6 +4063,43 @@ function sameSnapshotMember(live, held) {
 }
 
 /**
+ * What a node of an outer run's own tree held when a run opened in that run started, where the run's copy of the
+ * object the node fronts has changed since, through this node or another over the same object: the members the copy
+ * held then, as the node holds them where it holds the same, without the ones the copy has got since.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {object|null} saved - The node's own saved version, when it has one.
+ * @param {object} content - What the copy held then.
+ * @param {object} now - The copy.
+ * @returns {object} The content.
+ * @private
+ */
+function withCopyContent(wrapper, saved, content, now) {
+	const version = saved ?? captureNode(wrapper);
+	const members = new Map();
+	for (let index = 0, list = mapEntriesToArray(version.members); index < list.length; index++)
+		MapMethods.set(members, list[index][0], list[index][1]);
+	for (let index = 0, keys = Reflect.ownKeys(content); index < keys.length; index++) {
+		const then = Reflect.getOwnPropertyDescriptor(content, keys[index]);
+		const held = MapMethods.get(members, keys[index]);
+		if (
+			!("value" in then) ||
+			(held !== undefined && "value" in held && (Objects.is(held.value, then.value) || sameSnapshotMember(held.value, then.value)))
+		)
+			continue;
+		MapMethods.set(members, keys[index], {
+			__proto__: null,
+			value: then.value,
+			enumerable: then.enumerable,
+			writable: then.writable,
+			configurable: then.configurable
+		});
+	}
+	for (let index = 0, keys = Reflect.ownKeys(now); index < keys.length; index++)
+		if (Reflect.getOwnPropertyDescriptor(content, keys[index]) === undefined) MapMethods.delete(members, keys[index]);
+	return { ...version, members, extensible: version.extensible || Reflect.isExtensible(content) };
+}
+
+/**
  * The content a node had when a run started, when the instance has changed it since (see {@link captureNode}),
  * or null when the node is as it was.
  * @param {*} node - The node, as the run's view reads through it.
@@ -4609,7 +4648,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		for (let at = snap; at.parent !== null; at = at.parent) {
 			if (at.parent !== owner) continue;
 			const held = versionAt(owner, wrapper, at.start);
-			return held === CURRENT ? null : held;
+			const saved = held === CURRENT ? null : held;
+			const object = moduleObjectOf(wrapper);
+			const copy = object === null ? null : heldCopy(owner, object);
+			if (copy === null) return saved;
+			const content = copyVersionAt(owner, copy, at.start);
+			// The run made its copy after this run started: what the object held then is what the node held.
+			if (content === undefined) return saved ?? captureNode(wrapper);
+			if (content === copy && saved === null) return null;
+			return withCopyContent(wrapper, saved, content, copy);
 		}
 		return undefined;
 	};
