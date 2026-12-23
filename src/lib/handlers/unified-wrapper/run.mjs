@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T23:05:58-08:00 (1798009558)
+ *	@Last modified time: 2026-12-23T05:24:32-08:00 (1798032272)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1015,16 +1015,6 @@ function throughRunView(access) {
 let VIEW_TRAP_DEPTH = 0;
 
 /**
- * How deep the trap of a run's view that another run's view forwarded to runs (see {@link viewTraps}): the ask it
- * answers is the forwarding run's reader's own, made of a node of the run the view belongs to. Its value is the one
- * the descriptor answered — gated the way the read of the member gates it, and asked of no trap the module's own
- * Proxy runs again (#2093).
- * @type {number}
- * @private
- */
-let RUN_VIEW_FORWARDED = 0;
-
-/**
  * The wrapper a run's view is about to call or construct through, for the one trap that call makes on it (#936). It is
  * set around the view's `apply` and `construct` and cleared by the first trap that reads it, so the body of the leaf
  * the view called runs as module code and not as a view reading through the node. `RUN_VIEW_ACCESS` is not used for
@@ -1434,7 +1424,7 @@ function borrowedHostProxy(slothlet, original, topKey) {
  * @returns {object} The handler the view's proxy is built on.
  * @private
  */
-function viewTraps(record, handler, acts = true, askKey = null) {
+function viewTraps(record, handler, acts = true) {
 	const traps = { __proto__: null };
 	for (let index = 0, keys = Reflect.ownKeys(handler); index < keys.length; index++) {
 		const name = keys[index];
@@ -1453,34 +1443,15 @@ function viewTraps(record, handler, acts = true, askKey = null) {
 			const previous = owner?._viewRun;
 			// The view acts for its own run, whichever run's code uses it (#1277); the host's `api` is answered by the reader's.
 			if (owner !== undefined && !forwarded) owner._viewRun = acts ? record : null;
-			// While the view's read or description of the node runs, and for the engine's check of its answer that
-			// follows it still inside this call, the node's descriptor asks are the node's own to answer from its state
-			// (#2093): only the reader's own ask, which the view marks (see `rulesShared.proxyAsk`), describes the
-			// module's Proxy.
-			const windowed = name === "get" || name === "getOwnPropertyDescriptor";
-			const run = () =>
-				store === undefined
+			try {
+				return store === undefined
 					? FunctionMethods.call(trap, handler, a, b, c, d)
 					: record.owner.contextManager.runInRunStore(record.owner.instanceID, store, () =>
 							FunctionMethods.call(trap, handler, a, b, c, d)
 						);
-			const previousForwarded = RUN_VIEW_FORWARDED;
-			if (forwarded) RUN_VIEW_FORWARDED++;
-			try {
-				if (!windowed || askKey === null) return run();
-				// The window names the node and member the view asks for (see `rulesShared.viewAsk`, #2093): an ask of
-				// another node or member — another reader's, made inside a trap the view runs — gets its own answer.
-				const previous = rulesShared.viewAsk;
-				rulesShared.viewAsk = { key: askKey, prop: b };
-				try {
-					return run();
-				} finally {
-					rulesShared.viewAsk = previous;
-				}
 			} finally {
 				if (owner !== undefined) owner._viewRun = previous;
 				VIEW_TRAP_DEPTH--;
-				RUN_VIEW_FORWARDED = previousForwarded;
 			}
 		};
 	}
@@ -7141,17 +7112,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									return { __proto__: null, value: readMember(prop, view), writable: true, enumerable: true, configurable: true };
 								return undefined;
 							}
-							// What the ask hands out as the member's value: a module's own Proxy answers its members live, so a
-							// read of one is a call of the node (#632), gated where the read gates it. A forwarded ask - a run
-							// inside another run's, reading through the outer run's view - takes the value the descriptor
-							// answered, gated the same way but asked of no trap the module's own Proxy runs again (#2093); so
-							// does an ask of a node of an outer run's, whose descriptor the outer run's view already answered.
+							// What the ask hands out as the member's value: for a node fronting a module's own Proxy, the value the
+							// descriptor answered, handed out as a read hands it, after the call gate a read of the member passes
+							// (#632) - the member is read through no trap again (#2093); for any other node, the member as a read
+							// of the view answers it.
 							const descriptorValue = () =>
-								RUN_VIEW_FORWARDED > 0 && forward !== null && moduleProxyRoute(forward?.____slothletInternal?.impl, null) !== null
-									? handMember(
-											prop,
-											forward.___runAccessor(() => desc.value, undefined, [], true)
-										)
+								forward !== null && moduleProxyRoute(forward.____slothletInternal?.impl, null) !== null
+									? (forward.___runAccessor(() => undefined, undefined, [], true), handMember(prop, desc.value))
 									: WeakMapMethods.has(RUN_OF_VIEW, node)
 										? handMember(prop, desc.value)
 										: readMember(prop, view);
@@ -7273,8 +7240,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							return done;
 						}
 					},
-					!host,
-					real === undefined || real === null ? null : nodeWrapperOf(real)
+					!host
 				),
 				runRoute
 			)
@@ -8117,8 +8083,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}),
 			// A view the reader closed answers a brand call itself, as its own record reads it (its kept changes included):
 			// a closing the value stands closed by is no closing of the view, which answers through what it reads.
-			() => (closed() ? undefined : forked() ? current() : real),
-			real === undefined || real === null ? null : nodeWrapperOf(real)
+			() => (closed() ? undefined : forked() ? current() : real)
 		);
 		WeakMapMethods.set(RUN_VIEW_REALS, view, real);
 		// A value a node holds, written into the api, is stored as the value (see unwrapSelfView).
