@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T21:03:23-08:00 (1798002203)
+ *	@Last modified time: 2026-12-22T21:14:28-08:00 (1798002868)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -191,40 +191,60 @@ describe.each(KEPT_CONFIGS)("a kept member answers as soon as the reload has > $
 		expect(api.ns.planted).toBe("root");
 	});
 
-	it("a kept write two levels down answers sync after a folder reload", async () => {
+	it("a kept write two levels down answers after a folder reload", async () => {
 		api = await slothlet({ base: BASE, mode, runtime, silent: true });
 		await api.ns.deep.inner;
 		api.ns.deep.inner.planted = 7;
 		await api.slothlet.api.reload("ns");
-		expect(api.ns.deep.inner.planted).toBe(7);
+		if (mode === "lazy") {
+			// The reload loads nothing for the write (#1937): the chain below the reset folder reads as an unloaded
+			// stand-in, and the kept write goes back when the node's first touch loads it.
+			expect(api.ns.deep.inner.planted, "the member read before the load").not.toBe(7);
+			await api.ns.deep.inner;
+		}
+		expect(api.ns.deep.inner.planted, "the kept member").toBe(7);
 	});
 
-	it("a kept delete answers sync after a file reload", async () => {
+	it("a kept delete answers after a file reload", async () => {
 		api = await slothlet({ base: BASE, mode, runtime, silent: true });
 		await api.ns.m;
 		delete api.ns.m.obj0;
 		await api.slothlet.api.reload("ns.m");
-		expect(api.ns.m.obj0).toBe(undefined);
-		await api.ns.m;
-		expect(api.ns.m.obj0).toBe(undefined);
+		if (mode === "lazy") {
+			// The removal is held with the reset node (#1937): the member reads as the unloaded node's does — a
+			// stand-in for the load — and is gone once the node has loaded and made it.
+			expect(api.ns.m.obj0, "the member read before the load").not.toBe(undefined);
+			await api.ns.m;
+		}
+		expect(api.ns.m.obj0, "the kept removal").toBe(undefined);
 	});
 
-	it("a kept definition answers sync after a file reload", async () => {
+	it("a kept definition answers after a file reload", async () => {
 		api = await slothlet({ base: BASE, mode, runtime, silent: true });
 		await api.ns.m;
 		Object.defineProperty(api.ns.m, "later", { get: () => "kept-get", enumerable: true, configurable: true });
 		await api.slothlet.api.reload("ns.m");
-		expect(api.ns.m.later).toBe("kept-get");
-		await api.ns.m;
-		expect(api.ns.m.later).toBe("kept-get");
+		if (mode === "lazy") {
+			// The definition is held with the reset node (#1937): the member reads as the unloaded node's does, and
+			// the kept accessor answers once the node's first touch has loaded it.
+			expect(api.ns.m.later, "the member read before the load").not.toBe("kept-get");
+			await api.ns.m;
+		}
+		expect(api.ns.m.later, "the kept definition").toBe("kept-get");
 	});
 
-	it("a kept write answers sync after a full reload", async () => {
+	it("a kept write answers after a full reload", async () => {
 		api = await slothlet({ base: BASE, mode, runtime, silent: true });
 		await api.ns.deep.inner;
 		api.ns.deep.inner.planted = 7;
 		await api.slothlet.reload();
-		expect(api.ns.deep.inner.planted).toBe(7);
+		if (mode === "lazy") {
+			// The reload loads nothing for the write (#1937): the chain below the reset folder reads as an unloaded
+			// stand-in, and the kept write goes back when the node's first touch loads it.
+			expect(api.ns.deep.inner.planted, "the member read before the load").not.toBe(7);
+			await api.ns.deep.inner;
+		}
+		expect(api.ns.deep.inner.planted, "the kept member").toBe(7);
 	});
 
 	it("a kept write at the root of a folder answers sync after a full reload", async () => {
@@ -235,44 +255,60 @@ describe.each(KEPT_CONFIGS)("a kept member answers as soon as the reload has > $
 		expect(api.ns.planted).toBe("root");
 	});
 
-	it("a kept delete answers sync after a folder reload", async () => {
+	it("a kept delete answers after a folder reload", async () => {
 		api = await slothlet({ base: BASE, mode, runtime, silent: true });
 		await api.ns.m;
 		delete api.ns.m.obj0;
 		await api.slothlet.api.reload("ns");
-		expect(api.ns.m.obj0).toBe(undefined);
-		await api.ns.m;
-		expect(api.ns.m.obj0).toBe(undefined);
+		if (mode === "lazy") {
+			// The removal is held with the reset node (#1937): the member reads as the unloaded chain's does, and is
+			// gone once the node has loaded and made it.
+			expect(api.ns.m.obj0, "the member read before the load").not.toBe(undefined);
+			await api.ns.m;
+		}
+		expect(api.ns.m.obj0, "the kept removal").toBe(undefined);
 	});
 
-	it("a kept definition answers sync after a folder reload", async () => {
+	it("a kept definition answers after a folder reload", async () => {
 		api = await slothlet({ base: BASE, mode, runtime, silent: true });
 		await api.ns.m;
 		Object.defineProperty(api.ns.m, "later", { get: () => "kept-get", enumerable: true, configurable: true });
 		await api.slothlet.api.reload("ns");
-		expect(api.ns.m.later).toBe("kept-get");
-		await api.ns.m;
-		expect(api.ns.m.later).toBe("kept-get");
+		if (mode === "lazy") {
+			// The definition is held with the reset node (#1937): the member reads as the unloaded chain's does, and
+			// the kept accessor answers once the node's first touch has loaded it.
+			expect(api.ns.m.later, "the member read before the load").not.toBe("kept-get");
+			await api.ns.m;
+		}
+		expect(api.ns.m.later, "the kept definition").toBe("kept-get");
 	});
 
-	it("a kept delete answers sync after a full reload", async () => {
+	it("a kept delete answers after a full reload", async () => {
 		api = await slothlet({ base: BASE, mode, runtime, silent: true });
 		await api.ns.m;
 		delete api.ns.m.obj0;
 		await api.slothlet.reload();
-		expect(api.ns.m.obj0).toBe(undefined);
-		await api.ns.m;
-		expect(api.ns.m.obj0).toBe(undefined);
+		if (mode === "lazy") {
+			// The removal is held with the reset node (#1937): the member reads as the unloaded chain's does, and is
+			// gone once the node has loaded and made it.
+			expect(api.ns.m.obj0, "the member read before the load").not.toBe(undefined);
+			await api.ns.m;
+		}
+		expect(api.ns.m.obj0, "the kept removal").toBe(undefined);
 	});
 
-	it("a kept definition answers sync after a full reload", async () => {
+	it("a kept definition answers after a full reload", async () => {
 		api = await slothlet({ base: BASE, mode, runtime, silent: true });
 		await api.ns.m;
 		Object.defineProperty(api.ns.m, "later", { get: () => "kept-get", enumerable: true, configurable: true });
 		await api.slothlet.reload();
-		expect(api.ns.m.later).toBe("kept-get");
-		await api.ns.m;
-		expect(api.ns.m.later).toBe("kept-get");
+		if (mode === "lazy") {
+			// The definition is held with the reset node (#1937): the member reads as the unloaded chain's does, and
+			// the kept accessor answers once the node's first touch has loaded it.
+			expect(api.ns.m.later, "the member read before the load").not.toBe("kept-get");
+			await api.ns.m;
+		}
+		expect(api.ns.m.later, "the kept definition").toBe("kept-get");
 	});
 });
 
@@ -302,7 +338,11 @@ describe.each(LAZY_CONFIGS)("nodes without kept writes stay unloaded across a re
 		api.ns.deep.inner.planted = 7;
 		const before = importsNamed("__nsFarTipImports");
 		await api.slothlet.api.reload("ns");
-		expect(api.ns.deep.inner.planted).toBe(7);
+		// The reload loads nothing for the write (#1937): the chain reads as an unloaded stand-in until the node's
+		// first touch loads it, which brings deep and inner in, and nothing beside them.
+		expect(api.ns.deep.inner.planted, "the member read before the load").not.toBe(7);
+		await api.ns.deep.inner;
+		expect(api.ns.deep.inner.planted, "the kept member").toBe(7);
 		expect(importsNamed("__nsFarTipImports"), "imports of ns/far/tip.mjs across the reload").toBe(before);
 	});
 });
@@ -480,7 +520,7 @@ describe.each(LAZY_CONFIGS)("a file that fails to load fails its node, not the r
 	});
 
 	it.each(["file", "folder"])(
-		"a $target reload with a kept write on the broken path resolves, and the other kept paths load",
+		"a $target reload with a kept write on the broken path resolves, and the other kept paths answer on their first touch",
 		async (target) => {
 			api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true });
 			await api.ns.deep.inner;
@@ -501,6 +541,10 @@ describe.each(LAZY_CONFIGS)("a file that fails to load fails its node, not the r
 				// with the tree, and the read is its first touch; a file reload resets only the broken node, so there the
 				// row pins the path beside it was not disturbed. (A file beside the broken one in the same folder cannot
 				// answer: a folder load brings its direct files in together, so the sibling fails with the broken file.)
+				// The kept write on the other path answers on the node's first touch, without the node loading for the
+				// reload (#1937): until then the chain reads as an unloaded stand-in.
+				expect(api.ns.far.tip.marked, "the kept write read before the load").not.toBe(11);
+				await api.ns.far.tip;
 				expect(api.ns.far.tip.marked, "the kept write on the other path").toBe(11);
 				// The broken path stays unloaded with its kept writes, as the reload left it, and the failure shows at its
 				// first access, as it did before.
