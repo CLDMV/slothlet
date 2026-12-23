@@ -37,7 +37,7 @@ import { ComponentBase } from "#factories/component-base";
 import { TYPE_STATES, isCallableValue, internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import { DELIVERY_REASONS } from "#handlers/event-manager";
 import { internals as framePlacementInternals } from "#handlers/frame-placement";
-import { internals as frameworkInternalsInternals } from "#handlers/framework-internals";
+import { isSlothletProxy, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { ceilingMembers, combineCeilings, identityCeilings, internals as trustedRootInternals } from "#handlers/trusted-root";
 import { getLanguage, t, translate, internals as translationsInternals } from "#i18n";
 import { assertOptionKeys } from "#helpers/config-schema";
@@ -95,10 +95,7 @@ const {
 	sameValue,
 	selfModuleCeilings,
 	selfModuleReader,
-	selfRootView,
-	selfView,
 	registerFrameworkMember,
-	selfFrameworkView,
 	frameworkViewCaller,
 	nodeBehind,
 	nodeReport,
@@ -164,19 +161,6 @@ const INSPECT_KEY = Symbols.for("nodejs.util.inspect.custom");
  * @type {WeakSet<Function>}
  */
 const NAMESPACE_INSPECT_HOOKS = new WeakSet();
-
-/**
- * How many paths one caller's verdict record keeps before it starts over (see `rememberVerdict`).
- * @type {number}
- */
-const VERDICT_MEMO_LIMIT = 4096;
-
-/**
- * Root members the framework itself serves on the api, handed to module code as they are (#625).
- * @type {Set<string>}
- * @private
- */
-const SELF_FRAMEWORK_ROOT_KEYS = setFrom(["slothlet", "shutdown", "destroy"]);
 
 /**
  * The query options of `self.access` and `global.check.access`: reaching a target is calling and reading it, so both
@@ -878,45 +862,6 @@ export class ApiBuilder extends ComponentBase {
 		 * @example
 		 * enforceInternalPermission("slothlet.permissions.rules.add");
 		 */
-		/**
-		 * Allowed read verdicts of the namespace's checks, by caller wrapper: for the permission manager and its rule epoch
-		 * they were made under, the paths allowed. A rule added or removed, or the system switched (`ruleEpoch` changes),
-		 * starts the record over, so a rule a getter adds in the middle of a listing is answered fresh.
-		 * @type {WeakMap<object, { pm: object, epoch: number, allowed: Set<string> }>}
-		 */
-		const internalVerdicts = new WeakMap();
-
-		/**
-		 * Traversal verdicts of {@link canTraverseInternalNamespace}, kept the same way as {@link internalVerdicts}: both
-		 * answers, since the read it opens was checked (and a denial audited) before it is asked.
-		 * @type {WeakMap<object, { pm: object, epoch: number, allowed: Map<string, boolean> }>}
-		 */
-		const traversalVerdicts = new WeakMap();
-
-		/**
-		 * Keep a verdict for a caller, starting its record over when the manager or its rule epoch changed.
-		 * @param {WeakMap<object, object>} store - {@link internalVerdicts} or {@link traversalVerdicts}.
-		 * @param {object} callerWrapper - The caller.
-		 * @param {object} permissionManager - The manager the verdict was made under.
-		 * @param {string} named - The path.
-		 * @param {boolean} verdict - The verdict.
-		 * @returns {void}
-		 */
-		const rememberVerdict = (store, callerWrapper, permissionManager, named, verdict) => {
-			let memo = WeakMapMethods.get(store, callerWrapper);
-			// Bounded: a record that reached VERDICT_MEMO_LIMIT paths starts over, so code walking a cyclic host object along
-			// ever longer paths can't grow it for the life of the instance. Starting over only costs the checks again.
-			const full =
-				memo !== undefined &&
-				(store === internalVerdicts ? SetMethods.size(memo.allowed) : MapMethods.size(memo.allowed)) >= VERDICT_MEMO_LIMIT;
-			if (full || memo === undefined || memo.pm !== permissionManager || memo.epoch !== permissionManager.ruleEpoch) {
-				memo = { pm: permissionManager, epoch: permissionManager.ruleEpoch, allowed: store === internalVerdicts ? new Set() : new Map() };
-				WeakMapMethods.set(store, callerWrapper, memo);
-			}
-			if (store === internalVerdicts) SetMethods.add(memo.allowed, named);
-			else MapMethods.set(memo.allowed, named, verdict);
-		};
-
 		const enforceInternalPermission = (named, knownIdentity) => {
 			let targetPath = named;
 			const ctx = slothlet.contextManager?.tryGetContext?.(slothlet.instanceID);
@@ -959,21 +904,6 @@ export class ApiBuilder extends ComponentBase {
 			const runtimeContext = ctx?.context ?? null;
 			/* v8 ignore stop */
 
-			// An allowed verdict kept for this caller and path (see internalVerdicts): reused while the manager's rule epoch
-			// stands, and only while its verdicts don't depend on the call (no condition, principal or verbose audit) and the
-			// caller runs under no ceiling. A denial is never kept, so its audit event fires each time.
-			const memoizable = identityCeilings(identity).length === 0 && permissionManager.isVerdictMemoizable?.() === true;
-			if (memoizable) {
-				const memo = WeakMapMethods.get(internalVerdicts, callerWrapper);
-				if (
-					memo !== undefined &&
-					memo.pm === permissionManager &&
-					memo.epoch === permissionManager.ruleEpoch &&
-					SetMethods.has(memo.allowed, named)
-				)
-					return identity;
-			}
-
 			targetPath = ruleTargetFor(permissionManager, named, callerPath);
 			if (!permissionManager.enforceAccess(callerPath, targetPath, callerFilePath, null, runtimeContext)) {
 				throw new slothlet.SlothletError("PERMISSION_DENIED", {
@@ -999,7 +929,6 @@ export class ApiBuilder extends ComponentBase {
 					throw new slothlet.SlothletError("PERMISSION_DENIED", { caller: ceilingPath, target: segmentsOf(ceilingTarget) });
 				}
 			}
-			if (memoizable) rememberVerdict(internalVerdicts, callerWrapper, permissionManager, named, true);
 			return identity;
 		};
 
@@ -1037,22 +966,11 @@ export class ApiBuilder extends ComponentBase {
 				return false;
 			}
 
-			// Kept as the read verdicts are (see internalVerdicts): for a caller under no ceiling, while the manager's verdicts
-			// don't depend on the call, for its rule epoch.
 			const ceilings = identityCeilings(identity);
-			const memoizable = ceilings.length === 0 && permissionManager.isVerdictMemoizable?.() === true;
-			if (memoizable) {
-				const memo = WeakMapMethods.get(traversalVerdicts, callerWrapper);
-				if (memo !== undefined && memo.pm === permissionManager && memo.epoch === permissionManager.ruleEpoch) {
-					const kept = MapMethods.get(memo.allowed, targetPath);
-					if (kept !== undefined) return kept;
-				}
-			}
 			// Code supplied to another module's call traverses only where every call of its ceiling may as well (#597).
 			const verdict =
 				canTraverseAs(targetPath, callerWrapper, ctx, permissionManager) &&
 				ArrayMethods.every(ceilings, (ceiling) => canTraverseAs(targetPath, ceiling, ctx, permissionManager));
-			if (memoizable) rememberVerdict(traversalVerdicts, callerWrapper, permissionManager, targetPath, verdict);
 			return verdict;
 		};
 
@@ -1379,17 +1297,6 @@ export class ApiBuilder extends ComponentBase {
 		};
 
 		/**
-		 * Recursively proxy the slothlet namespace so every `api.slothlet.*`
-		 * property route is permission-gated, including primitives on objects.
-		 *
-		 * @param {unknown} value - Value to proxy.
-		 * @param {string} routePath - Dot path used for permission matching.
-		 * @param {WeakMap<object, Map<string, object>>} [seen=new WeakMap()] - Route-aware cycle guard.
-		 * @returns {unknown} Route-gated proxy or primitive.
-		 * @example
-		 * const gated = createInternalRouteProxy(namespace, "slothlet");
-		 */
-		/**
 		 * The route proxies of this namespace, by namespace value and route: one per value and route, so the inspect hook
 		 * (see {@link routeDisplay}) shows the proxy a read hands out.
 		 * @type {WeakMap<object, Map<string, object>>}
@@ -1448,6 +1355,17 @@ export class ApiBuilder extends ComponentBase {
 		const handOutPrototype = (prototype, routePath, seen) =>
 			prototype === null || isLanguagePrototype(prototype) ? prototype : createInternalRouteProxy(prototype, routePath, seen);
 
+		/**
+		 * Recursively proxy the slothlet namespace so every `api.slothlet.*`
+		 * property route is permission-gated, including primitives on objects.
+		 *
+		 * @param {unknown} value - Value to proxy.
+		 * @param {string} routePath - Dot path used for permission matching.
+		 * @param {WeakMap<object, Map<string, object>>} [seen=new WeakMap()] - Route-aware cycle guard.
+		 * @returns {unknown} Route-gated proxy or primitive.
+		 * @example
+		 * const gated = createInternalRouteProxy(namespace, "slothlet");
+		 */
 		const createInternalRouteProxy = (value, routePath, seen = namespaceSeen) => {
 			if (!value || (typeof value !== "object" && typeof value !== "function")) return value;
 
@@ -2005,7 +1923,7 @@ export class ApiBuilder extends ComponentBase {
 
 		/**
 		 * What a route proxy's inspect hook shows for a namespace value that has no namespace hook of its own (a function,
-		 * the host's `reference` / `context`, the shared `types`): a fresh value of the same kind holding what the reader is
+		 * the shared `types`; the host's own `reference` and `context` are handed out as they are and never shown this way): a fresh value of the same kind holding what the reader is
 		 * shown of it, as the route proxy lists and describes it, built to `depth` with a value met twice shown as the same
 		 * display (Node then prints `[Circular]`, as for the value itself). Below `depth` a member stays the route proxy,
 		 * whose own hook Node calls.
@@ -2151,23 +2069,29 @@ export class ApiBuilder extends ComponentBase {
 
 		/**
 		 * What `context.diagnostics()` hands back of the context (the instance's, the flow's and the running call's): a copy,
-		 * plain objects and arrays copied all the way down, so no change through it reaches the context; any other value in
-		 * it (a class instance, a function, a Map) as it is, as `context.get(key)` hands it.
+		 * plain objects and arrays copied all the way down, member by member as each is defined (a getter is carried over and
+		 * not run, symbol and hidden members stay), so no change through it reaches the context. Any other value in it (a
+		 * class instance, a function, a Map) is handed back as it is, as `context.get(key)` hands it, and so is an api node
+		 * or any other slothlet proxy.
 		 * @param {*} held - What the function would hand back.
 		 * @param {Map<object, object>} [made] - Copies made so far, by original.
 		 * @returns {*} What it hands back.
 		 */
 		const heldAsNamespace = (held, made = new Map()) => {
 			if (held === null || typeof held !== "object") return held;
+			if (isSlothletProxy(held) || slothlet.handlers.apiManager.isWrapperProxy(held)) return held;
 			const prototype = Reflect.getPrototypeOf(held);
 			const plain = Arrays.isArray(held) || prototype === null || prototype === Reflect.getPrototypeOf({});
 			if (!plain) return held;
 			if (MapMethods.has(made, held)) return MapMethods.get(made, held);
 			const copy = Arrays.isArray(held) ? [] : Objects.create(prototype);
 			MapMethods.set(made, held, copy);
-			for (let ofIndex = 0, ofList = Objects.keys(held); ofIndex < ofList.length; ofIndex++) {
+			for (let ofIndex = 0, ofList = Reflect.ownKeys(held); ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
-				copy[key] = heldAsNamespace(held[key], made);
+				const descriptor = Reflect.getOwnPropertyDescriptor(held, key);
+				// A getter or setter is carried over as it is and never run; a value is copied the same way.
+				if ("value" in descriptor) descriptor.value = heldAsNamespace(descriptor.value, made);
+				Reflect.defineProperty(copy, key, descriptor);
 			}
 			return copy;
 		};
@@ -5007,27 +4931,11 @@ export class ApiBuilder extends ComponentBase {
 				 * @returns {Array|Object}
 				 */
 				describe: (showAll = false) => {
-					// Read through the bound api, as `self` reads the root: a member the reader may not read is left
-					// out and refused there, as at any node, and a file's primitive default export is its value.
+					// Host code only (a module reads `diag` as undefined, and a diag it is handed refuses every use), so the
+					// bound api is read as the host reads it.
 					const root = slothlet.boundApi ?? userApi;
-					if (showAll) {
-						// Return full API structure (like v2 eager mode). Module code gets its own views of the
-						// nodes, as it reads them through `self`, never the nodes themselves (#625).
-						const reader = selfModuleReader(slothlet);
-						if (!reader) return { ...root };
-						const described = {};
-						for (let ofIndex = 0, ofList = Reflect.ownKeys(root); ofIndex < ofList.length; ofIndex++) {
-							const key = ofList[ofIndex];
-							// A key the root lists but does not describe to the reader (the root function's own `prototype`
-							// to a reader that may not call the root) is not handed over, as a read of it is refused.
-							if (Reflect.getOwnPropertyDescriptor(root, key) === undefined) continue;
-							const value = root[key];
-							if (typeof key !== "string") described[key] = value;
-							else if (SetMethods.has(SELF_FRAMEWORK_ROOT_KEYS, key)) described[key] = selfFrameworkView(value, reader, slothlet);
-							else described[key] = selfView(value, reader);
-						}
-						return described;
-					}
+					// Return full API structure (like v2 eager mode)
+					if (showAll) return { ...root };
 					// Return top-level keys (like v2)
 					return Reflect.ownKeys(root);
 				},
@@ -5056,12 +4964,7 @@ export class ApiBuilder extends ComponentBase {
 				 * Get the live bound API object
 				 * @returns {Object} The bound API proxy
 				 */
-				api: () => {
-					// Module code gets the api as it reads it through `self` (#625).
-					const reader = selfModuleReader(slothlet);
-					const api = slothlet.getAPI();
-					return reader ? selfRootView(slothlet, reader) : api;
-				},
+				api: () => slothlet.getAPI(),
 
 				/**
 				 * Ownership diagnostics

@@ -1020,17 +1020,6 @@ function refusesFixedPrototype(fixed, descriptor, current) {
 }
 
 /**
- * Whether the instance refuses closing the api's structure (#1464). Closing is allowed on this branch; #1464 replaces
- * this with its check of `api.mutations.freeze`.
- * @param {object} _ - The instance.
- * @returns {boolean} Whether closing is refused.
- * @private
- */
-function refusesStructureClose(_) {
-	return false;
-}
-
-/**
  * Whether a definition of the root's `slothlet` member is the one closing the root makes, and host code may close it:
  * the member made non-configurable and read-only, the namespace it holds kept, its enumerability kept. Every other
  * definition of it, and any module code's, is refused with `SLOTHLET_NAMESPACE_READ_ONLY`.
@@ -1046,8 +1035,7 @@ function fixesNamespaceMember(slothlet, descriptor) {
 	if (current === undefined || !("value" in current)) return false;
 	if ("value" in descriptor && !Objects.is(descriptor.value, current.value)) return false;
 	if ("enumerable" in descriptor && descriptor.enumerable !== current.enumerable) return false;
-	if (isModuleCaller(slothlet)) return false;
-	return !refusesStructureClose(slothlet);
+	return !isModuleCaller(slothlet);
 }
 
 /**

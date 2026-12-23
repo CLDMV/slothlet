@@ -38,6 +38,26 @@ import { checkFrameworkScript, useFrameworkHashErrorMaker } from "#helpers/frame
 checkFrameworkScript();
 
 /**
+ * The codes whose `operation` detail is a word of the sentence ("assignment", "closing"), and the locale key each word
+ * is translated by, so the sentence is in one language. The detail itself stays the English word.
+ * @type {Readonly<Record<string, string>>}
+ */
+const NAMESPACE_OPERATION_KEYS = Objects.freeze({
+	__proto__: null,
+	assignment: "NAMESPACE_OPERATION_ASSIGNMENT",
+	call: "NAMESPACE_OPERATION_CALL",
+	change: "NAMESPACE_OPERATION_CHANGE",
+	closing: "NAMESPACE_OPERATION_CLOSING",
+	definition: "NAMESPACE_OPERATION_DEFINITION",
+	deletion: "NAMESPACE_OPERATION_DELETION",
+	description: "NAMESPACE_OPERATION_DESCRIPTION",
+	listing: "NAMESPACE_OPERATION_LISTING",
+	"prototype change": "NAMESPACE_OPERATION_PROTOTYPE_CHANGE",
+	"prototype read": "NAMESPACE_OPERATION_PROTOTYPE_READ",
+	read: "NAMESPACE_OPERATION_READ"
+});
+
+/**
  * Custom error class for Slothlet-specific errors with details and i18n
  * @public
  */
@@ -73,8 +93,15 @@ export class SlothletError extends Error {
 		const hasCause = cause !== null && cause !== undefined;
 		const enrichedDetails = hasCause ? { ...details, error: SlothletError.#describeThrown(cause) } : { ...details };
 
+		// The namespace messages carry the operation as a word of the sentence: translated, so no sentence mixes languages.
+		const wordKey =
+			(code === "SLOTHLET_NAMESPACE_READ_ONLY" || code === "SLOTHLET_NAMESPACE_HOST_ONLY") && typeof enrichedDetails.operation === "string"
+				? NAMESPACE_OPERATION_KEYS[enrichedDetails.operation]
+				: undefined;
+		const interpolated = wordKey === undefined ? enrichedDetails : { ...enrichedDetails, operation: translate(wordKey) };
+
 		// Translate message synchronously (translations already loaded at module init)
-		const translatedMessage = translate(code, enrichedDetails);
+		const translatedMessage = translate(code, interpolated);
 
 		// The hint is always a translated sentence: detected from the cause when there is one (pattern rules, then the
 		// code's own HINT_<code>), otherwise the code's own HINT_<code> when it has one, otherwise none. A throw can
@@ -82,7 +109,7 @@ export class SlothletError extends Error {
 		// locales carry — for when the code's own hint is about the wrong thing, such as a throw whose argument is an
 		// api path taking the path sentence rather than the generic one.
 		const hintKey = typeof options?.hint === "string" ? options.hint : hasCause ? detectHint(cause, code) : `HINT_${code}`;
-		const hintText = translate(hintKey, enrichedDetails);
+		const hintText = translate(hintKey, interpolated);
 		// translate() answers "Error: <key>" for a key it has no sentence for: that is "no hint".
 		const translatedHint = hintText === `Error: ${hintKey}` ? undefined : hintText;
 
