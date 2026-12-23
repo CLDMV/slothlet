@@ -1878,17 +1878,31 @@ function valueHoldsName(wrapper, prop) {
 function isBuiltinFunctionMember(wrapper, prop) {
 	if (prop !== "name" && prop !== "length") return false;
 	const internal = wrapper.____slothletInternal;
-	if (hasOwnMember(wrapper, prop) || valueHoldsName(wrapper, prop)) return false;
 	const fn = functionOf(internal.impl);
-	// A module's own Proxy answers for itself, so what it holds there is not taken to be the language's. A composition
-	// layer (a callable mount's function with the folder's members) is slothlet's, and answers as its function does.
-	if (fn !== null) {
-		if (util.types.isProxy(fn) && !isCompositionLayer(fn)) return false;
-		return isLanguageNameDescriptor(prop, Reflect.getOwnPropertyDescriptor(fn, prop));
+	// A member a callable's composition layer holds is the module's (a named export that won the slot of the
+	// function's own `name` or `length`), not the function's built-in (#585 review).
+	if (
+		fn !== null &&
+		typeof internal.impl === "function" &&
+		isCompositionLayer(internal.impl) &&
+		ArrayMethods.includes(layerHeldKeys(internal.impl), prop)
+	)
+		return false;
+	if (fn === null) {
+		if (hasOwnMember(wrapper, prop) || valueHoldsName(wrapper, prop)) return false;
+		// A node holding no function that is still a function to the language (a lazy node's stand-in) answers the
+		// stand-in's `name` and `length`: its path's last segment, and 0.
+		return typeof internal.proxy === "function";
 	}
-	// A node holding no function that is still a function to the language (a lazy node's stand-in) answers the
-	// stand-in's `name` and `length`: its path's last segment, and 0.
-	return typeof internal.proxy === "function";
+	// A module's own Proxy answers for itself, so what it holds there is not taken to be the language's. A
+	// composition layer (a callable mount's function with the folder's members) is slothlet's, and answers as its
+	// function does. A stand-in slothlet hands a module's function out as (#597) forwards to the function it wraps,
+	// so what it holds there is the function's own, as the function answers it.
+	if (util.types.isProxy(fn) && isModuleProxy(fn)) return false;
+	// The node holds the function's own `name` and `length` as its own members, so the descriptor the wrapper holds
+	// decides: the language's own shape is the function's, answered as plain JS answers it, and a descriptor of
+	// another shape is the module's, held to the rules.
+	return isLanguageNameDescriptor(prop, Reflect.getOwnPropertyDescriptor(hasOwn(wrapper, prop) ? wrapper : fn, prop));
 }
 
 /**
@@ -2942,6 +2956,19 @@ function isUnloadedLazyNode(value) {
 }
 
 /**
+ * Whether a member value is a module's own Proxy, or the stand-in slothlet hands one out as (#597), directly or as the
+ * value behind its node: reading through it runs the module's traps (#632).
+ * @param {*} value - The member's value.
+ * @returns {boolean} Whether it answers with the module's code.
+ * @private
+ */
+function answersWithModuleCode(value) {
+	const inner = resolveWrapper(value);
+	const held = inner ? inner.____slothletInternal.impl : value;
+	return util.types.isProxy(held) && (isModuleProxy(held) || isModuleStandIn(held));
+}
+
+/**
  * True when reading `prop` off `wrapper` would be denied, so the key must be redacted from
  * enumeration and serialization rather than disclosed.
  *
@@ -2999,14 +3026,11 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	if (listing && "value" in desc && typeof prop === "string") {
 		const member = unwrapLeafValue(desc.value);
 		if (member !== null && typeof member === "object" && !isTerminalData(member)) {
-			if (readsNothingBeneath(wrapper, targetPath, undefined, kept, access, member)) {
-				return true;
-			}
-			// A member that answers with the module's own Proxy is listed to everyone: listing it is a read, and a read
-			// through a module's own Proxy is a read, not a call — the call of what it hands out gates when the call is
-			// made. A getter is different: running it is the module's code, and it is listed only to a caller that may
-			// call its path, as a rule level with the read and not the call (such as `:write`) lists neither.
-			return isAccessor && !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
+			if (readsNothingBeneath(wrapper, targetPath, undefined, kept, access, member)) return true;
+			// A module's own Proxy answers with the module's traps, so reading through it is a call of its node (#632): it
+			// is listed only to a caller that may call its path, as a getter is (a rule level with the read and not the
+			// call, such as `:write`, lists neither).
+			return answersWithModuleCode(member) && !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
 		}
 	}
 	if (
