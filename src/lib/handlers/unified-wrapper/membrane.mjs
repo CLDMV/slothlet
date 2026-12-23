@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T16:13:35-08:00 (1797984815)
+ *	@Last modified time: 2026-12-23T08:49:54-08:00 (1798044594)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -100,6 +100,7 @@ const {
 	forwardConstruct,
 	isBufferKind,
 	viewConstructor,
+	DESCRIBED_AS_READ,
 	NOT_ANSWERED
 } = brandRecordInternals("lib/handlers/unified-wrapper/membrane");
 
@@ -2242,6 +2243,17 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 				return Reflect.getOwnPropertyDescriptor(shadow, prop);
 			}
 			const result = reported(descriptor);
+			// A member a module's own Proxy describes is handed out as reading it hands it out: the same function or object,
+			// never a second stand-in for it (see DESCRIBED_AS_READ).
+			if (isProxy && result !== undefined && result.configurable && "value" in result) {
+				const { value } = result;
+				if (value !== null && (typeof value === "object" || typeof value === "function"))
+					WeakMapMethods.set(
+						DESCRIBED_AS_READ,
+						value,
+						asMaker(() => descriptor.value, true)
+					);
+			}
 			sync(prop, result);
 			return result;
 		},

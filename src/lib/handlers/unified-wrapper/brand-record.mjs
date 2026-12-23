@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T04:44:29-08:00 (1796215469)
+ *	@Last modified time: 2026-12-23T08:49:54-08:00 (1798044594)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -916,6 +916,16 @@ function heldArguments(args, raw, front, held, callback) {
 }
 
 /**
+ * What reading a member of a module's own Proxy hands out, by the stand-in its description holds for the same value: the
+ * node's descriptor trap decides on the stand-in and hands out what the read does. Reached through {@link internals}
+ * only, so a module cannot enter a stand-in of its own. A `var` made on first use, like `internalsTaken`, so a file can
+ * take it before this file's top level has run.
+ * @type {WeakMap<object, *>|undefined}
+ * @private
+ */
+var describedAsRead;
+
+/**
  * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
  * it loads, and anyone else is refused (see `ownBindingsRefusal` in `helpers/instance-imports`). A module that could
  * call {@link enrollFront} could add fronts of its own to this copy's front → record map, which slothlet's delegates
@@ -961,6 +971,7 @@ export function internals(consumer) {
 		registryKind,
 		standsForData,
 		viewConstructor,
+		DESCRIBED_AS_READ: (describedAsRead ??= new WeakMap()),
 		NOT_ANSWERED,
 		UNHANDLED
 	};

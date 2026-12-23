@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T05:24:32-08:00 (1798032272)
+ *	@Last modified time: 2026-12-23T08:49:54-08:00 (1798044594)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -905,7 +905,7 @@ const rulesShared = {
 	describingAsHeld: null,
 	handedEntry: null,
 	// The reader's own descriptor ask a view is forwarding to a node (see the views' descriptor traps), set for that one
-	// ask and taken by the first line of the node's descriptor trap (Rule B, #2093): the trap forwards it once. Every
+	// ask and taken by the first line of the node's descriptor trap (#2093): the trap forwards it once. Every
 	// other ask of the node's descriptor is the asker's own and gets its own answer, whatever code is running.
 	proxyAsk: null,
 	// The node and member a view just answered, with the engine's check of that answer still to come: the view's target
