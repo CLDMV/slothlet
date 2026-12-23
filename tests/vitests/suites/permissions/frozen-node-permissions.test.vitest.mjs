@@ -91,22 +91,23 @@ describe.each(getMatrixConfigs({}))("frozen node permissions (#609) > Config: $n
 		expect([...list]).toEqual(["a", "b"]);
 	});
 
-	it("serializing a namespace refuses an array element Object.keys() does not list, which JSON.stringify writes", async () => {
+	it("serializing a namespace leaves out an array element Object.keys() does not list, which JSON.stringify writes, as null", async () => {
 		const rules = [{ caller: "rogue.**", target: "secrets.hidden.1", effect: "deny" }];
 		api = await slothlet({ ...config, base: BASE, silent: true, permissions: { policy: "allow", rules } });
 		await api.secrets;
 		const outcome = await api.rogue.serializeSecrets();
 		expect(JSON.stringify(outcome.value ?? null)).not.toContain("HIDDEN");
-		expect(outcome.error).toBe("PERMISSION_DENIED");
+		expect(outcome.error).toBeUndefined();
+		expect(JSON.parse(outcome.value).hidden).toEqual(["shown", null]);
 		expect(JSON.parse(JSON.stringify(api.secrets)).hidden).toEqual(["shown", "HIDDEN"]);
 	});
 
-	it("serializing a namespace leaves out an array element's leaves at the position the caller may not read, though it may read them at another", async () => {
+	it("serializing a namespace leaves out an array element at the position the caller may not read, though it may read it at another", async () => {
 		const rules = [{ caller: "rogue.**", target: "secrets.shared.1.**", effect: "deny" }];
 		api = await slothlet({ ...config, base: BASE, silent: true, permissions: { policy: "allow", rules } });
 		await api.secrets;
 		const outcome = await api.rogue.serializeSecrets();
-		expect(JSON.parse(outcome.value).shared).toEqual([{ v: "SHARED" }, {}]);
+		expect(JSON.parse(outcome.value).shared).toEqual([{ v: "SHARED" }, null]);
 		expect(JSON.parse(JSON.stringify(api.secrets)).shared).toEqual([{ v: "SHARED" }, { v: "SHARED" }]);
 	});
 
@@ -203,31 +204,34 @@ describe.each(getMatrixConfigs({}))("frozen node permissions (#609) > Config: $n
 		expect(() => JSON.stringify({ big: Object.assign(["a", "b"], { length: 4294967295 }) })).toThrow(RangeError);
 	});
 
-	it("serializing a namespace checks an element the array only inherits, which JSON.stringify reads", async () => {
+	it("serializing a namespace leaves out an element the array only inherits, which JSON.stringify reads, as null", async () => {
 		const rules = [{ caller: "rogue.**", target: "inherited.inh.0", effect: "deny" }];
 		api = await slothlet({ ...config, base: BASE, silent: true, permissions: { policy: "allow", rules } });
 		await api.inherited;
 		const outcome = await api.rogue.serializeInherited();
-		expect(outcome.error).toBe("PERMISSION_DENIED");
+		expect(outcome.error).toBeUndefined();
+		expect(JSON.parse(outcome.value).inh).toEqual([null]);
 		expect(JSON.stringify(outcome)).not.toContain("SECRET");
 	});
 
-	it("serializing a namespace reads an array's element once, and gates the value it reads", async () => {
+	it("serializing a namespace leaves out an array element the caller may not read without running its getter", async () => {
 		const rules = [{ caller: "rogue.**", target: "stateful.flip.0", effect: "deny" }];
 		api = await slothlet({ ...config, base: BASE, silent: true, permissions: { policy: "allow", rules } });
 		await api.stateful;
-		// The getter answers {} on its first read and "SECRET" after: JSON.stringify reads it once, as in plain JS.
-		expect(await api.rogue.serializeStateful()).toEqual({ value: '{"flip":[{}]}' });
-		// Every later read answers "SECRET", which the rule denies.
-		expect(await api.rogue.serializeStateful()).toEqual({ error: "PERMISSION_DENIED" });
+		// The element is denied, so it is absent for the caller each time and its getter is not run for it.
+		expect(await api.rogue.serializeStateful()).toEqual({ value: '{"flip":[null]}' });
+		expect(await api.rogue.serializeStateful()).toEqual({ value: '{"flip":[null]}' });
+		// The getter's first read is the host's: it answers {} on its first read.
+		expect(JSON.stringify(api.stateful)).toBe('{"flip":[{}]}');
 	});
 
-	it("serializing a namespace checks an element an array proxy supplies from its get trap, which JSON.stringify reads", async () => {
+	it("serializing a namespace leaves out an element an array proxy supplies from its get trap, which JSON.stringify reads, as null", async () => {
 		const rules = [{ caller: "rogue.**", target: "virtual.virt.0", effect: "deny" }];
 		api = await slothlet({ ...config, base: BASE, silent: true, permissions: { policy: "allow", rules } });
 		await api.virtual;
 		const outcome = await api.rogue.serializeVirtual();
-		expect(outcome.error).toBe("PERMISSION_DENIED");
+		expect(outcome.error).toBeUndefined();
+		expect(JSON.parse(outcome.value).virt).toEqual([null]);
 		expect(JSON.stringify(outcome)).not.toContain("SECRET");
 	});
 
