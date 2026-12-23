@@ -274,6 +274,7 @@ let reservedKeysOwn,
 	builtinBehind,
 	snapshotBarrier,
 	takeCapturedAccess,
+	takeProxyAsk,
 	withKeptAccessorRead,
 	isRestartStale,
 	takeAccess,
@@ -2073,6 +2074,7 @@ export function TrapsLayer(Base) {
 					beginAccess = methods.rules.beginAccess;
 					endAccess = methods.rules.endAccess;
 					takeCapturedAccess = methods.rules.takeCapturedAccess;
+					takeProxyAsk = methods.rules.takeProxyAsk;
 					withKeptAccessorRead = methods.rules.withKeptAccessorRead;
 					isRestartStale = methods.is.restartStale;
 					withRestartForwarding = methods.rules.withRestartForwarding;
@@ -4732,9 +4734,22 @@ export function TrapsLayer(Base) {
 					// here only when the redaction check did not.
 					let implDescriptor;
 					let implDescriptorAsked = false;
+					// A node fronting a module's own Proxy answers slothlet's own questions from the route (#2093): its
+					// members are read live, so only the reader's own descriptor ask describes the impl.
+					const moduleProxyNode = moduleProxyRoute(wrapper.____slothletInternal.impl, null) !== null;
+					// The reader's own descriptor ask, forwarded once (Rule B, #2093); every other ask of this node's
+					// descriptor — the engine's check of an answer, a description slothlet makes to decide — is answered
+					// from the node's own state, never from the module's Proxy.
+					const proxyAskForward = moduleProxyNode && takeProxyAsk(wrapper, prop);
 					const implDescriptorOf = () => {
 						if (implDescriptorAsked) return implDescriptor;
 						implDescriptorAsked = true;
+						if (moduleProxyNode && !proxyAskForward && (engineCheck || rulesShared.viewAsk)) {
+							// The engine's check of an answer, or a description a view is making to decide: answered from
+							// the node's own state, never from the module's Proxy (#2093).
+							implDescriptor = null;
+							return implDescriptor;
+						}
 						const impl = wrapper.____slothletInternal.impl;
 						implDescriptor =
 							!isInternal && impl && (typeof impl === "object" || typeof impl === "function")
