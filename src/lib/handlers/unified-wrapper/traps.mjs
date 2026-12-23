@@ -649,15 +649,20 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 	// `Map`'s `get`, an `Object.prototype` member) is the language's and stays as it is; the module's own code
 	// (a method of a class instance) is the module's and becomes a node like any function the layer holds.
 	const original = layerMethodOriginal(value);
-	// A member the value under the layer holds as an accessor, on it or inherited, is handed out as what the getter
-	// answered: the getter runs again on the next read, as it would in plain JavaScript, so nothing of the answer is
-	// kept or made a node of (#590), and what it answers reads as the plain value the plain instance's getter hands
-	// out. A module's own Proxy the accessor runs through is no accessor of the layer's own (see ___implAccessor).
+	// A member the value under the layer holds as an accessor, on it or inherited, is answered by what the getter
+	// answered: the getter runs again on the next read, as it would in plain JavaScript (#590), and the answer stands
+	// at the getter's path as a node, as the control's route answers it (#1469) — the reads and calls beneath it are
+	// decided by the member's rules at their paths, and a run reads it as of its start. The node is made for the
+	// answer and kept per answer; nothing of it is defined on the node the getter belongs to. A module's own Proxy
+	// the accessor runs through is no accessor of the layer's own (see ___implAccessor). A view asking for the member
+	// as it is held is handed the answer as it is: the read the view makes next is gated.
 	const accessor = wrapper.___implAccessor(prop);
 	if (accessor !== null && accessor.descriptor !== undefined && typeof accessor.descriptor.get === "function") {
 		if (!held) enforceCodeMember(wrapper, original ?? value, kept);
 		wrapper.___checkpointCodeHandout(value);
-		return value;
+		if (held) return value;
+		const answered = answerNode(wrapper, prop, value);
+		return answered ?? value;
 	}
 	// One value hands out one node: a member kept per member and value answers the node made for it while the
 	// layer still hands the value it was kept for, as the ordinary path answers a member it inherits (#913).
