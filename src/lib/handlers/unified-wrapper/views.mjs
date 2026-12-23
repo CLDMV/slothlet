@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T12:09:57-08:00 (1797970197)
+ *	@Last modified time: 2026-12-23T15:02:53+00:00 (1798038173)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3559,9 +3559,12 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		let memberRefused = false;
 		// A function member a layer hands out bound to the value under it (#632) is shown as the method it stands
 		// for (#2070), as plain JS shows the member: the bound form prints as `Proxy([Function …])`, where the
-		// member prints `[Function …]`. Nothing of the member runs: the bound form is read off the layer's own
-		// record, as a print reads. What the print holds is a display stand-in for the original, never the
-		// original itself — a reader of the print may not take the module's own function out of it (#632).
+		// member prints `[Function …]`. What the print holds is a display stand-in built fresh for this print,
+		// whose own inspect hook shows the original the way plain JS shows it — never the original itself, and
+		// nothing of the member copied, cached or shared; a reader of the print may not take the module's own
+		// function out of it (#632). Nothing of the member runs for the print beyond what plain util.inspect runs
+		// of it: the bound form is read off the layer's own record, and the original's getters run only where
+		// inspect is asked to read them.
 		const shownMemberValue = (value) => {
 			if (util.types.isProxy(value)) {
 				const original = layerMethodOriginal(value);
