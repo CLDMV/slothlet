@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T21:03:22-08:00 (1798002202)
+ *	@Last modified time: 2026-12-22T21:19:41-08:00 (1798003181)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2713,8 +2713,12 @@ export function MaterializeLayer(Base) {
 						const key = list[index][0];
 						const member = list[index][1];
 						// A deletion stays held: the load removes the member the module puts back, once it is there. So does an
-						// array node's element or `length`, which go onto the array the load builds (#602).
-						if (member === null || isPosition(key) || key === "length") continue;
+						// array node's element or `length`, which go onto the array the load builds (#602) — unless the host
+						// has written the member back since the reload, whose write is the later one and stands (#707).
+						if (member === null || isPosition(key) || key === "length") {
+							if (member === null && hasOwn(this, key)) MapMethods.delete(kept.changed, key);
+							continue;
+						}
 						MapMethods.delete(kept.changed, key);
 						// A member the surface already holds is a write the host made after the reload, which stays (#707).
 						if (hasOwn(this, key)) continue;
