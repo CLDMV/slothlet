@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T07:55:17-08:00 (1797954917)
+ *	@Last modified time: 2026-12-22T23:05:57-08:00 (1798009557)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -909,9 +909,11 @@ const rulesShared = {
 	// — the engine's check of an answer, a description slothlet makes to decide — is answered from the node's own
 	// state, never from the module's Proxy.
 	proxyAsk: null,
-	// Whether a view's read or description of a node is being made now, with the engine's check of its answer that
-	// follows it still to come: while it is, the node's descriptor asks are the node's own to answer from its state.
-	viewAsk: false
+	// The view's read or description of a node being made now, with the engine's check of its answer that follows it
+	// still to come: the node's wrapper and the member the view asks for. While it is held, that node's descriptor
+	// asks of the same member are the node's own to answer from its state; an ask of another node or member — another
+	// reader's, made inside a trap the view runs — gets its own answer (#2093).
+	viewAsk: null
 };
 
 /**
