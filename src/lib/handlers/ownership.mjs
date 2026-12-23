@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T20:18:56-08:00 (1797999536)
+ *	@Last modified time: 2026-12-23T03:09:17-08:00 (1798024157)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -754,7 +754,8 @@ export class OwnershipManager extends ComponentBase {
 		collisionMode = "error",
 		filePath = null,
 		exportPath = null,
-		memberExportPaths = null
+		memberExportPaths = null,
+		held = false
 	}) {
 		// Validate inputs
 		if (!moduleID || typeof moduleID !== "string") {
@@ -814,8 +815,16 @@ export class OwnershipManager extends ComponentBase {
 		const stack = MapMethods.get(this.pathToModule, apiPath);
 		const existingEntry = ArrayMethods.find(stack, (entry) => entry.moduleID === moduleID);
 		if (existingEntry) {
-			// Update existing entry instead of creating duplicate
-			existingEntry.source = source;
+			// Update existing entry instead of creating duplicate. A record of a member a write created at
+			// runtime keeps its `created` source: the same (moduleID, path) pair is registered again during
+			// the node's own construction — the wrapper constructor's internal impl:created registration
+			// carries source "initial" — and accepting that reclassification reclassified the record into
+			// something the reload's carry no longer recognizes as created (#2014), so a member a run made
+			// and an add's merge kept on the node was dropped by a full reload. A registration that is not
+			// itself a creation leaves an established creation mark alone, exactly like the held mark below.
+			if (source === CREATED_SOURCE || existingEntry.source !== CREATED_SOURCE) {
+				existingEntry.source = source;
+			}
 			existingEntry.timestamp = this.clock.now();
 			// Do not downgrade a known value to `undefined`: the same path is registered more than
 			// once for a leaf (a namespace/marker registration omits the value while the leaf's own
@@ -838,6 +847,13 @@ export class OwnershipManager extends ComponentBase {
 			}
 			if (filePath !== null) {
 				existingEntry.filePath = filePath;
+			}
+			// A creation record's holder mark comes with the write that made it: a creation the module holds as the
+			// node's holder (a host write, or a write made where the writer does not stand) moves with the node when
+			// the module is removed and the node survives, a module's own standing creation goes with the module. A
+			// registration that is not a creation leaves an established mark alone.
+			if (source === CREATED_SOURCE) {
+				existingEntry.held = held;
 			}
 			// A node fronting a module's own Proxy keeps that mark on its entry (#1627): the walks register the node
 			// and nothing under it (#1525), so a write to one of the Proxy's members climbs to this path, and the climb
@@ -966,7 +982,8 @@ export class OwnershipManager extends ComponentBase {
 			filePath,
 			exportPath,
 			memberExportPaths,
-			isMergeLoss
+			isMergeLoss,
+			held
 		};
 		// The same mark the duplicate branch keeps current (#1627): whatever site recorded the node — the load's
 		// confirming walk, the generic impl:created subscriber a lazy materialization fires, a merge — an entry whose
@@ -1087,12 +1104,15 @@ export class OwnershipManager extends ComponentBase {
 		SetMethods.add(this._unregisteredModules, moduleID);
 
 		// The created records the removal may re-home, read before any of the module's entries goes: what the
-		// removal leaves of them is decided by the stacks once the module's own entries are all gone.
+		// removal leaves of them is decided by the stacks once the module's own entries are all gone. Only a
+		// creation the module holds as the member's node's holder — a host write, or a write made where the writer
+		// does not stand — is a candidate: a member the module created in its own standing goes with the module,
+		// whoever else holds the node it was written into, as the removal of a module's own members does.
 		const created = [];
 		for (const apiPath of setValues(paths)) {
 			const stack = MapMethods.get(this.pathToModule, apiPath);
 			const entry = stack && ArrayMethods.find(stack, (ofEntry) => ofEntry.moduleID === moduleID);
-			if (entry && entry.source === CREATED_SOURCE) listPush(created, [apiPath, entry.value]);
+			if (entry && entry.source === CREATED_SOURCE && entry.held) listPush(created, [apiPath, entry.value]);
 		}
 
 		const removed = [];
@@ -1122,33 +1142,28 @@ export class OwnershipManager extends ComponentBase {
 
 		// A created record whose node keeps another holder moves to it: the node that existed first, unless a
 		// replace took it off, is what holds the member the write landed in. One whose node keeps none goes with
-		// the module, as a creation inside the module's own subtree does.
+		// the module, as a creation inside the module's own subtree does. The record stays the node's holder's kind
+		// of creation: the holder it moves to holds it as the node's holder from then on.
 		for (let index = 0; index < created.length; index++) {
 			const holder = this.#holderAfterRemoval(splitText(created[index][0], "."));
-			if (holder !== null) this.seatCreated(holder, created[index][0], created[index][1]);
+			if (holder !== null) this.seatCreated(holder, created[index][0], created[index][1], true);
 		}
 
 		return { removed, rolledBack };
 	}
 
 	/**
-	 * The holder the node a member at `parts` is written into keeps once the removal's module is gone: the nearest
-	 * ancestor of the member's path with an ownership stack, and there the first entry from the bottom that neither
-	 * a replace shadows nor a merge loss marks. Null when no node below the root keeps one.
+	 * The holder the member's own node — the parent path of the member at `parts` — keeps once the removal's module is
+	 * gone: the first entry of its stack from the bottom that neither a replace shadows nor a merge loss marks, read
+	 * through {@link OwnershipManager#liveHolderOfPath}. Null when the node keeps no live holder, which is when the
+	 * node went with the module: the member's record goes with the module then, and nothing of it is re-homed onto a
+	 * node the removal took off (#2014).
 	 * @param {string[]} parts - Segments of the member's api path.
 	 * @returns {string|null} The holding module's id, or null.
 	 * @private
 	 */
 	#holderAfterRemoval(parts) {
-		for (let length = parts.length - 1; length > 0; length--) {
-			const stack = MapMethods.get(this.pathToModule, ArrayMethods.join(copyList(parts, 0, length), "."));
-			if (!stack || stack.length === 0) continue;
-			for (let index = 0; index < stack.length; index++) {
-				if (!stack[index].shadowedBy && !stack[index].isMergeLoss) return String(stack[index].moduleID);
-			}
-			return String(stack[0].moduleID);
-		}
-		return null;
+		return this.liveHolderOfPath(ArrayMethods.join(copyList(parts, 0, parts.length - 1), "."));
 	}
 
 	/**
@@ -1211,6 +1226,53 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Seat a module's record of a member a write created at runtime back into the fresh records after a full
+	 * reload's replay (#2014): where the module already holds an entry at the path — its file exports the key
+	 * again — that entry takes the carried value and the `created` mark, so the kept write stands over the file;
+	 * otherwise the entry is seated at the bottom of the stack, above any entry a replace shadows. A created
+	 * entry is always the bottom live entry when it is made — it is recorded only where nothing owns the path,
+	 * and later adds stack above it — so the bottom is where it was.
+	 * @param {string} moduleID - The module the creation is recorded for.
+	 * @param {string} apiPath - The api path of the created member.
+	 * @param {*} value - The value the record held: the primitive it stored, or nothing for a node.
+	 * @param {boolean} [held] - Whether the module holds the creation as the member's node holder, carried with the
+	 *   record it seats: the mark decides whether the module's removal re-homes the record to the node's next holder.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.seatCreated("module-a", "p.counter", 1);
+	 */
+	seatCreated(moduleID, apiPath, value, held = false) {
+		if (SetMethods.has(this._unregisteredModules, moduleID)) return;
+		if (!MapMethods.has(this.pathToModule, apiPath)) MapMethods.set(this.pathToModule, apiPath, []);
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		const own = ArrayMethods.find(stack, (entry) => entry.moduleID === moduleID);
+		if (own) {
+			own.source = CREATED_SOURCE;
+			own.value = value;
+			own.held = held;
+			return;
+		}
+		let at = 0;
+		for (let index = 0; index < stack.length; index++) if (stack[index].shadowedBy) at = index + 1;
+		const entry = {
+			moduleID,
+			source: CREATED_SOURCE,
+			timestamp: this.clock.now(),
+			value,
+			filePath: null,
+			exportPath: null,
+			memberExportPaths: null,
+			isMergeLoss: false,
+			held
+		};
+		listSplice(stack, at, 0, entry);
+		if (!MapMethods.has(this.moduleToPath, moduleID)) MapMethods.set(this.moduleToPath, moduleID, new Set());
+		SetMethods.add(MapMethods.get(this.moduleToPath, moduleID), apiPath);
+	}
+
+	/**
 	 * @param {string} apiPath - API path to modify.
 	 * @param {string|null} [moduleID=null] - Module to remove (defaults to current owner).
 	 * @returns {{ action: "delete"|"none"|"restore", removedModuleId: string|null,
@@ -1225,49 +1287,6 @@ export class OwnershipManager extends ComponentBase {
 	 * @example
 	 * const result = ownership.removePath("plugins.tools", "module-a");
 	 */
-	/**
-	 * Seat a module's record of a member a write created at runtime back into the fresh records after a full
-	 * reload's replay (#2014): where the module already holds an entry at the path — its file exports the key
-	 * again — that entry takes the carried value and the `created` mark, so the kept write stands over the file;
-	 * otherwise the entry is seated at the bottom of the stack, above any entry a replace shadows. A created
-	 * entry is always the bottom live entry when it is made — it is recorded only where nothing owns the path,
-	 * and later adds stack above it — so the bottom is where it was.
-	 * @param {string} moduleID - The module the creation is recorded for.
-	 * @param {string} apiPath - The api path of the created member.
-	 * @param {*} value - The value the record held: the primitive it stored, or nothing for a node.
-	 * @returns {void}
-	 * @public
-	 *
-	 * @example
-	 * ownership.seatCreated("module-a", "p.counter", 1);
-	 */
-	seatCreated(moduleID, apiPath, value) {
-		if (SetMethods.has(this._unregisteredModules, moduleID)) return;
-		if (!MapMethods.has(this.pathToModule, apiPath)) MapMethods.set(this.pathToModule, apiPath, []);
-		const stack = MapMethods.get(this.pathToModule, apiPath);
-		const own = ArrayMethods.find(stack, (entry) => entry.moduleID === moduleID);
-		if (own) {
-			own.source = CREATED_SOURCE;
-			own.value = value;
-			return;
-		}
-		let at = 0;
-		for (let index = 0; index < stack.length; index++) if (stack[index].shadowedBy) at = index + 1;
-		const entry = {
-			moduleID,
-			source: CREATED_SOURCE,
-			timestamp: this.clock.now(),
-			value,
-			filePath: null,
-			exportPath: null,
-			memberExportPaths: null,
-			isMergeLoss: false
-		};
-		listSplice(stack, at, 0, entry);
-		if (!MapMethods.has(this.moduleToPath, moduleID)) MapMethods.set(this.moduleToPath, moduleID, new Set());
-		SetMethods.add(MapMethods.get(this.moduleToPath, moduleID), apiPath);
-	}
-
 	removePath(apiPath, moduleID = null) {
 		const stack = MapMethods.get(this.pathToModule, apiPath);
 		if (!stack) {
@@ -1344,13 +1363,14 @@ export class OwnershipManager extends ComponentBase {
 				stack = ofEntry[1];
 			if (!StringMethods.startsWith(path, prefix)) continue;
 			for (let ofIndex = 0, ofList = stack; ofIndex < ofList.length; ofIndex++) {
-				const pathSet = MapMethods.get(this.moduleToPath, ofList[ofIndex].moduleID);
+				const entry = ofList[ofIndex];
+				const pathSet = MapMethods.get(this.moduleToPath, entry.moduleID);
 				// register(), removePath() and unregister() update pathToModule and moduleToPath together, so a module listed
 				// at a path has that path in its set; the check guards maps left out of step.
 				/* v8 ignore if */
 				if (!pathSet) continue;
 				SetMethods.delete(pathSet, path);
-				if (SetMethods.size(pathSet) === 0) MapMethods.delete(this.moduleToPath, ofList[ofIndex].moduleID);
+				if (SetMethods.size(pathSet) === 0) MapMethods.delete(this.moduleToPath, entry.moduleID);
 			}
 			MapMethods.delete(this.pathToModule, path);
 		}
@@ -1439,6 +1459,27 @@ export class OwnershipManager extends ComponentBase {
 	 */
 	getPathHistory(apiPath) {
 		return MapMethods.get(this.pathToModule, apiPath) || [];
+	}
+
+	/**
+	 * The first entry of the stack at `apiPath` that neither a replace shadows nor a merge loss marks: the node that
+	 * existed first there, unless a replace took it off, when the replacing entry is the first live one. Null when the
+	 * path has no stack, or every entry on it is shadowed or marked. The one rule both a write's node holder
+	 * ({@link ApiManager#nodeHolderOf}) and a removal's re-home ({@link OwnershipManager#unregister}) read.
+	 * @param {string} apiPath - API path to query
+	 * @returns {string|null} The holding module's id, or null.
+	 * @public
+	 *
+	 * @example
+	 * ownership.liveHolderOfPath("tree.first"); // "base_…"
+	 */
+	liveHolderOfPath(apiPath) {
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		if (!stack || stack.length === 0) return null;
+		for (let index = 0; index < stack.length; index++) {
+			if (!stack[index].shadowedBy && !stack[index].isMergeLoss) return String(stack[index].moduleID);
+		}
+		return String(stack[0].moduleID);
 	}
 
 	/**

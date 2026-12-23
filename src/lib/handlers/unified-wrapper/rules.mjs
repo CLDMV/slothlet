@@ -744,7 +744,7 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		} finally {
 			internal.adoptOwner = priorOwner;
 		}
-		if (written && placed.created) apiManager.recordCreated(parts, placed.owner, stored, placed.at);
+		if (written && placed.created) apiManager.recordCreated(parts, placed.owner, stored, placed.at, placed.held);
 		return written;
 	};
 }

@@ -1078,7 +1078,7 @@ function rootDefine(slothlet, target, prop, descriptor) {
 			? slothlet.handlers.apiManager.hostWriteOwnerOf([prop])
 			: slothlet.handlers.apiManager.writeOwnerOf([prop], creator);
 	if (!Reflect.defineProperty(api, prop, descriptor)) return false;
-	if (placed?.created) slothlet.handlers.apiManager.recordCreated([prop], placed.owner, defined, placed.at);
+	if (placed?.created) slothlet.handlers.apiManager.recordCreated([prop], placed.owner, defined, placed.at, placed.held);
 	noteRootWrite(slothlet, api, prop, true);
 	const held = Reflect.getOwnPropertyDescriptor(api, prop);
 	// What the target holds fixed follows the definition: the root's own `prototype` stays fixed, its writable state kept.
@@ -1157,7 +1157,7 @@ function rootAssign(slothlet, target, prop, value) {
 			: null;
 	const api = slothlet.api;
 	if (!Reflect.set(api, prop, stored)) return false;
-	if (placed?.created) slothlet.handlers.apiManager.recordCreated([prop], placed.owner, value, placed.at);
+	if (placed?.created) slothlet.handlers.apiManager.recordCreated([prop], placed.owner, value, placed.at, placed.held);
 	noteRootWrite(slothlet, api, prop, true);
 	return true;
 }

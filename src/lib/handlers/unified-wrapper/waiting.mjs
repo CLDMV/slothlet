@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T20:18:57-08:00 (1797999537)
+ *	@Last modified time: 2026-12-23T03:09:17-08:00 (1798024157)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -709,11 +709,13 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 		// A change that created the member records it as its writer's creation (#2014): it was made through a
 		// stand-in whose node had not loaded, so it lands inside the load, where the placing trap's own recording
 		// does not run. One that only changed or removed an existing member creates nothing, and a change that was
-		// never captured (one the node's own traps recorded as it was made) reaches the placing trap instead.
-		if (noted && before === null && change.writer !== undefined && (op === "set" || op === "defineProperty")) {
+		// never captured (one the node's own traps recorded as it was made) reaches the placing trap instead. A
+		// symbol-keyed member records nothing, as a write through the loaded node records nothing for one: its key is
+		// kept as it is, never a String(symbol) path.
+		if (noted && before === null && change.writer !== undefined && typeof prop === "string" && (op === "set" || op === "defineProperty")) {
 			const apiManager = wrapper.____slothlet.handlers.apiManager;
 			apiManager?.recordStandInCreation?.(
-				filterList(concatLists([holder.____slothletInternal.apiPath], [String(prop)]), Boolean),
+				filterList(concatLists([holder.____slothletInternal.apiPath], [prop]), Boolean),
 				change.writer,
 				payload,
 				change.heldBy

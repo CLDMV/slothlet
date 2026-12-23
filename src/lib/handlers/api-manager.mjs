@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T20:18:56-08:00 (1797999536)
+ *	@Last modified time: 2026-12-23T03:09:17-08:00 (1798024157)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1023,7 +1023,7 @@ export class ApiManager extends ComponentBase {
 				sourceFolder: metadata?.sourceFolder
 			});
 		}
-		if (written && placed?.created) this.recordCreated(parts, placed.owner, value, placed.at);
+		if (written && placed?.created) this.recordCreated(parts, placed.owner, value, placed.at, placed.held);
 		return written;
 	}
 
@@ -1622,7 +1622,7 @@ export class ApiManager extends ComponentBase {
 	 *
 	 * @param {string[]} parts - Segments of the api path written.
 	 * @param {object|null} writer - The executing module's wrapper, or null for host code.
-	 * @returns {{owner: string, created: boolean, at: object}|null} The owning moduleID, whether the write creates the
+	 * @returns {{owner: string, created: boolean, at: object, held: boolean}|null} The owning moduleID, whether the write creates the
 	 *   member, and the member's pre-write read ({@link #memberAt}, for {@link ApiManager#recordCreated}); null for host
 	 *   code, a writer with no recorded owner, the framework's own roots, and an owned member.
 	 * @public
@@ -1638,14 +1638,16 @@ export class ApiManager extends ComponentBase {
 		const at = this.#memberAt(parts);
 		if (at.exists) return null;
 		// A member created through a write grant into another module's subtree becomes part of that subtree: the
-		// module that holds the node it lands in owns it, as what the grant lets it place there does (#2014).
+		// module that holds the node it lands in owns it, as what the grant lets it place there does (#2014). The
+		// write does not stand where it wrote, so the module holds the creation as the node's holder, not as its own
+		// standing — the record moves with the node when the module is removed and the node survives.
 		if (!this.ownsPath(parts, writer)) {
 			const holder = this.nodeHolderOf(parts);
-			return holder === null ? null : { owner: holder, created: true, at };
+			return holder === null ? null : { owner: holder, created: true, at, held: true };
 		}
 		const callerPath = String(writer.____slothletInternal?.apiPath ?? "");
 		const owner = callerPath ? (ownership.getCurrentOwner(callerPath)?.moduleID ?? null) : null;
-		return owner === null ? null : { owner, created: true, at };
+		return owner === null ? null : { owner, created: true, at, held: false };
 	}
 
 	/**
@@ -1655,8 +1657,9 @@ export class ApiManager extends ComponentBase {
 	 * member that exists or has an owner, and an instance with no ownership registry.
 	 *
 	 * @param {string[]} parts - Segments of the api path written.
-	 * @returns {{owner: string, created: boolean, at: object}|null} The owning moduleID, `created: true`, and the
-	 *   member's pre-write read ({@link #memberAt}, for {@link ApiManager#recordCreated}), or null.
+	 * @returns {{owner: string, created: boolean, at: object, held: boolean}|null} The owning moduleID, `created: true`,
+	 *   the member's pre-write read ({@link #memberAt}, for {@link ApiManager#recordCreated}), and `held: true` — the
+	 *   host holds the creation as the node's holder — or null.
 	 * @public
 	 *
 	 * @example
@@ -1666,11 +1669,15 @@ export class ApiManager extends ComponentBase {
 		const ownership = this.slothlet.handlers.ownership;
 		const owner = this.slothlet.baseModuleID ?? null;
 		if (!ownership || owner === null || parts.length === 0 || SetMethods.has(FRAMEWORK_ROOT_SEGMENTS, parts[0])) return null;
+		// The owner check runs first: a member something already owns is the common case, and it needs no read of the tree.
+		if (ownership.getCurrentOwner(ArrayMethods.join(parts, ".")) !== null) return null;
 		const at = this.#memberAt(parts);
-		if (ownership.getCurrentOwner(ArrayMethods.join(parts, ".")) !== null || at.exists) return null;
+		if (at.exists) return null;
 		// The write lands in the module that holds the node it is written into: the node that existed first, unless a
-		// replace took it off — then the replacing module. A top-level member is the root module's (#2014).
-		return { owner: this.nodeHolderOf(parts) ?? owner, created: true, at };
+		// replace took it off — then the replacing module. A top-level member is the root module's (#2014). The host
+		// holds the creation as the node's holder, so the record moves with the node when that module is removed and
+		// the node survives.
+		return { owner: this.nodeHolderOf(parts) ?? owner, created: true, at, held: true };
 	}
 
 	/**
@@ -1690,12 +1697,8 @@ export class ApiManager extends ComponentBase {
 	nodeHolderOf(parts) {
 		const ownership = this.slothlet.handlers.ownership;
 		for (let length = parts.length - 1; length > 0; length--) {
-			const stack = ownership.getPathHistory(ArrayMethods.join(copyList(parts, 0, length), "."));
-			if (stack.length === 0) continue;
-			for (let index = 0; index < stack.length; index++) {
-				if (!stack[index].shadowedBy && !stack[index].isMergeLoss) return String(stack[index].moduleID);
-			}
-			return String(stack[0].moduleID);
+			const holder = ownership.liveHolderOfPath(ArrayMethods.join(copyList(parts, 0, length), "."));
+			if (holder !== null) return holder;
 		}
 		return null;
 	}
@@ -1714,13 +1717,17 @@ export class ApiManager extends ComponentBase {
 	 * @param {object} [at] - The member's pre-write read the owner decision made ({@link #memberAt}); when it is
 	 *   handed, the member not standing before the write is what says the write created it, and no read of the tree
 	 *   runs here.
+	 * @param {boolean} [held] - Whether the module holds the creation as the member's node holder — a host write, or
+	 *   a write made where the writer does not stand — so the record moves to the node's next holder when the module
+	 *   is removed and the node survives; a module's own standing creation takes its record with it, as its removal
+	 *   does.
 	 * @returns {void}
 	 * @public
 	 *
 	 * @example
 	 * apiManager.recordCreated(["p", "counter"], "B", 1);
 	 */
-	recordCreated(parts, moduleID, value, at = undefined) {
+	recordCreated(parts, moduleID, value, at = undefined, held = false) {
 		const ownership = this.slothlet.handlers.ownership;
 		const apiPath = ArrayMethods.join(parts, ".");
 		if (!ownership) return;
@@ -1739,10 +1746,12 @@ export class ApiManager extends ComponentBase {
 			apiPath,
 			value: wrapped ? undefined : value,
 			source: CREATED_SOURCE,
-			collisionMode: "merge"
+			collisionMode: "merge",
+			held
 		});
 		// What a created object holds is created with it, as what a loaded object holds is loaded with it.
-		if (wrapped && typeof value === "object" && !Arrays.isArray(value)) this.#recordCreatedMembers(value, moduleID, apiPath, new WeakSet());
+		if (wrapped && typeof value === "object" && !Arrays.isArray(value))
+			this.#recordCreatedMembers(value, moduleID, apiPath, held, new WeakSet());
 	}
 
 	/**
@@ -1775,16 +1784,20 @@ export class ApiManager extends ComponentBase {
 		// (#2014). The member the write made already stands, so the host's own existence-and-owner checks do not apply
 		// here.
 		let moduleID;
+		let held;
 		if (writer === null) {
 			moduleID = (heldBy === undefined ? this.nodeHolderOf(parts) : heldBy) ?? this.slothlet.baseModuleID ?? null;
+			held = true;
 		} else if (!this.ownsPath(parts, writer)) {
 			moduleID = heldBy === undefined ? this.nodeHolderOf(parts) : heldBy;
+			held = true;
 		} else {
 			const callerPath = String(writer.____slothletInternal?.apiPath ?? "");
 			moduleID = callerPath ? (ownership.getCurrentOwner(callerPath)?.moduleID ?? null) : null;
+			held = false;
 		}
 		if (moduleID === null) return;
-		this.recordCreated(parts, moduleID, value);
+		this.recordCreated(parts, moduleID, value, undefined, held);
 	}
 
 	/**
@@ -1795,23 +1808,28 @@ export class ApiManager extends ComponentBase {
 	 * A module the reload no longer holds — one removed while the reload ran — takes its creations with it; the root
 	 * module is never gone. Where the module's own entry already stands at the path (its file exports the key again),
 	 * that entry takes the carried value and the `created` mark, so the kept write stands over the file. A member a
-	 * remove() took off has no record left to carry.
+	 * remove() took off has no record left to carry. Only paths the reload kept are carried (the paths of the runtime
+	 * writes it keeps, see {@link Slothlet#runtimeWritesOf}): a record at a path the reload did not keep — a write a
+	 * run's own view made, which never reached the instance — leaves with the replaced records, as the reload clearing
+	 * the tree leaves it.
 	 *
 	 * @param {object|null} fromOwnership - The replaced tree's ownership records.
+	 * @param {string[]} paths - The api paths of the members the reload keeps.
 	 * @returns {void}
 	 * @internal
 	 *
 	 * @example
-	 * apiManager.carryCreatedOwners(oldOwnership);
+	 * apiManager.carryCreatedOwners(oldOwnership, paths);
 	 */
-	carryCreatedOwners(fromOwnership) {
+	carryCreatedOwners(fromOwnership, paths) {
 		const ownership = this.slothlet.handlers.ownership;
-		if (!ownership || !fromOwnership) return;
+		if (!ownership || !fromOwnership || paths.length === 0) return;
+		const within = (apiPath) => ArrayMethods.some(paths, (kept) => apiPath === kept || StringMethods.startsWith(apiPath, `${kept}.`));
 		const records = fromOwnership.exportState().pathToModule;
 		for (let index = 0; index < records.length; index++) {
 			const apiPath = records[index][0];
 			const history = records[index][1];
-			if (typeof apiPath !== "string") continue;
+			if (typeof apiPath !== "string" || !within(apiPath)) continue;
 			for (let at = 0; at < history.length; at++) {
 				const entry = history[at];
 				// A member a write created at runtime leaves one record: the write path's own, `created` — the write
@@ -1825,7 +1843,7 @@ export class ApiManager extends ComponentBase {
 				// A module gone while the reload ran takes its creations with it: nothing of it is on the fresh
 				// records, and its creations are not kept without it.
 				if (entry.moduleID !== this.slothlet.baseModuleID && ownership.getModulePaths(entry.moduleID).length === 0) continue;
-				ownership.seatCreated(entry.moduleID, apiPath, entry.value);
+				ownership.seatCreated(entry.moduleID, apiPath, entry.value, entry.held === true);
 			}
 		}
 	}
@@ -1838,29 +1856,40 @@ export class ApiManager extends ComponentBase {
 	 * @param {object} object - The object the module created.
 	 * @param {string} moduleID - The creating module.
 	 * @param {string} apiPath - The object's api path.
+	 * @param {boolean} held - Whether the module holds the creation as the node's holder, carried down to the
+	 *   members recorded here, so their records re-home with their node's.
 	 * @param {WeakSet<object>} visited - Objects already walked, for a cycle.
 	 * @returns {void}
 	 * @private
 	 */
-	#recordCreatedMembers(object, moduleID, apiPath, visited) {
-		if (WeakSetMethods.has(visited, object)) return;
-		WeakSetMethods.add(visited, object);
+	#recordCreatedMembers(object, moduleID, apiPath, held, visited) {
 		const ownership = this.slothlet.handlers.ownership;
-		for (let ofIndex = 0, ofList = Objects.keys(object); ofIndex < ofList.length; ofIndex++) {
-			const key = ofList[ofIndex];
-			const descriptor = Reflect.getOwnPropertyDescriptor(object, key);
-			if (!descriptor || !("value" in descriptor) || descriptor.value === undefined || isFrameworkReservedKey(key)) continue;
-			const member = descriptor.value;
-			const memberPath = `${apiPath}.${key}`;
-			const isObject = member !== null && typeof member === "object";
-			ownership.register({
-				moduleID,
-				apiPath: memberPath,
-				value: isObject || typeof member === "function" ? undefined : member,
-				source: CREATED_SOURCE,
-				collisionMode: "merge"
-			});
-			if (isObject && !Arrays.isArray(member)) this.#recordCreatedMembers(member, moduleID, memberPath, visited);
+		// A worklist, not a recursion: a chain a runtime graft built can run deeper than the call stack, and this
+		// walk must settle it as leaves() settles its own (see api-leaves).
+		const pending = [[object, apiPath]];
+		while (pending.length > 0) {
+			const at = ArrayMethods.pop(pending);
+			const atObject = at[0],
+				atPath = at[1];
+			if (WeakSetMethods.has(visited, atObject)) continue;
+			WeakSetMethods.add(visited, atObject);
+			for (let ofIndex = 0, ofList = Objects.keys(atObject); ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				const descriptor = Reflect.getOwnPropertyDescriptor(atObject, key);
+				if (!descriptor || !("value" in descriptor) || descriptor.value === undefined || isFrameworkReservedKey(key)) continue;
+				const member = descriptor.value;
+				const memberPath = `${atPath}.${key}`;
+				const isObject = member !== null && typeof member === "object";
+				ownership.register({
+					moduleID,
+					apiPath: memberPath,
+					value: isObject || typeof member === "function" ? undefined : member,
+					source: CREATED_SOURCE,
+					collisionMode: "merge",
+					held
+				});
+				if (isObject && !Arrays.isArray(member)) listPush(pending, [member, memberPath]);
+			}
 		}
 	}
 
