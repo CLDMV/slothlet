@@ -304,6 +304,22 @@ describe.each([
 		expect(events[0].module).not.toBe("x");
 		expect(api.h.sub.deep).toBe(10);
 	});
+
+	it("a root-level add's file named like a base lazy root folder loads it first", async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		const dir = path.join(COLLIDE_ROOT, `root-${++collideSeq}`);
+		mkdirSync(path.join(dir, "base", "ping"), { recursive: true });
+		mkdirSync(path.join(dir, "add"), { recursive: true });
+		writeFileSync(path.join(dir, "base", "ping", "deep.mjs"), "export const deep = 10;\n");
+		writeFileSync(path.join(dir, "add", "ping.mjs"), "export const deep = 20;\n");
+		api = await slothlet({ base: path.join(dir, "base"), mode, runtime, silent: true });
+		await api.slothlet.api.add("", path.join(dir, "add"), { id: "add" });
+		// The add's file lands at the root, named like the base's lazy root folder: the walk loads the
+		// folder before the build registers the file's leaf, so the base's member stays across a reload
+		// of the add, as eager has it (#2139).
+		await api.slothlet.reload("add");
+		expect(api.ping.deep).toBe(10);
+	});
 });
 
 // The mount rank is a number given once, when a module's mount record is made, from a counter that only
