@@ -5,8 +5,10 @@
  *	@Date: 2026-12-22T00:00:00-08:00 (1797926400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T00:00:00-08:00 (1797926400)
+ *	@Last modified time: 2026-12-22T19:06:18-08:00 (1797995178)
+ *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
@@ -27,9 +29,9 @@
  * Three boundaries the design scopes to their own issues are held to the behaviour measured on the base, with the
  * citation in the row: one outer object stored at two keys (the #1442 family — the outer run's root write holds each
  * key's object as its own node, so the two keys are not one object yet), the outer run's read after an inner run
- * builds its own tree inside a run that has one (the inner-tree draft), and the setter's own write through `this`
- * with the permission system on, which a run with no tree refuses (`PERMISSION_DENIED` — the design's own draft,
- * measured identical on the base and on the fix). Everything else asserts the twin.
+ * builds its own tree inside a run that has one (#2113), and the setter's own write through `this` with the
+ * permission system on, which a run with no tree refuses (`PERMISSION_DENIED` — #2112, measured identical on the base
+ * and on the fix). Everything else asserts the twin.
  *
  * Fixture: written at `tmp/run-inner-run-stored-value` by the suite, so the data module and the mounted module are the
  * suite's own.
@@ -201,9 +203,8 @@ const SHAPES = [
 	{
 		name: "a setter the inner run writes through, then a new value",
 		// With the permission system on, the setter's own write through `this` is refused in a run with no tree: the
-		// executing code lands on the object's node and the write gate refuses it (run-per-object-design.md section 4,
-		// "the setter with permissions on" — next's answer, on the base and the fix alike; the design's draft is its
-		// own issue). Held to that refusal at the root and under an object the run made; a node's key answers.
+		// executing code lands on the object's node and the write gate refuses it (#2112 — next's answer, on the base
+		// and the fix alike). Held to that refusal at the root and under an object the run made; a node's key answers.
 		hold: "setter-deny",
 		steps: async (v, h, place) => {
 			await h.mount(v);
@@ -269,8 +270,8 @@ const SHAPES = [
 	},
 	{
 		name: "the inner run mounts after its write and its new value",
-		// With the outer run's tree built, an inner run that builds its own tree leaves the outer run's key undefined: the
-		// inner-tree draft, its own issue (run-per-object-design.md section 4). The outer read is held to that answer.
+		// With the outer run's tree built, an inner run that builds its own tree leaves the outer run's key undefined
+		// (#2113). The outer read is held to that answer.
 		hold: "inner-tree",
 		steps: async (v, h, place) => {
 			await h.mount(v);
@@ -301,7 +302,7 @@ const TREES = ["none", "mount"];
  * Whether a shape's row at this place and tree is one the design scopes to its own issue, held to the behaviour
  * measured on the base instead of the twin (run-per-object-design.md section 4): one outer object at two keys (the
  * #1442 family, at every place and tree), the outer run's read after an inner run builds its own tree inside a run
- * that has one (the inner-tree draft, at the root with the outer run's tree built), and the setter's own write with
+ * that has one (#2113, at the root with the outer run's tree built), and the setter's own write with
  * the permission system on in a run with no tree (the refusal, at the root and under an object the run made — a
  * node's key answers the twin).
  * @param {{hold: string}} shape - The shape.
@@ -422,3 +423,31 @@ describe.each(CONFIGS.map((config) => [config.mode, config.runtime, config.permi
 		});
 	}
 );
+
+/**
+ * The #2146 shape, held out until that issue fixes it: an inner run's read-only definition on a value the outer run
+ * stored is ignored by the inner run's own next write. Plain JavaScript refuses the write and the member reads what the
+ * definition gave it. The row asserts that answer and is skipped until #2146 lands.
+ */
+it.skip("an inner run's read-only define is held by its own next write (#2146)", async () => {
+	const api = await slothlet({ base: BASE, mode: "eager", runtime: "async", silent: true });
+	try {
+		await api.data.raw();
+		const seen = await api.slothlet.context.run.self({}, async (outer) => {
+			outer.cfg = { a: 1 };
+			return api.slothlet.context.run.self({}, async (inner) => {
+				Object.defineProperty(inner.cfg, "a", { value: 5, writable: false, configurable: true, enumerable: true });
+				let write = "no-throw";
+				try {
+					inner.cfg.a = 9;
+				} catch (error) {
+					write = `!${error.name}`;
+				}
+				return [write, inner.cfg.a];
+			});
+		});
+		expect(seen).toEqual(["!TypeError", 5]);
+	} finally {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+	}
+});

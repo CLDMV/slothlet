@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T04:17:27-08:00 (1797941847)
+ *	@Last modified time: 2026-12-22T19:06:18-08:00 (1797995178)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,6 +28,14 @@ const FIXTURE = path.resolve(import.meta.dirname, "../../../../api_tests/api_tes
 const BASE = path.join(FIXTURE, "api");
 const EXT = path.join(FIXTURE, "mods", "ext");
 
+// The permissions settings: none (no `permissions` config), off (`false`), on (the default-allow policy) and disabled.
+const PERMISSIONS = {
+	none: null,
+	off: false,
+	on: { mode: "on", policy: "allow", rules: [] },
+	disabled: { mode: "disabled" }
+};
+
 const CONFIGS = [];
 for (const tree of [false, true]) {
 	for (const [mode, runtime] of [
@@ -36,13 +44,13 @@ for (const tree of [false, true]) {
 		["eager", "live"],
 		["lazy", "live"]
 	]) {
-		CONFIGS.push({ mode, runtime, tree });
+		for (const permissions of Object.keys(PERMISSIONS)) CONFIGS.push({ mode, runtime, tree, permissions });
 	}
 }
 
 describe.each(CONFIGS)(
-	"an inner run keeps its changes to a value the outer run stored — $mode / $runtime / tree $tree",
-	({ mode, runtime, tree }) => {
+	"an inner run keeps its changes to a value the outer run stored — $mode / $runtime / tree $tree / permissions $permissions",
+	({ mode, runtime, tree, permissions }) => {
 		let api;
 
 		afterEach(async () => {
@@ -58,7 +66,13 @@ describe.each(CONFIGS)(
 		 * @returns {Promise<*>} The callback's answer.
 		 */
 		async function inOuter(where, body) {
-			api = await slothlet({ base: BASE, mode, runtime, silent: true });
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
 			await api.data.raw();
 			return api.slothlet.context.run.self({}, async (outer) => {
 				if (tree) await api.slothlet.api.add("ext1", EXT);
@@ -113,7 +127,13 @@ describe.each(CONFIGS)(
 		});
 
 		it("the issue's shape: the inner write is not seen by the outer run while the inner run is open", async () => {
-			api = await slothlet({ base: BASE, mode, runtime, silent: true });
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
 			await api.data.raw();
 			const seen = await api.slothlet.context.run.self({}, async (outer) => {
 				if (tree) await api.slothlet.api.add("ext1", EXT);
@@ -130,7 +150,13 @@ describe.each(CONFIGS)(
 		});
 
 		it("three nested runs each keep their own change to the stored value", async () => {
-			api = await slothlet({ base: BASE, mode, runtime, silent: true });
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
 			await api.data.raw();
 			const seen = await api.slothlet.context.run.self({}, async (outer) => {
 				if (tree) await api.slothlet.api.add("ext1", EXT);
@@ -149,7 +175,13 @@ describe.each(CONFIGS)(
 		});
 
 		it("a middle run that writes the value and then opens an inner run keeps its write from the outer run", async () => {
-			api = await slothlet({ base: BASE, mode, runtime, silent: true });
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
 			await api.data.raw();
 			const seen = await api.slothlet.context.run.self({}, async (outer) => {
 				if (tree) await api.slothlet.api.add("ext1", EXT);
@@ -169,7 +201,13 @@ describe.each(CONFIGS)(
 		});
 
 		it("an array index the inner run writes stays in the inner run", async () => {
-			api = await slothlet({ base: BASE, mode, runtime, silent: true });
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
 			await api.data.raw();
 			const seen = await api.slothlet.context.run.self({}, async (outer) => {
 				if (tree) await api.slothlet.api.add("ext1", EXT);
@@ -190,8 +228,37 @@ describe.each(CONFIGS)(
 			]);
 		});
 
+		it.skipIf(tree)(
+			"a node stored, its path replaced, written through the key and put back reads one object (#2099, no tree)",
+			async () => {
+				api = await slothlet({
+					base: BASE,
+					mode,
+					runtime,
+					silent: true,
+					...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+				});
+				await api.data.raw();
+				const seen = await api.slothlet.context.run.self({}, async (outer) => {
+					const b = outer.data.box;
+					outer.data.box = { inner: { n: 9 } };
+					outer.cfg = b;
+					outer.cfg.inner.n = 5;
+					outer.data.box = b;
+					return [outer.cfg.inner.n, outer.data.box.inner.n];
+				});
+				expect(seen).toEqual([5, 5]);
+			}
+		);
+
 		it("a setter the inner run calls through the stored value changes the value in the inner run only", async () => {
-			api = await slothlet({ base: BASE, mode, runtime, silent: true });
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
 			await api.data.raw();
 			const seen = await api.slothlet.context.run.self({}, async (outer) => {
 				if (tree) await api.slothlet.api.add("ext1", EXT);
