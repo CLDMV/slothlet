@@ -872,14 +872,31 @@ function assertOwnedWriteAt(wrapper, parts) {
 	if (!slothlet.handlers.apiManager.writeChecked(parts)) return;
 	// The executing call's identity, never the store's own caller field: under the live runtime that field
 	// names whichever call entered last, which is not who is running once calls overlap.
-	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	let identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 	// Code the live runtime cannot attribute to one of several suspended calls is module code with no
 	// owner to check against: refused, rather than handed the host's standing.
 	if (identity?.unresolved) {
 		throw new wrapper.____SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 	}
-	const caller = identity?.currentWrapper;
-	if (!caller) return;
+	let caller = identity?.currentWrapper;
+	if (!caller) {
+		// Code no call of its own is running made this write: whose it is, the frames tell, the way they do for
+		// that code's reads and calls (#1979) — a callback the host runs that a module supplied, or a module's
+		// code no call accounts for, writes as that module, checked as an owned write, every write told by the
+		// stack it runs in, so no write is ever held to a definer another code's write resolved. The host's own
+		// code is told by its frames first (see {@link hostCodeStart}): it resolves no definer, and its writes
+		// are checked no further.
+		const stack = readNearStack();
+		if (hostCodeStart(slothlet.instanceID, stack) === true) return;
+		// The code writing is told by its frames the way the read and call gates tell code that runs with no
+		// call of its own (#1524, #661) — the same resolution, made here, where a run's view reads and writes
+		// through its own stored identity and so no gate of its flow ran to name a caller.
+		const held = {};
+		const definer = hostRunDefiner(slothlet, false, null, held, identity, stack);
+		if (!definer) return;
+		identity = { currentWrapper: definer, ceiling: held.ceiling ?? undefined };
+		caller = definer;
+	}
 	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597).
 	for (let ofIndex = 0, ofList = concatLists([caller], identityCeilings(identity)); ofIndex < ofList.length; ofIndex++) {
 		const writer = ofList[ofIndex];

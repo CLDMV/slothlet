@@ -858,7 +858,10 @@ function forwardedTo(real, call) {
  */
 function actingStore(record) {
 	const slothlet = record?.owner;
-	if (slothlet === null || slothlet === undefined || record.torn) return undefined;
+	// A run that is over acts for no one: its work is done, and code a view of it runs after that is the
+	// caller's own, told by the frames as any code outside the run is (#1277). The copy may stand a while
+	// longer still (torn down once the instance is idle), so the run's own end is what closes it here.
+	if (slothlet === null || slothlet === undefined || record.torn || record.done) return undefined;
 	const store = record.stores?.[0];
 	// A view's own trap running inside another of the same run's is not code using the view.
 	if (store === undefined || slothlet._viewRun === record) return undefined;
