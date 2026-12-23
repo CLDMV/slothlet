@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T01:31:20-08:00 (1797759080)
+ *	@Last modified time: 2026-12-22T22:16:59-08:00 (1798006619)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -90,6 +90,7 @@ let trustedRootOwn,
 	ASSIGNED_DATA,
 	holdsAssignedData,
 	ADOPTED_ACCESSORS,
+	MODULE_ADOPTED_ACCESSORS,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
 	moduleObjectFor,
@@ -146,9 +147,23 @@ let realClass;
  * defineAdoptedAccessor(wrapper, "total", descriptor);
  */
 function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true) {
+	const adopted = adoptAccessor(wrapper, accessor);
+	// The accessor is the module's own, taken onto the node at the build: the module's own object decides a write
+	// for it (#1823). Both of its pairs are recorded, for the places that hold either — a node's own descriptor
+	// holds the adopted half, a run's view holds the module's own — so a descriptor answers by one of the two
+	// recorded pairs, and one the build wrote nothing for (a runtime define, a reload re-point) matches none.
+	let records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
+	if (records === undefined) {
+		records = new Map();
+		WeakMapMethods.set(MODULE_ADOPTED_ACCESSORS, wrapper, records);
+	}
+	MapMethods.set(records, key, {
+		adopted: { get: adopted.get, set: adopted.set },
+		raw: { get: accessor.get, set: accessor.set }
+	});
 	Objects.defineProperty(wrapper, key, {
 		__proto__: null,
-		...adoptAccessor(wrapper, accessor),
+		...adopted,
 		enumerable,
 		configurable: true
 	});
@@ -920,6 +935,7 @@ export function MaterializeLayer(Base) {
 					isModuleProxy = methods.is.moduleProxy;
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
+					MODULE_ADOPTED_ACCESSORS = methods.nodes.MODULE_ADOPTED_ACCESSORS;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
