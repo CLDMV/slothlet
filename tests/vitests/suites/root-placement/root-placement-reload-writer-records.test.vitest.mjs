@@ -110,9 +110,8 @@ describe.each(CONFIGS)("what a write to the api root keeps — $mode / $runtime 
 		[`"."`, () => api.slothlet.api.reload(".")]
 	];
 
-	// A: the write survives the reload, and the full reload after it. An array write is run against the `"."` reload
-	// only: across a path or module-id reload it does not survive on next either (the reload rebuilds the added
-	// module's members into the written node), so there is no answer for the row to pin.
+	// A: the write survives the reload, and the full reload after it. An array write runs with the `"."` reload only: a
+	// path or module-id reload of the added module rebuilds its members into the written node (#1993).
 	for (const writer of ["host", "module"]) {
 		for (const [kind, value, holds] of WRITE_KINDS) {
 			for (const [reloadName, runReload] of RELOADS) {
@@ -124,6 +123,43 @@ describe.each(CONFIGS)("what a write to the api root keeps — $mode / $runtime 
 					await runReload();
 					await api.slothlet.reload();
 					expect(holds(api.box)).toBe(true);
+				});
+			}
+		}
+	}
+
+	// The same write over a member the base folder loads. An array stands as an array after a path or `"."` reload,
+	// though the rebuild takes its elements, so the row pins what it is, not what it holds.
+	for (const writer of ["host", "module"]) {
+		for (const [kind, value, holds] of WRITE_KINDS) {
+			for (const [reloadName, target] of [
+				["a path", "seed"],
+				[`"."`, "."]
+			]) {
+				it(`a ${writer} write of a ${kind} over a loaded member survives ${reloadName} reload and the full reload after it`, async () => {
+					await load();
+					if (writer === "host") api.seed = value;
+					else expect(api.act.change("assign", "seed", value)).toBe("done");
+					await api.slothlet.api.reload(target);
+					await api.slothlet.reload();
+					expect(kind === "array" ? Array.isArray(api.seed) : holds(api.seed)).toBe(true);
+				});
+			}
+		}
+	}
+
+	// A function and an array keep what they are through the add and its remove, as an object keeps its members.
+	for (const collisionMode of ["merge", "merge-replace", "replace"]) {
+		for (const writer of ["host", "module"]) {
+			for (const [kind, value, holds] of WRITE_KINDS) {
+				it(`a ${writer} write of a ${kind} stands after an add over it and its removal (${collisionMode})`, async () => {
+					await load();
+					await writeBox(writer, value);
+					const writerOwner = ownerOf();
+					await addBox("m1", collisionMode);
+					await api.slothlet.api.remove("m1");
+					expect(holds(api.box)).toBe(true);
+					expect(ownerOf()).toBe(writerOwner);
 				});
 			}
 		}

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T13:05:56-08:00 (1797714356)
+ *	@Last modified time: 2026-12-23T09:08:40-08:00 (1798045720)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,6 +28,9 @@ import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 
 const FIXTURE = path.resolve("api_tests/api_test_root_placement");
+/** A file that waits, as it loads, on the gate a row sets under `HOLD`. */
+const GATED = path.resolve("api_tests/api_test_1410_reload_root_change/m.mjs");
+const HOLD = Symbol.for("slothlet.test.reload-root-change.hold");
 
 const MATRIX = ["eager", "lazy"].flatMap((mode) =>
 	["async", "live"].flatMap((runtime) => ["off", "on"].map((permissions) => ({ mode, runtime, permissions })))
@@ -269,6 +272,63 @@ describe.each(MATRIX)(
 			const seen = recordImpl();
 			expect(api.act.defineAccessor("acc", true)).toBe("done");
 			expect(seen).toEqual([{ event: "impl:created", impl: expect.any(Function) }]);
+		});
+
+		// An add or a reload of one module still building doesn't silence a module's own write at the top of the api.
+		it.each([
+			["an add", () => api.slothlet.api.add("late", GATED)],
+			["a path reload", () => api.slothlet.api.reload("gated")],
+			["a module id reload", () => api.slothlet.api.reload("gated-id")],
+			[`a "." reload`, () => api.slothlet.api.reload(".")]
+		])("a module's write while %s builds is announced", async (_, change) => {
+			await load();
+			await api.slothlet.api.add("gated", GATED, { id: "gated-id" });
+			await api.gated.value();
+			expect(api.act.read("act")).toBeTruthy();
+			let entered;
+			let release;
+			const building = new Promise((resolve) => (entered = resolve));
+			globalThis[HOLD] = { entered, promise: new Promise((resolve) => (release = resolve)) };
+			try {
+				const changing = change();
+				// A build that never reaches the gate (a "." reload loads the base folder only) ends on its own.
+				const held = await Promise.race([building.then(() => true), changing.then(() => false)]);
+				events.length = 0;
+				expect(api.act.change("assign", "fresh", { v: 1 })).toBe("done");
+				if (held) expect(events).toEqual([runtimeEvent("impl:created", "fresh")]);
+				release();
+				await changing;
+			} finally {
+				release();
+				delete globalThis[HOLD];
+			}
+			expect(events.filter((event) => event.path[0] === "fresh")).toEqual([runtimeEvent("impl:created", "fresh")]);
+		});
+
+		// A write over an accessor runs its setter: what the setter's module defines there is that module's change, not the
+		// change of the module whose write ran it. With permissions on the write is refused: the member is another module's.
+		it.runIf(permissions === "off")("a member redefined by the setter a module's write runs names the setter's module", async () => {
+			await load();
+			await api.slothlet.api.add("second", path.join(FIXTURE, "base", "act.mjs"), { id: "second" });
+			await api.second.read("act");
+			await api.act.read("act");
+			Object.defineProperty(api, "acc", {
+				get: () => 1,
+				set: () => {
+					api.act.change("define", "acc", 5);
+				},
+				configurable: true,
+				enumerable: true
+			});
+			const owner = [];
+			api.slothlet.lifecycle.on("impl:created", (data) => data.path[0] === "own" && owner.push(data.module));
+			api.act.change("assign", "own", 1);
+			const modules = [];
+			api.slothlet.lifecycle.on("impl:changed", (data) => data.path[0] === "acc" && modules.push(data.module));
+			expect(api.second.change("assign", "acc", 1)).toBe("done");
+			expect(api.acc).toBe(5);
+			expect(owner).toHaveLength(1);
+			expect(modules).toEqual(owner);
 		});
 	}
 );
