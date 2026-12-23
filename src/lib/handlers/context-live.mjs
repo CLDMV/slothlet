@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:13:28-08:00 (1798049608)
+ *	@Last modified time: 2026-12-23T12:39:43-08:00 (1798058383)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1047,8 +1047,8 @@ export class LiveContextManager {
 	/**
 	 * Whether the flow whose promise reaction is running is one instance code nobody can name started (a load's or
 	 * helper's top level, evaluated or foreign code, #1979): what it makes stays held to every module of the
-	 * instance, carried from job to job, whatever the stack names later — the answer the run's marker once gave
-	 * every promise of a host-opened run is not shared by them either.
+	 * instance, carried from job to job, whatever the stack names later — no promise of a host-opened run shares
+	 * another's answer, and none of them is held by the run's marker alone.
 	 * @type {boolean}
 	 */
 	#runningLoose = false;
@@ -1384,11 +1384,16 @@ export class LiveContextManager {
 										if (!ArrayMethods.includes(makers, maker)) listPush(makers, maker);
 									}
 								}
+								// The host started it only where its code is on the stack, or where the job running is one of a flow it
+								// started. With neither (a function handed straight to a timer or the microtask queue), or with a stack
+								// that was cut off, or not read (permissions off then: they can be turned on while the flow runs),
+								// nothing says who did, and the flow stays held to every module as well as its makers.
+								const byHost = made !== null && made.cut !== true && (made.host === true || manager.#runningHostFlow);
 								promiseFlow.stamp(
 									promise,
 									makers === null
-										? { flow, starter: null, store: held, hostStarted: true }
-										: { flow, starter: null, store: held, hostStarted: true, makers }
+										? { flow, starter: null, store: held, hostStarted: byHost }
+										: { flow, starter: null, store: held, hostStarted: byHost, makers }
 								);
 							}
 						}

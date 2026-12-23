@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:44:35-08:00 (1798040675)
+ *	@Last modified time: 2026-12-23T12:39:43-08:00 (1798058383)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -879,6 +879,7 @@ function assertOwnedWriteAt(wrapper, parts) {
 		throw new wrapper.____SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 	}
 	let caller = identity?.currentWrapper;
+	let heldWrite = false;
 	if (!caller) {
 		// Code no call of its own is running made this write: whose it is, the frames tell, the way they do for
 		// that code's reads and calls (#1979) — a callback the host runs that a module supplied, or a module's
@@ -893,11 +894,15 @@ function assertOwnedWriteAt(wrapper, parts) {
 		if (!definer) return;
 		identity = { currentWrapper: definer, ceiling: held.ceiling ?? undefined };
 		caller = definer;
+		heldWrite = true;
 	}
-	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597).
+	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597). Code no
+	// call of its own is running (above) is held to its makers and starter beside its writer as well: their rules have
+	// to allow the write, and the path is its writer's own to own, not theirs (#1979) — no rule of another module's
+	// makes a path that module's to write.
 	for (let ofIndex = 0, ofList = concatLists([caller], identityCeilings(identity)); ofIndex < ofList.length; ofIndex++) {
 		const writer = ofList[ofIndex];
-		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer);
+		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, heldWrite && writer !== caller);
 	}
 	// A function another module handed over to run, which runs none of that module's code (a bound built-in), makes the
 	// write for that module too, which has to be allowed it.
