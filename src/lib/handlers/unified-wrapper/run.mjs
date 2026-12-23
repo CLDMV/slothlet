@@ -3511,14 +3511,25 @@ function snapshotBarrier(wrapper) {
 	if (internal.mode === "lazy" && !internal.state.materialized) {
 		// An unloaded node the reload kept writes on holds them on its surface (#1937, #2018): the surface is what a
 		// run that started since reads, so it is saved here like a loaded node's value is, before the change lands —
-		// from the one record, nothing copied twice. A node with nothing on it has nothing to save: its reads load it.
-		if (internal.keptWrites == null) return;
+		// from the one record, nothing copied twice. A kept deletion puts nothing on the surface, so the record's own
+		// content counts too: what the record removes is as much what the run reads as what it places. A node with
+		// neither has nothing to save: its reads load it.
+		const kept = internal.keptWrites;
+		if (kept == null) return;
 		let holds = false;
 		for (let index = 0, keys = Reflect.ownKeys(wrapper); index < keys.length; index++)
 			if (!isFrameworkReservedKey(keys[index])) {
 				holds = true;
 				break;
 			}
+		if (
+			!holds &&
+			((kept.own != null && MapMethods.size(kept.own) > 0) ||
+				(kept.changed != null && MapMethods.size(kept.changed) > 0) ||
+				(kept.children != null && MapMethods.size(kept.children) > 0) ||
+				(kept.after != null && SetMethods.size(kept.after) > 0))
+		)
+			holds = true;
 		if (!holds) return;
 	}
 	// A node of a run's own tree is saved for the runs opened in that run, which read it as of their start on it.
