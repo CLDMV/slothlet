@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T08:40:54-08:00 (1797957654)
+ *	@Last modified time: 2026-12-22T21:03:23-08:00 (1798002203)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,9 +29,9 @@
  *   keeps no call before it, and the file's index entry count stays bounded across repeated reloads. What a
  *   consumer holds keeps answering with the permission system off (keep-gone, #726), and code an old generation
  *   handed out — a closure, and a timer it armed — is allowed and denied by the rules after the reloads (guards).
- * - A reload re-loads only the nodes its kept writes sit on (#1937): a read of a kept member — a write, a delete or
- *   a definition — answers as soon as the reload has, and the nodes along the kept write's path are the ones that
- *   load again. Nodes with nothing kept stay unloaded, so their files are not imported again.
+ * - A reload loads nothing for the writes it keeps (#1937): a lazy node the reload reset stays unloaded, and a read
+ *   of a kept member — a write, a delete or a definition — answers the kept value on the node's first touch, which
+ *   is what loads the node. Nodes with nothing kept stay unloaded, so their files are not imported again.
  *
  * The forked child reports one result line; the rows assert on it, never on a time.
  * @module tests/vitests/suites/api-manager/reload-lazy-generations
@@ -175,7 +175,7 @@ describe.each(RUNTIMES)("an eager reload re-imports the file, as it always has >
 const KEPT_CONFIGS = ["eager", "lazy"].flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime, name: `${mode} / ${runtime}` })));
 const LAZY_CONFIGS = RUNTIMES.map((runtime) => ({ runtime, name: runtime }));
 
-describe.each(KEPT_CONFIGS)("a reload re-loads the nodes its kept writes sit on > $name", ({ mode, runtime }) => {
+describe.each(KEPT_CONFIGS)("a kept member answers as soon as the reload has > $name", ({ mode, runtime }) => {
 	let api;
 
 	afterEach(async () => {
@@ -307,7 +307,7 @@ describe.each(LAZY_CONFIGS)("nodes without kept writes stay unloaded across a re
 	});
 });
 
-describe.each(LAZY_CONFIGS)("the walk that loads kept nodes again reads no root member twice > lazy / $name", ({ runtime }) => {
+describe.each(LAZY_CONFIGS)("the reload reads a root member no more than it did > lazy / $name", ({ runtime }) => {
 	let api;
 
 	afterEach(async () => {
@@ -315,7 +315,7 @@ describe.each(LAZY_CONFIGS)("the walk that loads kept nodes again reads no root 
 		api = null;
 	});
 
-	it("an accessor root member's getter runs no more for the walk than the reload itself", async () => {
+	it("an accessor root member's getter runs twice across the reload", async () => {
 		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true });
 		await api.ns;
 		let runs = 0;
@@ -323,8 +323,8 @@ describe.each(LAZY_CONFIGS)("the walk that loads kept nodes again reads no root 
 		api.ns.planted = "root";
 		await api.slothlet.api.reload("ns");
 		expect(api.ns.planted).toBe("root");
-		// The reload reads the member twice, as next does: once to take the tree's writes, once to put them back. The
-		// walk that loads the kept nodes again takes the nodes those reads resolved, and reads the root no more.
+		// The reload reads the member twice, as next does: once to take the tree's writes, once to put them back. It
+		// loads nothing for the kept writes (#1937), and reads the root no more than that.
 		expect(runs, "the accessor's getter runs across the reload").toBe(2);
 	});
 });
@@ -496,15 +496,14 @@ describe.each(LAZY_CONFIGS)("a file that fails to load fails its node, not the r
 					failure = error;
 				}
 				expect(failure, "the reload resolves").toBe(null);
-				// A kept write on a path the reload reset still loads: the walk goes on from the node that failed, so its
-				// kept member answers as soon as the reload has. For the folder reload, far.tip was reset with the tree
-				// and can only answer if the walk loaded it again after deep's path failed; a file reload resets only
-				// the broken node, so there the row pins the path beside it was not disturbed. (A file beside the broken
-				// one in the same folder cannot answer: a folder load brings its direct files in together, so the
-				// sibling fails with the broken file.)
+				// A kept write on a path the reload reset answers on the node's first touch, without the node loading
+				// (#1937): the read of far.tip.planted replays the kept member. For the folder reload, far.tip was reset
+				// with the tree, and the read is its first touch; a file reload resets only the broken node, so there the
+				// row pins the path beside it was not disturbed. (A file beside the broken one in the same folder cannot
+				// answer: a folder load brings its direct files in together, so the sibling fails with the broken file.)
 				expect(api.ns.far.tip.marked, "the kept write on the other path").toBe(11);
-				// The broken path stays unloaded with its kept writes, as a reload without the walk leaves it, and the
-				// failure shows at its first access, as it did before.
+				// The broken path stays unloaded with its kept writes, as the reload left it, and the failure shows at its
+				// first access, as it did before.
 				let code = null;
 				try {
 					await api.ns.deep.inner;

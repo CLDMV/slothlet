@@ -536,18 +536,15 @@ function treeWrites(root, rootOnly = false) {
 /**
  * Put what {@link treeWrites} kept back onto a reloaded tree: the root's members first, over what the modules put
  * there (a node one of them holds is the one written, kept as it was), then each node's at the same key (#707, #1132).
- * A lazy node holds them until it loads.
+ * A lazy node holds them until it loads, and replays them when it is first touched (#1937).
  * @param {object|Function|null} root - The reloaded tree's root.
  * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - What was kept.
- * @returns {Map<string|symbol, object>|undefined} The nodes of the tree the kept writes were put back on, by the key
- *   each was read at — read once here, so the walk that loads them again reads no member twice (#1937); undefined
- *   when there was no tree to put them on.
+ * @returns {void}
  * @internal
  */
 function keepTreeWrites(root, writes) {
 	if (root === null || root === undefined) return;
 	keepRootWrites(root, writes.root);
-	const read = new Map();
 	for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) {
 		let value;
 		try {
@@ -557,84 +554,7 @@ function keepTreeWrites(root, writes) {
 		}
 		const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 		if (wrapper === null) continue;
-		MapMethods.set(read, list[index][0], wrapper);
 		wrapper.___keepRuntimeWrites?.(list[index][1]);
-	}
-	return read;
-}
-
-/**
- * Load again the lazy nodes of a reloaded tree that the reload kept writes on (#1937): a node that carries kept
- * writes — its own, or ones kept for the nodes below it — loads once more, so a read of a kept member answers as
- * soon as the reload has, as it did before it. The nodes along a kept write's path are the ones that load again: a
- * node with nothing kept stays unloaded, as the reload left it. A reload inside a run walks nothing: it behaves as
- * the reload on next does, and only a reload outside a run walks.
- * @param {object|Function|null} root - The reloaded tree's root.
- * @param {{nodes: Map<string, object>, root: Array<Array<*>>}|null} writes - What the reload kept (see `treeWrites`).
- * @param {Map<string|symbol, object>|null} [read=null] - The nodes `keepTreeWrites` read the kept writes' keys at,
- *   when it ran on this tree; the walk reads no member of the root again for them (#1937).
- * @returns {Promise<void>}
- * @internal
- */
-async function materializeKeptWrites(root, writes, read = null) {
-	if (root === null || root === undefined || writes === null || writes === undefined) return;
-	for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) {
-		let wrapper = read !== null ? (MapMethods.get(read, list[index][0]) ?? null) : null;
-		if (wrapper === null) {
-			let value;
-			try {
-				value = root[list[index][0]];
-			} catch {
-				continue;
-			}
-			wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-		}
-		if (wrapper === null) continue;
-		await materializeKeptPath(wrapper, new Set());
-	}
-}
-
-/**
- * Load one node of a kept-write path, then the ones below it that carry kept writes (#1937). A node that has not
- * loaded loads when it holds kept writes — its own, or ones its load hands to the nodes below it; one with nothing
- * kept stays unloaded, and nothing loads along it. A node that has loaded holds its kept members already: the writes
- * below it are where its load left them, on the children that took them, which load when the walk reaches them.
- * @param {object} wrapper - The node.
- * @param {Set<object>} seen - Nodes already walked.
- * @returns {Promise<void>}
- * @private
- */
-async function materializeKeptPath(wrapper, seen) {
-	if (wrapper === null || SetMethods.has(seen, wrapper)) return;
-	SetMethods.add(seen, wrapper);
-	const internal = wrapper.____slothletInternal;
-	if (internal === null || internal === undefined) return;
-	// An eager node is materialized by the reload and holds its kept members; only a lazy node can stay unloaded. The
-	// walk still descends through one: a lazy shell can only sit under the root or another lazy shell today, and the
-	// descent is what would reach a kept write below it if that ever changes.
-	if (!internal.state.materialized && internal.mode === "lazy") {
-		// Nothing kept here for this node to load with: it stays unloaded, and no kept write loads along it.
-		if (internal.keptWrites == null || internal.invalid) return;
-		// A file on the path that fails to load fails the node's load, not the reload: the node stays unloaded with
-		// its kept writes, as a reload without the walk leaves it, and the failure shows at the first access, as it
-		// did before (#1937). The nodes below it that carry kept writes of their own still load, from the walk going
-		// on from here.
-		try {
-			await wrapper.___materialize();
-		} catch {
-			// The load failed; what it kept is where it was.
-		}
-	}
-	// What the load kept for the nodes below it now sits where they load from: a child that took kept writes carries
-	// them, and loads when the walk reaches it.
-	for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
-		const key = ofList[ofIndex];
-		if (isFrameworkReservedKey(key)) continue;
-		const descriptor = Reflect.getOwnPropertyDescriptor(wrapper, key);
-		const value = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
-		const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-		if (child === null || child.____slothlet !== wrapper.____slothlet) continue;
-		await materializeKeptPath(child, seen);
 	}
 }
 
@@ -1957,8 +1877,7 @@ export function RootLayer(Base) {
 					noteRootFile,
 					proxy: rootProxy,
 					treeWrites,
-					keepTreeWrites,
-					materializeKeptWrites
+					keepTreeWrites
 				});
 				Base.linkLayer(this, (methods, registered) => {
 					realClass = registered;

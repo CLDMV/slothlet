@@ -6776,11 +6776,8 @@ export class ApiManager extends ComponentBase {
 			if (moduleID) await this._reloadByModuleID(moduleID);
 			// ApiPath-based reload: rebuild all contributing caches
 			else await this._reloadByApiPath(apiPath, options);
-			// A node the reload kept writes on loads again, so a read of the kept member answers as soon as the reload
-			// has (#1937). Nodes with nothing kept stay unloaded, as the reset left them. The walk runs outside a run
-			// only: a reload inside a run behaves as the reload on next does, and walks nothing (#1937).
-			const read = unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites);
-			if (!anyRunOpen()) await unifiedWrapperOwn.materializeKeptWrites(target, runtimeWrites, read);
+			// A lazy node the reload kept writes on stays unloaded, and replays them when it is first touched (#1937).
+			unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites);
 			return;
 		}
 
