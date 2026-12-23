@@ -36,7 +36,7 @@ const BASE = TEST_DIRS.API_TEST_VERSIONED;
  * @returns {Promise<object>} The api.
  */
 async function makeApi(config) {
-	const api = await slothlet({ ...config, base: `${BASE}/callers` });
+	const api = await slothlet({ ...config, base: `${BASE}/callers`, api: { mutations: { freeze: true } } });
 	await api.slothlet.api.add("auth", `${BASE}/v1`, { version: { tag: "v1", default: true } });
 	await api.slothlet.api.add("auth", `${BASE}/v2`, { version: { tag: "v2" } });
 	return api;

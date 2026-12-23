@@ -93,7 +93,13 @@ const ATTRIBUTION_FREE = new Set(["the permission system off", "the permission s
  * @returns {Promise<object>} The api.
  */
 async function build(root, options) {
-	const api = await slothlet({ base: join(FIXTURE, root), silent: true, diagnostics: true, ...options });
+	const api = await slothlet({
+		api: { mutations: { freeze: true } },
+		base: join(FIXTURE, root),
+		silent: true,
+		diagnostics: true,
+		...options
+	});
 	await api.slothlet.api.add("zz", join(FIXTURE, root), { id: "zz" });
 	await api.slothlet.api.add("w", join(FIXTURE, "writer"), { id: "w" });
 	for (const member of ["data", "pnum", "tool"]) {

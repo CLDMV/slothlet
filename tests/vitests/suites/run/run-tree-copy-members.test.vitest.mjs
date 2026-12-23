@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:05:00-08:00 (1797041100)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -60,7 +60,7 @@ describe.each(CONFIGS)("a run's own tree holds what the instance held ($mode, $r
 	 * @returns {Promise<object>} The api.
 	 */
 	async function load() {
-		const api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		const api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode, runtime, silent: true });
 		opened.push(api);
 		await api.data.addSymbolMember();
 		return api;
@@ -173,7 +173,14 @@ describe.each(CONFIGS)("a run's own tree holds what the instance held ($mode, $r
 
 describe.each(CONFIGS)("a run's own tree keeps who created a member, permissions on ($mode, $runtime)", ({ mode, runtime }) => {
 	it("lets the module write the member it created at runtime", async () => {
-		const api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions: { rules: [] } });
+		const api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: BASE,
+			mode,
+			runtime,
+			silent: true,
+			permissions: { rules: [] }
+		});
 		try {
 			await api.data.makeOwned();
 			await api.slothlet.context.run.self({}, async (view) => {

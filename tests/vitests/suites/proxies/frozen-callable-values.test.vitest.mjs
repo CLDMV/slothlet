@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-07T03:47:06-08:00 (1796644026)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -96,7 +96,7 @@ afterEach(async () => {
 
 describe.each(matrix)("frozen, sealed and closed callable values ($mode/$runtime)", ({ mode, runtime }) => {
 	const build = async () => {
-		const api = await slothlet({ base: BASE, silent: true, mode, runtime });
+		const api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, silent: true, mode, runtime });
 		apis.push(api);
 		return api;
 	};

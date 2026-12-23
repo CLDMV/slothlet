@@ -106,6 +106,7 @@ describe.each(matrix)(
 
 		const build = async () => {
 			api = await slothlet({
+				api: { mutations: { freeze: true } },
 				base: join(FIXTURE, "host"),
 				mode,
 				runtime,

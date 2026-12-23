@@ -147,7 +147,7 @@ describe.each(MATRIX)("node operations against the plain value > $mode / $name",
 	});
 
 	it.each([["arr"], ["obj"], ["inst"], ["folder"], ["conf"]])("%s answers as its plain value", async (name) => {
-		api = await slothlet({ mode, base: BASE, silent: true, ...(permissions ? { permissions } : {}) });
+		api = await slothlet({ api: { mutations: { freeze: true } }, mode, base: BASE, silent: true, ...(permissions ? { permissions } : {}) });
 		if (mode === "lazy") await api[name === "conf" ? "obj" : name];
 		const node = name === "conf" ? api.obj.conf : api[name];
 		expect(battery(node)).toEqual(battery(await plainOf(name)));
