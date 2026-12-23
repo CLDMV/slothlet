@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T14:08:54-08:00 (1797718134)
+ *	@Last modified time: 2026-12-23T15:56:16-08:00 (1798070176)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -102,7 +102,7 @@ describe.each(MATRIX)("a function root's fixed members — $mode / $runtime / pe
 	});
 
 	async function load() {
-		const config = { base: FUNCTION_ROOT, mode, runtime, silent: true };
+		const config = { base: FUNCTION_ROOT, mode, runtime, silent: true, api: { mutations: { freeze: true } } };
 		if (on) config.permissions = { mode: "on", policy: "allow" };
 		api = await slothlet(config);
 	}
