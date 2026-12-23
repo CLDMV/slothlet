@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T05:47:48-08:00 (1798033668)
+ *	@Last modified time: 2026-12-23T12:39:43-08:00 (1798058383)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,7 +19,7 @@
  * as it is — writes through the view or api it is handed as that module: held to the module's rules, so a rule
  * denying it writes refuses the write (`PERMISSION_DENIED`) and nothing lands, and a rule granting them lets it
  * through, with the value read back through the view the write was made through. Reads through the same view
- * follow the read rules as before. The host's own callback writing through its own view, or through `api`
+ * follow the read rules. The host's own callback writing through its own view, or through `api`
  * inside its run, is never refused; a `run.self` a module opens is that module's own, held to its rules, inside
  * a host-opened run included. Two modules in one instance write each by their own rules, whoever wrote first,
  * inside runs and out, and with two runs open at once; a callback that picks up after awaits writes as its own
@@ -103,7 +103,7 @@ beforeAll(() => {
 		"function leafWriter(view) {",
 		"\treturn tryIt(() => { view.data.obj.x = 8; return view.data.obj.x; });",
 		"}",
-		"// A read through the view the module is handed (reads follow the read rules as before).",
+		"// A read through the view the module is handed (reads follow the read rules).",
 		"export function readCb(view) {",
 		"\treturn tryIt(() => view.data.obj.x);",
 		"}",
@@ -300,7 +300,7 @@ describe.each(COMBOS)(
 			expect(api.data.obj.x).toBe(3);
 		});
 
-		it("a read through the view by the handed closure follows the read rules as before", async () => {
+		it("a read through the view by the handed closure follows the read rules", async () => {
 			api = await makeApi([{ caller: "guest.**", target: "data.**:write", effect: "deny" }]);
 			await api.slothlet.api.add("data", DATA);
 			await api.slothlet.api.add("guest", GUEST);
