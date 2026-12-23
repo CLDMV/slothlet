@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T09:08:40-08:00 (1798045720)
+ *	@Last modified time: 2026-12-23T10:48:28-08:00 (1798051708)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -524,7 +524,9 @@ function treeWrites(root, rootOnly = false) {
 		}
 		const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 		if (wrapper === null || wrapper.____slothletInternal?.userAssigned === true) continue;
-		const below = wrapper.___runtimeWrites?.() ?? null;
+		// The read is the reload's own, which is followed by the reload: a member judged no change comes off the node
+		// as well, and the value's member answers again (#1132).
+		const below = wrapper.___runtimeWrites?.(undefined, true) ?? null;
 		if (below === null) continue;
 		MapMethods.set(nodes, key, below);
 		// What the root held at the key when the changes were read, for a reload to tell a node it replaced from the one they were made on.
