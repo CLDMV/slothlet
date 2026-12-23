@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T04:54:12-08:00 (1798030452)
+ *	@Last modified time: 2026-12-23T15:56:15-08:00 (1798070175)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,7 +45,14 @@ describe.each(MATRIX)("a fixed accessor on the api root — $mode / $runtime", (
 	});
 
 	async function load(permissions) {
-		api = await slothlet({ base: path.join(FIXTURE, "base"), mode, runtime, silent: true, permissions });
+		api = await slothlet({
+			base: path.join(FIXTURE, "base"),
+			mode,
+			runtime,
+			silent: true,
+			api: { mutations: { freeze: true } },
+			permissions
+		});
 		return api;
 	}
 
