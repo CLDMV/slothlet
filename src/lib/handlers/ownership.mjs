@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
-	@Last modified time: 2026-12-23T15:21:32-08:00 (1798068092)
+	@Last modified time: 2026-12-23T15:32:52-08:00 (1798068772)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -606,12 +606,14 @@ export class OwnershipManager extends ComponentBase {
 	/**
 	 * Count one add of a module in on its mount record before its first registration, so the rank is
 	 * taken when the add starts: concurrent adds take theirs in the order they start, and the add's own
-	 * registrations read the record the number lives on (#2196). The first add of the id makes the
-	 * record; every add of the id counts itself in on the same record, so a sibling add's failure
-	 * cannot take the number the record holds. The endpoint is recorded by
-	 * {@link OwnershipManager#setModuleEndpoint} when the mount lands; an add that gives nothing back
-	 * counts itself out again (see {@link OwnershipManager#dropMountRecordIfUnused}), so the number is
-	 * not kept by the id once no add of it is under way and nothing is mounted.
+	 * registrations read the record the number lives on (#2196). The rule in one sentence: adds of one
+	 * id that overlap share one number, taken when the first of them starts, and it is given back when
+	 * none of them is left and nothing is mounted. The first add of the id makes the record; every add
+	 * of the id counts itself in on the same record, so a sibling add's failure cannot take the number
+	 * the record holds. The endpoint is recorded by {@link OwnershipManager#setModuleEndpoint} when the
+	 * mount lands; an add that gives nothing back counts itself out again (see
+	 * {@link OwnershipManager#dropMountRecordIfUnused}), so the number is not kept by the id once no
+	 * add of it is under way and nothing is mounted.
 	 * @param {string} moduleID - Module identifier.
 	 * @returns {boolean} Whether this call counted an add in.
 	 * @public

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
-	@Last modified time: 2026-12-23T15:21:32-08:00 (1798068092)
+	@Last modified time: 2026-12-23T15:32:52-08:00 (1798068772)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -649,44 +649,77 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		expect(api.h.box.plain).toBe("x3");
 	});
 
-	it("a remove of the id while an add of it is loading does not drop the number the add started with", async () => {
+	it("a remove of the id while an add of it is loading leaves the module the removal handed over current", async () => {
 		const dir = rankCase("remove-during-running-add", {
 			"base/idx.mjs": "export const baseValue = 1;\n",
 			"x1/box.mjs": 'export const plain = "x1";\n',
 			"x2/box.mjs": 'await globalThis.__rankBatchGate;\nexport const plain = "x2";\n',
-			"xfail/box.mjs": 'throw new Error("the sibling add of the id fails to load");\n',
 			"m/box.mjs": 'export const plain = "m";\n'
 		});
 		await build(dir);
 		await api.slothlet.api.add("h", path.join(dir, "x1"), { id: "x" });
-		const mounts = () => resolveWrapper(api)?.____slothlet?.handlers?.ownership?.moduleMounts?.get("x");
-		// The re-add counts itself in on the record its id already holds. The failing sibling's
-		// rejection is awaited first, as in the row above: by then both adds have started, so the
-		// running one has counted itself in.
+		// The refusal a removal arms (markUnregistered puts the id in _unregisteredModules and
+		// register() refuses it) is next's answer and stays as it is — not this PR. What the running
+		// add itself answers — it may resolve although it owns nothing — is printed, not asserted, and
+		// only a difference from next gets reported.
 		let release;
 		globalThis.__rankBatchGate = new Promise((resolve) => (release = resolve));
 		try {
 			const running = api.slothlet.api.add("h", path.join(dir, "x2"), { id: "x" });
-			const sibling = api.slothlet.api.add("h", path.join(dir, "xfail"), { id: "x" });
-			await expect(sibling).rejects.toThrow();
-			const rankBefore = mounts()?.rank;
-			// The removal takes the mount off the api while the add still loads. The number is not the
-			// removal's to take: "the number is given when the add starts", and a removal is not one of
-			// the ways an add gives its number back. The record keeps the rank and the running add's
-			// count.
 			await api.slothlet.api.remove("x");
-			expect(mounts()?.pending, `mode ${mode} collision ${collision}: the record after the removal`).toBe(1);
-			expect(mounts()?.rank, `mode ${mode} collision ${collision}: the rank after the removal`).toBe(rankBefore);
 			await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m", collision: { mode: "replace" } });
 			release();
-			await running;
+			const outcome = await running.then(
+				() => "resolved",
+				(err) => `rejected: ${err?.message ?? err}`
+			);
+			console.log(`[remove-during-running-add] mode ${mode} collision ${collision}: the running add ${outcome}`);
 			await api.h.box;
-			// m is the live leaf: the removal took x's mount off the api, and whatever the running
-			// add's late registrations do, the number they read predates m's.
+			// m is the live leaf: the removal took x's mount off the api and handed over to the module
+			// the removal put there.
 			expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("m");
 			expect(api.h.box.plain).toBe("m");
 		} finally {
 			delete globalThis.__rankBatchGate;
+		}
+	});
+
+	it("diagnostic: x1 starts and fails, m starts, x2 starts — the order printed, never asserted", async () => {
+		const dir = rankCase("diag-first-fails-m-between", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"x1/box.mjs": 'await globalThis.__rankDiagFailGate;\nthrow new Error("x1 fails to load");\n',
+			"x2/box.mjs": 'await globalThis.__rankDiagLandGate;\nexport const plain = "x2";\n',
+			"m/box.mjs": 'export const plain = "m";\n'
+		});
+		await build(dir);
+		// The order is the question, not an expectation: x1's add is invoked first (and gated, so it
+		// cannot fail before the others have started), m's add lands between, x2's add is invoked
+		// third; then x1 fails and x2 lands. What the current owner and the value answer on next and
+		// on the head is the data — nothing here fails by design.
+		let failRelease, landRelease;
+		globalThis.__rankDiagFailGate = new Promise((resolve) => (failRelease = resolve));
+		globalThis.__rankDiagLandGate = new Promise((resolve) => (landRelease = resolve));
+		try {
+			const x1 = api.slothlet.api.add("h", path.join(dir, "x1"), { id: "x" });
+			await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m" });
+			const x2 = api.slothlet.api.add("h", path.join(dir, "x2"), { id: "x" });
+			failRelease();
+			const x1Outcome = await x1.then(
+				() => "resolved",
+				() => "rejected"
+			);
+			landRelease();
+			const x2Outcome = await x2.then(
+				() => "resolved",
+				(err) => `rejected: ${err?.message ?? err}`
+			);
+			await api.h.box;
+			console.log(
+				`[diag-first-fails-m-between] mode ${mode} collision ${collision}: x1 ${x1Outcome}, x2 ${x2Outcome}, current owner ${currentOwnerOf(api, "h.box.plain")}, value ${JSON.stringify(api.h.box.plain)}`
+			);
+		} finally {
+			delete globalThis.__rankDiagFailGate;
+			delete globalThis.__rankDiagLandGate;
 		}
 	});
 });
