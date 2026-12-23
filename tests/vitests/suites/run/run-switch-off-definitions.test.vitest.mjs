@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:19:31-08:00 (1796876371)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,7 +31,7 @@ describe("a member fixed writable on the instance describes the value a write le
 	for (const mode of ["eager"]) {
 		for (const runtime of ["async", "live"]) {
 			it(`${mode}/${runtime}: the description and a read agree after a write`, async () => {
-				const api = await slothlet({ base: BASE, mode, runtime, silent: true });
+				const api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode, runtime, silent: true });
 				try {
 					const node = api.data.obj;
 					Object.defineProperty(node, "x", { value: 1, configurable: false, writable: true, enumerable: true });
@@ -62,7 +62,7 @@ describe("a member defined fixed and writable takes a write, on a lazy stand-in 
 	for (const runtime of ["async", "live"]) {
 		for (const mode of ["eager", "lazy"]) {
 			it(`${mode}/${runtime}: no throw, reads 8, described as a plain object describes it`, async () => {
-				const api = await slothlet({ base: ORDER, mode, runtime, silent: true });
+				const api = await slothlet({ api: { mutations: { freeze: true } }, base: ORDER, mode, runtime, silent: true });
 				try {
 					const plain = answer({});
 					expect(plain).toEqual({
@@ -130,7 +130,7 @@ describe("a value the browser's check takes for a generator on its prototypes al
 		const raw = Object.create(genFn.prototype);
 		const expected = stepError(raw);
 		expect(expected?.[0]).toBe("TypeError");
-		const api = await slothlet({ base: BASE, mode: "eager", runtime: "async", silent: true });
+		const api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode: "eager", runtime: "async", silent: true });
 		try {
 			const handed = await api.slothlet.context.run({}, async () => Object.create(genFn.prototype));
 			expect(stepError(handed)).toEqual(expected);

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:24-08:00 (1795869144)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -106,6 +106,7 @@ describe.each(matrix)(
 
 		const build = async () => {
 			api = await slothlet({
+				api: { mutations: { freeze: true } },
 				base: join(FIXTURE, "host"),
 				mode,
 				runtime,

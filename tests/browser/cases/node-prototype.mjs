@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:48-08:00 (1795869048)
+ *	@Last modified time: 2026-12-19T02:15:28-08:00 (1797675328)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -104,7 +104,12 @@ async function build(env, config, permissions) {
 		fixture: FIXTURE,
 		root: "host",
 		files: FILES,
-		options: { mode: config.mode, runtime: config.runtime, permissions: { caller: { attribution: config.attribution }, ...permissions } }
+		options: {
+			api: { mutations: { freeze: true } },
+			mode: config.mode,
+			runtime: config.runtime,
+			permissions: { caller: { attribution: config.attribution }, ...permissions }
+		}
 	});
 	await api.slothlet.api.add("reader", env.mountTarget(api, { from: "reader", files: ["reader.mjs"] }), { id: "reader" });
 	for (const path of ["leaf", "leaf.only", "grp", "sub", "sub.lay", "sub.other", "reader", "reader.reader"]) await at(api, path);
@@ -220,6 +225,7 @@ export const rows = [
 					root,
 					files: ["data.mjs", "pnum.mjs", "root.mjs", "tool.mjs"],
 					options: {
+						api: { mutations: { freeze: true } },
 						mode: config.mode,
 						runtime: config.runtime,
 						permissions: { caller: { attribution: config.attribution }, policy: "allow" }
