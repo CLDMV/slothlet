@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T14:35:41-08:00 (1798065341)
+	@Last modified time: 2026-12-23T15:21:32-08:00 (1798068092)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -559,11 +559,11 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await build(dir);
 		await api.slothlet.api.add("h", path.join(dir, "b"), { id: "b" });
 		await api.slothlet.api.add("h", path.join(dir, "y"), { id: "y" });
-		// The first add of the id starts first and makes the record; the second's arm is a no-op, and
-		// its failure must not drop the record the first is still holding. The survivor keeps its own
-		// number and registers before a module that mounted while it waited on its gate; a dropped
-		// record would make it take the counter's number and register after that module. Lazy: the
-		// read at the end materializes the path, which is when the registrations land.
+		// Both adds count themselves in on one record — the first starter makes it, the second rides
+		// it — so the second's failure cannot take the number the first is still holding. The survivor
+		// keeps its own number and registers before a module that mounted while it waited on its gate;
+		// a dropped record would make it take the counter's number and register after that module.
+		// Lazy: the read at the end materializes the path, which is when the registrations land.
 		let release;
 		globalThis.__rankSameIdGate = new Promise((resolve) => (release = resolve));
 		try {
@@ -581,6 +581,113 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await api.h.box;
 		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])]).toEqual(["b", "y", "x", "m"]);
 		expect(currentOwnerOf(api, "h.box.plain")).toBe("b");
+	});
+
+	it("the first of two same-id adds to start fails, the second keeps the batch's number, and a module mounted between them stays current", async () => {
+		const dir = rankCase("concurrent-same-id-first-fails", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"x1/box.mjs": 'throw new Error("the first add of the id fails to load");\n',
+			"x2/box.mjs": 'await globalThis.__rankBatchGate;\nexport const plain = "x2";\n',
+			"m/box.mjs": 'export const plain = "m";\n'
+		});
+		await build(dir);
+		// The first starter makes the record; the second counts itself in on it. The first one's
+		// failure counts itself out and leaves the record standing — the second is still loading and
+		// holds the number the batch took when it started. A module mounted between the failure and
+		// the survivor's landing is above the survivor: its number is newer. A record dropped at the
+		// first failure would make the survivor take the counter's number and register above it.
+		let release;
+		globalThis.__rankBatchGate = new Promise((resolve) => (release = resolve));
+		try {
+			const adds = [
+				api.slothlet.api.add("h", path.join(dir, "x1"), { id: "x" }),
+				api.slothlet.api.add("h", path.join(dir, "x2"), { id: "x" })
+			];
+			await expect(adds[0]).rejects.toThrow();
+			await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m", collision: { mode: "replace" } });
+			release();
+			await adds[1];
+		} finally {
+			delete globalThis.__rankBatchGate;
+		}
+		await api.h.box;
+		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])]).toEqual(["x", "m"]);
+		expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("m");
+		expect(api.h.box.plain).toBe("m");
+	});
+
+	it("two same-id adds at once that both fail leave nothing behind: a retry afterwards is the newest", async () => {
+		const dir = rankCase("concurrent-same-id-both-fail", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"x1/box.mjs": 'throw new Error("the first add of the id fails to load");\n',
+			"x2/box.mjs": 'await globalThis.__rankBatchGate;\nthrow new Error("the second add of the id fails to load");\n',
+			"m/box.mjs": 'export const plain = "m";\n',
+			"x3/box.mjs": 'export const plain = "x3";\n'
+		});
+		await build(dir);
+		let release;
+		globalThis.__rankBatchGate = new Promise((resolve) => (release = resolve));
+		try {
+			const adds = [
+				api.slothlet.api.add("h", path.join(dir, "x1"), { id: "x" }),
+				api.slothlet.api.add("h", path.join(dir, "x2"), { id: "x" })
+			];
+			await expect(adds[0]).rejects.toThrow();
+			release();
+			await expect(adds[1]).rejects.toThrow();
+		} finally {
+			delete globalThis.__rankBatchGate;
+		}
+		// Both counted themselves out: no add of the id is under way any more and nothing is mounted,
+		// so the record is gone. The retry takes the counter's number, above the module mounted
+		// between the batch and it.
+		await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m" });
+		await api.slothlet.api.add("h", path.join(dir, "x3"), { id: "x", collision: { mode: "replace" } });
+		await api.h.box;
+		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])]).toEqual(["m", "x"]);
+		expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("x");
+		expect(api.h.box.plain).toBe("x3");
+	});
+
+	it("a remove of the id while an add of it is loading does not drop the number the add started with", async () => {
+		const dir = rankCase("remove-during-running-add", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"x1/box.mjs": 'export const plain = "x1";\n',
+			"x2/box.mjs": 'await globalThis.__rankBatchGate;\nexport const plain = "x2";\n',
+			"xfail/box.mjs": 'throw new Error("the sibling add of the id fails to load");\n',
+			"m/box.mjs": 'export const plain = "m";\n'
+		});
+		await build(dir);
+		await api.slothlet.api.add("h", path.join(dir, "x1"), { id: "x" });
+		const mounts = () => resolveWrapper(api)?.____slothlet?.handlers?.ownership?.moduleMounts?.get("x");
+		// The re-add counts itself in on the record its id already holds. The failing sibling's
+		// rejection is awaited first, as in the row above: by then both adds have started, so the
+		// running one has counted itself in.
+		let release;
+		globalThis.__rankBatchGate = new Promise((resolve) => (release = resolve));
+		try {
+			const running = api.slothlet.api.add("h", path.join(dir, "x2"), { id: "x" });
+			const sibling = api.slothlet.api.add("h", path.join(dir, "xfail"), { id: "x" });
+			await expect(sibling).rejects.toThrow();
+			const rankBefore = mounts()?.rank;
+			// The removal takes the mount off the api while the add still loads. The number is not the
+			// removal's to take: "the number is given when the add starts", and a removal is not one of
+			// the ways an add gives its number back. The record keeps the rank and the running add's
+			// count.
+			await api.slothlet.api.remove("x");
+			expect(mounts()?.pending, `mode ${mode} collision ${collision}: the record after the removal`).toBe(1);
+			expect(mounts()?.rank, `mode ${mode} collision ${collision}: the rank after the removal`).toBe(rankBefore);
+			await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m", collision: { mode: "replace" } });
+			release();
+			await running;
+			await api.h.box;
+			// m is the live leaf: the removal took x's mount off the api, and whatever the running
+			// add's late registrations do, the number they read predates m's.
+			expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("m");
+			expect(api.h.box.plain).toBe("m");
+		} finally {
+			delete globalThis.__rankBatchGate;
+		}
 	});
 });
 

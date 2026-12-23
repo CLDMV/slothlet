@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T23:58:33-08:00 (1797839913)
+	@Last modified time: 2026-12-23T15:21:32-08:00 (1798068092)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -604,37 +604,55 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
-	 * Make a module's mount record before its first registration, so the rank is taken when the add starts:
-	 * concurrent adds take theirs in the order they start, and the add's own registrations read the record the
-	 * number lives on (#2196). The endpoint is recorded by {@link OwnershipManager#setModuleEndpoint} when the
-	 * mount lands; an add that gives nothing back drops the record it made (see
-	 * {@link OwnershipManager#dropMountRecordIfUnused}), so its number is not kept by a later add of the same id.
+	 * Count one add of a module in on its mount record before its first registration, so the rank is
+	 * taken when the add starts: concurrent adds take theirs in the order they start, and the add's own
+	 * registrations read the record the number lives on (#2196). The first add of the id makes the
+	 * record; every add of the id counts itself in on the same record, so a sibling add's failure
+	 * cannot take the number the record holds. The endpoint is recorded by
+	 * {@link OwnershipManager#setModuleEndpoint} when the mount lands; an add that gives nothing back
+	 * counts itself out again (see {@link OwnershipManager#dropMountRecordIfUnused}), so the number is
+	 * not kept by the id once no add of it is under way and nothing is mounted.
 	 * @param {string} moduleID - Module identifier.
-	 * @returns {boolean} Whether this call made the record.
+	 * @returns {boolean} Whether this call counted an add in.
 	 * @public
 	 */
 	armMountRecord(moduleID) {
 		// The guard mirrors setModuleEndpoint's: callers pass a real string moduleID.
 		/* v8 ignore else */
-		if (typeof moduleID === "string" && moduleID && !MapMethods.has(this.moduleMounts, moduleID)) {
-			MapMethods.set(this.moduleMounts, moduleID, { rank: this.#nextMountRank++, endpoints: new Set() });
+		if (typeof moduleID === "string" && moduleID) {
+			let record = MapMethods.get(this.moduleMounts, moduleID);
+			if (!record) {
+				record = { rank: this.#nextMountRank++, endpoints: new Set(), pending: 0 };
+				MapMethods.set(this.moduleMounts, moduleID, record);
+			}
+			// One more add of this id is under way. Its number is the record's — given once, when the
+			// first add of the batch started — and it stays with the id until the last add of the batch
+			// is done and nothing is mounted (#2196).
+			record.pending += 1;
 			return true;
 		}
 		return false;
 	}
 
 	/**
-	 * Drop a mount record the caller's add made when that add gave nothing back — a failed add, or one a
-	 * skip/warn collision rejected outright: the number it took must not stay with the id, so a later add of
-	 * the same id is the newest (#2196). Only a record with no endpoint goes: a record that existed before the
-	 * add, or one whose endpoint another mount of the id recorded meanwhile, stays.
+	 * Count one add of a module out of its mount record — an add that gave nothing back (it threw, or a
+	 * skip/warn collision rejected it outright) as much as one that landed: the record goes when no add
+	 * of the id is under way any more and nothing is mounted at it, so the number it took does not stay
+	 * with the id beyond the batch (#2196). A record that existed before the add, or one whose endpoint
+	 * another mount of the id recorded meanwhile, stays until its own adds are done and its mounts are
+	 * gone.
 	 * @param {string} moduleID - Module identifier.
 	 * @returns {void}
 	 * @public
 	 */
 	dropMountRecordIfUnused(moduleID) {
 		const record = typeof moduleID === "string" && moduleID ? MapMethods.get(this.moduleMounts, moduleID) : undefined;
-		if (record && SetMethods.size(record.endpoints) === 0) MapMethods.delete(this.moduleMounts, moduleID);
+		if (!record) return;
+		// One add of this id is done. The record goes only when the last add of the id counted itself
+		// out and nothing is mounted at it: an add still loading, or a mount that landed, keeps the
+		// number the record holds (#2196).
+		record.pending -= 1;
+		if (record.pending === 0 && SetMethods.size(record.endpoints) === 0) MapMethods.delete(this.moduleMounts, moduleID);
 	}
 
 	/**
@@ -657,7 +675,7 @@ export class OwnershipManager extends ComponentBase {
 				// The rank is given once, when the record is made; a second mount of the same module keeps it.
 				// It never changes afterwards and is never reused, so removing an earlier module never shifts
 				// a later module's place (#2196).
-				record = { rank: this.#nextMountRank++, endpoints: new Set() };
+				record = { rank: this.#nextMountRank++, endpoints: new Set(), pending: 0 };
 				MapMethods.set(this.moduleMounts, moduleID, record);
 			}
 			SetMethods.add(record.endpoints, endpoint);
@@ -687,7 +705,9 @@ export class OwnershipManager extends ComponentBase {
 		if (!record) return 0;
 		SetMethods.delete(record.endpoints, endpoint);
 		if (SetMethods.size(record.endpoints) === 0) {
-			MapMethods.delete(this.moduleMounts, moduleID);
+			// The number the record holds stays while an add of the id is under way: it was given when
+			// that add started, before this removal (#2196).
+			if (!record.pending) MapMethods.delete(this.moduleMounts, moduleID);
 			return 0;
 		}
 		if (MapMethods.get(this.moduleEndpoints, moduleID) === endpoint)
@@ -1228,7 +1248,9 @@ export class OwnershipManager extends ComponentBase {
 
 		MapMethods.delete(this.moduleToPath, moduleID);
 		MapMethods.delete(this.moduleEndpoints, moduleID);
-		MapMethods.delete(this.moduleMounts, moduleID);
+		// The number the record holds stays while an add of the id is under way: it was given when that
+		// add started, before this removal (#2196).
+		if (!MapMethods.get(this.moduleMounts, moduleID)?.pending) MapMethods.delete(this.moduleMounts, moduleID);
 		MapMethods.delete(this.placementModes, moduleID);
 		// The module is gone, so nothing it took off the api with a replace stays hidden: the removal puts
 		// those members back (rollback and shadow re-attach), and their modules own them again.
@@ -1266,7 +1288,9 @@ export class OwnershipManager extends ComponentBase {
 		this.slothlet._callerGone = true;
 		SetMethods.add(this._unregisteredModules, moduleID);
 		MapMethods.delete(this.moduleEndpoints, moduleID);
-		MapMethods.delete(this.moduleMounts, moduleID);
+		// The number the record holds stays while an add of the id is under way: it was given when that
+		// add started, before this removal (#2196).
+		if (!MapMethods.get(this.moduleMounts, moduleID)?.pending) MapMethods.delete(this.moduleMounts, moduleID);
 		MapMethods.delete(this.placementModes, moduleID);
 	}
 

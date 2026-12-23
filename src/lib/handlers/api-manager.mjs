@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:03:52-08:00 (1798049032)
+	@Last modified time: 2026-12-23T15:21:32-08:00 (1798068092)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4825,10 +4825,6 @@ export class ApiManager extends ComponentBase {
 		};
 
 		let newApi;
-		// Whether this add made the mount record it armed: an add that gives nothing back (it throws, or a
-		// skip/warn collision rejects it outright) drops that record again, so the number it took does not
-		// stay with the id (#2196).
-		let armedMountRecord;
 
 		// For root-level additions (empty path), merge keys directly into API
 		// For nested paths, wrap in container
@@ -4852,11 +4848,15 @@ export class ApiManager extends ComponentBase {
 		let landingPath = effectivePath;
 		// Take the module's mount rank here, when the add starts and before its first registration: the
 		// rank is a number given once per mount, so concurrent adds take theirs in the order they start
-		// and an add's own registrations read the record the number lives on (#2196).
-		armedMountRecord = this.slothlet.handlers.ownership?.armMountRecord?.(moduleID) === true;
-		// One way out for the record: the finally below drops it unless the mount landed an endpoint, so
-		// every exit between the arm and the endpoint — a throwing build or scan, a skipped placement, a
-		// later throw — gives the number back, in one place instead of a call per catch (#2196).
+		// and an add's own registrations read the record the number lives on (#2196). This add counts
+		// itself in on the record — every add of the id does, and the record goes when the last one
+		// counts itself out and nothing is mounted — so a sibling add's failure cannot take the number
+		// the record holds, whoever of the two made the record (#2196).
+		this.slothlet.handlers.ownership?.armMountRecord?.(moduleID);
+		// One way out for the count: the finally below counts this add out, so every exit between the
+		// arm and the endpoint — a throwing build or scan, a skipped placement, a later throw — gives
+		// the number back once no add of the id is under way any more, in one place instead of a call
+		// per catch (#2196).
 		try {
 			try {
 				// #2139: a merge keeps the existing side's leaves where both sides have one. Lazy mode would load an
@@ -5365,9 +5365,9 @@ export class ApiManager extends ComponentBase {
 				restorePlacementMode();
 			}
 		} finally {
-			// The number goes back unless the mount landed: setModuleEndpoint gave the record its
-			// endpoint, and dropMountRecordIfUnused keeps a record that has one (#2196).
-			if (armedMountRecord) this.slothlet.handlers.ownership?.dropMountRecordIfUnused?.(moduleID);
+			// This add is done: it counts itself out, and the record goes when no add of the id is
+			// under way any more and nothing is mounted at it (#2196).
+			this.slothlet.handlers.ownership?.dropMountRecordIfUnused?.(moduleID);
 		}
 		// Store API in cache (PRIMARY STORAGE). Gated on anyAssignmentSucceeded — the same guard the
 		// ownership registration above uses — and, for a root-level add, filtered to only the keys
