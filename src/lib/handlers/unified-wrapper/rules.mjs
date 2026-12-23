@@ -174,8 +174,7 @@ let trustedRootOwn,
 	answerNode,
 	answerNodesBelow,
 	STAND_IN_RECORDS,
-	moduleHandedOf;
-	noteMemberChange,
+	moduleHandedOf,
 	layerMemberOut;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
