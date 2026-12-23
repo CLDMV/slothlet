@@ -57,23 +57,22 @@ describe("api.slothlet.env — presence and shape", () => {
 		expect(api.slothlet.env).not.toBeNull();
 	});
 
-	it("is frozen (Object.isFrozen returns true)", async () => {
+	it("is read-only: Object.isFrozen is false and every change is refused", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST, silent: true });
 
-		expect(Object.isFrozen(api.slothlet.env)).toBe(true);
+		expect(Object.isFrozen(api.slothlet.env)).toBe(false);
+		expect(() => {
+			api.slothlet.env.NODE_ENV = "x";
+		}).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
 	});
 
-	it("attempting to assign a property on env is silently ignored (frozen)", async () => {
+	it("assigning a property on env is refused", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST, silent: true });
 
-		// Mutating a frozen object in non-strict mode silently fails;
-		// in strict mode it throws TypeError.  Either way the value must not change.
 		const before = api.slothlet.env.NODE_ENV;
-		try {
+		expect(() => {
 			api.slothlet.env.NODE_ENV = "mutated";
-		} catch (_) {
-			// TypeError in strict mode — expected; value still must not change.
-		}
+		}).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
 		expect(api.slothlet.env.NODE_ENV).toBe(before);
 	});
 });
@@ -291,10 +290,10 @@ describe.each([
 	{ label: "lazy + async", mode: "lazy", runtime: "async" },
 	{ label: "lazy + live", mode: "lazy", runtime: "live" }
 ])("api.slothlet.env — $label", ({ mode, runtime }) => {
-	it("env is a frozen object with at least NODE_ENV captured", async () => {
+	it("env is a read-only object with at least NODE_ENV captured", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST, silent: true, mode, runtime });
 
-		expect(Object.isFrozen(api.slothlet.env)).toBe(true);
+		expect(Object.isFrozen(api.slothlet.env)).toBe(false);
 		expect(typeof api.slothlet.env.NODE_ENV).toBe("string");
 
 		await api.shutdown();

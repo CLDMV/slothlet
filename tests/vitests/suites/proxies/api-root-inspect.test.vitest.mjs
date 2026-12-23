@@ -20,8 +20,8 @@
  * @description
  * Each of three roots (a folder of files, one whose root file's default export is a function, and one whose root file's
  * default export is an async function) is loaded as the api and mounted again at `zz`. The host inspects the root and
- * `zz`; an `inspector` module the rules deny `pnum` and `data` inspects the root through `self` and through
- * `self.slothlet.diag.api()`; a denied primitive is left out, a file's namespace stays listed. The host's view shows what its listed members show as a plain object, a module's
+ * `zz`; an `inspector` module the rules deny `pnum` and `data` inspects the root through `self`, and is refused
+ * `self.slothlet.diag.api()`, which answers host code only; a denied primitive is left out, a file's namespace stays listed. The host's view shows what its listed members show as a plain object, a module's
  * shows exactly the members it lists, and a function root or function node starts with the function's form. Eager and lazy mode, the async and live runtime, both attributions,
  * and a frozen root.
  * @module tests/vitests/suites/proxies/api-root-inspect
@@ -105,7 +105,12 @@ describe.each(ROOTS)("util.inspect of the api root > %s", (root) => {
 			expect(util.inspect(api, { depth: 0 })).toContain("pnum: 7");
 		});
 
-		it.each(["self", "api"])("shows a module, through %s, only the members it may read", async (via) => {
+		it("gives a module no root through `self.slothlet.diag`, which isn't there for it", async () => {
+			await build();
+			await expect((async () => api.i.show("api"))()).rejects.toThrow(TypeError);
+		});
+
+		it.each(["self"])("shows a module, through %s, only the members it may read", async (via) => {
 			await build();
 			const { shown, keys } = api.i.show(via);
 			expect(keys).not.toContain("pnum");

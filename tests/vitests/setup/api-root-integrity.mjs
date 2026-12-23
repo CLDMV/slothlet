@@ -22,7 +22,7 @@
  * Each of three roots (a folder of files, one whose root file's default export is a function, and one whose root file's
  * default export is an async function) is loaded as the api and mounted again at `zz`, so the root has a twin one level
  * down, and a `writer` module is mounted at `w`, where it owns neither. The writer makes each change through the api the
- * host handed it and through `self.slothlet.diag.api()`, to `zz` and to the root of a fresh instance, and the root's
+ * host handed it (`self.slothlet.diag.api()` answers host code only), to `zz` and to the root of a fresh instance, and the root's
  * answer must be the twin's: with no write rule, with write rules granting each member, with the permission system off
  * and with it disabled. The host's own changes are checked against a plain object's. Eager and lazy mode, the async and
  * live runtime, both attributions (the off and disabled arms under the first only: they set no attribution).
@@ -225,7 +225,7 @@ export function describeApiRootIntegrity({ roots, modes = MODES, runtimes = RUNT
 				(name) => {
 					const permissions = PERMISSIONS[name](attribution);
 
-					it.each(TWIN_CHANGES.flatMap((change) => ["given", "api"].map((via) => [change, via])))(
+					it.each(TWIN_CHANGES.flatMap((change) => ["given"].map((via) => [change, via])))(
 						"a module's %s through the %s api answers at the root as at its twin one level down",
 						async (change, via) => {
 							api = await build(root, { mode, runtime, permissions });
@@ -238,7 +238,7 @@ export function describeApiRootIntegrity({ roots, modes = MODES, runtimes = RUNT
 						}
 					);
 
-					it.each(CLOSING_CHANGES.flatMap((change) => ["given", "api"].map((via) => [change, via])))(
+					it.each(CLOSING_CHANGES.flatMap((change) => ["given"].map((via) => [change, via])))(
 						"a module's %s through the %s api is refused at the root, which holds slothlet's own members, and leaves it open",
 						async (change, via) => {
 							api = await build(root, { mode, runtime, permissions });
@@ -250,6 +250,11 @@ export function describeApiRootIntegrity({ roots, modes = MODES, runtimes = RUNT
 							expect(typeof api.shutdown).toBe("function");
 						}
 					);
+
+					it("a module gets no api through `self.slothlet.diag`, which isn't there for it", async () => {
+						api = await build(root, { mode, runtime, permissions });
+						await expect((async () => api.w.ops.change("set", "api", "zz", api))()).rejects.toThrow(TypeError);
+					});
 
 					it("a module assigning slothlet's own root function through the api it was handed is refused as through `self`", async () => {
 						api = await build(root, { mode, runtime, permissions });
@@ -412,10 +417,7 @@ export function describeApiRootIntegrity({ roots, modes = MODES, runtimes = RUNT
 						{ caller: "w.ops.protoRead", target: "inherited", effect: "allow" },
 						{ caller: "w.ops.protoListed", target: "inherited", effect: "allow" },
 						{ caller: "w.ops.protoKeys", target: "inherited", effect: "allow" },
-						{ caller: "w.ops.protoRead", target: "deepRuled", effect: "allow" },
-						// The writer reaches the root through `self.slothlet.diag.api()` too.
-						{ caller: "w.**", target: "slothlet.diag", effect: "allow" },
-						{ caller: "w.**", target: "slothlet.diag.**", effect: "allow" }
+						{ caller: "w.ops.protoRead", target: "deepRuled", effect: "allow" }
 					];
 					const NAMES_ASKED = ["inherited", "unruled", "deepRuled", "deepUnruled"];
 
@@ -427,7 +429,7 @@ export function describeApiRootIntegrity({ roots, modes = MODES, runtimes = RUNT
 						expect(Object.getPrototypeOf(api)).toBe(prototype);
 						expect(api.__proto__).toBe(prototype);
 						expect([api.inherited, api.unruled, api.deepUnruled]).toEqual([5, 6, 2]);
-						for (const via of ["given", "api"]) {
+						for (const via of ["given"]) {
 							// A module reads a member from the prototype under the rule it reads it through the root under.
 							expect(api.w.ops.protoRead(via, "inherited", api, 0)).toBe(5);
 							expect(api.w.ops.protoRead(via, "inherited", api, 1)).toBe(5);
@@ -460,7 +462,7 @@ export function describeApiRootIntegrity({ roots, modes = MODES, runtimes = RUNT
 						const objectRules = [...rules, { caller: "w.ops.protoObjects", target: "partly.a", effect: "allow" }];
 						api = await build(root, { mode, runtime, permissions: { policy: "deny", caller: { attribution }, rules: objectRules } });
 						Object.setPrototypeOf(api, { nothing: { a: 1 }, partly: { a: 1, b: 2 } });
-						for (const via of ["given", "api"]) {
+						for (const via of ["given"]) {
 							// Plain JS lists both; the module may read nothing beneath `nothing`, which is left out as a node leaves out
 							// the same member of its own, and `partly` is listed holding the one leaf the module may read.
 							expect(api.w.ops.protoObjects(via, api), via).toEqual({

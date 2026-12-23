@@ -52,7 +52,7 @@ describe("namesSlothletMember", () => {
 		["slothlet.*", true],
 		["slothlet.{pin,bind}", true],
 		["slothlet.**:write", true],
-		["slothlet.notThereYet:write", true],
+		["slothlet.notThereYet:write", false],
 		["slothlet.nope.**:before", false],
 		["slothlet.warnings.get", true],
 		["slothlet.env.HOME", true],

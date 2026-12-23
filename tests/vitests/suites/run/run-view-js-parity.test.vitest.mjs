@@ -14,21 +14,21 @@
  */
 
 /**
- * @fileoverview Three answers a run's views give that plain JS gives otherwise (#974): an instance made through a
+ * @fileoverview Answers a run's views give that plain JS gives otherwise (#974): an instance made through a
  * run's view of a class held on a class's prototype is `instanceof` that view; the run's view of a prototype the
- * instance closed reads not extensible; and a non-configurable member defined on the run's view of the framework's
- * namespace is made, with `Object.defineProperty` answering the view and `Reflect.defineProperty` answering `true`,
- * on the view as it stands and on one a run kept once it has a tree of its own.
+ * instance closed reads not extensible; and a definition or deletion on the run's view of the framework's namespace is
+ * refused with `SLOTHLET_NAMESPACE_READ_ONLY`, on the view as it stands and on one a run kept once it has a tree of its
+ * own.
  * @description
  * The class on the class's prototype (`self.k.K.prototype.Inner`) is no node of the api: a run reads it through the
  * framework's value view of it, whose `construct` trap makes the instance with the view as its new target, so the
  * class's `prototype` read through the view is the one the instance inherits and `instanceof` holds. The prototype's
  * run view reads the value's own extensibility, so a prototype the instance closed before the run answers
- * `Object.isExtensible` as the value does. A member defined non-configurable on the run's view of the namespace is
- * kept by the run, as a definition on an ordinary object is, and carried into the tree the run gets.
+ * `Object.isExtensible` as the value does. The namespace is read-only: a definition or deletion on a run's view of it
+ * is refused, and the run keeps nothing.
  *
- * The permission system is `disabled`, so module code may change the framework's own namespace; under the other
- * modes its own write rules refuse the namespace before the view is asked.
+ * The permission system is `disabled`, and the namespace is read-only in that mode too: the refusal comes from the
+ * namespace itself, in every permissions mode.
  *
  * Every case is compared with the same steps on plain values, eager and lazy, async and live.
  *
@@ -147,35 +147,34 @@ describe.each(CONFIGS)("a run's views answer as plain JS does ($mode, $runtime)"
 		expect(await inOwnTree(api, () => api.reader.brandReads())).toEqual(expected);
 	});
 
-	it("a non-configurable member defined on the view of the namespace is made, and the definition answered", async () => {
+	it("a definition on the view of the namespace is refused", async () => {
 		const api = await load();
-		const expected = { objectDefine: { returnedSelf: true, read: 1 }, reflectDefine: true };
-		// The member the run kept is read through the namespace once the same run has a tree of its own, and a
-		// definition made then answers the same.
+		const expected = { objectDefine: { threw: "SLOTHLET_NAMESPACE_READ_ONLY" }, reflectDefine: { threw: "SLOTHLET_NAMESPACE_READ_ONLY" } };
+		// The run keeps nothing: the member is not there once the same run has a tree of its own, and a definition made
+		// then is refused the same.
 		expect(
 			await api.slothlet.context.run({}, async () => {
 				const first = await api.reader.defineNamespace("A");
 				await api.slothlet.api.add("extra974", EXTRA, { id: "extra974" });
 				return { first, carried: await api.reader.readNamespace("xA") };
 			})
-		).toEqual({ first: expected, carried: 1 });
+		).toEqual({ first: expected, carried: undefined });
 		expect(await inOwnTree(api, () => api.reader.defineNamespace("B"))).toEqual(expected);
 	});
 
-	it("a definition on the view of the namespace a run kept answers once the run has a tree of its own", async () => {
+	it("a definition on the view of the namespace a run kept is refused once the run has a tree of its own", async () => {
 		const api = await load();
 		const kept = await api.slothlet.context.run({}, async () => {
 			const namespace = await api.reader.keepNamespace();
 			await api.slothlet.api.add("extra974", EXTRA, { id: "extra974" });
 			return namespace;
 		});
-		const expected = { objectDefine: { returnedSelf: true, read: 1 }, reflectDefine: true };
+		const expected = { objectDefine: { threw: "SLOTHLET_NAMESPACE_READ_ONLY" }, reflectDefine: { threw: "SLOTHLET_NAMESPACE_READ_ONLY" } };
 		expect(await api.slothlet.context.run({}, () => api.reader.defineOnKept(kept, "C"))).toEqual(expected);
-		// A member the run holds non-configurably is not deleted, and keeps what it held, as on an ordinary object.
-		const plain = {};
-		Object.defineProperty(plain, "zC", { value: 1, configurable: false });
-		expect(Reflect.deleteProperty(plain, "zC")).toBe(false);
-		expect(plain.zC).toBe(1);
-		expect(await api.slothlet.context.run({}, () => api.reader.deleteOnKept(kept, "C"))).toEqual({ deleted: false, read: 1 });
+		// Nothing was defined, so there is nothing to delete, and a delete on the namespace is refused too.
+		expect(await api.slothlet.context.run({}, () => api.reader.deleteOnKept(kept, "C"))).toEqual({
+			deleted: { threw: "SLOTHLET_NAMESPACE_READ_ONLY" },
+			read: undefined
+		});
 	});
 });

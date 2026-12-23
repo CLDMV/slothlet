@@ -781,12 +781,9 @@ describe.each(CONFIGS)("nested self assignment ownership (#625) — $mode / $run
 		}
 	);
 
-	it.each([["describe"], ["api"]])("refuses a later write through another module's node a module took from diag.%s", async (how) => {
+	it.each([["describe"], ["api"]])("gives a module no diag.%s, so it takes no other module's node from it", async (how) => {
 		await mountSideChannels({ diagnostics: true });
-		const later = await api.evil.x.keepDiag(how);
-		withSuppressedSlothletErrorOutputSync(() => {
-			expect(() => later()).toThrow(/LOOSE_SET_NOT_OWNED/);
-		});
+		await expect((async () => api.evil.x.keepDiag(how))()).rejects.toThrow(TypeError);
 		expect(await api.callee.ops.useSecret()).toBe("callee-original");
 		// The host still gets the api itself.
 		expect(api.slothlet.diag.describe(true).callee).toBe(api.callee);
@@ -859,14 +856,9 @@ describe.each(CONFIGS)("nested self assignment ownership (#625) — $mode / $run
 		}
 	);
 
-	it.each([["api"], ["describe"]])("refuses a later write through a node a kept diag.%s hands back", async (how) => {
+	it.each([["api"], ["describe"]])("gives a module no diag.%s, so it keeps nothing of it to hand back later", async (how) => {
 		await mountSideChannels({ diagnostics: true });
-		const kept = await api.evil.x.keepFrameworkFn(how);
-		withSuppressedSlothletErrorOutputSync(() => {
-			// `later` is a function in returned data, run by the host outside any call (#726): refused through the kept
-			// view, which has no standing.
-			expect(() => kept.later()).toThrow(/LOOSE_SET_NOT_OWNED/);
-		});
+		await expect((async () => api.evil.x.keepFrameworkFn(how))()).rejects.toThrow(TypeError);
 		expect(await api.callee.ops.useSecret()).toBe("callee-original");
 	});
 

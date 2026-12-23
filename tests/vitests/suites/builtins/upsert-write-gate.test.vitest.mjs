@@ -22,8 +22,9 @@
  *
  * @description
  * Callers: the host on the node, a writer with a write rule for the owner's subtree, and a reader with none, through
- * `self`; the reader on the namespace's `reference` values through `self.slothlet` and through the namespace the host
- * hands over. Eager and lazy, async and live, permissions off and on.
+ * `self`; the reader refused the namespace's `reference` values through `self.slothlet` (`diag` answers host code
+ * only), and handed the host's own `reference` object, which is plain JS. Eager and lazy, async and live, permissions
+ * off and on.
  *
  * A key the collection already holds is still a write: `set` with the value the key already has is refused too, and
  * the language's `getOrInsert` may insert, so whether the call is a write is never decided by what the collection
@@ -45,8 +46,7 @@ const FIXTURE = path.resolve("api_tests/api_test_upsert_write_gate");
 
 const RULES = [
 	{ caller: "writer.**", target: "owner.**:write", effect: "allow" },
-	{ caller: "writer.**", target: "owner:write", effect: "allow" },
-	{ caller: "reader.**", target: "slothlet.diag.**", effect: "allow" }
+	{ caller: "writer.**", target: "owner:write", effect: "allow" }
 ];
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) =>
@@ -139,16 +139,14 @@ describe.skipIf(!UPSERT)("upsert members are writes", () => {
 			checkAgainstSet(await api.reader.viaSelf(), on);
 		});
 
-		it("the reader on the namespace's values through self.slothlet: refused as set is", async () => {
-			const seen = await api.reader.viaNamespace();
-			checkAgainstSet(seen, true);
+		it("the reader has no diag on self.slothlet to take the namespace's values from", async () => {
+			await expect((async () => api.reader.viaNamespace())()).rejects.toThrow(TypeError);
 			expect([...reference.map.keys()]).toEqual(["k", "weakKey"]);
 		});
 
-		it("the reader on the namespace's values the host hands over: refused as set is", async () => {
+		it("the reader on the host's own values the host hands over: as on the plain values", async () => {
 			const seen = await api.reader.viaHanded(api.slothlet.diag.reference);
-			checkAgainstSet(seen, true);
-			expect([...reference.map.keys()]).toEqual(["k", "weakKey"]);
+			checkAgainstSet(seen, false);
 		});
 	});
 });

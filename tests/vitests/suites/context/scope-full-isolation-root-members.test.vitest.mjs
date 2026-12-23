@@ -246,7 +246,7 @@ describe.each(CONFIGS)(
 
 		// The default routine's root cascade is rebuilt by every add, at the instance as in a run, so only the members that
 		// an add keeps carry the run's change into its own tree.
-		describe.each(["shutdown", "destroy", "slothlet.shutdown"])("%s, once the run has a tree of its own", (member) => {
+		describe.each(["shutdown", "destroy"])("%s, once the run has a tree of its own", (member) => {
 			it.each(Object.keys(FLOWS))("inside %s: the run still reads its change, the instance never does", async (flowName) => {
 				api = await make(config);
 				const before = snapshot(api);
@@ -258,6 +258,30 @@ describe.each(CONFIGS)(
 					return [carried, memberOf(self, member).rootMark];
 				});
 				expect(seen).toEqual(["before-add", "after-add"]);
+				expectUnchanged(api, before);
+				expect("extra" in api).toBe(false);
+			});
+		});
+
+		// `self.slothlet` is the read-only namespace: a change to one of its members is refused, before and after the run has a tree.
+		describe("slothlet.shutdown, once the run has a tree of its own", () => {
+			it.each(Object.keys(FLOWS))("refuses a change to slothlet.shutdown inside %s", async (flowName) => {
+				api = await make(config);
+				const before = snapshot(api);
+				const codes = await FLOWS[flowName](api, async () => {
+					const attempt = () => {
+						try {
+							memberOf(self, "slothlet.shutdown").rootMark = "x";
+							return "no error";
+						} catch (error) {
+							return error?.code ?? String(error);
+						}
+					};
+					const first = attempt();
+					await self.slothlet.api.add("extra", EXTRA);
+					return [first, attempt()];
+				});
+				expect(codes).toEqual(["SLOTHLET_NAMESPACE_READ_ONLY", "SLOTHLET_NAMESPACE_READ_ONLY"]);
 				expectUnchanged(api, before);
 				expect("extra" in api).toBe(false);
 			});

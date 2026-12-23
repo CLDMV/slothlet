@@ -52,7 +52,7 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => PERMISSIONS.
 			api = null;
 		});
 
-		it("is refused when the host runs it later, and the host's own change still goes through", async () => {
+		it("is refused when the host runs it later, and the host's own change is refused too", async () => {
 			api = await slothlet({ base: join(FIXTURE, "base"), mode, runtime, silent: true, ...options });
 			await api.slothlet.api.add("planter", join(FIXTURE, "planter"), { id: "planter" });
 			for (const round of ["first", "reloaded"]) {
@@ -64,11 +64,17 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => PERMISSIONS.
 					self: target.changeSelf(),
 					global: globalThis.__slothletPlantedChange(),
 					timer: await api.planter.changeLater(api.slothlet)
-				}).toEqual({ handed: "PERMISSION_DENIED", self: "PERMISSION_DENIED", global: "PERMISSION_DENIED", timer: "PERMISSION_DENIED" });
+				}).toEqual({
+					handed: "SLOTHLET_NAMESPACE_READ_ONLY",
+					self: "SLOTHLET_NAMESPACE_READ_ONLY",
+					global: "SLOTHLET_NAMESPACE_READ_ONLY",
+					timer: "SLOTHLET_NAMESPACE_READ_ONLY"
+				});
 				for (const key of PLANTED) expect(api.slothlet[key]).toBeUndefined();
-				api.slothlet.hostOwn = round;
-				expect(api.slothlet.hostOwn).toBe(round);
-				delete api.slothlet.hostOwn;
+				expect(() => {
+					api.slothlet.hostOwn = round;
+				}).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
+				expect(api.slothlet.hostOwn).toBeUndefined();
 			}
 		});
 	}

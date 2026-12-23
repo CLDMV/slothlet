@@ -346,14 +346,14 @@ describe.each(MATRIX)("returned data, $label, $mode/$runtime (#726)", ({ config,
 
 	it("keeps a returned closure of the module's off the framework namespace", async () => {
 		const writer = await api.bag.makeWriter();
-		expect(() => writer()).toThrow(expect.objectContaining({ code: "PERMISSION_DENIED" }));
+		expect(() => writer()).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
 		expect(api.slothlet.planted).toBeUndefined();
 	});
 
 	it("keeps code nested in returned data off the framework namespace", async () => {
 		const out = await api.bag.deepClient(messages(), 4);
 		expect(types.isProxy(out)).toBe(false);
-		expect(() => out.deep[0].inner[0].inner.write()).toThrow(expect.objectContaining({ code: "PERMISSION_DENIED" }));
+		expect(() => out.deep[0].inner[0].inner.write()).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
 		expect(api.slothlet.planted).toBeUndefined();
 	});
 

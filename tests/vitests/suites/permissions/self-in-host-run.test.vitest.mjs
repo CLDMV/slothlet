@@ -76,17 +76,18 @@ const PLACES = ["in run()", "in a partial scope()", "in a full scope()", "in a n
 // own mount, and may not change anything else.
 const VALUE = ["GOT s3cret"];
 const DENIED = ["PERMISSION_DENIED"];
+const NAMESPACE = ["SLOTHLET_NAMESPACE_READ_ONLY"];
 const NOT_OWNED = ["LOOSE_SET_NOT_OWNED"];
 const OK = ["ok"];
 const readsAs = (answer) => Object.fromEntries(READS.map((route) => [route, answer]));
 const changesAs = (answer) => Object.fromEntries(CHANGES.map((route) => [route, answer]));
 const EXPECTED = {
 	// The root module owns the whole tree: it may change all of it, and still not the framework's namespace.
-	r: { ...readsAs(VALUE), ...changesAs(OK), own: OK, namespace: DENIED, namespaceByDescription: DENIED, has: OK },
+	r: { ...readsAs(VALUE), ...changesAs(OK), own: OK, namespace: NAMESPACE, namespaceByDescription: NAMESPACE, has: OK },
 	// Refused `v.**`: no read gets it; a change to another module's member is not its to make.
-	e: { ...readsAs(DENIED), ...changesAs(NOT_OWNED), own: OK, namespace: DENIED, namespaceByDescription: DENIED, has: OK },
-	c: { ...readsAs(VALUE), ...changesAs(NOT_OWNED), own: OK, namespace: DENIED, namespaceByDescription: DENIED, has: OK },
-	ei: { ...readsAs(VALUE), ...changesAs(NOT_OWNED), own: OK, namespace: DENIED, namespaceByDescription: DENIED, has: OK }
+	e: { ...readsAs(DENIED), ...changesAs(NOT_OWNED), own: OK, namespace: NAMESPACE, namespaceByDescription: NAMESPACE, has: OK },
+	c: { ...readsAs(VALUE), ...changesAs(NOT_OWNED), own: OK, namespace: NAMESPACE, namespaceByDescription: NAMESPACE, has: OK },
+	ei: { ...readsAs(VALUE), ...changesAs(NOT_OWNED), own: OK, namespace: NAMESPACE, namespaceByDescription: NAMESPACE, has: OK }
 };
 
 const combos = Object.keys(PERMISSIONS).flatMap((rule) =>

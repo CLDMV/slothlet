@@ -238,7 +238,7 @@ describe.each(CONFIGS)("Permissions > rule access levels — $mode / $runtime", 
 			}
 		});
 
-		it("refuses a level other than :write and :full on a slothlet member that is not there", async () => {
+		it("refuses every level on a slothlet member that is not there", async () => {
 			await load({ policy: "allow" });
 			for (const level of ["call", "read", "access"]) {
 				expect(() => api.slothlet.permissions.rules.add({ caller: "**", target: `slothlet.nope:${level}`, effect: "deny" })).toThrow(
@@ -248,7 +248,7 @@ describe.each(CONFIGS)("Permissions > rule access levels — $mode / $runtime", 
 			for (const level of ["write", "full"]) {
 				expect(() =>
 					api.slothlet.permissions.rules.add({ caller: "config.**", target: `slothlet.nope:${level}`, effect: "allow" })
-				).not.toThrow();
+				).toThrow(expect.objectContaining({ code: "PERMISSION_RULE_UNKNOWN_TARGET" }));
 			}
 		});
 

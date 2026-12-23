@@ -45,7 +45,8 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 		expect(descriptorResult).toBe(true);
 	});
 
-	it("handles non-string descriptor lookup when symbol descriptor exists", async () => {
+	it("handles non-string descriptor lookup on the namespace, which takes no member of the host's", async () => {
+		const probe = Symbol.for("slothlet.internalProxyHelper.probe");
 		api = await slothlet({
 			...config,
 			base: `${BASE}/callers`,
@@ -55,10 +56,13 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 			}
 		});
 
-		// The host sets the symbol-keyed member; a module may not write to the namespace (#625), only read through it.
-		api.slothlet.permissions[Symbol.for("slothlet.internalProxyHelper.probe")] = 123;
+		// The namespace is read-only for the host too (#2034): the symbol-keyed member is refused, and a module's lookup of
+		// it finds nothing.
+		expect(() => {
+			api.slothlet.permissions[probe] = 123;
+		}).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
 		const ok = await api.internalProxyHelper.readPermissionsSymbolProbeDescriptor();
-		expect(ok).toBe(true);
+		expect(ok).toBe(false);
 	});
 
 	it("exercises construct trap by calling a namespace method with new", async () => {
@@ -87,11 +91,11 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 			}
 		});
 
-		const enabled = await api.internalProxyHelper.readDiagHookEnabledViaDescriptorGetter();
+		const enabled = await api.internalProxyHelper.readMaterializeCompleteViaDescriptorGetter();
 		expect(typeof enabled).toBe("boolean");
 	});
 
-	it("invokes wrapped accessor setter from getOwnPropertyDescriptor", async () => {
+	it("refuses the host planting an accessor on the namespace, so no module is handed its setter", async () => {
 		api = await slothlet({
 			...config,
 			base: `${BASE}/callers`,
@@ -101,22 +105,15 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 			}
 		});
 
-		// The host plants the setter; a module may not write to the namespace (#625), only read through it.
-		let captured = 0;
-		const hostSetter = function hostSyntheticSetter(value) {
-			captured = value;
-		};
-		Object.defineProperty(api.slothlet.permissions, "__syntheticSetter", { configurable: true, enumerable: true, set: hostSetter });
-
-		const set = await api.internalProxyHelper.invokeSyntheticSetterViaDescriptor(42);
-		expect(captured).toBe(42);
-		// The module was handed the route proxy's re-checking wrapper, not the host's raw setter.
-		expect(typeof set).toBe("function");
-		expect(set).not.toBe(hostSetter);
-		expect(set.name).toBe("slothlet_internal_descriptor_setter");
+		// No member of the namespace has a setter, and the namespace is read-only for the host too (#2034).
+		const hostSetter = function hostSyntheticSetter() {};
+		expect(() =>
+			Object.defineProperty(api.slothlet.permissions, "__syntheticSetter", { configurable: true, enumerable: true, set: hostSetter })
+		).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
+		expect(Object.getOwnPropertyDescriptor(api.slothlet.permissions, "__syntheticSetter")).toBeUndefined();
 	});
 
-	it("denies string-key set mutation via internal route proxy set trap", async () => {
+	it("refuses a string-key set change through internal route proxy set trap", async () => {
 		api = await slothlet({
 			...config,
 			base: `${BASE}/callers`,
@@ -124,8 +121,7 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 				policy: "deny",
 				rules: [
 					{ caller: "**", target: "internalProxyHelper.**", effect: "allow" },
-					{ caller: "internalProxyHelper.**", target: "slothlet.permissions", effect: "allow" },
-					{ caller: "internalProxyHelper.**", target: "slothlet.permissions.__setProbe:write", effect: "deny" }
+					{ caller: "internalProxyHelper.**", target: "slothlet.permissions", effect: "allow" }
 				]
 			}
 		});
@@ -133,14 +129,14 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 		await withSuppressedSlothletErrorOutput(async () => {
 			try {
 				await api.internalProxyHelper.writePermissionsStringKey("__setProbe", 1);
-				expect.unreachable("Should have thrown PERMISSION_DENIED");
+				expect.unreachable("Should have thrown SLOTHLET_NAMESPACE_READ_ONLY");
 			} catch (err) {
-				expect(err.message).toContain("PERMISSION_DENIED");
+				expect(err.message).toContain("SLOTHLET_NAMESPACE_READ_ONLY");
 			}
 		});
 	});
 
-	it("denies string-key defineProperty mutation via internal route proxy defineProperty trap", async () => {
+	it("refuses a string-key defineProperty change through internal route proxy defineProperty trap", async () => {
 		api = await slothlet({
 			...config,
 			base: `${BASE}/callers`,
@@ -148,8 +144,7 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 				policy: "deny",
 				rules: [
 					{ caller: "**", target: "internalProxyHelper.**", effect: "allow" },
-					{ caller: "internalProxyHelper.**", target: "slothlet.permissions", effect: "allow" },
-					{ caller: "internalProxyHelper.**", target: "slothlet.permissions.__defineProbe:write", effect: "deny" }
+					{ caller: "internalProxyHelper.**", target: "slothlet.permissions", effect: "allow" }
 				]
 			}
 		});
@@ -157,14 +152,14 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 		await withSuppressedSlothletErrorOutput(async () => {
 			try {
 				await api.internalProxyHelper.definePermissionsStringKey("__defineProbe", 2);
-				expect.unreachable("Should have thrown PERMISSION_DENIED");
+				expect.unreachable("Should have thrown SLOTHLET_NAMESPACE_READ_ONLY");
 			} catch (err) {
-				expect(err.message).toContain("PERMISSION_DENIED");
+				expect(err.message).toContain("SLOTHLET_NAMESPACE_READ_ONLY");
 			}
 		});
 	});
 
-	it("denies string-key delete mutation via internal route proxy deleteProperty trap", async () => {
+	it("refuses a string-key delete change through internal route proxy deleteProperty trap", async () => {
 		api = await slothlet({
 			...config,
 			base: `${BASE}/callers`,
@@ -172,8 +167,7 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 				policy: "deny",
 				rules: [
 					{ caller: "**", target: "internalProxyHelper.**", effect: "allow" },
-					{ caller: "internalProxyHelper.**", target: "slothlet.permissions", effect: "allow" },
-					{ caller: "internalProxyHelper.**", target: "slothlet.permissions.__deleteProbe:write", effect: "deny" }
+					{ caller: "internalProxyHelper.**", target: "slothlet.permissions", effect: "allow" }
 				]
 			}
 		});
@@ -181,14 +175,14 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 		await withSuppressedSlothletErrorOutput(async () => {
 			try {
 				await api.internalProxyHelper.deletePermissionsStringKey("__deleteProbe");
-				expect.unreachable("Should have thrown PERMISSION_DENIED");
+				expect.unreachable("Should have thrown SLOTHLET_NAMESPACE_READ_ONLY");
 			} catch (err) {
-				expect(err.message).toContain("PERMISSION_DENIED");
+				expect(err.message).toContain("SLOTHLET_NAMESPACE_READ_ONLY");
 			}
 		});
 	});
 
-	it("denies a set of a real member by a call rule on it (internal route proxy set trap)", async () => {
+	it("refuses a set of a real member, a call rule on it or not (internal route proxy set trap)", async () => {
 		api = await slothlet({
 			...config,
 			base: `${BASE}/callers`,
@@ -209,14 +203,14 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 			} catch (err) {
 				error = err;
 			}
-			expect(error?.code).toBe("PERMISSION_DENIED");
-			// The call rule on the member itself refused it, not a write rule on a made-up key.
-			expect(error.details.target).toEqual(["slothlet", "permissions", "rules"]);
+			expect(error?.code).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+			// The namespace refused it before any rule was read: the refusal names the member.
+			expect(error.details.path).toBe("slothlet.permissions.rules");
 		});
 		expect(typeof api.slothlet.permissions.rules.add).toBe("function");
 	});
 
-	it("denies a defineProperty of a real member by a call rule on it (internal route proxy defineProperty trap)", async () => {
+	it("refuses a defineProperty of a real member, a call rule on it or not (internal route proxy defineProperty trap)", async () => {
 		api = await slothlet({
 			...config,
 			base: `${BASE}/callers`,
@@ -237,14 +231,14 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 			} catch (err) {
 				error = err;
 			}
-			expect(error?.code).toBe("PERMISSION_DENIED");
-			// The call rule on the member itself refused it, not a write rule on a made-up key.
-			expect(error.details.target).toEqual(["slothlet", "permissions", "rules"]);
+			expect(error?.code).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+			// The namespace refused it before any rule was read: the refusal names the member.
+			expect(error.details.path).toBe("slothlet.permissions.rules");
 		});
 		expect(typeof api.slothlet.permissions.rules.add).toBe("function");
 	});
 
-	it("denies a delete of a real member by a call rule on it (internal route proxy deleteProperty trap)", async () => {
+	it("refuses a delete of a real member, a call rule on it or not (internal route proxy deleteProperty trap)", async () => {
 		api = await slothlet({
 			...config,
 			base: `${BASE}/callers`,
@@ -265,9 +259,9 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 			} catch (err) {
 				error = err;
 			}
-			expect(error?.code).toBe("PERMISSION_DENIED");
-			// The call rule on the member itself refused it, not a write rule on a made-up key.
-			expect(error.details.target).toEqual(["slothlet", "permissions", "rules"]);
+			expect(error?.code).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+			// The namespace refused it before any rule was read: the refusal names the member.
+			expect(error.details.path).toBe("slothlet.permissions.rules");
 		});
 		expect(typeof api.slothlet.permissions.rules.add).toBe("function");
 	});
@@ -282,12 +276,18 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 			}
 		});
 
-		// The host sets the symbol-keyed member; a module's set, definition, and deletion of it are each refused (#625).
+		// A host's set, and a module's set, definition and deletion of a symbol-keyed member, are each refused (#2034).
 		const probe = Symbol.for("slothlet.internalProxyHelper.mutationSymbol");
-		api.slothlet.permissions[probe] = "host";
+		expect(() => {
+			api.slothlet.permissions[probe] = "host";
+		}).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
 		const report = await withSuppressedSlothletErrorOutput(() => api.internalProxyHelper.mutatePermissionsSymbolKey());
-		expect(report).toEqual({ set: "PERMISSION_DENIED", define: "PERMISSION_DENIED", remove: "PERMISSION_DENIED" });
-		expect(api.slothlet.permissions[probe]).toBe("host");
+		expect(report).toEqual({
+			set: "SLOTHLET_NAMESPACE_READ_ONLY",
+			define: "SLOTHLET_NAMESPACE_READ_ONLY",
+			remove: "SLOTHLET_NAMESPACE_READ_ONLY"
+		});
+		expect(api.slothlet.permissions[probe]).toBeUndefined();
 	});
 
 	it("denies namespace read with unrelated allow rule present (descendant pre-check continues)", async () => {

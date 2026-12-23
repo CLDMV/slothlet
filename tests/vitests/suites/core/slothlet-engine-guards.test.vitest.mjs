@@ -24,7 +24,6 @@
  *                   (invoked when EventEmitter.on() is called within an async API context)
  *   line  497  – `reload()` throws INSTANCE_NOT_LOADED when config.dir is falsy
  *   line  592  – `_clearModuleCaches()` deletes CJS entries from require.cache on reload
- *   line  608  – `injectRuntimeMetadataFunctions()` returns early when api has no metadata key
  *   line  677  – `getAPI()` throws INSTANCE_NOT_LOADED when isLoaded is false
  *   line  711  – `getOwnership()` returns null when no ownership handler is registered
  *
@@ -215,24 +214,6 @@ describe("slothlet._clearModuleCaches — CJS require.cache cleanup (line 592)",
 				await cjsApi.shutdown();
 			}
 		}
-	});
-});
-
-// ---------------------------------------------------------------------------
-// line 608 – injectRuntimeMetadataFunctions returns early when api lacks
-//            the metadata key (i.e., metadata is not enabled in the build)
-// ---------------------------------------------------------------------------
-
-describe("slothlet.injectRuntimeMetadataFunctions — early return guard (line 608)", () => {
-	it("returns without error when api object has no slothlet.metadata key", () => {
-		// Passing an empty object means api.slothlet is undefined → early return
-		expect(() => engine.injectRuntimeMetadataFunctions({})).not.toThrow();
-	});
-
-	it("returns without error when api.slothlet exists but has no metadata sub-key", () => {
-		// Covers the branch where the api.slothlet namespace exists but metadata is absent
-		const fakeApi = { slothlet: {} };
-		expect(() => engine.injectRuntimeMetadataFunctions(fakeApi)).not.toThrow();
 	});
 });
 

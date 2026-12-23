@@ -105,15 +105,15 @@ export const readPermissionsNamespace = () => {
 };
 
 /**
- * Read diagnostics hook-enabled accessor through descriptor invocation.
+ * Read the materialize-complete accessor through descriptor invocation.
  * Exercises configurable accessor getter wrapping on internal route descriptors.
  *
- * @returns {boolean} Hook manager enabled state.
+ * @returns {boolean} Whether materialization is complete.
  * @example
- * const enabled = api.internalProxyHelper.readDiagHookEnabledViaDescriptorGetter();
+ * const complete = api.internalProxyHelper.readMaterializeCompleteViaDescriptorGetter();
  */
-export const readDiagHookEnabledViaDescriptorGetter = () => {
-	const descriptor = Object.getOwnPropertyDescriptor(self.slothlet.diag.hook, "enabled");
+export const readMaterializeCompleteViaDescriptorGetter = () => {
+	const descriptor = Object.getOwnPropertyDescriptor(self.slothlet.materialize, "complete");
 	return descriptor.get();
 };
 

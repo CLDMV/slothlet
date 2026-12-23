@@ -328,12 +328,14 @@ describe.each(CONFIGS)("a view a run handed out answers it after the run has end
 		expect(read).toBe(42);
 	}, 60000);
 
-	it(`a nested run that outlives its parent keeps the parent's namespace writes when it builds a tree of its own`, async () => {
+	it(`a nested run that outlives its parent is refused the parent's namespace writes`, async () => {
 		const fired = gate();
 		let work = null;
 		let read = null;
 		await api.slothlet.context.run.self({}, async (outer) => {
-			outer.slothlet.mark = { q: 1 };
+			expect(() => {
+				outer.slothlet.mark = { q: 1 };
+			}).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
 			await api.slothlet.context.run.self({}, (inner) => {
 				work = (async () => {
 					await fired.promise;
@@ -345,7 +347,7 @@ describe.each(CONFIGS)("a view a run handed out answers it after the run has end
 		await settledTo(1);
 		fired.release();
 		await work;
-		expect(read).toBe(1);
+		expect(read).toBeUndefined();
 	}, 60000);
 
 	it(`a run that threw answers its writes through a view something holds, and is collected once dropped`, async () => {

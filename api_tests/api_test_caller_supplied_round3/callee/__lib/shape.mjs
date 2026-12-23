@@ -23,7 +23,7 @@
 /**
  * Run an operation, reporting what it returned or the kind of error it threw.
  * @param {function(): *} operation - The operation.
- * @returns {{value: *}|{threw: string}} The outcome.
+ * @returns {{value: *}|{threw: string}} The outcome: the value, or the error's code (its class name when it has none).
  * @private
  */
 function outcome(operation) {
@@ -31,7 +31,7 @@ function outcome(operation) {
 		const value = operation();
 		return { value: typeof value === "function" ? "function" : value };
 	} catch (error) {
-		return { threw: error?.constructor?.name ?? typeof error };
+		return { threw: error?.code ?? error?.constructor?.name ?? typeof error };
 	}
 }
 

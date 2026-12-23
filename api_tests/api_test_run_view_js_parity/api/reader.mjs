@@ -36,6 +36,20 @@ function attempt(read) {
 }
 
 /**
+ * A read that answers what it read, or `{ threw: <the error's code> }` when it throws, so the refusal the read
+ * meets is seen by its code.
+ * @param {function(): *} read - The read.
+ * @returns {*} What it read, or `{ threw }` with the error's code.
+ */
+function attemptCode(read) {
+	try {
+		return read();
+	} catch (error) {
+		return { threw: error.code };
+	}
+}
+
+/**
  * Construct the class the `k` file's class holds on its prototype, through the run's view of it, and read the answers
  * plain JS gives: whether the instance is `instanceof` the view it was made through, what its own members and the
  * prototype's method answer, and whether a member it takes stays.
@@ -97,13 +111,13 @@ export function brandReads() {
  * @returns {object} The answers.
  */
 export function defineNamespace(tag) {
-	const objectDefine = attempt(() => {
+	const objectDefine = attemptCode(() => {
 		const returned = Object.defineProperty(self.slothlet, "x" + tag, { value: 1, configurable: false });
 		return { returnedSelf: returned === self.slothlet, read: self.slothlet["x" + tag] };
 	});
 	return {
 		objectDefine,
-		reflectDefine: attempt(() => Reflect.defineProperty(self.slothlet, "y" + tag, { value: 2, configurable: false }))
+		reflectDefine: attemptCode(() => Reflect.defineProperty(self.slothlet, "y" + tag, { value: 2, configurable: false }))
 	};
 }
 
@@ -132,13 +146,13 @@ export function readNamespace(name) {
  * @returns {object} The answers.
  */
 export function defineOnKept(namespace, tag) {
-	const objectDefine = attempt(() => {
+	const objectDefine = attemptCode(() => {
 		const returned = Object.defineProperty(namespace, "z" + tag, { value: 1, configurable: false });
 		return { returnedSelf: returned === namespace, read: namespace["z" + tag] };
 	});
 	return {
 		objectDefine,
-		reflectDefine: attempt(() => Reflect.defineProperty(namespace, "w" + tag, { value: 2, configurable: false }))
+		reflectDefine: attemptCode(() => Reflect.defineProperty(namespace, "w" + tag, { value: 2, configurable: false }))
 	};
 }
 
@@ -151,7 +165,7 @@ export function defineOnKept(namespace, tag) {
  */
 export function deleteOnKept(namespace, tag) {
 	return {
-		deleted: attempt(() => Reflect.deleteProperty(namespace, "z" + tag)),
-		read: attempt(() => namespace["z" + tag])
+		deleted: attemptCode(() => Reflect.deleteProperty(namespace, "z" + tag)),
+		read: attemptCode(() => namespace["z" + tag])
 	};
 }

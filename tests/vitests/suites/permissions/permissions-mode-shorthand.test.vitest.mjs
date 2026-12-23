@@ -78,7 +78,7 @@ describe.each(CONFIGS)("permissions as a bare mode string (#765) — $mode / $ru
 		expect(shorthandMode).toBe(modeName);
 		expect(api.slothlet.permissions.control.mode()).toBe(modeName);
 		expect(shorthandWrite).toBe(writeNamespace());
-		expect(shorthandWrite).toBe(modeName === "disabled" ? "done" : "PERMISSION_DENIED");
+		expect(shorthandWrite).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
 	});
 
 	it.each(["unknown", "ON", 1])("%j is not a mode and is rejected", async (bad) => {

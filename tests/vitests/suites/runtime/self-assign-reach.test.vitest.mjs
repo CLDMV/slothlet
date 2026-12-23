@@ -394,21 +394,21 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 			api.victim.v.Account.prototype.namespace = api.slothlet;
 			try {
 				// The built-in write rules keep the namespace from module code with the permission system on or off.
-				expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.changeStoredNamespace())).toBe("PERMISSION_DENIED");
+				expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.changeStoredNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
 				expect(api.slothlet.planted).toBeUndefined();
 			} finally {
 				delete api.victim.v.Account.prototype.namespace;
 			}
 		});
 
-		it.runIf(off)("leaves the framework namespace stored on another module's class to a module with the system disabled", async () => {
+		it.runIf(off)("refuses a module the framework namespace stored on another module's class with the system disabled", async () => {
 			const api = await slothlet({ base: apiPart(FIXTURE), mode, runtime, silent: true, permissions: { mode: "disabled" } });
 			instances.push(api);
 			await api.slothlet.api.add("victim", apiPart(FIXTURE, "victim"), { id: "victim" });
 			await api.slothlet.api.add("guest", apiPart(FIXTURE, "guest"), { id: "guest" });
 			api.victim.v.Account.prototype.namespace = api.slothlet;
-			expect(api.guest.x.changeStoredNamespace()).toBe("done");
-			expect(api.slothlet.planted).toBe(1);
+			expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.changeStoredNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+			expect(api.slothlet.planted).toBeUndefined();
 		});
 
 		it("hands the host, inside a run() it opened, the run's own copy of a module's class prototype", async () => {

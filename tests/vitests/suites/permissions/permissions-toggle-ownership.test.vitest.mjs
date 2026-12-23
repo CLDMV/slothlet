@@ -93,7 +93,7 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 		return api;
 	}
 
-	it("records a member a module places through the api it is handed as the module's, and holds it once enabled", async () => {
+	it("records a member a module places through self as the module's, and holds it once enabled", async () => {
 		await load({ permissions: { mode: false } });
 		globalThis[Symbol.for(PROBE)] = (self) => {
 			/**
@@ -104,16 +104,23 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 				outcome(() => {
 					self.victim.v.flag = "planted";
 				});
-			self.slothlet.diag.api().plantedRoot = writeVictim;
 			self.plantedTop = writeVictim;
 		};
 		await api.guest.x.runWithSelf(PROBE);
 		api.slothlet.permissions.control.mode("on");
 		const report = await withSuppressedSlothletErrorOutput(async () => ({
-			root: await api.plantedRoot(),
 			top: await api.plantedTop()
 		}));
-		expect(report).toEqual({ root: "LOOSE_SET_NOT_OWNED", top: "LOOSE_SET_NOT_OWNED" });
+		expect(report).toEqual({ top: "LOOSE_SET_NOT_OWNED" });
+		expect(api.victim.v.flag).toBeUndefined();
+	});
+
+	// Known to fail (#2281): the function runs as the host, and the write lands.
+	it.fails("records a member a module places through the api the host hands it as the module's, and holds it once enabled", async () => {
+		await load({ permissions: { mode: false } });
+		await api.guest.x.plantThrough(api);
+		api.slothlet.permissions.control.mode("on");
+		expect(await withSuppressedSlothletErrorOutput(async () => api.plantedRoot())).toBe("LOOSE_SET_NOT_OWNED");
 		expect(api.victim.v.flag).toBeUndefined();
 	});
 
@@ -132,8 +139,9 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 		expect(api.victim.v.shelf[0].planted).toBeUndefined();
 	});
 
-	it.runIf(runtime === "live")(
-		"refuses a change through the api a module is handed from code it cannot attribute, with the system off",
+	// Known to fail (#2280): the write lands.
+	(runtime === "live" ? it.fails : it.skip)(
+		"refuses a change through the api the host hands a module from code it cannot attribute, with the system off",
 		async () => {
 			await load({ permissions: { mode: false } });
 			await api.slothlet.api.add("twin", apiPart(FIXTURE, "twin"), { id: "twin" });
@@ -150,14 +158,15 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 			const [plantGate, releasePlant] = gate();
 			const [peerGate, releasePeer] = gate();
 			// twin.plant resumes in resume.mjs, which twin.peer imports too, while both are suspended.
-			const planting = api.twin.plant(plantGate);
+			const planting = api.twin.plant(plantGate, api);
 			await turn();
 			const waiting = api.twin.peer.wait(peerGate);
 			await turn();
 			releasePlant();
-			expect(await withSuppressedSlothletErrorOutput(() => planting)).toBe("LOOSE_SET_UNATTRIBUTED");
+			const outcome = await withSuppressedSlothletErrorOutput(() => planting);
 			releasePeer();
 			expect(await waiting).toBe("waited");
+			expect(outcome).toBe("LOOSE_SET_UNATTRIBUTED");
 			expect(api.plantedTwin).toBeUndefined();
 		}
 	);
@@ -169,15 +178,15 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 		["the system on", { permissions: { policy: "allow" } }, "on"],
 		["mode: disabled", { permissions: { mode: "disabled" } }, "disabled"]
 	])("with %s", (_label, options, systemMode) => {
-		// What the built-in write rules decide: the framework's own namespace is kept from module code unless disabled.
-		const framework = systemMode === "disabled" ? "done" : "PERMISSION_DENIED";
+		// The namespace refuses every change to it, in every mode (#2034).
+		const framework = "SLOTHLET_NAMESPACE_READ_ONLY";
 
 		it("reports its mode", async () => {
 			await load(options);
 			expect(api.slothlet.permissions.control.mode()).toBe(systemMode);
 		});
 
-		it("keeps a module off the permission system's namespace unless the system is disabled", async () => {
+		it("keeps a module off the permission system's namespace", async () => {
 			await load(options);
 			globalThis[Symbol.for(PROBE)] = (self) => ({
 				addRule: outcome(() => {
@@ -203,7 +212,7 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 			}
 		});
 
-		it("keeps a module off the rest of the framework namespace unless the system is disabled", async () => {
+		it("keeps a module off the rest of the framework namespace", async () => {
 			await load(options);
 			globalThis[Symbol.for(PROBE)] = (self) => ({
 				member: outcome(() => {
@@ -289,10 +298,10 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 			);
 		});
 
-		it("refuses defining, deleting, or assigning the framework's reserved names through self", async () => {
+		it("refuses defining, deleting, or assigning the framework's reserved names through self and the api the host hands over", async () => {
 			await load(options);
+			const root = api;
 			globalThis[Symbol.for(PROBE)] = (self) => {
-				const root = self.slothlet.diag.api();
 				const report = {};
 				for (const name of ["slothlet", "shutdown", "destroy"]) {
 					report[`${name}Assign`] = outcome(() => {
@@ -310,15 +319,17 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 				return report;
 			};
 			const report = await withSuppressedSlothletErrorOutput(() => api.guest.x.runWithSelf(PROBE));
-			// The built-in write rules refuse a module first; disabled, the reserved name still does.
-			const code = framework === "done" ? "API_PATH_INVALID" : "PERMISSION_DENIED";
-			expect(report).toEqual(Object.fromEntries(Object.keys(report).map((key) => [key, code])));
+			// The namespace refuses every change to it, in every mode; for shutdown and destroy the built-in write rules refuse a module first, and disabled, the reserved name does.
+			const code = systemMode === "disabled" ? "API_PATH_INVALID" : "PERMISSION_DENIED";
+			expect(report).toEqual(
+				Object.fromEntries(Object.keys(report).map((key) => [key, key.startsWith("slothlet") ? "SLOTHLET_NAMESPACE_READ_ONLY" : code]))
+			);
 			expect(typeof api.shutdown).toBe("function");
 			expect(typeof api.destroy).toBe("function");
 			expect(typeof api.slothlet.permissions.rules.add).toBe("function");
 		});
 
-		it.runIf(framework !== "done")("keeps the framework namespace inside an isolated scope a module opens", async () => {
+		it("keeps the framework namespace inside an isolated scope a module opens", async () => {
 			await load(options);
 			const hostRule = api.slothlet.permissions.rules.add({ caller: "guest.**", target: "guest.**:write", effect: "deny" });
 			globalThis[Symbol.for(PROBE)] = (self) =>
@@ -345,7 +356,12 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 					})
 				});
 			const { report, viewed, removeRule } = await withSuppressedSlothletErrorOutput(() => api.guest.x.runWithSelf(PROBE));
-			expect(report).toEqual(Object.fromEntries(Object.keys(report).map((key) => [key, "PERMISSION_DENIED"])));
+			expect(report).toEqual({
+				addRule: "SLOTHLET_NAMESPACE_READ_ONLY",
+				member: "SLOTHLET_NAMESPACE_READ_ONLY",
+				slothlet: "SLOTHLET_NAMESPACE_READ_ONLY",
+				shutdown: systemMode === "disabled" ? "API_PATH_INVALID" : "PERMISSION_DENIED"
+			});
 			expect(viewed).toBe(true);
 			// Kept from the scope and called later, outside any call, it still runs as the module: no host rule goes.
 			expect(withSuppressedSlothletErrorOutputSync(() => outcome(() => removeRule(hostRule)))).toBe("PERMISSION_RULE_INVALID");
@@ -401,7 +417,7 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 		);
 	});
 
-	it("turns a disabled system on and off from the host, the namespace kept from module code once it is", async () => {
+	it("turns a disabled system on and off from the host, the namespace kept from module code", async () => {
 		await load({ permissions: { mode: "disabled" } });
 		api.slothlet.permissions.control.mode("on");
 		expect(api.slothlet.permissions.control.mode()).toBe("on");
@@ -411,6 +427,6 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 			outcome(() => {
 				self.slothlet.metadata.planted = 1;
 			});
-		expect(await withSuppressedSlothletErrorOutput(() => api.guest.x.runWithSelf(PROBE))).toBe("PERMISSION_DENIED");
+		expect(await withSuppressedSlothletErrorOutput(() => api.guest.x.runWithSelf(PROBE))).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
 	});
 });

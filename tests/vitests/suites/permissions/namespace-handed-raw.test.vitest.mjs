@@ -17,11 +17,12 @@
  * @fileoverview The framework's namespace stays the framework's when the host hands it to a module as it holds it.
  *
  * @description
- * A module reading `self.slothlet` is handed a view that refuses its changes. A module can also come to hold the
+ * `api.slothlet` is read-only: every change to it, by the host or by module code, is refused with
+ * `SLOTHLET_NAMESPACE_READ_ONLY`, in every permissions mode (on, off and disabled). A module can come to hold the
  * namespace the host holds: passed as an argument, inside plain data, or stored on an object of the module's the
- * module then holds as itself (a class's prototype, say). The built-in write rules keep module code from changing it
- * however it reached it, with the permission system on or off; only `mode: "disabled"` leaves it open, and a host
- * rule lifts a rule for the callers it names. Checked in eager and lazy mode, async and live runtime.
+ * module then holds as itself (a class's prototype, say). However it reached it, a change through it is refused,
+ * and no host rule, manifest or permissions mode lifts that. A `:write` rule naming a namespace member that does not
+ * exist is refused when it is added. Checked in eager and lazy mode, async and live runtime.
  * @module tests/vitests/suites/permissions/namespace-handed-raw
  */
 
@@ -73,7 +74,7 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime
 			it("refuses every change a module makes to the namespace the host handed it", async () => {
 				const api = await load(options);
 				const { version } = api.slothlet;
-				expect(await api.holder.changeHanded(api.slothlet)).toEqual(every("PERMISSION_DENIED"));
+				expect(await api.holder.changeHanded(api.slothlet)).toEqual(every("SLOTHLET_NAMESPACE_READ_ONLY"));
 				expect(api.slothlet.planted).toBeUndefined();
 				expect(Object.hasOwn(api.slothlet, "defined")).toBe(false);
 				expect(api.slothlet.version).toBe(version);
@@ -86,29 +87,36 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime
 
 			it("refuses a change to the namespace held inside plain data the host handed it", async () => {
 				const api = await load(options);
-				expect(await api.holder.changeBoxed({ ns: api.slothlet })).toBe("PERMISSION_DENIED");
+				expect(await api.holder.changeBoxed({ ns: api.slothlet })).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
 				expect(api.slothlet.boxed).toBeUndefined();
 			});
 
-			it("lets the host change the namespace it holds", async () => {
+			it("refuses the host's change to the namespace it holds", async () => {
 				const api = await load(options);
-				api.slothlet.hostOwn = 1;
-				expect(api.slothlet.hostOwn).toBe(1);
-				delete api.slothlet.hostOwn;
+				expect(() => {
+					api.slothlet.hostOwn = 1;
+				}).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
 				expect(api.slothlet.hostOwn).toBeUndefined();
+				expect(() => {
+					delete api.slothlet.version;
+				}).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
+				expect(typeof api.slothlet.version).toBe("string");
 			});
 		});
 
-		it("lets a host rule lift the built-in rule for the module it names", async () => {
-			const api = await load({ permissions: { rules: [{ caller: "holder.**", target: "slothlet.planted:write", effect: "allow" }] } });
-			expect(await api.holder.changeHanded(api.slothlet)).toEqual({ ...every("PERMISSION_DENIED"), assign: "done" });
-			expect(api.slothlet.planted).toBe(1);
+		it("grants no write through a host rule naming a namespace member that is not there", async () => {
+			await expect(
+				load({ permissions: { rules: [{ caller: "holder.**", target: "slothlet.planted:write", effect: "allow" }] } })
+			).rejects.toMatchObject({ code: "PERMISSION_RULE_UNKNOWN_TARGET" });
+			const api = await load({});
+			expect(await api.holder.changeHanded(api.slothlet)).toEqual(every("SLOTHLET_NAMESPACE_READ_ONLY"));
+			expect(api.slothlet.planted).toBeUndefined();
 		});
 
-		it("leaves the namespace to a module with the permission system disabled", async () => {
+		it("refuses the namespace to a module with the permission system disabled", async () => {
 			const api = await load({ permissions: { mode: "disabled" } });
-			expect(await api.holder.changeBoxed({ ns: api.slothlet })).toBe("done");
-			expect(api.slothlet.boxed).toBe(1);
+			expect(await api.holder.changeBoxed({ ns: api.slothlet })).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+			expect(api.slothlet.boxed).toBeUndefined();
 		});
 	}
 );

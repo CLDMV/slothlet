@@ -93,14 +93,14 @@ describe.each(CONFIGS)("The permission manager reads the normalised permissions 
 			expect(rawMode).toBe(modeName);
 			expect(api.slothlet.permissions.control.mode()).toBe(modeName);
 			expect(rawWrite).toBe(writeNamespace());
-			expect(rawWrite).toBe(modeName === "disabled" ? "done" : "PERMISSION_DENIED");
+			expect(rawWrite).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
 		});
 
 		it("keeps the normalised section across a reload", async () => {
 			await load({ audit: true, mode: "on" }, attribution);
 			await api.slothlet.reload();
 			expect(api.slothlet.permissions.control.mode()).toBe("on");
-			expect(writeNamespace()).toBe("PERMISSION_DENIED");
+			expect(writeNamespace()).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
 		});
 	});
 

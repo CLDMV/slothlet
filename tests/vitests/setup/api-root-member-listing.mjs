@@ -23,7 +23,7 @@
  * holds has a twin one level down: a folder, a file of named exports, a function, a file's default object, a file's
  * default primitive of every kind, and for the function roots the root file's named primitives of every kind, an object
  * of data and a function. A `reader` module the rules name and an `open` module they do not list and read both through
- * `self`, the `self` they kept at load, and `self.slothlet.diag.api()`, under the same rule written for the root's
+ * `self` and the `self` they kept at load (`self.slothlet.diag` answers host code only), under the same rule written for the root's
  * member and for its twin. The expected answers are the twin's, and for the host, and for a module no rule names,
  * the whole listing; a file's primitive default reads as the plain module's default export. Eager and lazy mode, the
  * async and live runtime, both attributions, and the permission system off and disabled.
@@ -191,12 +191,12 @@ async function expectTwin(api, who, members, routes = ["self"]) {
 	for (const member of [...members, "reader", "open"]) {
 		expect(await api[who].settle(member), `${who} awaits ${member}`).toEqual(await api[who].settle(`zz.${member}`));
 	}
-	// What self.slothlet.diag.describe() lists of the root, and hands over, is what the module's own listing of it gives.
-	const { keys, all } = await api[who].describe();
-	const listed = await api[who].list("");
-	expect([...keys].sort()).toEqual(listed.ownKeys);
-	expect(all.map(([key]) => key).sort()).toEqual(listed.ownKeys);
-	expect(all.filter(([key]) => listed.keys.includes(key))).toEqual(listed.entries);
+	// self.slothlet.diag isn't there for a module, so it has no describe() and no diag.api(). The host's describe() lists what the api does.
+	expect(await api[who].describe()).toEqual({ keys: { threw: "TypeError" }, all: { threw: "TypeError" } });
+	await expect((async () => api[who].list("", "api"))()).rejects.toThrow(TypeError);
+	const names = (listed) => listed.filter((name) => [...members, "reader", "open", "zz"].includes(name)).sort();
+	expect(names(api.slothlet.diag.describe())).toContain("reader");
+	expect(names(api.slothlet.diag.describe())).toEqual(names(Reflect.ownKeys(api)));
 }
 
 /**
@@ -238,7 +238,7 @@ export function describeApiRootMemberListing({ roots, modes = MODES, runtimes = 
 					}
 				});
 				// Every route for the rule sets that refuse the most; `self` alone for the rest.
-				const routes = set.everyRoute ? ["self", "kept", "api"] : ["self"];
+				const routes = set.everyRoute ? ["self", "kept"] : ["self"];
 				await expectTwin(api, "reader", members, routes);
 				await expectTwin(api, "open", members, routes);
 				// A module no rule names, and the host, are given the whole listing, as at any other node.

@@ -220,21 +220,29 @@ describe.each(CONFIGS)("Permissions > module code in a host flow ($runtime, $mod
 			}
 		};
 
-		it("keeps the host's authority inside a partial scope, and its write persists", async () => {
+		it("keeps the host's authority inside a partial scope: its write persists, and the namespace refuses it", async () => {
 			api = (await make(config)).api;
 			for (const flowName of ["partial"]) {
 				const mark = `host:${flowName}`;
 				const outcome = await FLOWS[flowName](api, () => hostWrite(mark));
-				expect({ flowName, outcome, landed: landed(api, target) }).toEqual({ flowName, outcome: "ok", landed: mark });
+				expect({ flowName, outcome, landed: landed(api, target) }).toEqual(
+					target === "ns"
+						? { flowName, outcome: "SLOTHLET_NAMESPACE_READ_ONLY", landed: undefined }
+						: { flowName, outcome: "ok", landed: mark }
+				);
 			}
 		});
 
-		it("keeps the host's authority inside a full scope and run(), and its write stays in the flow", async () => {
+		it("keeps the host's authority inside a full scope and run(): its write stays in the flow, and the namespace refuses it", async () => {
 			api = (await make(config)).api;
 			for (const flowName of ["full", "run"]) {
 				const before = landed(api, target);
 				const inside = await FLOWS[flowName](api, () => hostWrite(`host:${flowName}`));
-				expect({ flowName, inside, landed: landed(api, target) }).toEqual({ flowName, inside: "ok", landed: before });
+				expect({ flowName, inside, landed: landed(api, target) }).toEqual({
+					flowName,
+					inside: target === "ns" ? "SLOTHLET_NAMESPACE_READ_ONLY" : "ok",
+					landed: before
+				});
 			}
 		});
 	});

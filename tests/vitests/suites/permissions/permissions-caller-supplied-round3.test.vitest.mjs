@@ -156,7 +156,7 @@ describe.each(getMatrixConfigs())("Permissions > caller-supplied code, third rou
 	});
 });
 
-// With the permission system disabled: off still keeps module code from changing the framework's own namespace.
+// With the permission system disabled, the namespace stays read-only: a freeze of one of its functions, and a delete of its prototype, are refused with SLOTHLET_NAMESPACE_READ_ONLY, for the module and for the host alike.
 describe.each(getMatrixConfigs())(
 	"Permissions disabled > a slothlet function a module reads behaves as plain JavaScript (#597) > $name",
 	({ config }) => {
@@ -168,7 +168,7 @@ describe.each(getMatrixConfigs())(
 		});
 
 		it.each(["context.scope", "event.on", "pin", "pin.caller", "metadata.caller"])(
-			"%s: in, delete, freeze and reads after a freeze report as on the host's function",
+			"%s: in, delete and freeze report as on the host's function, and a change is refused",
 			async (name) => {
 				api = await slothlet({ ...config, base: path.join(DIR, "base"), permissions: { mode: "disabled" } });
 				await api.slothlet.api.add("callee", path.join(DIR, "callee"), { id: "callee-mod" });
@@ -177,7 +177,13 @@ describe.each(getMatrixConfigs())(
 				api = await slothlet({ ...config, base: path.join(DIR, "base"), permissions: { mode: "disabled" } });
 				const plain = shapeOf(name.split(".").reduce((node, key) => node[key], api.slothlet));
 				expect(read).toEqual(plain);
-				expect(JSON.stringify(read)).not.toContain("threw");
+				// Only the two changes are refused; every other outcome (reads, `in`, key lists, the state after) is a value.
+				expect(read.freeze).toEqual({ threw: "SLOTHLET_NAMESPACE_READ_ONLY" });
+				expect(read.deletePrototype).toEqual({ threw: "SLOTHLET_NAMESPACE_READ_ONLY" });
+				const rest = { ...read };
+				delete rest.freeze;
+				delete rest.deletePrototype;
+				expect(JSON.stringify(rest)).not.toContain("threw");
 			}
 		);
 	}

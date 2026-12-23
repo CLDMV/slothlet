@@ -1551,3 +1551,37 @@ export function keepEachVictimData() {
 		members: kept.members.size
 	});
 }
+
+/**
+ * Put a function on the api the host hands over, as `plantedRoot`: called later, it writes into the victim's subtree.
+ * @param {object} root - The api, as the host hands it over.
+ * @returns {void}
+ * @example
+ * plantThrough(api); // api.plantedRoot() then writes victim.v.flag
+ */
+export function plantThrough(root) {
+	root.plantedRoot = () => {
+		try {
+			self.victim.v.flag = "planted";
+			return "done";
+		} catch (error) {
+			return error.code;
+		}
+	};
+}
+
+/**
+ * Put a member on the api's `shutdown` function, which the built-in write rules keep from modules.
+ * @param {*} value - The value.
+ * @returns {string} `"done"`, or the refusal's code.
+ * @example
+ * writeShutdownNote(1); // "PERMISSION_DENIED" unless a rule on `shutdown.**:write` allows it
+ */
+export function writeShutdownNote(value) {
+	try {
+		self.shutdown.note = value;
+		return "done";
+	} catch (error) {
+		return error.code;
+	}
+}

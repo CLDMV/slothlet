@@ -113,7 +113,7 @@ describe.each(CONFIGS)("module mounts and rule reach (#625) — $mode / $runtime
 		it("refuses mounting at the framework namespace", async () => {
 			await load();
 			expect(await withSuppressedSlothletErrorOutput(() => api.guest.x.addAt("slothlet.evil", GUEST, { id: "evil" }))).toBe(
-				"PERMISSION_DENIED"
+				"API_PATH_INVALID"
 			);
 		});
 

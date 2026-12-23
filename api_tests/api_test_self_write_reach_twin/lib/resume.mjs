@@ -34,13 +34,13 @@ export async function later(gate) {
 }
 
 /**
- * Keep the api this module is handed, wait on the gate, then place a function in it from this shared file, where
+ * Keep the api the host hands this module, wait on the gate, then place a function in it from this shared file, where
  * the live runtime cannot attribute the code to one api path. The function writes into the victim's subtree.
  * @param {Promise<void>} gate - Released by the test.
+ * @param {object} root - The api, as the host hands it over.
  * @returns {Promise<string>} `"planted"` when the function was placed, else the refusal's code.
  */
-export async function plantLater(gate) {
-	const root = self.slothlet.diag.api();
+export async function plantLater(gate, root) {
 	await gate;
 	try {
 		root.plantedTwin = function plantedTwin() {

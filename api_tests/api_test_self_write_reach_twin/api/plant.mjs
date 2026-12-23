@@ -17,12 +17,13 @@
 import { plantLater } from "../lib/resume.mjs";
 
 /**
- * Place a function through the api this module is handed, from the shared file, once the gate opens.
+ * Place a function through the api the host hands this module, from the shared file, once the gate opens.
  * @param {Promise<void>} gate - Released by the test.
+ * @param {object} root - The api, as the host hands it over.
  * @returns {Promise<string>} What {@link plantLater} reports.
  * @example
- * await plant(gate); // "LOOSE_SET_UNATTRIBUTED" while twin.peer is suspended too
+ * await plant(gate, api); // "LOOSE_SET_UNATTRIBUTED" while twin.peer is suspended too
  */
-export function plant(gate) {
-	return plantLater(gate);
+export function plant(gate, root) {
+	return plantLater(gate, root);
 }

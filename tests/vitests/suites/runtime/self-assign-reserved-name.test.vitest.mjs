@@ -44,7 +44,7 @@ describe("self.<reservedName> = ... (normalizeApiPath gate)", () => {
 			withSuppressedSlothletErrorOutputSync(() => {
 				expect(() => {
 					self.slothlet = "evil";
-				}).toThrow(/API_PATH_INVALID|RESERVED_NAME/);
+				}).toThrow(/SLOTHLET_NAMESPACE_READ_ONLY/);
 			});
 		});
 

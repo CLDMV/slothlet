@@ -111,7 +111,7 @@ export const callReadVersion = () => self.slothlet.version;
  * raw unproxied slothlet namespaces.
  *
  * @param {object} rule - Permission rule to register.
- * @returns {string} Registered rule ID.
+ * @returns {string} Registered rule ID, or `"absent"` when the caller may not read `add` and its descriptor is not there.
  * @example
  * api.controlCaller.callAddRuleViaDescriptorBypass({ caller: "**", target: "db.**", effect: "deny" });
  */
@@ -120,7 +120,7 @@ export const callAddRuleViaDescriptorBypass = (rule) => {
 	const permissionsNamespace = permissionsDescriptor?.value;
 	const rulesNamespace = Reflect.getOwnPropertyDescriptor(permissionsNamespace, "rules")?.value;
 	const addRuleDescriptor = Reflect.getOwnPropertyDescriptor(rulesNamespace, "add");
-	return addRuleDescriptor.value(rule);
+	return addRuleDescriptor === undefined ? "absent" : addRuleDescriptor.value(rule);
 };
 
 /**

@@ -117,31 +117,21 @@ describe.each(Object.keys(SETUPS))("self.slothlet as a module lists and inspects
 			await build();
 			// A member the module may not read at all (`permissions.control` while the system is on) is refused as a read.
 			if (!api.reader.reaches(path)) return;
-			// The environment snapshot is frozen, so its listing has to hold every variable: one a rule denies the module is
-			// refused, as reading it is.
-			if (path === "slothlet.env" && setup.deniesMarker) {
-				expect(api.reader.list(path)).toEqual({
-					keys: "THROW PERMISSION_DENIED",
-					entries: "THROW PERMISSION_DENIED",
-					spread: "THROW PERMISSION_DENIED"
-				});
-				return;
-			}
-			const readable = api.reader.readable(path, Object.keys(at(api, path)));
+			// A module reads `slothlet.diag` as `undefined`, so its read doesn't throw, and no listing names it.
+			const readable = api.reader.readable(path, Object.keys(at(api, path))).filter((key) => path !== "slothlet" || key !== "diag");
 			const { keys, entries, spread } = api.reader.list(path);
 			expect(keys).toEqual(readable);
 			expect(entries).toEqual(readable);
 			expect(spread).toEqual(readable);
 			if (path === "slothlet.env") expect(readable.includes(MARKER_NAME)).toBe(!setup.deniesMarker);
-			if (path === "slothlet") expect(readable.includes("diag")).toBe(!setup.deniesDiag);
+			if (path === "slothlet") expect(api.reader.absent(path, "diag")).toBe("undefined");
 		});
 
 		it.each(PATHS)("shows %s through util.inspect as the members it lists, and nothing it may not read", async (path) => {
 			await build();
 			if (!api.reader.reaches(path)) return;
 			const listed = api.reader.list(path).keys;
-			// The frozen environment snapshot's listing is refused under a rule on one of its variables; it shows the rest.
-			const keys = Array.isArray(listed) ? listed : api.reader.readable(path, Object.keys(at(api, path)));
+			const keys = listed;
 			for (const options of [{ depth: 0 }, { depth: 3 }, { depth: 3, showProxy: true }, { depth: 3, showHidden: true }]) {
 				const text = api.reader.shown(path, { ...options, compact: false });
 				expect(text.startsWith("THROW"), `${JSON.stringify(options)}: ${text}`).toBe(false);
@@ -158,14 +148,11 @@ describe.each(Object.keys(SETUPS))("self.slothlet as a module lists and inspects
 			for (const name of ["$$typeof", "0", "notAMember"]) expect(api.reader.absent(path, name), name).toBe("undefined");
 		});
 
-		it.each(PATHS.filter((path) => path !== "slothlet.env"))(
-			"reads a name %s inherits from Object.prototype as plain JS does",
-			async (path) => {
-				await build();
-				if (!api.reader.reaches(path)) return;
-				for (const name of ["constructor", "toString", "hasOwnProperty"]) expect(api.reader.inherited(path, name), name).toBe(true);
-			}
-		);
+		it.each(PATHS)("reads a name %s inherits from Object.prototype as plain JS does", async (path) => {
+			await build();
+			if (!api.reader.reaches(path)) return;
+			for (const name of ["constructor", "toString", "hasOwnProperty"]) expect(api.reader.inherited(path, name), name).toBe(true);
+		});
 
 		it("shows a module the environment variables it may read", async () => {
 			await build();

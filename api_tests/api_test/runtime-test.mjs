@@ -108,7 +108,7 @@ export function verifyRuntime() {
 		results.contextTest.error = error.message;
 	}
 
-	// Test 3: Reference availability (accessed via self.slothlet.diag.reference)
+	// Test 3: Reference availability (self.slothlet.diag is for host code only, so a module reads it as undefined)
 	try {
 		const referenceData = self?.slothlet?.diag?.reference || {};
 		results.referenceTest.data = referenceData;
@@ -122,7 +122,7 @@ export function verifyRuntime() {
 		results.referenceTest.error = error.message;
 	}
 
-	// Test 4: Runtime type detection using instanceId availability (accessed via self.slothlet.diag.inspect().instance)
+	// Test 4: Runtime type detection using instanceId availability (accessed via self.slothlet.instance.id)
 	try {
 		// Try to access instanceId and detect if it's really available
 		let instanceIdValue = "undefined";
@@ -130,8 +130,8 @@ export function verifyRuntime() {
 
 		try {
 			// Try to coerce instanceId to string to see if it exists
-			const diagData = self?.slothlet?.diag?.inspect ? self.slothlet.diag.inspect() : null;
-			instanceIdValue = diagData?.instance ? String(diagData.instance) : "undefined";
+			const id = self?.slothlet?.instance?.id;
+			instanceIdValue = id ? String(id) : "undefined";
 			// Check if it's actually available (not "undefined" or empty proxy)
 			hasInstanceId = instanceIdValue && instanceIdValue !== "undefined" && instanceIdValue !== "" && instanceIdValue !== "null";
 		} catch (_) {

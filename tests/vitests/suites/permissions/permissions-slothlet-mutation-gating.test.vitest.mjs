@@ -67,18 +67,14 @@ describe.each(getMatrixConfigs())("Permissions > Slothlet Mutation Gating > $nam
 			}
 		});
 
-		await withSuppressedSlothletErrorOutput(async () => {
-			try {
-				await api.controlCaller.callAddRuleViaDescriptorBypass({
-					caller: "controlCaller.**",
-					target: "payments.**",
-					effect: "deny"
-				});
-				expect.unreachable("Should have thrown PERMISSION_DENIED");
-			} catch (err) {
-				expect(err.message).toContain("PERMISSION_DENIED");
-			}
-		});
+		// The caller may not read `add`, so its descriptor is described as for a name that is not there.
+		expect(
+			await api.controlCaller.callAddRuleViaDescriptorBypass({
+				caller: "controlCaller.**",
+				target: "payments.**",
+				effect: "deny"
+			})
+		).toBe("absent");
 
 		const paymentRules = api.slothlet.permissions.global.rules.path("payments.charge.process");
 		const injected = paymentRules.find(

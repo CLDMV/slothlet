@@ -53,10 +53,13 @@ describe.each(getBrowserMatrixConfigs())("Browser Mode > env snapshot > $name", 
 		api = null;
 	});
 
-	it("api.slothlet.env is defined and frozen", async () => {
+	it("api.slothlet.env is defined and read-only", async () => {
 		api = await slothlet(browserCfg(config));
 		expect(api.slothlet.env).toBeDefined();
-		expect(Object.isFrozen(api.slothlet.env)).toBe(true);
+		expect(Object.isFrozen(api.slothlet.env)).toBe(false);
+		expect(() => {
+			api.slothlet.env.NODE_ENV = "x";
+		}).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
 	});
 
 	it("api.slothlet.env is empty in browser mode (no Node env leakage)", async () => {
