@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T20:56:47-08:00 (1797915407)
+ *	@Last modified time: 2026-12-22T18:47:25-08:00 (1797994045)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -423,3 +423,61 @@ describe.each(CONFIGS)("a node stored under a key in a run is a reference to it 
 		});
 	});
 });
+
+const PERMISSION_CONFIGS = [];
+for (const mode of ["eager", "lazy"]) {
+	for (const runtime of ["async", "live"]) {
+		for (const enforced of [true, false]) PERMISSION_CONFIGS.push({ mode, runtime, enforced });
+	}
+}
+
+describe.each(PERMISSION_CONFIGS)(
+	"a write through a stored node is checked at the node's own path — $mode / $runtime / rules enforced $enforced",
+	({ mode, runtime, enforced }) => {
+		let api;
+
+		afterEach(async () => {
+			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+			api = null;
+		});
+
+		/**
+		 * Load the fixture with one deny, every folder loaded; with the rules not enforced the same deny is in the config.
+		 * @param {string} target - The target the deny covers.
+		 * @returns {Promise<void>} Resolves once loaded.
+		 */
+		async function load(target) {
+			const rules = denying("writer.**", target);
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				permissions: enforced ? rules : { ...rules, mode: "off" }
+			});
+			await api.data.raw();
+			await api.twin.raw();
+			await api.writer.ready();
+		}
+
+		for (const nested of [false, true]) {
+			const where = nested ? "in a run opened inside a run" : "in a run";
+
+			it(`${where}, a write through a key is refused where the node's path is denied, after the path was given another value`, async () => {
+				await load("data.box.top:write");
+				const seen = await api.writer.replaced(nested);
+				expect(seen.swap).toEqual({ ok: true, value: true });
+				expect(seen.written).toEqual(enforced ? { ok: false, code: "PERMISSION_DENIED" } : { ok: true, value: 3 });
+				expect(await api.data.raw()).toBe(START.box);
+			});
+
+			it(`${where}, a write through a key is allowed where only the key's own path is denied`, async () => {
+				await load("x.top:write");
+				const seen = await api.writer.replaced(nested);
+				expect(seen.swap).toEqual({ ok: true, value: true });
+				expect(seen.written).toEqual({ ok: true, value: 3 });
+				expect(await api.data.raw()).toBe(START.box);
+			});
+		}
+	}
+);

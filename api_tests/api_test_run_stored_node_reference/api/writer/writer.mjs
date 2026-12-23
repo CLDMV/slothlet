@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T20:56:47-08:00 (1797915407)
+ *	@Last modified time: 2026-12-22T18:47:27-08:00 (1797994047)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -148,4 +148,27 @@ export async function peek(v) {
 		direct: await attempt(() => v.data.box.inner.n),
 		stored: await attempt(() => v.x.inner.n)
 	};
+}
+
+/**
+ * In a run of its own, or of one opened inside another, store the data node under a key, give the node's path another
+ * value, and write `top` below the stored node through the key.
+ * @param {boolean} [nested] - Whether the run is opened inside another.
+ * @returns {Promise<{swap: object, written: object}>} The outcome of the replacement and of the write.
+ */
+export async function replaced(nested = false) {
+	const steps = async (v) => {
+		v.x = v.data.box;
+		const swap = await attempt(() => {
+			v.data.box = { inner: { n: 1 } };
+			return true;
+		});
+		const written = await attempt(() => {
+			v.x.top = 3;
+			return v.x.top;
+		});
+		return { swap, written };
+	};
+	if (nested) return self.slothlet.context.run.self({}, () => self.slothlet.context.run.self({}, steps));
+	return self.slothlet.context.run.self({}, steps);
 }
