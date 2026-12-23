@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T11:28:05-08:00 (1798054085)
+ *	@Last modified time: 2026-12-23T13:50:49-08:00 (1798062649)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -651,6 +651,14 @@ class Slothlet {
 	#endedWaiters = null;
 
 	/**
+	 * The `materialize.wait()` calls still pending, as `#endedWaiters` holds the calls. Kept apart because a load that
+	 * finishes (a reload, a restart, a run's own tree) settles no wait: each stays the shutdown's to reject until
+	 * everything has loaded.
+	 * @type {Set<{promise: Promise<*>, reject: function(Error): void}>}
+	 */
+	#pendingWaits = new Set();
+
+	/**
 	 * The token of the copy the instance has, once a `run()` / `scope()` recorded it (see {@link CURRENT_COPY}); null
 	 * until one does.
 	 * @type {{values: object|null}|null}
@@ -863,22 +871,27 @@ class Slothlet {
 	 * of hanging once the instance is gone (#1132). The registration is dropped once the wait it belongs to settles,
 	 * so the shutdown's rejections reach only the calls still waiting. A call registering on an instance already
 	 * gone (a real shutdown, not a restart, whose calls carry over) is rejected at once rather than left waiting.
-	 * @param {{promise: Promise<*>, reject: function(Error): void}} waiter - The waiting call: the promise it waits
-	 *   through and the rejection that settles it.
+	 * @param {{promise: Promise<*>, reject: function(Error): void, operation?: string[]}} waiter - The waiting call: the promise it waits
+	 *   through, the rejection that settles it and, when it is not a call, the operation an error names.
+	 * @param {boolean} [throughLoads=false] - Whether the wait outlives a load that finishes (`materialize.wait()`).
 	 * @returns {function(): void} Takes the registration back off, once the wait settles.
 	 * @internal
 	 */
-	___registerEndedWaiter(waiter) {
-		// An instance already gone for good rejects the call now: nothing would settle it otherwise. Unreachable
-		// through the api (a call on a shut-down instance is refused before the wrapper registers), kept so the
-		// registry cannot hold a wait no shutdown will ever settle.
-		/* v8 ignore if */
+	___registerEndedWaiter(waiter, throughLoads = false) {
+		// An instance already gone for good rejects the wait now: nothing would settle it otherwise. A
+		// `materialize.wait()` made through a kept reference after the end gets here.
 		if (this.#ended === true && this._restarting !== true) {
 			// ownThen, not the patch: the reaction only marks the rejection handled — no user code, no
 			// self/context/caller read.
 			ownThen(waiter.promise, undefined, () => {});
-			waiter.reject(new SlothletError("INSTANCE_SHUT_DOWN", { operation: ["slothlet", "api", "call"] }));
+			waiter.reject(new SlothletError("INSTANCE_SHUT_DOWN", { operation: waiter.operation ?? ["slothlet", "api", "call"] }));
 			return () => {};
+		}
+		if (throughLoads) {
+			SetMethods.add(this.#pendingWaits, waiter);
+			return () => {
+				SetMethods.delete(this.#pendingWaits, waiter);
+			};
 		}
 		let waiters = this.#endedWaiters;
 		if (waiters === null) waiters = this.#endedWaiters = new Set();
@@ -5113,19 +5126,21 @@ class Slothlet {
 		// will never finish it (#1132). A restart takes none of them: the calls it beat carry over and settle on the
 		// new copy, so only a shutdown that is going away for good takes the ones still waiting.
 		if (this._restarting !== true) {
-			const waiters = this.#endedWaiters;
+			const waiters = setToArray(this.#pendingWaits);
+			SetMethods.clear(this.#pendingWaits);
+			if (this.#endedWaiters !== null) for (const waiter of setValues(this.#endedWaiters)) listPush(waiters, waiter);
 			this.#endedWaiters = null;
-			if (waiters !== null) {
-				const ended = new SlothletError("INSTANCE_SHUT_DOWN", { operation: ["slothlet", "api", "call"] });
+			if (waiters.length > 0) {
 				// A snapshot of the set: a waiter's rejection can settle a chain whose own exit takes another
 				// registration off, and the shutdown judges the waits that were waiting when it began.
-				for (const waiter of setValues(waiters)) {
+				for (let index = 0; index < waiters.length; index++) {
+					const waiter = waiters[index];
 					// The rejection is the framework's own: it is marked handled as it is made, so a caller that never
 					// took the promise reports no unhandled rejection, and one that does still sees it.
 					// ownThen, not the patch: the reaction only marks the rejection handled — no user code, no
 					// self/context/caller read.
 					ownThen(waiter.promise, undefined, () => {});
-					waiter.reject(ended);
+					waiter.reject(new SlothletError("INSTANCE_SHUT_DOWN", { operation: waiter.operation ?? ["slothlet", "api", "call"] }));
 				}
 			}
 			settleQueuedStandInCalls(this);

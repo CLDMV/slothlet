@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T11:44:11-08:00 (1798055051)
+ *	@Last modified time: 2026-12-23T13:50:49-08:00 (1798062649)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -458,7 +458,7 @@ function refusedLoadsNamed(slothlet, operation, fn) {
 		[fn.name](...args) {
 			const run = Reflect.apply(fn, this, args);
 			const answer = ownThen(run, undefined, (error) => {
-				const operations = error?.code === "INSTANCE_SHUT_DOWN" ? error.details.operation : undefined;
+				const operations = error?.code === "INSTANCE_SHUT_DOWN" ? error.details?.operation : undefined;
 				if (operations?.[operations.length - 1] !== "load") throw error;
 				// Marked handled before it rejects, so a dropped call ends nothing; a caller that awaits it still gets it.
 				ownThen(answer, undefined, () => {});
@@ -2508,7 +2508,7 @@ export class ApiBuilder extends ComponentBase {
 					 * await api.slothlet.api.modules.add(["@org/a", "@org/b"], { concurrency: 2 });
 					 * await api.slothlet.api.modules.add({ discover: { prefix: "@org/" } });
 					 */
-					add: async function slothlet_modules_add(target, options) {
+					add: refusedLoadsNamed(slothlet, ["slothlet", "api", "modules", "add"], async function slothlet_modules_add(target, options) {
 						if (!config.api?.mutations?.add) {
 							throw new slothlet.SlothletError("API_MUTATION_DISABLED", { operation: ["slothlet", "api", "modules", "add"] });
 						}
@@ -2540,7 +2540,7 @@ export class ApiBuilder extends ComponentBase {
 						}
 						if (Arrays.isArray(target)) return manager.addModules(target, options, writer);
 						return manager.addModule(target, options, writer);
-					},
+					}),
 
 					/**
 					 * @param {string} name

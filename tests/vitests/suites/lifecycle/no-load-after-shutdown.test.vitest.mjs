@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T11:57:25-08:00 (1798055845)
+ *	@Last modified time: 2026-12-23T13:50:49-08:00 (1798062649)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,6 +27,7 @@
  */
 
 import path from "node:path";
+import { Worker } from "node:worker_threads";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
@@ -39,7 +40,33 @@ const HELD = path.join(ROOT, "held");
 
 const RAN = "globalThis.__ran2351?.push";
 
+// Awaits unloaded nodes through a run's view after the end, in a thread of its own: where the await never settles it spins
+// and fills the heap, and the thread is stopped instead of the test process.
+const WORKER = [
+	'import { workerData, parentPort } from "node:worker_threads";',
+	'import slothlet from "@cldmv/slothlet";',
+	"const { base, permissions } = workerData;",
+	'const api = await slothlet({ base, mode: "lazy", runtime: "async", silent: true, ...(permissions ? { permissions } : {}) });',
+	"await api.c.noop();",
+	"let open;",
+	"const gate = new Promise((resolve) => (open = resolve));",
+	"const run = api.slothlet.context.run.self({}, async (view) => {",
+	"\tawait gate;",
+	"\tconst settle = (read) => Promise.resolve().then(read).then((node) => typeof node, (error) => error.code);",
+	"\treturn {",
+	"\t\tfolder: await settle(() => view.ns),",
+	"\t\tother: await settle(() => view.tgt),",
+	"\t\tcallable: await settle(() => view.cf),",
+	"\t\tmember: await settle(() => view.ns.m)",
+	"\t};",
+	"});",
+	"await api.slothlet.shutdown();",
+	"open();",
+	"parentPort.postMessage(await run);"
+].join("\n");
+
 const FILES = {
+	[path.join(ROOT, "view-worker.mjs")]: WORKER + "\n",
 	[path.join(BASE, "ns", "m.mjs")]: `${RAN}("m");\nexport function value() {\n\treturn 2;\n}\n`,
 	[path.join(BASE, "tgt", "t.mjs")]: `${RAN}("t");\nexport function value() {\n\treturn 3;\n}\n`,
 	[path.join(BASE, "c", "c.mjs")]: [
@@ -112,7 +139,15 @@ describe.each([...configs("lazy"), ...configs("eager")])("no load after shutdown
 	 * @returns {Promise<object>} The api.
 	 */
 	async function make(extra = {}) {
-		const api = await slothlet({ base: BASE, mode, runtime, silent: true, ...(permissions ? { permissions } : {}), ...extra });
+		// Every import the instance starts is noted in the ran list, so a row sees a load that began even when its file has not run yet.
+		const loader = {
+			...extra.loader,
+			import: (url) => {
+				globalThis.__ran2351?.push(`import ${String(url).split("?")[0].split("/").pop()}`);
+				return import(url);
+			}
+		};
+		const api = await slothlet({ base: BASE, mode, runtime, silent: true, ...(permissions ? { permissions } : {}), ...extra, loader });
 		instances.push(api);
 		return api;
 	}
@@ -416,6 +451,67 @@ describe.each([...configs("lazy"), ...configs("eager")])("no load after shutdown
 		await expect(run).resolves.toEqual({ keys: [], call: "INSTANCE_SHUT_DOWN" });
 		await turns();
 		expect(ran).toEqual([]);
+	});
+
+	it.runIf(lazy).each([
+		["reload()", (api) => api.slothlet.reload()],
+		["restart()", (api) => api.slothlet.restart()],
+		["a run that gets a tree of its own", (api) => api.slothlet.context.run.self({}, (view) => view.slothlet.api.add("extra2", EXTRA))]
+	])("materialize.wait() pending over %s is rejected by a later shutdown(), naming itself", async (_, between) => {
+		const api = await make();
+		const waiting = api.slothlet.materialize.wait();
+		await between(api);
+		await api.slothlet.shutdown();
+		await expect(waiting).rejects.toMatchObject({
+			code: "INSTANCE_SHUT_DOWN",
+			details: { operation: ["slothlet", "materialize", "wait"] }
+		});
+	});
+
+	it.runIf(lazy).each(["before", "around", "after"])(
+		"with an async %s hook, a call of an unloaded callable folder is rejected with INSTANCE_SHUT_DOWN",
+		async (type) => {
+			const api = await make({ hook: true });
+			await api.c.noop();
+			api.slothlet.hook.on(`**:${type}`, type === "around" ? async ({ next }) => next() : async () => {});
+			await api.slothlet.shutdown();
+			const ran = fresh();
+			await expect(Promise.resolve().then(() => api.cf())).rejects.toMatchObject({ code: "INSTANCE_SHUT_DOWN" });
+			await turns();
+			expect(ran).toEqual([]);
+		}
+	);
+
+	it.runIf(lazy && runtime === "async")(
+		"awaiting an unloaded node through a run's view settles, as it does outside the run, and no file runs",
+		async () => {
+			const worker = new Worker(path.join(ROOT, "view-worker.mjs"), {
+				workerData: { base: BASE, permissions },
+				execArgv: [...process.execArgv, "--conditions=slothlet-dev"],
+				resourceLimits: { maxOldGenerationSizeMb: 256 }
+			});
+			let stop;
+			const answer = await new Promise((resolve) => {
+				stop = setTimeout(() => resolve("did not settle within 30 s"), 30000);
+				worker.once("message", resolve);
+				worker.once("error", (error) => resolve(`worker failed: ${error.code ?? error.message}`));
+			});
+			clearTimeout(stop);
+			await worker.terminate();
+			expect(answer).toEqual({ folder: "function", other: "function", callable: "function", member: "INSTANCE_SHUT_DOWN" });
+		},
+		60000
+	);
+
+	it("an error of the caller's own that carries the code is passed on", async () => {
+		const api = await make();
+		const own = Object.assign(new Error("own"), { code: "INSTANCE_SHUT_DOWN" });
+		const options = {
+			get metadata() {
+				throw own;
+			}
+		};
+		await expect(api.slothlet.api.add("extra2", EXTRA, options)).rejects.toBe(own);
 	});
 
 	it.runIf(lazy)("loader.materialize: true with an early shutdown() loads no file", async () => {

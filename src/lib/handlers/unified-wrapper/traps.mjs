@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T11:44:11-08:00 (1798055051)
+ *	@Last modified time: 2026-12-23T13:50:49-08:00 (1798062649)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -854,6 +854,10 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 			try {
 				if (internal.mode === "lazy" && !internal.state.materialized) {
 					await wrapper.___materialize();
+					// An ended instance loads nothing (#2351): the call is refused as it is without the hook.
+					if (!internal.state.materialized && wrapper.____slothlet._loadsRefused() === true) {
+						throw new wrapper.____SlothletError("INSTANCE_SHUT_DOWN", { operation: ["slothlet", "api", "call"] });
+					}
 				}
 				const raw = invokeTarget(coreArgs);
 				// One read of `then` decides the settle (#1341): the function read here is the one the settle goes
@@ -3288,6 +3292,10 @@ export function TrapsLayer(Base) {
 								// polling promise, since this pipeline may await freely.
 								if (wrapperInternal.mode === "lazy" && !wrapperInternal.state.materialized) {
 									await wrapper.___materialize();
+									// An ended instance loads nothing (#2351): the call is refused as it is without the hook.
+									if (!wrapperInternal.state.materialized && wrapper.____slothlet._loadsRefused() === true) {
+										throw new wrapper.____SlothletError("INSTANCE_SHUT_DOWN", { operation: ["slothlet", "api", "call"] });
+									}
 								}
 
 								const impl = wrapperInternal.impl;

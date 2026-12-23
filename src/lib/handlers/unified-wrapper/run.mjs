@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-23T13:50:49-08:00 (1798062649)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5552,7 +5552,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// awaiting reads its `then` again, and again, until the heap is gone (#1539). The `then` answers as the
 				// removed node does, as eager's materialized node answers it.
 				const standInWrapper = resolveWrapper(unwrapSelfView(real));
-				if (standInWrapper === null || standInWrapper.____slothletInternal.invalid !== true) return standInThen;
+				// A node an ended instance will not load is the same (#2351): the load returns at once, so the re-read hands back the
+				// same unloaded node. The `then` answers as the node does outside the run.
+				const refused =
+					standInWrapper !== null &&
+					!standInWrapper.____slothletInternal.state.materialized &&
+					!standInWrapper.____slothletInternal.state.inFlight &&
+					slothlet._loadsRefused() === true;
+				if (!refused && (standInWrapper === null || standInWrapper.____slothletInternal.invalid !== true)) return standInThen;
 			}
 			if (arrayView) {
 				const copy = arrayCopy();
