@@ -2104,6 +2104,8 @@ export function MaterializeLayer(Base) {
 				// resets prototypes (#1136).
 				this.____slothletInternal.runPrototype = undefined;
 				this.____slothletInternal.keptWrites = keptWrites;
+				// The touches of the node the reload replaces marked the record that goes with it: a fresh record takes fresh touches.
+				this.____slothletInternal.touchedKept = null;
 				this.___surfaceKeptWrites();
 
 				// Clear waiting proxy caches - stale references from previous materialization.
@@ -2948,6 +2950,26 @@ export function MaterializeLayer(Base) {
 					} else this.____slothletInternal.keptWrites = writes;
 					this.___surfaceKeptWrites();
 					return;
+				}
+				// A member the node's first touch replayed (#1937) is already on the surface: the apply puts it back where
+				// it lists (#1257), and skips one the host has since changed or removed, whose write is the later one (#707).
+				const touched = this.____slothletInternal.touchedKept;
+				if (touched != null && touched.size > 0) {
+					for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++)
+						if (
+							SetMethods.has(touched, list[index][0]) &&
+							!memberUnchanged(Reflect.getOwnPropertyDescriptor(this, list[index][0]), list[index][1])
+						)
+							MapMethods.delete(writes.own, list[index][0]);
+					if (writes.changed !== undefined && writes.changed.size > 0)
+						for (let index = 0, list = mapEntriesToArray(writes.changed); index < list.length; index++)
+							if (
+								list[index][1] !== null &&
+								SetMethods.has(touched, list[index][0]) &&
+								!memberUnchanged(Reflect.getOwnPropertyDescriptor(this, list[index][0]), list[index][1])
+							)
+								MapMethods.delete(writes.changed, list[index][0]);
+					this.____slothletInternal.touchedKept = null;
 				}
 				// A member removed before the reload and written again since is the later write's, and stands after the module's own.
 				for (let index = 0, list = writes.changed ? mapEntriesToArray(writes.changed) : []; index < list.length; index++) {
