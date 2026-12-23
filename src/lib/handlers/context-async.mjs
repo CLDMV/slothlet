@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T05:43:13-08:00 (1798033393)
+ *	@Last modified time: 2026-12-23T12:39:43-08:00 (1798058383)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3550,7 +3550,7 @@ export class AsyncContextManager {
 	 * @param {function(): {wrapper: object, ceiling: object|null}|null} [told=null] - Who the caller is, read before the
 	 *   run is entered and only where it is needed (#1979): the host outside any flow whose code the frames name as a
 	 *   module's is that module, seeded as the caller, so a denied module's write or call through a view the run's
-	 *   work is still pending in is refused the way it is inside the run. Null makes the caller the host, as before.
+	 *   work is still pending in is refused the way it is inside the run. Null makes the caller the host.
 	 * @returns {*} What `fn` returned.
 	 * @internal
 	 */
