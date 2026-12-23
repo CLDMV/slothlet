@@ -2229,6 +2229,28 @@ function isModuleProxy(value) {
 }
 
 /**
+ * The module's own Proxy an impl stands for, past every composition layer the build put over it and the stand-in a
+ * handed-out Proxy is — a node fronting one looked through as well — for an object, an array or a function target
+ * alike (#2061). Null for any other impl. Nothing of the Proxy's runs: only slothlet's own records are read, as a
+ * print reads.
+ * @param {*} impl - The impl to peel.
+ * @returns {object|Function|null} The Proxy, or null.
+ * @private
+ *
+ * @example
+ * moduleProxyBehind(moduleProxyOver({ n: 0 })); // the Proxy
+ * moduleProxyBehind(layerOver(moduleProxyOver({ n: 0 }))); // the Proxy under the layer
+ */
+function moduleProxyBehind(impl) {
+	if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return null;
+	let at = impl;
+	while (isCompositionLayer(at)) at = layerUnderlying(at);
+	if (isModuleProxy(at)) return at;
+	const record = WeakMapMethods.has(STAND_IN_RECORDS, at) ? WeakMapMethods.get(STAND_IN_RECORDS, at) : null;
+	return record !== null && isModuleProxy(record.original) ? record.original : null;
+}
+
+/**
  * The module's own Proxy a node's impl fronts, past every composition layer the build put over it, when a change to
  * `prop` through the node is the Proxy's to answer (#1394): the Proxy, or the stand-in the module's Proxy is handed
  * out as, when the impl fronts one and no layer on the way holds `prop` itself — a named export beside a Proxy
@@ -3682,15 +3704,14 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 			return inspectShown(atWrapper, args, forModule);
 		}
 	}
-	// A hook the node's value holds under the symbol is the value's own (#1285): the ask of the value runs it,
-	// as plain JS answers it — Node reads the hook off a proxy's target, so the target's display hook hands the
-	// ask to it. A module's ask runs it the same way the view's does (#1400): a reader that may read and call
-	// the node is shown what the value answers, the hook run once on the node, whoever the value belongs to,
-	// as plain JS runs it on the value it prints; one that may not is shown the members, the hook unrun, as
-	// before (#632), and a reader that cannot be told counts as one. The hook never runs on the value itself
-	// for a module's ask: what the module is handed is the node, and a class instance's own state is no
-	// module's to read (#1395).
+	// A module's own Proxy is its own display (#2061): printing the plain Proxy reads its target and handler
+	// directly and runs none of its traps, so the host's ask hands the render the Proxy itself — its own form, the
+	// cycle markers and the depth the plain Proxy prints with, nothing of it read. A module's ask is answered as
+	// next answers it, the walk and the hook decisions below unchanged (#2084).
 	{
+		// An object target only, as before (#2061): a function target's print is the function's, which #2076 keeps.
+		const moduleProxy = internal.impl !== null && typeof internal.impl === "object" ? moduleProxyBehind(internal.impl) : null;
+		if (moduleProxy !== null && !forModule) return moduleProxy;
 		const own = wrapper.___valueInspectHook();
 		// A proxy revoked after it was held answers nothing — the ask above is what proved it, and the one ask of
 		// it a live proxy's traps cannot answer or refuse decided it (#2001) — so the node shows the text plain
@@ -4122,13 +4143,21 @@ function defineProxyInspect(wrapper, target) {
 	if (Arrays.isArray(target)) {
 		Objects.defineProperty(target, util.inspect.custom, {
 			__proto__: null,
-			// A hook of the value's own answers first, as an object's print answers its own (#1400): the reader the
+			// A module's own Proxy is its own display (#2061): the engine reads its target and handler directly and
+			// runs none of its traps, its own hook included, and the host's ask is handed the Proxy itself, the
+			// array's plain print showing what a read of the node would. A module's ask is answered as next answers
+			// it, the hook decisions and the members walk below unchanged (#2084).
+			// A hook of the value's own answers next, as an object's print answers its own (#1400): the reader the
 			// ask runs for is shown what the value answers, gated as a module's ask is, and one the rules refuse —
 			// or cannot be told for — is shown the members walk below, the hook unrun. The value's hook runs on the
 			// receiver a method called on the node runs on (#1400), so its `this` reads the members as it does.
 			// Shown through the node otherwise, so each element is read as the caller reading it may: the caller's
 			// `inspect` is not trusted with the backing array, which a callback that returns its argument would take.
 			value: registerInspectHook(function (...args) {
+				const moduleProxy = moduleProxyBehind(wrapper.____slothletInternal.impl);
+				// The host's ask is handed the Proxy as the object print's is (#2061); a module's ask is answered as
+				// next answers it, the hook decisions and the members walk below unchanged (#2084).
+				if (moduleProxy !== null && !wrapper.___inspectReaderIsModule()) return moduleProxy;
 				const own = wrapper.___valueInspectHook();
 				if (own !== null && own !== VALUE_REVOKED) {
 					try {
