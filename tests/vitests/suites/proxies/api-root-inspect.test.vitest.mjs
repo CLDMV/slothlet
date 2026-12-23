@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T02:24:36-08:00 (1796984676)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -72,6 +72,7 @@ describe.each(ROOTS)("util.inspect of the api root > %s", (root) => {
 		 */
 		async function build() {
 			api = await slothlet({
+				api: { mutations: { freeze: true } },
 				base: join(FIXTURE, root),
 				silent: true,
 				diagnostics: true,

@@ -65,7 +65,8 @@ describe.each(
 		});
 
 		/**
-		 * Boot the api, with the permission system on when the config asks for it.
+		 * Boot the api with the freeze option on (the rows seal and freeze nodes as their setup), and the permission system on
+		 * when the config asks for it.
 		 * @returns {Promise<object>} The api.
 		 */
 		async function boot() {
@@ -74,6 +75,7 @@ describe.each(
 				mode,
 				runtime,
 				silent: true,
+				api: { mutations: { freeze: true } },
 				...(permissions ? { permissions: { mode: "on", policy: "allow" } } : {})
 			});
 			opened.push(api);
