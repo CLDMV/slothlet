@@ -1118,6 +1118,69 @@ function runTreeWriteRefused(wrapper, target, prop, recorded) {
 }
 
 /**
+ * Whether a node of a run's own tree fronts members that its value answers for: a composed mount, a function, a class
+ * instance, or an object the run took over.
+ * @param {object} internal - The node's internal state.
+ * @param {*} impl - What the node fronts.
+ * @returns {boolean} True when the value is asked.
+ * @private
+ */
+function frontsOwnMembers(internal, impl) {
+	return isCompositionLayer(impl) || internal.deferChildAdopt || typeof impl === "function" || isClassInstance(impl);
+}
+
+/**
+ * Whether plain JS refuses to delete or redefine a member of the value a node of a run's own tree fronts, because the
+ * value holds it non-configurable. The value is asked, not a composition layer over it, which reports every member it
+ * forwards as configurable. Only descriptors are read, and a module's own Proxy is asked nothing.
+ * @param {UnifiedWrapper} wrapper - The node.
+ * @param {string|symbol} prop - The member's key.
+ * @param {PropertyDescriptor} [descriptor] - The definition asked for; left out for a deletion.
+ * @returns {boolean} True when the change is refused.
+ * @private
+ */
+function runTreeFixedRefused(wrapper, prop, descriptor) {
+	const internal = wrapper.____slothletInternal;
+	let value = internal.impl;
+	if (!frontsOwnMembers(internal, value)) return false;
+	if (isCompositionLayer(value) && !util.types.isProxy(layerUnderlying(value)) && hasOwn(layerUnderlying(value), prop))
+		value = layerUnderlying(value);
+	else if (util.types.isProxy(value) && !isCompositionLayer(value)) return false;
+	if (Reflect.getOwnPropertyDescriptor(value, prop)?.configurable !== false) return false;
+	return descriptor === undefined || !canDefine(value, prop, descriptor);
+}
+
+/**
+ * Whether plain JS refuses a write to a member of the value a node of a run's own tree fronts: a class instance, a
+ * function, or an object the run took over. Read off the descriptors of the value and its prototype chain, so no getter
+ * runs: a property that is not writable, or an accessor with no setter, refuses it, as a value that takes no new member
+ * refuses one it does not have. What the run wrote or defined itself counts first, what it deleted is not the value's own
+ * any more, and a module's own Proxy is asked nothing.
+ * @param {UnifiedWrapper} wrapper - The node written to.
+ * @param {string|symbol} prop - The member's key.
+ * @returns {boolean} True when the write is refused.
+ * @private
+ */
+function runTreeWriteRefused(wrapper, prop) {
+	const internal = wrapper.____slothletInternal;
+	const impl = internal.impl;
+	const layered = isCompositionLayer(impl);
+	if (!frontsOwnMembers(internal, impl)) return false;
+	if (runTreeHolds(wrapper, prop)) return false;
+	const hidden = runTreeHides(wrapper, prop);
+	// A composition layer is the framework's own Proxy, and answers for what it composes and the value under it.
+	for (let link = impl; link !== null; link = Reflect.getPrototypeOf(link)) {
+		if (link !== impl || !layered) {
+			if (util.types.isProxy(link)) return false;
+		}
+		if (link === impl && hidden) continue;
+		const described = Reflect.getOwnPropertyDescriptor(link, prop);
+		if (described !== undefined) return "value" in described ? !described.writable : described.set === undefined;
+	}
+	return !Reflect.isExtensible(layered ? layerUnderlying(impl) : impl);
+}
+
+/**
  * Reacting to a promise of a module's own `Promise` subclass (or a Proxy of slothlet's over a promise) through its own
  * `then`, as `await` calls it, as one of slothlet's own reactions: what it hands on counts as handled whenever the
  * call's promise does (#745). The `then` is read once, now.
@@ -5482,7 +5545,6 @@ export function TrapsLayer(Base) {
 					if (!("value" in member)) return { __proto__: null, ...member, configurable };
 					return { __proto__: null, ...member, value: shellValue(wrapper, prop), writable: member.writable !== false, configurable };
 				};
-
 				// A class's own `prototype` is read-only and not configurable, and a definition of a node that would make it
 				// configurable or enumerable, an accessor, writable or another value is refused, as a class refuses it (#1652).
 				const refusesClassPrototype = (prop, descriptor) => {
@@ -5782,6 +5844,9 @@ export function TrapsLayer(Base) {
 						if (prop === util.inspect.custom) wrapper.____slothletInternal.inspectHookDeleted = true;
 						return true;
 					}
+					// A node of a run's tree removes from itself or its copy, neither of which holds the member fixed as the value does.
+					if (!isInternal && inRunTree(wrapper) && !MapMethods.has(FRAMEWORK_WRITES, wrapper) && runTreeFixedRefused(wrapper, prop))
+						return false;
 					const deleteFrom = Arrays.isArray(backing) ? arrayKeyHolder(backing, prop) : backing;
 					if (Arrays.isArray(backing) && isPosition(prop)) wrapper.____slothlet.handlers.apiManager.noteOverwritten(wrapper, prop);
 					if (
