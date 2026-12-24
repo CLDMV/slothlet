@@ -322,6 +322,7 @@ let reservedKeysOwn,
 	nodeInCycle,
 	capturedReader,
 	readAsReader,
+	codeReadAllowed,
 	INSPECT_HOOKS,
 	bindCapturedIdentity,
 	guardPromotedResult,
@@ -1801,6 +1802,7 @@ export function TrapsLayer(Base) {
 					onImpl = methods.rules.onImpl;
 					placingTrap = methods.rules.placingTrap;
 					readAsReader = methods.read.asReader;
+					codeReadAllowed = methods.read.codeReadAllowed;
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
 					shellValue = methods.rules.shellValue;
 					takeAccess = methods.rules.takeAccess;
@@ -2626,8 +2628,18 @@ export function TrapsLayer(Base) {
 										impl !== null && typeof impl === "object" && !util.types.isProxy(impl)
 											? Reflect.getOwnPropertyDescriptor(impl, key)
 											: undefined;
-									if ((described !== undefined && !("value" in described)) || (implDescribed !== undefined && !("value" in implDescribed)))
+									// A member whose read runs code — a getter of its own — is decided before anything runs: the
+									// read of its path and the call of the holder, as a node read decides a getter (see
+									// `codeReadAllowed`). Refused, it is left out with nothing run; allowed, it is read with no
+									// catch, so a refusal the getter's own read makes comes through as what it is.
+									if (
+										(described !== undefined && !("value" in described)) ||
+										(implDescribed !== undefined && !("value" in implDescribed))
+									) {
+										if (!codeReadAllowed(wrapper, String(key))) return { withheld: true };
 										listPush(codeKeys, key);
+										return { value: holder.___createProxy()[key] };
+									}
 								}
 								try {
 									return { value: holder.___createProxy()[key] };

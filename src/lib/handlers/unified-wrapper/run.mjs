@@ -201,6 +201,7 @@ let trustedRootOwn,
 	reportsWritable,
 	reconcileMade,
 	gateDecision,
+	codeReadAllowed,
 	resultViews,
 	WALK_CODE,
 	WALK_ABSENT,
@@ -7524,13 +7525,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const makerRead = (name, codeKeys) => {
 			const gate = real === undefined || real === null ? null : atInstanceRoot ? rootGate(slothlet) : nodeWrapperOf(instanceNodeOf(real));
-			if (gate !== null && gate !== undefined) {
-				const basePath = String(gate.____slothletInternal.apiPath ?? "");
-				const memberPath = basePath === "" ? String(name) : `${basePath}.${name}`;
-				// The read of the member's path, and the call of the object that holds it, as a node read checks a getter.
-				if (!gateDecision(gate, memberPath).allowed) return WALK_ABSENT;
-				if (!gateDecision(gate, basePath, undefined, null, null, null, "call").allowed) return WALK_ABSENT;
-			}
+			// The read of the member's path, and the call of the object that holds it, as a node read checks a getter —
+			// one helper with the serialize walk's read (see `codeReadAllowed`).
+			if (gate !== null && gate !== undefined && !codeReadAllowed(gate, String(name))) return WALK_ABSENT;
 			const got = view[name];
 			if (codeKeys !== null) listPush(codeKeys, String(name));
 			return got;
@@ -8411,6 +8408,7 @@ export function RunLayer(Base) {
 					enforceCallAtPath = methods.rules.enforceCallAtPath;
 					readOnBehalf = methods.read.onBehalf;
 					gateDecision = methods.read.gateDecision;
+					codeReadAllowed = methods.read.codeReadAllowed;
 					resultViews = methods.given.results;
 					WALK_CODE = methods.views.WALK_CODE;
 					WALK_ABSENT = methods.views.WALK_ABSENT;

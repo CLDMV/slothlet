@@ -1421,6 +1421,25 @@ function readGateDecision(
 }
 
 /**
+ * Whether a member whose read runs code — a getter of its own or one the value inherits, or a member that is a
+ * module's own Proxy — is there for the reader: the read of the member's path, then the call of the object that
+ * holds it, as a node read decides a getter at the holder's own path. Nothing of the member runs before both are
+ * allowed (see the walk's `makerRead`, which asks the same two verdicts).
+ * @param {object} wrapper - The node's wrapper, or the root's gate.
+ * @param {string} key - The member's key.
+ * @param {object|string|undefined} [reader] - Who reads, when the verdict is asked for a reader named elsewhere;
+ *   resolved from the flow when none is given (an explicit `null` names no caller, as `readGateDecision` takes it).
+ * @param {{wrapper: object, reader: object}|null} [kept=null] - The access a node a module kept is making.
+ * @returns {boolean} Whether the reader may read it and call its holder.
+ * @private
+ */
+function codeReadAllowed(wrapper, key, reader, kept = null) {
+	const path = memberPathOf(wrapper, key);
+	if (!readGateDecision(wrapper, path, reader, kept, null, null, "read").allowed) return false;
+	return readGateDecision(wrapper, String(wrapper.____slothletInternal?.apiPath ?? ""), reader, kept, null, null, "call").allowed;
+}
+
+/**
  * The read gate's verdict for one caller.
  * @param {object} wrapper - Parent UnifiedWrapper whose property is being read.
  * @param {string} targetPath - Fully-qualified api path of the value being read.
@@ -3307,6 +3326,7 @@ export function RulesLayer(Base) {
 				Base.define("read", {
 					withAccess: readWithAccess,
 					gateDecision: readGateDecision,
+					codeReadAllowed,
 					gateFor: readGateFor,
 					onBehalf: readOnBehalf,
 					asReader: readAsReader
