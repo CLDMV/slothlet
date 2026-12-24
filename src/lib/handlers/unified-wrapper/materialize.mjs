@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-23T21:00:09-08:00 (1798088409)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1209,7 +1209,32 @@ export function MaterializeLayer(Base) {
 
 				// A class instance is not adopted (#589), so it is intact too. Rebuilding it as a plain object
 				// would drop its prototype, and with it the methods and getters the instance answers.
-				if (isClassInstance(impl)) return impl;
+				// What a run wrote on one in a tree of its own is held by the node, not by the module's instance: serialized,
+				// a copy with the instance's prototype holds it over the instance's own members.
+				if (isClassInstance(impl)) {
+					const extractFullImpl_written =
+						readMember === null || typeof impl.toJSON === "function"
+							? []
+							: filterList(Objects.keys(wrapper), (key) => !SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key));
+					if (extractFullImpl_written.length === 0) return impl;
+					const extractFullImpl_instance = Objects.create(Reflect.getPrototypeOf(impl));
+					const extractFullImpl_put = (key, value) =>
+						Objects.defineProperty(extractFullImpl_instance, key, {
+							__proto__: null,
+							value,
+							writable: true,
+							enumerable: true,
+							configurable: true
+						});
+					for (let ofIndex = 0, ofList = Objects.keys(impl); ofIndex < ofList.length; ofIndex++)
+						extractFullImpl_put(ofList[ofIndex], impl[ofList[ofIndex]]);
+					for (let ofIndex = 0; ofIndex < extractFullImpl_written.length; ofIndex++) {
+						const held = wrapper[extractFullImpl_written[ofIndex]];
+						const child = resolveWrapper(held);
+						extractFullImpl_put(extractFullImpl_written[ofIndex], child ? UnifiedWrapper._extractFullImpl(child, readMember) : held);
+					}
+					return extractFullImpl_instance;
+				}
 
 				// Arrays are never depleted (their indices aren't adopted as children), so the impl is the
 				// faithful array. It is copied with its own members and their descriptors, as an array export is
