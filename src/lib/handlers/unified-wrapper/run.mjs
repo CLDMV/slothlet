@@ -169,6 +169,8 @@ let trustedRootOwn,
 	makerInstanceID,
 	resolveWrapper,
 	viewAccessor,
+	implAccessorAt,
+	isModuleAdoptedAccessor,
 	unwrapSelfView,
 	FRAMEWORK_SERIALIZERS,
 	answerNode,
@@ -6043,12 +6045,60 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						if (recorded === undefined) {
 							const accessor = viewAccessor(effective, prop);
 							if (accessor !== null) {
-								const holder = nodeWrapperOf(effective);
-								if (holder !== null) assertOwnedWrite(holder, prop);
-								if (typeof accessor.set !== "function") return false;
-								mayWriteSetter(prop, payload);
-								runViewAccessor(accessor, accessor.set, view, [payload]);
-								return true;
+								// An accessor the build took from the module's own object is decided by it while it holds it:
+								// one the module deleted, or replaced with another, no longer decides the write, as on the
+								// object the accessor was taken from (#1823) — a write it no longer decides by is kept by
+								// the run, as a data write is. An accessor defined at runtime, on the node or kept by a
+								// reload, is the node's own and decides as it did.
+								const decidedByModule = isModuleAdoptedAccessor(accessor.wrapper, prop, accessor);
+								if (decidedByModule) {
+									// A run under full isolation sees the member as it was when the run started: what the
+									// module's object held then decides, and a change the module made to its own object after
+									// the start (outside the run, or in its own code running in it) is not seen. A node the
+									// instance has not changed since the start has no saved version, and the module's object
+									// is as it was; a run without a snapshot (partial isolation) asks the object as it is now.
+									let live;
+									const start = nodeVersion(accessor.wrapper.____slothletInternal.proxy ?? accessor.wrapper, snap);
+									if (start !== null && moduleObjectOf(accessor.wrapper) !== null) {
+										const saved = MapMethods.get(start.members, prop);
+										live = saved?.accessor === undefined ? null : { descriptor: saved.accessor };
+									} else {
+										live = implAccessorAt(accessor.wrapper, prop);
+									}
+									if (live !== null && live.proxy !== true) {
+										const holder = nodeWrapperOf(effective);
+										if (holder !== null) assertOwnedWrite(holder, prop);
+										if (live.descriptor.set !== accessor.set || live.descriptor.get !== accessor.get) {
+											// The module replaced the accessor: the one its object holds now decides, run with
+											// the view as `this`, so what it writes stays in the run as the adopted one's does.
+											if (typeof live.descriptor.set !== "function") return false;
+											mayWriteSetter(prop, payload);
+											runViewAccessor(
+												{ wrapper: accessor.wrapper, get: live.descriptor.get, set: live.descriptor.set },
+												live.descriptor.set,
+												view,
+												[payload]
+											);
+											return true;
+										}
+										if (typeof accessor.set !== "function") return false;
+										mayWriteSetter(prop, payload);
+										runViewAccessor(accessor, accessor.set, view, [payload]);
+										return true;
+									}
+									// The module's object holds no accessor at the member anymore: the write is a plain data
+									// write, kept by the run below. A `{ proxy: true }` answer is decided the same way, as a
+									// guard: the impl is the module's own Proxy, whose members its own traps answer (#1394), and
+									// a run's write to such a member never reaches this branch (a probe of a Proxy reporting an
+									// accessor found it handed to the Proxy first).
+								} else {
+									const holder = nodeWrapperOf(effective);
+									if (holder !== null) assertOwnedWrite(holder, prop);
+									if (typeof accessor.set !== "function") return false;
+									mayWriteSetter(prop, payload);
+									runViewAccessor(accessor, accessor.set, view, [payload]);
+									return true;
+								}
 							}
 						}
 					}
@@ -8237,6 +8287,8 @@ export function RunLayer(Base) {
 					runtime_unwrapClassInstance = methods.uw.runtime_unwrapClassInstance;
 					isHostRead = methods.is.hostRead;
 					originalAccessor = methods.nodes.originalAccessor;
+					implAccessorAt = methods.nodes.implAccessorAt;
+					isModuleAdoptedAccessor = methods.nodes.isModuleAdoptedAccessor;
 					reportsWritable = methods.nodes.reportsWritable;
 					realClass = registered;
 					INTRINSICS = methods.values.INTRINSICS;

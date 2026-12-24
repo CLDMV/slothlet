@@ -383,6 +383,8 @@ let reservedKeysOwn,
 	selfHasInstance,
 	FUNCTION_HAS_INSTANCE,
 	ADOPTED_ACCESSORS,
+	isModuleAdoptedAccessor,
+	implAccessorAt,
 	isModuleStandIn,
 	moduleProxyRoute,
 	definesOnInstance,
@@ -1778,6 +1780,8 @@ export function TrapsLayer(Base) {
 					isModuleStandIn = methods.is.moduleStandIn;
 					moduleProxyRoute = methods.is.moduleProxyRoute;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
+					isModuleAdoptedAccessor = methods.nodes.isModuleAdoptedAccessor;
+					implAccessorAt = methods.nodes.implAccessorAt;
 					realClass = registered;
 					UnifiedWrapper = registered;
 					INSPECT_HOOKS = methods.values.INSPECT_HOOKS;
@@ -4888,12 +4892,49 @@ export function TrapsLayer(Base) {
 							ownAccessor !== undefined &&
 							!("value" in ownAccessor) &&
 							(WeakSetMethods.has(INSTANCE_FORWARDERS, ownAccessor.get) || WeakSetMethods.has(LIVE_FORWARDERS, ownAccessor.get));
-						const forwardRunSink = isFrameworkForward ? takeRunWrite(wrapper, prop) : null;
+						// A write a run keeps for a member the build adopted from the module's object is decided by the run (it
+						// took the accessor as of its start), so the node's trap does not ask the module's object again.
+						const forwardRunSink =
+							isFrameworkForward ||
+							(ownAccessor !== undefined && !("value" in ownAccessor) && isModuleAdoptedAccessor(wrapper, prop, ownAccessor))
+								? takeRunWrite(wrapper, prop)
+								: null;
 						if (ownAccessor && !("value" in ownAccessor) && !forwardsToShared && forwardRunSink === null) {
-							if (!ownAccessor.set) return false;
-							landed();
-							FunctionMethods.call(ownAccessor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
-							return true;
+							// An accessor the build took from the module's own object is decided by it while it holds it: one
+							// the module deleted, or replaced with another, no longer decides the write, as on the object the
+							// accessor was taken from (#1823). An accessor defined at runtime, on the node or kept by a
+							// reload, is the node's own and decides as it did — and so does a forward the node keeps to a
+							// live value, and an accessor a collision merged in: none of them is adopted from the module's.
+							const decidedByModule = isModuleAdoptedAccessor(wrapper, prop, ownAccessor);
+							if (decidedByModule) {
+								const original = originalAccessor(ownAccessor);
+								const live = implAccessorAt(wrapper, prop);
+								if (live !== null && live.proxy !== true) {
+									if (live.descriptor.set !== original.set || live.descriptor.get !== original.get) {
+										// The module replaced the accessor: the one its object holds now decides the write,
+										// as the module's own does on the node.
+										if (typeof live.descriptor.set !== "function") return false;
+										landed();
+										wrapper.___runAccessor(live.descriptor.set, wrapper.____slothletInternal.proxy ?? wrapper, [value]);
+										return true;
+									}
+									if (!ownAccessor.set) return false;
+									landed();
+									FunctionMethods.call(ownAccessor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
+									return true;
+								}
+								// The module's object holds no accessor at the member anymore (deleted, or a data member
+								// stands there now): the write is a plain data write, as on the object, decided below. A
+								// `{ proxy: true }` answer is decided the same way, as a guard: the impl is the module's own
+								// Proxy, whose members its own traps answer (#1394), and a host write to such a member never
+								// reaches this branch (a probe of a Proxy reporting an accessor found it handed to the
+								// Proxy first).
+							} else {
+								if (!ownAccessor.set) return false;
+								landed();
+								FunctionMethods.call(ownAccessor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
+								return true;
+							}
 						}
 						// A full-isolation run's `self` writing a node of the tree the run reads but does not own yet (see
 						// runWrite): every check above has passed, so the write is stored as the node would store it, in

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T20:38:22-08:00 (1798000702)
+ *	@Last modified time: 2026-12-22T22:16:59-08:00 (1798006619)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,7 +30,7 @@
 
 import { util, EventEmitter } from "#helpers/platform";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
-import { copySourceOf, isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
+import { copySourceOf, isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import {
 	ArrayMethods,
@@ -187,6 +187,63 @@ function viewAccessor(node, prop) {
 	if (hasOwn(under, prop)) return null;
 	const inherited = inheritedClassAccessor(impl, prop);
 	return inherited === undefined ? null : { wrapper, get: inherited.get, set: inherited.set };
+}
+
+/**
+ * The accessor a holder holds at `prop`, by descriptors alone so nothing of the holder's runs to find it.
+ * @param {object|Function} holder - The object to describe.
+ * @param {string|symbol} prop - The member's key.
+ * @returns {{descriptor: PropertyDescriptor}|null} The accessor, or null for a data member or no member.
+ * @private
+ */
+function accessorHeld(holder, prop) {
+	const held = Reflect.getOwnPropertyDescriptor(holder, prop);
+	if (held === undefined) return null;
+	return typeof held.get === "function" || typeof held.set === "function" ? { descriptor: held } : null;
+}
+
+/**
+ * The accessor the module's own object holds at `prop` now, found by descriptors alone so nothing of the module's runs
+ * to find it (#1823): `{ descriptor }` when it holds one where the node adopted its own from, and null when it holds
+ * none there anymore (the accessor is gone, or a data member stands there now), as on the object the accessor was taken
+ * from. `{ proxy: true }` for an impl whose own Proxy answers the key, which no descriptor can be asked of: the node
+ * routes reads and writes through the Proxy itself (#1394), so the places that decide a write by this answer treat it
+ * as no accessor to decide by, the way a deleted one is. A guard: no write reaches it that a probe found — a host
+ * write and a run's write to a member whose Proxy reports an accessor are both handed to the Proxy's own traps before
+ * a node's accessor is asked, in eager and lazy, async and live.
+ *
+ * The module's own object is asked first: a node built from a copy of it (see `moduleObjectOf`) adopted its accessors
+ * from the copy, and it is the object the module's own code deletes or replaces one on. A node whose impl is the
+ * module's value itself takes its accessor from there, and a composition layer holds the accessors adopted from it
+ * itself, so each answers by its own descriptors — only the places an adoption took an accessor from are asked. Only
+ * the accessors the build took from the module's own members reach here (see `MODULE_ADOPTED_ACCESSORS`): one defined
+ * at runtime is the node's own, and is never answered by the module's object. An accessor the object inherits is never
+ * adopted onto the node, so its writes never reach the node's own traps to be decided by one.
+ *
+ * @param {object} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member's key.
+ * @returns {{descriptor: PropertyDescriptor}|{proxy: boolean}|null} What the module's object holds at `prop`.
+ * @internal
+ *
+ * @example
+ * // the node adopted `gone` from `obj`; the module's file has since deleted it
+ * implAccessorAt(wrapper, "gone"); // null
+ */
+function implAccessorAt(wrapper, prop) {
+	const moduleObject = moduleObjectOf(wrapper);
+
+	if (moduleObject !== null) return accessorHeld(moduleObject, prop);
+	const impl = wrapper.____slothletInternal.impl;
+	if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return null;
+	if (isCompositionLayer(impl)) {
+		// A layer answers the keys it holds by descriptors, and only those are adopted from it: what it forwards to
+		// the value under it is the value's own, which the node holds no adopted accessor for. Asking the layer for
+		// a key it does not hold would reach the value under it, which no descriptor is asked of here.
+		if (!Arrays.includes(layerHeldKeys(impl), prop)) return null;
+		return accessorHeld(impl, prop);
+	}
+	if (util.types.isProxy(impl)) return { proxy: true };
+	return accessorHeld(impl, prop);
 }
 
 /**
@@ -489,6 +546,43 @@ function nodeReport(slothlet, target) {
  * @type {WeakMap<Function, Function>}
  */
 const ADOPTED_ACCESSORS = new WeakMap();
+
+/**
+ * The accessors the build placed on a wrapper from the module's own members (see `defineAdoptedAccessor`), by wrapper
+ * and then by key: the module's own object decides a write for these (#1823) — one it deleted, or replaced with
+ * another, no longer decides. Each record holds both pairs the places that decide a write hold (see
+ * {@link isModuleAdoptedAccessor}): the adopted pair the node's own descriptor answers by, and the module's own pair a
+ * run's view holds. An accessor defined at runtime is recorded nowhere: it is the node's own, and decides as it did.
+ * @type {WeakMap<object, Map<string|symbol, {adopted: {get?: Function, set?: Function}, raw: {get?: Function, set?: Function}}>>}
+ */
+const MODULE_ADOPTED_ACCESSORS = new WeakMap();
+
+/**
+ * Whether the module's own object decides a write for a wrapper's accessor at a key (#1823): the build recorded an
+ * accessor for the wrapper and key, and the descriptor in question answers by one of the pairs it recorded — the
+ * adopted pair the node's own descriptor holds, or the module's own pair a run's view holds. A descriptor the build
+ * wrote nothing for — one defined at runtime, on the node or copied onto it, or one a reload re-pointed — matches
+ * nothing: the accessor is the node's own, and the module's object does not decide for it.
+ * @param {object} wrapper - The wrapper the descriptor was read from.
+ * @param {string|symbol} key - The member's key.
+ * @param {{get?: Function, set?: Function}} descriptor - The accessor descriptor in question, by its halves.
+ * @returns {boolean} Whether the module's own object decides a write for it.
+ * @internal
+ *
+ * @example
+ * // the node adopted `gone` from the module's object; the descriptor read off the node answers by it
+ * isModuleAdoptedAccessor(wrapper, "gone", Object.getOwnPropertyDescriptor(wrapper, "gone")); // true
+ */
+function isModuleAdoptedAccessor(wrapper, key, descriptor) {
+	const records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
+	if (records === undefined) return false;
+	const record = MapMethods.get(records, key);
+	if (record === undefined) return false;
+	return (
+		(record.adopted.get === descriptor.get && record.adopted.set === descriptor.set) ||
+		(record.raw.get === descriptor.get && record.raw.set === descriptor.set)
+	);
+}
 
 /**
  * Whether a node has the prototype it was given through the node (`Object.setPrototypeOf(node, …)`), rather than the
@@ -2040,12 +2134,15 @@ export function NodesLayer(Base) {
 			static {
 				Base.define("nodes", {
 					valueOfFor,
+					implAccessorAt,
 					viewAccessor,
 					standInApiPath,
 					NODE_TARGETS,
 					sameLookup,
 					metadataNodeOf,
 					ADOPTED_ACCESSORS,
+					MODULE_ADOPTED_ACCESSORS,
+					isModuleAdoptedAccessor,
 					RECONSTRUCTED_FROM,
 					NO_NODE_PRIMITIVE,
 					followModuleObject,
