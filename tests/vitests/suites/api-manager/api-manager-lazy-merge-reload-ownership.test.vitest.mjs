@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T18:49:51-08:00 (1798080591)
+ *	@Last modified time: 2026-12-23T20:54:33-08:00 (1798088073)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -206,7 +206,7 @@ describe.each([
 	});
 });
 
-// The r2 rows: a FILE in the add that collides with an existing lazy FOLDER. The build registers
+// A FILE in the add that collides with an existing lazy FOLDER. The build registers
 // the file's leaf before the merge loads the existing folder, so ownership again records the base
 // as the merge loss and the reload re-places the added module's value — in the add's transparent
 // folder (h/sub.mjs), flat at the mount (sub.mjs), and inside a walked subfolder (h/sub/s2.mjs).
@@ -348,7 +348,7 @@ describe.each([
 		// The add's file lands at the root, named like the base's lazy root folder: the walk loads the
 		// folder before the build registers the file's leaf, so the base's member stays across a reload
 		// of the add, as eager has it (#2139).
-		await api.slothlet.reload("add");
+		await api.slothlet.api.reload("add");
 		expect(api.ping.deep).toBe(10);
 	});
 });
@@ -456,7 +456,7 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m" });
 		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
 		await api.slothlet.api.remove("e");
-		await api.slothlet.reload("x");
+		await api.slothlet.api.reload("x");
 		const box = await api.h.deep.deeper.box;
 		expect(box.plain).toBe("m");
 	});
@@ -541,7 +541,7 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await api.h.box;
 		// a's number is kept: a reload of it re-registers at its own rank, before z's. A dropped
 		// record would re-create it after z, whose add had moved the counter on.
-		await api.slothlet.reload("a");
+		await api.slothlet.api.reload("a");
 		await api.h.box;
 		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])]).toEqual(["a", "z"]);
 		if (collision === "merge") {
@@ -595,6 +595,46 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 			// Replace: every registration claims the leaf, so the stack order is the claim order — x's
 			// batch lands last (its file was gated behind m's add) and is live, its value with it.
 			expect([...(api.slothlet.owner.get("h.box.plain") ?? [])]).toEqual(["b", "y", "m", "x"]);
+			expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("x");
+			expect(api.h.box.plain, `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("x");
+		}
+	});
+
+	it("a full reload during an add that then fails counts out on the record the add armed", async () => {
+		const dir = rankCase("reload-during-failing-add", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"x/box.mjs": 'export const plain = "x";\n',
+			"x2/box.mjs": 'await globalThis.__rankReloadFailGate;\nthrow new Error("the re-add fails to load");\n',
+			"b/box.mjs": 'export const plain = "b";\n'
+		});
+		await build(dir);
+		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
+		// The full reload runs while the re-add waits on its gate: it replaces the ownership manager,
+		// and the re-add's count-out goes to the record the re-add armed, not to a lookup by id — the
+		// replacement's record for the id is not one the re-add counted itself into, and counting out
+		// on it would leave it at -1. A record at -1 survives remove(x), and the id's next add keeps
+		// the old number, registering before b instead of after it.
+		let release;
+		globalThis.__rankReloadFailGate = new Promise((resolve) => (release = resolve));
+		try {
+			const reAdd = api.slothlet.api.add("h", path.join(dir, "x2"), { id: "x" });
+			await api.slothlet.reload();
+			release();
+			await expect(reAdd).rejects.toThrow();
+		} finally {
+			delete globalThis.__rankReloadFailGate;
+		}
+		await api.slothlet.api.remove("x");
+		await api.slothlet.api.add("h", path.join(dir, "b"), { id: "b" });
+		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
+		await api.h.box;
+		// b mounted before x's re-add, so the stack holds b, then x; under merge x's re-add is the
+		// merge loss and b's leaf answers, with b's value.
+		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])]).toEqual(["b", "x"]);
+		if (collision === "merge") {
+			expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("b");
+			expect(api.h.box.plain, `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("b");
+		} else {
 			expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("x");
 			expect(api.h.box.plain, `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("x");
 		}
@@ -681,7 +721,7 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		}
 	});
 
-	it("diagnostic: x1 starts and fails, m starts, x2 starts — the order printed, never asserted", async () => {
+	it("x1 starts and fails, m lands between, x2 lands last: the leaf answers who landed first", async () => {
 		const dir = rankCase("diag-first-fails-m-between", {
 			"base/idx.mjs": "export const baseValue = 1;\n",
 			"x1/box.mjs": 'await globalThis.__rankDiagFailGate;\nthrow new Error("x1 fails to load");\n',
@@ -689,10 +729,10 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 			"m/box.mjs": 'export const plain = "m";\n'
 		});
 		await build(dir);
-		// The order is the question, not an expectation: x1's add is invoked first (and gated, so it
-		// cannot fail before the others have started), m's add lands between, x2's add is invoked
-		// third; then x1 fails and x2 lands. What the current owner and the value answer on next and
-		// on the head is the data — nothing here fails by design.
+		// x1's add is invoked first (and gated, so it cannot fail before the others have started), m's
+		// add lands between, x2's add is invoked third; then x1 fails and x2 lands. The live value
+		// follows the landing order: m placed first keeps the leaf under merge and under the modes
+		// that never place x2's content, and the claiming modes take x2's over.
 		let failRelease, landRelease;
 		globalThis.__rankDiagFailGate = new Promise((resolve) => (failRelease = resolve));
 		globalThis.__rankDiagLandGate = new Promise((resolve) => (landRelease = resolve));
@@ -706,14 +746,19 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 				() => "rejected"
 			);
 			landRelease();
-			const x2Outcome = await x2.then(
+			await x2.then(
 				() => "resolved",
 				(err) => `rejected: ${err?.message ?? err}`
 			);
+			expect(x1Outcome).toBe("rejected");
 			await api.h.box;
-			console.log(
-				`[diag-first-fails-m-between] mode ${mode} collision ${collision}: x1 ${x1Outcome}, x2 ${x2Outcome}, current owner ${currentOwnerOf(api, "h.box.plain")}, value ${JSON.stringify(api.h.box.plain)}`
-			);
+			if (collision === "replace" || collision === "merge-replace") {
+				expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("x");
+				expect(api.h.box.plain, `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("x2");
+			} else {
+				expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("m");
+				expect(api.h.box.plain, `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("m");
+			}
 		} finally {
 			delete globalThis.__rankDiagFailGate;
 			delete globalThis.__rankDiagLandGate;
@@ -787,7 +832,7 @@ describe.each(["eager", "lazy"])("concurrent adds take their rank in the order t
 			// does not move the live value.
 			expect(currentOwnerOf(api, "h.box.plain"), `explicit ${explicit} mode ${mode}: ${stackDump(api, "h.box.plain")}`).toBe("b");
 			expect(api.h.box.plain).toBe("b");
-			await api.slothlet.reload("a");
+			await api.slothlet.api.reload("a");
 			await api.h.box;
 			// The reload changes nothing about the order: the leaf still answers as b, b's value with it.
 			expect(currentOwnerOf(api, "h.box.plain"), `explicit ${explicit} mode ${mode} after reload: ${stackDump(api, "h.box.plain")}`).toBe(
@@ -830,7 +875,7 @@ describe.each(["eager", "lazy"])("a replace re-registration stays the live one a
 		// "core" only). m4 has the higher rank, so after reload("m1") the current owner stays m4 and
 		// its value is what the leaf answers as. Lazy: the read awaits the path, so the leaf
 		// materializes after the reload and answers plain reads.
-		await api.slothlet.reload("m1");
+		await api.slothlet.api.reload("m1");
 		const box = await api.h.deep.box;
 		expect(box.plain).toBe("m4");
 		expect(currentOwnerOf(api, "h.deep.box.plain")).toBe("m4");
