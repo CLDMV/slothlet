@@ -618,9 +618,9 @@ function resultNodeOf(value) {
  * @returns {{allowed: boolean, caller: string|null}} The verdict.
  * @private
  */
-function decideResultAt(record, path, operation, resolved = null) {
+function decideResultAt(record, path, operation) {
 	const wrapper = record.wrapper;
-	const live = readGateDecision(wrapper, path, undefined, record.kept, null, resolved, operation);
+	const live = readGateDecision(wrapper, path, undefined, record.kept, null, null, operation);
 	if (!live.allowed || wrapper.____slothlet.config?.permissions?.caller?.attribution === "fast") return live;
 	const made = record.made;
 	if (made.currentWrapper === null) return live;
@@ -633,8 +633,8 @@ function decideResultAt(record, path, operation, resolved = null) {
 
 /**
  * The read gate's verdict on a member of a serialized value, at the view's path and the member's name, for whoever
- * reads now. A verdict is kept for the reader and the rule epoch it was made in, and not at all while verdicts depend on
- * the call's context (a condition, a principal, a verbose audit) or the reader cannot be named.
+ * reads now. Every verdict is asked fresh: an answer is kept for no reader and no epoch, since anything of a module's
+ * may run between two reads of one view and a changed rule answers differently the moment it is made.
  * @param {object} record - The view's record.
  * @param {string} key - The member's key.
  * @param {{operation?: "read"|"call", beneath?: boolean}} [how] - The operation, and whether the path asked is the probe
@@ -665,30 +665,12 @@ function resultDecisionPath(record, path, how = {}) {
 	// With the permission system off, or read gating off, a reader is handed the plain object, as it is for a view made
 	// then: a view held from before reads whole until gating is on again.
 	if (!pm.isEnabled() || !pm.isReadGatingEnabled()) return { allowed: true, caller: null };
-	let reader = null;
-	let resolved = null;
-	if (pm.isVerdictMemoizable()) {
-		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
-		if (identity && !identity.unresolved && identity.currentWrapper && identityCeilings(identity).length === 0) {
-			reader = identity.currentWrapper;
-			// The identity is asked for once: the gate takes it as it is.
-			resolved = { store: slothlet.contextManager?.tryGetContext?.(slothlet.instanceID), identity };
-		}
-	}
-	if (reader === null) return decideResultAt(record, path, operation);
-	const epoch = pm.ruleEpoch;
-	let memo = WeakMapMethods.get(record.memo, reader);
-	if (memo === undefined || memo.epoch !== epoch) {
-		memo = { epoch, held: new Map() };
-		WeakMapMethods.set(record.memo, reader, memo);
-	}
-	const at = operation === "read" ? path : `${path}\u0000call`;
-	let held = MapMethods.get(memo.held, at);
-	if (held === undefined) {
-		held = decideResultAt(record, path, operation, resolved);
-		MapMethods.set(memo.held, at, held);
-	}
-	return held;
+	// Every verdict is asked fresh, for whoever reads now. An answer kept across a flow's reads is a cache the rules
+	// refuse: a getter, an element's own `toJSON`, a Proxy's traps, the reader's replacer or a rule condition may run
+	// between two reads of the same view and answer as another reader, and a rule added, removed or a mode, a gating or
+	// a principal changed answers differently the moment it is made. Reuse stays inside one trap call, where nothing of
+	// a module's runs between two uses.
+	return decideResultAt(record, path, operation);
 }
 
 /**
@@ -1006,7 +988,6 @@ function resultView(wrapper, value, path, made, kept, parent = null) {
 		origin: undefined,
 		members: new Map(),
 		methods: new WeakMap(),
-		memo: new WeakMap(),
 		view: null
 	};
 	const writeAt = {
