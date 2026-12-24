@@ -18,7 +18,7 @@
  * @module @cldmv/slothlet/helpers/fixed-prototype
  * @internal
  */
-import { Reflect } from "#helpers/intrinsics";
+import { Reflect, WeakSet, WeakSetMethods } from "#helpers/intrinsics";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 checkFrameworkScript();
 
@@ -30,6 +30,38 @@ checkFrameworkScript();
  */
 export function holdsPrototypeFixed(target) {
 	return Reflect.getOwnPropertyDescriptor(target, "prototype")?.configurable === false;
+}
+
+/**
+ * The targets of the `self` forms made for one instance's files, across the runtime layers: only such a form's target
+ * holds a function root's `prototype` fixed from the first description (#1656). The shared form the host's code and
+ * every file no instance owns read is never registered, and holds none.
+ * @type {WeakSet<Function>}
+ * @private
+ */
+const SELF_FORM_TARGETS = new WeakSet();
+
+/**
+ * Record a `self` form's target as one made for one instance's files, which holds a function root's `prototype` fixed
+ * from the first description (#1656).
+ * @param {Function} target - The form's bound target.
+ * @returns {void}
+ * @internal
+ */
+export function selfFormTarget(target) {
+	WeakSetMethods.add(SELF_FORM_TARGETS, target);
+}
+
+/**
+ * Whether the surface holds a function root's `prototype` fixed: the target itself holds one, or it is a `self` form
+ * made for one instance's files, which holds the root's from the first description (#1656). One answer for every layer
+ * and every trap that asks it.
+ * @param {object|Function} target - The trap's target.
+ * @returns {boolean} True when the `prototype` member is described as fixed.
+ * @internal
+ */
+export function holdsSelfPrototypeFixed(target) {
+	return holdsPrototypeFixed(target) || WeakSetMethods.has(SELF_FORM_TARGETS, target);
 }
 
 /**
