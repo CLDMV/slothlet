@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-23T21:13:58-08:00 (1798089238)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2352,7 +2352,11 @@ export function internals(consumer) {
 				sameSnapshotMember,
 				builtinBehind,
 				reportsWritable,
-				originalAccessor: originalAccessorOf
+				originalAccessor: originalAccessorOf,
+				moduleDropped: (from, key, descriptor) => {
+					const decision = M.nodes.moduleWriteDecision(from, key, descriptor);
+					return decision !== null && (decision.data === true || decision.replaced === true);
+				}
 			};
 		case "lib/handlers/event-manager":
 			return {

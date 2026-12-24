@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:43:24-08:00 (1798087404)
+ *	@Last modified time: 2026-12-23T21:13:58-08:00 (1798089238)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -125,7 +125,8 @@ const {
 	sameSnapshotMember,
 	builtinBehind,
 	reportsWritable,
-	originalAccessor
+	originalAccessor,
+	moduleDropped
 } = unifiedWrapperOwn;
 const { versionDispatcherRecord } = frameworkInternalsInternals("lib/handlers/api-manager");
 
@@ -7482,6 +7483,11 @@ export class ApiManager extends ComponentBase {
 				// A member under a symbol key has no api path, nor does anything below it (see `createdBy`).
 				const memberPath = path === null || typeof key !== "string" ? null : path ? `${path}.${key}` : key;
 				if (isAccessor(held)) {
+					// An accessor the build took from the module's object that the module has since deleted or replaced, with
+					// nothing saved for the node since the run's start, is not the tree's as of the start: the copy's own build
+					// took what the object holds, and carrying the stale one over it would put the module's dropped setter back
+					// (or, kept by a reload, over the fresh module's own).
+					if (atStart === null && moduleDropped(fromWrapper, key, held)) continue;
 					carryMember(toProxy, key, held, undefined, memberPath);
 					continue;
 				}
