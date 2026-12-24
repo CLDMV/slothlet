@@ -97,6 +97,7 @@ let trustedRootOwn,
 	ADOPTED_ACCESSORS,
 	MODULE_ADOPTED_ACCESSORS,
 	accessorHolderOf,
+	noteMergedAccessorNode,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
 	moduleObjectFor,
@@ -166,10 +167,13 @@ function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true, holder
 		records = new Map();
 		WeakMapMethods.set(MODULE_ADOPTED_ACCESSORS, wrapper, records);
 	}
+	if (holder !== undefined && MapMethods.get(records, key)?.holder === undefined) noteMergedAccessorNode(wrapper);
 	MapMethods.set(records, key, {
 		adopted: { get: adopted.get, set: adopted.set },
 		raw: { get: accessor.get, set: accessor.set },
-		holder
+		holder,
+		// The value the node held then: a merge can give it another (an added function) and leave its accessors.
+		from: wrapper.____slothletInternal.impl
 	});
 	Objects.defineProperty(wrapper, key, {
 		__proto__: null,
@@ -1012,6 +1016,7 @@ export function MaterializeLayer(Base) {
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					MODULE_ADOPTED_ACCESSORS = methods.nodes.MODULE_ADOPTED_ACCESSORS;
 					accessorHolderOf = methods.nodes.accessorHolderOf;
+					noteMergedAccessorNode = methods.nodes.noteMergedAccessorNode;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
@@ -1505,6 +1510,7 @@ export function MaterializeLayer(Base) {
 					const onImpl = Objects.getOwnPropertyDescriptor(impl, key);
 					if (onImpl !== undefined) {
 						Objects.defineProperty(extractFullImpl_result, key, onImpl);
+						UnifiedWrapper._carryAccessorHolder(extractFullImpl_result, key, wrapper, true);
 						continue;
 					}
 					const held = Objects.getOwnPropertyDescriptor(wrapper, key);
@@ -1515,6 +1521,7 @@ export function MaterializeLayer(Base) {
 							enumerable: held.enumerable,
 							configurable: true
 						});
+						UnifiedWrapper._carryAccessorHolder(extractFullImpl_result, key, wrapper);
 						continue;
 					}
 					const child = resolveWrapper(held.value);
@@ -1531,6 +1538,7 @@ export function MaterializeLayer(Base) {
 					// Exactly the reserved set every trap gates on, not an `__` prefix: a module's own `__x` survives.
 					if (isFrameworkReservedKey(key) || hasOwn(extractFullImpl_result, key)) continue;
 					Objects.defineProperty(extractFullImpl_result, key, Objects.getOwnPropertyDescriptor(impl, key));
+					UnifiedWrapper._carryAccessorHolder(extractFullImpl_result, key, wrapper, true);
 				}
 
 				// Preserve metadata keys needed by ___createChildWrapper for file path resolution: modes-processor puts
