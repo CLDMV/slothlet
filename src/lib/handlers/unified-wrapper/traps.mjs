@@ -4897,6 +4897,20 @@ export function TrapsLayer(Base) {
 							? onImpl(wrapper, (impl) => Reflect.ownKeys(impl))
 							: [];
 					const implHeld = setFrom(implKeys);
+					// A member the value the node fronts holds as its own lists where that value puts it, whatever order the
+					// wrapper made its members in — where the value the node fronts is a class instance (its fields and its
+					// prototype's methods are adopted onto the wrapper in another order than the instance lists its own) or the
+					// module's own Proxy, whose listing is the module's own. An impl that holds part of the node's surface
+					// beside the fronted value (an accessor holder, a layer over a plain object) is no record of the fronted
+					// value's order, and the wrapper's member order is — its members were adopted from the value the node
+					// fronts, in its own order (#971).
+					const implCarriesOrder = (() => {
+						const impl = wrapper.____slothletInternal.impl;
+						if (isModuleProxy(impl)) return true;
+						let fronted = impl;
+						while (isCompositionLayer(fronted)) fronted = layerUnderlying(fronted);
+						return isClassInstance(fronted);
+					})();
 					// Add all target keys (wrapper or function), checking configurability: non-configurable properties (required by
 					// proxy invariants) OR enumerable properties (child wrappers). A wrapper that is its own target lists its members
 					// here, in the order they were made; a shell holds only keys it fixed, whenever that was, so they are listed
@@ -4910,7 +4924,7 @@ export function TrapsLayer(Base) {
 							// A member the node's value holds as its own lists where the value puts it, whatever the
 							// wrapper holds there: the node made for the member is the wrapper's answer, and the order
 							// is the value's own, as plain JS lists an object's own before what code added (#971).
-							if (target === wrapper && SetMethods.has(implHeld, key)) continue;
+							if (target === wrapper && implCarriesOrder && SetMethods.has(implHeld, key)) continue;
 							const descriptor = Objects.getOwnPropertyDescriptor(target, key);
 							if (!descriptor.configurable || descriptor.enumerable) {
 								SetMethods.add(keys, key);
@@ -4944,7 +4958,7 @@ export function TrapsLayer(Base) {
 							// nothing once the folder has loaded. One the node's value holds as its own lists where
 							// the value puts it, as above.
 							if (unlistedByQueue(key)) continue;
-							if (SetMethods.has(implHeld, key)) continue;
+							if (implCarriesOrder && SetMethods.has(implHeld, key)) continue;
 							if (!isFrameworkReservedKey(key)) SetMethods.add(keys, key);
 						}
 					};
