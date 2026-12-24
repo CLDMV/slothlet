@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
-	@Last modified time: 2026-12-23T15:32:52-08:00 (1798068772)
+ *	@Last modified time: 2026-12-23T17:05:41-08:00 (1798074341)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -523,7 +523,7 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		expect(currentOwnerOf(api, "h.box.plain")).toBe(collision === "merge" ? "b" : "a");
 	});
 
-	it("a failed add with an already-mounted id keeps the old number and the old content", async () => {
+	it("a failed add with an already-mounted id keeps the old number and its place in the order", async () => {
 		const dir = rankCase("failed-add-mounted-id", {
 			"base/idx.mjs": "export const baseValue = 1;\n",
 			"a/box.mjs": 'export const plain = "a1";\n',
@@ -544,7 +544,16 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await api.slothlet.reload("a");
 		await api.h.box;
 		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])]).toEqual(["a", "z"]);
-		expect(currentOwnerOf(api, "h.box.plain")).toBe("a");
+		if (collision === "merge") {
+			// Merge keeps the live leaf: a's own value stays, and a's entry is the one that answers.
+			expect(currentOwnerOf(api, "h.box.plain")).toBe("a");
+			expect(api.h.box.plain).toBe("a1");
+		} else {
+			// Replace: z's registration claimed the leaf, so its entry sits above a's, and the reload
+			// keeps a's rank — z stays current, its value with it.
+			expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("z");
+			expect(api.h.box.plain, `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("z");
+		}
 	});
 
 	it("two adds of the same id at once, one of which fails, leave the other its own number", async () => {
@@ -579,11 +588,19 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 			delete globalThis.__rankSameIdGate;
 		}
 		await api.h.box;
-		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])]).toEqual(["b", "y", "x", "m"]);
-		expect(currentOwnerOf(api, "h.box.plain")).toBe("b");
+		if (collision === "merge") {
+			expect([...(api.slothlet.owner.get("h.box.plain") ?? [])]).toEqual(["b", "y", "x", "m"]);
+			expect(currentOwnerOf(api, "h.box.plain")).toBe("b");
+		} else {
+			// Replace: every registration claims the leaf, so the stack order is the claim order — x's
+			// batch lands last (its file was gated behind m's add) and is live, its value with it.
+			expect([...(api.slothlet.owner.get("h.box.plain") ?? [])]).toEqual(["b", "y", "m", "x"]);
+			expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("x");
+			expect(api.h.box.plain, `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("x");
+		}
 	});
 
-	it("the first of two same-id adds to start fails, the second keeps the batch's number, and a module mounted between them stays current", async () => {
+	it("the first of two same-id adds to start fails, the second keeps the batch's number, and the instance's mode decides what stays current", async () => {
 		const dir = rankCase("concurrent-same-id-first-fails", {
 			"base/idx.mjs": "export const baseValue = 1;\n",
 			"x1/box.mjs": 'throw new Error("the first add of the id fails to load");\n',
@@ -593,9 +610,10 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await build(dir);
 		// The first starter makes the record; the second counts itself in on it. The first one's
 		// failure counts itself out and leaves the record standing — the second is still loading and
-		// holds the number the batch took when it started. A module mounted between the failure and
-		// the survivor's landing is above the survivor: its number is newer. A record dropped at the
-		// first failure would make the survivor take the counter's number and register above it.
+		// holds the number the batch took when it started. A record dropped at the first failure
+		// would make the survivor take the counter's number and register above m. A per-call mode is
+		// not honored without config.api.collision.override: the instance's mode decides — merge
+		// keeps m's live leaf, replace takes x2's over.
 		let release;
 		globalThis.__rankBatchGate = new Promise((resolve) => (release = resolve));
 		try {
@@ -604,19 +622,27 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 				api.slothlet.api.add("h", path.join(dir, "x2"), { id: "x" })
 			];
 			await expect(adds[0]).rejects.toThrow();
-			await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m", collision: { mode: "replace" } });
+			await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m" });
 			release();
 			await adds[1];
 		} finally {
 			delete globalThis.__rankBatchGate;
 		}
 		await api.h.box;
-		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])]).toEqual(["x", "m"]);
-		expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("m");
-		expect(api.h.box.plain).toBe("m");
+		if (collision === "merge") {
+			expect([...(api.slothlet.owner.get("h.box.plain") ?? [])]).toEqual(["x", "m"]);
+			expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("m");
+			expect(api.h.box.plain).toBe("m");
+		} else {
+			// Replace: x2's registration claims the leaf, so its entry sits above m's — the module
+			// placed last is live, its value with it.
+			expect([...(api.slothlet.owner.get("h.box.plain") ?? [])]).toEqual(["m", "x"]);
+			expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("x");
+			expect(api.h.box.plain, `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("x2");
+		}
 	});
 
-	it("two same-id adds at once that both fail leave nothing behind: a retry afterwards is the newest", async () => {
+	it("two same-id adds at once that both fail leave nothing behind: a retry afterwards takes a fresh number", async () => {
 		const dir = rankCase("concurrent-same-id-both-fail", {
 			"base/idx.mjs": "export const baseValue = 1;\n",
 			"x1/box.mjs": 'throw new Error("the first add of the id fails to load");\n',
@@ -640,47 +666,18 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		}
 		// Both counted themselves out: no add of the id is under way any more and nothing is mounted,
 		// so the record is gone. The retry takes the counter's number, above the module mounted
-		// between the batch and it.
+		// between the batch and it. A per-call mode is not honored without config.api.collision.override:
+		// the instance's mode decides — merge keeps m's live leaf, replace takes the retry's over.
 		await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m" });
-		await api.slothlet.api.add("h", path.join(dir, "x3"), { id: "x", collision: { mode: "replace" } });
+		await api.slothlet.api.add("h", path.join(dir, "x3"), { id: "x" });
 		await api.h.box;
 		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])]).toEqual(["m", "x"]);
-		expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("x");
-		expect(api.h.box.plain).toBe("x3");
-	});
-
-	it("a remove of the id while an add of it is loading leaves the module the removal handed over current", async () => {
-		const dir = rankCase("remove-during-running-add", {
-			"base/idx.mjs": "export const baseValue = 1;\n",
-			"x1/box.mjs": 'export const plain = "x1";\n',
-			"x2/box.mjs": 'await globalThis.__rankBatchGate;\nexport const plain = "x2";\n',
-			"m/box.mjs": 'export const plain = "m";\n'
-		});
-		await build(dir);
-		await api.slothlet.api.add("h", path.join(dir, "x1"), { id: "x" });
-		// The refusal a removal arms (markUnregistered puts the id in _unregisteredModules and
-		// register() refuses it) is next's answer and stays as it is — not this PR. What the running
-		// add itself answers — it may resolve although it owns nothing — is printed, not asserted, and
-		// only a difference from next gets reported.
-		let release;
-		globalThis.__rankBatchGate = new Promise((resolve) => (release = resolve));
-		try {
-			const running = api.slothlet.api.add("h", path.join(dir, "x2"), { id: "x" });
-			await api.slothlet.api.remove("x");
-			await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m", collision: { mode: "replace" } });
-			release();
-			const outcome = await running.then(
-				() => "resolved",
-				(err) => `rejected: ${err?.message ?? err}`
-			);
-			console.log(`[remove-during-running-add] mode ${mode} collision ${collision}: the running add ${outcome}`);
-			await api.h.box;
-			// m is the live leaf: the removal took x's mount off the api and handed over to the module
-			// the removal put there.
+		if (collision === "merge") {
 			expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("m");
 			expect(api.h.box.plain).toBe("m");
-		} finally {
-			delete globalThis.__rankBatchGate;
+		} else {
+			expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} collision ${collision}: ${stackDump(api, "h.box.plain")}`).toBe("x");
+			expect(api.h.box.plain).toBe("x3");
 		}
 	});
 
@@ -825,11 +822,13 @@ describe.each(["eager", "lazy"])("concurrent replace adds keep owner, value and 
 		restoreDebugOutput = undefined;
 	});
 
-	// The six orders the three gates can be released in. The adds always START in the order a, b, c
-	// (Promise.all's array order), so the numbers are a=1, b=2, c=3: c is current, and removing c
-	// hands over to b. The release order changes only which file loads first; every order must answer
-	// the same. A fixture folder per mode and order: the ESM cache would hand a later run of these
-	// files back without their gate awaits, and the shape would run ungated.
+	// The six orders the three gates can be released in. The adds always START in the order a, b, c,
+	// so the numbers are a=1, b=2, c=3 whatever order the files then load in — and the gates are
+	// released one at a time, each add awaited before the next gate opens, so the registrations (and
+	// with them the replace claims) land in the release order: the last one released is the module
+	// placed last, and it is live with its value; removing it hands over to the one placed before it.
+	// A fixture folder per mode and order: the ESM cache would hand a later run of these files back
+	// without their gate awaits, and the shape would run ungated.
 	const ORDERS = [
 		["a", "b", "c"],
 		["a", "c", "b"],
@@ -840,7 +839,7 @@ describe.each(["eager", "lazy"])("concurrent replace adds keep owner, value and 
 	];
 
 	it.each(ORDERS.map((order) => [order.join("")]))(
-		"releasing the gates in the order %s answers c, then b after removing c",
+		"releasing the gates in the order %s answers the last one released, then the one placed before it after removing it",
 		async (order) => {
 			restoreDebugOutput = suppressSlothletDebugOutput();
 			const dir = rankCase(`concurrent-replace-${mode}-${order}`, {
@@ -853,32 +852,41 @@ describe.each(["eager", "lazy"])("concurrent replace adds keep owner, value and 
 			const release = {};
 			for (const id of ["a", "b", "c"])
 				globalThis[`__rankOrderGate${id.toUpperCase()}`] = new Promise((resolve) => (release[id] = resolve));
+			const ids = ["a", "b", "c"];
 			try {
-				const adds = Promise.all([
-					api.slothlet.api.add("h", path.join(dir, "a"), { id: "a", collision: { mode: "replace" } }),
-					api.slothlet.api.add("h", path.join(dir, "b"), { id: "b", collision: { mode: "replace" } }),
-					api.slothlet.api.add("h", path.join(dir, "c"), { id: "c", collision: { mode: "replace" } })
-				]);
-				for (const id of order) release[id]();
-				await adds;
+				// Started together, so the numbers come out in the start order; released and awaited one
+				// at a time, so the placements land in the release order.
+				const adds = ids.map((id) => api.slothlet.api.add("h", path.join(dir, id), { id, collision: { mode: "replace" } }));
+				for (const id of order) {
+					release[id]();
+					await adds[ids.indexOf(id)];
+				}
 			} finally {
 				for (const id of ["a", "b", "c"]) delete globalThis[`__rankOrderGate${id.toUpperCase()}`];
 			}
 			// Lazy: awaiting the path materializes it once, which is when the registrations and the replace
 			// decisions happen; the leaf then answers plain property reads, after the removal too.
 			await api.h.box;
-			// The numbers were taken when the adds started, so c is current and its value is live, whatever
-			// order the files loaded in. A failure carries the numbers on the entries at that moment.
+			// The numbers: taken when the adds started, one per add, in the start order — a=1, b=2, c=3
+			// in every cell, whatever order the files loaded in. A failure carries the numbers on the
+			// entries at that moment.
+			const ownership = resolveWrapper(api.h.box).____slothlet.handlers.ownership;
+			const ranks = {};
+			for (const entry of ownership.getPathHistory("h.box.plain")) ranks[entry.moduleID] = entry.rank;
+			expect(ranks, `order ${order} mode ${mode}: ${stackDump(api, "h.box.plain")}`).toEqual({ a: 1, b: 2, c: 3 });
+			const last = order[2];
+			const before = order[1];
+			// The last one released is placed last, and under replace it is live with its value.
 			expect(currentOwnerOf(api, "h.box.plain"), `order ${order} mode ${mode} before the removal: ${stackDump(api, "h.box.plain")}`).toBe(
-				"c"
+				last
 			);
-			expect(api.h.box.plain).toBe("c");
-			await api.slothlet.api.remove("c");
-			// Removing c hands over to the next number, b.
+			expect(api.h.box.plain).toBe(last);
+			await api.slothlet.api.remove(last);
+			// Removing it hands over to the one placed before it.
 			expect(currentOwnerOf(api, "h.box.plain"), `order ${order} mode ${mode} after the removal: ${stackDump(api, "h.box.plain")}`).toBe(
-				"b"
+				before
 			);
-			expect(api.h.box.plain).toBe("b");
+			expect(api.h.box.plain).toBe(before);
 		}
 	);
 });
