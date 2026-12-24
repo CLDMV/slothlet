@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T21:28:11-08:00 (1798090091)
+ *	@Last modified time: 2026-12-23T23:09:03-08:00 (1798096143)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -954,6 +954,69 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 function runTreeHolds(wrapper, prop) {
 	const held = wrapper.____slothletInternal.runHeldKeys;
 	return held !== undefined && SetMethods.has(held, prop);
+}
+
+/**
+ * Whether a node of a run's own tree fronts members that its value answers for: a composed mount, a function, a class
+ * instance, or an object the run took over.
+ * @param {object} internal - The node's internal state.
+ * @param {*} impl - What the node fronts.
+ * @returns {boolean} True when the value is asked.
+ * @private
+ */
+function frontsOwnMembers(internal, impl) {
+	return isCompositionLayer(impl) || internal.deferChildAdopt || typeof impl === "function" || isClassInstance(impl);
+}
+
+/**
+ * Whether plain JS refuses to delete or redefine a member of the value a node of a run's own tree fronts, because the
+ * value holds it non-configurable. The value is asked, not a composition layer over it, which reports every member it
+ * forwards as configurable. Only descriptors are read, and a module's own Proxy is asked nothing.
+ * @param {UnifiedWrapper} wrapper - The node.
+ * @param {string|symbol} prop - The member's key.
+ * @param {PropertyDescriptor} [descriptor] - The definition asked for; left out for a deletion.
+ * @returns {boolean} True when the change is refused.
+ * @private
+ */
+function runTreeFixedRefused(wrapper, prop, descriptor) {
+	const internal = wrapper.____slothletInternal;
+	let value = internal.impl;
+	if (!frontsOwnMembers(internal, value)) return false;
+	if (isCompositionLayer(value) && !util.types.isProxy(layerUnderlying(value)) && hasOwn(layerUnderlying(value), prop))
+		value = layerUnderlying(value);
+	else if (util.types.isProxy(value) && !isCompositionLayer(value)) return false;
+	if (Reflect.getOwnPropertyDescriptor(value, prop)?.configurable !== false) return false;
+	return descriptor === undefined || !canDefine(value, prop, descriptor);
+}
+
+/**
+ * Whether plain JS refuses a write to a member of the value a node of a run's own tree fronts: a class instance, a
+ * function, or an object the run took over. Read off the descriptors of the value and its prototype chain, so no getter
+ * runs: a property that is not writable, or an accessor with no setter, refuses it, as a value that takes no new member
+ * refuses one it does not have. What the run wrote or defined itself counts first, what it deleted is not the value's own
+ * any more, and a module's own Proxy is asked nothing.
+ * @param {UnifiedWrapper} wrapper - The node written to.
+ * @param {string|symbol} prop - The member's key.
+ * @returns {boolean} True when the write is refused.
+ * @private
+ */
+function runTreeWriteRefused(wrapper, prop) {
+	const internal = wrapper.____slothletInternal;
+	const impl = internal.impl;
+	const layered = isCompositionLayer(impl);
+	if (!frontsOwnMembers(internal, impl)) return false;
+	if (runTreeHolds(wrapper, prop)) return false;
+	const hidden = runTreeHides(wrapper, prop);
+	// A composition layer is the framework's own Proxy, and answers for what it composes and the value under it.
+	for (let link = impl; link !== null; link = Reflect.getPrototypeOf(link)) {
+		if (link !== impl || !layered) {
+			if (util.types.isProxy(link)) return false;
+		}
+		if (link === impl && hidden) continue;
+		const described = Reflect.getOwnPropertyDescriptor(link, prop);
+		if (described !== undefined) return "value" in described ? !described.writable : described.set === undefined;
+	}
+	return !Reflect.isExtensible(layered ? layerUnderlying(impl) : impl);
 }
 
 /**
@@ -4792,6 +4855,9 @@ export function TrapsLayer(Base) {
 					// A module writes only under the subtree it owns, below the top level of `self` as at it (#625). A
 					// framework-reserved key is the framework's own state: the built-in write rules keep modules off it.
 					assertOwnedWrite(wrapper, prop);
+					// A run's own tree holds what it writes on its nodes, where nothing else asks the value: refused here as plain JS
+					// refuses the write to the value, after the rules have answered.
+					if (runTreeNode && !ownWrite && runTreeWriteRefused(wrapper, prop)) return false;
 
 					// An array-backed wrapper fronts its array: a write (an index, `length`, or what `push`/`splice`
 					// do through it) lands on the array, exactly as it would on the array (#602). That is the
@@ -5130,6 +5196,31 @@ export function TrapsLayer(Base) {
 					return { __proto__: null, ...descriptor, writable: reportsWritable(wrapper, prop) };
 				};
 
+				/**
+				 * A definition completed from the member as it is: what it does not name stays, the value included, as on an
+				 * object. One that names a getter or a setter, and one over no data member, is returned as given.
+				 * @param {object} target - The proxy target.
+				 * @param {string|symbol} prop - The member.
+				 * @param {PropertyDescriptor} descriptor - What the definition asked for.
+				 * @returns {PropertyDescriptor} The completed definition.
+				 * @private
+				 */
+				const completedDefinition = (target, prop, descriptor) => {
+					if ("get" in descriptor || "set" in descriptor) return descriptor;
+					const member = getOwnPropertyDescriptorTrap(target, prop, false);
+					if (!member || !("value" in member)) return descriptor;
+					// The member's own writability is taken with the rest of its descriptor: a member already read-only stays
+					// so, as the same partial definition of the plain object leaves it (#2147).
+					return {
+						__proto__: null,
+						value: shellValue(wrapper, prop),
+						writable: member.writable !== false,
+						enumerable: member.enumerable,
+						configurable: member.configurable,
+						...descriptor
+					};
+				};
+
 				// A class's own `prototype` is read-only and not configurable, and a definition of a node that would make it
 				// configurable or enumerable, an accessor, writable or another value is refused, as a class refuses it (#1652).
 				const refusesClassPrototype = (prop, descriptor) => {
@@ -5383,6 +5474,9 @@ export function TrapsLayer(Base) {
 						if (prop === util.inspect.custom) wrapper.____slothletInternal.inspectHookDeleted = true;
 						return true;
 					}
+					// A node of a run's tree removes from itself or its copy, neither of which holds the member fixed as the value does.
+					if (!isInternal && inRunTree(wrapper) && !MapMethods.has(FRAMEWORK_WRITES, wrapper) && runTreeFixedRefused(wrapper, prop))
+						return false;
 					const deleteFrom = Arrays.isArray(backing) ? arrayKeyHolder(backing, prop) : backing;
 					if (
 						!isInternal &&
@@ -6013,6 +6107,10 @@ export function TrapsLayer(Base) {
 							// A node of a run's tree defines on its own copy of the array it fronts, and holds what it defines over the
 							// live value it fronts (see runTreeHolds).
 							if (inRunTree(wrapper)) {
+								if (!MapMethods.has(FRAMEWORK_WRITES, wrapper) && runTreeFixedRefused(wrapper, prop, raw)) return false;
+								// A member the node does not hold itself is completed before the node stores the definition.
+								const wrapperHolds = hasOwn(wrapper, prop);
+								if (!wrapperHolds) descriptor = completedDefinition(target, prop, descriptor);
 								ownRunTreeArray(wrapper);
 								markRunTreeHeld(wrapper, prop);
 							}
@@ -6092,22 +6190,7 @@ export function TrapsLayer(Base) {
 							const bindsTarget = definitionBindsTarget(target, wrapper, prop, descriptor);
 							// A partial definition binding the shell (`{ configurable: false }`) keeps the member as it is: the shell
 							// takes the rest of its descriptor from the member, its value as the node holds it (#603 review).
-							let shellDescriptor = descriptor;
-							if (bindsTarget && !hasOwn(target, prop) && !("get" in descriptor) && !("set" in descriptor)) {
-								const member = getOwnPropertyDescriptorTrap(target, prop, false);
-								if (member && "value" in member) {
-									// The member's own writability is taken with the rest of its descriptor: a member already
-									// read-only stays so, as the same partial definition of the plain object leaves it (#2147).
-									shellDescriptor = {
-										__proto__: null,
-										value: shellValue(wrapper, prop),
-										writable: member.writable !== false,
-										enumerable: member.enumerable,
-										configurable: member.configurable,
-										...descriptor
-									};
-								}
-							}
+							const shellDescriptor = bindsTarget && !hasOwn(target, prop) ? completedDefinition(target, prop, descriptor) : descriptor;
 							// A node built from a copy of a module's own object defines the member on that object too, as the same
 							// definition of the object does (#746).
 							const moduleObject = MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper) ? null : moduleObjectOf(wrapper, prop);
