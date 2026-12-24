@@ -30,6 +30,7 @@ import { handOn, markPromiseView, ownReaction, ownThen } from "#helpers/promise-
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
+import { describeFixedPrototype, holdsOwnPrototypeFixed } from "#helpers/fixed-prototype";
 import { isFrameworkMemberName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { absorbsFrameworkName, internals as frameworkInternalsInternals, isFrameworkInternal } from "#handlers/framework-internals";
 import { failureRecord, rememberFailure, rememberedFailure, unwrapThrown } from "#handlers/hook-manager";
@@ -5764,6 +5765,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return handOut(prop, value, local);
 		};
 		/**
+		 * Read the value of a member the run describes. The description came from the root or the node, so the value is the
+		 * description's: a reader that may not read the member answers the description with the value left out, not an error.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {*} The value, or `undefined` when the read is refused.
+		 */
+		const readDescribed = (prop) => {
+			try {
+				return readMember(prop, view);
+			} catch (error) {
+				if (error?.code === "PERMISSION_DENIED") return undefined;
+				throw error;
+			}
+		};
+		/**
 		 * Bring a change the run made through a view the content's closing closed onto the shell, whose members the view
 		 * answers (see `change`): the value a write or a definition left, a member a deletion removed. A member the content
 		 * holds fixed takes the value the change left, its attributes staying the content's; one the run holds takes the
@@ -6996,7 +7011,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							if (arrayView && prop === "length" && fixed) return { __proto__: null, ...fixed, value: Reflect.get(view, "length") };
 							// A member the run fixed writable holds its value as the view reads it now (see fixOnShell).
 							if (fixed && !fixed.configurable && fixed.writable === true && "value" in fixed && !arrayView)
-								return { __proto__: null, ...fixed, value: readMember(prop, view) };
+								return { __proto__: null, ...fixed, value: readDescribed(prop) };
 							if (fixed && !fixed.configurable) return fixed;
 							if (!forked()) {
 								const copy = arrayCopy();
@@ -7023,9 +7038,19 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									if (held === undefined) {
 										if (Objects.hasOwn(slothlet.api, prop)) return undefined;
 									} else if ("value" in held) {
+										const value = readDescribed(prop);
+										// A function root's own `prototype` is described as the plain function's through a run
+										// too (#1739): the one describer answers it, its form with the value the read gave -
+										// withheld when the read was refused, which for the `prototype` is the only way the
+										// value is absent. A kind whose own `prototype` is not the fixed one is described as
+										// the member is, and not described at all when the read is refused.
+										if (prop === "prototype") {
+											if (holdsOwnPrototypeFixed(slothlet.boundApi)) return describeFixedPrototype(shell, { __proto__: null, value }, true);
+											if (value === undefined) return undefined;
+										}
 										return {
 											__proto__: null,
-											value: readMember(prop, view),
+											value,
 											writable: held.writable !== false,
 											enumerable: held.enumerable === true,
 											configurable: true
@@ -7088,7 +7113,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 										"value" in desc
 											? {
 													__proto__: null,
-													value: readMember(prop, view),
+													value: readDescribed(prop),
 													writable: desc.writable,
 													enumerable: desc.enumerable,
 													configurable: false
@@ -7099,14 +7124,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								const heldFixed = Reflect.getOwnPropertyDescriptor(shell, prop);
 								if (heldFixed !== undefined && !heldFixed.configurable)
 									return heldFixed.writable === true && "value" in heldFixed
-										? { __proto__: null, ...heldFixed, value: readMember(prop, view) }
+										? { __proto__: null, ...heldFixed, value: readDescribed(prop) }
 										: heldFixed;
 							}
 							if (!("value" in desc)) return { __proto__: null, ...desc, configurable: true };
 							return {
 								__proto__: null,
 								...desc,
-								value: forked() ? forkedHandOut(prop, desc.value) : readMember(prop, view),
+								value: forked() ? forkedHandOut(prop, desc.value) : readDescribed(prop),
 								configurable: true
 							};
 						},
