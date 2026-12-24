@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:24:35-08:00 (1797974675)
+ *	@Last modified time: 2026-12-24T05:44:54+00:00 (1798091094)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,8 +30,7 @@
  * red under permissions on are `it.fails` until the print half of #2001 is fixed; the asks of a node's own value
  * throw the twin's error throughout. Every mode, the async and live runtime,
  * permissions on and off, and inside `context.run` and not. A live Proxy's row counts the trap calls its inspect
- * makes, so a display that answers stays the one ask of the value plain JavaScript's `util.inspect` never makes
- * and the api's adds none of its own beyond the hook ask it made before.
+ * makes: the display makes none, as plain JavaScript's `util.inspect` makes none.
  * @module tests/vitests/suites/unified-wrapper/unified-wrapper-inspect-revoked-proxy
  */
 
@@ -233,7 +232,7 @@ describe.each(configs)(
 			expect(util.inspect(api.v, options)).toBe(util.inspect(plain, options));
 		});
 
-		itOpen("shows the twin's rendering for the member asked for directly", async () => {
+		it("shows the twin's rendering for the member asked for directly", async () => {
 			await build();
 			const { revoked } = plainTwin();
 			expect(util.inspect(api.v.b.p, { depth: null })).toBe(util.inspect(revoked, { depth: null }));
@@ -272,26 +271,17 @@ describe.each(configs)(
 			});
 		});
 
-		it("asks a live Proxy's value no more than the one hook ask", { skip: permissions !== "off" && permissions !== "on" }, async () => {
+		it("a live Proxy's display makes no ask of the value", { skip: permissions !== "off" && permissions !== "on" }, async () => {
 			await build();
 			const hits = [];
 			const live = new Proxy({ v: 1 }, countingHandler(hits));
 			api.w = { b: { p: live, q: 1 } };
 			hits.length = 0;
 			util.inspect(api.w, { depth: null });
-			// The one ask of the value is the hook ask. With the permission system on, the listing's classification of
-			// the member asks the value's descriptor and extensibility first, as the read gate's walk does; the display
-			// adds none of its own beyond what that walk made.
+			// The display asks the value nothing. With the permission system on, the listing's classification of the member
+			// asks the value's descriptor and extensibility, as the read gate's walk does.
 			expect(hits).toEqual(
-				permissions === "off"
-					? ["get:Symbol(nodejs.util.inspect.custom)"]
-					: [
-							"gopd:____slothletInternal",
-							"isExtensible",
-							"gopd:____slothletInternal",
-							"isExtensible",
-							"get:Symbol(nodejs.util.inspect.custom)"
-						]
+				permissions === "off" ? [] : ["gopd:____slothletInternal", "isExtensible", "gopd:____slothletInternal", "isExtensible"]
 			);
 			// The plain twin's `util.inspect` runs none at all: it reads the Proxy's target, not its traps.
 			const plainHits = [];
