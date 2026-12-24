@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T19:29:49-08:00 (1797996589)
+ *	@Last modified time: 2026-12-23T10:00:17-08:00 (1798048817)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -131,6 +131,7 @@ let runtime_unwrapClassInstance,
 	dataKind,
 	ACTING_FOR,
 	assertReaderWrite,
+	hostSetterWriteOf,
 	isEngineMember,
 	isEngineAddedMember,
 	ENGINE_DATA_PROTOTYPES,
@@ -1004,7 +1005,7 @@ function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 	const assertWrite = (prop) => {
 		const target = typeof prop === "string" ? concatLists(parts, [prop]) : parts;
 		const writer = selfRootWriter(slothlet, reader, target);
-		if (writer !== null) slothlet.handlers.apiManager.assertOwnedWrite(target, writer);
+		if (writer !== null) slothlet.handlers.apiManager.assertOwnedWrite(target, writer, null, hostSetterWriteOf(slothlet, writer, target));
 		assertReaderWrite(slothlet, reader, writer, target);
 	};
 	let view = null;
@@ -1660,7 +1661,7 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 			// The view's reader first: the write goes through its view, so a refusal of its own is the answer, whatever the
 			// module executing (one it handed a bound built-in to) may write.
 			assertReaderWrite(slothlet, accessor, writer, target);
-			if (writer !== null) slothlet.handlers.apiManager.assertOwnedWrite(target, writer);
+			if (writer !== null) slothlet.handlers.apiManager.assertOwnedWrite(target, writer, null, hostSetterWriteOf(slothlet, writer, target));
 		}
 		refusePrivate(prop, true);
 	};
@@ -4530,6 +4531,7 @@ export function ViewsLayer(Base) {
 					FRAMEWORK_MEMBER_NAMES = methods.rules.FRAMEWORK_MEMBER_NAMES;
 					accessIdentity = methods.access.identity;
 					assertReaderWrite = methods.rules.assertReaderWrite;
+					hostSetterWriteOf = methods.rules.hostSetterWriteOf;
 					beginAccess = methods.rules.beginAccess;
 					describeWithAccess = methods.rules.describeWithAccess;
 					endAccess = methods.rules.endAccess;

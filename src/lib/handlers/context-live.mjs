@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:10:44-08:00 (1797804644)
+ *	@Last modified time: 2026-12-23T10:00:11-08:00 (1798048811)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1695,6 +1695,20 @@ export class LiveContextManager {
 	}
 
 	/**
+	 * The call record entered last in this instance's flow, read without resolving who is calling (#1516).
+	 * @param {string} instanceID - The instance.
+	 * @returns {object|null} The record, or null.
+	 * @internal
+	 */
+	executingRecord(instanceID) {
+		const store = this.tryGetContext(instanceID);
+		if (!store) return null;
+		const entered = this.#enteredFor(store);
+		for (let index = entered.length - 1; index >= 0; index--) if (entered[index]) return entered[index];
+		return null;
+	}
+
+	/**
 	 * Resolve the caller identity for the call that is executing right now.
 	 *
 	 * Enforcement asks for identity through here rather than reading `store.currentWrapper`
@@ -1727,15 +1741,16 @@ export class LiveContextManager {
 	 *   transiently overwrote the global while this instance's own call is parked at an `await` (its
 	 *   store still holds the in-flight caller → resolved and enforced). Scoping the store keeps both
 	 *   correct; a bare `currentInstanceID` read conflates them (#290). Omit for the legacy behavior.
+	 * @param {{capture: Iterable<object>|null}|null} [told=null] - Told, as `capture`, the capture of the stack the answer was read from, for a reader at this same point.
 	 * @returns {{currentWrapper: object|null, callerWrapper: object, unresolved?: boolean, unaccounted?: boolean}|undefined}
 	 *   Identity for the executing call, or undefined when there is no active context.
 	 * @public
 	 */
-	getCallerIdentity(instanceID) {
+	getCallerIdentity(instanceID, told = null) {
 		const store = this.tryGetContext(instanceID);
 		/* v8 ignore if -- callers reach this only with an active instance. */
 		if (!store) return undefined;
-		return this.#identityFor(store);
+		return this.#identityFor(store, told);
 	}
 
 	/**
@@ -1743,10 +1758,11 @@ export class LiveContextManager {
 	 * behind {@link LiveContextManager#getCallerIdentity}, for a store already in hand.
 	 *
 	 * @param {object} store - Instance context store.
+	 * @param {{capture: Iterable<object>|null}|null} [told=null] - Told, as `capture`, the capture of the stack the answer was read from, for a reader at this same point.
 	 * @returns {{currentWrapper: object|null, callerWrapper: object, unresolved?: boolean, unaccounted?: boolean}} Identity for the executing call.
 	 * @private
 	 */
-	#identityFor(store) {
+	#identityFor(store, told = null) {
 		// Work a finished run() / scope() left behind runs in the run's store, put back for it, with the run's context but
 		// not the run's standing (see reopenFlowStore): while nothing of the work's own is entered or suspended there, who
 		// runs it is decided on the instance's own store, as for any code running there.
@@ -1758,7 +1774,7 @@ export class LiveContextManager {
 				this.#enteredFor(store).length === 0 &&
 				SetMethods.size(this.#suspendedFor(store)) === 0
 			)
-				return this.#identityFor(base);
+				return this.#identityFor(base, told);
 		}
 		// An identity captured at a moment when it was known to be reliable wins outright. The lazy
 		// waiting-proxy path resolves the caller synchronously, inside that caller's own frame, and
@@ -1781,7 +1797,7 @@ export class LiveContextManager {
 					: this.#recordIdentity(by, store.callerWrapper, store.callerCeiling);
 			}
 			if (entered[index] === UNATTRIBUTED_ENTRY) return UNATTRIBUTED_IDENTITY;
-			if (entered[index]) return this.#recordIdentity(entered[index], store.callerWrapper, store.callerCeiling);
+			if (entered[index]) return this.#recordIdentity(entered[index], store.callerWrapper, store.callerCeiling, null, told);
 		}
 
 		const suspended = this.#suspendedFor(store);
@@ -2084,11 +2100,12 @@ export class LiveContextManager {
 	 * @param {object|null} callerWrapper - Who called it.
 	 * @param {object|null|undefined} callerCeiling - Its caller's ceiling.
 	 * @param {Iterable<object>|null} [capture=null] - A capture of the stack taken at this same point (see resolveSupplier).
+	 * @param {{capture: Iterable<object>|null}|null} [told=null] - Told, as `capture`, the capture of the stack the answer was read from, for a reader at this same point.
 	 * @returns {{currentWrapper: object, callerWrapper: object|null, ceiling?: object, callerCeiling?: object, record: object}} The identity.
 	 * @private
 	 */
-	#recordIdentity(record, callerWrapper, callerCeiling, capture = null) {
-		const supplier = resolveSupplier(record, capture);
+	#recordIdentity(record, callerWrapper, callerCeiling, capture = null, told = null) {
+		const supplier = resolveSupplier(record, capture, told);
 		// Code that is accounted for and refused (a leaf's own function entered by a caller that may not call it).
 		if (supplier?.refused) return { currentWrapper: null, callerWrapper, unresolved: true };
 		// Code no one is named for, run inside a module's call: the call's leaf comes with it, so code a gone module (one

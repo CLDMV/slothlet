@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T23:58:34-08:00 (1797839914)
+ *	@Last modified time: 2026-12-23T10:00:14-08:00 (1798048814)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2244,6 +2244,8 @@ export class PermissionManager extends ComponentBase {
 		} finally {
 			this.#principalGrace = priorGrace;
 		}
+		// A refusal that does not hold the access (see `decideWrite`) is no denial, and is not reported as one.
+		if (!result.allowed && typeof options?.excused === "function" && options.excused()) return true;
 		if (result.event) {
 			// The decision record may be the cached entry itself — spread rather than mutate it.
 			const via = Arrays.isArray(options?.via) ? copyList(options.via) : null;
@@ -2824,15 +2826,18 @@ export class PermissionManager extends ComponentBase {
 	 * @param {string} callerPath - Api path of the module writing.
 	 * @param {string} targetPath - Api path written.
 	 * @param {object|null} [runtimeContext=null] - Per-request context for condition evaluation.
+	 * @param {function(): boolean|null} [excused=null] - Asked when a rule denies the write: when it answers true, no rule
+	 *   decides the write, and nothing is audited.
 	 * @returns {"deny"|"grant"|null} The decision; null when no write rule matches or the system is off.
 	 * @example
 	 * pm.decideWrite("payments.charge", "slothlet.pin"); // "deny" — the built-in rule denies it
 	 */
-	decideWrite(callerPath, targetPath, runtimeContext = null) {
+	decideWrite(callerPath, targetPath, runtimeContext = null, excused = null) {
 		if (!this.#enabled && !this.coversWrite(targetPath)) return null;
 		const winner = this.#decideWrite(callerPath, targetPath, runtimeContext);
 		if (winner === null) return null;
 		if (winner.effect === "allow") return "grant";
+		if (excused !== null && excused()) return null;
 		this.#emitAuditEvent("permission:denied", {
 			caller: callerPath,
 			target: `${targetPath}${WRITE_TARGET_SUFFIX}`,
