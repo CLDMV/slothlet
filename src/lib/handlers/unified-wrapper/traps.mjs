@@ -21,7 +21,7 @@
  * @internal
  */
 
-import { refuseStructureClose, refusesStructureClose, closeKindIsStructure, handedNow } from "#helpers/structure-close";
+import { refuseStructureClose, refusesStructureClose, closeKindIsStructure, handedNow, isFixedDefinition } from "#helpers/structure-close";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
@@ -5935,10 +5935,8 @@ export function TrapsLayer(Base) {
 							// out) closes the node it is made on: refused on api structure — a function a module exports
 							// is structure with the folders — and allowed on data.
 							const fixes =
-								descriptor.configurable === false ||
-								(!("configurable" in descriptor) &&
-									Reflect.getOwnPropertyDescriptor(target, prop) === undefined &&
-									(target === wrapper || Reflect.getOwnPropertyDescriptor(wrapper, prop) === undefined));
+								isFixedDefinition(target, prop, descriptor) &&
+								(descriptor.configurable === false || target === wrapper || Reflect.getOwnPropertyDescriptor(wrapper, prop) === undefined);
 							if (refusesClassPrototype(prop, descriptor)) return false;
 							// A view `self` handed out stands for its node: the node is what is defined (#625).
 							if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };

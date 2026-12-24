@@ -38,7 +38,7 @@
  */
 import { segmentsOf, UNSAFE_PATH_SEGMENTS } from "#helpers/segments";
 import { translate } from "#i18n";
-import { handedNow, holdsHanded, holdImpl } from "#helpers/structure-close";
+import { handedNow, holdsHanded, holdImpl, inlineAddHoldsExports } from "#helpers/structure-close";
 import { ComponentBase } from "#factories/component-base";
 import {
 	readApiMember,
@@ -5100,7 +5100,7 @@ export class ApiManager extends ComponentBase {
 						filePath: resolvedFolderPath,
 						sourceFolder: resolvedFolderPath,
 						// The node an inline add of several exports mounts holds them as a folder holds its files (#1464).
-						holdsMounts: isSynthetic && typeof apiToMerge === "object"
+						holdsMounts: isSynthetic && inlineAddHoldsExports(syntheticExports)
 					});
 					// Set apiToMerge as the impl (function or object)
 					containerWrapper.___setImpl(apiToMerge, moduleID);
