@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:19-08:00 (1795869139)
+ *	@Last modified time: 2026-12-23T16:55:00-08:00 (1798073700)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -242,8 +242,8 @@ describe.each(MODES)("Permissions > attribution: fast > $name (#726)", ({ mode, 
 });
 
 /**
- * As {@link runCommonJSPair}, with the host running each closure inside a `run()` flow of an instance: the flow names
- * the instance whose code is running, which the frames of a CommonJS file do not.
+ * As {@link runCommonJSPair}, with the host running each closure inside a `run()` flow of an instance: each closure
+ * answers for the instance whose copy of the file made it, whichever flow runs it.
  * @param {string} attribution - The attribution value for both instances.
  * @param {string} mode - Eager or lazy.
  * @param {string} runtime - Async or live.
@@ -285,18 +285,18 @@ function runCommonJSPairInFlow(attribution, mode, runtime) {
 describe.each(MODES)(
 	"Permissions > attribution > a CommonJS file two running instances load, in a flow that names the instance > $name",
 	({ mode, runtime }) => {
-		// The first instance lets bag read the vault, the second does not. Inside an instance's flow the code of a
-		// CommonJS file both hold is that instance's: checked under that instance's rules.
+		// The first instance lets bag read the vault, the second does not. Each instance runs its own copy of a CommonJS
+		// file both hold, so the code says which instance made it, and a closure is checked under that instance's rules
+		// whichever instance's flow runs it.
 		it("precise: each closure keeps the instance that made it, whichever flow runs it", () => {
 			// A stand-in records its instance: the first instance's closure reads the vault it may read, the second's is
 			// refused, and run in the other instance's flow each still answers by its own instance's rules.
 			expect(runCommonJSPairInFlow("precise", mode, runtime)).toEqual({ own: [42, DENIED], other: [DENIED, 42] });
 		});
 
-		it("fast: the code is the running instance's, where a flow names one", () => {
-			// Nothing records where a closure came from, so the flow decides: in the first instance's flow the code is
-			// that instance's bag (allowed), in the second's it is that instance's bag (denied), whichever closure runs.
-			expect(runCommonJSPairInFlow("fast", mode, runtime)).toEqual({ own: [42, DENIED], other: [42, DENIED] });
+		it("fast: each closure keeps the instance that made it, whichever flow runs it", () => {
+			// Each instance runs its own copy of the file, so the code itself says which instance made it.
+			expect(runCommonJSPairInFlow("fast", mode, runtime)).toEqual({ own: [42, DENIED], other: [DENIED, 42] });
 		});
 	}
 );
@@ -411,7 +411,7 @@ describe.each(MODES)("Permissions > attribution > a CommonJS file two instances 
 		expect(runCommonJSPair("precise", mode, runtime)).toEqual([42, DENIED]);
 	});
 
-	it("fast: the frames of a file two instances load name no instance, so both are refused", () => {
-		expect(runCommonJSPair("fast", mode, runtime)).toEqual([DENIED, DENIED]);
+	it("fast: each instance's closure runs under that instance's rules", () => {
+		expect(runCommonJSPair("fast", mode, runtime)).toEqual([42, DENIED]);
 	});
 });
