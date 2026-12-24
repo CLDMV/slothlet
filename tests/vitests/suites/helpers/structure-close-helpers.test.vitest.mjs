@@ -85,6 +85,12 @@ describe("isFixedDefinition", () => {
 	])("%s", (_label, prop, descriptor, fixes) => {
 		expect(isFixedDefinition(holder, prop, descriptor)).toBe(fixes);
 	});
+
+	it("on a closed holder, a member it has was judged with the closing; a new one is still a fixed definition", () => {
+		const closed = Object.preventExtensions({ old: 1 });
+		expect(isFixedDefinition(closed, "old", { configurable: false })).toBe(false);
+		expect(isFixedDefinition(closed, "fresh", { value: 1 })).toBe(true);
+	});
 });
 
 /**
