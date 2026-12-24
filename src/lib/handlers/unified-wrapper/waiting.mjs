@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T03:51:39-08:00 (1797940299)
+ *	@Last modified time: 2026-12-24T05:44:54+00:00 (1798091094)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -135,7 +135,9 @@ let trustedRootOwn,
 	isWrapper,
 	isClassInstance,
 	inherits,
-	noteRuntimeChange;
+	noteRuntimeChange,
+	inspectHookReader,
+	takenAnswer;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -719,6 +721,22 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 }
 
 /**
+ * A stand-in's display hook as a read made now hands it out: keeping the module that read it, when one did, as a loaded
+ * node's read does.
+ * @param {object} wrapper - The wrapper the stand-in was made from.
+ * @param {Function} hook - The stand-in's hook.
+ * @returns {Function} The hook handed out.
+ * @private
+ */
+function takenWaitingHook(wrapper, hook) {
+	const readBy = inspectHookReader(wrapper);
+	if (readBy === null) return hook;
+	return function (...args) {
+		return takenAnswer(wrapper, readBy, args, () => Reflect.apply(hook, this, args));
+	};
+}
+
+/**
  * Build this layer of the wrapper class over `Base`, once (see `unified-wrapper.mjs`).
  * @param {Function} Base - The class below this layer.
  * @returns {Function} The layer's class.
@@ -748,6 +766,8 @@ export function WaitingLayer(Base) {
 					inspectShown = methods.inspect.shown;
 					registerInspectHook = methods.values.registerInspectHook;
 					nodeAtPath = methods.node.atPath;
+					inspectHookReader = methods.hooks.reader;
+					takenAnswer = methods.hooks.answer;
 					isFixedOnTarget = methods.is.fixedOnTarget;
 					isFixedReadOnly = methods.is.fixedReadOnly;
 					isTerminalData = methods.is.terminalData;
@@ -1319,7 +1339,11 @@ export function WaitingLayer(Base) {
 								configurable: true
 							};
 						}
-						return Reflect.getOwnPropertyDescriptor(target, prop);
+						const held = Reflect.getOwnPropertyDescriptor(target, prop);
+						// The display hook is read here: it is handed out keeping who read it.
+						if (prop === util.inspect.custom && held?.configurable)
+							return { __proto__: null, ...held, value: takenWaitingHook(wrapper, held.value) };
+						return held;
 					},
 					ownKeys(target) {
 						const extensible = Reflect.isExtensible(target);
@@ -1705,9 +1729,9 @@ export function WaitingLayer(Base) {
 								// of the stand-in itself would show. The node's own showing answers to whoever is reading.
 								const shown = resolveWrapper(current);
 								if (shown !== null)
-									return function (...args) {
+									return takenWaitingHook(wrapper, function (...args) {
 										return inspectShown(shown, args);
-									};
+									});
 								return inspectSafe(current, [], wrapper.___inspectReaderIsModule(), wrapper.____slothlet);
 							}
 							// `impl` is always non-null when `state.materialized` is true; `materialized=true && !impl` is a structurally impossible state.

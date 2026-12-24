@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-24T05:44:54+00:00 (1798091094)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -313,6 +313,7 @@ let reservedKeysOwn,
 	capturedReader,
 	readAsReader,
 	INSPECT_HOOKS,
+	asText,
 	bindCapturedIdentity,
 	guardPromotedResult,
 	unwrapError,
@@ -333,6 +334,8 @@ let reservedKeysOwn,
 	standInMember,
 	withRestartForwarding,
 	inspectShown,
+	hostRunDefiner,
+	makerInstanceID,
 	inspectReceiver,
 	ownHookShown,
 	isRunViewReceiver,
@@ -428,6 +431,79 @@ const FUNCTION_KIND_ORDERS = (() => {
 
 /** The constructors a generator and an async generator answer `instanceof` on, taken at load. @type {Function[]} */
 const FUNCTION_KIND_TWIN_CONSTRUCTORS = [function* () {}.constructor, async function* () {}.constructor];
+
+/** The reader of an inspect hook that could not be told when the hook was read. */
+const UNTOLD_READER = Objects.freeze({ __proto__: null, wrapper: null, ceiling: null });
+
+/**
+ * The module reading a node's inspect hook now, kept with the hook it is handed: who called, by the flow or, where no
+ * flow names a caller, by the frames, as the member read gate tells it. Only who read is kept, never what the rules
+ * answered: they decide each time the hook is called. It is read with the rules off as well, as they can be switched on
+ * before the hook is called.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {{wrapper: object|null, ceiling: object|null}|null} The reader; null for the host.
+ * @private
+ */
+function inspectHookReader(wrapper) {
+	const slothlet = wrapper.____slothlet;
+	const identity = slothlet?.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	if (identity?.currentWrapper) return { wrapper: identity.currentWrapper, ceiling: identity.ceiling ?? null };
+	if (identity?.unresolved) return UNTOLD_READER;
+	const held = {};
+	try {
+		const definer = hostRunDefiner(slothlet, false, null, held, identity, true);
+		return definer === null ? null : { wrapper: definer, ceiling: held.ceiling ?? null };
+	} catch (error) {
+		if (error?.code !== "PERMISSION_DENIED") throw error;
+		return UNTOLD_READER;
+	}
+}
+
+/**
+ * Run what an inspect hook shows as the module that read the hook, whoever calls it. A call that module makes itself runs
+ * where it is.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {{wrapper: object|null, ceiling: object|null}} reader - The reader (see {@link inspectHookReader}).
+ * @param {Function} show - Gives what is shown.
+ * @returns {*} What is shown: `[Object]` for a reader that could not be told.
+ * @private
+ */
+function shownAsReader(wrapper, reader, show) {
+	const slothlet = wrapper.____slothlet;
+	const instanceID = reader.wrapper === null ? null : makerInstanceID(slothlet);
+	if (instanceID === null) return "[Object]";
+	const identity = slothlet.contextManager.getCallerIdentity?.(slothlet.instanceID);
+	if (identity?.currentWrapper === reader.wrapper && (identity.ceiling ?? null) === reader.ceiling) return show();
+	return slothlet.contextManager.runInContext(
+		instanceID,
+		show,
+		undefined,
+		[],
+		reader.wrapper,
+		true,
+		false,
+		reader.ceiling,
+		null,
+		false,
+		true
+	);
+}
+
+/**
+ * What an inspect hook a module read answers, whoever calls it and whenever: text. With the rules on it is what that
+ * module's own reads allow.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {{wrapper: object|null, ceiling: object|null}} reader - The reader (see {@link inspectHookReader}).
+ * @param {Array<*>} args - The hook's arguments.
+ * @param {function(): *} show - Gives what is shown.
+ * @returns {string} The text: `[Object]` for a reader that could not be told.
+ * @private
+ */
+function takenAnswer(wrapper, reader, args, show) {
+	if (reader === UNTOLD_READER) return "[Object]";
+	const text = () => asText(args, show);
+	return wrapper.____slothlet?.handlers?.permissionManager?.isEnabled?.() ? shownAsReader(wrapper, reader, text) : text();
+}
 
 /**
  * The kind of function `fn` is, as its own `prototype` tells: a generator or an async generator answers `instanceof`
@@ -1761,6 +1837,7 @@ export function TrapsLayer(Base) {
 	return Base.layer(
 		class Traps extends Base {
 			static {
+				Base.define("hooks", { reader: inspectHookReader, answer: takenAnswer });
 				Base.define("traps", {
 					liveReceiver,
 					heldMemberDescriptor,
@@ -1792,6 +1869,7 @@ export function TrapsLayer(Base) {
 					forgetAnswerNode = methods.values.forgetAnswerNode;
 					answerNode = methods.values.answerNode;
 					inspectShown = methods.inspect.shown;
+					asText = methods.inspect.asText;
 					inspectReceiver = methods.inspect.receiver;
 					ownHookShown = methods.inspect.ownHook;
 					isArrayIndex = methods.is.arrayIndex;
@@ -1834,6 +1912,8 @@ export function TrapsLayer(Base) {
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
 					bindCapturedIdentity = methods.rules.bindCapturedIdentity;
 					canDefine = methods.rules.canDefine;
+					hostRunDefiner = methods.rules.hostRunDefiner;
+					makerInstanceID = methods.nodes.makerInstanceID;
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceRead = methods.rules.enforceRead;
 					fixedDescriptor = methods.rules.fixedDescriptor;
@@ -2416,8 +2496,12 @@ export function TrapsLayer(Base) {
 						if (!wrapper.___hasOwnSymbolMember(prop) && !inheritsSymbol(wrapper, prop)) {
 							// A hook the value holds runs on what it is called on, as in plain JS (#1395): on this node, or a view of
 							// it, it runs on the value the node fronts (see inspectReceiver); on anything else, `undefined` included, as
-							// given. A module reading it, or a reader that cannot be told, is shown as before (#632).
+							// given. A module, or a reader that cannot be told, is shown what its own reads allow (#632).
+							// Who reads the hook is known now, and may not be when it is called: a promise or a stream calls it
+							// with none of the reader's code below (#2272). With the rules on, that reader is who it answers.
+							const readBy = inspectHookReader(wrapper);
 							return function (...args) {
+								if (readBy !== null) return takenAnswer(wrapper, readBy, args, () => inspectShown(wrapper, args, true));
 								if (wrapper.___inspectReaderIsModule()) return inspectShown(wrapper, args);
 								const own = wrapper.___valueInspectHook();
 								// A proxy revoked after it was held answers `VALUE_REVOKED` (#2001): the node shows the text
@@ -4035,14 +4119,18 @@ export function TrapsLayer(Base) {
 							// After the symbol's member was deleted through the node, the framework's hook stands only for
 							// `util.inspect`, not as a member: the plain object whose hook was deleted describes none (#1342).
 							if (wrapper.____slothletInternal.inspectHookDeleted) return undefined;
-							const reader = capturedReader(wrapper);
+							const readBy = inspectHookReader(wrapper);
+							const captured = capturedReader(wrapper);
 							const hook = hookDescriptor.value;
 							return {
 								__proto__: null,
 								...hookDescriptor,
 								value: function (...args) {
 									// Shown as to a module, whoever calls the copy later: it never hands out the module's code (#632).
-									const shown = Arrays.isArray(target) ? Reflect.apply(hook, this, args) : inspectShown(wrapper, args, true);
+									const show = () => (Arrays.isArray(target) ? Reflect.apply(hook, this, args) : inspectShown(wrapper, args, true));
+									if (readBy !== null) return takenAnswer(wrapper, readBy, args, show);
+									const shown = show();
+									const reader = captured;
 									if (shown === null || typeof shown !== "object") return shown;
 									const completed = Arrays.isArray(shown) ? [] : {};
 									for (let ofIndex = 0, ofList = Objects.keys(shown); ofIndex < ofList.length; ofIndex++) {
