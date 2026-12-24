@@ -105,8 +105,10 @@ import { checkFrameworkScript } from "#helpers/framework-hashes";
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/handlers/api-manager");
+
 const {
 	resolveWrapper,
+	isCompositionLayer,
 	nodeBehind,
 	settleStandInChanges,
 	frameworkWrite,
@@ -2798,7 +2800,9 @@ export class ApiManager extends ComponentBase {
 			// merge/merge-replace). nextChildKeys already excludes `_`/`__` keys (built above), so no
 			// per-key internal guard is needed. Add new keys and replace existing.
 			// The incoming module's function fills the namespace's function slot, replacing an existing one (#533).
-			existingWrapper.___adoptCallableImpl(nextWrapper.____slothletInternal.impl, true);
+			// The keys go with it: the adoption runs before this merge, and the host's members the function
+			// carries (#1732) must not sit under an incoming child of the same name.
+			existingWrapper.___adoptCallableImpl(nextWrapper.____slothletInternal.impl, true, nextChildKeys);
 			for (let ofIndex = 0, ofList = nextChildKeys; ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
 				const childValue = heldMember(nextWrapper, key);
@@ -2827,7 +2831,14 @@ export class ApiManager extends ComponentBase {
 							existingChild !== childValue &&
 							unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(nextChildWrapper.____slothletInternal.impl) &&
 							(!unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(resolveWrapper(existingChild)?.____slothletInternal.impl) ||
-								resolveWrapper(existingChild)?.____slothletInternal.adoptedCallableFrom === nextChildWrapper.____slothletInternal.impl)
+								resolveWrapper(existingChild)?.____slothletInternal.adoptedCallableFrom === nextChildWrapper.____slothletInternal.impl ||
+								// A node a merge-replace carries the host's members on (#1732) holds them in its
+								// layer: the incoming function takes the slot the way the first one did, and the
+								// recursion's adoption carries the layer's members on. Swapping the incoming
+								// wrapper in outright would drop the carry and every write made through the node
+								// with it.
+								(isCompositionLayer(resolveWrapper(existingChild)?.____slothletInternal.impl) &&
+									resolveWrapper(existingChild).____slothletInternal.userAssigned === true))
 						) {
 							// A plain namespace holds the slot, the incoming side's node a callable: the callable
 							// takes the slot under merge-replace as well (O09), and the namespace's children merge
@@ -5720,6 +5731,34 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Restore a node's impl after a removal, keeping a merge-replace carry (#1732).
+	 * @param {object} live - The live (raw) wrapper.
+	 * @param {*} previousImpl - The impl the surviving owner resolves to.
+	 * @param {string|null} restoredTo - The moduleID the restore is attributed to.
+	 * @returns {void}
+	 * @private
+	 *
+	 * @description
+	 * A node a merge-replace carries the host's members on holds them in its layer (#1732). The restored
+	 * function takes the slot with them — the layer's writes made through the node included — and the
+	 * layer goes with the function it replaced. A plain set would drop the carry with the members, so the
+	 * adoption runs instead. Any other node takes the plain set, as before.
+	 */
+	#restoreCarriedImpl(live, previousImpl, restoredTo) {
+		const internal = live.____slothletInternal;
+		if (
+			isCompositionLayer(internal.impl) &&
+			internal.userAssigned === true &&
+			unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(previousImpl)
+		) {
+			live.___adoptCallableImpl(previousImpl, true, []);
+			return;
+		}
+		// Pass the restored moduleID for correct ownership tracking
+		live.___setImpl(previousImpl, restoredTo);
+	}
+
+	/**
 	 * Give a namespace the function its remaining contributors resolve to, after a removal (#533).
 	 * @param {object} live - The live (raw) namespace wrapper.
 	 * @param {string} apiPath - Its api path.
@@ -5745,7 +5784,10 @@ export class ApiManager extends ComponentBase {
 			if (!unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(impl)) continue;
 			if (fn === null || ownership.getPlacementMode(entry.moduleID, apiPath) !== null) fn = impl;
 		}
-		if (fn !== null) live.___adoptCallableImpl(fn, true);
+		// The keys are the function's own: the carry a merge-replace laid (#1732) runs again over a node
+		// the host wrote, so the restored function comes back with the members it held and the writes made
+		// through the node. A node that is not the host's carries nothing (the carry checks the node).
+		if (fn !== null) live.___adoptCallableImpl(fn, true, []);
 	}
 
 	/**
@@ -5798,7 +5840,7 @@ export class ApiManager extends ComponentBase {
 		// against the file.
 		live.____slothletInternal.filePath = last.____slothletInternal.filePath;
 		live.____slothletInternal.sourceFolder = last.____slothletInternal.sourceFolder;
-		if (impl !== undefined) live.___setImpl(impl, moduleID);
+		if (impl !== undefined) this.#restoreCarriedImpl(live, impl, moduleID);
 
 		const candidates = new Map();
 		// What the last source holds at each key by descriptor, so an accessor is carried as one and never read.
@@ -6129,9 +6171,36 @@ export class ApiManager extends ComponentBase {
 					} else {
 						/* v8 ignore else */
 						if (revertValue !== undefined && revertOwner) {
-							const revertOptions = { mutateExisting: true, allowOverwrite: true, collisionMode: "replace", moduleID: revertOwner };
-							await this.setValueAtPath(this.slothlet.api, targetParts, revertValue, revertOptions);
-							await this.setValueAtPath(this.slothlet.boundApi, targetParts, revertValue, revertOptions);
+							// A node a merge-replace carries the host's members on (#1732) goes back to the value
+							// the slot held before the add: the host's object, set as the impl directly. The merge
+							// a value write runs would copy the object's members through the node's own traps —
+							// reading an accessor and writing the value read back onto the node, which runs the
+							// host's setter (and refuses on a getter-only one) where the object's own set runs
+							// none.
+							const hostValue =
+								revertValue !== null && typeof revertValue === "object" && !Arrays.isArray(revertValue) && !util.types.isProxy(revertValue)
+									? revertValue
+									: undefined;
+							const trees = [this.slothlet.api, this.slothlet.boundApi];
+							for (let treeIndex = 0; treeIndex < trees.length; treeIndex++) {
+								const tree = trees[treeIndex];
+								const live = resolveWrapper(this.#memberAtPath(tree, targetParts));
+								if (
+									live !== null &&
+									live.____slothletInternal.userAssigned === true &&
+									hostValue !== undefined &&
+									live.____slothletInternal.impl !== hostValue
+								) {
+									live.___setImpl(hostValue, revertOwner, true);
+								} else {
+									await this.setValueAtPath(tree, targetParts, revertValue, {
+										mutateExisting: true,
+										allowOverwrite: true,
+										collisionMode: "replace",
+										moduleID: revertOwner
+									});
+								}
+							}
 						} else {
 							// Unreachable defensive mirror of the single-node restore path: removePath only returns
 							// "restore" when an owner remains on the node's stack, and every ownership entry carries a
@@ -6490,15 +6559,14 @@ export class ApiManager extends ComponentBase {
 					const existingWrapperRaw = resolveWrapper(existingWrapper);
 					if (existingWrapperRaw && !SetMethods.has(restoredWrappers, existingWrapperRaw)) {
 						restoreFile(existingWrapperRaw);
-						// Pass the restored moduleID for correct ownership tracking
-						existingWrapperRaw.___setImpl(previousImpl, rollback.restoredTo);
+						this.#restoreCarriedImpl(existingWrapperRaw, previousImpl, rollback.restoredTo);
 					}
 					// Also update boundApi
 					const existingBoundWrapper = this.#memberAtPath(this.slothlet.boundApi, parts);
 					const existingBoundWrapperRaw = resolveWrapper(existingBoundWrapper);
 					if (existingBoundWrapperRaw && !SetMethods.has(restoredWrappers, existingBoundWrapperRaw)) {
 						restoreFile(existingBoundWrapperRaw);
-						existingBoundWrapperRaw.___setImpl(previousImpl, rollback.restoredTo);
+						this.#restoreCarriedImpl(existingBoundWrapperRaw, previousImpl, rollback.restoredTo);
 					}
 					// A primitive member the removed module set at runtime is a plain value on its namespace, not a
 					// node, so there is no wrapper to restore into: put the surviving owner's value back in its place.
@@ -7775,7 +7843,7 @@ export class ApiManager extends ComponentBase {
 	) {
 		// Another module replaced this whole namespace (forceOverwrite / a "replace" add) and still holds it:
 		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
-		if (placement == null ? undefined : SetMethods.has(placement.held, apiPath)) return;
+		if (placement == null ? undefined : SetMethods.has(placement.held, apiPath)) return false;
 		const split = forceReplace ? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) : null;
 		const freshContribution = implForReload;
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
@@ -7842,7 +7910,54 @@ export class ApiManager extends ComponentBase {
 		// reload's set drops it and restored with the impl (the set's own clear drops what the node held, #1159).
 		const adoptedCallableBefore = wrapper.____slothletInternal.adoptedCallableFrom;
 
-		wrapper.___setImpl(implForReload, moduleID, false, true);
+		// A node a merge-replace carries the host's members on (#1732) no longer holds the host's value: the
+		// module's function took the slot. The reload re-applies the module's function, so the node resets to
+		// the host's pinned value first and the carry runs again from it — nothing of the old layer, the
+		// writes made through the node included, leaks through. (The same reset rides the re-adopt of a
+		// user-assigned member a reload runs inside a parent namespace, in materialize.)
+		const carriedReload =
+			isCompositionLayer(previousImpl) &&
+			wrapper.____slothletInternal.userAssigned === true &&
+			unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(implForReload);
+		let carriedReset = false;
+		if (carriedReload) {
+			const history = this.slothlet.handlers.ownership?.getPathHistory(wrapper.____slothletInternal.apiPath) ?? [];
+			// The carry's source is the value the host's write pinned: the history's latest entry of the root
+			// module, which is the write's own even when the host wrote over a module's object (#1732). With
+			// no root module recorded, the history's first entry stands in.
+			const baseModuleID = this.slothlet.baseModuleID ?? null;
+			let pinned;
+			for (let ofIndex = history.length - 1; ofIndex >= 0; ofIndex--) {
+				if (history[ofIndex].moduleID === baseModuleID) {
+					pinned = history[ofIndex].value;
+					break;
+				}
+			}
+			if (pinned === undefined && history.length > 0) pinned = history[0].value;
+			const hostValue = pinned === undefined ? undefined : (resolveWrapper(pinned)?.____slothletInternal?.impl ?? pinned);
+			if (hostValue != null && typeof hostValue === "object" && !Arrays.isArray(hostValue) && !util.types.isProxy(hostValue)) {
+				// The reset's set adopts no children: it stands only for the carry's source, and the adopt
+				// below re-lays the carry as the first add did — a child adoption here would pin forwarding
+				// accessors on the node's shell that describe the carried members as accessors, not as the
+				// data members the host object holds (#1796).
+				wrapper.___setImpl(hostValue, moduleID, false, false);
+				wrapper.___adoptCallableImpl(implForReload, true, Objects.keys(implForReload));
+				// The reset's set adopts the host value's members onto the node's shell (a primitive's
+				// forwarding accessor, an object's child), which the first add never does — there the host
+				// value was already the node's impl and its members stayed deferred. The shell must not
+				// answer for them beside the carry: a member the layer holds would read as the shell's
+				// accessor, not as the data member the host object holds (#1796).
+				const hostKeys = Objects.keys(hostValue);
+				for (let hostIndex = 0; hostIndex < hostKeys.length; hostIndex++) {
+					if (Objects.hasOwn(wrapper, hostKeys[hostIndex])) delete wrapper[hostKeys[hostIndex]];
+				}
+				carriedReset = true;
+			} else {
+				wrapper.___setImpl(implForReload, moduleID, false, true);
+			}
+		} else {
+			wrapper.___setImpl(implForReload, moduleID, false, true);
+		}
 
 		if (split) this._reattachSetAsideChildren(wrapper, split);
 		if (keepForeignCallable) {
@@ -7860,8 +7975,9 @@ export class ApiManager extends ComponentBase {
 			const customProps = this._collectCustomProperties(descriptor.value, freshChild);
 			const originalCollisionMode = child.____slothletInternal.state.collisionMode;
 			child.____slothletInternal.state.collisionMode = "replace";
+			let childCarriedReset;
 			try {
-				await this._applyScopedImpl(child, `${apiPath}.${key}`, freshChild, moduleID, {
+				childCarriedReset = await this._applyScopedImpl(child, `${apiPath}.${key}`, freshChild, moduleID, {
 					forceReplace: true,
 					reloadGroup,
 					previousApi: previousChild,
@@ -7871,8 +7987,9 @@ export class ApiManager extends ComponentBase {
 			} finally {
 				child.____slothletInternal.state.collisionMode = originalCollisionMode;
 			}
-			this._restoreCustomProperties(descriptor.value, customProps);
+			if (!childCarriedReset) this._restoreCustomProperties(descriptor.value, customProps);
 		}
+		return carriedReset;
 	}
 
 	/**
@@ -8273,8 +8390,9 @@ export class ApiManager extends ComponentBase {
 					const customProps = this._collectCustomProperties(existingAtKey, freshChild);
 					const originalCollisionMode = wrapper.____slothletInternal.state.collisionMode;
 					wrapper.____slothletInternal.state.collisionMode = "replace";
+					let carriedReset;
 					try {
-						await this._applyScopedImpl(wrapper, key, freshChild, moduleID, {
+						carriedReset = await this._applyScopedImpl(wrapper, key, freshChild, moduleID, {
 							forceReplace: true,
 							reloadGroup,
 							previousApi: typeof wrapper.____slothletInternal.impl === "function" ? previousApi?.[key] : undefined,
@@ -8284,7 +8402,10 @@ export class ApiManager extends ComponentBase {
 					} finally {
 						wrapper.____slothletInternal.state.collisionMode = originalCollisionMode;
 					}
-					this._restoreCustomProperties(existingAtKey, customProps);
+					// A node the reset re-carried (#1732) reads its members from the fresh carry: the values
+					// collected before it are the old layer's, and restoring them would leak the writes made
+					// through the node back onto it.
+					if (!carriedReset) this._restoreCustomProperties(existingAtKey, customProps);
 					continue;
 				}
 
@@ -8525,7 +8646,7 @@ export class ApiManager extends ComponentBase {
 
 				// Apply the rebuilt contribution, rebuilding only the modules in this reload cycle: every other
 				// module's children here — and inside any subfolder both contribute to — are kept as they are.
-				await this._applyScopedImpl(wrapper, endpoint, implForReload, moduleID, {
+				const carriedReset = await this._applyScopedImpl(wrapper, endpoint, implForReload, moduleID, {
 					forceReplace,
 					reloadGroup,
 					previousApi,
@@ -8541,8 +8662,10 @@ export class ApiManager extends ComponentBase {
 					wrapper.____slothletInternal.state.collisionMode = originalCollisionMode;
 				}
 
-				// Restore custom properties after reload
-				this._restoreCustomProperties(existing, customProps);
+				// Restore custom properties after reload. A node the reset re-carried (#1732) reads its
+				// members from the fresh carry: the values collected before it are the old layer's, and
+				// restoring them would leak the writes made through the node back onto it.
+				if (!carriedReset) this._restoreCustomProperties(existing, customProps);
 
 				this.slothlet.debug("reload", {
 					key: "DEBUG_MODE_UPDATED_WRAPPER_IMPL",
