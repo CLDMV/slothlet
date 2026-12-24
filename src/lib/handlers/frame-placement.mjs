@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-24T06:39:26+00:00 (1798094366)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5826,6 +5826,8 @@ function frameDefiner(running = null, stack = null) {
 		const far = runtime_captureFrames(FAR_FRAMES);
 		const further = runtime_holdDetachedJob(runtime_definerAt(far, running, farTrace), far);
 		if (!far.truncated || !farTrace.ranOut) return further;
+		// Code passed over as acting for its caller goes on past the frames read: nothing says whose code called it.
+		if (farTrace.passed && runtime_anyInstanceChecks()) return { unplaced: true, foreign: true };
 	}
 	return definer;
 }
@@ -6671,6 +6673,25 @@ function runtime_siteCount(_error, callSites) {
 }
 
 /**
+ * Whether a frame is passed over as acting for its caller by the instances that run, as {@link hostCodeStart} passes one
+ * over (see runtime_actsForCaller): never a file of the package that created one of them.
+ * @param {object} frame - A frame of no leaf's file.
+ * @param {string|null} running - The instance whose flow is running, when something names one.
+ * @returns {boolean} True when it is passed over.
+ * @private
+ */
+function runtime_passesForCaller(frame, running) {
+	let acts = false;
+	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
+		const slothlet = WeakRefMethods.deref(ofList[ofIndex]);
+		if (!slothlet || (running !== null && slothlet.instanceID !== running) || !runtime_instanceRuns(slothlet)) continue;
+		if (isInstanceOwnerFile(slothlet, frame.path)) return false;
+		if (runtime_actsForCaller(slothlet, frame)) acts = true;
+	}
+	return acts;
+}
+
+/**
  * The definer of the code doing an access while no call runs, read from frames already captured (see
  * {@link frameDefiner}).
  * @param {Iterable<object> & {truncated: boolean}} frames - The frames.
@@ -6701,6 +6722,12 @@ function runtime_definerAt(frames, running, trace = null, withCallers = true) {
 		// `import` of it by a module, the host or a package), which slothlet loaded for no leaf: code no one accounts for,
 		// as frame placement reads it inside a call (#691).
 		if (runtime_isUntaggedCopy(frame)) return { unplaced: true };
+		// Node's own code acts for whoever called it, as hostCodeStart takes it; code compiled under a `node:` name is no one's.
+		if (StringMethods.startsWith(frame.path, "node:")) {
+			if (!runtime_isNodeScript(frame)) return runtime_anyInstanceChecks() ? { unplaced: true, foreign: true } : null;
+			if (trace !== null) trace.passed = true;
+			continue;
+		}
 		// A leaf's file an api file loaded itself runs as a helper file of that api file's, below.
 		const copy = runtime_leafFileCopyOf(frame) !== null;
 		const leaves = copy ? null : runtime_leavesAtLocation(frame.path, frame.line, running, frame.location ?? null);
@@ -6711,6 +6738,11 @@ function runtime_definerAt(frames, running, trace = null, withCallers = true) {
 			const owner = runtime_helperOwner(frame, helper?.slothlet ?? null);
 			if (owner) {
 				helper ??= owner;
+				continue;
+			}
+			// A package's frame acts for whoever called it: the walk goes on outward to the code that did.
+			if (!copy && runtime_passesForCaller(frame, running)) {
+				if (trace !== null) trace.passed = true;
 				continue;
 			}
 			// A leaf's file an api file imported itself, in a browser, where nothing records which api file that was: it is
