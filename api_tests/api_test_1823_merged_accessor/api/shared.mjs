@@ -15,12 +15,22 @@
 
 /**
  * @fileoverview The file of `shared`, beside the folder of the same name: its default object holds `me`, the accessor
- * the folder's object holds too, made of the same two functions.
+ * the folder's object holds too: the same getter, a setter that stores three times the value (the folder's stores four times).
  */
 import { self } from "@cldmv/slothlet/runtime";
 import { makeSharedHolder } from "../lib/merged.mjs";
 
 const holder = makeSharedHolder();
+
+/**
+ * What this object holds at `me` now.
+ * @returns {string} "accessor", "data" or "none".
+ */
+holder.holdsFile = () => {
+	const described = Object.getOwnPropertyDescriptor(holder, "me");
+	if (!described) return "none";
+	return "get" in described ? "accessor" : "data";
+};
 
 /**
  * The state the setters of this file's object write to.

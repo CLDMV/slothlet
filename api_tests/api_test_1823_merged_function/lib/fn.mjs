@@ -46,6 +46,11 @@ export function makeObj() {
 			configurable: true
 		});
 	};
+	obj.holds = () => {
+		const described = Object.getOwnPropertyDescriptor(obj, "me");
+		if (!described) return "none";
+		return "get" in described ? "accessor" : "data";
+	};
 	obj.raw = () => ({ ...state });
 	return { obj, state };
 }

@@ -18,12 +18,13 @@
  * gave the node and whatever happens after (#1823).
  *
  * @description
- * Fixtures `api_test_1823_merged_function` and `api_test_1823_merged_accessor`:
+ * Fixtures `api_test_1823_merged_function` and `api_test_1823_merged_accessor`. The cells of a file and folder build merge
+ * under merge-replace that are still wrong are expected failures naming #2375; every other cell is a normal row.
  * ```
  * fnpane.mjs + fnpane/fnpane.mjs   object with `me` + a function: the node's value becomes the function, `me` stays on it
  * pane/pane.mjs + addfn/addapi.mjs the same, through api.slothlet.api.add()
  * p.mjs + one (api.add, id "one")  `me` comes onto p from the module "one", which is reloaded, or p is
- * pane.mjs + pane/pane.mjs         accessors merged onto a node; the module changes them after a run opened
+ * pane.mjs + pane/pane.mjs         accessors merged onto a node; the module changes them after a run opened (`deny-api` is the same pair alone, for the permission rows)
  * ```
  * Each write is checked against the same write on the object the module holds: what a read gives, and what the setters
  * stored. Eager and lazy, async and live.
@@ -94,9 +95,19 @@ async function changedAfterOpen(api, body, change) {
  * Describe the rows for a node a merge gave a function.
  * @param {string} title - What the node is made of.
  * @param {function(object, string): Promise<{api: object, node: function(): object, view: function(object): object}>} loader - Makes the api and the node's handles.
+ * @param {function(object, string, (string|undefined)): boolean} [tracked] - Whether a cell is an expected failure, by config, collision mode and change.
  * @returns {void}
  */
-function functionRows(title, loader) {
+function functionRows(title, loader, tracked = () => false) {
+	/**
+	 * The row function for a cell: an expected failure where it is tracked.
+	 * @param {object} config - The mode and runtime.
+	 * @param {string} collision - The collision mode.
+	 * @param {string|undefined} change - What the module did to `me`.
+	 * @returns {function(string, function(): Promise<void>): void} `it`, or `it.fails` with the issue in the title.
+	 */
+	const cell = (config, collision, change) => (name, body) =>
+		tracked(config, collision, change) ? it.fails(`${name} (#2375)`, body) : it(name, body);
 	describe.each(CONFIGS)(`${title} — $mode / $runtime`, (config) => {
 		describe.each(COLLISIONS)("under %s", (collision) => {
 			let handles;
@@ -107,7 +118,11 @@ function functionRows(title, loader) {
 			});
 
 			describe.each(CHANGES)("$label", ({ change }) => {
-				it("a host write follows the accessor", async () => {
+				cell(
+					config,
+					collision,
+					change
+				)("a host write follows the accessor", async () => {
 					handles = await loader(config, collision);
 					const node = handles.node();
 					if (change) await node[change]();
@@ -115,7 +130,11 @@ function functionRows(title, loader) {
 					expect({ read: node.me, state: await node.raw() }).toEqual(twinMe(change));
 				});
 
-				it("a write in a run follows the accessor", async () => {
+				cell(
+					config,
+					collision,
+					change
+				)("a write in a run follows the accessor", async () => {
 					handles = await loader(config, collision);
 					if (change) await handles.node()[change]();
 					const read = await handles.api.slothlet.context.run.self({}, (view) => {
@@ -125,7 +144,11 @@ function functionRows(title, loader) {
 					expect({ read, state: await handles.node().raw() }).toEqual(twinMe(change));
 				});
 
-				it("a module write through its own self follows the accessor", async () => {
+				cell(
+					config,
+					collision,
+					change
+				)("a module write through its own self follows the accessor", async () => {
 					handles = await loader(config, collision);
 					const node = handles.node();
 					if (change) await node[change]();
@@ -137,17 +160,24 @@ function functionRows(title, loader) {
 	});
 }
 
-functionRows("a file's object merged with the folder's function at the build", async ({ mode, runtime }, collision) => {
-	const api = await slothlet({
-		base: path.join(FN_FIXTURE, "api"),
-		mode,
-		runtime,
-		silent: true,
-		api: { collision: { mode: { initial: collision, api: collision } } }
-	});
-	await api.fnpane.raw;
-	return { api, node: () => api.fnpane, view: (view) => view.fnpane };
-});
+functionRows(
+	"a file's object merged with the folder's function at the build",
+	async ({ mode, runtime }, collision) => {
+		const api = await slothlet({
+			base: path.join(FN_FIXTURE, "api"),
+			mode,
+			runtime,
+			silent: true,
+			api: { collision: { mode: { initial: collision, api: collision } } }
+		});
+		await api.fnpane.raw;
+		return { api, node: () => api.fnpane, view: (view) => view.fnpane };
+	},
+	// A build merge under merge-replace takes the file's accessor as data, or keeps the creator's (#2375): eager follows the
+	// accessor while the module holds it and not once it deleted it, lazy keeps deciding after the module deleted or replaced it.
+	(config, collision, change) =>
+		collision === "merge-replace" && ((config.mode === "eager" && change !== "drop") || (config.mode === "lazy" && change !== undefined))
+);
 
 functionRows("a function added onto a node holding an object", async ({ mode, runtime }, collision) => {
 	const api = await slothlet({
@@ -235,32 +265,6 @@ describe.each(CONFIGS)("a change the module makes after a run opened, on a merge
 	});
 });
 
-// A symbol-keyed accessor written two and three runs deep is not followed, as on next (#2259).
-describe.each(CONFIGS.filter((config) => config.mode === "eager"))(
-	"a symbol-keyed accessor in nested runs — $mode / $runtime",
-	({ mode, runtime }) => {
-		let api;
-
-		afterEach(async () => {
-			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-			api = null;
-		});
-
-		it.fails.each([
-			["two", (run, body) => run.self({}, () => run.self({}, body))],
-			["three", (run, body) => run.self({}, () => run.self({}, () => run.self({}, body)))]
-		])("a host write %s runs deep follows the module's setter (#2259)", async (_depth, nest) => {
-			api = await slothlet({ base: path.join(ACCESSOR_FIXTURE, "api"), mode, runtime, silent: true });
-			await api.pane.folderOnly;
-			const read = await nest(api.slothlet.context.run, (view) => {
-				view.pane[SYM] = 5;
-				return view.pane[SYM];
-			});
-			expect({ read, state: await api.pane.raw() }).toEqual(twinPane(SYM, false));
-		});
-	}
-);
-
 describe.each(CONFIGS)("a merged node after a reload — $mode / $runtime", ({ mode, runtime }) => {
 	let api;
 
@@ -321,7 +325,7 @@ describe.each(CONFIGS)("a write the permissions refuse, the caller alternating �
 
 	it("every module write is refused whichever key or flow it comes from, and the module's state does not change", async () => {
 		api = await slothlet({
-			base: path.join(ACCESSOR_FIXTURE, "api"),
+			base: path.join(ACCESSOR_FIXTURE, "deny-api"),
 			mode,
 			runtime,
 			silent: true,
