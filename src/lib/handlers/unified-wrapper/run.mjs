@@ -170,6 +170,7 @@ let trustedRootOwn,
 	resolveWrapper,
 	viewAccessor,
 	implAccessorAt,
+	heldAccessors,
 	isModuleAdoptedAccessor,
 	unwrapSelfView,
 	FRAMEWORK_SERIALIZERS,
@@ -455,7 +456,9 @@ function subtreeAsStarted(wrapper, snap) {
  * has, as the node's own traps would find it. Accessors and the members of a module's own Proxy are left to be read
  * live; an accessor is kept as well, for a run to read once the node no longer holds it. Nothing runs: only the node's own store and its value are read, by their descriptors.
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
- * @returns {{members: Map<PropertyKey, (object|symbol)>, extensible: boolean}} The content.
+ * @returns {{members: Map<PropertyKey, (object|symbol)>, extensible: boolean}} The content. It also holds what the
+ *   object each accessor the build took from a module's own object was taken from held then (`accessors`, see
+ *   `heldAccessors`), which decides a write to the accessor in a run that started then (#1823).
  * @private
  */
 function captureNode(wrapper) {
@@ -511,7 +514,7 @@ function captureNode(wrapper) {
 			if (!MapMethods.has(members, held[index]) && moduleObjectOf(wrapper, held[index], true) === null)
 				keep(held[index], Reflect.getOwnPropertyDescriptor(wrapper, held[index]));
 		}
-		return { members, extensible: open && Reflect.isExtensible(object), prototype };
+		return { members, extensible: open && Reflect.isExtensible(object), prototype, accessors: heldAccessors(wrapper) };
 	}
 	const own = Reflect.ownKeys(wrapper);
 	for (let index = 0; index < own.length; index++) keep(own[index], Reflect.getOwnPropertyDescriptor(wrapper, own[index]));
@@ -534,7 +537,7 @@ function captureNode(wrapper) {
 			}
 		}
 	}
-	return { members, extensible: open, prototype };
+	return { members, extensible: open, prototype, accessors: heldAccessors(wrapper) };
 }
 
 /**
@@ -6053,15 +6056,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								const decidedByModule = isModuleAdoptedAccessor(accessor.wrapper, prop, accessor);
 								if (decidedByModule) {
 									// A run under full isolation sees the member as it was when the run started: what the
-									// module's object held then decides, and a change the module made to its own object after
-									// the start (outside the run, or in its own code running in it) is not seen. A node the
-									// instance has not changed since the start has no saved version, and the module's object
-									// is as it was; a run without a snapshot (partial isolation) asks the object as it is now.
+									// object the accessor was taken from held then decides, and a change the module made to that
+									// object after the start is not seen by the run. A node the instance has saved nothing of
+									// is asked as the object holds it now, as a run without a snapshot (partial isolation) is.
 									let live;
 									const start = nodeVersion(accessor.wrapper.____slothletInternal.proxy ?? accessor.wrapper, snap);
-									if (start !== null && moduleObjectOf(accessor.wrapper) !== null) {
-										const saved = MapMethods.get(start.members, prop);
-										live = saved?.accessor === undefined ? null : { descriptor: saved.accessor };
+									if (start !== null && start.accessors !== undefined && MapMethods.has(start.accessors, prop)) {
+										live = MapMethods.get(start.accessors, prop);
 									} else {
 										live = implAccessorAt(accessor.wrapper, prop);
 									}
@@ -8288,6 +8289,7 @@ export function RunLayer(Base) {
 					isHostRead = methods.is.hostRead;
 					originalAccessor = methods.nodes.originalAccessor;
 					implAccessorAt = methods.nodes.implAccessorAt;
+					heldAccessors = methods.nodes.heldAccessors;
 					isModuleAdoptedAccessor = methods.nodes.isModuleAdoptedAccessor;
 					reportsWritable = methods.nodes.reportsWritable;
 					realClass = registered;

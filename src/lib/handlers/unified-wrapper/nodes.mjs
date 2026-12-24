@@ -230,20 +230,90 @@ function accessorHeld(holder, prop) {
  * implAccessorAt(wrapper, "gone"); // null
  */
 function implAccessorAt(wrapper, prop) {
+	// An accessor a merge brought onto this node from another module's object is asked of the object it came from.
+	const record = adoptedRecordOf(wrapper, prop);
+	if (record !== undefined && record.holder !== undefined) return accessorAtHolder(record.holder, prop);
 	const moduleObject = moduleObjectOf(wrapper);
 
 	if (moduleObject !== null) return accessorHeld(moduleObject, prop);
 	const impl = wrapper.____slothletInternal.impl;
-	if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return null;
-	if (isCompositionLayer(impl)) {
+	return accessorAtHolder(impl, prop);
+}
+
+/**
+ * What the object each recorded accessor of a wrapper was taken from holds now, by key: the answer
+ * {@link implAccessorAt} gives for each, so a run saves what decides a write at the accessors as of its start (#1823).
+ * Symbol keys are included. Nothing of the module runs: only descriptors are read.
+ * @param {object} wrapper - The wrapper.
+ * @returns {Map<string|symbol, {descriptor: PropertyDescriptor}|{proxy: boolean}|null>|undefined} The answers, or
+ *   undefined when the wrapper has no recorded accessor.
+ * @internal
+ *
+ * @example
+ * heldAccessors(wrapper).get("gone"); // null once the module's object has deleted it
+ */
+function heldAccessors(wrapper) {
+	const records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
+	if (records === undefined || MapMethods.size(records) === 0) return undefined;
+	const answers = new Map();
+	for (const entry of mapEntries(records)) MapMethods.set(answers, entry[0], implAccessorAt(wrapper, entry[0]));
+	return answers;
+}
+
+/**
+ * What an object an accessor was taken from holds at `prop` now (see {@link implAccessorAt}).
+ * @param {*} holder - The object, a composition layer over it, or its Proxy.
+ * @param {string|symbol} prop - The member's key.
+ * @returns {{descriptor: PropertyDescriptor}|{proxy: boolean}|null} What it holds.
+ * @private
+ */
+function accessorAtHolder(holder, prop) {
+	if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return null;
+	if (isCompositionLayer(holder)) {
 		// A layer answers the keys it holds by descriptors, and only those are adopted from it: what it forwards to
 		// the value under it is the value's own, which the node holds no adopted accessor for. Asking the layer for
 		// a key it does not hold would reach the value under it, which no descriptor is asked of here.
-		if (!Arrays.includes(layerHeldKeys(impl), prop)) return null;
-		return accessorHeld(impl, prop);
+		if (!Arrays.includes(layerHeldKeys(holder), prop)) return null;
+		return accessorHeld(holder, prop);
 	}
-	if (util.types.isProxy(impl)) return { proxy: true };
-	return accessorHeld(impl, prop);
+	if (util.types.isProxy(holder)) return { proxy: true };
+	return accessorHeld(holder, prop);
+}
+
+/**
+ * The record the build made for the accessor a wrapper adopted at a key (see `MODULE_ADOPTED_ACCESSORS`).
+ * @param {object} wrapper - The wrapper.
+ * @param {string|symbol} key - The member's key.
+ * @returns {{adopted: object, raw: object, holder?: object}|undefined} The record, or undefined.
+ * @private
+ */
+function adoptedRecordOf(wrapper, key) {
+	const records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
+	return records === undefined ? undefined : MapMethods.get(records, key);
+}
+
+/**
+ * The object an accessor a wrapper holds at a key was taken from, for a copy of the member onto another node to
+ * carry along (see {@link implAccessorAt}): the object a merge took it from, or else the module's own object the node
+ * fronts, or the value the node holds.
+ * @param {object} wrapper - The wrapper holding the accessor.
+ * @param {string|symbol} key - The member's key.
+ * @param {boolean} [fromImpl=false] - True when the accessor is read off the node's value rather than off the node,
+ *   so no record of the node's own is needed.
+ * @returns {object|undefined} The holder, or undefined when the node holds no recorded accessor there.
+ * @internal
+ *
+ * @example
+ * accessorHolderOf(fileWrapper, "total"); // the object `total` was taken from
+ */
+function accessorHolderOf(wrapper, key, fromImpl = false) {
+	const record = adoptedRecordOf(wrapper, key);
+	if (record === undefined && !fromImpl) return undefined;
+	if (record !== undefined && record.holder !== undefined) return record.holder;
+	const moduleObject = moduleObjectOf(wrapper);
+	if (moduleObject !== null) return moduleObject;
+	const impl = wrapper.____slothletInternal.impl;
+	return impl !== null && (typeof impl === "object" || typeof impl === "function") ? impl : undefined;
 }
 
 /**
@@ -2135,6 +2205,8 @@ export function NodesLayer(Base) {
 				Base.define("nodes", {
 					valueOfFor,
 					implAccessorAt,
+					accessorHolderOf,
+					heldAccessors,
 					viewAccessor,
 					standInApiPath,
 					NODE_TARGETS,

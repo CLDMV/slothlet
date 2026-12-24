@@ -4904,7 +4904,7 @@ export function TrapsLayer(Base) {
 							// the module deleted, or replaced with another, no longer decides the write, as on the object the
 							// accessor was taken from (#1823). An accessor defined at runtime, on the node or kept by a
 							// reload, is the node's own and decides as it did — and so does a forward the node keeps to a
-							// live value, and an accessor a collision merged in: none of them is adopted from the module's.
+							// live value. An accessor a collision merged in is asked of the object it came from.
 							const decidedByModule = isModuleAdoptedAccessor(wrapper, prop, ownAccessor);
 							if (decidedByModule) {
 								const original = originalAccessor(ownAccessor);
