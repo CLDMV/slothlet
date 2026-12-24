@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T22:34:23-08:00 (1798007663)
+ *	@Last modified time: 2026-12-23T17:09:50-08:00 (1798074590)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,6 +32,7 @@
 import { isNode, util, EventEmitter, inheritsFrom } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
+import { redactionCopyRecord, redactionCopies, settleRedactionCopies } from "#helpers/redaction-copies";
 import {
 	isCompositionLayer,
 	isRevokedProxy,
@@ -4631,7 +4632,7 @@ export function ValuesLayer(Base) {
 				const wrapper = this;
 				const holder = Objects.create(null);
 				holder.toJSON = (key) =>
-					wrapper.___redactSerializedResult(Reflect.apply(value.toJSON, value, [key]), path, new WeakSet(), callerOverride, kept);
+					wrapper.___redactSerializedResult(Reflect.apply(value.toJSON, value, [key]), path, new WeakMap(), callerOverride, kept);
 				return holder;
 			}
 
@@ -4648,6 +4649,9 @@ export function ValuesLayer(Base) {
 			 * @param {{currentWrapper: object, context: object}|undefined} callerOverride - The reader, when it is not the one
 			 *   reading now.
 			 * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making.
+			 * @param {{byCopy: Map<object, object>}|undefined} [state] - The walk's copy book (see {@link redactionCopies}),
+			 *   shared over the walk; the top call settles it and hands `data` itself back when no copy of it stays.
+			 *   `data` itself back when nothing was.
 			 * @returns {*} `data`, or a copy of it with what the reader may not read left out.
 			 * @private
 			 *
@@ -4655,35 +4659,62 @@ export function ValuesLayer(Base) {
 			 * // rule: deny reader.** → owner.cfg.hidden; owner.cfg.toJSON() gives { pub: 1, hidden: "H" }
 			 * JSON.stringify(self.owner.cfg); // '{"pub":1}'
 			 */
-			___redactSerializedResult(data, basePath, seen, callerOverride, kept = null) {
+			___redactSerializedResult(data, basePath, seen, callerOverride, kept = null, state) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
 				const wrapper = this;
 
-				if (!data || typeof data !== "object" || WeakSetMethods.has(seen, data) || isTerminalData(data) || resolveWrapper(data) !== null)
-					return data;
-				WeakSetMethods.add(seen, data);
+				if (!data || typeof data !== "object" || isTerminalData(data) || resolveWrapper(data) !== null) return data;
+				if (state === undefined) {
+					// A repeat on the path is answered with the copy being made of the object, so a cycle a member was left
+					// out of closes on the copy. A copy stays only where a real change lies beneath it, so an untouched
+					// subtree is handed back as the result itself — its `#private` getters, its writes — is the module's
+					// own, and an object held at two keys stays the same object where nothing was denied beneath either.
+					const walk = redactionCopies();
+					const redacted = wrapper.___redactSerializedResult(data, basePath, seen, callerOverride, kept, walk);
+					return settleRedactionCopies(walk, redacted, data);
+				}
+				// A repeat on the current path is the copy being made of the object, never the object itself.
+				const onPath = WeakMapMethods.get(seen, data);
+				if (onPath !== undefined) return onPath();
 				const isList = Arrays.isArray(data);
 				let copy = null;
-				const own = () => (copy ??= isList ? Objects.assign([], data) : Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
+				let record = null;
+				const own = () => {
+					if (copy === null) {
+						copy = isList ? Objects.assign([], data) : Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data);
+						record = redactionCopyRecord(state, copy);
+					}
+					return copy;
+				};
+				WeakMapMethods.set(seen, data, own);
 				for (let ofIndex = 0, ofList = Objects.keys(data); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
 					const value = data[key];
 					const targetPath = `${basePath}.${key}`;
 					if (isTerminalData(value)) {
-						if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) delete own()[key];
+						if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) {
+							delete own()[key];
+							record.base = true;
+						}
 					} else if (value === null || typeof value !== "object" || resolveWrapper(value) !== null) {
 						// A function is left out by JSON.stringify, and a node serializes for its reader through its own toJSON.
 						continue;
 					} else if (deniedWithNothingBeneath(wrapper, targetPath, callerOverride, kept)) {
 						delete own()[key];
+						record.base = true;
 					} else if (serializesItself(value)) {
 						own()[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
+						record.base = true;
 					} else {
-						const redacted = wrapper.___redactSerializedResult(value, targetPath, seen, callerOverride, kept);
-						if (redacted !== value) own()[key] = redacted;
+						const redacted = wrapper.___redactSerializedResult(value, targetPath, seen, callerOverride, kept, state);
+						if (redacted !== value) {
+							own()[key] = redacted;
+							const held = MapMethods.get(state.byCopy, redacted);
+							if (held !== undefined) listPush(record.kids, { key, original: value, record: held });
+						}
 					}
 				}
-				WeakSetMethods.delete(seen, data);
+				WeakMapMethods.delete(seen, data);
 				return copy ?? data;
 			}
 
@@ -4707,7 +4738,7 @@ export function ValuesLayer(Base) {
 				let redacted = result;
 				for (let ofIndex = 0, ofList = readers; ofIndex < ofList.length; ofIndex++) {
 					const reader = ofList[ofIndex];
-					redacted = wrapper.___redactSerializedResult(redacted, path, new WeakSet(), reader, kept);
+					redacted = wrapper.___redactSerializedResult(redacted, path, new WeakMap(), reader, kept);
 				}
 				return redacted;
 			}

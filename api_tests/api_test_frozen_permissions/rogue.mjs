@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:28:04-08:00 (1795868884)
+ *	@Last modified time: 2026-12-23T19:41:54-08:00 (1798083714)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -258,3 +258,17 @@ export const pinAndReadElement = (list) => {
 		direct: attempt(() => list[0])
 	};
 };
+
+/**
+ * Serialize an array member of the `arrays` namespace, whose shapes a serialization decides element by element.
+ * @param {string} name - The member's name.
+ * @returns {{value?: unknown, error?: string}} The outcome.
+ */
+export const serializeArrayMember = (name) => attempt(() => JSON.stringify(self.arrays[name]));
+
+/**
+ * Serialize the `loop` module's array, which holds itself. The module is the array: a file whose only export
+ * is the array composes as the array itself, so the module node is what serializes.
+ * @returns {{value?: unknown, error?: string}} The outcome.
+ */
+export const serializeLoop = () => attempt(() => JSON.stringify(self.loop));
