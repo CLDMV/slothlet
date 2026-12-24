@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:03:52-08:00 (1798049032)
+ *	@Last modified time: 2026-12-23T13:34:52-08:00 (1798061692)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -7787,8 +7787,10 @@ export class ApiManager extends ComponentBase {
 				if (MapMethods.has(split.foreign, k) || MapMethods.has(split.shared, k)) continue;
 				// An accessor is carried as the module holds it, never run (#1469).
 				const held = Reflect.getOwnPropertyDescriptor(implForReload, k);
-				if (!("value" in held)) Reflect.defineProperty(withoutSetAside, k, held);
-				else withoutSetAside[k] = held.value;
+				if (!("value" in held)) {
+					Reflect.defineProperty(withoutSetAside, k, held);
+					unifiedWrapperOwn.UnifiedWrapper._carryAccessorHolder(withoutSetAside, k, implForReload);
+				} else withoutSetAside[k] = held.value;
 			}
 			implForReload = withoutSetAside;
 		}

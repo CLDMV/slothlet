@@ -96,6 +96,7 @@ let trustedRootOwn,
 	ADOPTED_ACCESSORS,
 	MODULE_ADOPTED_ACCESSORS,
 	accessorHolderOf,
+	noteMergedAccessorNode,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
 	moduleObjectFor,
@@ -164,10 +165,13 @@ function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true, holder
 		records = new Map();
 		WeakMapMethods.set(MODULE_ADOPTED_ACCESSORS, wrapper, records);
 	}
+	if (holder !== undefined && MapMethods.get(records, key)?.holder === undefined) noteMergedAccessorNode(wrapper);
 	MapMethods.set(records, key, {
 		adopted: { get: adopted.get, set: adopted.set },
 		raw: { get: accessor.get, set: accessor.set },
-		holder
+		holder,
+		// The value the node held then: a merge can give it another (an added function) and leave its accessors.
+		from: wrapper.____slothletInternal.impl
 	});
 	Objects.defineProperty(wrapper, key, {
 		__proto__: null,
@@ -945,6 +949,7 @@ export function MaterializeLayer(Base) {
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					MODULE_ADOPTED_ACCESSORS = methods.nodes.MODULE_ADOPTED_ACCESSORS;
 					accessorHolderOf = methods.nodes.accessorHolderOf;
+					noteMergedAccessorNode = methods.nodes.noteMergedAccessorNode;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
@@ -1377,6 +1382,7 @@ export function MaterializeLayer(Base) {
 					const extractFullImpl_held = Objects.getOwnPropertyDescriptor(impl, key);
 					if (extractFullImpl_held && !("value" in extractFullImpl_held)) {
 						Objects.defineProperty(extractFullImpl_result, key, extractFullImpl_held);
+						UnifiedWrapper._carryAccessorHolder(extractFullImpl_result, key, wrapper, true);
 						continue;
 					}
 					// An own `__proto__` key is data like any other (#1441): assigning it would set the result's prototype

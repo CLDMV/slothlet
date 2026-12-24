@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T22:16:59-08:00 (1798006619)
+ *	@Last modified time: 2026-12-23T13:34:52-08:00 (1798061692)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -59,6 +59,7 @@ import {
 	Symbol,
 	WeakMap,
 	WeakMapMethods,
+	WeakRef,
 	WeakRefMethods,
 	WeakSet,
 	WeakSetMethods
@@ -237,7 +238,26 @@ function implAccessorAt(wrapper, prop) {
 
 	if (moduleObject !== null) return accessorHeld(moduleObject, prop);
 	const impl = wrapper.____slothletInternal.impl;
+	// A node a merge gave another value (an added function) keeps the accessors it took from the one before.
+	if (record !== undefined && record.from !== impl) return accessorAtHolder(objectBehind(record.from), prop);
 	return accessorAtHolder(impl, prop);
+}
+
+/**
+ * The object the build's copies of a value were made from (see `copySourceOf`), or the value itself.
+ * @param {*} value - The value a node was built from.
+ * @returns {*} The object behind it.
+ * @private
+ */
+function objectBehind(value) {
+	let root = value;
+	for (let depth = 0; depth < 8; depth++) {
+		const source =
+			root !== null && typeof root === "object" ? (WeakMapMethods.get(RECONSTRUCTED_FROM, root) ?? copySourceOf(root)) : undefined;
+		if (source === undefined) break;
+		root = source;
+	}
+	return root;
 }
 
 /**
@@ -270,10 +290,9 @@ function heldAccessors(wrapper) {
 function accessorAtHolder(holder, prop) {
 	if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return null;
 	if (isCompositionLayer(holder)) {
-		// A layer answers the keys it holds by descriptors, and only those are adopted from it: what it forwards to
-		// the value under it is the value's own, which the node holds no adopted accessor for. Asking the layer for
-		// a key it does not hold would reach the value under it, which no descriptor is asked of here.
-		if (!Arrays.includes(layerHeldKeys(holder), prop)) return null;
+		// A layer answers the keys it holds by descriptors; what it forwards is the value's under it, a function's own
+		// accessor included, so that value is asked.
+		if (!ArrayMethods.includes(layerHeldKeys(holder), prop)) return accessorAtHolder(layerUnderlying(holder), prop);
 		return accessorHeld(holder, prop);
 	}
 	if (util.types.isProxy(holder)) return { proxy: true };
@@ -628,6 +647,65 @@ const ADOPTED_ACCESSORS = new WeakMap();
 const MODULE_ADOPTED_ACCESSORS = new WeakMap();
 
 /**
+ * The nodes holding an accessor a merge took from another module's object, by instance: the file that object belongs to
+ * does not list them (see `fileNodes`), and its code changes what they answer by.
+ * @type {WeakMap<object, Set<WeakRef<object>>>}
+ * @private
+ */
+const MERGED_ACCESSOR_NODES = new WeakMap();
+
+/**
+ * Note a node as holding an accessor taken from another module's object (see {@link MERGED_ACCESSOR_NODES}).
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * noteMergedAccessorNode(wrapper);
+ */
+function noteMergedAccessorNode(wrapper) {
+	const instance = wrapper.____slothlet;
+	let nodes = WeakMapMethods.get(MERGED_ACCESSOR_NODES, instance);
+	if (nodes === undefined) {
+		nodes = new Set();
+		WeakMapMethods.set(MERGED_ACCESSOR_NODES, instance, nodes);
+	}
+	SetMethods.add(nodes, new WeakRef(wrapper));
+}
+
+/**
+ * The nodes of an instance holding an accessor a merge took from an object a file exports.
+ * @param {object} instance - The instance.
+ * @param {string} filePath - The file.
+ * @returns {object[]} The nodes' wrappers.
+ * @internal
+ *
+ * @example
+ * nodesMergedFrom(slothlet, "/abs/api/config.mjs");
+ */
+function nodesMergedFrom(instance, filePath) {
+	const found = [];
+	const nodes = WeakMapMethods.get(MERGED_ACCESSOR_NODES, instance);
+	const ownership = instance.handlers?.ownership;
+	if (nodes === undefined || !ownership) return found;
+	for (const reference of setValues(nodes)) {
+		const wrapper = WeakRefMethods.deref(reference);
+		if (wrapper === undefined) {
+			SetMethods.delete(nodes, reference);
+			continue;
+		}
+		for (const entry of mapEntries(WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper))) {
+			const holder = entry[1].holder;
+			if (holder === undefined) continue;
+			if (!ownership.resolveExportPath(filePath, holder) && !ownership.resolveMemberExportPaths(filePath, holder)) continue;
+			listPush(found, wrapper);
+			break;
+		}
+	}
+	return found;
+}
+
+/**
  * Whether the module's own object decides a write for a wrapper's accessor at a key (#1823): the build recorded an
  * accessor for the wrapper and key, and the descriptor in question answers by one of the pairs it recorded — the
  * adopted pair the node's own descriptor holds, or the module's own pair a run's view holds. A descriptor the build
@@ -694,6 +772,9 @@ function moduleObjectOf(wrapper, prop = undefined, binding = false) {
 	// A named export the build put beside an object default's members is the file's binding, not a member of the
 	// default: the node holds it, and the module's object never does.
 	if (prop !== undefined) {
+		// An accessor a merge took from another module's object is not this object's member either, whatever it holds there.
+		const holder = adoptedRecordOf(wrapper, prop)?.holder;
+		if (holder !== undefined && holder !== object) return null;
 		const origin = internal.memberExportPaths?.[prop];
 		if (Arrays.isArray(origin) && origin[0] !== "default" && !hasOwn(object, prop)) return null;
 		if (binding && !hasOwn(object, prop) && !SetMethods.has(moduleObjectKeys(object), prop)) return null;
@@ -2207,6 +2288,8 @@ export function NodesLayer(Base) {
 					implAccessorAt,
 					accessorHolderOf,
 					heldAccessors,
+					noteMergedAccessorNode,
+					nodesMergedFrom,
 					viewAccessor,
 					standInApiPath,
 					NODE_TARGETS,
