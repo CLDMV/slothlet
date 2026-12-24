@@ -1626,14 +1626,12 @@ function frontsLiveValue(wrapper) {
  *   code is held to.
  * @param {object|undefined|null} [identityRead=null] - The caller identity a read moments before resolved, in the same
  *   synchronous flow (see resolveEnforcedCaller); taken instead of resolving who is calling again.
- * @param {boolean} [anyMode=false] - Read it with the permission system off too: what is told is kept for a time the
- *   rules may be on (see the inspect hook's reader in traps).
  * @returns {object|null} The definer's wrapper.
  * @private
  */
-function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = resolved, identityRead = null, anyMode = false) {
+function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = resolved, identityRead = null) {
 	const contextManager = slothlet?.contextManager;
-	if (!contextManager?.runInContext || !(anyMode || slothlet.handlers?.permissionManager?.isEnabled?.())) return null;
+	if (!contextManager?.runInContext || !slothlet.handlers?.permissionManager?.isEnabled?.()) return null;
 	if (slothlet.config?.permissions?.caller?.provenance === false) return null;
 	// An identity read moments before, in the same synchronous flow, is taken as it was resolved: resolving
 	// who is calling once more reads the stack again, and the answer is the same one (see
