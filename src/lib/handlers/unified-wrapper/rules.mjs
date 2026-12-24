@@ -3215,6 +3215,7 @@ function forwardHandlerTo(trapHandler, resolveLive, wrapper) {
 			if (structureRefused && trap === "preventExtensions") assertOwnedWrite(wrapper, null);
 			else if (structureRefused && trap === "defineProperty") assertOwnedWrite(wrapper, b);
 			if (
+				structureRefused &&
 				(trap === "preventExtensions" || (trap === "defineProperty" && isFixedDefinition(live, b, c))) &&
 				!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
 				closeKindIsStructure(wrapper.____slothlet, wrapper)
