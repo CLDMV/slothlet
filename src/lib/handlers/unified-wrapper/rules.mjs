@@ -905,7 +905,12 @@ const rulesShared = {
 	__proto__: null,
 	capturedAccess: null,
 	describingAsHeld: null,
-	handedEntry: null
+	handedEntry: null,
+	// A call of a method a run's view handed out is on its way through the node's apply trap, which consumes it
+	// as it starts (see `handOutNodeCall` in run and the trap's own read): the call runs with the receiver the
+	// caller gave (see `liveReceiver`), as the raw handed method below does (#1538). Set for the length of one
+	// apply, never across a nested one — the trap consumes it at entry.
+	handedReceiver: false
 };
 
 /**

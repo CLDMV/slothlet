@@ -158,6 +158,7 @@ let trustedRootOwn,
 	assertOwnedWrite,
 	assertOwnedWriteAt,
 	enforceCallAtPath,
+	rulesShared,
 	nodeWrapperOf,
 	nodeOpen,
 	readOnBehalf,
@@ -3853,6 +3854,7 @@ const VIEW_SERIALIZERS = new WeakSet();
  * @private
  */
 const RUN_VIEW_FUNCTIONS = new WeakMap();
+const HANDED_NODE_CALLS = new WeakMap();
 
 /**
  * How each view a run's `self` hands out of a node makes a change to the node itself (its prototype, its
@@ -4389,6 +4391,41 @@ function runViewFunction(fn) {
 			apply: (target, thisArg, args) => callOnRunView(target, thisArg, args)
 		});
 		WeakMapMethods.set(RUN_VIEW_FUNCTIONS, fn, handed);
+	}
+	return handed;
+}
+
+/**
+ * A node a run's view hands a method of out as (see `handOutLayerMethod`), as handed: called, the call runs for the
+ * view's run (see `callInRunOf`), as the node's own call through the view does, it is the node's own call — its apply
+ * trap checks it as a call of the node — and the receiver the caller gave is the one it runs with (see
+ * `liveReceiver`'s handed hand), as the raw handed method below does (#1538). One handed form per node per run.
+ * @param {object} node - The node the method is a member of.
+ * @param {object} record - The record of the run the view belongs to.
+ * @returns {Function} The node as handed out.
+ * @private
+ */
+function handOutNodeCall(node, record) {
+	let byNode = WeakMapMethods.get(HANDED_NODE_CALLS, record);
+	if (byNode === undefined) {
+		byNode = new WeakMap();
+		WeakMapMethods.set(HANDED_NODE_CALLS, record, byNode);
+	}
+	let handed = WeakMapMethods.get(byNode, node);
+	if (handed === undefined) {
+		handed = new NativeProxy(node, {
+			__proto__: null,
+			apply: (target, thisArg, args) => {
+				const previous = rulesShared.handedReceiver;
+				rulesShared.handedReceiver = true;
+				try {
+					return callInRunOf(record, true, () => callOnRunView(target, thisArg, args));
+				} finally {
+					rulesShared.handedReceiver = previous;
+				}
+			}
+		});
+		WeakMapMethods.set(byNode, node, handed);
 	}
 	return handed;
 }
@@ -5199,9 +5236,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		/**
 		 * What a run hands out for a method the composition layer binds to the value under it (#1538): the method wrapped
 		 * so a call runs on the view the reader holds, as the raw bound method is handed out where the value is no node.
-		 * The value may be the node a layer-held member is made of (see layerMemberOut) — its impl stands for the bound
-		 * method — or the bound method itself. Undefined when the value is no such method, so the caller hands it out as
-		 * it would otherwise. A member the run stored keeps the form it was stored in.
+		 * The value is the layer's bound form of a method (see layerMethodOriginal). Undefined when the value is no such
+		 * method, so the caller hands it out as it would otherwise — a node the layer-held member is made of is handed
+		 * out as the node it is, whose call the node's own apply trap checks. A member the run stored keeps the form it
+		 * was stored in.
 		 * @param {*} value - What was read.
 		 * @param {boolean} childLocal - Whether it is the run's own.
 		 * @returns {Function|undefined} The wrapped method, or undefined.
@@ -5213,11 +5251,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// outside it, and the run's hand-out is one.
 				const nodeInternal = resolveWrapper(value)?.____slothletInternal;
 				if (nodeInternal?.layerHeldMember !== true || typeof nodeInternal.impl !== "function") return undefined;
-				const bare = behindMemberView(uncross(nodeInternal.impl));
-				// The node's impl stands for the method: the layer's bound form where it made one, the method itself where
-				// it did not. The bound form ignores every receiver, so the original is what is handed out; the method
-				// itself runs with the receiver the caller gave, as the raw method below does (#1538).
-				return runViewFunction(layerMethodOriginal(bare) ?? bare);
+				// The node is handed out as it is: the node's own apply trap checks the call as a call of the node, and
+				// the handed call runs the method with the receiver the caller gave — the node's apply runs the unbound
+				// original where the layer bound the impl (see the handed impl in the apply trap), as the raw method
+				// below does (#1538).
+				return handOutNodeCall(value, record);
 			}
 			if (typeof value !== "function" || runsNoModuleCode(value)) return undefined;
 			const bare = behindMemberView(uncross(value));
@@ -5314,9 +5352,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			// A method of a class instance the layer holds beside it is a node of the instance's (see layerMemberOut),
 			// whose call runs the method bound to the instance: what it returns, `this` included, is the instance, and
-			// what it writes reaches past the run (#1538). It is handed out wrapped so a call runs on the view the
-			// reader holds (see handOutLayerMethod), as the raw method is below. A member the run stored keeps the form
-			// it was stored in.
+			// what it writes reaches past the run (#1538). The node is handed out as it is — its own apply trap checks
+			// the call — and the call runs with the receiver the caller gave (see `handOutNodeCall`). A member the run
+			// stored keeps the form it was stored in.
 			const layerMethod = handOutLayerMethod(value, childLocal);
 			if (layerMethod !== undefined) return layerMethod;
 			// A stand-in for a node not loaded yet is the run's view of it too, so what it settles with is read through the
@@ -8328,6 +8366,7 @@ export function RunLayer(Base) {
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
 					enforceCallAtPath = methods.rules.enforceCallAtPath;
+					rulesShared = methods.rules.rulesShared;
 					readOnBehalf = methods.read.onBehalf;
 					gateDecision = methods.read.gateDecision;
 					hasOwn = methods.has.own;

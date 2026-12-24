@@ -86,7 +86,7 @@ import {
 	WeakRef,
 	Map
 } from "#helpers/intrinsics";
-import { anyRunOpen, runsOpen, domainOf, isRawRunView } from "#helpers/run-snapshot";
+import { anyRunOpen, declaresPrivate, runsOpen, domainOf, isRawRunView } from "#helpers/run-snapshot";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
@@ -297,6 +297,7 @@ let reservedKeysOwn,
 	prototypeForReader,
 	prototypeForHolder,
 	behindMemberView,
+	uncross,
 	emitterOwnPrototype,
 	readsEngineProto,
 	instanceClassNode,
@@ -843,7 +844,7 @@ function standsForInheritedMember(array, key, cached) {
  * @returns {*} What `this` is.
  * @private
  */
-function liveReceiver(thisArg, methodNode) {
+function liveReceiver(thisArg, methodNode, handed = false) {
 	const thisArgWrapper = resolveWrapper(thisArg);
 	const thisArgImpl = thisArgWrapper?.____slothletInternal?.impl;
 	// `impl` is nulled by ___invalidate() on removal while `deferChildAdopt` is left
@@ -864,11 +865,16 @@ function liveReceiver(thisArg, methodNode) {
 	// value itself would let any module write another module's instance through a method of its own.
 	// A node of a run's tree that holds members the run gave it over its live value stays the receiver, so the method
 	// reads and writes the run's copy (see runTreeHolds), as a method called on a copy works on the copy.
+	// A handed call (a method a run's view handed out, see `handOutNodeCall` in run) stays with the receiver the
+	// caller gave, as `callOnRunView` hands a method its receiver (#1538): what it reads and writes through the view
+	// or node is the run's. The instance stays the receiver where the method needs it — the class declares
+	// `#private` fields (see `privateCallReceiver`) — and for every call that is no handed one, as before.
 	const thisArgIsOwnIdentity =
 		thisArgIsLiveIdentity &&
 		thisArgWrapper.____slothletInternal.runHeldKeys === undefined &&
 		thisArgWrapper.____slothletInternal.runHiddenKeys === undefined &&
-		(!WeakMapMethods.has(SELF_VIEW_NODES, thisArg) || selfIsMethodNode(thisArg, methodNode));
+		(!WeakMapMethods.has(SELF_VIEW_NODES, thisArg) || selfIsMethodNode(thisArg, methodNode)) &&
+		(!handed || declaresPrivate(thisArgImpl));
 	const effective = thisArgIsOwnIdentity ? thisArgImpl : thisArg;
 	// A method running on the value itself changes it where no trap sees it: the node is saved first for the runs
 	// open (see helpers/run-snapshot).
@@ -2128,6 +2134,7 @@ export function TrapsLayer(Base) {
 					INTRINSIC_HAS_INSTANCE = methods.views.INTRINSIC_HAS_INSTANCE;
 					NODE_MEMBER = methods.views.NODE_MEMBER;
 					behindMemberView = methods.views.behindMemberView;
+					uncross = methods.membrane.uncross;
 					builtinBehind = methods.views.builtinBehind;
 					capturedReader = methods.captured.reader;
 					emitterOwnPrototype = methods.views.emitterOwnPrototype;
@@ -3393,12 +3400,34 @@ export function TrapsLayer(Base) {
 				 * Integrates hook execution (before/after/always/error) synchronously.
 				 * Follows V2 pattern: hooks execute synchronously, async handling via Promise.then().
 				 */
-				const applyTrap = (target, thisArg, args, ___gatePassed = false, ___gateEntry = null) => {
+				/**
+				 * What a handed call runs: the impl a layer-held member's node holds is the layer's bound form of the
+				 * method where the layer made one, and a bound form ignores every receiver — the handed call runs the
+				 * unbound original with the receiver the caller gave, so what it returns, `this` included, is the view
+				 * the caller holds (#1538). The impl itself where the layer made no bound form. `behindMemberView` and
+				 * `uncross` are wired by the link (see `linkMethods`).
+				 * @param {Function} impl - The impl the node holds.
+				 * @returns {Function} The function the handed call runs.
+				 * @private
+				 */
+				const handedImplOf = (impl) => {
+					const original = layerMethodOriginal(behindMemberView(uncross(impl)));
+					return original !== undefined ? original : impl;
+				};
+				const applyTrap = (target, thisArg, args, ___gatePassed = false, ___gateEntry = null, ___handedReceiver = false) => {
 					// A deferred call's settlement, handed its chain end's own trap through the invocation (see
 					// `___takeResultSink`): taken once, at entry, before hooks and before the leaf runs, so a nested call of
 					// the same node made from either cannot take it; the first apply trap the invocation reaches clears the
 					// hand whether or not it is this node's, and a construct's invocation never made one.
 					const ___sink = wrapper.___takeResultSink(wrapper);
+					// A call of a method a run's view handed out runs with the receiver the caller gave (see
+					// `handOutNodeCall` in run): the hand is consumed here, so a nested call of the node's own applies as
+					// it does. A re-entered gate's call was handed at its first entry and carries the hand itself.
+					let ___handedCall = ___handedReceiver;
+					if (!___gatePassed && rulesShared.handedReceiver === true) {
+						___handedCall = true;
+						rulesShared.handedReceiver = false;
+					}
 					// The wrapper's internal record, read once for this call: the wrapper holds the same record for its whole life.
 					const wrapperInternal = wrapper.____slothletInternal;
 					// Whether the call may leave a module's own exported object changed (#757): the structure version the
@@ -3449,7 +3478,7 @@ export function TrapsLayer(Base) {
 					// real, complete object. A class instance is never depleted either (#589), and its methods
 					// read and write the instance's own state through `this`, so it gets the instance too (#590).
 					// An ordinary `thisArg`, or one not one of our wrappers, passes through unchanged.
-					const effectiveThisArg = liveReceiver(thisArg, wrapper);
+					const effectiveThisArg = liveReceiver(thisArg, wrapper, ___handedCall);
 					// A node of the instance the method runs on, handed to it as an argument, is the instance itself, as it is in plain
 					// JS: the method reads its `#private` fields off it.
 					if (effectiveThisArg !== thisArg) args = instanceForOwnNode(args, effectiveThisArg, wrapper.____slothlet, kept);
@@ -3469,7 +3498,9 @@ export function TrapsLayer(Base) {
 					if (!___gatePassed) {
 						const ___principalGate = enforcePermission(wrapper, args, true, kept, ___entry, ___handed, thisArg);
 						if (___principalGate) {
-							return wrapper.___runAfterPrincipalGate(___principalGate, () => applyTrap(target, thisArg, args, true, ___entry));
+							return wrapper.___runAfterPrincipalGate(___principalGate, () =>
+								applyTrap(target, thisArg, args, true, ___entry, ___handedCall)
+							);
 						}
 					}
 					const ___entryIdentity = ___entry?.identity ? ___entry : null;
@@ -3555,6 +3586,8 @@ export function TrapsLayer(Base) {
 								}
 
 								const impl = wrapperInternal.impl;
+								// A handed call runs the unbound original where the layer bound the impl (see `handedImplOf`).
+								const runImpl = ___handedCall ? handedImplOf(impl) : impl;
 								let settled;
 								try {
 									// rawErrors: a leaf's throw is application data — never re-typed (#252), here as on the
@@ -3564,7 +3597,7 @@ export function TrapsLayer(Base) {
 										raw = wrapper.____slothlet.contextManager
 											? wrapper.____slothlet.contextManager.runInContext(
 													wrapper.____instanceID,
-													impl,
+													runImpl,
 													effectiveThisArg,
 													args,
 													wrapper,
@@ -3574,7 +3607,7 @@ export function TrapsLayer(Base) {
 													___entryIdentity,
 													true
 												)
-											: FunctionMethods.apply(impl, effectiveThisArg, args);
+											: FunctionMethods.apply(runImpl, effectiveThisArg, args);
 									} else if (impl && typeof impl === "object" && typeof impl.default === "function") {
 										raw = wrapper.____slothlet.contextManager
 											? wrapper.____slothlet.contextManager.runInContext(
@@ -3725,13 +3758,15 @@ export function TrapsLayer(Base) {
 									}
 									if (wrapperInternal.state.materialized) {
 										const impl = wrapperInternal.impl;
+										// A handed call runs the unbound original where the layer bound the impl (see `handedImplOf`).
+										const runImpl = ___handedCall ? handedImplOf(impl) : impl;
 										try {
 											if (typeof impl === "function") {
 												if (wrapper.____slothlet.contextManager) {
 													// rawErrors: a leaf's throw is application data — never re-typed (#252).
 													const answered = wrapper.____slothlet.contextManager.runInContext(
 														wrapper.____instanceID,
-														impl,
+														runImpl,
 														effectiveThisArg,
 														args,
 														wrapper,
@@ -3749,7 +3784,7 @@ export function TrapsLayer(Base) {
 													if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 													settle(answered);
 												} else {
-													const answered = FunctionMethods.apply(impl, effectiveThisArg, args);
+													const answered = FunctionMethods.apply(runImpl, effectiveThisArg, args);
 													if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 													settle(answered);
 												}
@@ -3820,13 +3855,15 @@ export function TrapsLayer(Base) {
 
 						// Execute the actual function
 						const impl = wrapperInternal.impl;
+						// A handed call runs the unbound original where the layer bound the impl (see `handedImplOf`).
+						const runImpl = ___handedCall ? handedImplOf(impl) : impl;
 
 						if (typeof impl === "function") {
 							if (wrapper.____slothlet.contextManager) {
 								// rawErrors: a leaf's throw is application data — never re-typed (#252).
 								result = wrapper.____slothlet.contextManager.runInContext(
 									wrapper.____instanceID,
-									impl,
+									runImpl,
 									effectiveThisArg,
 									args,
 									wrapper,
@@ -3842,7 +3879,7 @@ export function TrapsLayer(Base) {
 									___threadSink ? ___sink : null
 								);
 							} else {
-								result = FunctionMethods.apply(impl, effectiveThisArg, args);
+								result = FunctionMethods.apply(runImpl, effectiveThisArg, args);
 							}
 						} else if (impl && typeof impl === "object" && typeof impl.default === "function") {
 							if (wrapper.____slothlet.contextManager) {
