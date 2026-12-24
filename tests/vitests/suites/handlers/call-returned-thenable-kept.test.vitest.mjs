@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T14:31:30-08:00 (1797892290)
+ *	@Last modified time: 2026-12-23T16:58:00-08:00 (1798073880)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -296,6 +296,11 @@ describe.each(
 		await load();
 		expect(api.q.heldInstance()).toBe(api.q.heldInstance());
 	});
+
+	it("a thenable the leaf holds comes back as itself on every call", async () => {
+		await load();
+		expect(api.q.heldThenable()).toBe(api.q.heldThenable());
+	});
 });
 
 describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
@@ -316,6 +321,13 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			api = await slothlet({ ...config, base: FIXTURE, silent: true });
 			return api;
 		}
+
+		// A hook of each kind that leaves the call's value alone.
+		const HOOK_KINDS = [
+			["before", (path) => api.slothlet.hook.on(`${path}:before`, () => {})],
+			["after", (path) => api.slothlet.hook.on(`${path}:after`, () => {})],
+			["around", (path) => api.slothlet.hook.on(`${path}:around`, ({ next }) => next())]
+		];
 
 		it("the then is the object's own: the caller's callback runs behind the call's reactions, and it returns what the object's then returns", async () => {
 			await load();
@@ -583,6 +595,102 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			api.slothlet.hook.on("f.hand:after", () => fired.push("after"));
 			expect(await api.g.throughF()).toBe(1);
 			expect(fired).toEqual(["after"]);
+		});
+
+		it.each(HOOK_KINDS)("a then getter is read once, at the await, with a %s hook on the leaf", async (_kind, hook) => {
+			await load();
+			hook("getter.thenable");
+			const order = [];
+			const made = api.getter.thenable(order);
+			// Plain JS reads nothing during the call: the getter runs at the await, once.
+			expect(order).toEqual([]);
+			expect(await made).toBe(1);
+			expect(order).toEqual(["read-then", "then"]);
+		});
+
+		it.each(HOOK_KINDS)("a hand-out frozen after the call settles with its own then, with a %s hook", async (_kind, hook) => {
+			await load();
+			hook("q.value");
+			const made = api.q.value(1);
+			Object.freeze(made);
+			expect(await made).toBe(1);
+		});
+
+		it("a thenable an around hook returns in place of the target's, frozen after the call, settles with its own then", async () => {
+			await load();
+			const later = {
+				then(onFulfilled) {
+					return onFulfilled("later");
+				}
+			};
+			api.slothlet.hook.on("q.value:around", ({ next }) => {
+				next();
+				return {
+					then(onFulfilled) {
+						onFulfilled("own");
+						return later;
+					}
+				};
+			});
+			const made = api.q.value(1);
+			Object.freeze(made);
+			expect(await made).toBe("own");
+		});
+
+		it.each(HOOK_KINDS)("a then that throws before it settles throws from the caller's then call, with a %s hook", async (_kind, hook) => {
+			await load();
+			const errors = [];
+			api.slothlet.hook.on("q.thenThrows:error", ({ error }) => errors.push(error.message));
+			hook("q.thenThrows");
+			const callbacks = [];
+			const made = api.q.thenThrows();
+			expect(() =>
+				made.then(
+					() => callbacks.push("fulfilled"),
+					() => callbacks.push("rejected")
+				)
+			).toThrow("then threw");
+			expect(callbacks).toEqual([]);
+			expect(errors).toEqual(["then threw"]);
+		});
+
+		it.each(HOOK_KINDS)("a then that throws before it settles rejects the await once, with a %s hook", async (_kind, hook) => {
+			await load();
+			const errors = [];
+			api.slothlet.hook.on("q.thenThrows:error", ({ error }) => errors.push(error.message));
+			hook("q.thenThrows");
+			let caught;
+			try {
+				await api.q.thenThrows();
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught.message).toBe("then threw");
+			expect(errors).toEqual(["then threw"]);
+		});
+
+		it("a thenable the leaf holds is a new hand-out on every call", async () => {
+			await load();
+			api.slothlet.hook.on("q.heldThenable:after", () => {});
+			expect(api.q.heldThenable() === api.q.heldThenable()).toBe(false);
+			expect(await api.q.heldThenable()).toBe("held");
+		});
+
+		it("an around hook that passes through a thenable whose then calls neither callback reports nothing to the error and always hooks", async () => {
+			await load();
+			const errors = [];
+			const always = [];
+			api.slothlet.hook.on("q.neverRejects:error", ({ error }) => errors.push(error.message));
+			api.slothlet.hook.on("q.neverRejects:always", () => always.push("always"));
+			api.slothlet.hook.on("q.neverRejects:around", ({ next }) => next());
+			// Plain JS: the object's `then` returns the promise that rejects, and neither callback runs.
+			const returned = api.q.neverRejects().then(
+				() => errors.push("fulfilled"),
+				() => errors.push("rejected")
+			);
+			await expect(returned).rejects.toThrow("unseen");
+			expect(errors).toEqual([]);
+			expect(always).toEqual([]);
 		});
 	}
 );

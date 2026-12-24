@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T17:06:39-08:00 (1797815199)
+ *	@Last modified time: 2026-12-23T16:45:00-08:00 (1798073100)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -112,6 +112,58 @@ export function never() {
 	return {
 		then() {}
 	};
+}
+
+/**
+ * A thenable whose `then` returns a promise that rejects, and calls neither callback.
+ * @returns {{then: function}} The thenable.
+ * @public
+ * @example
+ * api.q.neverRejects().then(ok, fail); // returns a promise that rejects "unseen"; neither callback runs
+ */
+export function neverRejects() {
+	return {
+		then(onFulfilled) {
+			return Promise.reject(new Error("unseen")).then(onFulfilled);
+		}
+	};
+}
+
+/**
+ * A thenable whose `then` throws before it calls back.
+ * @returns {{then: function}} The thenable.
+ * @public
+ * @example
+ * api.q.thenThrows().then(ok, fail); // throws "then threw"
+ */
+export function thenThrows() {
+	return {
+		then() {
+			throw new Error("then threw");
+		}
+	};
+}
+
+/**
+ * The thenable the module holds: every call hands back the same one.
+ * @type {{then: function}}
+ * @private
+ */
+const HELD_THENABLE = {
+	then(resolve) {
+		resolve("held");
+	}
+};
+
+/**
+ * The thenable the module holds.
+ * @returns {{then: function}} The held thenable.
+ * @public
+ * @example
+ * api.q.heldThenable() === api.q.heldThenable(); // true with no hook on the leaf
+ */
+export function heldThenable() {
+	return HELD_THENABLE;
 }
 
 /**
