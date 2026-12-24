@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:55:56-08:00 (1798084556)
+ *	@Last modified time: 2026-12-24T02:39:06-08:00 (1798108746)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -581,13 +581,15 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			await api.slothlet.shutdown();
 		});
 
-		it("a member a rule denies by name is listed and serialized as next lists and serializes it", async () => {
-			// The module's own Proxy answers as the module, whoever reads it (#597): the rule naming the reader does
-			// not reach the member's answer, so it stays listed and serialized, consistent with its read.
+		it("a member a rule denies by name stays out of the listing and the JSON", async () => {
+			// What a member of a module's own Proxy holds is refused to a denied reader on every route (#1880): a
+			// member a rule denies stays out of the listing and the JSON (PERMISSIONS.md 322), so no denied reader
+			// gets its content either way. The plain read still answering is #1880 itself — no row holds that fault
+			// in place.
 			const api = await boot(config, shapes(["proxied"])["member read"]);
 			const got = await api.user.listedAndJsonAt(["proxied"]);
-			expect(got.listed).toContain("box");
-			expect(JSON.parse(got.json).box).toEqual({ s: "SECRET" });
+			expect(got.listed).not.toContain("box");
+			expect(JSON.parse(got.json)).not.toHaveProperty("box");
 			await api.slothlet.shutdown();
 		});
 	});
