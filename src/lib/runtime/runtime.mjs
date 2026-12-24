@@ -60,7 +60,7 @@ import { internals as instanceImportsInternals } from "#helpers/instance-imports
 // only inside the functions below, so the import order between them and this file does not matter.
 import * as asyncRuntimeModule from "#runtime/async";
 import * as liveRuntimeModule from "#runtime/live";
-import { describeFixedPrototype, holdsPrototypeFixed, refusesPrototypeDefinition } from "#helpers/fixed-prototype";
+import { describeFixedPrototype, holdsSelfPrototypeFixed, refusesPrototypeDefinition, selfFormTarget } from "#helpers/fixed-prototype";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -186,7 +186,7 @@ const selfTraps = {
 		// A function root's `prototype` (writable, not configurable) is held fixed by the target of a form made for one
 		// instance, from the first description, and is described so (#1656). Its value is never read from the target. The
 		// form the host's code shares is never given one, and a class root's `prototype` is described as a class node's is.
-		if (prop === "prototype" && (holdsPrototypeFixed(target) || WeakMapMethods.has(OWN_RUNTIME_SELVES, target))) {
+		if (prop === "prototype" && holdsSelfPrototypeFixed(target)) {
 			const described = describeFixedPrototype(target, desc, desc?.configurable === false && desc.writable === true);
 			if (described !== null) return described;
 		}
@@ -303,7 +303,10 @@ const callableSelfTraps = {
  */
 function makeCallableSelf(own = true) {
 	const target = runtime_selfShell(FunctionMethods.bind(function () {}));
-	if (own) WeakMapMethods.set(OWN_RUNTIME_SELVES, target, new Map());
+	if (own) {
+		WeakMapMethods.set(OWN_RUNTIME_SELVES, target, new Map());
+		selfFormTarget(target);
+	}
 	return markSlothletProxy(delegateFront(target, callableSelfTraps, activeSelf));
 }
 
