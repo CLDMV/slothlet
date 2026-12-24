@@ -776,6 +776,32 @@ function nodesMergedFrom(instance, filePath) {
 }
 
 /**
+ * Whether a descriptor answers by one of the pairs a record holds.
+ * @param {{adopted: object, raw: object}} record - The record.
+ * @param {{get?: Function, set?: Function}} descriptor - The accessor, by its halves.
+ * @returns {boolean} Whether it is the adopted pair or the module's own.
+ * @private
+ */
+function answersByRecord(record, descriptor) {
+	return (
+		(record.adopted.get === descriptor.get && record.adopted.set === descriptor.set) ||
+		(record.raw.get === descriptor.get && record.raw.set === descriptor.set)
+	);
+}
+
+/**
+ * Whether the build took an accessor from the module's own object at a wrapper's key: the cheap question a write asks
+ * before it reads anything else of the member.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {string|symbol} key - The member's key.
+ * @returns {boolean} Whether a record is held for it.
+ * @internal
+ */
+function moduleAdopts(wrapper, key) {
+	return adoptedRecordOf(wrapper, key) !== undefined;
+}
+
+/**
  * Whether the module's own object decides a write for a wrapper's accessor at a key (#1823): the build recorded an
  * accessor for the wrapper and key, and the descriptor in question answers by one of the pairs it recorded — the
  * adopted pair the node's own descriptor holds, or the module's own pair a run's view holds. A descriptor the build
@@ -792,14 +818,53 @@ function nodesMergedFrom(instance, filePath) {
  * isModuleAdoptedAccessor(wrapper, "gone", Object.getOwnPropertyDescriptor(wrapper, "gone")); // true
  */
 function isModuleAdoptedAccessor(wrapper, key, descriptor) {
-	const records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
-	if (records === undefined) return false;
-	const record = MapMethods.get(records, key);
-	if (record === undefined) return false;
-	return (
-		(record.adopted.get === descriptor.get && record.adopted.set === descriptor.set) ||
-		(record.raw.get === descriptor.get && record.raw.set === descriptor.set)
-	);
+	const record = adoptedRecordOf(wrapper, key);
+	return record !== undefined && answersByRecord(record, descriptor);
+}
+
+/**
+ * What decides a write to a member the build adopted an accessor for (#1823, #2259): the one place that asks.
+ *
+ * The module's object decides, never a run's copy of the node. Outside a run it is asked as it is now. In a run under
+ * full isolation it is asked as it was when the run started, which `version` holds (`accessors`, the node's saved version
+ * for the start, when the instance changed the node since): a change the module made to its object after that is not seen.
+ *
+ * The answer is `null` when the module's object does not decide — the member is not one the build adopted, or the
+ * descriptor was defined at runtime or is data — and the caller runs the accessor it holds. `{ data: true }` when the
+ * object holds no accessor there (deleted, or data stands there): the write is a plain data write. Otherwise the pair the
+ * object holds decides, `{ get, set, replaced }`: `replaced` is false while it is the accessor the build took (a node's
+ * own descriptor, which adopted it, runs as it did), and true for another the module put there; `set` may be missing. The
+ * caller makes the write rules' checks for the write that results before it refuses one for want of a setter.
+ *
+ * @param {object} wrapper - The node's wrapper.
+ * @param {string|symbol} key - The member's key.
+ * @param {PropertyDescriptor|undefined} descriptor - The member as the write reads the node: undefined for none.
+ * @param {object|null} [version=null] - The node's version as of the run's start, or null outside a run and while it is unchanged.
+ * @returns {{data: true}|{get?: Function, set?: Function, replaced: boolean}|null} The decision.
+ * @internal
+ *
+ * @example
+ * moduleWriteDecision(wrapper, "gone", Object.getOwnPropertyDescriptor(wrapper, "gone")); // { data: true } once the module deleted it
+ */
+function moduleWriteDecision(wrapper, key, descriptor, version = null) {
+	if (descriptor !== undefined && (descriptor === null || "value" in descriptor)) return null;
+	const record = adoptedRecordOf(wrapper, key);
+	if (record === undefined) return null;
+	// No member where the build adopted one is the node following the module's object, which decides. A member that is
+	// not the adopted one — defined at runtime, or a copy of the pair onto this key — is the node's own.
+	if (descriptor !== undefined && !answersByRecord(record, descriptor) && !answersByRecord(record, originalAccessor(descriptor)))
+		return null;
+	// What the object the accessor was taken from held at the run's start (see `heldAccessors`), else what it holds now.
+	const live =
+		version !== null && version.accessors !== undefined && MapMethods.has(version.accessors, key)
+			? MapMethods.get(version.accessors, key)
+			: implAccessorAt(wrapper, key);
+	if (live === null || live.proxy === true) return { data: true };
+	return {
+		get: live.descriptor.get,
+		set: live.descriptor.set,
+		replaced: live.descriptor.get !== record.raw.get || live.descriptor.set !== record.raw.set
+	};
 }
 
 /**
@@ -2382,6 +2447,8 @@ export function NodesLayer(Base) {
 					ADOPTED_ACCESSORS,
 					MODULE_ADOPTED_ACCESSORS,
 					isModuleAdoptedAccessor,
+					moduleAdopts,
+					moduleWriteDecision,
 					RECONSTRUCTED_FROM,
 					NO_NODE_PRIMITIVE,
 					followModuleObject,

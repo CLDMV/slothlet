@@ -169,10 +169,10 @@ let trustedRootOwn,
 	makerInstanceID,
 	resolveWrapper,
 	viewAccessor,
-	implAccessorAt,
 	heldAccessors,
 	nodesMergedFrom,
-	isModuleAdoptedAccessor,
+	moduleAdopts,
+	moduleWriteDecision,
 	unwrapSelfView,
 	FRAMEWORK_SERIALIZERS,
 	answerNode,
@@ -4742,6 +4742,33 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const members = outerHeld(MapMethods.get(run.entries, key));
 			return members === undefined ? undefined : MapMethods.get(members, prop);
 		};
+		// Whether a run this one is opened in holds a change of its own at the member, as that run held it when the run
+		// below it started (each run reads the one outside it as of its own start): an accessor it defined, a member it
+		// deleted or any member it wrote. A prototype it gave the node is not one: it never decides a member the object holds.
+		const chainHolds = (prop) => {
+			let start = snap === null || snap.parent === null ? null : snap.start;
+			for (let outer = run.parent; outer !== null && outer !== undefined; outer = outer.parent) {
+				let members = MapMethods.get(outer.entries, key);
+				if (members !== undefined && start !== null && outer.snap !== null && outer.snap !== undefined) {
+					const version = versionAt(outer.snap, members, start);
+					if (version !== CURRENT) members = version;
+				}
+				if (members !== undefined && MapMethods.has(members, prop)) return true;
+				start = outer.snap === null || outer.snap === undefined ? null : outer.snap.start;
+			}
+			return false;
+		};
+		// A node's member as this run started: what its saved version holds when the instance changed the node since, else
+		// the node as it is. An accessor the module's object held then is the module's to decide, which the version's
+		// `accessors` answers (see moduleWriteDecision): the member is reported as the node following that object, not as a
+		// pair to match.
+		const memberAtStart = (wrapper, prop, version) => {
+			if (version === null) return Reflect.getOwnPropertyDescriptor(wrapper, prop);
+			const saved = MapMethods.get(version.members, prop);
+			if (saved === undefined || saved === null || typeof saved !== "object") return undefined;
+			if (saved.accessor === undefined) return { value: saved.value };
+			return version.accessors !== undefined && MapMethods.has(version.accessors, prop) ? undefined : saved.accessor;
+		};
 		const below = (prop) => {
 			const names = typeof prop === "string" ? MapMethods.get(run.below, key) : undefined;
 			return names !== undefined && SetMethods.has(names, prop);
@@ -5992,21 +6019,51 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// receiver, and a member it reports gone hands the write to the chain beyond it (#1445).
 					let outerData = false;
 					if (recorded === undefined && given() === null && !closed() && WeakMapMethods.has(RUN_OF_VIEW, real)) {
-						const held = readThroughOuter(() => Reflect.getOwnPropertyDescriptor(real, prop));
-						if (held !== undefined && !("value" in held)) {
-							if (typeof held.set !== "function") return false;
-							// A write at the node's real path, as the single run's branch makes it: a reference stored at another path
-							// reaches this setter, and the rules on its own path hold.
-							const heldHolder = nodeWrapperOf(instanceNodeOf(real));
-							if (heldHolder !== null) assertOwnedWrite(heldHolder, prop);
-							mayWriteSetter(prop, payload);
-							runSetter(held.set, view, payload);
-							return true;
+						// The module's object decides a member the build took an accessor from, as it does for a run opened on the
+						// instance (#2259): asked with the member as this run started on the node (the instance's, as of the
+						// outermost run's start), never as an outer view hands it out. An outer view reports the node as that run
+						// reads it, which a change the module made to its own object since, or a stale read of what it dropped, leaves
+						// holding the wrong member. A run in the chain that holds a change of its own at the member decides it as before.
+						const heldHolder = nodeWrapperOf(instanceNodeOf(real));
+						let decision = null;
+						if (heldHolder !== null && moduleAdopts(heldHolder, prop) && !chainHolds(prop)) {
+							const version = nodeVersion(heldHolder.____slothletInternal.proxy ?? heldHolder, snap);
+							decision = moduleWriteDecision(heldHolder, prop, memberAtStart(heldHolder, prop, version), version);
 						}
-						if (held !== undefined) {
-							if (!held.writable) return false;
-							// The write lands on the receiver: this run's own data to keep, below.
-							outerData = true;
+						if (decision !== null) {
+							if (decision.data === true) {
+								// The module's object holds no accessor there: a plain data write, kept by this run, below.
+								outerData = true;
+							} else {
+								// The accessor the object held when the run started decides, with the write rules met first.
+								// A write at the node's real path, as the single run's branch makes it: a reference stored at
+								// another path reaches this setter, and the rules on its own path hold.
+								assertOwnedWrite(heldHolder, prop);
+								mayWriteSetter(prop, payload);
+								if (typeof decision.set !== "function") return false;
+								runSetter(decision.set, view, payload);
+								return true;
+							}
+						} else {
+							const held = readThroughOuter(() => Reflect.getOwnPropertyDescriptor(real, prop));
+							if (held !== undefined && !("value" in held)) {
+								if (typeof held.set !== "function") return false;
+								// A write at the node's real path, as the single run's branch makes it: a reference stored at another
+								// path reaches this setter, and the rules on its own path hold.
+								if (heldHolder !== null) assertOwnedWrite(heldHolder, prop);
+								mayWriteSetter(prop, payload);
+								runSetter(held.set, view, payload);
+								return true;
+							}
+							if (held !== undefined) {
+								if (!held.writable) {
+									// The write rules are met before a read-only member refuses the write.
+									mayWriteSetter(prop, payload);
+									return false;
+								}
+								// The write lands on the receiver: this run's own data to keep, below.
+								outerData = true;
+							}
 						}
 					}
 					if (!outerData) {
@@ -6056,51 +6113,37 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								// object the accessor was taken from (#1823) — a write it no longer decides by is kept by
 								// the run, as a data write is. An accessor defined at runtime, on the node or kept by a
 								// reload, is the node's own and decides as it did.
-								const decidedByModule = isModuleAdoptedAccessor(accessor.wrapper, prop, accessor);
-								if (decidedByModule) {
-									// A run under full isolation sees the member as it was when the run started: what the
-									// object the accessor was taken from held then decides, and a change the module made to that
-									// object after the start is not seen by the run. A node the instance has saved nothing of
-									// is asked as the object holds it now, as a run without a snapshot (partial isolation) is.
-									let live;
-									const start = nodeVersion(accessor.wrapper.____slothletInternal.proxy ?? accessor.wrapper, snap);
-									if (start !== null && start.accessors !== undefined && MapMethods.has(start.accessors, prop)) {
-										live = MapMethods.get(start.accessors, prop);
-									} else {
-										live = implAccessorAt(accessor.wrapper, prop);
-									}
-									if (live !== null && live.proxy !== true) {
-										const holder = nodeWrapperOf(effective);
-										if (holder !== null) assertOwnedWrite(holder, prop);
-										if (live.descriptor.set !== accessor.set || live.descriptor.get !== accessor.get) {
-											// The module replaced the accessor: the one its object holds now decides, run with
-											// the view as `this`, so what it writes stays in the run as the adopted one's does.
-											if (typeof live.descriptor.set !== "function") return false;
-											mayWriteSetter(prop, payload);
-											runViewAccessor(
-												{ wrapper: accessor.wrapper, get: live.descriptor.get, set: live.descriptor.set },
-												live.descriptor.set,
-												view,
-												[payload]
-											);
-											return true;
-										}
-										if (typeof accessor.set !== "function") return false;
-										mayWriteSetter(prop, payload);
-										runViewAccessor(accessor, accessor.set, view, [payload]);
-										return true;
-									}
-									// The module's object holds no accessor at the member anymore: the write is a plain data
-									// write, kept by the run below. A `{ proxy: true }` answer is decided the same way, as a
-									// guard: the impl is the module's own Proxy, whose members its own traps answer (#1394), and
-									// a run's write to such a member never reaches this branch: it is handed to the Proxy
-									// first.
-								} else {
+								// A run under full isolation sees the member as it was when the run started: what the module's
+								// object held then decides, and a change the module made to its own object after the start
+								// (outside the run, or in its own code running in it) is not seen (see moduleWriteDecision).
+								const decision = moduleWriteDecision(
+									accessor.wrapper,
+									prop,
+									accessor,
+									nodeVersion(accessor.wrapper.____slothletInternal.proxy ?? accessor.wrapper, snap)
+								);
+								if (decision === null) {
 									const holder = nodeWrapperOf(effective);
 									if (holder !== null) assertOwnedWrite(holder, prop);
 									if (typeof accessor.set !== "function") return false;
 									mayWriteSetter(prop, payload);
 									runViewAccessor(accessor, accessor.set, view, [payload]);
+									return true;
+								}
+								// The module's object holds no accessor at the member anymore: the write is a plain data
+								// write, kept by the run below. A `{ proxy: true }` answer is decided the same way, as a
+								// guard: the impl is the module's own Proxy, whose members its own traps answer (#1394), and
+								// a run's write to such a member never reaches this branch: it is handed to the
+								// Proxy first.
+								if (decision.data !== true) {
+									const holder = nodeWrapperOf(effective);
+									if (holder !== null) assertOwnedWrite(holder, prop);
+									// The accessor the object held when the run started, run with the view as `this`, so what
+									// it writes stays in the run as the adopted one's does. The write rules are met before a
+									// missing setter refuses the write.
+									mayWriteSetter(prop, payload);
+									if (typeof decision.set !== "function") return false;
+									runViewAccessor({ wrapper: accessor.wrapper, get: decision.get, set: decision.set }, decision.set, view, [payload]);
 									return true;
 								}
 							}
@@ -8291,10 +8334,10 @@ export function RunLayer(Base) {
 					runtime_unwrapClassInstance = methods.uw.runtime_unwrapClassInstance;
 					isHostRead = methods.is.hostRead;
 					originalAccessor = methods.nodes.originalAccessor;
-					implAccessorAt = methods.nodes.implAccessorAt;
 					heldAccessors = methods.nodes.heldAccessors;
 					nodesMergedFrom = methods.nodes.nodesMergedFrom;
-					isModuleAdoptedAccessor = methods.nodes.isModuleAdoptedAccessor;
+					moduleAdopts = methods.nodes.moduleAdopts;
+					moduleWriteDecision = methods.nodes.moduleWriteDecision;
 					reportsWritable = methods.nodes.reportsWritable;
 					realClass = registered;
 					INTRINSICS = methods.values.INTRINSICS;

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:43:24-08:00 (1798087404)
+ *	@Last modified time: 2026-12-23T21:13:58-08:00 (1798089238)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -384,9 +384,9 @@ let reservedKeysOwn,
 	FUNCTION_HAS_INSTANCE,
 	ADOPTED_ACCESSORS,
 	isModuleAdoptedAccessor,
-	implAccessorAt,
 	dropAdoptedRecord,
 	replacedAccessor,
+	moduleWriteDecision,
 	isModuleStandIn,
 	moduleProxyRoute,
 	definesOnInstance,
@@ -1783,9 +1783,9 @@ export function TrapsLayer(Base) {
 					moduleProxyRoute = methods.is.moduleProxyRoute;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					isModuleAdoptedAccessor = methods.nodes.isModuleAdoptedAccessor;
-					implAccessorAt = methods.nodes.implAccessorAt;
 					dropAdoptedRecord = methods.nodes.dropAdoptedRecord;
 					replacedAccessor = methods.nodes.replacedAccessor;
+					moduleWriteDecision = methods.nodes.moduleWriteDecision;
 					realClass = registered;
 					UnifiedWrapper = registered;
 					INSPECT_HOOKS = methods.values.INSPECT_HOOKS;
@@ -4789,15 +4789,20 @@ export function TrapsLayer(Base) {
 					}
 					// A sealed callable node takes no new member, as a sealed function does not: its members were
 					// fixed on the shell when it was sealed, and reflection answers from there.
-					if (!Reflect.isExtensible(target) && !hasOwn(target, prop)) return false;
+					// A refusal below is met after the write rules, so a write the rules deny is refused by them.
+					const refuseWrite = () => {
+						assertOwnedWrite(wrapper, prop);
+						return false;
+					};
+					if (!Reflect.isExtensible(target) && !hasOwn(target, prop)) return refuseWrite();
 					// A member fixed read-only on a frozen shell takes no write, as on a frozen object: refused before the node's
 					// own state changes, so a read of it still answers what the shell holds (#667).
-					if (!Arrays.isArray(target) && isFixedReadOnly(target, prop)) return false;
+					if (!Arrays.isArray(target) && isFixedReadOnly(target, prop)) return refuseWrite();
 					// A closed function node holds its own `length` and `name` read-only yet configurable, so a write is refused
 					// as the function refuses it, before the node's own state changes (#1634).
 					if (typeof target === "function" && !Reflect.isExtensible(target)) {
 						const held = Reflect.getOwnPropertyDescriptor(target, prop);
-						if (held !== undefined && "value" in held && held.writable === false) return false;
+						if (held !== undefined && "value" in held && held.writable === false) return refuseWrite();
 					}
 					// A callable `then` would make the node awaitable (#571), so assigning one is refused; a `then`
 					// holding data is an ordinary member and reads back.
@@ -4918,34 +4923,24 @@ export function TrapsLayer(Base) {
 							// the module deleted, or replaced with another, no longer decides the write, as on the object the
 							// accessor was taken from (#1823). An accessor defined at runtime, on the node or kept by a
 							// reload, is the node's own and decides as it did — and so does a forward the node keeps to a
-							// live value. An accessor a collision merged in is asked of the object it came from.
-							const decidedByModule = isModuleAdoptedAccessor(wrapper, prop, ownAccessor);
-							if (decidedByModule) {
-								const original = originalAccessor(ownAccessor);
-								const live = implAccessorAt(wrapper, prop);
-								if (live !== null && live.proxy !== true) {
-									if (live.descriptor.set !== original.set || live.descriptor.get !== original.get) {
-										// The module replaced the accessor: the one its object holds now decides the write,
-										// as the module's own does on the node.
-										if (typeof live.descriptor.set !== "function") return false;
-										landed();
-										wrapper.___runAccessor(live.descriptor.set, wrapper.____slothletInternal.proxy ?? wrapper, [value]);
-										return true;
-									}
-									if (!ownAccessor.set) return false;
-									landed();
-									FunctionMethods.call(ownAccessor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
-									return true;
-								}
-								// The module's object holds no accessor at the member anymore (deleted, or a data member
-								// stands there now): the write is a plain data write, as on the object, decided below. A
-								// `{ proxy: true }` answer is decided the same way, as a guard: the impl is the module's own
-								// Proxy, whose members its own traps answer (#1394), and a host write to such a member never
-								// reaches this branch: it is handed to the Proxy first.
-							} else {
-								if (!ownAccessor.set) return false;
+							// live value. An accessor a collision merged in is asked of the object it came from. A
+							// node of a run's tree decides by the accessor it holds: the run's tree is the module as it was
+							// when the run started, whatever the module does to its object after.
+							const decision = runTreeNode ? null : moduleWriteDecision(wrapper, prop, ownAccessor);
+							// The module's object holds no accessor at the member anymore (deleted, or a data member stands there
+							// now): the write is a plain data write, as on the object, decided below. A `{ proxy: true }` answer
+							// is decided the same way, as a guard: the impl is the module's own Proxy, whose members its own
+							// traps answer (#1394), and a host write to such a member never reaches this branch: it is
+							// handed to the Proxy first.
+							if (decision === null || decision.data !== true) {
+								// The accessor the module's object holds now when it replaced the one the build took: it decides
+								// the write, as the module's own does on the node.
+								const replaced = decision !== null && decision.replaced === true;
+								const set = replaced ? decision.set : ownAccessor.set;
+								if (typeof set !== "function") return false;
 								landed();
-								FunctionMethods.call(ownAccessor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
+								if (replaced) wrapper.___runAccessor(set, wrapper.____slothletInternal.proxy ?? wrapper, [value]);
+								else FunctionMethods.call(set, wrapper.____slothletInternal.proxy ?? wrapper, value);
 								return true;
 							}
 						}
