@@ -267,6 +267,28 @@ describe("changes at a mount over a host object, in a run with a tree of its own
 		expect([exports.svc.secret, "made" in exports.svc]).toEqual(["s", false]);
 	});
 
+	it.each(CONFIGS)("$mode/$runtime/$isolation: a key the run deleted from a class instance isn't serialized", async (cfg) => {
+		const exports = await make(cfg);
+		await api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add("runOwn", OTHER);
+			const svc = view.tree.first.hns.svc;
+			delete svc.secret;
+			expect([JSON.stringify(svc), "secret" in svc]).toEqual(["{}", false]);
+		});
+		expect(exports.svc.secret).toBe("s");
+	});
+
+	it.each(CONFIGS)("$mode/$runtime/$isolation: a member the run defined on a class instance is serialized", async (cfg) => {
+		const exports = await make(cfg);
+		await api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add("runOwn", OTHER);
+			const svc = view.tree.first.hns.svc;
+			Object.defineProperty(svc, "made", { value: 5, writable: true, enumerable: true, configurable: true });
+			expect(JSON.parse(JSON.stringify(svc))).toEqual({ secret: "s", made: 5 });
+		});
+		expect("made" in exports.svc).toBe(false);
+	});
+
 	it.each(CONFIGS)("$mode/$runtime/$isolation: the view prints what a member holds", async (cfg) => {
 		await make(cfg);
 		await api.slothlet.context.run.self({}, async (view) => {
