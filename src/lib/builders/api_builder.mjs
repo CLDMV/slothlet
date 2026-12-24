@@ -1950,7 +1950,7 @@ export class ApiBuilder extends ComponentBase {
 						const writer = selfModuleReader(slothlet);
 						const writerCeilings = selfModuleCeilings(slothlet, writer);
 						// The mount rank, taken here at the entry before the first await: concurrent adds then hold
-						// numbers in the order they were called, whatever order their builds land (#2196). The add
+						// numbers in the order they were called, whatever order their builds land (#2139). The add
 						// arms its record with it; a number an add that refuses never spends is just skipped.
 						const mountRank = slothlet.handlers.ownership?.takeMountRank?.();
 						// A run() / scope() changes a tree of its own, and a copy still reading this tree gets one before it changes.
@@ -2522,7 +2522,7 @@ export class ApiBuilder extends ComponentBase {
 						// The calling module, read before any await (#625): see ModuleManager#addModule.
 						const writer = selfModuleReader(slothlet);
 						// The mount rank of a single-module mount, taken here at the entry before the first await so
-						// concurrent module adds hold numbers in the order they were called (#2196). A batch or a
+						// concurrent module adds hold numbers in the order they were called (#2139). A batch or a
 						// discover run mounts many: each mount takes its own at its own add, so none is taken here.
 						const mountRank = Arrays.isArray(target) || target === undefined ? undefined : slothlet.handlers.ownership?.takeMountRank?.();
 						// A run() / scope() changes a tree of its own, and a copy still reading this tree gets one before it changes.

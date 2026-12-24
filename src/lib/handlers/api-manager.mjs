@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T17:05:41-08:00 (1798074341)
+ *	@Last modified time: 2026-12-23T20:54:33-08:00 (1798088073)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3894,7 +3894,7 @@ export class ApiManager extends ComponentBase {
 			if (!StringMethods.startsWith(owned, prefix) || owned === path) continue;
 			const owner = String(ownership.getCurrentOwner(owned)?.moduleID ?? "");
 			// A mount record counts as mounted when it has an endpoint: a record an add made and holds
-			// through its build has none yet, and an add that gives nothing back drops it (#2196).
+			// through its build has none yet, and an add that gives nothing back drops it (#2139).
 			const ownerRecord = MapMethods.get(ownership.moduleMounts, owner);
 			if (owner !== moduleID && ownerRecord && SetMethods.size(ownerRecord.endpoints) > 0) return true;
 		}
@@ -4275,7 +4275,7 @@ export class ApiManager extends ComponentBase {
 		// The mount rank is taken here, synchronously at the entry before the first await — unless the
 		// caller handed one in: a caller that already awaits in front of this call (the `api.add`
 		// facade, a module mount) takes its number at its own entry and hands it over. Concurrent adds
-		// then hold numbers in the order they were invoked, whatever order their builds land (#2196).
+		// then hold numbers in the order they were invoked, whatever order their builds land (#2139).
 		const mountRank = params && "mountRank" in params ? params.mountRank : this.slothlet.handlers.ownership?.takeMountRank?.();
 		try {
 			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
@@ -4857,15 +4857,18 @@ export class ApiManager extends ComponentBase {
 		let landingPath = effectivePath;
 		// Arm the record with the number this add took at its entry, or its caller handed in from its
 		// own: the first add of the id makes the record and spends its number, and the add's own
-		// registrations read the record the number lives on (#2196). This add counts itself in on the
+		// registrations read the record the number lives on (#2139). This add counts itself in on the
 		// record — every add of the id does, and the record goes when the last one counts itself out
 		// and nothing is mounted — so a sibling add's failure cannot take the number the record holds,
-		// whoever of the two made the record (#2196).
-		this.slothlet.handlers.ownership?.armMountRecord?.(moduleID, mountRank);
+		// whoever of the two made the record (#2139). The record comes back: the count-out below goes
+		// by THIS record, not by a lookup, so a full reload during the add — which replaces the
+		// ownership manager, and with it the map the lookup would read — cannot take this add's
+		// count-out to a record it never counted itself into (#2139).
+		const armedMountRecord = this.slothlet.handlers.ownership?.armMountRecord?.(moduleID, mountRank);
 		// One way out for the count: the finally below counts this add out, so every exit between the
 		// arm and the endpoint — a throwing build or scan, a skipped placement, a later throw — gives
 		// the number back once no add of the id is under way any more, in one place instead of a call
-		// per catch (#2196).
+		// per catch (#2139).
 		try {
 			try {
 				// #2139: a merge keeps the existing side's leaves where both sides have one. Lazy mode would load an
@@ -5108,6 +5111,12 @@ export class ApiManager extends ComponentBase {
 					throw err;
 				}
 			}
+
+			// The mount's placement opens before the content is placed and closes when the add is done:
+			// the number it takes is this mount's landing order, which merge loss and who is live read
+			// (#2139). The build registered before any placement of the mount was open, so its entries
+			// carry none — the close settles them on this number.
+			this.slothlet.handlers.ownership?.beginMountPlacement?.(moduleID, effectivePath);
 
 			try {
 				if (parts.length === 0) {
@@ -5374,9 +5383,14 @@ export class ApiManager extends ComponentBase {
 				restorePlacementMode();
 			}
 		} finally {
-			// This add is done: it counts itself out, and the record goes when no add of the id is
-			// under way any more and nothing is mounted at it (#2196).
-			this.slothlet.handlers.ownership?.dropMountRecordIfUnused?.(moduleID);
+			// The mount's placement closes: the add is done — it landed, was rejected, or threw — so
+			// later registrations of the id read the number the mount recorded, not an open one (#2139).
+			this.slothlet.handlers.ownership?.endMountPlacement?.(moduleID);
+			// This add is done: it counts itself out on the record it armed, and the record goes when
+			// no add of the id is under way any more and nothing is mounted at it (#2139). The armed
+			// record, not a lookup by id: a full reload during the add replaced the ownership manager,
+			// and the replacement's record for the id is not one this add counted itself into (#2139).
+			this.slothlet.handlers.ownership?.dropMountRecordIfUnused?.(moduleID, armedMountRecord);
 		}
 		// Store API in cache (PRIMARY STORAGE). Gated on anyAssignmentSucceeded — the same guard the
 		// ownership registration above uses — and, for a root-level add, filtered to only the keys

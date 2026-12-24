@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T17:05:41-08:00 (1798074341)
+ *	@Last modified time: 2026-12-23T21:34:56-08:00 (1798090496)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,6 +37,7 @@ import {
 	mapEntriesToArray,
 	mapFrom,
 	mapList,
+	mapValues,
 	MapMethods,
 	Objects,
 	Reflect,
@@ -106,6 +107,15 @@ const REGISTRATION_SOURCE_CONFIRM = "subtree-confirm";
  * @type {string}
  */
 const REGISTRATION_SOURCE_AUTHORITATIVE = "core";
+
+/**
+ * `register()`'s `source` value for a member a module created at runtime (api-manager.mjs's generic
+ * `impl:created` subscriber and its walks). Mirrors that file's CREATED_SOURCE, which cannot be
+ * imported here without a cycle. A created member is not the mount's content — it came into being
+ * when it was created — so it never reads a mount's placement number and takes a fresh one (#2139).
+ * @type {string}
+ */
+const CREATED_REGISTRATION_SOURCE = "created";
 
 /**
  * Whether a value can key a WeakMap (an object or function).
@@ -297,7 +307,7 @@ export class OwnershipManager extends ComponentBase {
 		this.moduleEndpoints = new Map(); // moduleID → mount endpoint (e.g. ".", "lib.config")
 		// moduleID → { rank, endpoints: Set<string> } — the module's mount record: its place in the mount order
 		// (a number given once, when the record is made, from a counter that only goes up; never changed, never
-		// reused, so removing an earlier module never shifts a later one's place, #2196) and every live mount
+		// reused, so removing an earlier module never shifts a later one's place, #2139) and every live mount
 		// endpoint (a host may mount one id at several paths, #625).
 		this.moduleMounts = new Map();
 		// moduleID → Map<endpoint, "replace"|"merge-replace"> — the winning collision mode each of the
@@ -607,7 +617,7 @@ export class OwnershipManager extends ComponentBase {
 	 * Take the next mount rank, moving the counter on. Called at the synchronous entry of an add —
 	 * `addApiComponent`'s own, or a caller's that already awaits in front of it (the `api.add` facade,
 	 * a module mount), which hands the number in — so concurrent adds hold numbers in the order they
-	 * were invoked, whatever order their builds land (#2196). A number an add never arms is just
+	 * were invoked, whatever order their builds land (#2139). A number an add never arms is just
 	 * skipped.
 	 * @returns {number} The rank.
 	 * @public
@@ -617,9 +627,139 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Open a mount's placement: take the number that says when this mount's content lands, and hold it
+	 * for the registrations the mount makes until its add is done. Called once by the add, before it
+	 * places its content (#2139). The mount rank stays the start order; this is the landing order, and
+	 * merge loss and who is live read it — when adds overlap, the one that places first is the one the
+	 * live tree was composed from, whoever started first.
+	 * @param {string} moduleID - The module the mount places.
+	 * @param {string} endpoint - The path the mount places at.
+	 * @returns {number|undefined} The placement number, or undefined for a malformed id.
+	 * @public
+	 */
+	beginMountPlacement(moduleID, endpoint) {
+		// The guard mirrors armMountRecord's: callers pass a real string moduleID.
+		if (typeof moduleID !== "string" || !moduleID) return undefined;
+		const placed = this.#nextPlacementRank++;
+		MapMethods.set(this.#activePlacements, moduleID, { endpoint, placed });
+		return placed;
+	}
+
+	/**
+	 * Close a mount's placement: the add is done (it landed, was rejected, or threw), and later
+	 * registrations of the id read the mount's recorded number instead of an open one (#2139). Before
+	 * the slot goes, the mount's entries are settled on the number it took: the build registered them
+	 * with no placement of the mount open, so they carry fresh numbers from the shared counter and
+	 * their merge losses were decided against the world as it stood then — not against what had landed
+	 * by the time this mount placed. The content lands with the mount that placed it, so each entry
+	 * carries the mount's number and loses to what was live below its own landing. Only the entries at
+	 * paths under the mount's own endpoint are touched: another mount of the same id keeps its entries
+	 * where it placed them.
+	 * @param {string} moduleID - The module whose placement closes.
+	 * @returns {void}
+	 * @public
+	 */
+	endMountPlacement(moduleID) {
+		if (typeof moduleID !== "string" || !moduleID) return;
+		const active = MapMethods.get(this.#activePlacements, moduleID);
+		if (active) {
+			for (const apiPath of setValues(MapMethods.get(this.moduleToPath, moduleID))) {
+				// A root-level add places at every path the id holds; a mount at a path places what landed
+				// at and below it.
+				if (active.endpoint !== "" && apiPath !== active.endpoint && !StringMethods.startsWith(apiPath, `${active.endpoint}.`)) continue;
+				const stack = MapMethods.get(this.pathToModule, apiPath);
+				if (!stack || stack.length === 0) continue;
+				// What landed before this mount: an entry with a placement number at or below the mount's
+				// own. Another mount's build entries carry none yet — they land when that mount places.
+				const landedOthers = filterList(
+					stack,
+					(held) => held.moduleID !== moduleID && held.placed !== undefined && !(held.placed > active.placed)
+				);
+				const live = this.#liveEntry(landedOthers);
+				for (let index = 0; index < stack.length; index++) {
+					const entry = stack[index];
+					if (entry.moduleID !== moduleID) continue;
+					entry.placed = active.placed;
+					// The settle decides as the mount itself: the entry's `source` is whatever re-touched
+					// it last — the confirming walk that carried the value overwrites it to
+					// "subtree-confirm", and a confirm source is excluded from every loss decision by
+					// design (#372) — so the re-decision would read as "no loss" for every entry and
+					// the settle would clear the very flags it exists to set. The decision here is the
+					// placement's own, taken on the number this mount took.
+					entry.isMergeLoss = this.#losesMerge(live, moduleID, entry.value, REGISTRATION_SOURCE_AUTHORITATIVE, entry.collisionMode);
+				}
+			}
+		}
+		MapMethods.delete(this.#activePlacements, moduleID);
+	}
+
+	/**
+	 * The placement number a registration of `moduleID` at `apiPath` carries (#2139): an open placement
+	 * of the id's is its number; else, for anything but a created member, the number of the id's mount
+	 * whose endpoint the path sits under — the members a lazy mount registers later land with the mount
+	 * that placed them, not at their own materialization; else, while an add of the id is under way
+	 * with no placement of its open, undefined — the build registers before the mount places, and the
+	 * number the mount takes is given at its placement, where {@link OwnershipManager#endMountPlacement}
+	 * settles the entries the build made; else a fresh number, taken in registration order — a base load
+	 * composes in the order it registers, and a member a module created at runtime lands when it was
+	 * created, not with the mount that placed the module.
+	 * @param {string} moduleID - The module registering.
+	 * @param {string} apiPath - The path being registered.
+	 * @param {string} source - The registration's source (see {@link OwnershipManager#register}).
+	 * @returns {number|undefined} The placement number, or undefined for a build-time registration of
+	 *   an add still to place.
+	 * @private
+	 */
+	#placementRankFor(moduleID, apiPath, source) {
+		const active = MapMethods.get(this.#activePlacements, moduleID);
+		if (active) return active.placed;
+		const record = MapMethods.get(this.moduleMounts, moduleID);
+		if (source !== CREATED_REGISTRATION_SOURCE) {
+			let best = null;
+			for (const ofEntry of mapEntries(record?.placements)) {
+				const endpoint = ofEntry[0];
+				if (
+					(apiPath === endpoint || StringMethods.startsWith(apiPath, `${endpoint}.`)) &&
+					(best === null || endpoint.length > best[0].length)
+				)
+					best = ofEntry;
+			}
+			if (best !== null) return best[1];
+		}
+		// An add of the id is under way and its placement is not open: its build's registrations are
+		// settled on the number the mount takes, so they carry none yet.
+		if (record && record.pending > 0) return undefined;
+		return this.#nextPlacementRank++;
+	}
+
+	/**
+	 * The entry live at a path among `stack`: the non-loss entry no replace holds off the api whose
+	 * content landed last — the greatest placement number, not the latest start (#2139). Falls back to
+	 * the latest-placed loss entry when every entry is a loss, as #currentEntry falls back to the last.
+	 * @param {Array<Object>} stack - A path's ownership stack.
+	 * @returns {Object|undefined} The live entry, or undefined for an empty stack.
+	 * @private
+	 */
+	#liveEntry(stack) {
+		// Unreachable: every caller passes a non-empty stack, as #currentEntry's callers do.
+		/* v8 ignore if */
+		if (!stack || stack.length === 0) return undefined;
+		let live;
+		let fallback;
+		for (let i = 0; i < stack.length; i++) {
+			const held = stack[i];
+			if (held.shadowedBy) continue;
+			if (!held.isMergeLoss) {
+				if (live === undefined || (held.placed ?? -1) > (live.placed ?? -1)) live = held;
+			} else if (fallback === undefined || (held.placed ?? -1) > (fallback.placed ?? -1)) fallback = held;
+		}
+		return live ?? fallback;
+	}
+
+	/**
 	 * Count one add of a module in on its mount record before its first registration, so the rank is
 	 * taken when the add starts: concurrent adds take theirs in the order they start, and the add's own
-	 * registrations read the record the number lives on (#2196). The rule in one sentence: adds of one
+	 * registrations read the record the number lives on (#2139). The rule in one sentence: adds of one
 	 * id that overlap share one number, taken when the first of them starts, and it is given back when
 	 * none of them is left and nothing is mounted. The first add of the id makes the record, and it is
 	 * the add's taken number the record holds — a number handed in by a caller that took it at its own
@@ -633,7 +773,11 @@ export class OwnershipManager extends ComponentBase {
 	 * @param {string} moduleID - Module identifier.
 	 * @param {number} [rank] - The mount rank the add took at its entry; taken from the counter when
 	 *   no number was handed in.
-	 * @returns {boolean} Whether this call counted an add in.
+	 * @returns {Object|undefined} The record this add counted itself in on, or undefined for a
+	 *   malformed id. The caller passes it back to {@link OwnershipManager#dropMountRecordIfUnused},
+	 *   which counts the add out on THIS record, not on whatever the map holds by then — a full
+	 *   reload during the add replaces this manager, and the replacement's record for the id is not
+	 *   one this add counted itself into (#2139).
 	 * @public
 	 */
 	armMountRecord(moduleID, rank) {
@@ -642,37 +786,43 @@ export class OwnershipManager extends ComponentBase {
 		if (typeof moduleID === "string" && moduleID) {
 			let record = MapMethods.get(this.moduleMounts, moduleID);
 			if (!record) {
-				record = { rank: rank ?? this.takeMountRank(), endpoints: new Set(), pending: 0 };
+				record = { rank: rank ?? this.takeMountRank(), endpoints: new Set(), pending: 0, placements: new Map() };
 				MapMethods.set(this.moduleMounts, moduleID, record);
 			}
 			// One more add of this id is under way. Its number is the record's — given once, when the
 			// first add of the batch started — and it stays with the id until the last add of the batch
-			// is done and nothing is mounted (#2196).
+			// is done and nothing is mounted (#2139).
 			record.pending += 1;
-			return true;
+			return record;
 		}
-		return false;
+		return undefined;
 	}
 
 	/**
 	 * Count one add of a module out of its mount record — an add that gave nothing back (it threw, or a
 	 * skip/warn collision rejected it outright) as much as one that landed: the record goes when no add
 	 * of the id is under way any more and nothing is mounted at it, so the number it took does not stay
-	 * with the id beyond the batch (#2196). A record that existed before the add, or one whose endpoint
-	 * another mount of the id recorded meanwhile, stays until its own adds are done and its mounts are
-	 * gone.
+	 * with the id beyond the batch (#2139). The add counts itself out on the record
+	 * {@link OwnershipManager#armMountRecord} handed back, not on a lookup by id: a full reload during
+	 * the add replaced this manager, and a record this add never counted itself into must not go
+	 * negative under its count-out (#2139). The record is deleted only when the map still holds it —
+	 * the replacement manager's record for the id is a different one, and stays as it is. A record that
+	 * existed before the add, or one whose endpoint another mount of the id recorded meanwhile, stays
+	 * until its own adds are done and its mounts are gone.
 	 * @param {string} moduleID - Module identifier.
+	 * @param {Object} [armed] - The record the add counted itself in on, as armMountRecord returned.
 	 * @returns {void}
 	 * @public
 	 */
-	dropMountRecordIfUnused(moduleID) {
-		const record = typeof moduleID === "string" && moduleID ? MapMethods.get(this.moduleMounts, moduleID) : undefined;
+	dropMountRecordIfUnused(moduleID, armed) {
+		const record = typeof moduleID === "string" && moduleID ? armed : undefined;
 		if (!record) return;
 		// One add of this id is done. The record goes only when the last add of the id counted itself
 		// out and nothing is mounted at it: an add still loading, or a mount that landed, keeps the
-		// number the record holds (#2196).
+		// number the record holds (#2139).
 		record.pending -= 1;
-		if (record.pending === 0 && SetMethods.size(record.endpoints) === 0) MapMethods.delete(this.moduleMounts, moduleID);
+		if (record.pending === 0 && SetMethods.size(record.endpoints) === 0 && MapMethods.get(this.moduleMounts, moduleID) === record)
+			MapMethods.delete(this.moduleMounts, moduleID);
 	}
 
 	/**
@@ -694,11 +844,18 @@ export class OwnershipManager extends ComponentBase {
 			if (!record) {
 				// The rank is given once, when the record is made; a second mount of the same module keeps it.
 				// It never changes afterwards and is never reused, so removing an earlier module never shifts
-				// a later module's place (#2196).
-				record = { rank: this.#nextMountRank++, endpoints: new Set(), pending: 0 };
+				// a later module's place (#2139).
+				record = { rank: this.#nextMountRank++, endpoints: new Set(), pending: 0, placements: new Map() };
 				MapMethods.set(this.moduleMounts, moduleID, record);
 			}
 			SetMethods.add(record.endpoints, endpoint);
+			// The placement number the mount took, recorded where its content landed: the members it
+			// registers later — a lazy mount's, once its folders load — read it here (#2139).
+			const active = MapMethods.get(this.#activePlacements, moduleID);
+			if (active) {
+				if (!record.placements) record.placements = new Map();
+				MapMethods.set(record.placements, endpoint, active.placed);
+			}
 		}
 	}
 
@@ -726,7 +883,7 @@ export class OwnershipManager extends ComponentBase {
 		SetMethods.delete(record.endpoints, endpoint);
 		if (SetMethods.size(record.endpoints) === 0) {
 			// The number the record holds stays while an add of the id is under way: it was given when
-			// that add started, before this removal (#2196).
+			// that add started, before this removal (#2139).
 			if (!record.pending) MapMethods.delete(this.moduleMounts, moduleID);
 			return 0;
 		}
@@ -948,8 +1105,9 @@ export class OwnershipManager extends ComponentBase {
 			// second attempt) a routines auth1/auth2 collision test, each via a different one of
 			// these unreliable sources (#372 review).
 			// Scoped to the same `typeof value === "function"` leaf case the fresh-registration
-			// branch below uses — a container/namespace entry is never flagged a merge loss,
-			// matching that restriction.
+			// branch below uses — a container/namespace entry is never RE-decided here (a re-touch
+			// of a container's wrapper is not a fresh collision), though a fresh container-vs-container
+			// merge does flag the incoming side a loss (#2139).
 			if (typeof existingEntry.value === "function" && source === REGISTRATION_SOURCE_AUTHORITATIVE) {
 				// The entry carries the mode its writer registered with: an authoritative re-registration
 				// replaces the mode a construction-time subscriber clamped in, so the merge re-decision
@@ -996,6 +1154,13 @@ export class OwnershipManager extends ComponentBase {
 				// collision outcome — never second-guess an already-established isMergeLoss
 				// determination here.
 			}
+			// A registration made inside the mount's own placement reads the mount's placement number:
+			// the registrations the build made before the mount placed — the generic impl:created
+			// subscriber's — took fresh numbers, and the mount's own re-registration puts its number on
+			// the entry it already made (#2139). A re-touch from outside any placement of the id leaves
+			// the entry's number alone.
+			const active = MapMethods.get(this.#activePlacements, moduleID);
+			if (active) existingEntry.placed = active.placed;
 			return existingEntry;
 		}
 
@@ -1008,7 +1173,7 @@ export class OwnershipManager extends ComponentBase {
 		// "winner" to prefer — both genuinely coexist as children, so last-registered-wins is the
 		// right (existing) behavior there and must be left alone. Tagged on the entry itself,
 		// rather than encoded via stack position, so the determination survives an unrelated LATER
-		// entry at this path being removed — #currentEntry()/getCurrentOwner() skip a flagged entry
+		// entry at this path being removed — #liveEntry()/getCurrentOwner() skip a flagged entry
 		// regardless of where it sits in the stack (#372: a merge loser must stay suppressed even
 		// after whichever module beat it is itself later removed, not resurface as an accidental
 		// new "winner"). Excludes an administrative re-touch (see the duplicate branch above for
@@ -1028,8 +1193,8 @@ export class OwnershipManager extends ComponentBase {
 		// slot; the generic wrapper-merge loop below it runs instead, which merges the incoming
 		// object's children ONTO the existing callable wrapper and leaves that wrapper's own
 		// identity (and therefore `targetApi[key]`) untouched. The incoming object is never the live
-		// value in that shape, so its registration must be flagged a loss too, or `#currentEntry()`'s
-		// "last non-loss wins" scan hands callers the no-longer-live namespace instead of the
+		// value in that shape, so its registration must be flagged a loss too, or `#liveEntry()`'s
+		// scan hands callers the no-longer-live namespace instead of the
 		// still-live callable (#372/#373 review, suppressed finding).
 		// A primitive member (an exported string or number) is a leaf like a function: merge keeps whatever
 		// already sits at the key (syncWrapper adds only keys the existing namespace lacks), so an incoming value
@@ -1037,13 +1202,21 @@ export class OwnershipManager extends ComponentBase {
 		// Decided against the modules mounted before this one: a lazy node of an earlier module can load, and register,
 		// after a later add did, and the member it brings was there first all the same (#2139).
 		// The rank rides the entry: the module's place in the mount order, given once when its mount record was
-		// made and never changed afterwards (#2196). A registration with no mount record ranks above every
-		// assigned rank — that is an add's own registrations, which run before addApiComponent records the
-		// mount endpoint (api-manager.mjs), and the record it then makes takes the same counter value.
+		// made and never changed afterwards (#2139). The add arms its record before it registers anything
+		// (api-manager.mjs), so a registration with no mount record is one from outside any add — it takes the
+		// counter's current value, above every assigned rank.
+		// The placement number rides beside it: the order this mount's content LANDED in, read by merge
+		// loss and by who is live (#2139) — when adds overlap, the live tree was composed in landing
+		// order, whoever started first. The stack keeps start order, which is who comes back after a
+		// removal; the two orders are the same until adds overlap.
 		const rank = MapMethods.get(this.moduleMounts, moduleID)?.rank ?? this.#nextMountRank;
-		const before = filterList(stack, (held) => !(held.rank > rank));
+		const placed = this.#placementRankFor(moduleID, apiPath, source);
+		// What landed before this registration: an entry with a placement number at or below its own.
+		// Another mount's build entries carry none yet — they land when that mount places — and this
+		// mount's own build entries are settled on its number when it places.
+		const landed = filterList(stack, (held) => held.placed !== undefined && !(held.placed > placed));
 		const isMergeLoss = this.#losesMerge(
-			before.length === stack.length ? currentOwner : this.#currentEntry(before),
+			landed.length === stack.length ? currentOwner : this.#liveEntry(landed),
 			moduleID,
 			value,
 			source,
@@ -1053,6 +1226,7 @@ export class OwnershipManager extends ComponentBase {
 		const entry = {
 			moduleID,
 			rank,
+			placed,
 			source,
 			timestamp: this.clock.now(),
 			value,
@@ -1069,15 +1243,24 @@ export class OwnershipManager extends ComponentBase {
 			entry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
 		}
 
-		// Stacked in mount order, and the merges stacked above a member arriving late are decided against it again.
-		listSplice(stack, before.length, 0, entry);
-		for (let index = before.length + 1; index < stack.length; index++) {
-			const above = stack[index];
-			if (
-				above.collisionMode === "merge" &&
-				this.#losesMerge(this.#currentEntry(copyList(stack, 0, index)), above.moduleID, above.value, above.source, "merge")
-			)
-				above.isMergeLoss = true;
+		// Stacked in start order — who comes back after a removal — and the merges stacked above a
+		// member arriving late are decided against it again, by placement now: an entry whose content
+		// landed after this one loses to what was live before it landed (#2139). A registration with no
+		// placement number is a build's, before its mount placed — the mount's own settle covers it and
+		// the entries around it, so there is nothing to re-decide here yet.
+		const rankBefore = filterList(stack, (held) => !(held.rank > rank));
+		listSplice(stack, rankBefore.length, 0, entry);
+		if (placed !== undefined) {
+			for (let index = 0; index < stack.length; index++) {
+				const above = stack[index];
+				if (above === entry || above.placed === undefined || above.placed <= placed || above.collisionMode !== "merge") continue;
+				const landedBefore = filterList(stack, (held) => held !== above && held.placed <= above.placed);
+				// Decided as the placement's own, like the settle: `above`'s `source` may be the
+				// confirming re-touch that carried its value, and a confirm source is excluded from
+				// every loss decision (#372).
+				if (this.#losesMerge(this.#liveEntry(landedBefore), above.moduleID, above.value, REGISTRATION_SOURCE_AUTHORITATIVE, "merge"))
+					above.isMergeLoss = true;
+			}
 		}
 		return entry;
 	}
@@ -1113,10 +1296,27 @@ export class OwnershipManager extends ComponentBase {
 
 	/**
 	 * The counter the mount ranks are given from: it only goes up, so a rank is never reused and removing
-	 * an earlier module never shifts a later one's place (#2196).
+	 * an earlier module never shifts a later one's place (#2139).
 	 * @type {number}
 	 */
 	#nextMountRank = 0;
+
+	/**
+	 * The counter the placement ranks are given from: it only goes up, so a placement number is never
+	 * reused and two mounts never share one (#2139). Where the mount rank says who started, the
+	 * placement rank says who landed — the order the live tree was actually composed in — and merge
+	 * loss and who is live read it.
+	 * @type {number}
+	 */
+	#nextPlacementRank = 0;
+
+	/**
+	 * The placement a mount has open, by module id: the number it took and the endpoint it is placing
+	 * at. A mount opens it before its content is placed and closes it when the add is done; the
+	 * registrations the mount makes while it is open read its number.
+	 * @type {Map<string, {endpoint: string, placed: number}>}
+	 */
+	#activePlacements = new Map();
 
 	/**
 	 * Whether a merge registration loses to the entry that was there before it.
@@ -1136,8 +1336,41 @@ export class OwnershipManager extends ComponentBase {
 			collisionMode === "merge" &&
 			((isLeafValue(value) && isLeafValue(currentOwner.value)) ||
 				(isLeafValue(currentOwner.value) && typeof value === "object" && value !== null) ||
-				(isLeafValue(value) && typeof value !== "function" && typeof currentOwner.value === "object" && currentOwner.value !== null))
+				(isLeafValue(value) && typeof value !== "function" && typeof currentOwner.value === "object" && currentOwner.value !== null) ||
+				// Two containers: the merge runs ON the existing wrapper — the incoming module's
+				// children are merged onto it and the wrapper itself stays the live node — so the
+				// incoming container never becomes the value at the path and loses to whatever was
+				// live before it landed (#2139). When the earlier container is later removed, every
+				// remaining entry is a loss and the live scan's fallback answers the last one that
+				// landed, which is whose content the removal's rebuild kept. Scoped to a competitor
+				// another MOUNT placed: the entry's placement number is one its module's own mount
+				// recorded when it landed. The base load's entries carry counter numbers no mount
+				// recorded, and an add merging onto the base takes the path over — the base is the
+				// fallback the removal restores, never a competitor the add loses to.
+				(typeof value === "object" &&
+					value !== null &&
+					typeof currentOwner.value === "object" &&
+					currentOwner.value !== null &&
+					this.#mountPlaced(currentOwner)))
 		);
+	}
+
+	/**
+	 * Whether an entry's placement number is one its module's own mount recorded when it landed
+	 * (#2139): entries a mount placed compete by landing order; entries nothing placed — the base
+	 * load's — do not.
+	 * @param {Object} entry - The ownership entry to check.
+	 * @returns {boolean} True when the module's mount recorded this entry's placement number.
+	 * @private
+	 */
+	#mountPlaced(entry) {
+		if (entry.placed === undefined) return false;
+		const record = MapMethods.get(this.moduleMounts, entry.moduleID);
+		if (!record) return false;
+		for (const ofPlaced of mapValues(record.placements)) {
+			if (ofPlaced === entry.placed) return true;
+		}
+		return false;
 	}
 
 	/**
@@ -1269,7 +1502,7 @@ export class OwnershipManager extends ComponentBase {
 		MapMethods.delete(this.moduleToPath, moduleID);
 		MapMethods.delete(this.moduleEndpoints, moduleID);
 		// The number the record holds stays while an add of the id is under way: it was given when that
-		// add started, before this removal (#2196).
+		// add started, before this removal (#2139).
 		if (!MapMethods.get(this.moduleMounts, moduleID)?.pending) MapMethods.delete(this.moduleMounts, moduleID);
 		MapMethods.delete(this.placementModes, moduleID);
 		// The module is gone, so nothing it took off the api with a replace stays hidden: the removal puts
@@ -1309,7 +1542,7 @@ export class OwnershipManager extends ComponentBase {
 		SetMethods.add(this._unregisteredModules, moduleID);
 		MapMethods.delete(this.moduleEndpoints, moduleID);
 		// The number the record holds stays while an add of the id is under way: it was given when that
-		// add started, before this removal (#2196).
+		// add started, before this removal (#2139).
 		if (!MapMethods.get(this.moduleMounts, moduleID)?.pending) MapMethods.delete(this.moduleMounts, moduleID);
 		MapMethods.delete(this.placementModes, moduleID);
 	}
@@ -1363,15 +1596,16 @@ export class OwnershipManager extends ComponentBase {
 
 		// Find and remove entry — an explicit moduleID targets it directly; the default (remove
 		// "current") must resolve the same skip-merge-loss entry getCurrentOwner() would, not just
-		// the literal last element (#372: a merge loser can sit anywhere in the stack).
+		// the literal last element (#372: a merge loser can sit anywhere in the stack) — the live one,
+		// by placement now (#2139).
 		const index = moduleID
 			? ArrayMethods.findIndex(stack, (entry) => entry.moduleID === moduleID)
-			: ArrayMethods.indexOf(stack, this.#currentEntry(stack));
+			: ArrayMethods.indexOf(stack, this.#liveEntry(stack));
 		if (index === -1) {
 			return { action: "none", removedModuleId: null, restoreModuleId: null };
 		}
 		// Whether the removed entry was the one live at the path: only then does a restore change the live value.
-		const wasCurrent = stack[index] === this.#currentEntry(stack);
+		const wasCurrent = stack[index] === this.#liveEntry(stack);
 		const unpacked1 = listSplice(stack, index, 1),
 			removed = unpacked1[0];
 		const removedModuleId = removed.moduleID;
@@ -1486,7 +1720,9 @@ export class OwnershipManager extends ComponentBase {
 		const stack = MapMethods.get(this.pathToModule, apiPath);
 		if (!stack || stack.length === 0) return null;
 		// No current entry when every entry is off the api under a cross-module replace (shadowSubtree()).
-		return this.#currentEntry(stack) ?? null;
+		// Live is the landing order: the content the tree was composed from last is whose answer is live
+		// (#2139). Who comes back after a removal reads the start order instead — removePath's.
+		return this.#liveEntry(stack) ?? null;
 	}
 
 	/**
@@ -1751,6 +1987,7 @@ export class OwnershipManager extends ComponentBase {
 				source: entry.source,
 				isMergeLoss: entry.isMergeLoss,
 				rank: entry.rank,
+				placed: entry.placed,
 				collisionMode: entry.collisionMode
 			});
 		}
@@ -1789,8 +2026,11 @@ export class OwnershipManager extends ComponentBase {
 		entry.source = snapshot.source;
 		entry.isMergeLoss = snapshot.isMergeLoss;
 		// The put-back entry keeps its own rank and its own collision mode: the snapshot carries both, and
-		// the restore writes both back with the fields they belong to (#2196, the entry-shape record).
+		// the restore writes both back with the fields they belong to (#2139).
 		entry.rank = snapshot.rank;
+		// The placement number rides the snapshot beside the rank: the restore puts back when the entry's
+		// content landed, which merge loss and who is live read (#2139).
+		entry.placed = snapshot.placed;
 		entry.collisionMode = snapshot.collisionMode;
 	}
 
@@ -1837,6 +2077,7 @@ export class OwnershipManager extends ComponentBase {
 			source: entry.source,
 			isMergeLoss: entry.isMergeLoss,
 			rank: entry.rank,
+			placed: entry.placed,
 			collisionMode: entry.collisionMode
 		};
 	}
@@ -2007,17 +2248,21 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
-	 * The module that owned a path in a {@link OwnershipManager#snapshotStacks} snapshot.
+	 * The module that owned a path in a {@link OwnershipManager#snapshotStacks} snapshot — the one live
+	 * there, by placement (#2139), as getCurrentOwner answers now.
 	 * @param {Array<{entry: Object, isMergeLoss: boolean}>|undefined} prior - One path's snapshotted stack.
 	 * @returns {string|undefined} The owning moduleID, or undefined when the path had no stack.
 	 * @public
 	 */
 	snapshotOwner(prior) {
 		if (!prior || prior.length === 0) return undefined;
-		for (let i = prior.length - 1; i >= 0; i--) {
-			if (!prior[i].isMergeLoss) return prior[i].entry.moduleID;
+		let live;
+		for (let i = 0; i < prior.length; i++) {
+			if (prior[i].isMergeLoss) continue;
+			if (live === undefined || (prior[i].entry.placed ?? -1) > (live.placed ?? -1)) live = prior[i].entry;
 		}
-		// Defensive floor, as in #currentEntry: register() never leaves a stack all merge-losses.
+		if (live) return live.moduleID;
+		// Defensive floor, as in #liveEntry: register() never leaves a stack all merge-losses.
 		/* v8 ignore next */
 		return prior[prior.length - 1].entry.moduleID;
 	}
