@@ -49,12 +49,3 @@ const at = (path) => path.split(".").reduce((node, key) => node[key], self);
 export function json(path) {
 	return answer(() => JSON.stringify(at(path)));
 }
-
-/**
- * Whether the node at a path answers a `toJSON` of its own.
- * @param {string} path - The path.
- * @returns {string} `typeof` of the `toJSON` member.
- */
-export function toJSONType(path) {
-	return answer(() => typeof at(path)?.toJSON);
-}
