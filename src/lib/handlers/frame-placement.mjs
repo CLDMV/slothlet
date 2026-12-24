@@ -505,7 +505,10 @@ function runtime_moduleRoots(cacheManager) {
 		filterList(roots, ({ root }) => root),
 		(a, b) => b.root.length - a.root.length
 	);
-	WeakMapMethods.set(MODULE_ROOTS, cacheManager, { version: cacheManager.version, roots: sorted });
+	WeakMapMethods.set(MODULE_ROOTS, cacheManager, {
+		version: cacheManager.version,
+		roots: sorted
+	});
 	return sorted;
 }
 
@@ -536,7 +539,10 @@ function runtime_commonJSLocations(family) {
 		const real = runtime_realComparablePath(file);
 		if (real) SetMethods.add(locations, real);
 	}
-	WeakMapMethods.set(COMMONJS_LOCATIONS, version.key, { count: version.count, locations });
+	WeakMapMethods.set(COMMONJS_LOCATIONS, version.key, {
+		count: version.count,
+		locations
+	});
 	return locations;
 }
 
@@ -658,7 +664,10 @@ function runtime_frameImporterTag(line) {
 	};
 	const mount = RegExpMethods.exec(/[?&]slothlet_mount=([^&#:)\s]+)/, line)?.[1];
 	// Both are written escaped once more than their tags (#1042, #1043).
-	return { path: toComparablePath(fromQueryTag(decode(tag))), mount: mount ? fromQueryTag(decode(mount)) : null };
+	return {
+		path: toComparablePath(fromQueryTag(decode(tag))),
+		mount: mount ? fromQueryTag(decode(mount)) : null
+	};
 }
 
 /**
@@ -687,7 +696,11 @@ function runtime_captureFrames(limit) {
 	const read = readStack(runtime_structuredFrames, { limit });
 	// The global `Error` or its stack settings were changed so that slothlet's own formatter could not be the one that
 	// ran: the frames are not the engine's, and what they would have decided is refused.
-	if (read === null) throw new SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("self") });
+	if (read === null)
+		throw new SlothletError("PERMISSION_DENIED", {
+			caller: null,
+			target: segmentsOf("self")
+		});
 	if (read.value?.structured) return read.value;
 	// An engine without V8's call-site hook formats the trace as text, which is parsed instead.
 	return textFrames(String(read.text ?? ""), limit);
@@ -909,8 +922,18 @@ function* runtime_siteFrames(callSites, lean, skip = 0, stop = Infinity) {
 				// A frame of slothlet's own is one the file's own code runs in (#1756): code compiled under a file
 				// name of slothlet's runs in a script of its own, and is read below as the evaluated code it is.
 				const hash = site.getScriptHash?.() ?? null;
-				if (hash === null || !runtime_frameworkScriptForeign({ path: described.path, hash, key: described.key })) {
-					yield { path: described.path, enter: runtime_entryKind(site.getFunctionName?.() ?? site.getMethodName?.() ?? "") };
+				if (
+					hash === null ||
+					!runtime_frameworkScriptForeign({
+						path: described.path,
+						hash,
+						key: described.key
+					})
+				) {
+					yield {
+						path: described.path,
+						enter: runtime_entryKind(site.getFunctionName?.() ?? site.getMethodName?.() ?? "")
+					};
 					gap = false;
 					continue;
 				}
@@ -943,7 +966,12 @@ function* runtime_siteFrames(callSites, lean, skip = 0, stop = Infinity) {
 				evaluated ||
 				(sourceURL !== null && fileName !== null && sourceURL !== fileName) ||
 				runtime_compiledUnder(site, described.path) ||
-				(isFrameworkPath(described.path) && runtime_frameworkScriptForeign({ path: described.path, hash, key: described.key })),
+				(isFrameworkPath(described.path) &&
+					runtime_frameworkScriptForeign({
+						path: described.path,
+						hash,
+						key: described.key
+					})),
 			// The script the frame runs in — the SHA-256 of the source it was compiled from, on every Node slothlet
 			// supports: code compiled under another module's location runs in a script of its own, with its
 			// own hash (#597).
@@ -987,7 +1015,11 @@ function runtime_isBuiltinSite(site) {
 function runtime_siteForeign(site, path) {
 	const hash = site.getScriptHash?.() ?? null;
 	if (hash === null) return false;
-	return runtime_frameworkScriptForeign({ path, hash, key: runtime_comparableLocation(site.getFileName()).key });
+	return runtime_frameworkScriptForeign({
+		path,
+		hash,
+		key: runtime_comparableLocation(site.getFileName()).key
+	});
 }
 
 /**
@@ -1079,7 +1111,10 @@ let asBuiltinScript = null;
  * @private
  */
 function runtime_learnAsBuiltinScript() {
-	const read = readStack(stackSites, { limit: 4, skip: runtime_learnAsBuiltinScript });
+	const read = readStack(stackSites, {
+		limit: 4,
+		skip: runtime_learnAsBuiltinScript
+	});
 	const sites = read !== null && "value" in read ? read.value : null;
 	if (!Arrays.isArray(sites)) return;
 	const file = FRAMEWORK_DIR + AS_BUILTIN.file;
@@ -1750,7 +1785,10 @@ export function parseStackFrame(line) {
 		head = StringMethods.slice(text, 0, at);
 		location = StringMethods.slice(text, at + 1);
 	}
-	return { head, path: toComparablePath(regExpReplace(/:\d+(?::\d+)?$/, location, "")) };
+	return {
+		head,
+		path: toComparablePath(regExpReplace(/:\d+(?::\d+)?$/, location, ""))
+	};
 }
 
 /**
@@ -2278,7 +2316,11 @@ function createFramePlacer(candidates) {
 				owners = lists.length === 0 ? bareList() : lists.length === 1 ? lists[0] : index.merged(lists);
 			}
 			// A CommonJS file runs under its plain path, which code compiled by someone can name too (#597).
-			return { matches: owners, byFile: false, unverified: Boolean(commonJSFamilies) };
+			return {
+				matches: owners,
+				byFile: false,
+				unverified: Boolean(commonJSFamilies)
+			};
 		}
 		// A helper vitest's runner loaded for a leaf (slothlet itself run by the runner, so Node's loader never saw the
 		// import): the leaves its record names as importers, directly or through other such helpers (#714).
@@ -2294,7 +2336,12 @@ function createFramePlacer(candidates) {
 					);
 					if (list.length) lists[lists.length] = list;
 				}
-				if (lists.length) return { matches: lists.length === 1 ? lists[0] : index.merged(lists), byFile: false, unverified: true };
+				if (lists.length)
+					return {
+						matches: lists.length === 1 ? lists[0] : index.merged(lists),
+						byFile: false,
+						unverified: true
+					};
 			}
 		}
 		// A CommonJS file only a gone instance loaded: its code is accounted for by no live call.
@@ -3049,7 +3096,13 @@ function resolveSupplier(record, capture = null) {
 	// in runs as the caller (see runtime_isFilelessLeafCode).
 	const fileless = runtime_isHostObjectLeaf(leaf, leafDescription.filePath);
 	if (!fileless && leafDescription.filePath)
-		listPush(chain, { ...leafDescription, currentWrapper: leaf, family: runtime_builtUnder(leaf), distance: 0, record });
+		listPush(chain, {
+			...leafDescription,
+			currentWrapper: leaf,
+			family: runtime_builtUnder(leaf),
+			distance: 0,
+			record
+		});
 	let current = record.parent;
 	for (let depth = 1; current && depth < MAX_CHAIN; depth++, current = current.parent) {
 		const wrapper = current.wrapper;
@@ -3363,7 +3416,12 @@ function runtime_topLevelChain(frames, index, slothlet) {
  */
 function runtime_topLevelAsync(frames, index, slothlet, own = null, ownLeaves = null) {
 	const links = runtime_topLevelChain(frames, index, slothlet);
-	if (own !== null) listSplice(links, 0, 0, { frame: own, position: index, leaves: ownLeaves ?? runtime_leavesAt(slothlet, own) });
+	if (own !== null)
+		listSplice(links, 0, 0, {
+			frame: own,
+			position: index,
+			leaves: ownLeaves ?? runtime_leavesAt(slothlet, own)
+		});
 	for (let ofIndex = 0, ofList = links; ofIndex < ofList.length; ofIndex++)
 		if (runtime_frameIsAsync(ofList[ofIndex].frame, ofList[ofIndex].leaves)) return true;
 	return false;
@@ -3443,7 +3501,10 @@ function runtime_topLevelRunning(record) {
 	const helperFlow = (helper) => {
 		const others = filterList(runtime_helperModules(helper), (other) => other !== module);
 		return others.length
-			? { wrapper: module, ceiling: Reflect.apply(combineCeilings, undefined, concatLists([record.ceiling ?? null], others)) }
+			? {
+					wrapper: module,
+					ceiling: Reflect.apply(combineCeilings, undefined, concatLists([record.ceiling ?? null], others))
+				}
 			: null;
 	};
 	const decide = (frames) => {
@@ -3695,7 +3756,10 @@ function runtime_siblingAuthor(record, frame, outer) {
 	// A leaf nested in the entered one (a member of a callable node) is the entered leaf's own code.
 	const own = String(leaf.____slothletInternal.apiPath ?? "");
 	if (StringMethods.startsWith(String(holder.____slothletInternal.apiPath ?? ""), own + ".")) return null;
-	return { wrapper: holder, ceiling: combineCeilings(leaf, record.ceiling, supplierChainCeiling(record)) };
+	return {
+		wrapper: holder,
+		ceiling: combineCeilings(leaf, record.ceiling, supplierChainCeiling(record))
+	};
 }
 
 /**
@@ -3815,7 +3879,12 @@ function runtime_runnerTaggedImporters(path) {
 			const location = toComparablePath(id);
 			const query = splitText(id, "?")[1] ?? "";
 			const family = queryParam(query, "slothlet_instance");
-			if (family) listPush(found, { family, mount: fromQueryTag(queryParam(query, "module")), location });
+			if (family)
+				listPush(found, {
+					family,
+					mount: fromQueryTag(queryParam(query, "module")),
+					location
+				});
 			else if (!SetMethods.has(seen, location)) {
 				SetMethods.add(seen, location);
 				listPush(queue, location);
@@ -3851,7 +3920,11 @@ function runtime_packageImportingLeaves(slothlet, path) {
 			// A module's copy of any instance names the module's file: an untagged file is loaded once per process, by
 			// whichever instance came first, and is the same module's code for every instance built from that file.
 			if (instance) {
-				listPush(reached, { location, tagged: true, mount: fromQueryTag(queryParam(query, "module")) });
+				listPush(reached, {
+					location,
+					tagged: true,
+					mount: fromQueryTag(queryParam(query, "module"))
+				});
 				continue;
 			}
 			// A file the instance runs under its plain path (a CommonJS leaf, or one of its helpers) carries no tag to match.
@@ -4240,7 +4313,13 @@ function installViteHostRegistry(target) {
 		writable: false,
 		configurable: false
 	});
-	Objects.defineProperty(target, key, { __proto__: null, value: queue, enumerable: false, writable: false, configurable: false });
+	Objects.defineProperty(target, key, {
+		__proto__: null,
+		value: queue,
+		enumerable: false,
+		writable: false,
+		configurable: false
+	});
 	return queue;
 }
 
@@ -4307,7 +4386,10 @@ function runtime_loadedFrom(script, json) {
 		return null;
 	}
 	if (!Arrays.isArray(importers)) return null;
-	return { path: toComparablePath(loaded), importers: filterList(importers, (id) => typeof id === "string") };
+	return {
+		path: toComparablePath(loaded),
+		importers: filterList(importers, (id) => typeof id === "string")
+	};
 }
 
 /**
@@ -4362,7 +4444,13 @@ function installViteLoadedRegistry(target) {
 		// How many records it accepted: the permission baseline's sign that the vite plugin is loaded.
 		recorded: Objects.freeze(() => accepted)
 	});
-	Objects.defineProperty(target, key, { __proto__: null, value: registry, enumerable: false, writable: false, configurable: false });
+	Objects.defineProperty(target, key, {
+		__proto__: null,
+		value: registry,
+		enumerable: false,
+		writable: false,
+		configurable: false
+	});
 	return registry;
 }
 
@@ -5277,7 +5365,15 @@ function createModuleLoad(slothlet, filePath, moduleID, reload = null) {
 			if (!wrapper) return null;
 			let record = recordRef === null ? undefined : WeakRefMethods.deref(recordRef);
 			if (record?.wrapper !== wrapper) {
-				record = { wrapper, parent: null, flagged: false, ceiling: null, topLevel: true, file: filePath, moduleID: moduleID ?? null };
+				record = {
+					wrapper,
+					parent: null,
+					flagged: false,
+					ceiling: null,
+					topLevel: true,
+					file: filePath,
+					moduleID: moduleID ?? null
+				};
 				WeakMapMethods.set(pins, wrapper, record);
 				recordRef = new WeakRef(record);
 			}
@@ -5669,7 +5765,10 @@ function outerCallerCeiling(contextManager, instanceID, slothlet = null, origin 
 				break;
 			}
 			if (!running) return null;
-			throw new SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("self") });
+			throw new SlothletError("PERMISSION_DENIED", {
+				caller: null,
+				target: segmentsOf("self")
+			});
 		}
 		// No call says who runs it: the leaves whose code is on the stack do (a module running the code from a timer it
 		// reached without slothlet's store or pin). Only read where the frames are (`provenance`), and never inside a
@@ -5896,7 +5995,12 @@ function runtime_resumedCall(calls, running = null) {
 				if (chain) listPush(parts, chain);
 			}
 			ceiling = parts.length ? Reflect.apply(combineCeilings, undefined, parts) : null;
-			record = { wrapper: waiting[0].wrapper, parent: null, flagged: false, ceiling };
+			record = {
+				wrapper: waiting[0].wrapper,
+				parent: null,
+				flagged: false,
+				ceiling
+			};
 		}
 		listPush(placed, { wrapper: waiting[0].wrapper, ceiling, record, callers });
 	};
@@ -6221,7 +6325,8 @@ const SITE_TOLD = 3;
  * scripts, files of packages, which act for whoever called them), is the host's, or is one the full walk has to place (a
  * module's code, a helper's, evaluated code, foreign code, a frame that enters a call). What it answers for a file and
  * script is kept until something that places code changes (see {@link placementStamp}); only the host's and the passed
- * over are kept.
+ * over are kept. What is memoized is the class of the file and its site — never who the caller is: who calls is told
+ * by the frames of the stack that holds the site, not by this memo.
  * @param {object} site - A V8 call site.
  * @param {Map<string, {hash: string|null, kind: number}>} files - What is known for the instance.
  * @param {string} instanceID - The instance.
@@ -6284,7 +6389,11 @@ function runtime_classOfFile(site, instanceID, slothlet) {
 function runtime_siteMemo(instanceID) {
 	let memo = MapMethods.get(SITE_CLASSES, instanceID);
 	if (memo === undefined || memo.sum !== PLACEMENT_STAMP.sum || memo.bits !== PLACEMENT_STAMP.bits) {
-		memo = { sum: PLACEMENT_STAMP.sum, bits: PLACEMENT_STAMP.bits, files: new Map() };
+		memo = {
+			sum: PLACEMENT_STAMP.sum,
+			bits: PLACEMENT_STAMP.bits,
+			files: new Map()
+		};
 		MapMethods.set(SITE_CLASSES, instanceID, memo);
 	}
 	return memo.files;
@@ -6341,12 +6450,33 @@ function runtime_promiseMaker(instanceID, loads = null) {
 	// missing from the answer, so the promise is held to every module.
 	const sites = readSitesFrom(runtime_promiseMaker);
 	if (sites === null) return { makers: null, host: false, cut: true };
-	// The cheap proof first, from the call sites alone: a stack whose sites are all the host's (or Node's own) made
-	// the promise with no frame of the instance's on it, and no frame is converted for it (see hostStartedByNames). A
-	// stack with a frame that has to be placed says nothing here, and the same sites are read as frames below.
-	if (hostStartedByNames(instanceID, runtime_promiseMaker, sites)) return { makers: null, host: true };
-	const frames = runtime_promiseMakerFrames(runtime_structuredCapture(sites, sites.length + 1));
-	const found = runtime_promiseMakerFrameAt(slothlet, frames);
+	// The cheap answer first, from the call sites alone (see runtime_siteClass): every site passed over — slothlet's
+	// own frames that enter no call, Node's own scripts, a package's — and no load pending, made the promise with no
+	// frame of the instance's on it: nobody new is named, and the running job's answer holds. A host frame among them
+	// holds the flow to the host. A stack with a frame that has to be placed — a module's, a helper's, evaluated or
+	// foreign code, a frame that enters a call, a load in progress — says nothing here, and is walked below, first to
+	// MAKER_FRAMES frames and whole only when those ran out with no frame of the instance's on them.
+	placementStamp();
+	const files = runtime_siteMemo(instanceID);
+	let hostSite = false;
+	let told = false;
+	for (let index = 0; index < sites.length; index++) {
+		const kind = runtime_siteClass(sites[index], files, instanceID, slothlet);
+		if (kind === SITE_TOLD) {
+			told = true;
+			break;
+		}
+		if (kind === SITE_HOST) hostSite = true;
+	}
+	if (!told && !(loads !== null && SetMethods.size(loads) !== 0)) return { makers: null, host: hostSite };
+	let frames = runtime_promiseMakerFrames(runtime_structuredCapture(sites, MAKER_FRAMES));
+	let found = runtime_promiseMakerFrameAt(slothlet, frames);
+	if (found === -1 && frames.truncated) {
+		// The capture ended before its end could hold a frame of the instance's: read the whole stack once, as
+		// frameDefiner reads a walk that ran out (the sites are already read; the engine is not asked again).
+		frames = runtime_promiseMakerFrames(runtime_structuredCapture(sites, sites.length + 1));
+		found = runtime_promiseMakerFrameAt(slothlet, frames);
+	}
 	if (found === -1) {
 		// No frame the placement can name: a helper file's top level, whose file no leaf or helper record names while
 		// its load runs (#1175), is instance code nobody can name all the same — the load's, held to every module. A
@@ -6684,14 +6814,26 @@ function runningOutsideFlow(instanceID, owners, making = false, hostOwns = true,
 		// A scope nothing of anyone's put in place: Node began the job with it (a bound function it was handed).
 		const begun = switched && own === undefined && !cut && ended;
 		own ??= !foreign && !switched;
-		return { own, clean: own && ended && !foreign && !switched, found, begun, host: host === true };
+		return {
+			own,
+			clean: own && ended && !foreign && !switched,
+			found,
+			begun,
+			host: host === true
+		};
 	};
 	// The deciding frame is nearly always a few frames below slothlet's own: a short capture settles it, and the stack is
 	// read further only when it does not. Cut off even then, the code is not taken for the flow's.
 	const near = stack ?? runtime_captureFrames(NEAR_FRAMES);
 	let answer = decide(near);
 	if (answer.own === undefined) answer = decide(runtime_captureFrames(FAR_FRAMES));
-	if (answer.own === true) return { outside: false, clean: answer.clean, found: answer.found, stack: near };
+	if (answer.own === true)
+		return {
+			outside: false,
+			clean: answer.clean,
+			found: answer.found,
+			stack: near
+		};
 	// The leaf the code running is, read as code run while no call runs is read.
 	const trace = { ranOut: false };
 	let definer = runtime_definerAt(near, instanceID, trace, false);
@@ -6712,7 +6854,13 @@ function runningOutsideFlow(instanceID, owners, making = false, hostOwns = true,
 	const reader = definer?.wrapper?.____slothlet === slothlet ? definer.wrapper : null;
 	// The host's code, where it is not the flow's (see hostOwns): told as the host, outside every flow.
 	if (answer.host === true && definer === null)
-		return { outside: true, reader: null, begun: answer.begun === true, host: true, stack: near };
+		return {
+			outside: true,
+			reader: null,
+			begun: answer.begun === true,
+			host: true,
+			stack: near
+		};
 	return { outside: true, reader, begun: answer.begun === true, stack: near };
 }
 
@@ -6746,7 +6894,10 @@ function scopeEnteredByCode() {
 	// Only the async runtime asks, which runs only where `node:async_hooks` (and so `runInAsyncScope`) exists.
 	/* v8 ignore if */
 	if (RUN_IN_ASYNC_SCOPE === null) return true;
-	const read = readStack(runtime_siteCount, { limit: 1, skip: RUN_IN_ASYNC_SCOPE });
+	const read = readStack(runtime_siteCount, {
+		limit: 1,
+		skip: RUN_IN_ASYNC_SCOPE
+	});
 	// A read that cannot be trusted (the stack settings fixed in place where no realm of slothlet's own can be made) can
 	// happen, and counts as entered by code; the suite cannot make a realm fail to be made.
 	/* v8 ignore if */
@@ -6998,7 +7149,13 @@ function runtime_loadingHelper(slothlet, helperPath) {
 		}
 	}
 	// A helper evaluating for the first time is evaluated inside a load of a file importing it.
-	return anyLoading && SetMethods.size(paths) ? { path: helperPath, moduleID: null, paths: Objects.freeze(setToArray(paths)) } : null;
+	return anyLoading && SetMethods.size(paths)
+		? {
+				path: helperPath,
+				moduleID: null,
+				paths: Objects.freeze(setToArray(paths))
+			}
+		: null;
 }
 
 /**
@@ -7052,7 +7209,12 @@ function runtime_holdDetachedJob(definer, frames) {
 	const running = slothlet.contextManager.runningFlowMakers?.() ?? null;
 	const makers = running === null ? [] : filterList(running, (maker) => maker?.____slothlet === slothlet);
 	if (slothlet.contextManager.runningFlowHostStarted?.() === true)
-		return makers.length === 0 ? definer : { ...definer, callers: setToArray(setFrom(concatLists(definer.callers, makers))) };
+		return makers.length === 0
+			? definer
+			: {
+					...definer,
+					callers: setToArray(setFrom(concatLists(definer.callers, makers)))
+				};
 	// The module call that started the flow, where the runtime could record it (Node's promise hooks): it holds the
 	// flow whoever awaits it, as the async runtime's store does.
 	const starter = slothlet.contextManager.runningFlowStarter?.() ?? null;
@@ -7193,7 +7355,11 @@ function runtime_helperOwner(frame, only = null) {
 		// A CommonJS helper two running instances load carries no tag to tell them apart (#735): it is no one's here.
 		if (found) return null;
 		// A copy loaded for one api file (`helpers: "module"`) names it.
-		found = { slothlet, path: frame.path, importer: tag ? runtime_helperCopyOf(id, frame) : null };
+		found = {
+			slothlet,
+			path: frame.path,
+			importer: tag ? runtime_helperCopyOf(id, frame) : null
+		};
 	}
 	return found;
 }
@@ -7360,7 +7526,10 @@ function runtime_leafOfHelper(helper) {
 		first = unpacked1[0],
 		others = copyList(unpacked1, 1);
 	if (!first) return undefined;
-	return { wrapper: first, callers: runtime_checksPermissions(helper.slothlet) ? others : [] };
+	return {
+		wrapper: first,
+		callers: runtime_checksPermissions(helper.slothlet) ? others : []
+	};
 }
 
 /**
@@ -7562,11 +7731,24 @@ function registerLeafFile(wrapper, at = undefined) {
 	let paths = WeakMapMethods.get(LEAF_FILE_PATHS, slothlet);
 	if (!paths) WeakMapMethods.set(LEAF_FILE_PATHS, slothlet, (paths = new Map()));
 	const internal = wrapper.____slothletInternal;
-	const record = { apiPath: String(internal.apiPath ?? ""), root: runtime_moduleRootPath([wrapper]), moduleID: internal.moduleID ?? null };
+	const record = {
+		apiPath: String(internal.apiPath ?? ""),
+		root: runtime_moduleRootPath([wrapper]),
+		moduleID: internal.moduleID ?? null
+	};
 	for (const location of setValues(locations)) {
 		if (!location) continue;
 		let held = MapMethods.get(files, location);
-		if (!held) MapMethods.set(files, location, (held = { all: new Map(), byModule: new Map(), byWrapper: new WeakMap() }));
+		if (!held)
+			MapMethods.set(
+				files,
+				location,
+				(held = {
+					all: new Map(),
+					byModule: new Map(),
+					byWrapper: new WeakMap()
+				})
+			);
 		// A node indexed at its file already is not indexed twice (#1182): a lazy node registers when it materializes
 		// at its file, after its construction built it file-less, and a second reference would hand the same leaf to
 		// the file's readers twice.
@@ -7745,7 +7927,11 @@ function runtime_leafFileCopyOf(frame) {
 	if (frame.evaluated || typeof frame.line !== "string") return null;
 	if (Objects.hasOwn(frame, "leafFileCopy")) return frame.leafFileCopy;
 	const found = isNode ? runtime_nodeLeafFileCopyOf(frame) : runtime_browserLeafFileCopyOf(frame);
-	Objects.defineProperty(frame, "leafFileCopy", { __proto__: null, value: found, enumerable: false });
+	Objects.defineProperty(frame, "leafFileCopy", {
+		__proto__: null,
+		value: found,
+		enumerable: false
+	});
 	return found;
 }
 
@@ -8009,7 +8195,10 @@ const COPY_INDEX_STATES = new WeakMap();
 const RUNNER_MAPS = (() => {
 	const files = RUNNER_MODULES ? Reflect.getOwnPropertyDescriptor(RUNNER_MODULES, "fileToModulesMap")?.value : undefined;
 	const ids = RUNNER_MODULES ? Reflect.getOwnPropertyDescriptor(RUNNER_MODULES, "idToModuleMap")?.value : undefined;
-	return { files: util.types.isMap?.(files) ? files : null, ids: util.types.isMap?.(ids) ? ids : null };
+	return {
+		files: util.types.isMap?.(files) ? files : null,
+		ids: util.types.isMap?.(ids) ? ids : null
+	};
 })();
 
 /**
@@ -8211,6 +8400,15 @@ function runtime_codeWritersOnStack(slothlet) {
 const NEAR_FRAMES = 28;
 
 /**
+ * The frames {@link runtime_promiseMaker} reads for the walk that names the maker: the depth a promise is usually
+ * made at, with the whole stack read only when these ran out with no frame of the instance's on them (see the
+ * read's own comment).
+ * @type {number}
+ * @private
+ */
+const MAKER_FRAMES = 32;
+
+/**
  * The frames {@link runtime_foreignCodeRunning} reads when 48 hold only slothlet's and Node's own and the stack goes on:
  * far enough for Node's own code recursing well over a hundred levels deep. Past it the access is refused.
  * @type {number}
@@ -8364,7 +8562,15 @@ function runtime_unaccountedInside(record) {
 	const leaf = record.wrapper;
 	const description = describeCall(leaf);
 	if (!description.filePath) return null;
-	const { place } = createFramePlacer([{ ...description, currentWrapper: leaf, family: runtime_builtUnder(leaf), distance: 0, record }]);
+	const { place } = createFramePlacer([
+		{
+			...description,
+			currentWrapper: leaf,
+			family: runtime_builtUnder(leaf),
+			distance: 0,
+			record
+		}
+	]);
 	// The frames that decide sit near the top of the stack: the capture is widened only when it was cut short first.
 	const decide = (frames) => {
 		for (const frame of framesOf(frames)) {
@@ -8424,7 +8630,10 @@ function runtime_supplierAnswer(record, supplier) {
 		ceilingMembers(Reflect.apply(combineCeilings, undefined, parts)),
 		(member) => member !== supplier.currentWrapper
 	);
-	return { wrapper: supplier.currentWrapper, ceiling: Reflect.apply(combineCeilings, undefined, members) };
+	return {
+		wrapper: supplier.currentWrapper,
+		ceiling: Reflect.apply(combineCeilings, undefined, members)
+	};
 }
 
 /**
@@ -8538,7 +8747,12 @@ function sampleStoreScripts() {
 	try {
 		const storage = new Storage();
 		// Its own `run`: Node's `exit` can call `this.run`, which reads the prototype a module may have changed.
-		Objects.defineProperty(storage, "run", { __proto__: null, value: run, writable: true, configurable: true });
+		Objects.defineProperty(storage, "run", {
+			__proto__: null,
+			value: run,
+			writable: true,
+			configurable: true
+		});
 		Reflect.apply(run, storage, [{}, runtime_sampleNodeScripts]);
 		Reflect.apply(run, storage, [{}, () => Reflect.apply(exit, storage, [runtime_sampleNodeScripts])]);
 	} catch {
@@ -8555,7 +8769,11 @@ if (isNode) {
 	const { inspect } = builtin("node:util");
 	const { AsyncLocalStorage } = builtin("node:async_hooks");
 	if (typeof AsyncLocalStorage === "function") {
-		STORE_SAMPLE = { Storage: AsyncLocalStorage, run: AsyncLocalStorage.prototype.run, exit: AsyncLocalStorage.prototype.exit };
+		STORE_SAMPLE = {
+			Storage: AsyncLocalStorage,
+			run: AsyncLocalStorage.prototype.run,
+			exit: AsyncLocalStorage.prototype.exit
+		};
 	}
 	const { EventEmitter } = builtin("node:events");
 	// A platform without `node:timers` leaves its sample to fail below, which leaves its scripts unrecorded.
