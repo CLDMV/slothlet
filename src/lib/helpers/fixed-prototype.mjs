@@ -55,6 +55,20 @@ export function describeFixedPrototype(target, desc, fixed) {
 }
 
 /**
+ * Whether a root's own `prototype` is the fixed form the docs describe (writable, not configurable): the one a
+ * function root holds, whose description a denied reader's read answers with the value withheld (#1739).
+ * @param {object} own - The root the reader reads.
+ * @returns {boolean} True when it is.
+ * @internal
+ */
+export function holdsOwnPrototypeFixed(own) {
+	// No reader stands for the read when there is no root: the own `prototype` is not the fixed one then.
+	if (own === undefined || own === null) return false;
+	const held = Reflect.getOwnPropertyDescriptor(own, "prototype");
+	return held !== undefined && "value" in held && held.configurable === false && held.writable === true;
+}
+
+/**
  * Whether a definition of the `prototype` is one a target holding it fixed cannot stand for.
  * @param {object} target - The form's own target.
  * @param {string|symbol} prop - The member defined.
