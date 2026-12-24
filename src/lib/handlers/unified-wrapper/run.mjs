@@ -171,6 +171,9 @@ let trustedRootOwn,
 	viewAccessor,
 	heldAccessors,
 	nodesMergedFrom,
+	accessorList,
+	instanceAccessors,
+	accessorAtStart,
 	moduleAdopts,
 	moduleWriteDecision,
 	unwrapSelfView,
@@ -4759,15 +4762,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return false;
 		};
 		// A node's member as this run started: what its saved version holds when the instance changed the node since, else
-		// the node as it is. An accessor the module's object held then is the module's to decide, which the version's
-		// `accessors` answers (see moduleWriteDecision): the member is reported as the node following that object, not as a
+		// the node as it is. An accessor the module's object held then is the module's to decide, which `accessorAtStart`
+		// answers (see moduleWriteDecision): the member is reported as the node following that object, not as a
 		// pair to match.
 		const memberAtStart = (wrapper, prop, version) => {
 			if (version === null) return Reflect.getOwnPropertyDescriptor(wrapper, prop);
 			const saved = MapMethods.get(version.members, prop);
 			if (saved === undefined || saved === null || typeof saved !== "object") return undefined;
 			if (saved.accessor === undefined) return { value: saved.value };
-			return version.accessors !== undefined && MapMethods.has(version.accessors, prop) ? undefined : saved.accessor;
+			return accessorAtStart(wrapper, prop, snap, version) !== null ? undefined : saved.accessor;
 		};
 		const below = (prop) => {
 			const names = typeof prop === "string" ? MapMethods.get(run.below, key) : undefined;
@@ -6028,7 +6031,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						let decision = null;
 						if (heldHolder !== null && moduleAdopts(heldHolder, prop) && !chainHolds(prop)) {
 							const version = nodeVersion(heldHolder.____slothletInternal.proxy ?? heldHolder, snap);
-							decision = moduleWriteDecision(heldHolder, prop, memberAtStart(heldHolder, prop, version), version);
+							const atStart = accessorAtStart(heldHolder, prop, snap, version);
+							// An object that held an accessor here at the start is decided by it, whatever member the saved node reports.
+							const member = (atStart?.answer ?? null) !== null ? undefined : memberAtStart(heldHolder, prop, version);
+							decision = moduleWriteDecision(heldHolder, prop, member, atStart);
 						}
 						if (decision !== null) {
 							if (decision.data === true) {
@@ -6120,7 +6126,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									accessor.wrapper,
 									prop,
 									accessor,
-									nodeVersion(accessor.wrapper.____slothletInternal.proxy ?? accessor.wrapper, snap)
+									accessorAtStart(
+										accessor.wrapper,
+										prop,
+										snap,
+										nodeVersion(accessor.wrapper.____slothletInternal.proxy ?? accessor.wrapper, snap)
+									)
 								);
 								if (decision === null) {
 									const holder = nodeWrapperOf(effective);
@@ -8336,6 +8347,9 @@ export function RunLayer(Base) {
 					originalAccessor = methods.nodes.originalAccessor;
 					heldAccessors = methods.nodes.heldAccessors;
 					nodesMergedFrom = methods.nodes.nodesMergedFrom;
+					accessorList = methods.nodes.accessorList;
+					instanceAccessors = methods.nodes.instanceAccessors;
+					accessorAtStart = methods.nodes.accessorAtStart;
 					moduleAdopts = methods.nodes.moduleAdopts;
 					moduleWriteDecision = methods.nodes.moduleWriteDecision;
 					reportsWritable = methods.nodes.reportsWritable;
@@ -8490,6 +8504,13 @@ export function RunLayer(Base) {
 				const slothlet = wrapper.____slothlet;
 				const domain = domainOf(slothlet);
 				if (!runsOpen(domain)) return;
+				// A file's code can change an object another file exports, so before the first call made outside every run in a
+				// window, what each recorded accessor's object holds is saved, once for the instance.
+				if (MapMethods.get(domain.windows, "accessors") !== domain.newest && runningRecord(slothlet) === null)
+					checkpointOnce(domain, "accessors", () => {
+						const list = accessorList(slothlet);
+						if (list !== undefined) beforeChange(domain, list, () => instanceAccessors(slothlet));
+					});
 				const filePath = wrapper.____slothletInternal.filePath;
 				if (!filePath) return;
 				// Once per file per window, whichever flow calls first: a call from a run saves what the instance holds then too,

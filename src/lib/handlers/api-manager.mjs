@@ -126,7 +126,8 @@ const {
 	builtinBehind,
 	reportsWritable,
 	originalAccessor,
-	moduleDropped
+	moduleDropped,
+	moduleReplacedSince
 } = unifiedWrapperOwn;
 const { versionDispatcherRecord } = frameworkInternalsInternals("lib/handlers/api-manager");
 
@@ -2464,6 +2465,9 @@ export class ApiManager extends ComponentBase {
 			return await this.#syncWrapperOnce(existingProxy, nextProxy, config, collisionMode, moduleID, emitCollisions);
 		} finally {
 			WeakSetMethods.delete(this.#syncing, syncing);
+			// What the incoming node held is on the existing one now, and the incoming node stands nowhere.
+			const merged = resolveWrapper(nextProxy);
+			if (merged !== null) unifiedWrapperOwn.UnifiedWrapper._forgetAccessorNode(merged);
 		}
 	}
 
@@ -7263,7 +7267,7 @@ export class ApiManager extends ComponentBase {
 		};
 		// A member carried as the node reports it (#1269): one writable, enumerable and configurable at once is written as
 		// an assignment makes it; any other is defined with the attributes it had, which an assignment would not keep.
-		const carryMember = (target, key, held, value, path) => {
+		const carryMember = (target, key, held, value, path, overOwn = false) => {
 			const accessor = isAccessor(held) ? held : null;
 			const described =
 				accessor === null && held !== undefined && held !== null && typeof held === "object" && "value" in held ? held : null;
@@ -7276,8 +7280,9 @@ export class ApiManager extends ComponentBase {
 			}
 			const before = runtimeMemberState(target, key);
 			// An accessor is carried as the accessor it is (its getter is not run for a value), the copy's own one of a
-			// module's kept: the copy built it from the same module.
-			if (accessor !== null && isAccessor(before)) return;
+			// module's kept: the copy built it from the same module. Not when the module replaced it since the start: the
+			// copy's build took the new one, and the tree is the module as it was at the start.
+			if (accessor !== null && isAccessor(before) && !overOwn) return;
 			const descriptor =
 				accessor !== null
 					? {
@@ -7487,8 +7492,8 @@ export class ApiManager extends ComponentBase {
 					// nothing saved for the node since the run's start, is not the tree's as of the start: the copy's own build
 					// took what the object holds, and carrying the stale one over it would put the module's dropped setter back
 					// (or, kept by a reload, over the fresh module's own).
-					if (atStart === null && moduleDropped(fromWrapper, key, held)) continue;
-					carryMember(toProxy, key, held, undefined, memberPath);
+					if (atStart === null && moduleDropped(fromWrapper, key, held, snap)) continue;
+					carryMember(toProxy, key, held, undefined, memberPath, moduleReplacedSince(fromWrapper, key, held, snap));
 					continue;
 				}
 				if (isTreeNode(fromValue)) {

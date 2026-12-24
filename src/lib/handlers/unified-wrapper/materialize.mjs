@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:43:24-08:00 (1798087404)
+ *	@Last modified time: 2026-12-24T00:08:10-08:00 (1798099690)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -48,6 +48,8 @@ import {
 	Map,
 	MapMethods,
 	mapEntriesToArray,
+	mapKeysToArray,
+	mapList,
 	Objects,
 	Reflect,
 	Set,
@@ -97,6 +99,9 @@ let trustedRootOwn,
 	MODULE_ADOPTED_ACCESSORS,
 	accessorHolderOf,
 	noteMergedAccessorNode,
+	noteAccessorNode,
+	forgetAccessorNode,
+	instanceAccessors,
 	forgetMergedAnswers,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
@@ -165,6 +170,7 @@ function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true, holder
 	if (records === undefined) {
 		records = new Map();
 		WeakMapMethods.set(MODULE_ADOPTED_ACCESSORS, wrapper, records);
+		noteAccessorNode(wrapper);
 	}
 	if (holder !== undefined && MapMethods.get(records, key)?.holder === undefined) noteMergedAccessorNode(wrapper);
 	else forgetMergedAnswers(wrapper);
@@ -952,6 +958,9 @@ export function MaterializeLayer(Base) {
 					MODULE_ADOPTED_ACCESSORS = methods.nodes.MODULE_ADOPTED_ACCESSORS;
 					accessorHolderOf = methods.nodes.accessorHolderOf;
 					noteMergedAccessorNode = methods.nodes.noteMergedAccessorNode;
+					noteAccessorNode = methods.nodes.noteAccessorNode;
+					forgetAccessorNode = methods.nodes.forgetAccessorNode;
+					instanceAccessors = methods.nodes.instanceAccessors;
 					forgetMergedAnswers = methods.nodes.forgetMergedAnswers;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
 					nodeInCycle = methods.node.inCycle;
@@ -1100,6 +1109,34 @@ export function MaterializeLayer(Base) {
 					return;
 				}
 				Objects.defineProperty(target, key, { __proto__: null, value: source[key], writable: false, enumerable: true, configurable: true });
+			}
+
+			/**
+			 * Take a node a merge has emptied onto another out of the nodes whose accessors are saved for the runs open.
+			 *
+			 * @param {object} wrapper - The node merged away.
+			 * @returns {void}
+			 * @package
+			 *
+			 * @example
+			 * UnifiedWrapper._forgetAccessorNode(nextWrapper);
+			 */
+			static _forgetAccessorNode(wrapper) {
+				forgetAccessorNode(wrapper);
+			}
+
+			/**
+			 * The path of each node whose accessors a save for the runs open would hold, one entry for each node.
+			 *
+			 * @param {object} instance - The instance.
+			 * @returns {string[]} The paths.
+			 * @package
+			 *
+			 * @example
+			 * UnifiedWrapper._savedAccessorPaths(slothlet);
+			 */
+			static _savedAccessorPaths(instance) {
+				return mapList(mapKeysToArray(instanceAccessors(instance)), (wrapper) => wrapper.____slothletInternal.apiPath);
 			}
 
 			/**

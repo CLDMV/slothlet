@@ -32,6 +32,7 @@ import { util, EventEmitter } from "#helpers/platform";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { copySourceOf, isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
+import { CURRENT, versionAt } from "#helpers/run-snapshot";
 import {
 	ArrayMethods,
 	Arrays,
@@ -309,6 +310,116 @@ function accessorAtHolder(holder, prop) {
 function adoptedRecordOf(wrapper, key) {
 	const records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
 	return records === undefined ? undefined : MapMethods.get(records, key);
+}
+
+/**
+ * The nodes of each instance that hold a recorded accessor, held weakly. The set is also what the instance's saved
+ * accessors are versioned under (see {@link accessorList}).
+ * @type {WeakMap<object, Set<WeakRef<object>>>}
+ * @private
+ */
+const ACCESSOR_NODES = new WeakMap();
+
+/**
+ * The reference each listed node is held by in {@link ACCESSOR_NODES}.
+ * @type {WeakMap<object, WeakRef<object>>}
+ * @private
+ */
+const ACCESSOR_REFERENCES = new WeakMap();
+
+/**
+ * List a node with the instance, the first time it takes a recorded accessor.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * noteAccessorNode(wrapper);
+ */
+function noteAccessorNode(wrapper) {
+	let nodes = WeakMapMethods.get(ACCESSOR_NODES, wrapper.____slothlet);
+	if (nodes === undefined) WeakMapMethods.set(ACCESSOR_NODES, wrapper.____slothlet, (nodes = new Set()));
+	let reference = WeakMapMethods.get(ACCESSOR_REFERENCES, wrapper);
+	if (reference === undefined) WeakMapMethods.set(ACCESSOR_REFERENCES, wrapper, (reference = new WeakRef(wrapper)));
+	SetMethods.add(nodes, reference);
+}
+
+/**
+ * Take a node out of the list (see {@link ACCESSOR_NODES}) once a merge has taken what it holds onto another node: it
+ * stands at no path from then on, though something of the build can still hold it.
+ * @param {UnifiedWrapper} wrapper - The node merged away.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * forgetAccessorNode(nextWrapper);
+ */
+function forgetAccessorNode(wrapper) {
+	const nodes = WeakMapMethods.get(ACCESSOR_NODES, wrapper.____slothlet);
+	const reference = WeakMapMethods.get(ACCESSOR_REFERENCES, wrapper);
+	if (nodes !== undefined && reference !== undefined) SetMethods.delete(nodes, reference);
+}
+
+/**
+ * The list of an instance's nodes that hold a recorded accessor: what the accessors saved for the runs open are
+ * versioned under.
+ * @param {object} instance - The instance.
+ * @returns {Set<WeakRef<object>>|undefined} The list, or undefined when no node has taken an accessor.
+ * @internal
+ *
+ * @example
+ * beforeChange(domain, accessorList(slothlet), () => instanceAccessors(slothlet));
+ */
+function accessorList(instance) {
+	return WeakMapMethods.get(ACCESSOR_NODES, instance);
+}
+
+/**
+ * What the object each recorded accessor of the instance was taken from holds now, by node (see
+ * {@link heldAccessors}). Nothing of a module runs: only descriptors are read.
+ * @param {object} instance - The instance.
+ * @returns {Map<object, Map<string|symbol, (object|null)>>} The answers, by node.
+ * @internal
+ *
+ * @example
+ * instanceAccessors(slothlet).get(wrapper).get("total");
+ */
+function instanceAccessors(instance) {
+	const saved = new Map();
+	const nodes = WeakMapMethods.get(ACCESSOR_NODES, instance);
+	for (const reference of setValues(nodes)) {
+		const wrapper = WeakRefMethods.deref(reference);
+		if (wrapper === undefined) SetMethods.delete(nodes, reference);
+		else if (!wrapper.____slothletInternal.invalid) {
+			const answers = heldAccessors(wrapper);
+			if (answers !== undefined) MapMethods.set(saved, wrapper, answers);
+		}
+	}
+	return saved;
+}
+
+/**
+ * What a member's recorded accessor looked like when a run started, when that was saved since: what the accessor's object
+ * held then. The instance's saved accessors answer first, then the node's own saved version. Every place that decides by
+ * the accessor held at a run's start asks here.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member's key.
+ * @param {object|null|undefined} snap - The run's snapshot, or null outside a run.
+ * @param {object|null} [version=null] - The node's saved version as of the run's start.
+ * @returns {{answer: (object|null)}|null} What the object held (see {@link implAccessorAt}), or null when nothing was saved
+ *   for this key: the object holds now what it held then.
+ * @internal
+ *
+ * @example
+ * accessorAtStart(wrapper, "total", snap)?.answer;
+ */
+function accessorAtStart(wrapper, prop, snap, version = null) {
+	if (snap === null || snap === undefined || snap.closed) return null;
+	const nodes = WeakMapMethods.get(ACCESSOR_NODES, wrapper.____slothlet);
+	const saved = nodes === undefined ? CURRENT : versionAt(snap.instance, nodes, snap.base);
+	const own = saved === CURRENT ? undefined : MapMethods.get(saved, wrapper);
+	const answers = own !== undefined && MapMethods.has(own, prop) ? own : version?.accessors;
+	return answers !== undefined && answers !== null && MapMethods.has(answers, prop) ? { answer: MapMethods.get(answers, prop) } : null;
 }
 
 /**
@@ -826,8 +937,8 @@ function isModuleAdoptedAccessor(wrapper, key, descriptor) {
  * What decides a write to a member the build adopted an accessor for (#1823, #2259): the one place that asks.
  *
  * The module's object decides, never a run's copy of the node. Outside a run it is asked as it is now. In a run under
- * full isolation it is asked as it was when the run started, which `version` holds (`accessors`, the node's saved version
- * for the start, when the instance changed the node since): a change the module made to its object after that is not seen.
+ * full isolation it is asked as it was when the run started (see {@link accessorAtStart}): a change made to the object
+ * after that is not seen.
  *
  * The answer is `null` when the module's object does not decide — the member is not one the build adopted, or the
  * descriptor was defined at runtime or is data — and the caller runs the accessor it holds. `{ data: true }` when the
@@ -839,14 +950,15 @@ function isModuleAdoptedAccessor(wrapper, key, descriptor) {
  * @param {object} wrapper - The node's wrapper.
  * @param {string|symbol} key - The member's key.
  * @param {PropertyDescriptor|undefined} descriptor - The member as the write reads the node: undefined for none.
- * @param {object|null} [version=null] - The node's version as of the run's start, or null outside a run and while it is unchanged.
+ * @param {{answer: (object|null)}|null} [atStart=null] - What the accessor looked like at the run's start, or null outside a
+ *   run and while it is unchanged (see {@link accessorAtStart}).
  * @returns {{data: true}|{get?: Function, set?: Function, replaced: boolean}|null} The decision.
  * @internal
  *
  * @example
  * moduleWriteDecision(wrapper, "gone", Object.getOwnPropertyDescriptor(wrapper, "gone")); // { data: true } once the module deleted it
  */
-function moduleWriteDecision(wrapper, key, descriptor, version = null) {
+function moduleWriteDecision(wrapper, key, descriptor, atStart = null) {
 	if (descriptor !== undefined && (descriptor === null || "value" in descriptor)) return null;
 	const record = adoptedRecordOf(wrapper, key);
 	if (record === undefined) return null;
@@ -854,11 +966,8 @@ function moduleWriteDecision(wrapper, key, descriptor, version = null) {
 	// not the adopted one — defined at runtime, or a copy of the pair onto this key — is the node's own.
 	if (descriptor !== undefined && !answersByRecord(record, descriptor) && !answersByRecord(record, originalAccessor(descriptor)))
 		return null;
-	// What the object the accessor was taken from held at the run's start (see `heldAccessors`), else what it holds now.
-	const live =
-		version !== null && version.accessors !== undefined && MapMethods.has(version.accessors, key)
-			? MapMethods.get(version.accessors, key)
-			: implAccessorAt(wrapper, key);
+	// What the object the accessor was taken from held at the run's start, else what it holds now.
+	const live = atStart !== null ? atStart.answer : implAccessorAt(wrapper, key);
 	if (live === null || live.proxy === true) return { data: true };
 	return {
 		get: live.descriptor.get,
@@ -2433,6 +2542,11 @@ export function NodesLayer(Base) {
 					valueOfFor,
 					implAccessorAt,
 					dropAdoptedRecord,
+					noteAccessorNode,
+					forgetAccessorNode,
+					accessorList,
+					instanceAccessors,
+					accessorAtStart,
 					replacedAccessor,
 					accessorHolderOf,
 					heldAccessors,

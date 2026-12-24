@@ -2353,9 +2353,16 @@ export function internals(consumer) {
 				builtinBehind,
 				reportsWritable,
 				originalAccessor: originalAccessorOf,
-				moduleDropped: (from, key, descriptor) => {
-					const decision = M.nodes.moduleWriteDecision(from, key, descriptor);
+				moduleDropped: (from, key, descriptor, snap) => {
+					// What the accessor's object held at the run's start decides, when the instance saved it since.
+					const decision = M.nodes.moduleWriteDecision(from, key, descriptor, M.nodes.accessorAtStart(from, key, snap));
 					return decision !== null && (decision.data === true || decision.replaced === true);
+				},
+				moduleReplacedSince: (from, key, descriptor, snap) => {
+					// The accessor the node holds is what the object held at the run's start, and the object holds another now.
+					const atStart = M.nodes.accessorAtStart(from, key, snap);
+					if (atStart === null || M.nodes.moduleWriteDecision(from, key, descriptor, atStart)?.replaced !== false) return false;
+					return M.nodes.moduleWriteDecision(from, key, descriptor)?.replaced === true;
 				}
 			};
 		case "lib/handlers/event-manager":
