@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T11:08:20-08:00 (1798052900)
+ *	@Last modified time: 2026-12-23T19:57:26-08:00 (1798084646)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,8 +27,8 @@
  * this one's.
  *
  * Three boundaries are held to their own answers, with the citation in the row: one outer object stored at two keys of the
- * root, which read as two objects (#2028), the outer run's read after an inner run builds its own tree inside a run that
- * has one (#2113), and the setter's own write through `this` with the permission system on, which a run with no tree
+ * root, which read as two objects (#2028), the reads after an inner run builds its own tree inside a run that has one,
+ * stated in the row (#2113), and the setter's own write through `this` with the permission system on, which a run with no tree
  * refuses (`PERMISSION_DENIED`, #2112). Everything else asserts the twin.
  *
  * Fixture: written at `tmp/run-inner-run-stored-value` by the suite, so the data module and the mounted module are the
@@ -269,8 +269,8 @@ const SHAPES = [
 	},
 	{
 		name: "the inner run mounts after its write and its new value",
-		// With the outer run's tree built, an inner run that builds its own tree leaves the outer run's key undefined
-		// (#2113). The outer read is held to that answer.
+		// With the outer run's tree built, an inner run that builds its own tree keeps the value it wrote, and the outer
+		// run's key reads the outer run's. The row at the root states that answer (#2113).
 		hold: "inner-tree",
 		steps: async (v, h, place) => {
 			await h.mount(v);
@@ -308,7 +308,7 @@ const TREES = ["none", "mount"];
 /**
  * Whether a shape's row at this place and tree is one held to its own answer instead of the twin: one outer object
  * at two keys of the root (they read as two objects, #2028), the outer run's read after an inner run builds
- * its own tree inside a run that has one (#2113, at the root with the outer run's tree built), and the setter's own
+ * its own tree inside a run that has one (stated, #2113, at the root with the outer run's tree built), and the setter's own
  * write with the permission system on in a run with no tree (the refusal, at the root and under an object the run
  * made — a node's key answers the twin).
  * @param {{hold: string}} shape - The shape.
@@ -324,14 +324,14 @@ const isHeld = (shape, place, tree, permissions) =>
 
 /**
  * What the held rows hold, keyed by the hold. One outer object at two keys of the root reads as two objects (#2028):
- * the inner run reads its write through the first key only. The outer run's key after an inner run's own tree reads
- * what the tree left there; the setter's refusal names the caller the write gate saw — the object's own node, at the
+ * the inner run reads its write through the first key only. The reads after an inner run's own tree are stated as
+ * they are; the setter's refusal names the caller the write gate saw — the object's own node, at the
  * place's path.
  * @type {Record<string, string | ((place: string, tree: string) => string)>}
  */
 const HOLD = {
 	"two-keys": "[[1,1],1]",
-	"inner-tree": "[[null,1],1]",
+	"inner-tree": "[[5,1],1]",
 	"setter-deny": (place) => {
 		const path = place === "root" ? "cfg" : `made.cfg`;
 		return `SlothletError: [PERMISSION_DENIED] Access denied: caller '${path}' is not permitted to access '${path}._v'`;
