@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T10:35:34-08:00 (1798396534)
+ *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -7762,6 +7762,13 @@ export class ApiManager extends ComponentBase {
 			}
 			return value;
 		};
+		// The node for a data member of the value a node of the copy fronts, or undefined for a member that is no object.
+		const nodeBelow = (wrapper, key) => {
+			const { impl, deferChildAdopt } = wrapper.____slothletInternal;
+			const member = Reflect.getOwnPropertyDescriptor(impl, key)?.value;
+			if (member === null || (typeof member !== "object" && typeof member !== "function")) return undefined;
+			return wrapper.___createChildWrapper(key, member, null, deferChildAdopt) ?? undefined;
+		};
 		const walk = async (fromWrapper, toWrapper, path) => {
 			if (WeakSetMethods.has(visited, fromWrapper)) return;
 			WeakSetMethods.add(visited, fromWrapper);
@@ -7880,7 +7887,12 @@ export class ApiManager extends ComponentBase {
 					continue;
 				}
 				if (isTreeNode(fromValue)) {
-					const toValue = toWrapper[key];
+					// A node below a class instance is made when it is read: one the copied tree's run changed is made here, so the
+					// change is carried onto the copy's own.
+					const heldBelow = fromInternal?.runHeldKeys !== undefined && SetMethods.has(fromInternal.runHeldKeys, key);
+					// Made from the instance's own member, not read through the node: a rule on the caller of the add does not
+					// decide what is carried.
+					const toValue = toWrapper[key] ?? (heldBelow ? nodeBelow(toWrapper, key) : undefined);
 					if (ownBuiltin(toProxy, key, toValue, memberPath)) continue;
 					if (isTreeNode(toValue)) await walk(resolveWrapper(fromValue), resolveWrapper(toValue), memberPath);
 					else if (toValue === undefined && runtimeNode(fromValue, memberPath))

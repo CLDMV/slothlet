@@ -414,10 +414,28 @@ function changeThenAssign(s) {
 	return [outcome, s.o.b];
 }
 
+/** A service whose member can't be deleted. */
+class Unremovable {
+	constructor() {
+		Object.defineProperty(this, "o", { value: { b: 1 }, writable: true, enumerable: true, configurable: false });
+	}
+}
+
+/**
+ * Change a member below, then report whether the member above it takes a write and whether it can be deleted.
+ * @param {object} s - The service.
+ * @returns {Array<boolean>} The description's `writable`, and what deleting the member answers.
+ */
+function changeThenDescribe(s) {
+	s.o.b = 5;
+	return [Object.getOwnPropertyDescriptor(s, "o").writable, Reflect.deleteProperty(s, "o")];
+}
+
 /** Services whose member above a change takes an assignment or refuses it. */
 const ABOVE = {
 	"a writable member": () => new Svc(),
-	"a member that is not writable": () => new Fixed()
+	"a member that is not writable": () => new Fixed(),
+	"a member that is not configurable": () => new Unremovable()
 };
 
 describe("an assignment to the member above a change, in a run with a tree of its own", () => {
@@ -432,6 +450,22 @@ describe("an assignment to the member above a change, in a run with a tree of it
 			});
 			expect(svc.o.b).toBe(1);
 			expect(seen).toEqual(changeThenAssign(ABOVE[above]()));
+		}
+	);
+});
+
+describe("the member above a change, in a run with a tree of its own", () => {
+	it.each(SITE_CONFIGS.flatMap((cfg) => Object.keys(ABOVE).map((above) => ({ ...cfg, above }))))(
+		"$mode/$runtime/$isolation/$site: $above is described and deleted as in plain JavaScript",
+		async ({ above, ...cfg }) => {
+			const { svc, place } = await mounted(cfg, undefined, ABOVE[above]());
+			let seen;
+			await api.slothlet.context.run.self({}, async (view) => {
+				await view.slothlet.api.add("runOwn", OTHER);
+				seen = changeThenDescribe(view.tree.first[place].s);
+			});
+			expect(svc.o.b).toBe(1);
+			expect(seen).toEqual(changeThenDescribe(ABOVE[above]()));
 		}
 	);
 });
