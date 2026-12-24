@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:24:32-08:00 (1798082672)
+ *	@Last modified time: 2026-12-23T20:37:52-08:00 (1798087072)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -108,6 +108,7 @@ const {
 	nodeReport,
 	unwrapSelfView,
 	makeRunSelf,
+	sharedRunView,
 	nodeAtPath
 } = unifiedWrapperInternals("lib/builders/api_builder");
 const { markCallerLocked } = callerPinningInternals("lib/builders/api_builder");
@@ -156,7 +157,7 @@ function runViewFor(slothlet, store, identity) {
 		const form = moduleSelfForm(slothlet.instanceID, identity.currentWrapper?.____slothletInternal?.filePath ?? null);
 		if (form) return form;
 	}
-	return store.self;
+	return store.self === slothlet.boundApi ? sharedRunView(store.self) : store.self;
 }
 
 /** The key `util.inspect` reads a custom hook from (the platform shim gives the same one in a browser). */
