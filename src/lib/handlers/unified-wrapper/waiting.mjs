@@ -73,7 +73,7 @@ import {
 	WeakMapMethods,
 	WeakSetMethods
 } from "#helpers/intrinsics";
-import { namesRegistering, pinToCurrentCaller } from "#helpers/caller-pinning";
+import { isRegisteringMethod, namesRegistering, pinToCurrentCaller } from "#helpers/caller-pinning";
 import { internals as framePlacementInternals } from "#handlers/frame-placement";
 import { anyRunOpen, builtinCopy, builtinKind, handOutRaw } from "#helpers/run-snapshot";
 
@@ -2530,12 +2530,19 @@ export function WaitingLayer(Base) {
 												}
 											}
 										: invoke;
-								const ___invokeChainEnd = ___memberOf
+								const ___gatedChainEnd = ___memberOf
 									? (fn, self) => {
 											enforceCodeMember(___memberOf, fn);
 											return ___sinkInvoke(fn, self);
 										}
 									: ___sinkInvoke;
+								// A registering method reached as a member (an emitter's inherited `on`, or `on.call`) is run with no node
+								// entered, so the registration read at the call is put in place around it here.
+								const ___invokeChainEnd =
+									___cell.registration && ___memberOf && (isRegisteringMethod(current) || isRegisteringMethod(lastObject))
+										? (fn, self) =>
+												wrapper.____slothlet.contextManager.runRegistering(___cell.registration, () => ___gatedChainEnd(fn, self))
+										: ___gatedChainEnd;
 								// Both the module that captured this chain and the one invoking it have to pass. The live
 								// caller is enforced by the resolved leaf's own applyTrap below; the capturer is enforced
 								// here, because by then it is no longer anywhere in the flow. Without this a module could

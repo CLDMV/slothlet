@@ -145,6 +145,7 @@ const { buildCapturedFlowStore } = trustedRootOwn;
 const {
 	attributeResult,
 	enterCall,
+	enterHostListener,
 	handedCallArguments,
 	hostCodeRunning,
 	hostCodeStart,
@@ -179,6 +180,14 @@ const OUTSIDE_FLOW = Symbol("slothlet.outsideFlow");
 
 /** Marks a listener flow that is the store ambient where the listener was registered (see `flowFor`). */
 const AMBIENT = Symbol("slothlet.ambientFlow");
+
+/**
+ * The flows of listeners the host registered through an emitter node's own method (see `flowFor`): their listener is
+ * entered as the host's registration (see `runtime_definerAt` in `handlers/frame-placement`).
+ * @type {WeakSet<object>}
+ * @private
+ */
+const hostListenerFlows = new WeakSet();
 
 /**
  * The flow a stand-in store {@link AsyncContextManager#outsideView} made stands outside of: code that entered that flow
@@ -3118,6 +3127,7 @@ export class AsyncContextManager {
 				// Entered through the call's own frame: the frames past it are the code that emitted, not the listener's flow, so the
 				// walk that tells who runs stops here instead of reading on into the emitter's callers. A flow with no module on
 				// it (the host's) enters through the same frame with no wrapper to name.
+				if (WeakSetMethods.has(hostListenerFlows, store)) return manager.store.run(store, enterHostListener, fn, thisArg, args);
 				return manager.store.run(store, enterCall, store.currentWrapper ?? null, fn, thisArg, args);
 			},
 			// The registering call made through an emitter node's own method that is running in this flow, or null.
@@ -3133,6 +3143,7 @@ export class AsyncContextManager {
 					const store = { ...outer, currentWrapper: null, callerWrapper: null, callerCeiling: null, currentCeiling: null, record: null };
 					Objects.defineProperty(store, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
 					Objects.defineProperty(store, trustedRootOwn.HOST_PIN, { __proto__: null, value: true, configurable: true });
+					WeakSetMethods.add(hostListenerFlows, store);
 					return store;
 				}
 				// Code the frames could not tell: a stand-in with no reader, so every access it makes is refused.
@@ -3219,6 +3230,23 @@ export class AsyncContextManager {
 			return fn();
 		} finally {
 			this.#carried = previous;
+		}
+	}
+
+	/**
+	 * Run a registering method with no node of its own entered, under the registration read when its call was made.
+	 * @param {object} registration - What {@link AsyncContextManager#registrantAtCall} answered.
+	 * @param {Function} fn - The call of the method.
+	 * @returns {*} What `fn` returns.
+	 * @internal
+	 */
+	runRegistering(registration, fn) {
+		const previous = this.#registering;
+		this.#registering = { ...registration, store: this.store.getStore() };
+		try {
+			return fn();
+		} finally {
+			this.#registering = previous;
 		}
 	}
 

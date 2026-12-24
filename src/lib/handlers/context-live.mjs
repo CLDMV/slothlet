@@ -114,6 +114,7 @@ const { runtime_unwrapClassInstance, runtime_wrapClassInstance } = classInstance
 const {
 	attributeResult,
 	enterCall,
+	enterHostListener,
 	createFramePlacer,
 	decideRegistrant,
 	describeCall,
@@ -2801,7 +2802,7 @@ export class LiveContextManager {
 					// A listener the host registered through a node is entered as a call, as the async runtime enters it, so
 					// that a node registered as the listener is the listener's own call (see runtime_definerAt).
 					if (entry === HOST_ENTRY)
-						return liveContextManagerRef.runRegisteredAsHost(instanceID, enterCall, null, [null, listener, this, args], entry);
+						return liveContextManagerRef.runRegisteredAsHost(instanceID, enterHostListener, null, [listener, this, args], entry);
 					return liveContextManagerRef.runRegisteredAsHost(
 						instanceID,
 						listener,
@@ -3500,6 +3501,25 @@ export class LiveContextManager {
 			return fn();
 		} finally {
 			this.#carried = previous;
+		}
+	}
+
+	/**
+	 * Run a registering method with no node of its own entered, under the registration read when its call was made.
+	 * @param {object} registration - What {@link LiveContextManager#registrantAtCall} answered.
+	 * @param {Function} fn - The call of the method.
+	 * @returns {*} What `fn` returns.
+	 * @internal
+	 */
+	runRegistering(registration, fn) {
+		const previous = this.#registering;
+		const active = this.tryGetContext(registration.instanceID);
+		const store = active ? this.#flowStoreOf(active) : active;
+		this.#registering = { ...registration, node: store?.currentWrapper };
+		try {
+			return fn();
+		} finally {
+			this.#registering = previous;
 		}
 	}
 

@@ -120,8 +120,17 @@ export function recordRegistering(...methods) {
  * @internal
  */
 export function isRegisteringNode(wrapper) {
-	const impl = wrapper?.____slothletInternal?.impl;
-	return typeof impl === "function" && WeakSetMethods.has(REGISTERING, impl);
+	return isRegisteringMethod(wrapper?.____slothletInternal?.impl);
+}
+
+/**
+ * Whether a function is one of Node's own methods that registers a listener, as recorded by {@link recordRegistering}.
+ * @param {*} fn - The function being called.
+ * @returns {boolean} True for such a method.
+ * @internal
+ */
+export function isRegisteringMethod(fn) {
+	return typeof fn === "function" && WeakSetMethods.has(REGISTERING, fn);
 }
 
 /**

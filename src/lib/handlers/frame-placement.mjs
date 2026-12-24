@@ -1523,6 +1523,7 @@ function runtime_entryKind(name) {
 	if (!name || !StringMethods.includes(name, "slothlet_enter")) return null;
 	if (RegExpMethods.exec(/\bslothlet_enterLeaf\b/, name) !== null) return "leaf";
 	if (RegExpMethods.exec(/\bslothlet_enterCall\b/, name) !== null) return "call";
+	if (RegExpMethods.exec(/\bslothlet_enterHostListener\b/, name) !== null) return "host";
 	return null;
 }
 
@@ -1591,6 +1592,19 @@ function slothlet_enterLeaf(wrapper, fn, thisArg, args) {
  * @private
  */
 function slothlet_enterCall(fn, thisArg, args) {
+	return Reflect.apply(fn, thisArg, args);
+}
+
+/**
+ * Run a listener the host registered through an emitter node's own method: its frame tells the walk that the function
+ * entered is the host's registration (see {@link runtime_definerAt}).
+ * @param {Function} fn - The listener.
+ * @param {*} thisArg - Its receiver.
+ * @param {ArrayLike<*>} args - Its arguments.
+ * @returns {*} What it returned.
+ * @private
+ */
+function slothlet_enterHostListener(fn, thisArg, args) {
 	return Reflect.apply(fn, thisArg, args);
 }
 
@@ -6759,15 +6773,18 @@ function runtime_definerAt(frames, running, trace = null, withCallers = true) {
 	// The helper file of an instance the innermost code runs in, while the walk looks for the leaf that called it.
 	let helper = null;
 	const classify = trace?.classify ?? null;
-	// Whether any code but slothlet's own has been passed: what stands between an access and the call slothlet entered.
+	// Whether any code but slothlet's own has been passed, and any but slothlet's and Node's: what stands between an
+	// access and the call slothlet entered.
 	let passed = false;
+	let passedOther = false;
 	for (const frame of framesOf(runtime_walkOf(frames))) {
 		index++;
 		if (isFrameworkPath(frame.path) && !frame.evaluated) {
 			if (classify === null || !frame.enter) continue;
 			// Straight from the access to the call slothlet entered, with nobody's code between: the call is what made it,
-			// a node the host registered as a listener say, and it is the flow's own.
-			if (!passed) trace.host = true;
+			// a node the host registered as a listener say, and it is the flow's own. So is one with only Node's own code
+			// between it and a listener the host registered (the resolver `events.once` registers).
+			if (!passed || (!passedOther && frame.enter === "host")) trace.host = true;
 			return helper ? (runtime_leafOfHelper(helper) ?? null) : null;
 		}
 		// A helper's code with no leaf's code calling it (the helper's function handed out as it is): the modules of the
@@ -6779,6 +6796,7 @@ function runtime_definerAt(frames, running, trace = null, withCallers = true) {
 			if (runtime_isNodeScript(frame)) continue;
 			return null;
 		}
+		passedOther = true;
 		// With no permission system on, nothing is refused: such code runs as plain JavaScript (#726).
 		if (frame.evaluated) return runtime_anyInstanceChecks() ? { unplaced: true } : null;
 		// Code at an instance's file running in a script slothlet does not recognise as the file's (code compiled under
@@ -8570,6 +8588,7 @@ export function internals(consumer) {
 		releaseModuleLoadsFor,
 		describeCall,
 		enterCall,
+		enterHostListener: slothlet_enterHostListener,
 		fileNodes,
 		forgetInstanceScripts,
 		generationRecords,
