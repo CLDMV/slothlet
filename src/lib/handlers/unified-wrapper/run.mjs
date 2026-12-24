@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:43:24-08:00 (1798087404)
+ *	@Last modified time: 2026-12-23T21:13:58-08:00 (1798089238)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -507,7 +507,9 @@ function captureNode(wrapper) {
 	const prototype = snapshotPrototype(wrapper);
 	if (object !== null) {
 		const keys = Reflect.ownKeys(object);
-		for (let index = 0; index < keys.length; index++) keep(keys[index], Reflect.getOwnPropertyDescriptor(object, keys[index]));
+		for (let index = 0; index < keys.length; index++)
+			// A member a merge put on the node over one of the object's is the node's own: the loop below saves it.
+			if (moduleObjectOf(wrapper, keys[index]) !== null) keep(keys[index], Reflect.getOwnPropertyDescriptor(object, keys[index]));
 		// A named export the file has beside the object default is the node's own member, never the object's: the node holds it
 		// (see moduleObjectOf), so a run that started before the node's next change reads it as well (#1282).
 		const held = Reflect.ownKeys(wrapper);

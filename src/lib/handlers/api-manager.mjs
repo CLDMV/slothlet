@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:43:24-08:00 (1798087404)
+ *	@Last modified time: 2026-12-23T21:13:58-08:00 (1798089238)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4922,7 +4922,7 @@ export class ApiManager extends ComponentBase {
 										dupImpl !== null && (typeof dupImpl === "object" || typeof dupImpl === "function")
 											? Reflect.getOwnPropertyDescriptor(dupImpl, k)
 											: undefined;
-									if (own !== undefined && !("value" in own)) Reflect.defineProperty(hoisted, k, own);
+									if (own !== undefined && !("value" in own)) unifiedWrapperOwn.UnifiedWrapper._placeMember(hoisted, k, own, dupWrapper);
 									continue;
 								}
 								hoisted[k] = dupWrapper[k];
@@ -8513,7 +8513,8 @@ export class ApiManager extends ComponentBase {
 											dupImpl !== null && (typeof dupImpl === "object" || typeof dupImpl === "function")
 												? Reflect.getOwnPropertyDescriptor(dupImpl, k)
 												: undefined;
-										if (own !== undefined && !("value" in own)) Reflect.defineProperty(hoisted, k, own);
+										if (own !== undefined && !("value" in own))
+											unifiedWrapperOwn.UnifiedWrapper._placeMember(hoisted, k, own, dupWrapperForDedup);
 										continue;
 									}
 									hoisted[k] = dupWrapperForDedup[k];

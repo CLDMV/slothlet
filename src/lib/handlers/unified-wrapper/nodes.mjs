@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:43:24-08:00 (1798087404)
+ *	@Last modified time: 2026-12-23T21:13:58-08:00 (1798089238)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -240,7 +240,7 @@ function implAccessorAt(wrapper, prop) {
 	const impl = wrapper.____slothletInternal.impl;
 	// A node a merge gave another value (an added function) keeps the accessors it took from the one before.
 	if (record !== undefined && record.from !== impl) return accessorAtHolder(objectBehind(record.from), prop);
-	return accessorAtHolder(impl, prop);
+	return accessorAtHolder(objectBehind(impl), prop);
 }
 
 /**
