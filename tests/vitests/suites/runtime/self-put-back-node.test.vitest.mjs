@@ -57,21 +57,16 @@ describe.each(CONFIGS)("a node written back to its path > $mode / $runtime", ({ 
 		}
 	});
 
-	it("emits impl:created for a put-back after a delete", async () => {
+	it("refuses a put-back after a delete", async () => {
 		const { api, seen } = await make();
 		try {
 			await api.r.act.set({ t: 1 });
 			await api.r.act.keep();
 			await api.r.act.remove();
 			const before = seen.length;
-			const created = [];
-			api.slothlet.lifecycle.on("impl:created", (data) => {
-				if (data.path.join(".") === "w") created.push(data);
-			});
-			await api.r.act.restore();
+			await expect(async () => api.r.act.restore()).rejects.toMatchObject({ code: "RETIRED_NODE_PUT_BACK" });
 			expect(seen.length - before).toBe(0);
-			expect(created.length).toBe(1);
-			expect(api.w.t).toBe(1);
+			expect(api.w).toBeUndefined();
 		} finally {
 			await api.slothlet.shutdown();
 		}
