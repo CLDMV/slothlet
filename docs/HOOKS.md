@@ -732,7 +732,7 @@ Any mix of sync/async targets and handlers composes correctly. The dispatch stra
 executeBeforeHooks() → fn() → executeAfterHooks() → executeAlwaysHooks()
 ```
 
-All steps run synchronously in sequence; a synchronous target returns a plain value, exactly as if no hooks were attached. When the target returns a hand-written thenable (an object with a `then` that is not a Promise of any kind), the call hands the caller the object itself — through a view whose `then` is the object's own whenever hooks still have to run at the settlement — and the `after` and `always` hooks run once at the caller's `await`, the way plain JS's `await` reads and calls `then`; with no hooks the object is handed back as it is and nothing runs until somebody awaits it.
+All steps run synchronously in sequence; a synchronous target returns a plain value, exactly as if no hooks were attached. When the target returns a hand-written thenable (an object with a `then` that is not a Promise of any kind), the call hands the caller the object itself — through a view whose `then` is the object's own whenever hooks still have to run at the settlement — and the `after` and `always` hooks run once at the caller's `await`, the way plain JS's `await` reads and calls `then`; with no hooks the object is handed back as it is and nothing runs until somebody awaits it. A thenable the leaf returns on every call is a new view per call when hooks are on, so two calls' results are not `===` there, as they are with no hooks.
 
 **Asynchronous pipeline** (an async target, or any async before/after handler attached):
 
