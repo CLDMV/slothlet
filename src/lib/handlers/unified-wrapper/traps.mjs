@@ -359,6 +359,8 @@ let reservedKeysOwn,
 	givenAsIs,
 	givenViewOn,
 	resultViews,
+	viewRecordOf,
+	withheldOf,
 	SEALED_SHELL_READER,
 	standInAnswer,
 	callingModule,
@@ -1906,6 +1908,8 @@ export function TrapsLayer(Base) {
 					INHERITED_MEMBER_NODES = methods.values.INHERITED_MEMBER_NODES;
 					EMPTY_INHERITED_NODES = methods.values.EMPTY_INHERITED_NODES;
 					resultViews = methods.given.results;
+					viewRecordOf = methods.given.viewRecord;
+					withheldOf = methods.given.withheld;
 					PENDING_INVARIANT_READ = methods.views.PENDING_INVARIANT_READ;
 					HAS_INSTANCE_BY_IMPL = methods.views.HAS_INSTANCE_BY_IMPL;
 					selfHasInstance = methods.self.hasInstance;
@@ -2166,6 +2170,28 @@ export function TrapsLayer(Base) {
 								const intrinsics = layerUnderlying(arrImpl);
 								const arrValue = Reflect.get(intrinsics, prop, intrinsics);
 								enforceReadGate(wrapper, prop, arrValue, kept, access, extract);
+								// A top-level array node serializes through its view: the view decides each element by its own
+								// path, so a refused one is written as `null`, as it is under a namespace, instead of JSON
+								// throwing on the element the node reads (a refused element is absent, and the view's `has` of
+								// it is false). The scan asks what the view asks, one decision per index; when nothing is
+								// refused, JSON goes on reading the elements through the node, as it does without this. An own
+								// or inherited `toJSON` the array holds is no scan: it is handed out as the member it is, and
+								// runs as its module's when called. The walk takes no `toJSON` of its own: the node's
+								// serializer is what answers, never a scan of it.
+								if (prop === "toJSON" && arrValue === undefined && !extract) {
+									const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
+									if (permissionManager?.isEnabled() && permissionManager.isReadGatingEnabled()) {
+										const arrayView = resultViews(wrapper, arrImpl, String(wrapper.____slothletInternal?.apiPath ?? ""), [undefined], null);
+										const record = viewRecordOf(arrayView);
+										if (record !== undefined) {
+											const length = arrImpl.length;
+											for (let index = 0; index < length; index++) {
+												if (withheldOf(record, String(index))) return () => arrayView;
+											}
+										}
+									}
+									return undefined;
+								}
 								return arrValue;
 							}
 							// A member's child wrapper, kept on the wrapper, is a cache of `arrImpl[prop]` (#602):
