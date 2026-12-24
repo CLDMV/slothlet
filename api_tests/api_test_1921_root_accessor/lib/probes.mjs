@@ -1,36 +1,42 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: api_tests/api_test_1921_root_accessor/reader.mjs
- *	@Date: 2026-12-23T11:30:00-08:00 (1798054200)
+ *	@Filename: api_tests/api_test_1921_root_accessor/lib/probes.mjs
+ *	@Date: 2026-12-24T02:20:00-08:00 (1798107600)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T18:48:00-08:00 (1798080530)
+ *	@Last modified time: 2026-12-24T07:07:18-08:00 (1798124838)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
-import { self } from "@cldmv/slothlet/runtime";
+/**
+ * @fileoverview The probes the fixture's two modules share, each handed the `self` of the module that runs it: what
+ * the read, the descriptions, the listings and the accessor's halves did. The leaves keep their own kept-half state
+ * (see `reader.mjs`); everything else is here once.
+ * @module api_tests/api_test_1921_root_accessor/lib/probes
+ */
 
 /**
  * Describe the accessor and answer every field its description holds, so what a refused reader is given can be read
- * whole: no value, no real half, the getter not run (docs/PERMISSIONS.md, a member a reader may not read is left out
- * of the descriptor lookup).
+ * whole: no value, and a half that refuses at its call rather than runs (docs/PERMISSIONS.md, an accessor the api
+ * root holds is described with halves that decide for the reader).
+ * @param {object} view - The `self` of the module that runs the probe.
  * @returns {object} The descriptor's fields, or `{ described: false }` when it is left out.
  */
-export function probeWhole() {
+export function probeWholeOf(view) {
 	const read = { read: "ok" };
 	try {
-		self.acc;
+		view.acc;
 	} catch (error) {
 		read.read = error?.code ?? "threw";
 	}
 	let descriptor;
 	try {
-		descriptor = Object.getOwnPropertyDescriptor(self, "acc");
+		descriptor = Object.getOwnPropertyDescriptor(view, "acc");
 	} catch (error) {
 		return { ...read, lookup: error?.code ?? "threw" };
 	}
@@ -49,14 +55,14 @@ export function probeWhole() {
 	};
 	if (typeof descriptor.get === "function") {
 		try {
-			out.getCall = "ran:" + String(descriptor.get.call(self));
+			out.getCall = "ran:" + String(descriptor.get.call(view));
 		} catch (error) {
 			out.getCall = error?.code ?? "threw";
 		}
 	}
 	if (typeof descriptor.set === "function") {
 		try {
-			descriptor.set.call(self, 5);
+			descriptor.set.call(view, 5);
 			out.setCall = "ran";
 		} catch (error) {
 			out.setCall = error?.code ?? "threw";
@@ -67,12 +73,13 @@ export function probeWhole() {
 
 /**
  * Describe the accessor the plural form answers, so the two descriptor forms can be compared.
+ * @param {object} view - The `self` of the module that runs the probe.
  * @returns {object} The plural form's fields for the accessor, or `{ described: false }`.
  */
-export function probeDescriptors() {
+export function probeDescriptorsOf(view) {
 	let descriptor;
 	try {
-		descriptor = Object.getOwnPropertyDescriptors(self).acc;
+		descriptor = Object.getOwnPropertyDescriptors(view).acc;
 	} catch (error) {
 		return { lookup: error?.code ?? "threw" };
 	}
@@ -91,27 +98,28 @@ export function probeDescriptors() {
 /**
  * List the accessor the ways a listing lists it, answering what each did: `Object.keys`, a spread,
  * `JSON.stringify` and `Reflect.ownKeys` (#1921).
+ * @param {object} view - The `self` of the module that runs the probe.
  * @returns {{keys: string, spread: string, stringify: string, ownKeys: string}} What each did.
  */
-export function probeList() {
+export function probeListOf(view) {
 	const out = {};
 	try {
-		out.keys = "ok:[" + Object.keys(self).join(",") + "]";
+		out.keys = "ok:[" + Object.keys(view).join(",") + "]";
 	} catch (error) {
 		out.keys = error?.code ?? "threw";
 	}
 	try {
-		out.spread = "ok:[" + Object.keys({ ...self }).join(",") + "]";
+		out.spread = "ok:[" + Object.keys({ ...view }).join(",") + "]";
 	} catch (error) {
 		out.spread = error?.code ?? "threw";
 	}
 	try {
-		out.stringify = "ok:" + JSON.stringify(self);
+		out.stringify = "ok:" + JSON.stringify(view);
 	} catch (error) {
 		out.stringify = error?.code ?? "threw";
 	}
 	try {
-		out.ownKeys = "ok:[" + Reflect.ownKeys(self).map(String).join(",") + "]";
+		out.ownKeys = "ok:[" + Reflect.ownKeys(view).map(String).join(",") + "]";
 	} catch (error) {
 		out.ownKeys = error?.code ?? "threw";
 	}
@@ -119,27 +127,28 @@ export function probeList() {
 }
 
 /**
- * Read `self.acc` and run the halves of its own descriptor, answering what each did.
+ * Read `view.acc` and run the halves of its own descriptor, answering what each did.
+ * @param {object} view - The `self` of the module that runs the probe.
  * @returns {{read: string, get: string, set: string}} What each did.
  */
-export function probe() {
+export function probeOf(view) {
 	const out = { read: "ok", get: "none", set: "none" };
 	try {
-		self.acc;
+		view.acc;
 	} catch (error) {
 		out.read = error?.code ?? "threw";
 	}
-	const descriptor = Object.getOwnPropertyDescriptors(self).acc;
+	const descriptor = Object.getOwnPropertyDescriptors(view).acc;
 	if (descriptor && typeof descriptor.get === "function") {
 		try {
-			out.get = "ran:" + String(descriptor.get.call(self));
+			out.get = "ran:" + String(descriptor.get.call(view));
 		} catch (error) {
 			out.get = error?.code ?? "threw";
 		}
 	}
 	if (descriptor && typeof descriptor.set === "function") {
 		try {
-			descriptor.set.call(self, 5);
+			descriptor.set.call(view, 5);
 			out.set = "ran";
 		} catch (error) {
 			out.set = error?.code ?? "threw";
@@ -150,12 +159,13 @@ export function probe() {
 
 /**
  * Read the accessor's getter from its description twice, answering the half and whether both reads named it.
+ * @param {object} view - The `self` of the module that runs the probe.
  * @returns {{moduleHalf: function|null, sameAsBefore: boolean}} The half, and whether both reads named it.
  */
-export function descriptorHalf() {
-	const first = Object.getOwnPropertyDescriptor(self, "acc");
+export function descriptorHalfOf(view) {
+	const first = Object.getOwnPropertyDescriptor(view, "acc");
 	const firstHalf = first && typeof first.get === "function" ? first.get : null;
-	const second = Object.getOwnPropertyDescriptor(self, "acc");
+	const second = Object.getOwnPropertyDescriptor(view, "acc");
 	const secondHalf = second && typeof second.get === "function" ? second.get : null;
 	return { moduleHalf: firstHalf, sameAsBefore: firstHalf !== null && firstHalf === secondHalf };
 }
