@@ -213,6 +213,13 @@ describe.each(CONFIGS)(
 			expect(member.selfDelete).toBe(DENIED);
 		});
 
+		it("a deny on ** lists no member of the node, as next and a folder add list none", async () => {
+			const read = await probe(config, RULES.all, "inline", "self");
+			expect(read.listX).toBe("");
+			const folder = await probe(config, RULES.all, "folder", "self");
+			expect(folder.listX).toBe("");
+		});
+
 		it("the reader no rule denies reads plain JavaScript through the reference", async () => {
 			const read = await probe(config, null, "inline", "self");
 			expect(read.direct).toBe("ok: s");

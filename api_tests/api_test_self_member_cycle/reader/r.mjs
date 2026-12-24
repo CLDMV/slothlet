@@ -17,6 +17,7 @@
  * @fileoverview Reads the cyclic member another module mounted, through `self` (#688).
  */
 import { isDeepStrictEqual } from "node:util";
+import { performance } from "node:perf_hooks";
 import { self } from "@cldmv/slothlet/runtime";
 
 /**
@@ -63,6 +64,60 @@ export function cycle() {
 		reread: self.things.x.conn.self === conn.self,
 		deepEqual: attempt(() => isDeepStrictEqual(conn.self, expected))
 	};
+}
+
+/**
+ * Read the cyclic node twice through `self` and compare each lap to the node itself (#2009): after the folder add,
+ * the module's own reads hand back the same view the lap went through, with the node's identity intact.
+ * @returns {Record<string, boolean>} Each identity comparison.
+ * @example
+ * identity(); // { selfIsSelf: true, loopBackIsSelf: true, twoReadsSameView: true }
+ */
+export function identity() {
+	const conn = self.things.x.conn;
+	const again = self.things.x.conn;
+	return {
+		selfIsSelf: conn.self === conn,
+		loopBackIsSelf: conn.loop.back === conn,
+		twoReadsSameView: conn === again
+	};
+}
+
+/**
+ * Compare the cyclic node to the expected twin the host hands in, counting the reads the twin's side takes
+ * through a recording stand-in: the walk's read volume, for the tables that measure it (#2009).
+ * @param {object} expected - The twin to compare against.
+ * @returns {{answer: *, error: string|null, ms: number, reads: number}} The compare's outcome and the twin-side read count.
+ */
+export function cmpGiven(expected) {
+	let reads = 0;
+	const counting = new Proxy(expected, {
+		get(target, prop, receiver) {
+			reads++;
+			return Reflect.get(target, prop, receiver);
+		},
+		has(target, prop) {
+			reads++;
+			return Reflect.has(target, prop);
+		},
+		ownKeys(target) {
+			reads++;
+			return Reflect.ownKeys(target);
+		},
+		getPrototypeOf(target) {
+			reads++;
+			return Reflect.getPrototypeOf(target);
+		}
+	});
+	const start = performance.now();
+	let answer = null;
+	let error = null;
+	try {
+		answer = isDeepStrictEqual(self.things.x.conn, counting);
+	} catch (thrown) {
+		error = thrown?.code ?? thrown?.name ?? String(thrown);
+	}
+	return { answer, error, ms: Math.round(performance.now() - start), reads };
 }
 
 /**
