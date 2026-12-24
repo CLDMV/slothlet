@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:41:02-08:00 (1797666062)
+ *	@Last modified time: 2026-12-24T11:57:22-08:00 (1798142242)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -215,7 +215,7 @@ function jsonSnapshot(value, key, stack, skipToJSON = false, code = null, path =
  * does.
  * @this {object} The `self` being written.
  * @param {string} [key] - The key JSON passes.
- * @returns {*} The view over the data, or the data when no instance can be placed for it.
+ * @returns {*} The view over the data, or the data when no instance can be placed for it or nothing gates it now.
  * @internal
  */
 function selfToJSON(key) {
@@ -231,6 +231,10 @@ function selfToJSON(key) {
 	const leaf = definer === null || definer === undefined ? null : (definer.wrapper ?? definer.leaves?.[0] ?? null);
 	const slothlet = leaf === null ? null : leaf.____slothlet;
 	if (slothlet === null || slothlet === undefined) return data;
+	// Nothing gates the data when the gating is off now: it goes out as the plain snapshot, with no shape marked on
+	// it, so a shape of this walk never stands on data a reader holds past the call.
+	const gates = slothlet.handlers?.permissionManager;
+	if (!gates?.isEnabled() || !gates.isReadGatingEnabled()) return data;
 	WeakMapMethods.set(WALK_SHAPES, data, { path: "", code: setFrom(code) });
 	for (const ofEntry of mapEntries(marks)) {
 		const node = ofEntry[0],
@@ -243,7 +247,9 @@ function selfToJSON(key) {
 /**
  * The `toJSON` the `self` proxy answers for an object root: the view route ({@link selfToJSON}) while the store's own
  * instance reads what it gates, the plain data otherwise — the instance the frames would place is only ever asked to
- * gate, so with nothing to gate the placement and the marking are waste on every serialization.
+ * gate, so with nothing to gate the placement and the marking are waste on every serialization. The plain route asks
+ * the gating again when it runs: a `toJSON` grabbed while a gating window was off is decided again once the window is
+ * on, as a view held from before is.
  * @param {object} ctx - The store active where `toJSON` is read: the one whose instance's gating `resultViews` would
  *   consult, since the frames place the code that serializes, and that code runs in this store.
  * @returns {function(string=): *} The `toJSON` to hand out.
@@ -253,6 +259,8 @@ function selfToJSONFor(ctx) {
 	const pm = ctx?.slothlet?.handlers?.permissionManager;
 	if (pm?.isEnabled() === true && pm.isReadGatingEnabled() === true) return selfToJSON;
 	return function slothlet_selfToJSONPlain(key) {
+		const gates = ctx?.slothlet?.handlers?.permissionManager;
+		if (gates?.isEnabled() === true && gates.isReadGatingEnabled() === true) return Reflect.apply(selfToJSON, this, [key]);
 		const data = jsonSnapshot(this, typeof key === "string" ? key : "", [], true);
 		return data === SNAPSHOT_OMIT ? undefined : data;
 	};
