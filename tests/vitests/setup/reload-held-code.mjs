@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T21:15:23-08:00 (1798002923)
+ *	@Last modified time: 2026-12-23T03:21:00-08:00 (1798024860)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,7 +28,9 @@
  * copy per instance ID), and `probe/probe.mjs`, whose `read()` answers that stamp through `self` with `context.who`,
  * whose `snap()` takes a snapshot and hands out a function that reads the same inside it, whose `later()` hands out a
  * function that reads the same wherever it is called, whose `bound()` hands out a bound function doing the same, and
- * whose `holder()` hands out an object whose method does the same.
+ * whose `holder()` hands out an object whose method does the same; `cjsprobe/cjsprobe.cjs` hands out the same
+ * `later()` and `holder()` code from a CommonJS file, and `cjsfn`, `cjsobject` and `cjsclass` do the same from a
+ * function exported as `module.exports`, an exports object and a class.
  *
  * With the permission system on, `restart()` starts the instance over: the modules it replaced have no standing, so
  * everything their code does afterwards through `self` is refused (`PERMISSION_DENIED`), a snapshot their call took,
@@ -69,8 +71,9 @@ async function idle() {
 /**
  * Make a function that later runs code the way `kind` says.
  * @param {object} api - The api.
- * @param {string} kind - "snapshot", "resource", "module snapshot", "module function", "module bound function" or
- *   "module method".
+ * @param {string} kind - "snapshot", "resource", "module snapshot", "module function", "module bound function",
+ *   "module method", or one of the CommonJS kinds: the same from a CommonJS file, as an exported function, a function
+ *   or method of an exports object, or a method of a class a closure holds.
  * @returns {Promise<function(): Promise<{copy: *, who: string|null}>>} The function.
  */
 async function handOut(api, kind) {
@@ -99,6 +102,17 @@ async function handOut(api, kind) {
 		const object = await api.probe.holder();
 		return () => object.read();
 	}
+	if (kind === "CommonJS module function") return api.cjsprobe.later();
+	if (kind === "CommonJS module method") {
+		const object = await api.cjsprobe.holder();
+		return () => object.read();
+	}
+	if (kind === "CommonJS exported function") return api.cjsfn();
+	if (kind === "CommonJS object method") {
+		const object = await api.cjsobject.holder();
+		return () => object.read();
+	}
+	if (kind === "CommonJS class method") return api.cjsclass.later();
 	return api.probe.later();
 }
 
@@ -182,6 +196,10 @@ export function describeReloadHeldCode({ name, runtimes, sections, operations = 
 		mkdirSync(path.join(BASE, "calls"), { recursive: true });
 		mkdirSync(path.join(BASE, "probe"), { recursive: true });
 		mkdirSync(path.join(BASE, "relay"), { recursive: true });
+		mkdirSync(path.join(BASE, "cjsprobe"), { recursive: true });
+		mkdirSync(path.join(BASE, "cjsfn"), { recursive: true });
+		mkdirSync(path.join(BASE, "cjsobject"), { recursive: true });
+		mkdirSync(path.join(BASE, "cjsclass"), { recursive: true });
 		mkdirSync(path.join(ROOT, "shared"), { recursive: true });
 		writeFileSync(
 			path.join(ROOT, "shared", "stamp.mjs"),
@@ -223,6 +241,81 @@ export function describeReloadHeldCode({ name, runtimes, sections, operations = 
 				""
 			].join("\n")
 		);
+		writeFileSync(
+			path.join(BASE, "cjsprobe", "cjsprobe.cjs"),
+			[
+				"let self;",
+				"let context;",
+				"(async () => {",
+				'\t({ self, context } = await import("@cldmv/slothlet/runtime"));',
+				"})();",
+				"exports.later = function later() {",
+				"\treturn async () => ({ copy: await self.calls.copyOf(), who: context.who ?? null });",
+				"};",
+				"exports.holder = function holder() {",
+				"\treturn {",
+				"\t\tasync read() {",
+				"\t\t\treturn { copy: await self.calls.copyOf(), who: context.who ?? null };",
+				"\t\t}",
+				"\t};",
+				"};",
+				""
+			].join("\n")
+		);
+		writeFileSync(
+			path.join(BASE, "cjsfn", "cjsfn.cjs"),
+			[
+				"let self;",
+				"let context;",
+				"(async () => {",
+				'\t({ self, context } = await import("@cldmv/slothlet/runtime"));',
+				"})();",
+				"module.exports = function cjsfn() {",
+				"\treturn async () => ({ copy: await self.calls.copyOf(), who: context.who ?? null });",
+				"};",
+				""
+			].join("\n")
+		);
+		writeFileSync(
+			path.join(BASE, "cjsobject", "cjsobject.cjs"),
+			[
+				"let self;",
+				"let context;",
+				"(async () => {",
+				'\t({ self, context } = await import("@cldmv/slothlet/runtime"));',
+				"})();",
+				"module.exports = {",
+				"\tholder() {",
+				"\t\treturn {",
+				"\t\t\tasync read() {",
+				"\t\t\t\treturn { copy: await self.calls.copyOf(), who: context.who ?? null };",
+				"\t\t\t}",
+				"\t\t};",
+				"\t}",
+				"};",
+				""
+			].join("\n")
+		);
+		writeFileSync(
+			path.join(BASE, "cjsclass", "cjsclass.cjs"),
+			[
+				"let self;",
+				"let context;",
+				"(async () => {",
+				'\t({ self, context } = await import("@cldmv/slothlet/runtime"));',
+				"})();",
+				"class Reader {",
+				"\tasync read() {",
+				"\t\treturn { copy: await self.calls.copyOf(), who: context.who ?? null };",
+				"\t}",
+				"}",
+				"exports.later = function later() {",
+				"\tconst reader = new Reader();",
+				"\treturn () => reader.read();",
+				"};",
+				""
+			].join("\n")
+		);
 	});
 
 	afterAll(() => {
@@ -242,6 +335,14 @@ export function describeReloadHeldCode({ name, runtimes, sections, operations = 
 						// they made has no standing (docs/PERMISSIONS.md), so everything it does through `self` is refused.
 						const refused = operation === "restart" && permissions === "on";
 						const MODULE_CODE = [["module function"], ["module bound function"], ["module method"]];
+						// Code a CommonJS file made is told apart the same way as an ES module's.
+						const COMMONJS_CODE = [
+							["CommonJS module function"],
+							["CommonJS module method"],
+							["CommonJS exported function"],
+							["CommonJS object method"],
+							["CommonJS class method"]
+						];
 						it.each([["snapshot"], ["resource"]])("a %s made in a run reads the run's context and the rebuilt tree", async (kind) => {
 							const answer = await scenario({ runtime, mode, permissions, operation, kind, inRun: true });
 							expect(answer).toEqual({ copy: 2, who: "run" });
@@ -272,6 +373,27 @@ export function describeReloadHeldCode({ name, runtimes, sections, operations = 
 							}
 						);
 						it.each(MODULE_CODE)(
+							`a %s called in a run the host opens after it ${refused ? "is refused" : "reads that run's context and the rebuilt tree"}`,
+							async (kind) => {
+								const answer = await scenario({ runtime, mode, permissions, operation, kind, inRun: false, callInRun: true });
+								expect(answer).toEqual(refused ? { copy: "PERMISSION_DENIED", who: null } : { copy: 2, who: "later run" });
+							}
+						);
+						it.each(COMMONJS_CODE)(
+							`a %s made outside any run ${refused ? "is refused" : "reads the instance's context and the rebuilt tree"}`,
+							async (kind) => {
+								const answer = await scenario({ runtime, mode, permissions, operation, kind, inRun: false });
+								expect(answer).toEqual(refused ? { copy: "PERMISSION_DENIED", who: null } : { copy: 2, who: "instance" });
+							}
+						);
+						it.each(COMMONJS_CODE)(
+							`a %s made in a run, called outside any run, ${refused ? "is refused" : "reads the instance's context and the rebuilt tree"}`,
+							async (kind) => {
+								const answer = await scenario({ runtime, mode, permissions, operation, kind, inRun: true });
+								expect(answer).toEqual(refused ? { copy: "PERMISSION_DENIED", who: null } : { copy: 2, who: "instance" });
+							}
+						);
+						it.each(COMMONJS_CODE)(
 							`a %s called in a run the host opens after it ${refused ? "is refused" : "reads that run's context and the rebuilt tree"}`,
 							async (kind) => {
 								const answer = await scenario({ runtime, mode, permissions, operation, kind, inRun: false, callInRun: true });
