@@ -249,10 +249,22 @@ describe("changes at a mount over a host object, in a run with a tree of its own
 		await api.slothlet.context.run.self({}, async (view) => {
 			await view.slothlet.api.add("runOwn", OTHER);
 			const heir = Object.create(view.tree.first.hns);
-			heir.x = 9;
-			expect([Object.hasOwn(heir, "x"), heir.x, view.tree.first.hns.x]).toEqual([true, 9, 1]);
+			heir.own = 9;
+			expect([Object.hasOwn(heir, "own"), heir.own, view.tree.first.hns.own]).toEqual([true, 9, 1]);
 		});
-		expect(api.tree.first.hns.x).toBe(1);
+		expect(api.tree.first.hns.own).toBe(1);
+	});
+
+	it.each(CONFIGS)("$mode/$runtime/$isolation: a class instance serialized in the run shows what the run wrote on it", async (cfg) => {
+		const exports = await make(cfg);
+		await api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add("runOwn", OTHER);
+			const svc = view.tree.first.hns.svc;
+			svc.secret = "w";
+			svc.made = 5;
+			expect(JSON.parse(JSON.stringify(svc))).toEqual({ secret: "w", made: 5 });
+		});
+		expect([exports.svc.secret, "made" in exports.svc]).toEqual(["s", false]);
 	});
 
 	it.each(CONFIGS)("$mode/$runtime/$isolation: the view prints what a member holds", async (cfg) => {
