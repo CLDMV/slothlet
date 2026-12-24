@@ -77,6 +77,8 @@
 		"HINT_RUN_LIFECYCLE_REFUSED": "この呼び出しはインスタンスのコピーを再構築・再起動・破棄することになりますが、スナップショットはそれをしません。run() / scope() の外で動くコードから要求してください。run が残した処理（タイマー、プロミスチェーン、リスナー）も内部として扱われます。",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "権限が有効な間は、'{path}' をオブジェクトまたは関数を保持する読み取り専用かつ構成不可のメンバーとして一度に定義できません。値をそのまま、検査なしで渡すことになるためです。",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "まずメンバーを代入してからロックしてください: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
+		"PERMISSION_MEMBER_FIXED_ACCESSOR": "'{path}' をゲッターまたはセッター付きかつ構成不可のメンバーとして一度に定義できません。関数をそのまま、検査なしで渡すことになるためです。",
+		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "まずアクセサーを定義してからロックしてください: Object.defineProperty(node, key, { get, set }); Object.defineProperty(node, key, { configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "モジュールのエクスポート '{name}' は予約名を使用しているため読み込めません。",
 		"HINT_MODULE_RESERVED_EXPORT": "予約されたエクスポート名は、フレームワーク自身のラッパーハンドル (___materialize、____impl など) で、そのエクスポートは常にそれらに隠されてしまいます。エクスポート名を変更してください。",
 		"MODULE_THENABLE_EXPORT": "'{location}' に呼び出し可能な 'then' があり、その API ノードが await 可能になってしまうため読み込めません。",

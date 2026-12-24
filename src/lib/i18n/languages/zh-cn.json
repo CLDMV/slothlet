@@ -77,6 +77,8 @@
 		"HINT_RUN_LIFECYCLE_REFUSED": "该调用会重建、重启或拆除实例的副本，而快照不会这样做。请在任何 run() / scope() 之外运行的代码中发起；run 留下的后续工作（定时器、promise 链、监听器）仍算作其内部。",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "权限开启时，无法一步将 '{path}' 定义为持有对象或函数的只读且不可配置成员：该值将不得不原样交出，无法检查。",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "请先赋值该成员，再将其锁定：{path} = value; Object.defineProperty(node, key, { writable: false, configurable: false })。",
+		"PERMISSION_MEMBER_FIXED_ACCESSOR": "无法一步将 '{path}' 定义为带读取或写入函数的不可配置成员：其函数将不得不原样交出，无法检查。",
+		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "请先定义该访问器，再将其锁定：Object.defineProperty(node, key, { get, set }); Object.defineProperty(node, key, { configurable: false })。",
 		"MODULE_RESERVED_EXPORT": "模块导出 '{name}' 使用了保留名称，无法加载。",
 		"HINT_MODULE_RESERVED_EXPORT": "保留的导出名称是框架自己的包装器句柄（___materialize、____impl 等），这样的导出总会被它们遮蔽。请重命名该导出。",
 		"MODULE_THENABLE_EXPORT": "'{location}' 有一个可调用的 'then'，会使其 API 节点可被 await，因此无法加载。",

@@ -77,6 +77,8 @@
 		"HINT_RUN_LIFECYCLE_REFUSED": "The call would rebuild, start over or tear down a copy of the instance, which a snapshot does not do. Ask for it from code that runs outside any run() / scope(); work a run left behind (timers, promise chains, listeners) counts as inside it.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "Cannot define '{path}' read-only and non-configurable holding an object or function in one step while permissions are on: it would have to be handed out as it is, unchecked.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Assign the member first, then lock it: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
+		"PERMISSION_MEMBER_FIXED_ACCESSOR": "Cannot define '{path}' with a getter or setter and as non-configurable in one step: its functions would have to be handed out as they are, unchecked.",
+		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "Define the accessor first, then lock it: Object.defineProperty(node, key, { get, set }); Object.defineProperty(node, key, { configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "Module export '{name}' uses a reserved name and cannot be loaded.",
 		"HINT_MODULE_RESERVED_EXPORT": "Reserved export names are the framework's own wrapper handles (___materialize, ____impl, ...), which such an export could only ever be shadowed by. Rename the export.",
 		"MODULE_THENABLE_EXPORT": "'{location}' has a callable 'then', which would make its api node awaitable, and cannot be loaded.",

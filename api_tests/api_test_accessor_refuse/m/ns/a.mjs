@@ -1,0 +1,17 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: api_tests/api_test_accessor_refuse/m/ns/a.mjs
+ *	@Date: 2026-05-30T20:46:07-07:00 (1780199167)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-22T11:42:06-08:00 (1797968526)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/** A leaf of the namespace `ns`. */
+export default { x: 7 };

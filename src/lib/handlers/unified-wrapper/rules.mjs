@@ -2800,6 +2800,38 @@ function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 }
 
 /**
+ * Refuse, in every permission mode (on, off and disabled), a definition on a node that supplies a getter or a setter and fixes the member
+ * (`configurable: false`, or no `configurable` for a member that does not exist yet, which the language takes as `false`): the language requires the node to describe the member with exactly the functions it was given,
+ * so nothing could check them. Defining the accessor and then fixing it
+ * (`Object.defineProperty(node, key, { configurable: false })`) keeps the member's functions the node's own, checked as any
+ * member is. A definition that supplies no function (`{ set: undefined, configurable: false }`), and every definition the
+ * framework makes or makes during a build, is defined as asked.
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The path of the node defined on (`""` for the root).
+ * @param {string|symbol} prop - The member.
+ * @param {PropertyDescriptor} descriptor - The definition.
+ * @param {boolean} fixes - Whether the definition leaves the member fixed (`___definitionFixes`): a missing `configurable` keeps what an
+ * existing member has and is `false` for a new one.
+ * @returns {void}
+ * @throws {SlothletTypeError} `PERMISSION_MEMBER_FIXED_ACCESSOR` (a `TypeError`) when the definition is refused.
+ * @private
+ *
+ * @example
+ * Object.defineProperty(self.box, "total", { get() {}, configurable: false }); // refused
+ * Object.defineProperty(self.box, "total", { get() {} });
+ * Object.defineProperty(self.box, "total", { configurable: false }); // fixed, still checked
+ */
+function refuseFixedAccessorDefinition(slothlet, apiPath, prop, descriptor, fixes) {
+	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	if (descriptor === null || typeof descriptor !== "object" || !fixes) return;
+	if (typeof descriptor.get !== "function" && typeof descriptor.set !== "function") return;
+	const refusal = new slothlet.SlothletError("PERMISSION_MEMBER_FIXED_ACCESSOR", {
+		path: segmentsOf(apiPath ? `${apiPath}.${String(prop)}` : String(prop))
+	});
+	throw SlothletTypeError.from(refusal);
+}
+
+/**
  * The changes the host makes through `api` that reach the instance in a run that has a tree of its own (see
  * `hostChange` in the run layer): reads and calls stay on the run's tree.
  * @type {object}
@@ -3270,6 +3302,7 @@ export function RulesLayer(Base) {
 					canDefine,
 					shellValue,
 					refuseFixedObjectDefinition,
+					refuseFixedAccessorDefinition,
 					withRestartForwarding,
 					forwardHandlerTo,
 					DATA_NODE_IMPLS,

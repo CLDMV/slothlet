@@ -77,6 +77,8 @@
 		"HINT_RUN_LIFECYCLE_REFUSED": "이 호출은 인스턴스 복사본을 다시 빌드하거나 다시 시작하거나 종료하게 되는데, 스냅샷은 그렇게 하지 않습니다. run() / scope() 밖에서 실행되는 코드에서 요청하세요. run이 남겨둔 작업(타이머, 프로미스 체인, 리스너)도 내부로 간주됩니다.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "권한이 켜져 있는 동안에는 '{path}'을(를) 객체나 함수를 담은 읽기 전용, 구성 불가 멤버로 한 번에 정의할 수 없습니다. 값을 검사 없이 그대로 넘겨야 하기 때문입니다.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "먼저 멤버를 할당한 다음 잠그세요: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
+		"PERMISSION_MEMBER_FIXED_ACCESSOR": "'{path}'을(를) 읽기 또는 쓰기 함수를 가진 구성 불가 멤버로 한 번에 정의할 수 없습니다. 함수를 검사 없이 그대로 넘겨야 하기 때문입니다.",
+		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "먼저 접근자를 정의한 다음 잠그세요: Object.defineProperty(node, key, { get, set }); Object.defineProperty(node, key, { configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "모듈 내보내기 '{name}'은(는) 예약된 이름을 사용하므로 로드할 수 없습니다.",
 		"HINT_MODULE_RESERVED_EXPORT": "예약된 내보내기 이름은 프레임워크 자체의 래퍼 핸들(___materialize, ____impl, ...)이며, 그러한 내보내기는 항상 이것에 가려집니다. 내보내기 이름을 바꾸십시오.",
 		"MODULE_THENABLE_EXPORT": "'{location}'에 호출 가능한 'then'이 있어 해당 API 노드를 await할 수 있게 되므로 로드할 수 없습니다.",
