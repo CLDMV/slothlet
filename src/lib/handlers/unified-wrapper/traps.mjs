@@ -528,7 +528,15 @@ function holdsFixed(wrapper, target, prop) {
  */
 function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, kept = null, state) {
 	if (state === undefined) {
-		if (!data || typeof data !== "object" || Arrays.isArray(data)) return data;
+		if (!data || typeof data !== "object") return data;
+		if (Arrays.isArray(data)) {
+			// The array itself is decided element by element (see {@link redactArrayElements}), the same as an
+			// array a namespace holds: a repeat on the path closes on the copy being made, so a cycle fails as
+			// it does in plain JavaScript, and an array nothing was denied in is handed back as the module's own.
+			const walk = redactionCopies();
+			const redacted = redactArrayElements(wrapper, data, basePath, node, seen, callerOverride, kept, walk);
+			return settleRedactionCopies(walk, redacted, data);
+		}
 		// A repeat on the path is answered with the copy being made of the object, so a cycle a member was left
 		// out of closes on the copy. A copy stays only where a real change lies beneath it, so an untouched
 		// subtree is handed back as the object itself — its `#private` getters, its writes — is the module's own,
@@ -586,13 +594,27 @@ const PROXY_ARRAY_WALK_LIMIT = 65536;
  *   when it is not the one reading now.
  * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
  * @param {{byCopy: Map<object, object>}} state - The walk's copy book (see {@link redactionCopies}).
+ * @param {boolean} [coded=false] - Whether `value` is the answer of a read that ran code (an accessor's
+ *   getter, or a `Proxy`'s `get`): its node read is left undone, so the code is not run a second time.
  * @returns {void}
  * @private
  */
-function redactMemberDecision(wrapper, own, key, value, targetPath, node, seen, callerOverride, kept, state) {
+function redactMemberDecision(wrapper, own, key, value, targetPath, node, seen, callerOverride, kept, state, coded = false) {
 	// The record of the copy being made, read fresh each time: `own` makes the copy and records it on the
 	// walk's copy book the first time it is asked, so the record is not a value the caller holds.
 	const recordOf = () => MapMethods.get(state.byCopy, own());
+	// The node the member or element stands behind, for the reads of what it holds. A member or element whose
+	// read ran code — an accessor the node holds, or an element a `Proxy`'s `get` supplied — was read for
+	// `value` already — its answer is here — so its node read is left undone: reading the node would run that
+	// code a second time, and the answer the walk holds is the one read's (see {@link redactArrayElements}).
+	// What the node holds as data is read through it, as a read of the node answers it. Asked only when the
+	// member or element is held on the copy being made, so a decided leaf reads no descriptor.
+	const underOf = () => {
+		if (coded) return null;
+		const nodeWrapper = node == null ? null : resolveWrapper(node);
+		const held = nodeWrapper === null ? undefined : heldMemberDescriptor(nodeWrapper, key);
+		return held !== undefined && !("value" in held) ? null : (node ?? null);
+	};
 	if (isTerminalData(value)) {
 		if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) {
 			delete own()[key];
@@ -606,6 +628,7 @@ function redactMemberDecision(wrapper, own, key, value, targetPath, node, seen, 
 		recordOf().base = true;
 		return;
 	}
+	const under = underOf();
 	if (Arrays.isArray(value)) {
 		if (serializesItself(value)) {
 			// An array with a `toJSON` of its own serializes through it, as a member with one does: what it
@@ -617,16 +640,16 @@ function redactMemberDecision(wrapper, own, key, value, targetPath, node, seen, 
 		if (util.types.isProxy(value) && value.length > PROXY_ARRAY_WALK_LIMIT) {
 			// An array a `Proxy` stands for, longer than the walk bound, is handed out as its node as before:
 			// plain JavaScript's own length check answers what a serialization of it answers.
-			own()[key] = node[key];
+			own()[key] = under === null ? value : under[key];
 			recordOf().base = true;
 			return;
 		}
-		const redacted = redactArrayElements(wrapper, value, targetPath, node[key], seen, callerOverride, kept, state);
+		const redacted = redactArrayElements(wrapper, value, targetPath, under === null ? null : under[key], seen, callerOverride, kept, state);
 		if (redacted !== value) {
 			own()[key] = redacted;
 			recordOf().base = true;
-			const held = MapMethods.get(state.byCopy, redacted);
-			if (held !== undefined) listPush(recordOf().kids, { key, original: value, record: held });
+			const kidRecord = MapMethods.get(state.byCopy, redacted);
+			if (kidRecord !== undefined) listPush(recordOf().kids, { key, original: value, record: kidRecord });
 		}
 		return;
 	}
@@ -635,11 +658,11 @@ function redactMemberDecision(wrapper, own, key, value, targetPath, node, seen, 
 		recordOf().base = true;
 		return;
 	}
-	const redacted = redactSerialized(wrapper, value, targetPath, node[key], seen, callerOverride, kept, state);
+	const redacted = redactSerialized(wrapper, value, targetPath, under === null ? null : under[key], seen, callerOverride, kept, state);
 	if (redacted !== value) {
 		own()[key] = redacted;
-		const held = MapMethods.get(state.byCopy, redacted);
-		if (held !== undefined) listPush(recordOf().kids, { key, original: value, record: held });
+		const kidRecord = MapMethods.get(state.byCopy, redacted);
+		if (kidRecord !== undefined) listPush(recordOf().kids, { key, original: value, record: kidRecord });
 	}
 }
 
@@ -684,6 +707,7 @@ function redactArrayElements(wrapper, data, basePath, node, seen, callerOverride
 	const decideElement = (key, holder) => {
 		const descriptor = Objects.getOwnPropertyDescriptor(holder, key);
 		let element;
+		let coded = false;
 		if (descriptor !== undefined && "value" in descriptor) {
 			// A data member: read by descriptor, so nothing of it runs before its path is decided.
 			element = descriptor.value;
@@ -698,9 +722,10 @@ function redactArrayElements(wrapper, data, basePath, node, seen, callerOverride
 			// The element's read runs code (an accessor, or a `Proxy`'s `get`), so the copy is what is
 			// serialized, never the array the read came from: the answer is read once, as one read answers it.
 			changed = true;
+			coded = true;
 		}
 		own()[key] = element;
-		redactMemberDecision(wrapper, own, key, element, `${basePath}.${key}`, node, seen, callerOverride, kept, state);
+		redactMemberDecision(wrapper, own, key, element, `${basePath}.${key}`, node, seen, callerOverride, kept, state, coded);
 		if (!Objects.hasOwn(copy, key) || copy[key] !== element) changed = true;
 	};
 	if (util.types.isProxy(data)) {
@@ -731,7 +756,13 @@ function redactArrayElements(wrapper, data, basePath, node, seen, callerOverride
 		}
 	}
 	WeakMapMethods.delete(seen, data);
-	if (changed && copy !== null) copy.length = data.length;
+	if (changed && copy !== null) {
+		// The copy stays: an element's answer was re-held (an accessor's, or a `Proxy`'s `get`), an element
+		// went, or a copy it holds stays. The serialization reads the copy, never the array the read came
+		// from, so a stateful element's answer is not read a second time (see {@link settleRedactionCopies}).
+		MapMethods.get(state.byCopy, copy).base = true;
+		copy.length = data.length;
+	}
 	return changed ? copy : data;
 }
 
@@ -2384,6 +2415,27 @@ export function TrapsLayer(Base) {
 								// they run with this node as `this` and read and write through its traps.
 								const intrinsics = layerUnderlying(arrImpl);
 								const arrValue = Reflect.get(intrinsics, prop, intrinsics);
+								if (prop === "toJSON" && arrValue === undefined) {
+									// `JSON.stringify` of an array node asks its `toJSON` first: the serialization is decided
+									// element by element (see {@link redactArrayElements}), the same as an array a namespace
+									// holds, and `JSON.stringify` then reads the copy as plain JavaScript reads an array — a
+									// hole as `null`, a cycle as a `TypeError`. An array a module gave a `toJSON` of its own
+									// (own or inherited) is answered below, as the member read it is.
+									const serializeArray = (readers, node, keptAccess = null) => {
+										const pm = wrapper.____slothlet.handlers?.permissionManager;
+										const data = wrapper.____slothletInternal.impl;
+										if (!(pm && pm.isEnabled() && pm.isReadGatingEnabled())) return data;
+										let redacted = data;
+										for (let r = 0; r < readers.length; r++) {
+											redacted = redactSerialized(wrapper, redacted, wrapperInternal.apiPath, node, new WeakMap(), readers[r], keptAccess);
+										}
+										return redacted;
+									};
+									const arrayToJSON = () => serializeArray([undefined], wrapperInternal.proxy);
+									WeakMapMethods.set(SERIALIZERS, arrayToJSON, serializeArray);
+									WeakSetMethods.add(FRAMEWORK_SERIALIZERS, arrayToJSON);
+									return arrayToJSON;
+								}
 								enforceReadGate(wrapper, prop, arrValue, kept, access);
 								return arrValue;
 							}
