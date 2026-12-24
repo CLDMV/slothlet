@@ -23,8 +23,8 @@
  *
  * - under full isolation, writes through the run's view (`run.self()`) stay in the run: method calls, brand calls and
  *   element writes (`bytes[0] = 5`, `pattern.lastIndex = 3`) answer as on plain values, read back in the run, and the
- *   instance is as it was; under partial isolation the host's view is the shared `self`, `api` itself, so the same
- *   writes read back in the run and reach the instance;
+ *   instance is as it was; under partial isolation the same writes through the view stay in the run as well, once it has
+ *   a tree of its own;
  * - module code's element writes through `self` stay in the run under either mode;
  * - the host's element writes through `api` reach the instance, as its method and brand writes do.
  *
@@ -150,23 +150,21 @@ describe.each(CONFIGS.filter(({ mode, runtime }) => mode === "lazy" && runtime =
 				expect(seen.state).toEqual(plain.state);
 			});
 
-			// Under partial isolation the host's view is the shared `self`, which for the host is `api`: a write through it
-			// reaches the instance, as the host's write through `api` does.
-			it.runIf(isolation === "partial")(
-				"the run's view is api, reads its own write in the run, and the write reaches the instance",
-				async () => {
-					const api = await load();
-					const inside = await throughView(api);
-					const twin = twinOf(name, how);
-					expect(inside.isApi).toBe(true);
-					expect(inside.written).toEqual(twin.inside);
-					expect(inside.read).toEqual(twin.after);
-					const seen = await afterRun(api, name);
-					expect(seen.after).toEqual(twin.after);
-					expect(seen.viaSelf).toEqual(twin.after);
-					expect(seen.state).toEqual(twin.state);
-				}
-			);
+			// Under partial isolation the host's view writes the shared `self`, apart from `api`: once the run has a tree of its
+			// own, a write through the view lands there, as a module's through `self` does.
+			it.runIf(isolation === "partial")("the run's view reads its own write in the run, and the instance is as it was", async () => {
+				const api = await load();
+				const inside = await throughView(api);
+				const twin = twinOf(name, how);
+				const plain = untouched(name);
+				expect(inside.isApi).toBe(false);
+				expect(inside.written).toEqual(twin.inside);
+				expect(inside.read).toEqual(twin.after);
+				const seen = await afterRun(api, name);
+				expect(seen.after).toEqual(plain.after);
+				expect(seen.viaSelf).toEqual(plain.after);
+				expect(seen.state).toEqual(plain.state);
+			});
 		});
 
 		describe.each(ELEMENTS)("%s", (name) => {

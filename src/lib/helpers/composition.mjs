@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T00:53:07-08:00 (1797929587)
+ *	@Last modified time: 2026-12-23T20:37:52-08:00 (1798087072)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -370,11 +370,15 @@ function layerMember(current, descriptor) {
  * const layer = layerOver(mod.default);
  * layer.extra = mod.extra; // held by the layer; mod.default is unchanged
  */
-function layerOver(underlying, members = [], hidden = []) {
+function layerOver(underlying, members = [], hidden = [], handOut = null, written = null) {
 	const added = new Map();
 	// `hidden` is an array, or the set another layer hides.
 	const removed = Arrays.isArray(hidden) ? setFrom(hidden) : setFrom(setToArray(hidden));
 	const bound = new Map();
+	// The members the run wrote itself, which are answered as they are.
+	const runs = written === null ? new Set() : setFrom(setToArray(written));
+	// What a call answers is at no path of its own: the run is always handed its own view of it.
+	const handOutResult = (result) => (handOut === null ? result : handOut(result, true));
 	const isArray = Arrays.isArray(underlying);
 	const isCallable = typeof underlying === "function";
 	const forwards = (key) => !MapMethods.has(added, key) && !SetMethods.has(removed, key);
@@ -387,7 +391,7 @@ function layerOver(underlying, members = [], hidden = []) {
 		if (typeof value !== "function" || isApiNode(value)) return value;
 		const cached = MapMethods.get(bound, key);
 		if (cached?.original === value) return cached.fn;
-		const fn = new NativeProxy(value, { apply: (method, _receiver, args) => Reflect.apply(method, underlying, args) });
+		const fn = new NativeProxy(value, { apply: (method, _receiver, args) => handOutResult(Reflect.apply(method, underlying, args)) });
 		MapMethods.set(bound, key, { original: value, fn });
 		WeakMapMethods.set(BOUND_ORIGINALS, fn, value);
 		return fn;
@@ -420,27 +424,51 @@ function layerOver(underlying, members = [], hidden = []) {
 		const ofEntry = ofList[ofIndex],
 			key = ofEntry[0],
 			descriptor = ofEntry[1];
-		hold(key, layerMember(undefined, descriptor), descriptor.configurable === false);
+		hold(
+			key,
+			layerMember(
+				undefined,
+				handOut !== null && "value" in descriptor && descriptor.configurable === false
+					? { __proto__: null, ...descriptor, value: handOut(descriptor.value) }
+					: descriptor
+			),
+			descriptor.configurable === false
+		);
 	}
 	const layerHandler = {
 		__proto__: null,
 		get(_shell, key, receiver) {
-			if (!MapMethods.has(added, key)) return forwards(key) ? read(key) : undefined;
+			// With `handOut`, every value the layer answers is the run's own view of it: a member one step
+			// inside what the layer holds is read as the run reads it, not as the value holds it now (#2017).
+			const out = (value) =>
+				handOut === null ? value : handOut(value, !MapMethods.has(added, key) && !Reflect.getOwnPropertyDescriptor(underlying, key));
+			if (!MapMethods.has(added, key)) return forwards(key) ? out(read(key)) : undefined;
 			const member = MapMethods.get(added, key);
 			// An accessor member runs on the layer, as a getter on an object runs on that object.
-			if (!("value" in member)) return member.get ? Reflect.apply(member.get, receiver, []) : undefined;
-			return member.value;
+			if (!("value" in member)) return member.get ? out(Reflect.apply(member.get, receiver, [])) : undefined;
+			return SetMethods.has(runs, key) ? member.value : out(member.value);
 		},
 		has: (_shell, key) => MapMethods.has(added, key) || (forwards(key) && Reflect.has(underlying, key)),
 		set(_shell, key, value, receiver) {
 			// A member the value itself holds and the layer does not is the value's: a write to it reaches
 			// the value, as a write to the value would, so its methods and getters see it. The build never
 			// writes this way; it composes members onto a layer by definition (see `holdMember`).
-			if (forwards(key) && Reflect.has(underlying, key)) return Reflect.set(underlying, key, value, underlying);
+			if (handOut === null && forwards(key) && Reflect.has(underlying, key)) return Reflect.set(underlying, key, value, underlying);
 			// An array's element is the array's too, a new one included: written to the array, its `length`
 			// grows as it would on the array itself (#585 review).
-			if (isArray && forwards(key) && isArrayIndex(key)) return Reflect.set(underlying, key, value, underlying);
+			if (handOut === null && isArray && forwards(key) && isArrayIndex(key)) return Reflect.set(underlying, key, value, underlying);
+			// The run's copy never forwards a write to the value it was made for (#2017): the write lands on
+			// the layer, and a member the value holds read-only as its own is refused, as a write to the
+			// value's own would be. An accessor's setter is the value's code writing the value, so a write
+			// through the copy takes the member instead of running it.
+			if (handOut !== null) {
+				let held;
+				for (let o = underlying; o !== null && held === undefined; o = Reflect.getPrototypeOf(o))
+					held = Reflect.getOwnPropertyDescriptor(o, key);
+				if (held !== undefined && forwards(key) && ("value" in held ? held.writable === false : held.set === undefined)) return false;
+			}
 			const member = MapMethods.get(added, key);
+			if (handOut !== null && (!member || ("value" in member && member.writable))) SetMethods.add(runs, key);
 			if (member && !("value" in member)) {
 				if (!member.set) return false;
 				Reflect.apply(member.set, receiver, [value]);
@@ -461,6 +489,7 @@ function layerOver(underlying, members = [], hidden = []) {
 			return true;
 		},
 		defineProperty(_shell, key, descriptor) {
+			if (handOut !== null && "value" in descriptor) SetMethods.add(runs, key);
 			// The shell's fixed key (an array's `length`) takes only what the array's own would: a data
 			// value, staying non-configurable and non-enumerable.
 			// It also stays writable: the shell holds it writable, and a non-configurable key may not be
@@ -509,7 +538,12 @@ function layerOver(underlying, members = [], hidden = []) {
 			if (MapMethods.has(added, key) && ArrayMethods.includes(shellFixedKeys, key)) {
 				return { __proto__: null, value: MapMethods.get(added, key).value, writable: true, enumerable: false, configurable: false };
 			}
-			if (MapMethods.has(added, key)) return { ...MapMethods.get(added, key) };
+			if (MapMethods.has(added, key)) {
+				const m = MapMethods.get(added, key);
+				return handOut !== null && "value" in m && !SetMethods.has(runs, key)
+					? { __proto__: null, ...m, value: handOut(m.value) }
+					: { ...m };
+			}
 			if (!forwards(key)) return undefined;
 			const descriptor = Reflect.getOwnPropertyDescriptor(underlying, key);
 			if (!descriptor) return undefined;
@@ -517,7 +551,12 @@ function layerOver(underlying, members = [], hidden = []) {
 			// reports the value's member in that same form. Every other member is
 			// reported configurable, as the shell, which does not hold it, requires.
 			if (ArrayMethods.includes(shellFixedKeys, key)) return { __proto__: null, ...descriptor, configurable: false, writable: true };
-			return { __proto__: null, ...descriptor, configurable: true };
+			return {
+				__proto__: null,
+				...descriptor,
+				...(handOut !== null && "value" in descriptor ? { value: handOut(read(key)) } : {}),
+				configurable: true
+			};
 		},
 		ownKeys: () =>
 			setToArray(
@@ -537,7 +576,7 @@ function layerOver(underlying, members = [], hidden = []) {
 		// non-extensible shell would forbid, so it stays extensible: sealing it is refused.
 		preventExtensions: () => false,
 		...(isCallable && {
-			apply: (_shell, thisArg, args) => Reflect.apply(underlying, thisArg, args),
+			apply: (_shell, thisArg, args) => handOutResult(Reflect.apply(underlying, thisArg, args)),
 			construct: (_shell, args, newTarget) => Reflect.construct(underlying, args, newTarget === layer ? underlying : newTarget)
 		})
 	};
@@ -546,7 +585,7 @@ function layerOver(underlying, members = [], hidden = []) {
 	const layer = !standsForData(underlying)
 		? new NativeProxy(shell, layerHandler)
 		: enrollFront(shell, layerHandler, () => objectRoute({ raw: () => underlying }));
-	WeakMapMethods.set(LAYERS, layer, { underlying, added, removed });
+	WeakMapMethods.set(LAYERS, layer, { underlying, added, removed, handOut, runs });
 	return layer;
 }
 
@@ -594,6 +633,12 @@ function runtime_holdsMember(value, key) {
  * @param {object} [options={}] - Options.
  * @param {boolean} [options.addsMembers=false] - True when named exports will be added to the result,
  *   so a function, an array or a class instance needs a layer as well.
+ * @param {function(*): *} [options.handOut=null] - For a copied layer that stands for a run's own view of the
+ *   value (a run's tree's copy of a mount, #2017): every value the copy answers is handed out through it (the
+ *   run's own hand-out, `handOutRaw`), so a read one step inside what the copy holds answers the run's view of
+ *   it, and a write made through the copy lands on the copy instead of reaching the value — no member the value
+ *   holds is forwarded to. Null keeps the copy forwarding every member the layer does not hold, as any other
+ *   copy does.
  * @returns {unknown} A copy, a layer, or `value` itself.
  * @package
  *
@@ -601,22 +646,24 @@ function runtime_holdsMember(value, key) {
  * const moduleContent = copyForComposition(mod.default, { addsMembers: true });
  * moduleContent.extra = mod.extra; // mod.default is unchanged
  */
-export function copyForComposition(value, { addsMembers = false } = {}) {
+export function copyForComposition(value, { addsMembers = false, handOut = null } = {}) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 	// A layer is copied as a fresh layer over the same value, holding what the layer holds and hiding what
 	// it hides: layering the layer itself would bury its members a level down, where only its traps could
-	// reach them.
+	// reach them. With `handOut`, the copy answers through the run's own hand-out and takes the writes made
+	// through it, so nothing of the run's reaches the value the layer is over.
 	const layered = WeakMapMethods.get(LAYERS, value);
-	if (layered)
-		return layerOver(
-			layered.underlying,
-			mapList(mapEntriesToArray(layered.added), (entry1) => {
-				const key = entry1[0],
-					member = entry1[1];
-				return [key, { ...member }];
-			}),
-			layered.removed
-		);
+	if (layered) {
+		// The copy holds the layer's own members as its own, each as it stands (the values answered through
+		// `handOut` at a read, so a member's value is the run's view of it, as of the run's start): the write
+		// state is the copy's, so a write made through the copy never reaches the layer's own member on the
+		// value's side, and a member the copy took is read as the value held it when the copy was made.
+		const members = mapList(mapEntriesToArray(layered.added), (entry1) => [entry1[0], { __proto__: null, ...entry1[1] }]);
+		// A copy of a run's layer is that run's too: the node holding it is built from a copy.
+		return handOut === null && layered.handOut !== null
+			? layerOver(layered.underlying, members, layered.removed, layered.handOut, layered.runs)
+			: layerOver(layered.underlying, members, layered.removed, handOut);
+	}
 	if (util.types.isProxy(value)) {
 		// A proxy revoked after it was held answers nothing (#2001): no layer is laid over it, and it is kept
 		// as itself — every ask of it throws, as plain JavaScript's does, and the print decides revocation by
@@ -687,7 +734,9 @@ export function layerOnto(layered, underlying) {
 					return [key, { ...member }];
 				})
 			: [],
-		prior?.removed ?? []
+		prior?.removed ?? [],
+		prior?.handOut ?? null,
+		prior?.runs ?? null
 	);
 }
 
@@ -715,7 +764,9 @@ export function relayer(layered, members) {
 			const key = entry3[0];
 			return (prior == null ? undefined : MapMethods.has(prior.added, key)) || !Reflect.getOwnPropertyDescriptor(underlying, key);
 		}),
-		prior?.removed ?? []
+		prior?.removed ?? [],
+		prior?.handOut ?? null,
+		prior?.runs ?? null
 	);
 }
 
