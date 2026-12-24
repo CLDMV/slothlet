@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-23T19:57:26-08:00 (1798084646)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -107,6 +107,8 @@ import {
 	handOutRaw,
 	handOutSettled,
 	noteHandedIn,
+	copyVersionAt,
+	heldCopy,
 	ownCopy,
 	rawBehind,
 	builtinOrigin,
@@ -4061,6 +4063,43 @@ function sameSnapshotMember(live, held) {
 }
 
 /**
+ * What a node of an outer run's own tree held when a run opened in that run started, where the run's copy of the
+ * object the node fronts has changed since, through this node or another over the same object: the members the copy
+ * held then, as the node holds them where it holds the same, without the ones the copy has got since.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {object|null} saved - The node's own saved version, when it has one.
+ * @param {object} content - What the copy held then.
+ * @param {object} now - The copy.
+ * @returns {object} The content.
+ * @private
+ */
+function withCopyContent(wrapper, saved, content, now) {
+	const version = saved ?? captureNode(wrapper);
+	const members = new Map();
+	for (let index = 0, list = mapEntriesToArray(version.members); index < list.length; index++)
+		MapMethods.set(members, list[index][0], list[index][1]);
+	for (let index = 0, keys = Reflect.ownKeys(content); index < keys.length; index++) {
+		const then = Reflect.getOwnPropertyDescriptor(content, keys[index]);
+		const held = MapMethods.get(members, keys[index]);
+		if (
+			!("value" in then) ||
+			(held !== undefined && "value" in held && (Objects.is(held.value, then.value) || sameSnapshotMember(held.value, then.value)))
+		)
+			continue;
+		MapMethods.set(members, keys[index], {
+			__proto__: null,
+			value: then.value,
+			enumerable: then.enumerable,
+			writable: then.writable,
+			configurable: then.configurable
+		});
+	}
+	for (let index = 0, keys = Reflect.ownKeys(now); index < keys.length; index++)
+		if (Reflect.getOwnPropertyDescriptor(content, keys[index]) === undefined) MapMethods.delete(members, keys[index]);
+	return { ...version, members, extensible: version.extensible || Reflect.isExtensible(content) };
+}
+
+/**
  * The content a node had when a run started, when the instance has changed it since (see {@link captureNode}),
  * or null when the node is as it was.
  * @param {*} node - The node, as the run's view reads through it.
@@ -4609,7 +4648,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		for (let at = snap; at.parent !== null; at = at.parent) {
 			if (at.parent !== owner) continue;
 			const held = versionAt(owner, wrapper, at.start);
-			return held === CURRENT ? null : held;
+			const saved = held === CURRENT ? null : held;
+			const object = moduleObjectOf(wrapper);
+			const copy = object === null ? null : heldCopy(owner, object);
+			if (copy === null) return saved;
+			const content = copyVersionAt(owner, copy, at.start);
+			// The run made its copy after this run started: what the object held then is what the node held.
+			if (content === undefined) return saved ?? captureNode(wrapper);
+			if (content === copy && saved === null) return null;
+			return withCopyContent(wrapper, saved, content, copy);
 		}
 		return undefined;
 	};
@@ -4679,8 +4726,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return wrapper;
 		}
 		const identity = nodeIdentity(node);
-		if (run.reached.size === 0) return identity;
-		if (run.waiting.size !== 0) settleMarks();
+		if (MapMethods.size(run.reached) === 0) return identity;
+		if (MapMethods.size(run.waiting) !== 0) settleMarks();
 		const known = WeakMapMethods.get(run.marks, identity);
 		if (known !== undefined) return known;
 		// The node the run reads at a path it reached before the load, where the host reloaded or replaced the file since:
@@ -4830,6 +4877,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	const referenceView = (node, isHost) => {
 		const path = referencePathOf(node);
 		if (path === undefined) return undefined;
+		// A node the run made itself is held by no run above: the run's own view of it is the one every way to it reads.
+		if (WeakSetMethods.has(run.local, node)) return viewAt(splitText(path, "."), node, true, isHost);
 		const above = run.parent === null || run.parent === undefined ? node : (run.parent.nodeView(node) ?? node);
 		return viewAt(splitText(path, "."), above, false, isHost);
 	};
@@ -5539,8 +5588,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					const at = ArrayMethods.join(concatLists(parts, [String(prop)]), ".");
 					const wrapper = nodeWrapperOf(unwrapSelfView(value));
 					const ownNode = wrapper?.____slothletInternal?.apiPath === at && instanceNodeAt(slothlet, at) !== wrapper;
+					// It is the run's own at any other key the run stores it under as well (see referenceView).
+					if (ownNode && isApiNode(value)) WeakSetMethods.add(run.local, value);
 					const node = ownNode ? undefined : referenceNodeOf(value);
 					if (node !== undefined) return referenceView(node, host) ?? viewAt(concatLists(parts, [prop]), node, false, host);
+				}
+				// A node the run made, held at another place too, reads as the run's one view of it, at the node's own path: a
+				// member below it is then the same node whichever way it is reached.
+				if (WeakSetMethods.has(run.local, value) && isApiNode(value)) {
+					const own = referenceView(value, host);
+					if (own !== undefined) return own;
 				}
 				// A member that is the node itself, or a node above it, answers the view the reader came through (#1304).
 				const onPath = viewOnPath(parts, value, host);
