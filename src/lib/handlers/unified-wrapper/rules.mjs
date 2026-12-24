@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:44:35-08:00 (1798040675)
+ *	@Last modified time: 2026-12-23T22:17:34-08:00 (1798093054)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -734,31 +734,41 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		// #1483), whoever deleted it — a module or the host — as a delete at the root does: nothing is left to own,
 		// so a module no longer reads what someone else puts where its creation was, and whoever creates the member
 		// anew creates it as their own.
+		// A full-isolation run's change is kept by the run, not made on the node (see takeRunWrite): so is the record.
+		const forRun = runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper && runShared.RUN_WRITE.prop === prop;
 		if (valueOf === null) {
+			if (forRun && apiManager.createdOnly(parts)) runShared.RUN_WRITE.created = null;
 			const removed = FunctionMethods.apply(trap, undefined, args);
-			if (removed) apiManager.forgetCreated(parts);
+			if (removed && !forRun) apiManager.forgetCreated(parts);
 			return removed;
 		}
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
 		if (writer === null) return FunctionMethods.apply(trap, undefined, args);
-		// An accessor defined on the node stores no value: it is read by running its getter, which no gate checks, and
-		// nothing is created for anyone to own.
 		const stored = valueOf(args);
-		if (stored === NO_STORED_VALUE) return FunctionMethods.apply(trap, undefined, args);
+		// A definition that names no value and no accessor (`{ enumerable: false }`) holds no member to own. An
+		// accessor defined on the node stores no value, but it is a member the writer creates: the words give it to
+		// the writer (#1736), its halves decided for who calls them as a created function's are.
+		if (stored === NO_STORED_VALUE && !("get" in args[2] || "set" in args[2])) return FunctionMethods.apply(trap, undefined, args);
 		// The node loads first, as the trap would load it, so what it already holds is known and adopted as its own.
 		if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
 		const placed = apiManager.writeOwnerOf(parts, writer);
 		if (placed === null) return FunctionMethods.apply(trap, undefined, args);
 		const priorOwner = internal.adoptOwner;
 		internal.adoptOwner = placed.owner;
+		if (forRun && placed.created) runShared.RUN_WRITE.created = placed.owner;
 		let written;
 		try {
 			written = FunctionMethods.apply(trap, undefined, args);
 		} finally {
 			internal.adoptOwner = priorOwner;
 		}
-		if (written && placed.created) apiManager.recordCreated(parts, placed.owner, stored);
+		if (written && placed.created && !forRun) apiManager.recordCreated(parts, placed.owner, stored);
+		// An accessor stands on no node of its own: its halves carry the member's path with them, so a half run
+		// anywhere is judged at the member's path, where the record of it stands (#1736). An accessor definition on a
+		// member that is a creation notes its halves, whoever's write defined them; a value write notes nothing.
+		if (written && !forRun && stored === NO_STORED_VALUE && apiManager.createdOwnerOf(ArrayMethods.join(parts, ".")) !== null)
+			apiManager.noteCreatedAccessor(parts, args[2]);
 		return written;
 	};
 }
@@ -2397,6 +2407,8 @@ function callerCouldBeRefused(wrapper, permissionManager, targetPath, callArgs, 
  *   resolved and the store it resolved it on, so the call can be entered with it instead of reading it again.
  * @param {{store: object|null, identity: object}|null} [preResolved=null] - A caller identity resolved for this
  *   call before an await (see applyWithEntry), enforced instead of reading the identity again.
+ * @param {string|null} [targetOverride=null] - The api path the call is decided at, when it is not the wrapper's own:
+ *   a member a module created on the node is decided at the member's path, where the record of it stands (#1736).
  * @returns {Promise<void>|undefined} `undefined` when the gate was decided synchronously; a Promise
  *   when `promote` is set and a required principal is stale — it resolves once the principals are
  *   current and the call is allowed, and rejects with PERMISSION_DENIED otherwise.
@@ -2405,11 +2417,20 @@ function callerCouldBeRefused(wrapper, permissionManager, targetPath, callArgs, 
  * @throws {SlothletError} PERMISSION_DENIED when the call/construct is denied by a rule.
  * @private
  */
-function enforcePermission(wrapper, callArgs, promote = false, kept = null, resolved = null, preResolved = null, thisArg = undefined) {
+function enforcePermission(
+	wrapper,
+	callArgs,
+	promote = false,
+	kept = null,
+	resolved = null,
+	preResolved = null,
+	thisArg = undefined,
+	targetOverride = null
+) {
 	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
 	if (!permissionManager || !permissionManager.isEnabled()) return;
 
-	const targetPath = wrapper.____slothletInternal.apiPath;
+	const targetPath = targetOverride ?? wrapper.____slothletInternal.apiPath;
 	// #455: resource-scoped gate metadata — the call's own args + the concrete target path — forwarded
 	// to any function condition on a matching rule as its second argument.
 	const callMeta = { args: callArgs, target: targetPath };
@@ -3418,13 +3439,21 @@ export function RulesLayer(Base) {
 			 * @param {*} thisArg - Its receiver.
 			 * @param {Array<*>} args - Its arguments.
 			 * @param {boolean} [attribute=true] - Hand what it returns back as the module's (see {@link attributeResult}).
+			 * @param {string|null} [createdPath=null] - The member's api path when the accessor is a member a module created
+			 *   on the node, else null: the reader is then judged at the member's path, where the record of it stands
+			 *   (#1736), not at the node's.
 			 * @returns {*} What it returned.
 			 * @throws {SlothletError} PERMISSION_DENIED when who is reading cannot be told.
 			 * @private
 			 */
-			___runAccessor(accessor, thisArg, args, attribute = true) {
+			___runAccessor(accessor, thisArg, args, attribute = true, createdPath = null) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
+				// A half a module stored as a member it created on the node carries the member's path with it
+				// ({@link ApiManager#noteCreatedAccessor}): the reader is judged at the member's path, where the record
+				// of it stands, and not at the node's, so its creator's owner grant answers it there (#1736).
+				if (createdPath === null)
+					createdPath = wrapper.____slothlet.handlers.apiManager?.createdAccessorPathOf(wrapper.____slothlet, accessor) ?? null;
 				const contextManager = wrapper.____slothlet.contextManager;
 				if (!contextManager?.runInContext || !wrapper.____slothlet.instanceID) {
 					return wrapper.____slothlet._borrowers !== 0
@@ -3451,10 +3480,12 @@ export function RulesLayer(Base) {
 				// framework's own (see {@link asBookRead}) runs in no caller's context by design (#597): the walk that made it
 				// is not a call by an unknown caller, so its own accessor run is not gated. A caller a suspended flow names
 				// stays checked, as does the code the accessor itself runs (its own reads resolve it and are gated as its).
+				// A member a module created on the node is judged at the member's path, where the record of it stands, not at
+				// the node's: the reader meets the member's rules, and its creator's owner grant answers it there (#1736).
 				const bookRead = bookReadDepth > 0 && !reader?.unresolved && !reader?.currentWrapper;
 				if (!bookRead) {
-					if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
-					else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
+					if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept, null, null, undefined, createdPath);
+					else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args, createdPath);
 				}
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
 				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
@@ -3463,20 +3494,23 @@ export function RulesLayer(Base) {
 
 			/**
 			 * Check a reader whose read is completed on its behalf (see {@link accessorReader}) may call the node whose accessor
-			 * the read runs, and every call of the ceiling it read under (#597).
+			 * the read runs, and every call of the ceiling it read under (#597). A member a module created on the node is
+			 * judged at the member's path, where the record of it stands (#1736).
 			 * @param {object} wrapper - The node's wrapper.
 			 * @param {object} reader - The reader's identity snapshot.
 			 * @param {Array<*>} args - The accessor's arguments.
+			 * @param {string|null} [createdPath=null] - The member's api path when the accessor is a member a module created
+			 *   there, else null.
 			 * @returns {void}
 			 * @throws {SlothletError} PERMISSION_DENIED when it may not.
 			 * @private
 			 */
-			___enforceAccessorReader(reader, args) {
+			___enforceAccessorReader(reader, args, createdPath = null) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
 				const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
 				if (!permissionManager?.isEnabled()) return;
-				const targetPath = wrapper.____slothletInternal.apiPath;
+				const targetPath = createdPath ?? wrapper.____slothletInternal.apiPath;
 				const runtimeContext = reader.context ?? null;
 				for (let ofIndex = 0, ofList = concatLists([reader.currentWrapper], identityCeilings(reader)); ofIndex < ofList.length; ofIndex++) {
 					const caller = ofList[ofIndex];
