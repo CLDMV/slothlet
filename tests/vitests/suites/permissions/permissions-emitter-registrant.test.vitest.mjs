@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T03:57:29-08:00 (1798113449)
+ *	@Last modified time: 2026-12-24T04:34:44-08:00 (1798115684)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,6 +27,7 @@ import os from "node:os";
 import path from "node:path";
 import { AsyncResource } from "node:async_hooks";
 import { on as eventsOn, once } from "node:events";
+import vm from "node:vm";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
@@ -455,6 +456,8 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 	});
 
 	it("a node a module's code queues from the host's listener is refused", async () => {
+		// The live runtime carries a job queued inside the host's flow as the host's own.
+		if (live) return;
 		await on(GUEST_DENIED);
 		const queue = await api.guest.g.giveQueue();
 		const { queueNode } = await dataModule("export const queueNode=(a)=>queueMicrotask(a.vault.box.record)");
@@ -520,6 +523,189 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 			break;
 		}
 		expect(delivered).toBe(1);
+	});
+
+	const METHODS = ["on", "once", "addListener", "prependListener", "prependOnceListener"];
+	const STATE_ROWS = METHODS.flatMap((method) => SHAPES.flatMap((shape) => ["cold", "warm"].map((state) => [method, shape, state])));
+
+	/** What one emit by `who` gets from a listener registered through `bus[shape][method]` on a fresh instance. */
+	const answered = async (method, shape, state, listener, who) => {
+		await on(GUEST_DENIED);
+		if (state === "warm") await api.bus[shape].listenerCount("evt");
+		await api.bus[shape][method]("evt", listener(api));
+		await settle();
+		out().length = 0;
+		if (who === "host") await api.bus[shape].emit("evt");
+		else await api.guest.g.emit(shape);
+		await arrived();
+		const got = out().splice(0);
+		await api.shutdown();
+		api = null;
+		return got;
+	};
+
+	it.each(STATE_ROWS)("the host registering with %s runs as the host: %s, %s", async (method, shape, state) => {
+		for (const who of ["host", "guest"]) expect(await answered(method, shape, state, hostListener, who), who).toEqual(["vault"]);
+	});
+
+	it.each(STATE_ROWS)("data: code the host registers with %s gets no standing: %s, %s", async (method, shape, state) => {
+		const { make } = await dataModule(
+			"export const make=(out)=>(a)=>async()=>{try{out.push(await a.vault.box.get())}catch(e){out.push(e?.code??String(e))}}"
+		);
+		for (const who of ["host", "guest"]) expect(await answered(method, shape, state, make(out()), who), who).toEqual([DENIED]);
+	});
+
+	it.each(["cold", "warm"])("an `on` a subclass overrides is the module's code, not a registering method: %s", async (state) => {
+		for (const [rules, answer] of [
+			[BUS_DENIED, DENIED],
+			[GUEST_DENIED, "vault"]
+		]) {
+			await on(rules);
+			if (state === "warm") await api.bus.over.listenerCount("evt");
+			await api.bus.over.on("evt", hostListener(api));
+			expect(await emitted("over"), state).toEqual(both(answer));
+			await api.shutdown();
+			api = null;
+		}
+	});
+
+	/** Code compiled under a name of Node's own, each way there is to choose a script's name. */
+	const BODY = "api.vault.box.record()";
+	const RENAMED = {
+		"eval with a sourceURL": async () => (0, eval)(`(api) => ${BODY}\n//# sourceURL=node:events`),
+		"a vm.Script filename": async () => new vm.Script(`(api) => ${BODY}`, { filename: "node:events" }).runInThisContext(),
+		"a vm.compileFunction filename": async () => vm.compileFunction(`return ${BODY}`, ["api"], { filename: "node:events" }),
+		"new Function with a sourceURL": async () => new Function("api", `return ${BODY}\n//# sourceURL=node:events`),
+		"a data: module with a sourceURL": async () =>
+			(await dataModule(encodeURIComponent(`export const run = (api) => ${BODY};\n//# sourceURL=node:events`))).run
+	};
+	const RENAMED_ROWS = Object.keys(RENAMED).flatMap((form) => SHAPES.map((shape) => [form, shape]));
+
+	it.each(RENAMED_ROWS)("code named as Node's own is not taken for it: %s, %s", async (form, shape) => {
+		const run = await RENAMED[form]();
+		for (const listener of [(a) => run.bind(null, a), (a) => () => run(a)]) {
+			await on(GUEST_DENIED);
+			await api.vault.box.get();
+			await api.bus[shape].on("evt", listener(api));
+			out().length = 0;
+			const thrown = await uncaught(() => api.bus[shape].emit("evt"));
+			expect(out()).toEqual([]);
+			expect(thrown.filter((code) => code !== DENIED)).toEqual([]);
+			await api.shutdown();
+			api = null;
+		}
+	});
+
+	/** How the guest, called from the host's listener, can have the vault's node run. */
+	const WAYS = [
+		"queueMicrotask",
+		"setTimeout",
+		"setImmediate",
+		"nextTick",
+		"then",
+		"promisify",
+		"queuedPromisify",
+		"callbackify",
+		"queuedCallbackify",
+		"once",
+		"emitCall",
+		"bound",
+		"queuedBound"
+	];
+
+	/** What runs and what is thrown when the host's listener calls what `give` hands out. */
+	const fromHostListener = async (give) => {
+		await on(GUEST_DENIED);
+		await api.vault.box.get();
+		const call = await give();
+		await api.bus.plain.on("evt", () => call());
+		out().length = 0;
+		const thrown = await uncaught(async () => {
+			await api.bus.plain.emit("evt");
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		});
+		return { ran: out().splice(0), thrown: thrown.filter((code) => code !== DENIED) };
+	};
+
+	it.each(WAYS)("guest code called from the host's listener gets no standing through %s", async (how) => {
+		const got = await fromHostListener(async () => {
+			const schedule = await api.guest.g.giveScheduler();
+			return () => schedule(how);
+		});
+		expect(got).toEqual({ ran: [], thrown: [] });
+	});
+
+	it("data: code called from the host's listener gets no standing through queueMicrotask", async () => {
+		const got = await fromHostListener(async () => {
+			const { queue } = await dataModule("export const queue=(a)=>queueMicrotask(a.vault.box.record)");
+			return () => queue(api);
+		});
+		expect(got).toEqual({ ran: [], thrown: [] });
+	});
+
+	it.each(["thenable", "getter", "proxy"])("a %s the guest emits runs as the guest's when the host's listener touches it", async (kind) => {
+		await on(GUEST_DENIED);
+		await api.vault.box.get();
+		const value = await api.guest.g.giveValue(kind);
+		const events = eventsOn(api.bus.plain, "evt");
+		await api.bus.plain.on("evt", async (sent) => {
+			try {
+				if (kind === "thenable") await sent;
+				else void sent.field;
+			} catch (error) {
+				expect(error?.code).toBe(DENIED);
+			}
+		});
+		out().length = 0;
+		const thrown = await uncaught(() => api.guest.g.emitValue("plain", value));
+		await events.return();
+		expect(out()).toEqual([]);
+		expect(thrown.filter((code) => code !== DENIED)).toEqual([]);
+	});
+
+	it.each(SHAPES)("events.once by the host is rejected by the error event: %s", async (shape) => {
+		await on(GUEST_DENIED);
+		const waiting = once(api.bus[shape], "evt").then(
+			() => "resolved",
+			(error) => error.message
+		);
+		await api.guest.g.emitError(shape);
+		expect(await waiting).toBe("emitted");
+		expect(await api.bus[shape].listenerCount("evt")).toBe(0);
+	});
+
+	it.each(SHAPES)("events.once by the host is rejected by its abort signal: %s", async (shape) => {
+		await on(GUEST_DENIED);
+		const controller = new AbortController();
+		const thrown = await uncaught(async () => {
+			const waiting = once(api.bus[shape], "evt", { signal: controller.signal }).then(
+				() => "resolved",
+				(error) => error.name
+			);
+			await settle();
+			controller.abort();
+			expect(await waiting).toBe("AbortError");
+		});
+		expect(thrown).toEqual([]);
+		expect(await api.bus[shape].listenerCount("evt")).toBe(0);
+	});
+
+	it.each(SHAPES)("events.on by the host ends by the error event and by its abort signal: %s", async (shape) => {
+		await on(GUEST_DENIED);
+		await api.bus[shape].listenerCount("evt");
+		const failing = eventsOn(api.bus[shape], "evt");
+		const failed = failing.next().catch((error) => error.message);
+		await api.guest.g.emitError(shape);
+		expect(await failed).toBe("emitted");
+		const controller = new AbortController();
+		const thrown = await uncaught(async () => {
+			const aborting = eventsOn(api.bus[shape], "evt", { signal: controller.signal });
+			const aborted = aborting.next().catch((error) => error.name);
+			controller.abort();
+			expect(await aborted).toBe("AbortError");
+		});
+		expect(thrown).toEqual([]);
+		expect(await api.bus[shape].listenerCount("evt")).toBe(0);
 	});
 
 	it("the async runtime holds no patch of the live runtime's", async () => {

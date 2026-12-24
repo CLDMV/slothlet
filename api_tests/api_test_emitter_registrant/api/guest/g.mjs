@@ -13,6 +13,9 @@
  *
  */
 
+import { AsyncResource } from "node:async_hooks";
+import { EventEmitter, once } from "node:events";
+import { callbackify, promisify } from "node:util";
 import { self } from "@cldmv/slothlet/runtime";
 import { makeListener, registerOn } from "../../lib/h.mjs";
 
@@ -84,6 +87,72 @@ export function inScope(resource, callback) {
 
 export function emit(shape) {
 	self.bus[shape].emit("evt");
+}
+
+export function emitValue(shape, value) {
+	self.bus[shape].emit("evt", value);
+}
+
+export function emitError(shape) {
+	self.bus[shape].emit("error", new Error("emitted"));
+}
+
+/** A function handed out that has the vault's node run by the way named. */
+export function giveScheduler() {
+	return function guestScheduler(how) {
+		const node = self.vault.box.record;
+		const own = new EventEmitter();
+		const ways = {
+			queueMicrotask: () => queueMicrotask(node),
+			setTimeout: () => setTimeout(node),
+			setImmediate: () => setImmediate(node),
+			nextTick: () => process.nextTick(node),
+			then: () => Promise.resolve().then(node),
+			promisify: () => promisify(node)(),
+			queuedPromisify: () => queueMicrotask(promisify(node)),
+			callbackify: () => callbackify(node)(() => {}),
+			queuedCallbackify: () => queueMicrotask(callbackify(node).bind(null, () => {})),
+			once: () => {
+				once(own, "x").then(node);
+				own.emit("x");
+			},
+			emitCall: () => {
+				own.on("x", node);
+				EventEmitter.prototype.emit.call(own, "x");
+			},
+			bound: () => AsyncResource.bind(node)(),
+			queuedBound: () => queueMicrotask(AsyncResource.bind(node))
+		};
+		return ways[how]();
+	};
+}
+
+/** Values whose code is the guest's: each runs the vault's node when touched. */
+export function giveValue(kind) {
+	const run = () => self.vault.box.record();
+	if (kind === "thenable")
+		return {
+			then(resolve) {
+				run();
+				resolve();
+			}
+		};
+	if (kind === "getter")
+		return {
+			get field() {
+				run();
+				return 1;
+			}
+		};
+	return new Proxy(
+		{},
+		{
+			get(_, key) {
+				if (key === "field") run();
+				return undefined;
+			}
+		}
+	);
 }
 
 export function regOwn(shape) {
