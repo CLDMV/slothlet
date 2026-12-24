@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:03:34-08:00 (1797710614)
+ *	@Last modified time: 2026-12-23T19:33:09-08:00 (1798083189)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -48,6 +48,21 @@ export async function readAt(segments, member, key) {
 		return await node[member][key];
 	} catch (error) {
 		return error.constructor.name;
+	}
+}
+
+/**
+ * Call a function the caller already holds, with the node as its receiver, as a held call does, and say what the
+ * call answers or was refused with.
+ * @param {Function} f - The function the caller holds.
+ * @param {*} node - The node the call runs with.
+ * @returns {Promise<{answer: *} | {refused: string}>} What the call answers, or the code it was refused with.
+ */
+export async function heldCall(f, node) {
+	try {
+		return { answer: await f.call(node) };
+	} catch (error) {
+		return { refused: error.code ?? error.constructor.name };
 	}
 }
 
