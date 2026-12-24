@@ -1193,7 +1193,11 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	}
 	// 3. What the language refuses: a key only the target holds (its inspect hook) is the target's own; a closed root takes
 	// no new key.
-	if (op === "define" && !hasOwn(api, prop) && hasOwn(target, prop)) return Reflect.defineProperty(target, prop, descriptor);
+	if (op === "define" && !hasOwn(api, prop) && hasOwn(target, prop)) {
+		const placed = Reflect.defineProperty(target, prop, descriptor);
+		if (placed) mirrorClosedSelfTarget(slothlet, target, prop, descriptor);
+		return placed;
+	}
 	if (!rootTakesKey(target, prop)) return false;
 	// 4. The node an object or function is held as, built once. A definition that fixes the value (read-only and
 	// non-configurable) is not wrapped: the language requires the root to hand that value out as defined. A fixed
@@ -1298,7 +1302,9 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 			// definition names it: the engine compares what the target holds against it, so the target holds the
 			// host's own halves, and the host's redefinition of the member answers like plain JavaScript (#1921).
 			const shell = rootShellDescriptor({ __proto__: null, ...held, configurable: false }, slothlet, prop, target);
-			if (!Reflect.defineProperty(target, prop, shellHoldingNamed(shell, change.descriptor))) return false;
+			const placed = shellHoldingNamed(shell, change.descriptor);
+			if (!Reflect.defineProperty(target, prop, placed)) return false;
+			mirrorClosedSelfTarget(slothlet, target, prop, placed);
 		} else if (!held.configurable || !Reflect.isExtensible(target)) {
 			// A definition a full-isolation run with a tree of its own is making is the run tree's: the tree shares the
 			// root proxy and its target with the instance, and the member must not be fixed on the instance's target,
@@ -1306,7 +1312,11 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 			// through their own shells (see `fixOnShell` in run), and the root describes a member of the tree it reads
 			// as configurable (see `getOwnPropertyDescriptor`).
 			const shell = rootShellDescriptor(held, slothlet, prop, target);
-			if (!slothlet._readsRunTree() && !Reflect.defineProperty(target, prop, shellHoldingNamed(shell, change.descriptor))) return false;
+			if (!slothlet._readsRunTree()) {
+				const placed = shellHoldingNamed(shell, change.descriptor);
+				if (!Reflect.defineProperty(target, prop, placed)) return false;
+				mirrorClosedSelfTarget(slothlet, target, prop, placed);
+			}
 		}
 	}
 	// 8. The created-member record and the reload record.
@@ -1383,7 +1393,11 @@ function deleteRootMember(slothlet, target, api, prop) {
 		// so the delete answers true and the hook goes with it; seal and freeze pin the hook, so the
 		// delete is refused — the false a plain object's own pinned member answers, and a strict delete
 		// throws the language's own refusal (#1342).
-		if (!Reflect.isExtensible(target)) return Reflect.deleteProperty(target, prop);
+		if (!Reflect.isExtensible(target)) {
+			const removed = Reflect.deleteProperty(target, prop);
+			if (removed) mirrorClosedSelfTarget(slothlet, target, prop, undefined);
+			return removed;
+		}
 		const ownHook = Reflect.getOwnPropertyDescriptor(target, prop);
 		// One the target holds fixed — a hook defined on it with configurable: false, the framework's own
 		// among them once the root is closed — refuses the delete, as the plain object does (#1342).
@@ -1398,7 +1412,9 @@ function deleteRootMember(slothlet, target, api, prop) {
 		return true;
 	}
 	if (!held && Reflect.isExtensible(target)) return true;
-	return Reflect.deleteProperty(target, prop);
+	const removed = Reflect.deleteProperty(target, prop);
+	if (removed) mirrorClosedSelfTarget(slothlet, target, prop, undefined);
+	return removed;
 }
 
 /**
@@ -1538,6 +1554,35 @@ function rootClosedSelfTarget(slothlet, target) {
 	Reflect.preventExtensions(own);
 	WeakMapMethods.set(ROOT_CLOSED_TARGETS, target, own);
 	return own;
+}
+
+/**
+ * Write onto the closed `self`'s own target what the root target just took (see {@link rootClosedSelfTarget}): the
+ * copy is taken as the root closes, and the closings the language makes after it — `Object.seal` and `Object.freeze`
+ * define every member non-configurable only once `preventExtensions` answered, and a delete on a closed target — land
+ * on the root target then, where the closed form must follow or its descriptions would report what the root no longer
+ * holds (#1921). An accessor's halves are stood in as the copy's are (see {@link rootAccessorHalf}); a data member's
+ * shell is taken as the root target holds it.
+ * @param {object} slothlet - The instance.
+ * @param {object|Function} target - The root proxy's target the copy was taken of.
+ * @param {string|symbol} prop - The member.
+ * @param {PropertyDescriptor|undefined} shell - What the root target now holds, or `undefined` to take the member away.
+ * @returns {void}
+ * @private
+ */
+function mirrorClosedSelfTarget(slothlet, target, prop, shell) {
+	const own = WeakMapMethods.get(ROOT_CLOSED_TARGETS, target);
+	if (own === undefined) return;
+	if (shell === undefined) {
+		Reflect.deleteProperty(own, prop);
+		return;
+	}
+	const held = { __proto__: null, ...shell };
+	if (!("value" in held)) {
+		if (typeof held.get === "function") held.get = rootAccessorHalf(slothlet, prop, held.get, "get");
+		if (typeof held.set === "function") held.set = rootAccessorHalf(slothlet, prop, held.set, "set");
+	}
+	Reflect.defineProperty(own, prop, held);
 }
 
 /**
