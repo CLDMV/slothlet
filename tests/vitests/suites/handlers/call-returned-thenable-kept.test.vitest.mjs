@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T16:58:00-08:00 (1798073880)
+ *	@Last modified time: 2026-12-23T18:00:00-08:00 (1798077600)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -38,6 +38,7 @@
  */
 
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
@@ -256,6 +257,12 @@ describe.each(getMatrixConfigs({}))("call-returned thenable kept (#1369): Config
 		await drive;
 		expect(order).toEqual(["after-call", "read-then", "then"]);
 	});
+
+	// With a hook on the api every hand-out is a view of its own: the held thenable's identity is kept only without.
+	it.skipIf(config.hook?.enabled)("a thenable the leaf holds comes back as itself on every call", async () => {
+		await load();
+		expect(api.q.heldThenable()).toBe(api.q.heldThenable());
+	});
 });
 
 // With the permission system on, `precise` wraps what a leaf hands out (a Proxy export, a class instance)
@@ -295,11 +302,6 @@ describe.each(
 	it("a returned class instance comes back as itself", async () => {
 		await load();
 		expect(api.q.heldInstance()).toBe(api.q.heldInstance());
-	});
-
-	it("a thenable the leaf holds comes back as itself on every call", async () => {
-		await load();
-		expect(api.q.heldThenable()).toBe(api.q.heldThenable());
 	});
 });
 
@@ -616,26 +618,86 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			expect(await made).toBe(1);
 		});
 
-		it("a thenable an around hook returns in place of the target's, frozen after the call, settles with its own then", async () => {
+		it.each(HOOK_KINDS)(
+			"fires the after and always hooks once, at the await, for a hand-out frozen after the call, with a %s hook",
+			async (_kind, hook) => {
+				await load();
+				const fired = [];
+				api.slothlet.hook.on("q.value:after", () => {
+					fired.push("after");
+				});
+				api.slothlet.hook.on("q.value:always", () => {
+					fired.push("always");
+				});
+				hook("q.value");
+				const made = api.q.value(1);
+				Object.freeze(made);
+				expect(await made).toBe(1);
+				expect(fired).toEqual(["after", "always"]);
+			}
+		);
+
+		it.each(HOOK_KINDS)("freezing a hand-out freezes the object, and its then stays one function, with a %s hook", async (_kind, hook) => {
 			await load();
-			const later = {
-				then(onFulfilled) {
-					return onFulfilled("later");
-				}
-			};
-			api.slothlet.hook.on("q.value:around", ({ next }) => {
-				next();
-				return {
-					then(onFulfilled) {
-						onFulfilled("own");
-						return later;
-					}
-				};
-			});
+			hook("q.value");
 			const made = api.q.value(1);
+			expect(Object.isFrozen(made)).toBe(false);
 			Object.freeze(made);
-			expect(await made).toBe("own");
+			expect(Object.isFrozen(made)).toBe(true);
+			expect(made.then).toBe(made.then);
+			expect(await made).toBe(1);
 		});
+
+		it.each(HOOK_KINDS)(
+			"two reads of a hand-out's then answer one function, and a replaced then another, with a %s hook",
+			async (_kind, hook) => {
+				await load();
+				hook("q.value");
+				hook("q.heldThenable");
+				const made = api.q.value(1);
+				const first = made.then;
+				expect(made.then).toBe(first);
+				made.then = (resolve) => resolve("replaced");
+				const second = made.then;
+				expect(second).not.toBe(first);
+				expect(made.then).toBe(second);
+				expect(await made).toBe("replaced");
+				// The function belongs to the hand-out: two hand-outs of one object answer their own.
+				expect(api.q.heldThenable().then === api.q.heldThenable().then).toBe(false);
+			}
+		);
+
+		it.each(HOOK_KINDS)(
+			"a hand-out closed by its module answers for its keys as the plain object does after a delete, with a %s hook",
+			async (_kind, hook) => {
+				await load();
+				hook("q.closable");
+				const plain = await import(pathToFileURL(path.join(FIXTURE, "q.mjs")).href);
+				const questions = [
+					(made) => "b" in made,
+					(made) => Object.getOwnPropertyDescriptor(made, "b"),
+					(made) => Reflect.ownKeys(made),
+					(made) => Object.keys(made),
+					(made) => Object.keys({ ...made }),
+					(made) => JSON.stringify(made)
+				];
+				const drops = [(made) => made.drop("b"), (made) => delete made.b];
+				for (const listedBefore of [false, true]) {
+					for (const drop of drops) {
+						for (const question of questions) {
+							const answers = (make) => {
+								const made = make();
+								made.close();
+								if (listedBefore) Reflect.ownKeys(made);
+								drop(made);
+								return [question(made), Reflect.ownKeys(made), Object.isExtensible(made)];
+							};
+							expect(answers(() => api.q.closable())).toEqual(answers(() => plain.closable()));
+						}
+					}
+				}
+			}
+		);
 
 		it.each(HOOK_KINDS)("a then that throws before it settles throws from the caller's then call, with a %s hook", async (_kind, hook) => {
 			await load();
