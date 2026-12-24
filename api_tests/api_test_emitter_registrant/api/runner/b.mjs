@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T03:21:44-08:00 (1798111304)
+ *	@Last modified time: 2026-12-24T03:57:29-08:00 (1798113449)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,4 +15,8 @@
 
 export function run(fn) {
 	return fn();
+}
+
+export function read(box) {
+	return box.value;
 }

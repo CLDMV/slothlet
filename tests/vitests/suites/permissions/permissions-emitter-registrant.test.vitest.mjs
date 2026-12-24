@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T03:54:51-08:00 (1798113291)
+ *	@Last modified time: 2026-12-24T03:57:29-08:00 (1798113449)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -479,6 +479,40 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 		});
 		expect(thrown).toEqual([]);
 		expect(out()).toEqual(["vault"]);
+	});
+
+	it("a module's getter read while the host's queued call is applied stays the module's", async () => {
+		await on(GUEST_DENIED);
+		const box = await api.guest.g.giveBox();
+		const answers = [];
+		await api.bus.plain.on("evt", async () => {
+			answers.push(await api.runner.b.read(box), await api.vault.box.get());
+		});
+		await api.bus.plain.emit("evt");
+		await settle();
+		expect(answers).toEqual([DENIED, "vault"]);
+	});
+
+	it.each(SHAPES)("events.once by the host at top level resolves when a module emits: %s", async (shape) => {
+		await on(GUEST_DENIED);
+		await api.bus[shape].listenerCount("evt");
+		const waiting = once(api.bus[shape], "evt");
+		const thrown = await uncaught(() => api.guest.g.emit(shape));
+		expect(thrown).toEqual([]);
+		await expect(waiting).resolves.toEqual([]);
+	});
+
+	it.each(SHAPES)("events.on by the host at top level delivers when a module emits: %s", async (shape) => {
+		await on(GUEST_DENIED);
+		await api.bus[shape].listenerCount("evt");
+		const events = eventsOn(api.bus[shape], "evt");
+		await api.guest.g.emit(shape);
+		let delivered = 0;
+		for await (const event of events) {
+			delivered += Array.isArray(event) ? 1 : 0;
+			break;
+		}
+		expect(delivered).toBe(1);
 	});
 
 	it("the async runtime holds no patch of the live runtime's", async () => {

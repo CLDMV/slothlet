@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T03:54:49-08:00 (1798113289)
+ *	@Last modified time: 2026-12-24T03:57:29-08:00 (1798113449)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -42,6 +42,20 @@ export function giveReader() {
 			return await self.vault.box.get();
 		} catch (error) {
 			return error?.code ?? String(error);
+		}
+	};
+}
+
+export function giveBox() {
+	return {
+		get value() {
+			return (async () => {
+				try {
+					return await self.vault.box.get();
+				} catch (error) {
+					return error?.code ?? String(error);
+				}
+			})();
 		}
 	};
 }
