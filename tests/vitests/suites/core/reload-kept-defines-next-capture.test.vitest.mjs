@@ -353,3 +353,144 @@ describe.each(configs.filter((config) => config.mode === "lazy"))(
 		});
 	}
 );
+
+describe.each(configs)("a write through a placed member keeps it — $name", ({ mode, runtime }) => {
+	describe.each(PERMS)("permissions $name", (perms) => {
+		describe.each(NODES)("$name", (nodeShape) => {
+			let api;
+
+			afterEach(async () => {
+				if (api?.shutdown) await api.shutdown();
+				api = null;
+				await new Promise((r) => setTimeout(r, 30));
+			});
+
+			/**
+			 * Boot, reach the node, define the accessor on it, and answer the descriptor as the node holds it.
+			 * @returns {Promise<{node: object, held: PropertyDescriptor}>} The node and the accessor's descriptor.
+			 */
+			async function accessorDefined() {
+				api = await slothlet({ base: BASE, mode, runtime, silent: true, ...perms.options });
+				const node = await nodeAt(api, nodeShape.segments);
+				const fns = accessors();
+				Object.defineProperty(node, "acc", { get: fns.get, set: fns.set, enumerable: true, configurable: true });
+				node.acc = 5;
+				const held = Object.getOwnPropertyDescriptor(node, "acc");
+				expect(held).toBeDefined();
+				return { node, held };
+			}
+
+			/**
+			 * Hold the accessor as the node holds it: the same functions, the same flags, answering `expected`.
+			 * @param {object} node - The node.
+			 * @param {PropertyDescriptor} held - The descriptor as the node held it.
+			 * @param {number} expected - What the getter should answer.
+			 * @returns {void} The assertions run.
+			 */
+			function expectAccessor(node, held, expected) {
+				const descriptor = Object.getOwnPropertyDescriptor(node, "acc");
+				expect(descriptor).toBeDefined();
+				expect(descriptor.get).toBe(held.get);
+				expect(descriptor.set).toBe(held.set);
+				expect(descriptor.enumerable).toBe(true);
+				expect(descriptor.configurable).toBe(true);
+				expect(node.acc).toBe(expected);
+			}
+
+			it("an accessor written through after a path reload is kept by the full reload", async () => {
+				const { held } = await accessorDefined();
+				await api.slothlet.api.reload(nodeShape.reload);
+				const placed = await nodeAt(api, nodeShape.segments);
+				placed.acc = 9;
+				await api.slothlet.reload();
+				expectAccessor(await nodeAt(api, nodeShape.segments), held, 9);
+			});
+
+			it("an accessor written through after a full reload is kept by the path reload", async () => {
+				const { held } = await accessorDefined();
+				await api.slothlet.reload();
+				const placed = await nodeAt(api, nodeShape.segments);
+				placed.acc = 9;
+				await api.slothlet.api.reload(nodeShape.reload);
+				expectAccessor(await nodeAt(api, nodeShape.segments), held, 9);
+			});
+
+			it("two writes with a reload between keep the accessor", async () => {
+				const { held } = await accessorDefined();
+				await api.slothlet.api.reload(nodeShape.reload);
+				let placed = await nodeAt(api, nodeShape.segments);
+				placed.acc = 9;
+				await api.slothlet.reload();
+				placed = await nodeAt(api, nodeShape.segments);
+				expect(placed.acc).toBe(9);
+				placed.acc = 11;
+				await api.slothlet.api.reload(nodeShape.reload);
+				expectAccessor(await nodeAt(api, nodeShape.segments), held, 11);
+			});
+
+			it("a data member assigned the same value twice is kept", async () => {
+				api = await slothlet({ base: BASE, mode, runtime, silent: true, ...perms.options });
+				let node = await nodeAt(api, nodeShape.segments);
+				node.val = 5;
+				await api.slothlet.api.reload(nodeShape.reload);
+				node = await nodeAt(api, nodeShape.segments);
+				expect(node.val).toBe(5);
+				node.val = 5;
+				await api.slothlet.reload();
+				node = await nodeAt(api, nodeShape.segments);
+				expect(node.val).toBe(5);
+				const descriptor = Object.getOwnPropertyDescriptor(node, "val");
+				expect(descriptor?.value).toBe(5);
+			});
+
+			it("a member put back to what the module has answers the file's new value after the file changes", async () => {
+				const file =
+					nodeShape.segments.length === 1
+						? path.join(BASE, ...nodeShape.segments, `${nodeShape.segments[0]}.mjs`)
+						: path.join(BASE, ...nodeShape.segments, "inner.mjs");
+				const original = `export default {\n\tget g() {\n\t\treturn 1;\n\t},\n\tn: 2\n};\n`;
+				const moduleHoldsOne = `export default {\n\tget g() {\n\t\treturn 1;\n\t},\n\tn: 1\n};\n`;
+				const moduleHoldsTwo = `export default {\n\tget g() {\n\t\treturn 1;\n\t},\n\tn: 2\n};\n`;
+				const isLeaf = nodeShape.segments.length === 1;
+				const leafOriginal = `export default {\n\ta: 1,\n\tb: 2\n};\n`;
+				const leafHoldsOne = leafOriginal;
+				const leafHoldsTwo = `export default {\n\ta: 2,\n\tb: 2\n};\n`;
+				const member = isLeaf ? "a" : "n";
+				const sourceOne = isLeaf ? leafHoldsOne : moduleHoldsOne;
+				const sourceTwo = isLeaf ? leafHoldsTwo : moduleHoldsTwo;
+				const sourceReset = isLeaf ? leafOriginal : original;
+				writeFileSync(file, sourceOne);
+				try {
+					api = await slothlet({ base: BASE, mode, runtime, silent: true, ...perms.options });
+					let node = await nodeAt(api, nodeShape.segments);
+					expect(node[member]).toBe(1);
+					node[member] = 5;
+					await api.slothlet.api.reload(nodeShape.reload);
+					node = await nodeAt(api, nodeShape.segments);
+					expect(node[member]).toBe(5);
+					node[member] = 1;
+					writeFileSync(file, sourceTwo);
+					await api.slothlet.reload();
+					node = await nodeAt(api, nodeShape.segments);
+					expect(node[member]).toBe(2);
+				} finally {
+					writeFileSync(file, sourceReset);
+				}
+			});
+
+			it("a placed member the host deletes after the reload stays gone", async () => {
+				api = await slothlet({ base: BASE, mode, runtime, silent: true, ...perms.options });
+				let node = await nodeAt(api, nodeShape.segments);
+				node.val = 7;
+				await api.slothlet.api.reload(nodeShape.reload);
+				node = await nodeAt(api, nodeShape.segments);
+				expect(node.val).toBe(7);
+				delete node.val;
+				await api.slothlet.reload();
+				node = await nodeAt(api, nodeShape.segments);
+				expect(node.val).toBeUndefined();
+				expect(Object.getOwnPropertyDescriptor(node, "val")).toBeUndefined();
+			});
+		});
+	});
+});
