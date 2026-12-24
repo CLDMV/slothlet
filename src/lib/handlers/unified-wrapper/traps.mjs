@@ -2907,8 +2907,10 @@ export function TrapsLayer(Base) {
 
 						// If ____impl is already set and is a custom proxy, delegate even during inFlight.
 						if (wrapperInternal.impl && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
-							const proxied = wrapper.___readImplMember(prop);
+							// A walk taking the node's data looks into no module's own Proxy: its traps are the module's code,
+							// so the marker comes before the read, and no trap of it runs for the walk.
 							if (extract) return WALK_CODE;
+							const proxied = wrapper.___readImplMember(prop);
 							// A member the module's own Proxy does not have is not gated: a lazy read, which the view does not gate, is.
 							if (proxied !== undefined && wrapperInternal.mode === "lazy")
 								enforceModuleReadGate(wrapper, prop, proxied, kept, access, extract);

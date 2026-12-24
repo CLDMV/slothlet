@@ -3655,7 +3655,7 @@ export function RulesLayer(Base) {
 				// own route: the read answers from the impl, walking the chain as plain JavaScript does.
 				// A walk taking the node's data runs no accessor and no trap of a module's own Proxy: both are the
 				// module's code, which the walk leaves to the gated read it makes as its module.
-				if (extract) return WALK_CODE;
+				if (extract && accessor) return WALK_CODE;
 				if (accessor?.proxy)
 					return moduleProxyRoute(impl, prop) !== null
 						? wrapper.___runAccessor(() => (accessor.underlying ?? impl)[prop], undefined, [], true)
