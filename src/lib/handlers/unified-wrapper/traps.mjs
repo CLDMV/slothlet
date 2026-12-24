@@ -2184,6 +2184,10 @@ export function TrapsLayer(Base) {
 										const arrayView = resultViews(wrapper, arrImpl, String(wrapper.____slothletInternal?.apiPath ?? ""), [undefined], null);
 										const record = viewRecordOf(arrayView);
 										if (record !== undefined) {
+											// The reader is the host (or no one can be named): next answers no `toJSON` of its own,
+											// and JSON reads the elements through the node, throwing on one such a reader is refused,
+											// as it always has. The scan is the module reader's alone.
+											if (record.made.currentWrapper === null) return undefined;
 											const length = arrImpl.length;
 											for (let index = 0; index < length; index++) {
 												if (withheldOf(record, String(index))) return () => arrayView;
@@ -2662,7 +2666,7 @@ export function TrapsLayer(Base) {
 										(described !== undefined && !("value" in described)) ||
 										(implDescribed !== undefined && !("value" in implDescribed))
 									) {
-										if (!codeReadAllowed(wrapper, String(key))) return { withheld: true };
+										if (!codeReadAllowed(wrapper, String(key), undefined, kept)) return { withheld: true };
 										listPush(codeKeys, key);
 										return { value: holder.___createProxy()[key] };
 									}
