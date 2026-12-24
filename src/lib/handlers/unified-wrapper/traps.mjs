@@ -86,7 +86,7 @@ import {
 	WeakRef,
 	Map
 } from "#helpers/intrinsics";
-import { anyRunOpen, runsOpen, domainOf, isRawRunView, declaresPrivate } from "#helpers/run-snapshot";
+import { anyRunOpen, runsOpen, domainOf, isRawRunView, declaresPrivate, isSharedLive } from "#helpers/run-snapshot";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
@@ -954,6 +954,47 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 function runTreeHolds(wrapper, prop) {
 	const held = wrapper.____slothletInternal.runHeldKeys;
 	return held !== undefined && SetMethods.has(held, prop);
+}
+
+/**
+ * Once a node of a run's tree has changed, have every value above it that a node fronts live (a class instance, an object
+ * the host assigned) hold the member the change was made below, as it holds one written on it directly: the next read
+ * answers the node changed instead of making a new one over the module's object, and the value's methods run on the node,
+ * so they read the change (see {@link runTreeHolds} and {@link liveReceiver}).
+ * @param {UnifiedWrapper} wrapper - The node changed.
+ * @returns {void}
+ * @private
+ */
+function holdInRunTree(wrapper) {
+	for (let child = wrapper; ;) {
+		const { runParent: parent, runKey: key, sourceValue, proxy } = child.____slothletInternal;
+		if (parent === undefined) return;
+		const internal = parent.____slothletInternal;
+		const impl = internal.impl;
+		// An array keeps a node per element already, found by the element. A module's own Proxy is asked nothing.
+		if (
+			impl !== null &&
+			(typeof impl === "object" || typeof impl === "function") &&
+			!Arrays.isArray(impl) &&
+			!util.types.isProxy(impl) &&
+			(internal.deferChildAdopt || isClassInstance(impl))
+		) {
+			// Held already: so is everything above it.
+			if (runTreeHolds(parent, key)) return;
+			// Removed in the run: a node kept from before no longer stands for a member.
+			if (runTreeHides(parent, key)) return;
+			// What an emitter holds is the instance's too.
+			if (typeof impl === "object" && isSharedLive(impl)) return;
+			// Only a data member: what a getter answers stands at the getter's path, never as a member of its own.
+			const described = Reflect.getOwnPropertyDescriptor(impl, key);
+			if (described !== undefined && "value" in described && described.value === sourceValue) {
+				if (resolveWrapper(Reflect.getOwnPropertyDescriptor(parent, key)?.value) !== child)
+					Objects.defineProperty(parent, key, { __proto__: null, value: proxy, writable: false, enumerable: true, configurable: true });
+				markRunTreeHeld(parent, key);
+			}
+		}
+		child = parent;
+	}
 }
 
 /**
@@ -6336,11 +6377,21 @@ export function TrapsLayer(Base) {
 					const save = () => {
 						if (anyRunOpen()) snapshotBarrier(wrapper);
 					};
-					proxyHandler.set = (target, prop, value, receiver) => (save(), set(target, prop, value, receiver));
-					proxyHandler.defineProperty = (target, prop, descriptor) => (save(), defineProperty(target, prop, descriptor));
-					proxyHandler.deleteProperty = (target, prop) => (save(), deleteProperty(target, prop));
-					proxyHandler.setPrototypeOf = (target, prototype) => (save(), setPrototypeOf(target, prototype));
-					proxyHandler.preventExtensions = (target) => (save(), preventExtensions(target));
+					// A change made on a node of a run's tree is held above it too (see holdInRunTree), but not one a run opened in
+					// that run keeps in its own record, nor a write that lands on an object inheriting from the node.
+					const change = (make, foreign = false) => {
+						save();
+						if (foreign || !inRunTree(wrapper) || (runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper)) return make();
+						const made = make();
+						if (made) holdInRunTree(wrapper);
+						return made;
+					};
+					proxyHandler.set = (target, prop, value, receiver) =>
+						change(() => set(target, prop, value, receiver), receiverIsForeign(wrapper, receiver));
+					proxyHandler.defineProperty = (target, prop, descriptor) => change(() => defineProperty(target, prop, descriptor));
+					proxyHandler.deleteProperty = (target, prop) => change(() => deleteProperty(target, prop));
+					proxyHandler.setPrototypeOf = (target, prototype) => change(() => setPrototypeOf(target, prototype));
+					proxyHandler.preventExtensions = (target) => change(() => preventExtensions(target));
 				}
 				// Once a restart() replaces this wrapper's tree, every trap forwards to the live tree (#504).
 				const proxyTraps = withRestartForwarding(proxyHandler, wrapper);
