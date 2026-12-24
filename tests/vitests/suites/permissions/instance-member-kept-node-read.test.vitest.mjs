@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T14:52:42-08:00 (1797979962)
+ *	@Last modified time: 2026-12-23T16:32:32-08:00 (1798072352)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,15 +45,16 @@ describe.each(CONFIGS)("a node a module kept and the host's reads of it under a 
 	/**
 	 * Boot the fixture with the module denied every read below the node.
 	 * @param {string} name - The node's name.
+	 * @param {object} [privacy] - Permission settings added to the rule.
 	 * @returns {Promise<object>} The api.
 	 */
-	async function boot(name) {
+	async function boot(name, privacy = {}) {
 		const api = await slothlet({
 			base: BASE,
 			mode,
 			runtime,
 			silent: true,
-			permissions: { mode: "on", policy: "allow", rules: [{ caller: "user.**", target: `${name}.**:read`, effect: "deny" }] }
+			permissions: { mode: "on", policy: "allow", rules: [{ caller: "user.**", target: `${name}.**:read`, effect: "deny" }], ...privacy }
 		});
 		apis.push(api);
 		return api;
@@ -65,8 +66,8 @@ describe.each(CONFIGS)("a node a module kept and the host's reads of it under a 
 		expect(await api.user.keptReads(name, "map", 3)).toEqual(["SlothletError", "SlothletError", "SlothletError"]);
 	});
 
-	it.each(NODES)("%s: the host reads an underscore member as the plain instance gives it", async (name) => {
-		const api = await boot(name);
+	it.each(NODES)("%s: the host, allowed private members, reads one as the plain instance gives it", async (name) => {
+		const api = await boot(name, { private: { host: "allow" } });
 		const node = await api[name];
 		expect(makeHolder()._tok).toBe("T");
 		expect(node._tok).toBe("T");
