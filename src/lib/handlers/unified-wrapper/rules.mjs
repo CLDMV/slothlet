@@ -3495,6 +3495,9 @@ export function RulesLayer(Base) {
 					if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
 					else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
 				}
+				// The module's accessor changes what the file exports through its own variables as a call of the file does: while a run
+				// is open, the file's exports are saved before it runs outside every run (a call inside a run saves nothing).
+				if (anyRunOpen() && !bookRead) wrapper.___checkpointFile();
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
 				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
 				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:05:00-08:00 (1797041100)
+ *	@Last modified time: 2026-12-23T19:31:07-08:00 (1798083067)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1060,11 +1060,13 @@ function typedCopy(raw) {
  * it has, and closed to new members when the object is.
  * @param {object} raw - The object.
  * @param {object|null} [prototype] - The prototype the copy has, when it is not the object's own.
+ * @param {Array<object>|null} [work] - A walk's list: the objects the enumerable data members hold are added to it as they are read.
+ * @param {string|null} [known] - The object's built-in kind when the caller has asked it already (null for none).
  * @returns {object} The copy.
  * @internal
  */
-export function shallowCopy(raw, prototype = Reflect.getPrototypeOf(raw)) {
-	const kind = builtinKind(raw);
+export function shallowCopy(raw, prototype = Reflect.getPrototypeOf(raw), work = null, known = undefined) {
+	const kind = known === undefined ? builtinKind(raw) : known;
 	let copy;
 	if (kind === "map") {
 		copy = new Map();
@@ -1097,7 +1099,9 @@ export function shallowCopy(raw, prototype = Reflect.getPrototypeOf(raw)) {
 				if (described.writable === false) Reflect.defineProperty(copy, "length", { __proto__: null, writable: false });
 				continue;
 			}
-			Reflect.defineProperty(copy, key, { __proto__: null, ...described });
+			// The descriptor inherits nothing (see `Reflect` in `helpers/intrinsics`), so it is the definition as it is.
+			Reflect.defineProperty(copy, key, described);
+			if (work !== null && described.enumerable && typeof key === "string" && "value" in described) pushObject(work, described.value);
 		}
 	}
 	if (!Reflect.isExtensible(raw)) Reflect.preventExtensions(copy);
@@ -1121,6 +1125,8 @@ export function shallowCopy(raw, prototype = Reflect.getPrototypeOf(raw)) {
 export function checkpointDeep(domain, raw, seen = new Set(), skip = null) {
 	if (domain === null || domain.live === 0 || raw === null || typeof raw !== "object") return;
 	const work = [raw];
+	// What an object not saved yet is copied with: the copy also adds the objects it holds to the walk.
+	const copyAndScan = (value) => shallowCopy(value, Reflect.getPrototypeOf(value), work, null);
 	while (work.length !== 0) {
 		const value = work[work.length - 1];
 		work.length--;
@@ -1132,7 +1138,7 @@ export function checkpointDeep(domain, raw, seen = new Set(), skip = null) {
 		if (isProxy(value) || (skip !== null && skip(value))) continue;
 		const known = knownKind(value);
 		if (known === "weak" || known === "promise" || (known === null && isLiveObject(value))) continue;
-		if (known === null) saveMembers(domain, value, work);
+		if (known === null) saveMembers(domain, value, work, copyAndScan);
 		else {
 			if (!keepUnchanged(domain, value, known)) beforeChange(domain, value, shallowCopy);
 			if (known === "map") {
@@ -1245,17 +1251,24 @@ function extendVersion(domain, raw, last) {
  * Save an object of no built-in kind (a plain object, an array, a class instance) for the runs open, and add the
  * objects its own enumerable data members hold to the walk: one pass over its members, which also tells whether it
  * still holds just what its last version holds (see {@link sameMembers}), in which case that version answers the runs
- * that started since too, instead of the same content saved again.
+ * that started since too, instead of the same content saved again. An object with no version yet is copied in that one
+ * pass.
  * @param {Domain} domain - The domain.
  * @param {object} raw - The object.
  * @param {Array<object>} work - The walk's list.
+ * @param {function(object): object} copyAndScan - Copies an object and adds the objects it holds to the walk's list.
  * @returns {void}
  * @private
  */
-function saveMembers(domain, raw, work) {
-	const keys = Reflect.ownKeys(raw);
+function saveMembers(domain, raw, work, copyAndScan) {
 	const last = lastCopy(domain, raw);
-	let content = last === null ? null : last.content;
+	// Nothing of it is saved yet: one pass over its members makes the copy and finds the objects it holds.
+	if (last === null) {
+		beforeChange(domain, raw, copyAndScan);
+		return;
+	}
+	const keys = Reflect.ownKeys(raw);
+	let content = last.content;
 	let others = null;
 	if (content !== null) {
 		if (
