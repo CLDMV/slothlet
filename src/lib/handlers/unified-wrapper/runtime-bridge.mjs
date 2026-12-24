@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T11:57:22-08:00 (1798142242)
+ *	@Last modified time: 2026-12-24T13:06:44-08:00 (1798146404)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -48,6 +48,7 @@ import {
 	Arrays
 } from "#helpers/intrinsics";
 import { ownBindingsRefusal } from "#helpers/instance-imports";
+import { isSelfToJSONProxy, selfToJSONProxy } from "#helpers/self-tojson";
 import { segmentsOf } from "#helpers/segments";
 import { identityCeilings } from "#handlers/trusted-root";
 import { isBoxedPrimitive } from "#helpers/clone-context";
@@ -249,7 +250,7 @@ function selfToJSON(key) {
  * instance reads what it gates, the plain data otherwise — the instance the frames would place is only ever asked to
  * gate, so with nothing to gate the placement and the marking are waste on every serialization. The plain route asks
  * the gating again when it runs: a `toJSON` grabbed while a gating window was off is decided again once the window is
- * on, as a view held from before is.
+ * on, as a view held from before is — for the proxy it was grabbed from, never for a `this` it was attached to.
  * @param {object} ctx - The store active where `toJSON` is read: the one whose instance's gating `resultViews` would
  *   consult, since the frames place the code that serializes, and that code runs in this store.
  * @returns {function(string=): *} The `toJSON` to hand out.
@@ -260,7 +261,8 @@ function selfToJSONFor(ctx) {
 	if (pm?.isEnabled() === true && pm.isReadGatingEnabled() === true) return selfToJSON;
 	return function slothlet_selfToJSONPlain(key) {
 		const gates = ctx?.slothlet?.handlers?.permissionManager;
-		if (gates?.isEnabled() === true && gates.isReadGatingEnabled() === true) return Reflect.apply(selfToJSON, this, [key]);
+		if (gates?.isEnabled() === true && gates.isReadGatingEnabled() === true && isSelfToJSONProxy(this))
+			return Reflect.apply(selfToJSON, this, [key]);
 		const data = jsonSnapshot(this, typeof key === "string" ? key : "", [], true);
 		return data === SNAPSHOT_OMIT ? undefined : data;
 	};
@@ -644,6 +646,7 @@ function runtimeTraps(contextManager, runtime) {
 		},
 		runningSelf
 	);
+	selfToJSONProxy(objectSelf);
 
 	// The traps of the callable `self` (#803): a call or construction of it is one of the api root, held to the root's call
 	// rule as `self.call()` is, and it reports the root's prototype.
@@ -667,7 +670,9 @@ function runtimeTraps(contextManager, runtime) {
 	const makeCallable = () => {
 		const target = FunctionMethods.bind(function () {});
 		WeakSetMethods.add(OWN_TARGETS, target);
-		return delegateFront(target, callableTraps, runningSelf);
+		const callable = delegateFront(target, callableTraps, runningSelf);
+		selfToJSONProxy(callable);
+		return callable;
 	};
 	// The one the host's code and every file no instance owns is given: it holds nothing fixed.
 	const callableSelf = delegateFront(
@@ -675,6 +680,7 @@ function runtimeTraps(contextManager, runtime) {
 		callableTraps,
 		runningSelf
 	);
+	selfToJSONProxy(callableSelf);
 
 	// The user-provided context: what `slothlet.context.run()` / `scope()` set, read in the running call's store.
 	const context = new NativeProxy(
