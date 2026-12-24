@@ -100,14 +100,17 @@ export function refuseNamespaceClose(where, path) {
 }
 
 /**
- * Whether a definition fixes the member it makes: `configurable: false`, or a new member whose descriptor leaves
- * `configurable` out (the language then makes it non-configurable).
+ * Whether a definition fixes a member of an open holder: `configurable: false`, or a new member whose descriptor leaves
+ * `configurable` out (the language then makes it non-configurable). A holder that is not extensible was closed already,
+ * and that closing was judged then: the definitions that follow it (the rest of a freeze) judge the node once, not once
+ * a member.
  * @param {object} holder - What holds the member now (to tell a new member from an existing one).
  * @param {string|symbol} prop - The member.
  * @param {object} descriptor - The descriptor as the trap receives it.
  * @returns {boolean}
  */
 export function isFixedDefinition(holder, prop, descriptor) {
+	if (!Reflect.isExtensible(holder)) return false;
 	if (descriptor.configurable === false) return true;
 	if ("configurable" in descriptor) return false;
 	return Reflect.getOwnPropertyDescriptor(holder, prop) === undefined;
@@ -259,9 +262,45 @@ export function holdsHanded(internal) {
 }
 
 /**
+ * The node a value is, or a view of one stands for: set once by `unified-wrapper.mjs` as it loads, which is where a node
+ * is told from any other value.
+ * @type {Function|null}
+ * @private
+ */
+let nodeOfValue = null;
+
+/**
+ * Hand this module the way a value's node is found (see {@link frontedNodeOf}). The first call is the one that counts.
+ * @param {function(*): (object|null)} resolve - The node's wrapper for a node or a view of one, otherwise null.
+ * @returns {void}
+ * @package
+ */
+export function bindNodeResolver(resolve) {
+	nodeOfValue ??= resolve;
+}
+
+/**
+ * The node an impl stands for, when what a node holds is itself a node (an alias): the node, a view of it, or a layer
+ * over either that holds no members of its own, as a lazy node's copy of a stored node is.
+ * @param {*} impl - The impl a node holds.
+ * @returns {object|null} The other node's wrapper, or null when the impl is a value of its own.
+ * @package
+ *
+ * @example
+ * frontedNodeOf(aliasInternal.impl) === mathWrapper; // api.ns = api.math
+ */
+export function frontedNodeOf(impl) {
+	if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return null;
+	const behind = isCompositionLayer(impl) && layerHeldKeys(impl).length === 0 ? layerUnderlying(impl) : impl;
+	const node = nodeOfValue === null ? null : nodeOfValue(behind);
+	return node?.____slothletInternal === undefined ? null : node;
+}
+
+/**
  * Put an impl on a node together with what says whether the api was handed it: the record and the impl it is held as are
  * written as a pair, never one alone (#1464). A value put with no record (module content) ends the node's hold of a
- * handed value.
+ * handed value. A node stored on another is no value of its own: it gets no record, and is judged as the node it is
+ * (see {@link frontedNodeOf}), with what is below it.
  * @param {object} internal - The node's internal state.
  * @param {*} impl - The impl the node now holds.
  * @param {{after: number}|null} [handed=null] - The record of a value the api is handed, or null.
@@ -273,9 +312,10 @@ export function holdsHanded(internal) {
  * holdImpl(internal, moduleContent); // the node holds what a module exports
  */
 export function holdImpl(internal, impl, handed = null) {
+	const record = handed !== null && frontedNodeOf(impl) === null ? handed : null;
 	internal.impl = impl;
-	internal.handed = handed;
-	internal.handedImpl = handed === null ? null : impl;
+	internal.handed = record;
+	internal.handedImpl = record === null ? null : impl;
 }
 
 /**
@@ -290,6 +330,22 @@ export function handedNow(slothlet) {
 }
 
 /**
+ * Whether an inline add's mount holds its exports as a folder holds its files (#1464): every inline add but one of a lone
+ * default, which is judged as a file's lone default is.
+ * @param {object} exports - The add's export map.
+ * @returns {boolean} Whether it does.
+ * @package
+ *
+ * @example
+ * inlineAddHoldsExports({ f() {}, b: {} }); // true
+ * inlineAddHoldsExports({ default: {} }); // false
+ */
+export function inlineAddHoldsExports(exports) {
+	const keys = Objects.keys(exports);
+	return keys.length > 1 || (keys.length === 1 && keys[0] !== "default");
+}
+
+/**
  * Whether closing the node is closing api structure (#1464): the node a closing is made on is judged, or for an alias the
  * node it stands for, never the path it was reached on (see `OwnershipManager#nodeIsStructure`). An instance that may
  * close its structure is never asked.
@@ -299,6 +355,7 @@ export function handedNow(slothlet) {
  * @package
  */
 export function closeKindIsStructure(slothlet, wrapper) {
+	if (!refusesStructureClose(slothlet)) return false;
 	const ownership = slothlet?.handlers?.ownership;
 	/* v8 ignore next -- handlers.ownership is set up with every instance; the guard only keeps a tree without one fail-closed. */
 	if (ownership === undefined || ownership === null) return true;
