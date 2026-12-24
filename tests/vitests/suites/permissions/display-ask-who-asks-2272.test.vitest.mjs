@@ -106,7 +106,10 @@ function ask() {
 			out.call = error?.code ?? "threw";
 		}
 		try {
-			answer.pub = "hacked";
+			// The write probe names a key no probe reads, so a write that lands cannot corrupt another probe's
+			// answer in the same row: the probes share the module's export, and a landed write to the read key
+			// answer every later probe with the written value.
+			answer.hacked = "hacked";
 			out.wrote = true;
 		} catch {
 			out.wrote = false;
