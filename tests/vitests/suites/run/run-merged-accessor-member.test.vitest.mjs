@@ -1,0 +1,165 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/run/run-merged-accessor-member.test.vitest.mjs
+ *	@Date: 2026-12-23T20:41:12-08:00 (1798087272)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-23T20:41:12-08:00 (1798087272)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A member a merge or a second export gave a node, once the host or the module changes it (#1823).
+ *
+ * @description
+ * Fixture `api_test_1823_merged_member`:
+ * ```
+ * add-base/p.mjs, add-base-data/p.mjs  `p`, with and without a data `me` of its own
+ * add-one/addapi.mjs                   added onto `p`: the accessor `me`
+ * swap-api, swap-add-base/-mod         an accessor merged onto `pane` that the module replaces
+ * both-api/m.mjs, n.mjs                the same object, exported by two files
+ * ```
+ * Eager and lazy, async and live.
+ *
+ * @module tests/vitests/suites/run/run-merged-accessor-member
+ */
+
+import path from "node:path";
+import { describe, it, expect, afterEach } from "vitest";
+import slothlet from "@cldmv/slothlet";
+import { makeSwap } from "../../../../api_tests/api_test_1823_merged_member/lib/swap.mjs";
+
+const FIXTURE = path.resolve("api_tests/api_test_1823_merged_member");
+
+const CONFIGS = [
+	{ mode: "eager", runtime: "async" },
+	{ mode: "lazy", runtime: "async" },
+	{ mode: "eager", runtime: "live" },
+	{ mode: "lazy", runtime: "live" }
+];
+
+describe.each(CONFIGS)("merged members - $mode / $runtime", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		api = null;
+	});
+
+	/**
+	 * Load a fixture folder.
+	 * @param {string} folder - The folder.
+	 * @param {string} [collision] - The collision mode.
+	 * @returns {Promise<object>} The api.
+	 */
+	async function load(folder, collision = "merge") {
+		api = await slothlet({
+			base: path.join(FIXTURE, folder),
+			mode,
+			runtime,
+			silent: true,
+			api: { collision: { mode: { initial: collision, api: collision } } }
+		});
+		return api;
+	}
+
+	describe.each([
+		{ collision: "merge", base: "add-base" },
+		{ collision: "merge-replace", base: "add-base" },
+		{ collision: "merge-replace", base: "add-base-data" }
+	])("the accessor added onto $base under $collision", ({ collision, base }) => {
+		/**
+		 * Load `p` and add the accessor onto it.
+		 * @returns {Promise<void>}
+		 */
+		async function add() {
+			await load(base, collision);
+			await api.p.read();
+			await api.slothlet.api.add("p", path.join(FIXTURE, "add-one"));
+			await api.p.read();
+		}
+
+		it("the module reads nothing after the host deletes the member", async () => {
+			await add();
+			delete api.p.me;
+			expect(await api.p.read()).toBeUndefined();
+		});
+
+		it("the module reads what the host writes after deleting the member", async () => {
+			await add();
+			delete api.p.me;
+			api.p.me = 5;
+			expect(await api.p.read()).toBe(5);
+		});
+
+		it("the host reads what the module writes after the host deletes the member", async () => {
+			await add();
+			delete api.p.me;
+			await api.p.put(11);
+			expect(api.p.me).toBe(11);
+		});
+
+		it("the module reads what the host defines at the member", async () => {
+			await add();
+			Object.defineProperty(api.p, "me", { value: 3, writable: true, enumerable: true, configurable: true });
+			expect(await api.p.read()).toBe(3);
+		});
+	});
+
+	describe.each(["merge", "merge-replace"])("an accessor the module replaces, merged at the build (%s)", (collision) => {
+		// A lazy merge-replace of a file and a folder keeps the accessor as merge does.
+		it("a write and the read after it use the new accessor's variable", async () => {
+			await load("swap-api", collision);
+			await api.pane.folderOnly;
+			await api.pane.replace();
+			api.pane.me = 5;
+			const twin = makeSwap();
+			twin.replace();
+			twin.me = 5;
+			expect(api.pane.me).toBe(twin.me);
+		});
+	});
+
+	it("a write and the read after it use the new accessor's variable after api.add()", async () => {
+		await load("swap-add-base");
+		await api.pane.folderOnly;
+		await api.slothlet.api.add("pane", path.join(FIXTURE, "swap-add-mod"));
+		await api.pane.folderOnly;
+		await api.pane.replace();
+		api.pane.me = 5;
+		const twin = makeSwap();
+		twin.replace();
+		twin.me = 5;
+		expect(api.pane.me).toBe(twin.me);
+	});
+
+	describe.each(["remove", "store", "lock", "swap"])("an object two files export, changed by `%s` while a run is open", (change) => {
+		it.each([
+			{ through: "m", by: "n" },
+			{ through: "n", by: "m" }
+		])("a write in the run through $through runs the setter it had when the run opened", async ({ through, by }) => {
+			await load("both-api");
+			await api.m.me;
+			await api.n.me;
+			let opened;
+			let release;
+			const open = new Promise((resolve) => (opened = resolve));
+			const go = new Promise((resolve) => (release = resolve));
+			const running = api.slothlet.context.run.self({}, async (view) => {
+				opened();
+				await go;
+				view[through].me = 5;
+				return view[through].me;
+			});
+			await open;
+			await api[by][change]();
+			release();
+			expect(await running).toBe(15);
+		});
+	});
+});

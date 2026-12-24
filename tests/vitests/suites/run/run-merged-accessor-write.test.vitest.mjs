@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T18:47:52-08:00 (1798080472)
+ *	@Last modified time: 2026-12-23T20:43:24-08:00 (1798087404)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -99,7 +99,7 @@ function rowsFor(title, loader, withModule, lazySymbols = true, symbols = true, 
 		const symbolsKept = symbols && (config.mode === "eager" || lazySymbols);
 		const keys = KEYS.filter((entry) => typeof entry.key !== "symbol" || symbolsKept);
 
-		// The symbol-keyed accessor is lost by the merge itself, as on next: the rows fail until the issue is fixed.
+		// The symbol-keyed accessor is lost by the merge itself: the rows fail until the issue is fixed.
 		if (!symbolsKept) {
 			it.fails(`a host write to a symbol-keyed accessor follows the module's setter (${symbolIssue})`, async () => {
 				handles = await loader(config);
@@ -166,7 +166,7 @@ for (const collision of COLLISIONS) {
 			};
 		},
 		true,
-		// A lazy merge of a file and a folder takes the file's string-keyed members only, as it does on next.
+		// A lazy merge of a file and a folder takes the file's string-keyed members only.
 		false,
 		true,
 		"#2334"
@@ -190,7 +190,7 @@ rowsFor(
 	},
 	true,
 	true,
-	// api.slothlet.api.add() takes a file's string-keyed members only, as it does on next.
+	// api.slothlet.api.add() takes a file's string-keyed members only.
 	false,
 	"#2193"
 );
