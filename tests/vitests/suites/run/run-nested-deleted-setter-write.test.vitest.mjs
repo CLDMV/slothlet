@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T21:16:06-08:00 (1798089366)
+ *	@Last modified time: 2026-12-23T21:33:10-08:00 (1798090390)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -39,7 +39,6 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TORN, makeValues, reAdd, stateOf, takeDown } from "../../../../api_tests/api_test_2259_nested_setter/lib/values.mjs";
 import { CLOSED, closeDown, closedState, keyOf, makeClosed } from "../../../../api_tests/api_test_2259_nested_setter/lib/closed.mjs";
-import { both, restore } from "../../../../api_tests/api_test_2259_nested_setter/lib/both.mjs";
 
 const FIXTURE = path.resolve("api_tests/api_test_2259_nested_setter");
 const BASE = path.join(FIXTURE, "api");
@@ -793,9 +792,10 @@ describe.each(CONFIGS)("an object two files export, changed through one of them 
 	let api;
 
 	afterEach(async () => {
+		// The object the two files export lives as long as the process: it is put back as it was made.
+		if (api) await api.both.n.restore();
 		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
 		api = null;
-		restore();
 	});
 
 	const writers = {
@@ -812,7 +812,6 @@ describe.each(CONFIGS)("an object two files export, changed through one of them 
 			it.each(["remove", "store", "lock", "swap"].flatMap((change) => [1, 2, 3].map((depth) => [change, depth])))(
 				"is decided by the object as it was at the run's start, after `%s` on the other file, %i deep",
 				async (change, depth) => {
-					restore();
 					api = await slothlet({ base: BASE, mode, runtime, silent: true, ...(permissions ? { permissions } : {}) });
 					await api.both.m.held;
 					await api.both.n.held;
@@ -834,7 +833,7 @@ describe.each(CONFIGS)("an object two files export, changed through one of them 
 					// The twin: the setter the object held at the start runs; under a deny the module's write is refused.
 					const denied = deny && writer === "module";
 					expect(result).toBe(denied ? "PERMISSION_DENIED" : "ok");
-					expect(both.held).toBe(denied ? 1 : 15);
+					expect(await api.both.n.raw()).toBe(denied ? 1 : 15);
 				}
 			);
 		});

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T21:15:07-08:00 (1798089307)
+ *	@Last modified time: 2026-12-23T21:33:10-08:00 (1798090390)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,7 +15,8 @@
 
 /**
  * @fileoverview The one object two files export. `me` stores three times what it is given on this object, and the other
- * members change `me` on the object itself. `restore` puts it back as it was made: the object lives as long as the process.
+ * members change `me` on the object itself. `restore` puts it back as it was made (the object lives
+ * as long as the process), and `raw` answers what it stores.
  */
 export const both = { held: 1 };
 
@@ -35,6 +36,8 @@ export function restore() {
 	});
 }
 restore();
+both.restore = restore;
+both.raw = () => both.held;
 
 both.remove = () => {
 	delete both.me;
