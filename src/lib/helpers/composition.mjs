@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T00:53:07-08:00 (1797929587)
+ *	@Last modified time: 2026-12-23T17:45:53-08:00 (1798076753)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -280,6 +280,40 @@ export function isRevokedProxy(value) {
  */
 export const VALUE_REVOKED = Symbol("slothlet.value.revoked");
 
+/**
+ * The class instance a composition layer stands over, or the value itself. Named exports beside a default class
+ * instance put a layer over it, which holds those exports; every member the instance answers is the instance's, and the
+ * node's code asks the instance for it as it does when the file exports the instance alone. A layer over a
+ * module's own Proxy or over a built-in data object stays what it is: the Proxy's traps, or the built-in's methods,
+ * answer there.
+ * @param {*} value - A node's value.
+ * @returns {*} The instance under such a layer; any other value, unchanged.
+ * @package
+ *
+ * @example
+ * instanceBehind(flatten.composeObjectDefault(new Store())); // the Store
+ */
+export function instanceBehind(value) {
+	const record = WeakMapMethods.get(LAYERS, value);
+	return record !== undefined && record.instance ? record.underlying : value;
+}
+
+/**
+ * Whether a key is a named export held beside a class instance: one the layer over the instance holds itself. Such an
+ * export is a node of its own at its own path, also when it exports the same instance as the default.
+ * @param {*} value - A node's value.
+ * @param {PropertyKey} key - The key.
+ * @returns {boolean} True for a named export beside an instance.
+ * @package
+ *
+ * @example
+ * // export default store; export const twin = store;
+ * isExportBesideInstance(storeLayer, "twin"); // true
+ */
+export function isExportBesideInstance(value, key) {
+	return instanceBehind(value) !== value && !layerForwards(value, key);
+}
+
 /** Whether {@link setApiNodeCheck} has run. @type {boolean} */
 let apiNodeCheckSet = false;
 
@@ -546,7 +580,8 @@ function layerOver(underlying, members = [], hidden = []) {
 	const layer = !standsForData(underlying)
 		? new NativeProxy(shell, layerHandler)
 		: enrollFront(shell, layerHandler, () => objectRoute({ raw: () => underlying }));
-	WeakMapMethods.set(LAYERS, layer, { underlying, added, removed });
+	const instance = !isCallable && !isArray && !util.types.isProxy(underlying) && hasOwnClass(underlying);
+	WeakMapMethods.set(LAYERS, layer, { underlying, added, removed, instance });
 	return layer;
 }
 
