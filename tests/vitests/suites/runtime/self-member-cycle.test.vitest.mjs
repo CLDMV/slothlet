@@ -102,6 +102,11 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 		expect(conn.self.self).toBe(conn.self);
 	});
 
+	it("reads the cycle with its identity from a module after the folder add (#2009)", async () => {
+		await load({ permissions: {} });
+		expect(await api.reader.r.identity()).toEqual({ selfIsSelf: true, loopBackIsSelf: true, twoReadsSameView: true });
+	});
+
 	it("refuses a write round the cycle to a module that does not own it", async () => {
 		await load({ permissions: {} });
 		expect(api.reader.r.writeLap()).toBe("LOOSE_SET_NOT_OWNED");
