@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-23T20:37:52-08:00 (1798087072)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1135,6 +1135,24 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
  */
 function runtimeTraps(contextManager, runtime) {
 	return M.bridge.runtimeTraps(contextManager, runtime);
+}
+
+/**
+ * Forwards to the Run layer's `sharedRunView`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function sharedRunView(node) {
+	return M.run.sharedRunView(node);
+}
+
+/**
+ * Forwards to the Run layer's `hostObjectFront`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function hostObjectFront(slothlet, snap, held, raw) {
+	return M.run.hostObjectFront(slothlet, snap, held, raw);
 }
 
 /**
@@ -2300,6 +2318,7 @@ export function internals(consumer) {
 		case "lib/builders/api_builder":
 			return {
 				resolveWrapper,
+				sharedRunView,
 				makeRunSelf,
 				// Read when called: the node layer hands nodeAtPath over once the layers are composed.
 				nodeAtPath: (slothlet, apiPath) => nodeAtPath(slothlet, apiPath),
@@ -2360,6 +2379,7 @@ export function internals(consumer) {
 				sameSnapshotMember,
 				builtinBehind,
 				reportsWritable,
+				hostObjectFront,
 				originalAccessor: originalAccessorOf
 			};
 		case "lib/handlers/event-manager":
