@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:41:02-08:00 (1797666062)
+ *	@Last modified time: 2026-12-23T21:41:39-08:00 (1798090899)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -329,7 +329,7 @@ function runtimeTraps(contextManager, runtime) {
 	 * given (a value, a refusal and its code) is what an ordinary call of the module gets. The host's own code in such a
 	 * flow, and a module's own call, are not it: they get null and go on as before.
 	 * @param {PropertyKey} prop - The member touched, named in a refusal.
-	 * @param {function(object, object|null): *|null} [use] - What to do with `self` as the module, given the
+	 * @param {function(object, (object|null)): (*|null)} [use] - What to do with `self` as the module, given the
 	 *   definer instance's own api root as a second argument (what an ordinary call of it reads, #1739); null reads
 	 *   `prop` of it.
 	 * @param {boolean} [outsideAnyFlow=true] - Whether code running with no context at all is taken as its definer too (a read is;
