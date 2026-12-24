@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-23T17:45:53-08:00 (1798076753)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,7 +29,7 @@ import { ____noteJsonWalkRead } from "#helpers/json-walk-reads";
 import { handOn, markPromiseView, ownReaction, ownThen } from "#helpers/promise-context";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
-import { isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
+import { instanceBehind, isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkMemberName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { absorbsFrameworkName, internals as frameworkInternalsInternals, isFrameworkInternal } from "#handlers/framework-internals";
 import { failureRecord, rememberFailure, rememberedFailure, unwrapThrown } from "#handlers/hook-manager";
@@ -4053,7 +4053,7 @@ function sameSnapshotMember(live, held) {
 	const heldWrapper = nodeWrapperOf(held);
 	if (heldWrapper !== null) return heldWrapper === liveWrapper;
 	const internal = liveWrapper.____slothletInternal;
-	return internal.impl === held || internal.sourceValue === held || internal.moduleObject === held;
+	return instanceBehind(internal.impl) === held || internal.sourceValue === held || internal.moduleObject === held;
 }
 
 /**
@@ -4311,7 +4311,7 @@ function protoAssignSetsPrototype(node) {
  */
 function frontsSharedLive(value) {
 	if (typeof value !== "object" || value === null) return false;
-	const impl = nodeWrapperOf(value)?.____slothletInternal?.impl;
+	const impl = instanceBehind(nodeWrapperOf(value)?.____slothletInternal?.impl);
 	return impl !== null && typeof impl === "object" && !util.types.isProxy(impl) && isSharedLive(impl);
 }
 
@@ -5888,7 +5888,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// A node fronting a module's own Proxy: the Proxy's trap runs on the instance, and what it writes on the nodes it
 				// captured is kept by the run (see mirrorHostChange).
 				const holder = nodeWrapperOf(real);
-				const fronted = holder !== null && holder !== undefined && util.types.isProxy(holder.____slothletInternal.impl);
+				const fronted = holder !== null && holder !== undefined && util.types.isProxy(instanceBehind(holder.____slothletInternal.impl));
 				const hostRun = HOST_RUN;
 				if (fronted) HOST_RUN = run;
 				HOST_CHANGE_DEPTH++;
@@ -6201,7 +6201,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (typeof prop !== "string" || prop === "__proto__" || isFrameworkReservedKey(prop)) return undefined;
 			const wrapper = nodeWrapperOf(node);
 			if (wrapper === null) return undefined;
-			const impl = wrapper.____slothletInternal.impl;
+			const impl = instanceBehind(wrapper.____slothletInternal.impl);
 			if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || util.types.isProxy(impl)) return undefined;
 			const version = snapshotOf();
 			const atStart = version !== null ? inheritedAtStart(node, version, snap, prop, true) : undefined;

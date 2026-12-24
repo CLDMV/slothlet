@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:44:35-08:00 (1798040675)
+ *	@Last modified time: 2026-12-23T17:45:53-08:00 (1798076753)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,7 +33,7 @@ import { segmentsOf } from "#helpers/segments";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isNode, util, EventEmitter } from "#helpers/platform";
-import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } from "#helpers/composition";
+import { instanceBehind, isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
@@ -1315,6 +1315,34 @@ function enforceRead(wrapper, prop, resolvedValue, callerOverride, kept = null, 
 }
 
 /**
+ * Whether a private path names a member of a class instance rather than a module's export: one the instance or its class
+ * holds, reached through the instance's node. The host reads such a member as the plain instance answers it;
+ * `permissions.private.host` decides the host's reads of what a module exports, the named exports beside an instance
+ * among them.
+ * @param {object} wrapper - The node the member is read from, or the member's own node.
+ * @param {string} targetPath - The member's full api path.
+ * @returns {boolean} True for a member of an instance.
+ * @private
+ *
+ * @example
+ * // store.mjs: export default new Store(); export const _limit = 3;   (Store has a field `_token`)
+ * isInstanceMember(storeWrapper, "store._token"); // true
+ * isInstanceMember(storeWrapper, "store._limit"); // false: the module's export
+ */
+function isInstanceMember(wrapper, targetPath) {
+	const cut = StringMethods.lastIndexOf(targetPath, ".");
+	if (cut < 0) return false;
+	const holderPath = StringMethods.slice(targetPath, 0, cut);
+	const holder = String(wrapper.____slothletInternal.apiPath ?? "") === holderPath ? wrapper : nodeAtPath(wrapper.____slothlet, holderPath);
+	const impl = holder?.____slothletInternal.impl;
+	if (impl === null || typeof impl !== "object") return false;
+	const key = StringMethods.slice(targetPath, cut + 1);
+	if (isCompositionLayer(impl) && !layerForwards(impl, key)) return false;
+	const instance = instanceBehind(impl);
+	return !util.types.isProxy(instance) && isClassInstance(instance) && key in instance;
+}
+
+/**
  * Resolve the read-gate verdict for `targetPath`, emitting the usual audit events.
  *
  * getTrap reads use the live context; the waiting-proxy resolver passes an explicit caller
@@ -1373,6 +1401,7 @@ function readGateDecision(
 		const hostPm = wrapper.____slothlet.handlers.permissionManager;
 		if (
 			hostPm.isPrivateTarget?.(targetPath) &&
+			!isInstanceMember(wrapper, targetPath) &&
 			!hostPm.enforceAccess(null, targetPath, null, wrapper.____slothletInternal.filePath, null)
 		) {
 			return { allowed: false, caller: null };
@@ -1566,8 +1595,10 @@ function onImpl(wrapper, operation) {
 function noteInstanceSource(wrapper, value) {
 	const internal = wrapper.____slothletInternal;
 	if (hasOwn(internal, "sourceValue") && !internal.instanceSource) return;
-	if (internal.impl === value && definesOnInstance(wrapper)) {
-		internal.sourceValue = value;
+	// Named exports beside the instance are held on a layer of the node's own over it: the instance is what was handed.
+	const instance = instanceBehind(value);
+	if (instanceBehind(internal.impl) === instance && definesOnInstance(wrapper)) {
+		internal.sourceValue = instance;
 		internal.instanceSource = true;
 	} else if (internal.instanceSource) {
 		delete internal.sourceValue;
@@ -1583,7 +1614,7 @@ function noteInstanceSource(wrapper, value) {
  * @private
  */
 function definesOnInstance(wrapper) {
-	const impl = wrapper.____slothletInternal.impl;
+	const impl = instanceBehind(wrapper.____slothletInternal.impl);
 	return (
 		impl !== null &&
 		typeof impl === "object" &&
@@ -1829,7 +1860,7 @@ function collectUnreadGetters(wrapper, records, seen, budget, depth) {
 		if (descriptor === undefined || typeof descriptor.get !== "function") continue;
 		pushUnreadGetter(wrapper, key, path, records, held, descriptor);
 	}
-	const impl = internal.impl;
+	const impl = instanceBehind(internal.impl);
 	if (impl !== null && typeof impl === "object" && !util.types.isProxy(impl) && !isTerminalData(impl)) {
 		for (let holder = impl, hops = 0; holder !== null && holder !== undefined && holder !== Objects.prototype && hops < 4; hops++) {
 			for (let index = 0, keys = Reflect.ownKeys(holder); index < keys.length; index++) {
@@ -2429,6 +2460,7 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 		// enforcement so the `permissions.private.host` policy applies and is audited (#260).
 		if (
 			permissionManager.isPrivateTarget?.(targetPath) &&
+			!isInstanceMember(wrapper, targetPath) &&
 			!permissionManager.enforceAccess(null, targetPath, null, wrapper.____slothletInternal.filePath, null, callMeta)
 		) {
 			throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(targetPath) });
@@ -3602,7 +3634,10 @@ export function RulesLayer(Base) {
 				// A run's view of the object the node holds (a node of a run's own tree) is the framework's, not the module's:
 				// the receiver rides through it as through the object itself.
 				if (outer !== null && isRawRunView(impl)) return Reflect.get(impl, prop, outer);
-				return impl[prop];
+				// The instance under a layer of named exports hands its own members over as it holds them: the layer hands a
+				// method out bound to the instance, a value of its own that no node stands for.
+				const instance = instanceBehind(impl);
+				return instance !== impl && layerForwards(impl, prop) ? instance[prop] : impl[prop];
 			}
 
 			/**
@@ -3612,10 +3647,12 @@ export function RulesLayer(Base) {
 			 * @param {object} wrapper - The node's wrapper.
 			 * @param {PropertyKey} prop - The member's key.
 			 * @param {*} value - What to write.
+			 * @param {boolean} [ownWrite=false] - The framework's own write (the build, a sibling file merged onto the
+			 *   node): it changes the node only, never the module's value.
 			 * @returns {boolean} Whether the write succeeded.
 			 * @private
 			 */
-			___writeImplMember(prop, value) {
+			___writeImplMember(prop, value, ownWrite = false) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
 				const impl = wrapper.____slothletInternal.impl;
@@ -3632,7 +3669,12 @@ export function RulesLayer(Base) {
 					if (moduleProxyRoute(impl, prop) !== null) return Reflect.set(accessor.underlying ?? impl, prop, value);
 					return Reflect.set(impl, prop, value);
 				}
-				if (!accessor) return Reflect.set(impl, prop, value);
+				// A member the named exports beside a class instance do not hold is the instance's, a new one included; one
+				// the framework composes stays on the layer.
+				if (!accessor) {
+					const instance = ownWrite ? impl : instanceBehind(impl);
+					return Reflect.set(instance !== impl && !ArrayMethods.includes(layerHeldKeys(impl), prop) ? instance : impl, prop, value);
+				}
 				if (typeof accessor.descriptor.set !== "function") return false;
 				wrapper.___runAccessor(accessor.descriptor.set, accessor.receiver, [value]);
 				return true;
