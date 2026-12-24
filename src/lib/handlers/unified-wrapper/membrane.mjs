@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T16:13:35-08:00 (1797984815)
+ *	@Last modified time: 2026-12-23T17:45:53-08:00 (1798076753)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,6 +21,7 @@
  * @internal
  */
 
+import { instanceBehind } from "#helpers/composition";
 import { segmentsOf } from "#helpers/segments";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
@@ -1493,7 +1494,7 @@ function classOwnerInstance(slothlet, value, wrapper) {
 	// methods run on the instance.
 	const runNode = runViewNode(value);
 	if (runNode !== null) {
-		const impl = resolveWrapper(runNode)?.____slothletInternal?.impl;
+		const impl = instanceBehind(resolveWrapper(runNode)?.____slothletInternal?.impl);
 		if (impl === null || typeof impl !== "object" || util.types.isProxy(impl) || Arrays.isArray(impl)) return null;
 		if (!ownsClassOf(slothlet, impl, wrapper)) return null;
 		const snap = runningRecord(slothlet)?.snap ?? null;
@@ -1502,7 +1503,7 @@ function classOwnerInstance(slothlet, value, wrapper) {
 	if (WeakMapMethods.has(SELF_VIEW_NODES, value)) {
 		const nodeWrapper = resolveWrapper(value);
 		const internal = nodeWrapper?.____slothletInternal;
-		const impl = internal?.impl;
+		const impl = instanceBehind(internal?.impl);
 		if (!internal || internal.invalid || impl === null || typeof impl !== "object" || util.types.isProxy(impl) || Arrays.isArray(impl))
 			return null;
 		// A node of a run's tree holding members the run gave it over its value stays the node (see runTreeHolds).
@@ -1558,7 +1559,7 @@ function attributeResult(owner, value, callerIsHost = false, caller = null, rece
 	// A class instance the module's node itself fronts, handed back by its own code as its receiver (#625): the node,
 	// whose own rules decide every access through it, as the read of it answers (#1448). Decided before any stand-in
 	// is made of it, as the caller-held return above is.
-	const echoed = typeof owner?.___instanceEchoNode === "function" ? owner.___instanceEchoNode(value, callerIsHost) : undefined;
+	const echoed = typeof owner?.___instanceEchoNode === "function" ? owner.___instanceEchoNode(value, callerIsHost, true) : undefined;
 	if (echoed !== undefined) return echoed;
 	const previous = handOutReceiver;
 	handOutReceiver = !callerIsHost && caller?.____slothletInternal ? receiver : null;

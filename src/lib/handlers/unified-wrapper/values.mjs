@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T22:34:23-08:00 (1798007663)
+ *	@Last modified time: 2026-12-23T17:45:53-08:00 (1798076753)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,6 +33,7 @@ import { isNode, util, EventEmitter, inheritsFrom } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import {
+	instanceBehind,
 	isCompositionLayer,
 	isRevokedProxy,
 	layerForwards,
@@ -1489,7 +1490,7 @@ function ownObjectSite(wrapper) {
 	// A data member's node: its object is still what the module's object holds at the member, or it is no longer.
 	const parent = nodeAtPath(wrapper.____slothlet, ArrayMethods.join(copyList(segments, 0, -1), "."));
 	if (parent === null || parent === wrapper) return null;
-	const impl = parent.____slothletInternal.impl;
+	const impl = instanceBehind(parent.____slothletInternal.impl);
 	const holder =
 		moduleObjectOf(parent) ??
 		(impl !== null && typeof impl === "object" && !util.types.isProxy(impl) && !isTerminalData(impl) ? impl : null);
@@ -1620,7 +1621,7 @@ function isAnswerDataMemberAt(slothlet, segments) {
 		// The last member, below a getter's answer, that its node has made no node for yet (an instance's members are made
 		// when read) is decided by what the object holds there, by its description: no code of the module's runs.
 		if (!passed || described !== undefined || index !== segments.length - 1) return false;
-		const impl = current.____slothletInternal.impl;
+		const impl = instanceBehind(current.____slothletInternal.impl);
 		if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || util.types.isProxy(impl)) return false;
 		const held = Reflect.getOwnPropertyDescriptor(impl, prop);
 		return held !== undefined && "value" in held && held.value !== null && typeof held.value === "object" && !isTerminalData(held.value);
@@ -1806,7 +1807,7 @@ function isDataMemberNode(wrapper) {
  */
 function valueHoldsName(wrapper, prop) {
 	if (prop !== "name" && prop !== "length") return false;
-	const impl = wrapper.____slothletInternal.impl;
+	const impl = instanceBehind(wrapper.____slothletInternal.impl);
 	if (impl === null || typeof impl !== "object" || Arrays.isArray(impl) || util.types.isProxy(impl)) return false;
 	if (typeof Reflect.getOwnPropertyDescriptor(impl, "default")?.value === "function") return false;
 	for (let holder = impl, depth = 0; holder !== null && holder !== Objects.prototype && depth < 64; depth++) {
@@ -3371,7 +3372,7 @@ function frontsWholeValue(internal) {
  */
 function inspectHookReceiver(wrapper, hook) {
 	const internal = wrapper.____slothletInternal;
-	const impl = internal.impl;
+	const impl = instanceBehind(internal.impl);
 	if (impl !== null && typeof impl === "object" && !util.types.isProxy(impl)) {
 		const implProto = Reflect.getPrototypeOf(impl);
 		if (implProto !== null && implProto !== Objects.prototype && isIntrinsic(implProto) && impl[util.inspect.custom] === hook) return impl;
@@ -3600,6 +3601,7 @@ function ownHookShown(wrapper, hook, receiver, args) {
  * @private
  */
 function membersOnInstance(members, impl) {
+	impl = instanceBehind(impl);
 	// An object with no prototype shows as one, as plain JS labels it: the members show on a form of their own that has none either.
 	if (impl !== null && typeof impl === "object" && !util.types.isProxy(impl) && Reflect.getPrototypeOf(impl) === null) {
 		const bare = Objects.create(null);
@@ -3729,7 +3731,7 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 	// prototype is the realm's (URL, Headers, Map...), as plain JS prints it, for a reader that may read the node. A
 	// reader refused the node is shown the members its rules let it read, as below (#1400).
 	{
-		const impl = internal.impl;
+		const impl = instanceBehind(internal.impl);
 		if (forModule && impl !== null && typeof impl === "object" && !util.types.isProxy(impl)) {
 			const proto = Reflect.getPrototypeOf(impl);
 			if (dataKind(impl) !== null || (proto !== null && proto !== Objects.prototype && isIntrinsic(proto))) {
@@ -3762,7 +3764,9 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 	}
 	// A function the node composed its members onto is a layer, which `util.inspect` would show as its bare shell: it is
 	// shown by its form and members, as to a module.
-	const layered = isCompositionLayer(internal.impl) && typeof internal.impl === "function";
+	// A class instance under a layer of named exports shows with them, on the instance's own class.
+	const layered =
+		isCompositionLayer(internal.impl) && (typeof internal.impl === "function" || instanceBehind(internal.impl) !== internal.impl);
 	// A function node holding members of its own, beside its function's, shows them with its form, as a function shows
 	// the members written onto it (#971): its function alone would leave them out.
 	const holdsOwnMembers = typeof internal.impl === "function" && childKeys.length > 0;

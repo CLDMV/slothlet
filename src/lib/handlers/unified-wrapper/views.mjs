@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T19:29:49-08:00 (1797996589)
+ *	@Last modified time: 2026-12-23T17:45:53-08:00 (1798076753)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,7 +28,7 @@ import { segmentsOf } from "#helpers/segments";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter } from "#helpers/platform";
-import { isCompositionLayer, isRevokedProxy, layerUnderlying, VALUE_REVOKED } from "#helpers/composition";
+import { instanceBehind, isCompositionLayer, isRevokedProxy, layerUnderlying, VALUE_REVOKED } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
@@ -2138,7 +2138,7 @@ function selfView(node, reader, from = null, access = null) {
 		if (dataMember !== NODE_MEMBER) return dataMember;
 		// A class instance's `__proto__` is its prototype, the same view `Object.getPrototypeOf` reports (#667).
 		if (prop === "__proto__" && typeof node !== "function" && value !== null && typeof value === "object" && !hasOwn(node, prop)) {
-			const impl = inner?.____slothletInternal.impl;
+			const impl = instanceBehind(inner?.____slothletInternal.impl);
 			if (impl !== null && typeof impl === "object" && !util.types.isProxy(impl) && isClassInstance(impl) && readsEngineProto(impl))
 				return shownPrototype(value);
 		}
@@ -3615,7 +3615,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			}
 		};
 		// A function is shown by the name the module gave it, not the name of the api path it sits at.
-		const impl = shownInner.____slothletInternal.impl;
+		const impl = instanceBehind(shownInner.____slothletInternal.impl);
 		// An instance of a class keeps its class's prototype, so it shows as one; any other object shows as plain.
 		// A proxy revoked after it was held answers nothing: the one ask of it a live proxy's traps cannot
 		// answer or refuse proves it revoked — the views the build put over it come off first, so the ask is of
@@ -4677,10 +4677,11 @@ export function ViewsLayer(Base) {
 			 * @param {boolean} [callerIsHost=false] - Whether the caller is the host. The gate below holds for it only
 			 *   when the handback is one of a run's views of a node: a call through the host's plain `api` reads the node
 			 *   as it does outside a run, and a call through a run's `self` answers that view whoever the caller is.
+			 * @param {boolean} [fromCall=false] - Whether the value is what a call returned, not what a getter's read answered.
 			 * @returns {object|undefined} The node, or undefined.
 			 * @private
 			 */
-			___instanceEchoNode(value, callerIsHost = false) {
+			___instanceEchoNode(value, callerIsHost = false, fromCall = false) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/views", import.meta.url);
 				if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined;
 				const behind = behindMemberView(value);
@@ -4696,8 +4697,13 @@ export function ViewsLayer(Base) {
 				// instance back and the read's own cycle check maps it to the node; a handback that is already the
 				// node's wrap of it answers the same node.
 				const impl = this.____slothletInternal?.impl;
-				if (impl !== null && impl !== undefined && (at === impl || at === layerUnderlying(impl)))
+				if (impl !== null && impl !== undefined && (at === impl || at === layerUnderlying(impl))) {
+					// A module that called a method through a node it reached below another holds this node in that form: the
+					// caller's own path answers it, as for a method of an instance exported alone.
+					if (fromCall && !callerIsHost && WeakMapMethods.get(capturedViewChildren, WeakMapMethods.get(SELF_INSTANCE_NODES, at)) === this)
+						return undefined;
 					return this.____slothletInternal?.proxy ?? this;
+				}
 				// An echo the map holds for the instance (the node a method of it answered as its receiver, #625) stands
 				// for the node the call was made on only when it is that node: this wrapper itself, or the node holding
 				// the member the call ran. Every call of every instance and run registers its own receiver for the
