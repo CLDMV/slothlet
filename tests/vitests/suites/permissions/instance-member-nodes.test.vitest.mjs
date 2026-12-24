@@ -640,13 +640,15 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			await api.slothlet.shutdown();
 		});
 
-		it("a call deny on the node refuses its JSON walk from a run", async () => {
-			// A module's code inside a run reads the node through its run view, and the walk it starts reads the
-			// node's members through the module's own Proxy all the same, so it is checked as a call of the node
-			// (PERMISSIONS.md 359) as a walk outside a run is.
+		it("a call deny on the node keeps its members out of the JSON walk from a run", async () => {
+			// A module's code inside a run reads the node through its run view. A node loaded before the run is
+			// answered by the node's own serializer, and that is checked as a call of the node (PERMISSIONS.md
+			// 359): the walk refuses, as it does outside a run. A node the run loads itself — in lazy, this walk
+			// is the node's first read — is answered by the run's snapshot serializer, and a member this reader
+			// may not read is left out of what it answers. Nothing of the node reaches the reader either way.
 			const api = await boot(config, shapes(["proxied"])["folder alone"]);
 			const got = await api.slothlet.context.run({}, () => api.user.jsonAt(["proxied"]));
-			expect(got).toBe("SlothletError");
+			expect(got).toBe(config.mode === "lazy" ? "{}" : "SlothletError");
 			await api.slothlet.shutdown();
 		});
 	});
