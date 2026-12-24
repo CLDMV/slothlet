@@ -189,18 +189,15 @@ describe("closeKindOfValue", () => {
 });
 
 describe("closeKindIsStructure", () => {
-	const instance = (answer) => ({ handlers: { ownership: { closeKindAt: (path) => answer[path] ?? "data" } } });
+	const instance = (answer) => ({ handlers: { ownership: { nodeIsStructure: (wrapper) => answer.has(wrapper) } } });
 
-	it("reads the ownership entries' answer for the path, and a path with no entry answers data", () => {
-		const slothlet = instance({ math: "structure", cfg: "data" });
-		expect([
-			closeKindIsStructure(slothlet, "math"),
-			closeKindIsStructure(slothlet, "cfg"),
-			closeKindIsStructure(slothlet, "other")
-		]).toEqual([true, false, false]);
+	it("answers as the ownership records answer for the node", () => {
+		const math = {};
+		const slothlet = instance(new Set([math]));
+		expect([closeKindIsStructure(slothlet, math), closeKindIsStructure(slothlet, {})]).toEqual([true, false]);
 	});
 
 	it("an instance with no ownership records fails closed", () => {
-		expect(closeKindIsStructure({ handlers: {} }, "math")).toBe(true);
+		expect(closeKindIsStructure({ handlers: {} }, {})).toBe(true);
 	});
 });
