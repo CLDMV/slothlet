@@ -444,6 +444,10 @@ describe.each(configs)("a write through a placed member keeps it — $name", ({ 
 			});
 
 			it("a member put back to what the module has answers the file's new value after the file changes", async () => {
+				// A folder whose only file's default export is an object shows the file's node as its member, not the
+				// file's members (docs/API-RULES.md): the put-back member lies at the inner file's node, and only the
+				// leaf's member is the node's own.
+				const memberSegments = nodeShape.segments.length === 1 ? nodeShape.segments : [...nodeShape.segments, "inner"];
 				const file =
 					nodeShape.segments.length === 1
 						? path.join(BASE, ...nodeShape.segments, `${nodeShape.segments[0]}.mjs`)
@@ -462,16 +466,16 @@ describe.each(configs)("a write through a placed member keeps it — $name", ({ 
 				writeFileSync(file, sourceOne);
 				try {
 					api = await slothlet({ base: BASE, mode, runtime, silent: true, ...perms.options });
-					let node = await nodeAt(api, nodeShape.segments);
+					let node = await nodeAt(api, memberSegments);
 					expect(node[member]).toBe(1);
 					node[member] = 5;
 					await api.slothlet.api.reload(nodeShape.reload);
-					node = await nodeAt(api, nodeShape.segments);
+					node = await nodeAt(api, memberSegments);
 					expect(node[member]).toBe(5);
 					node[member] = 1;
 					writeFileSync(file, sourceTwo);
 					await api.slothlet.reload();
-					node = await nodeAt(api, nodeShape.segments);
+					node = await nodeAt(api, memberSegments);
 					expect(node[member]).toBe(2);
 				} finally {
 					writeFileSync(file, sourceReset);
