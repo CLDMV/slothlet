@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-23T23:41:53-08:00 (1798098113)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -95,6 +95,7 @@ import {
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
+import { asSource, asyncAt, declaredBy, declaredNames, lineStart, placesIn, sourceLength } from "#helpers/script-source";
 import { GENERATION_DONE, GENERATION_EPOCH, GENERATION_RECORD } from "#helpers/flow-stores";
 import { SlothletError } from "#errors";
 import { hasEngineStack, readSitesFrom, readStack, stackBudget, stackSites, unreadError } from "#helpers/stack-read";
@@ -2224,7 +2225,10 @@ function createFramePlacer(candidates) {
 	};
 
 	const place = (frame) => {
-		const frameInstance = runtime_frameInstanceTag(frame.line);
+		// A CommonJS leaf's file carries no tags: the scope its script names stands for them (see runtime_scriptScopeOf), so
+		// code of a copy a reload or restart replaced is told from the current copy's as an ES module's is.
+		const scope = runtime_frameInstanceTag(frame.line) ? null : runtime_scriptScopeOf(frame);
+		const frameInstance = runtime_frameInstanceTag(frame.line) ?? scope?.instance ?? null;
 		// In Node slothlet loads every ES module of an instance under its tag, and knows its CommonJS files: an
 		// untagged frame at a module's file is another copy of it — a package's or the host's own import — so
 		// it is code no call accounts for, not that module's.
@@ -2234,7 +2238,7 @@ function createFramePlacer(candidates) {
 		// Two mounts of one folder share the file but not the copy: the frame's mount tag picks its call. A frame carrying
 		// the instance's tag but no mount's runs in the copy a raw `import` of the leaf's file loads (#597) — a module of
 		// its own, which the call did not enter — so it is placed by who imports it, as any other file is.
-		const frameModule = runtime_frameModuleTag(frame.line);
+		const frameModule = runtime_frameModuleTag(frame.line) ?? scope?.mount ?? null;
 		// A leaf's file an api file imported itself is no leaf's: it is placed as a helper file of the module is.
 		// A browser engine that prints a stack location without its query (#1233) leaves an untagged frame at a
 		// location one of the waiting calls was imported from. The frame is placed by its file — the leaf's own
@@ -3246,7 +3250,7 @@ function runtime_outerCallers(frames, index, slothlet = null, throughOwnEntry = 
 			? runtime_leavesAt(slothlet, frame)
 			: runtime_leafFileCopyOf(frame)
 				? []
-				: runtime_leavesAtLocation(frame.path, frame.line);
+				: runtime_leavesAtFrame(frame, null, false);
 		if (!leaves?.length) continue;
 		const report = { passed: 0 };
 		const narrowed = runtime_narrowToLeaf(leaves, frame, runtime_framesAfter(frames, position), report);
@@ -3302,13 +3306,13 @@ function runtime_frameIsAsync(frame, leaves) {
 function runtime_frameIsAsyncFile(frame, filePath) {
 	const source = runtime_sourceOf(filePath, frame);
 	if (!source) return true;
-	const start = source.starts[frame.enclosingLine - 1];
+	const start = lineStart(source, frame.enclosingLine);
 	// The position is past the source's last line: nothing can be read there, and the frame is held.
 	if (start === undefined) return true;
 	const offset = start + frame.enclosingColumn - 1;
 	// The position is past the source's end: held, as above.
-	if (offset < 0 || offset >= source.text.length) return true;
-	return RegExpMethods.exec(/^async[\s(*]/, StringMethods.slice(source.text, offset, offset + 15)) !== null;
+	if (offset < 0 || offset >= sourceLength(source)) return true;
+	return asyncAt(source, offset);
 }
 
 /**
@@ -4515,7 +4519,7 @@ function runtime_enteredAsItself(leaf, frame, outer) {
 	if (!range) return false;
 	const starts = (candidate) =>
 		Boolean(candidate.enclosingLine && candidate.enclosingColumn) &&
-		(source.starts[candidate.enclosingLine - 1] ?? Infinity) + candidate.enclosingColumn - 1 === range[0];
+		(lineStart(source, candidate.enclosingLine) ?? Infinity) + candidate.enclosingColumn - 1 === range[0];
 	if (starts(frame)) return true;
 	for (let ofIndex = 0, ofList = outer; ofIndex < ofList.length; ofIndex++) {
 		const candidate = ofList[ofIndex];
@@ -4709,6 +4713,14 @@ function runtime_replayable(frames) {
 const FILE_SOURCES = new Map();
 
 /**
+ * The source of each body a CommonJS scope's records share (see {@link runtime_sourceOf}): one per text, however many
+ * scripts name it.
+ * @type {WeakMap<object, {text: string, starts: number[], names: Map<string, Set<string>>|null}>}
+ * @private
+ */
+const BODY_SOURCES = new WeakMap();
+
+/**
  * Each leaf's source range in a source, as `[start, end)` offsets, or null (see {@link runtime_leafRange}): the last
  * source it was asked for.
  * @type {WeakMap<object, {source: object, range: number[]|null}>}
@@ -4717,15 +4729,26 @@ const FILE_SOURCES = new Map();
 const LEAF_RANGES = new WeakMap();
 
 /**
- * A text with its line starts.
- * @param {string} text - The text.
- * @returns {{text: string, starts: number[], names: null}} The source.
+ * The source of a body a CommonJS scope's records share (see SCOPE_SCRIPTS): read through to the body, which holds the
+ * text while its version is the file's current one and the table made from it after, so nothing here keeps the text.
+ * @param {{text: string|null, table: object|null}} body - The body.
+ * @returns {object} The source.
  * @private
  */
-function runtime_asSource(text) {
-	const starts = [0];
-	for (let i = StringMethods.indexOf(text, "\n"); i !== -1; i = StringMethods.indexOf(text, "\n", i + 1)) listPush(starts, i + 1);
-	return { text, starts, names: null };
+function runtime_bodySource(body) {
+	let starts = null;
+	return {
+		names: null,
+		get text() {
+			return body.text;
+		},
+		get table() {
+			return body.table ?? null;
+		},
+		get starts() {
+			return (starts ??= asSource(body.text).starts);
+		}
+	};
 }
 
 /**
@@ -4748,9 +4771,19 @@ function runtime_sourceOf(filePath, frame = null) {
 		const scriptID = `${frame.key}\u0000${frame.hash ?? ""}`;
 		const known = MapMethods.get(FILE_SOURCES, scriptID);
 		if (known) return known;
+		// A CommonJS scope's copy of a file keeps the text it ran in a body shared by every copy of the same content (see
+		// SCOPE_SCRIPTS): its source is made once for that body, however many scripts, instances and mounts name it.
+		const body = frame.hash ? loadedScriptLookup(frame.key, frame.hash).scope?.body : undefined;
+		if (body !== undefined) {
+			let source = WeakMapMethods.get(BODY_SOURCES, body);
+			if (!source) WeakMapMethods.set(BODY_SOURCES, body, (source = runtime_bodySource(body)));
+			if (MapMethods.size(FILE_SOURCES) >= 4096) MapMethods.clear(FILE_SOURCES);
+			MapMethods.set(FILE_SOURCES, scriptID, source);
+			return source;
+		}
 		const recorded = loadedScriptText(frame.key, frame.hash ?? null);
 		if (typeof recorded === "string") {
-			const source = runtime_asSource(recorded);
+			const source = asSource(recorded);
 			if (MapMethods.size(FILE_SOURCES) >= 4096) MapMethods.clear(FILE_SOURCES);
 			MapMethods.set(FILE_SOURCES, scriptID, source);
 			return source;
@@ -4772,7 +4805,7 @@ function runtime_sourceOf(filePath, frame = null) {
 				}
 			}
 		}
-		source = runtime_asSource(
+		source = asSource(
 			runnerCode ?? String(nodeFs(FS_READ_FILE, StringMethods.startsWith(filePath, "file:") ? new URL(filePath) : filePath, "utf8"))
 		);
 	} catch {
@@ -4781,106 +4814,6 @@ function runtime_sourceOf(filePath, frame = null) {
 	}
 	MapMethods.set(FILE_SOURCES, filePath, source);
 	return source;
-}
-
-/**
- * An identifier as a pattern piece.
- * @type {string}
- * @private
- */
-const IDENTIFIER = "[A-Za-z_$][\\w$]*";
-
-/**
- * The names each export of a source is declared under in it, besides its own: the local a list names
- * (`export { t as a }`, a minifier's `export{t as a}`), the identifier `export default` or `module.exports =` is
- * given, the one `exports.a =` is assigned, and the ones a `module.exports = { a: t }` literal lists. Read from the
- * text by pattern, once per source; it only ever helps pick between places that hold the same function text.
- * @param {{text: string, names: Map<string, Set<string>>|null}} source - The source.
- * @returns {Map<string, Set<string>>} Export name to local names.
- * @private
- */
-function runtime_exportLocals(source) {
-	if (source.names) return source.names;
-	const names = new Map();
-	const add = (exported, local) => {
-		if (!exported || !local) return;
-		let held = MapMethods.get(names, exported);
-		if (!held) MapMethods.set(names, exported, (held = new Set()));
-		SetMethods.add(held, local);
-	};
-	const { text } = source;
-	const entry = new RegExp(`^\\s*(${IDENTIFIER})(?:\\s+as\\s+(${IDENTIFIER}|"[^"]*"|'[^']*'))?\\s*$`);
-	for (let ofIndex = 0, ofList = matchAllOf(text, /export\s*\{([^}]*)\}/g); ofIndex < ofList.length; ofIndex++) {
-		const list = ofList[ofIndex];
-		for (let ofIndex = 0, ofList = splitText(list[1], ","); ofIndex < ofList.length; ofIndex++) {
-			const part = ofList[ofIndex];
-			const named = RegExpMethods.exec(entry, part);
-			if (named) add(regExpReplace(/^["']|["']$/g, named[2] ?? named[1], ""), named[1]);
-		}
-	}
-	for (
-		let ofIndex = 0, ofList = matchAllOf(text, new RegExp(`export\\s+default\\s+(${IDENTIFIER})\\s*(?:;|$)`, "gm"));
-		ofIndex < ofList.length;
-		ofIndex++
-	) {
-		const given = ofList[ofIndex];
-		add("default", given[1]);
-	}
-	for (
-		let ofIndex = 0, ofList = matchAllOf(text, new RegExp(`module\\.exports\\s*=\\s*(${IDENTIFIER})\\s*(?:;|$)`, "gm"));
-		ofIndex < ofList.length;
-		ofIndex++
-	) {
-		const given = ofList[ofIndex];
-		add("default", given[1]);
-	}
-	for (
-		let ofIndex = 0,
-			ofList = matchAllOf(text, new RegExp(`(?:module\\.)?exports\\.(${IDENTIFIER})\\s*=\\s*(${IDENTIFIER})\\s*(?:;|$)`, "gm"));
-		ofIndex < ofList.length;
-		ofIndex++
-	) {
-		const given = ofList[ofIndex];
-		add(given[1], given[2]);
-	}
-	const pair = new RegExp(`^\\s*(${IDENTIFIER})(?:\\s*:\\s*(${IDENTIFIER}))?\\s*$`);
-	for (let ofIndex = 0, ofList = matchAllOf(text, /module\.exports\s*=\s*\{([^{}]*)\}/g); ofIndex < ofList.length; ofIndex++) {
-		const literal = ofList[ofIndex];
-		for (let ofIndex = 0, ofList = splitText(literal[1], ","); ofIndex < ofList.length; ofIndex++) {
-			const part = ofList[ofIndex];
-			const named = RegExpMethods.exec(pair, part);
-			if (named) add(named[1], named[2] ?? named[1]);
-		}
-	}
-	source.names = names;
-	return names;
-}
-
-/**
- * Whether the function text at an offset of a source is where one of some names is declared: assigned or given as a
- * property (`export const a =`, `exports.a =`, `a:`), named by the text itself (`function a(`, `class a`, a method
- * `a(`), or, for a default export, what `export default` or `module.exports =` is given.
- * @param {string} text - The source's text.
- * @param {number} at - Where the function's text starts.
- * @param {string} own - The function's text.
- * @param {Set<string>} names - The names it may be declared under.
- * @returns {boolean} True when it is.
- * @private
- */
-function runtime_declaredAt(text, at, own, names) {
-	// What precedes the function, less any parentheses it is wrapped in.
-	const before = regExpReplace(/[\s(]+$/, StringMethods.slice(text, Math.max(0, at - 160), at), "");
-	for (const name of setValues(names)) {
-		if (name === "default" && RegExpMethods.exec(/(?:export\s+default|module\.exports\s*=)$/, before) !== null) return true;
-		// The name is matched as text: every character a pattern reads otherwise is escaped.
-		const escaped = regExpReplace(/[\\^$.*+?()[\]{}|]/g, name, "\\$&");
-		if (RegExpMethods.exec(new RegExp(`(?:^|[^\\w$])${escaped}\\s*[=:]$`), before) !== null) return true;
-		if (RegExpMethods.exec(new RegExp(`^(?:async\\s+)?function\\s*\\*?\\s*${escaped}(?![\\w$])`), own) !== null) return true;
-		if (RegExpMethods.exec(new RegExp(`^class\\s+${escaped}(?![\\w$])`), own) !== null) return true;
-		if (RegExpMethods.exec(new RegExp(`^(?:static\\s+)?(?:async\\s+)?(?:get\\s+|set\\s+)?\\*?\\s*${escaped}\\s*\\(`), own) !== null)
-			return true;
-	}
-	return false;
 }
 
 /**
@@ -4906,22 +4839,14 @@ function runtime_leafRange(leaf, source) {
 		try {
 			const own = functionSource(impl);
 			if (!StringMethods.endsWith(own, "{ [native code] }")) {
-				const places = [];
-				for (
-					let at = StringMethods.indexOf(source.text, own);
-					at !== -1 && places.length < 64;
-					at = StringMethods.indexOf(source.text, own, at + 1)
-				)
-					listPush(places, at);
+				const places = placesIn(source, own);
 				if (places.length) {
 					const exportPath = leaf.____slothletInternal.exportPath;
 					const exported = Arrays.isArray(exportPath) && exportPath.length ? String(exportPath[exportPath.length - 1]) : null;
-					const names = setFrom(
-						exported === null ? [] : concatLists([exported], setToArray(MapMethods.get(runtime_exportLocals(source), exported)))
-					);
-					const declared = SetMethods.size(names) ? filterList(places, (at) => runtime_declaredAt(source.text, at, own, names)) : [];
-					if (declared.length === 1) range = [declared[0], declared[0] + own.length];
-					else if (!declared.length && places.length === 1) range = [places[0], places[0] + own.length];
+					const names = exported === null ? new Set() : declaredNames(source, exported);
+					const declared = SetMethods.size(names) ? filterList(places, (place) => declaredBy(place.before, own, names)) : [];
+					if (declared.length === 1) range = [declared[0].at, declared[0].at + own.length];
+					else if (!declared.length && places.length === 1) range = [places[0].at, places[0].at + own.length];
 				}
 			}
 		} catch {
@@ -4995,7 +4920,7 @@ function runtime_moduleRootPath(leaves) {
  */
 function runtime_leafHolding(leaves, source, frame) {
 	if (!frame?.lineNumber || !frame.columnNumber) return null;
-	const offset = (source.starts[frame.lineNumber - 1] ?? Infinity) + frame.columnNumber - 1;
+	const offset = (lineStart(source, frame.lineNumber) ?? Infinity) + frame.columnNumber - 1;
 	let best = null;
 	let bestLength = Infinity;
 	for (let ofIndex = 0, ofList = leaves; ofIndex < ofList.length; ofIndex++) {
@@ -5723,6 +5648,15 @@ export function attributesResults(wrapper) {
 const LIVE_INSTANCES = new Map();
 
 /**
+ * The ID of every instance this copy of slothlet has registered, kept after the instance shuts down, restarts or is
+ * collected: a CommonJS script sealed for one of them names that instance. A script sealed for any other ID is another
+ * copy of slothlet's, which this copy can say nothing about (see {@link runtime_scriptScopeOf}).
+ * @type {Set<string>}
+ * @private
+ */
+const REGISTERED_INSTANCES = new Set();
+
+/**
  * Whether an instance still has a context its code can run in: it is not shut down. A reload switches the instance to
  * its new ID only once that ID's context is set up.
  * @param {object} slothlet - The instance.
@@ -5737,6 +5671,21 @@ function runtime_instanceRuns(slothlet) {
 }
 
 /**
+ * The leaves {@link runtime_leavesAtLocation} answers for a frame: by the tags its location carries, and, for a CommonJS
+ * file's frame, which carries none, by the scope its script names (see {@link runtime_scriptScopeOf}).
+ * @param {{path: string, line: string, location?: string, hash?: string|null, key?: string|null, evaluated?: boolean}} frame - The frame.
+ * @param {string|null} [running=null] - The instance whose flow is running, when one is.
+ * @param {boolean} [withLocation=true] - Whether a frame carrying a mount's tag is held to the queries its loader imported the
+ *   file under.
+ * @returns {Array<object>|null} Leaves of one instance.
+ * @private
+ */
+function runtime_leavesAtFrame(frame, running = null, withLocation = true) {
+	const scope = runtime_scriptScopeOf(frame);
+	return runtime_leavesAtLocation(frame.path, frame.line, running, scope || !withLocation ? null : (frame.location ?? null), scope);
+}
+
+/**
  * The leaves whose file a location is, across the instances, narrowed by the instance and mount tags the location
  * carries. While an instance's permission system is on, a shut-down instance and a removed node are skipped: what they
  * made has no standing. With it off they are not: nothing is checked (#726). Null when
@@ -5748,12 +5697,13 @@ function runtime_instanceRuns(slothlet) {
  * @param {string|null} [running=null] - The instance whose flow is running, when one is.
  * @param {string|null} [location=null] - The location as the frame names it, query included: a frame carrying a mount's
  *   tag is held to the queries the instance's loader imported the file under.
+ * @param {{instance: string, mount: string|null}|null} [scope=null] - The CommonJS scope the frame's script names (see
+ *   {@link runtime_scriptScopeOf}), which stands for the tags a CommonJS file's frame cannot carry.
  * @returns {Array<object>|null} Leaves of one instance.
  * @private
  */
-function runtime_leavesAtLocation(path, line, running = null, location = null) {
-	const tag = runtime_frameInstanceTag(line);
-	const mount = runtime_frameModuleTag(line);
+function runtime_leavesAtLocation(path, line, running = null, location = null, scope = null) {
+	const { tag, mount, anyGeneration } = runtime_frameCopy(line, scope);
 	let found = null;
 	let instance = null;
 	// What an instance that has shut down left behind: read only when no running instance holds the file.
@@ -5774,7 +5724,7 @@ function runtime_leavesAtLocation(path, line, running = null, location = null) {
 		// still told apart, and runs as plain JavaScript, with no context to read `self` from (#726).
 		const runs = runtime_instanceRuns(slothlet);
 		if (!runs && runtime_checksPermissions(slothlet)) continue;
-		const leaves = runtime_taggedLeavesAtFile(slothlet, path, tag, mount, location, runs);
+		const leaves = runtime_taggedLeavesAtFile(slothlet, path, tag, mount, location, runs, anyGeneration);
 		if (!leaves.length) continue;
 		if (!runs) {
 			// A file no tag tells apart (a CommonJS file) that a running instance loads is that instance's: the copy an
@@ -5907,7 +5857,7 @@ function runtime_resumedCall(calls, running = null) {
 		// resumed, and cannot place a waiting call's leaf.
 		if (frame.async) break;
 		if (frame.evaluated || isForeignScript(frame) || runtime_isUntaggedCopy(frame)) return null;
-		const leaves = runtime_leavesAtLocation(frame.path, frame.line, running, frame.location ?? null);
+		const leaves = runtime_leavesAtFrame(frame, running);
 		if (leaves === null) {
 			// A helper file of an instance that is no api file (one a leaf's file imports): its code runs for the leaf
 			// whose code called it, so the walk goes on outward to the first frame of a leaf's file (#1639).
@@ -5964,7 +5914,7 @@ function makingLeaf(instanceID) {
 	for (const frame of framesOf(runtime_captureFrames(24))) {
 		if ((isFrameworkPath(frame.path) && !frame.evaluated) || StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated || isForeignScript(frame) || runtime_leafFileCopyOf(frame) !== null) return null;
-		const leaves = runtime_leavesAtLocation(frame.path, frame.line, instanceID, frame.location ?? null);
+		const leaves = runtime_leavesAtFrame(frame, instanceID);
 		if (leaves?.length) return leaves[0];
 		// A helper's or a package's file acts for whoever called it, as everywhere code is told (see runningOutsideFlow):
 		// the module file whose code called it is the maker.
@@ -6006,13 +5956,17 @@ function runtime_isScopeOverride(frame) {
 	if (!lineNumber || !columnNumber || !enclosingLine || !enclosingColumn) return false;
 	const key = `${frame.key ?? frame.path}\u0000${frame.hash ?? ""}\u0000${lineNumber}:${columnNumber}:${enclosingLine}:${enclosingColumn}\u0000${frame.name}`;
 	const count = SetMethods.size(texts);
+	const source = runtime_sourceOf(frame.path, frame);
+	// A table stands for a version that names no `runInAsyncScope` or `bind` member (see mayOverrideScope), except one
+	// whose member's name is assembled as it runs: that override is not told, and the frame is held as module code. Asked
+	// before the answer kept from the text, so what a version's text was told does not outlast the text.
+	if (source && source.table !== null) return false;
 	const known = MapMethods.get(SCOPE_OVERRIDE_PLACES, key);
 	if (known !== undefined && known.count === count) return known.answer;
 	let answer = false;
-	const source = runtime_sourceOf(frame.path, frame);
 	if (source) {
-		const start = (source.starts[enclosingLine - 1] ?? Infinity) + enclosingColumn - 1;
-		const at = (source.starts[lineNumber - 1] ?? Infinity) + columnNumber - 1;
+		const start = (lineStart(source, enclosingLine) ?? Infinity) + enclosingColumn - 1;
+		const at = (lineStart(source, lineNumber) ?? Infinity) + columnNumber - 1;
 		for (let ofIndex = 0, ofList = setToArray(texts); ofIndex < ofList.length && !answer; ofIndex++) {
 			const text = ofList[ofIndex];
 			// The function starts in the text's head (its name and parameters, before its body), and the frame runs in it.
@@ -6101,7 +6055,7 @@ function hostCodeStart(instanceID, stack = null) {
 					continue;
 				}
 				if (StringMethods.startsWith(frame.path, "node:")) continue;
-				const leaves = leafOf(runtime_leavesAtLocation(frame.path, frame.line, instanceID, frame.location ?? null), frame, index);
+				const leaves = leafOf(runtime_leavesAtFrame(frame, instanceID), frame, index);
 				if (leaves?.length === 1) return { caller: leaves[0] };
 				if (leaves?.length) continue;
 				return none;
@@ -6120,7 +6074,7 @@ function hostCodeStart(instanceID, stack = null) {
 			if (frame.evaluated || isForeignScript(frame) || runtime_leafFileCopyOf(frame) !== null) return none;
 			// A frame of a file an instance loaded under its tag is a module's code, as a leaf's is.
 			const tagged = runtime_frameInstanceTag(frame.line) !== null;
-			const leaves = runtime_leavesAtLocation(frame.path, frame.line, instanceID, frame.location ?? null);
+			const leaves = runtime_leavesAtFrame(frame, instanceID);
 			if (tagged || leaves?.length) {
 				if (!host) return none;
 				// A module's code called the host's: the host's code runs as far as that code may. The module's override of a
@@ -6267,7 +6221,7 @@ function runtime_classOfFile(site, instanceID, slothlet) {
 	if (StringMethods.startsWith(frame.path, "node:")) return runtime_isNodeScript(frame) ? SITE_PASS : SITE_TOLD;
 	if (frame.evaluated || isForeignScript(frame) || runtime_leafFileCopyOf(frame) !== null) return SITE_TOLD;
 	if (runtime_frameInstanceTag(frame.line) !== null) return SITE_TOLD;
-	if (runtime_leavesAtLocation(frame.path, frame.line, instanceID, frame.location ?? null)?.length) return SITE_TOLD;
+	if (runtime_leavesAtFrame(frame, instanceID)?.length) return SITE_TOLD;
 	// A helper's own code the host's frame may follow is answered as frameDefiner answers it (see hostCodeStart): the
 	// walk of the frames has to place it, so the names walk gives it up rather than passing it over.
 	if (runtime_helperOwner(frame, slothlet) !== null) return SITE_TOLD;
@@ -6350,7 +6304,7 @@ function calledByHost(instanceID) {
 		if (frame.async || isRunnerFrame(frame)) return false;
 		if (StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated || isForeignScript(frame) || runtime_leafFileCopyOf(frame) !== null) return false;
-		if (runtime_leavesAtLocation(frame.path, frame.line, instanceID, frame.location ?? null)?.length) {
+		if (runtime_leavesAtFrame(frame, instanceID)?.length) {
 			module = true;
 			continue;
 		}
@@ -6456,8 +6410,7 @@ function runningOutsideFlow(instanceID, owners, making = false, hostOwns = true,
 		// flow outlives that copy (a snapshot it took): the copy the call ran is the call's code all the same.
 		const tag = runtime_frameInstanceTag(frame.line);
 		if (tag !== null && (tag === instanceID || runtime_builtUnderAny(owners, tag)) && runtime_ownsPath(frame.path)) return "own";
-		const leaves =
-			runtime_leafFileCopyOf(frame) !== null ? null : runtime_leavesAtLocation(frame.path, frame.line, instanceID, frame.location ?? null);
+		const leaves = runtime_leafFileCopyOf(frame) !== null ? null : runtime_leavesAtFrame(frame, instanceID);
 		if (leaves?.length) {
 			for (let i = 0; i < leaves.length; i++) if (ArrayMethods.includes(owners, leaves[i]) || ownsFile(leaves[i])) return "own";
 			return "foreign";
@@ -6703,7 +6656,7 @@ function runtime_definerAt(frames, running, trace = null, withCallers = true) {
 		if (runtime_isUntaggedCopy(frame)) return { unplaced: true };
 		// A leaf's file an api file loaded itself runs as a helper file of that api file's, below.
 		const copy = runtime_leafFileCopyOf(frame) !== null;
-		const leaves = copy ? null : runtime_leavesAtLocation(frame.path, frame.line, running, frame.location ?? null);
+		const leaves = copy ? null : runtime_leavesAtFrame(frame, running);
 		if (leaves === null) {
 			if (!copy && runtime_isInstanceFile(frame.path)) return { unplaced: true, shared: true };
 			// A helper file of an instance that is no api file (one a leaf imports): its code runs for the leaf whose code
@@ -6868,6 +6821,8 @@ function runtime_loadingHelper(slothlet, helperPath) {
  */
 function runtime_isUntaggedCopy(frame) {
 	if (!isNode || runtime_frameInstanceTag(frame.line)) return false;
+	// A CommonJS file's script names the scope that loaded it: it is told by that, never taken for a copy of an ES module's.
+	if (runtime_scriptScopeOf(frame) !== null) return false;
 	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
 		const reference = ofList[ofIndex];
 		const slothlet = WeakRefMethods.deref(reference);
@@ -6937,7 +6892,7 @@ function runtime_jobLetGo(frames, slothlet) {
 		frame.evaluated ||
 		isForeignScript(frame) ||
 		runtime_isInstanceFile(frame.path) ||
-		runtime_leavesAtLocation(frame.path, frame.line) !== null ||
+		runtime_leavesAtFrame(frame, null, false) !== null ||
 		runtime_helperOwner(frame) !== null;
 	const read = (list) => {
 		// Whether the outermost frame of the synchronous part read so far is the instance's own code.
@@ -7021,6 +6976,33 @@ function runtime_helperCopyOf(family, frame) {
 }
 
 /**
+ * The CommonJS scope a frame's script was loaded for: the instance ID, and the mount, whose copy of the file ran it. A
+ * CommonJS file runs under its plain path, so its location names no copy; the scope's loader sealed each copy's source
+ * with a value of its own, and the script's hash names it. Null for a frame carrying an instance tag, for a script no
+ * scope loaded, and for a scope of another copy of slothlet's instance. Only a CommonJS file's own load (a leaf's) is answered; a helper load is read by {@link runtime_helperScopeOf}.
+ * @param {{line: string, hash?: string|null, key?: string|null, evaluated?: boolean}} frame - A frame.
+ * @returns {{instance: string, mount: string|null, helper: boolean}|null} The scope.
+ * @private
+ */
+function runtime_scriptScopeOf(frame) {
+	if (!isNode || frame.evaluated || !frame.hash || !frame.key || runtime_frameInstanceTag(frame.line)) return null;
+	const scope = loadedScriptLookup(frame.key, frame.hash).scope;
+	return scope && !scope.helper && SetMethods.has(REGISTERED_INSTANCES, scope.instance) ? scope : null;
+}
+
+/**
+ * The CommonJS scope a frame's script, a helper file's, was loaded for (see {@link runtime_scriptScopeOf}).
+ * @param {{line: string, hash?: string|null, key?: string|null, evaluated?: boolean}} frame - A frame.
+ * @returns {{instance: string, mount: string|null, helper: boolean}|null} The scope.
+ * @private
+ */
+function runtime_helperScopeOf(frame) {
+	if (!isNode || frame.evaluated || !frame.hash || !frame.key || runtime_frameInstanceTag(frame.line)) return null;
+	const scope = loadedScriptLookup(frame.key, frame.hash).scope;
+	return scope && scope.helper && SetMethods.has(REGISTERED_INSTANCES, scope.instance) ? scope : null;
+}
+
+/**
  * The running instance whose helper file a frame runs in: a file loaded under the instance's import tag, or one of its
  * CommonJS files, that no leaf was built from. Null for a CommonJS file more than one running instance loads.
  * @param {{path: string, line: string, evaluated?: boolean}} frame - The frame.
@@ -7032,16 +7014,18 @@ function runtime_helperCopyOf(family, frame) {
 function runtime_helperOwner(frame, only = null) {
 	if (frame.evaluated || StringMethods.startsWith(frame.path, "node:")) return null;
 	const tag = runtime_frameInstanceTag(frame.line);
+	// A CommonJS helper file's script names the scope whose copy it is; with none, the instances that load the file are all it could be.
+	const scope = tag ? null : runtime_helperScopeOf(frame);
 	let found = null;
 	for (const ofEntry of mapEntries(LIVE_INSTANCES)) {
 		const id = ofEntry[0],
 			reference = ofEntry[1];
 		const slothlet = WeakRefMethods.deref(reference);
 		if (!slothlet || (only && slothlet !== only) || !runtime_instanceRuns(slothlet)) continue;
-		if (tag ? id !== tag : !SetMethods.has(runtime_commonJSLocations(id), frame.path)) continue;
+		if (tag ? id !== tag : scope ? id !== scope.instance : !SetMethods.has(runtime_commonJSLocations(id), frame.path)) continue;
 		// A leaf's file is a helper only where an api file of the instance loaded it itself.
 		if (runtime_leavesAtFile(slothlet, frame.path, null, null).length && runtime_leafFileCopyOf(frame) !== slothlet) continue;
-		// A CommonJS helper two running instances load carries no tag to tell them apart (#735): it is no one's here.
+		// A helper no instance's scope loaded, and no tag names, that more than one running instance loads is no one's here.
 		if (found) return null;
 		// A copy loaded for one api file (`helpers: "module"`) names it.
 		found = { slothlet, path: frame.path, importer: tag ? runtime_helperCopyOf(id, frame) : null };
@@ -7400,6 +7384,7 @@ function registerLeafFile(wrapper, at = undefined) {
 			: WeakRefMethods.deref(MapMethods.get(LIVE_INSTANCES, slothlet.instanceID)))
 	) {
 		MapMethods.set(LIVE_INSTANCES, slothlet.instanceID, new WeakRef(slothlet));
+		SetMethods.add(REGISTERED_INSTANCES, slothlet.instanceID);
 		placementEpoch++;
 	}
 	let files = WeakMapMethods.get(LEAF_FILES, slothlet);
@@ -7569,9 +7554,29 @@ function runtime_replacedCopyLeaves(slothlet, path, mount) {
 function runtime_leavesAt(slothlet, frame) {
 	// A leaf's file an api file loaded itself is a helper of that file's, and no leaf's.
 	if (runtime_leafFileCopyOf(frame)) return [];
-	const tag = runtime_frameInstanceTag(frame.line);
-	const mount = runtime_frameModuleTag(frame.line);
-	return runtime_leavesAtFile(slothlet, frame.path, tag, mount);
+	const scope = runtime_frameInstanceTag(frame.line) ? null : runtime_scriptScopeOf(frame);
+	const { tag, mount, anyGeneration } = runtime_frameCopy(frame.line, scope);
+	return runtime_leavesAtFile(slothlet, frame.path, tag, mount, false, anyGeneration);
+}
+
+/**
+ * Which copy of a file a frame runs: by the tags its location carries, and, for a CommonJS file's frame, which carries
+ * none, by the scope its script names, so code of a copy a reload or restart replaced is told from the current copy's as
+ * an ES module's is.
+ * @param {string} line - Raw text holding the location's tags.
+ * @param {{instance: string, mount: string|null}|null} scope - The CommonJS scope the frame's script names (see
+ *   {@link runtime_scriptScopeOf}), or null.
+ * @returns {{tag: string|null, mount: string|null, anyGeneration: boolean}} The instance and mount tags, and whether
+ *   the instance tag is a scope's, whose nodes of any reload of the run answer for it.
+ * @private
+ */
+function runtime_frameCopy(line, scope) {
+	const lineTag = runtime_frameInstanceTag(line);
+	return {
+		tag: lineTag ?? scope?.instance ?? null,
+		mount: runtime_frameModuleTag(line) ?? scope?.mount ?? null,
+		anyGeneration: !lineTag && Boolean(scope)
+	};
 }
 
 /**
@@ -7656,8 +7661,7 @@ function runtime_nodeLeafFileCopyOf(frame) {
 				const location = typeof frame.location === "string" ? frame.location : null;
 				if (runtime_taggedLeavesAtFile(slothlet, frame.path, tag, runtime_frameModuleTag(frame.line), location, true).length) continue;
 			} else if (!SetMethods.has(runtime_commonJSLocations(id), frame.path)) continue;
-			// A CommonJS file two running instances load carries nothing to tell them apart: still no leaf's, and no one
-			// instance's helper either, as a CommonJS helper they both load is not (#735).
+			// A helper no scope's copy names, that more than one running instance loads, is no one instance's.
 			if (found) {
 				found = UNTOLD_COPY;
 				break;
@@ -7683,11 +7687,12 @@ function runtime_nodeLeafFileCopyOf(frame) {
  * @param {string|null} mount - The mount tag the frame carries, or null.
  * @param {string|null} location - The frame's location, query included, or null.
  * @param {boolean} runs - Whether the instance runs (see {@link runtime_instanceRuns}).
+ * @param {boolean} [anyGeneration=false] - Whether the tag is a CommonJS scope's (see {@link runtime_frameCopy}).
  * @returns {Array<object>} The leaves.
  * @private
  */
-function runtime_taggedLeavesAtFile(slothlet, path, tag, mount, location, runs) {
-	let leaves = runtime_leavesAtFile(slothlet, path, tag, mount);
+function runtime_taggedLeavesAtFile(slothlet, path, tag, mount, location, runs, anyGeneration = false) {
+	let leaves = runtime_leavesAtFile(slothlet, path, tag, mount, false, anyGeneration);
 	if (mount && location !== null) leaves = filterList(leaves, (wrapper) => runtime_importedUnder(wrapper, location));
 	const current = slothlet.instanceID;
 	if (leaves.length || !tag || !runs || current === tag) return leaves;
@@ -7695,9 +7700,19 @@ function runtime_taggedLeavesAtFile(slothlet, path, tag, mount, location, runs) 
 	// as their code (see ApiManager#isRestartReplaced), never taken for the host's or for a copy no leaf accounts for.
 	// The loader that imported their files went with them, so the query is not held to its record: placing code on
 	// nodes with no standing grants it nothing.
-	if (runtime_checksPermissions(slothlet) && splitText(String(current), "_reload_")[0] !== splitText(tag, "_reload_")[0])
-		return runtime_leavesAtFile(slothlet, path, tag, mount, true);
+	if (runtime_checksPermissions(slothlet) && !runtime_sameRun(current, tag)) return runtime_leavesAtFile(slothlet, path, tag, mount, true);
 	return runtime_replacedCopyLeaves(slothlet, path, mount);
+}
+
+/**
+ * Whether two instance IDs are generations of one run: a reload keeps the ID the instance started with, a restart does not.
+ * @param {string} built - One ID.
+ * @param {string} instance - The other.
+ * @returns {boolean} True when they are.
+ * @private
+ */
+function runtime_sameRun(built, instance) {
+	return splitText(String(built), "_reload_")[0] === splitText(String(instance), "_reload_")[0];
 }
 
 /**
@@ -7707,10 +7722,12 @@ function runtime_taggedLeavesAtFile(slothlet, path, tag, mount, location, runs) 
  * @param {string} path - The file, in comparable form.
  * @param {string|null} instance - The instance tag the code carries, or null.
  * @param {string|null} mount - The mount tag the code carries, or null.
+ * @param {boolean} [restartReplaced=false] - Whether the nodes a restart replaced are the ones asked for.
+ * @param {boolean} [anyGeneration=false] - Whether nodes built under any reload of the instance's run answer for it.
  * @returns {Array<object>} The leaves.
  * @private
  */
-function runtime_leavesAtFile(slothlet, path, instance, mount, restartReplaced = false) {
+function runtime_leavesAtFile(slothlet, path, instance, mount, restartReplaced = false, anyGeneration = false) {
 	const files = WeakMapMethods.get(LEAF_FILES, slothlet);
 	const held = files == null ? undefined : MapMethods.get(files, path);
 	if (!held) return [];
@@ -7738,7 +7755,10 @@ function runtime_leavesAtFile(slothlet, path, instance, mount, restartReplaced =
 		// stands for nothing but code carrying the ID it was built under (see runtime_taggedLeavesAtFile).
 		if (restartReplaced !== (slothlet.handlers?.apiManager?.isRestartReplaced?.(wrapper) === true)) continue;
 		// The tag is the ID the node was built under: code of a copy a reload replaced carries the ID the instance had then.
-		if (instance && runtime_builtUnder(wrapper) !== instance) continue;
+		// A CommonJS scope names the generation its copy was loaded by, but the nodes of that generation are held weakly: which
+		// of them are left is the collector's choice, so every generation of the instance answers, the current tree's among them.
+		if (instance && !(anyGeneration ? runtime_sameRun(runtime_builtUnder(wrapper), instance) : runtime_builtUnder(wrapper) === instance))
+			continue;
 		if (mount && wrapper.____slothletInternal.moduleID !== mount) continue;
 		// Code carrying the instance's tag but no mount's runs in the copy a raw `import` of the leaf's file loads (#691):
 		// a module of its own, which slothlet loaded for no leaf, as frame placement reads it inside a call.
