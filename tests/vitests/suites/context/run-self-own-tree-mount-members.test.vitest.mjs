@@ -188,6 +188,14 @@ async function writtenInRun(cfg, Type, look) {
 	return out;
 }
 
+/** Where a member can hold an instance: what it holds, and how the instance is reached from the member. */
+const HOLDERS = [
+	{ holder: "a plain object", hold: (s) => ({ s }), reach: (held) => held.s },
+	{ holder: "an array", hold: (s) => [s], reach: (held) => held[0] },
+	{ holder: "two plain objects", hold: (s) => ({ d: { s } }), reach: (held) => held.d.s }
+];
+
+const HELD_CONFIGS = [];
 const RECEIVER_CONFIGS = [];
 const CONFIGS = [];
 for (const mode of ["eager", "lazy"])
@@ -195,6 +203,9 @@ for (const mode of ["eager", "lazy"])
 
 for (const cfg of CONFIGS)
 	for (const tree of ["noTree", "ownTree"]) for (const site of ["mount", "fresh"]) RECEIVER_CONFIGS.push({ ...cfg, tree, site });
+// Without a tree of its own, a run under full isolation serializes from the instance itself.
+for (const cfg of RECEIVER_CONFIGS)
+	if (cfg.tree === "ownTree" || cfg.isolation === "partial") for (const held of HOLDERS) HELD_CONFIGS.push({ ...cfg, ...held });
 
 const RULE_CONFIGS = [];
 for (const cfg of CONFIGS)
@@ -257,6 +268,42 @@ describe("a method and a toJSON of a class instance after a write in a run", () 
 			const count = cfg.isolation === "partial" && cfg.tree === "noTree" ? 5 : 1;
 			const seen = await writtenInRun(cfg, Sealed, (instance) => [instance.count, instance.get(), JSON.stringify(instance)]);
 			expect(seen).toEqual([5, `3:${count}`, `{"p":3,"count":${count}}`]);
+		}
+	);
+});
+
+/**
+ * Mount a member holding an instance, write the instance's public field in a run, and serialize the member.
+ * @param {object} cfg - The configuration, with `tree`, `site`, `hold` and `reach`.
+ * @param {Function} Type - The instance's class.
+ * @returns {Promise<*>} The member's JSON in the run, parsed, and the instance found in it.
+ */
+async function serializedWithin(cfg, Type) {
+	await make(cfg);
+	const place = cfg.site === "mount" ? "held" : "fresh";
+	if (cfg.site === "mount") api.tree.first.held = { x: 1 };
+	await api.slothlet.api.add(`tree.first.${place}`, { default: () => 1, s: cfg.hold(new Type()) }, { id: "N" });
+	let out;
+	await api.slothlet.context.run.self({}, async (view) => {
+		if (cfg.tree === "ownTree") await view.slothlet.api.add("runOwn", OTHER);
+		const held = view.tree.first[place].s;
+		cfg.reach(held).count = 5;
+		out = cfg.reach(JSON.parse(JSON.stringify(held)));
+	});
+	return out;
+}
+
+describe("serializing what holds a class instance after a write in a run", () => {
+	it.each(HELD_CONFIGS)("$mode/$runtime/$isolation/$tree/$site: an instance in $holder shows the run's write", async (cfg) => {
+		expect(await serializedWithin(cfg, Counted)).toEqual({ count: 5 });
+	});
+
+	// docs/CONTEXT-PROPAGATION.md, "`#private` methods": such a method reads the instance, not the run's snapshot.
+	it.each(HELD_CONFIGS)(
+		"$mode/$runtime/$isolation/$tree/$site: with a #private field, an instance in $holder shows its own",
+		async (cfg) => {
+			const count = cfg.isolation === "partial" && cfg.tree === "noTree" ? 5 : 1;
+			expect(await serializedWithin(cfg, Sealed)).toEqual({ p: 3, count });
 		}
 	);
 });
