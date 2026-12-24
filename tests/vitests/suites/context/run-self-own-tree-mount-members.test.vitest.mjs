@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:37:52-08:00 (1798087072)
+ *	@Last modified time: 2026-12-23T23:18:15-08:00 (1798096695)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -292,6 +292,184 @@ async function serializedWithin(cfg, Type) {
 	});
 	return out;
 }
+
+/** A function whose members plain JS refuses writes to, and some it takes. */
+function refusing() {
+	const fn = () => 1;
+	Object.defineProperty(fn, "own", { get: () => 1, configurable: true, enumerable: true });
+	Object.defineProperty(fn, "ro", { value: 1, writable: false, configurable: true, enumerable: true });
+	Object.setPrototypeOf(
+		fn,
+		Object.create(Function.prototype, {
+			inherited: { get: () => 1, configurable: true },
+			fixed: { value: 1, writable: false, configurable: true }
+		})
+	);
+	fn.Kind = class {
+		static get only() {
+			return 1;
+		}
+	};
+	const Plain = class {
+		a = 1;
+	};
+	fn.closed = Object.preventExtensions(new Plain());
+	return fn;
+}
+
+const REFUSED = [
+	{ member: "an own getter-only member", write: (h) => (h.own = 2) },
+	{ member: "an inherited getter-only member", write: (h) => (h.inherited = 2) },
+	{ member: "a read-only member", write: (h) => (h.ro = 2) },
+	{ member: "an inherited read-only member", write: (h) => (h.fixed = 2) },
+	{ member: "a static getter-only member", write: (h) => (h.Kind.only = 2), full: /RUN_PROXY_WRITE_REFUSED/ },
+	{ member: "a new member of a non-extensible instance", write: (h) => (h.closed.b = 2) }
+];
+
+const REFUSED_CONFIGS = [];
+for (const cfg of CONFIGS) for (const site of ["mount", "fresh"]) for (const row of REFUSED) REFUSED_CONFIGS.push({ ...cfg, site, ...row });
+
+/**
+ * Add a function over a host object or at an unused path, and hand its view in a run with a tree of its own to `look`.
+ * @param {object} cfg - The configuration, with `site`.
+ * @param {Function} look - Uses the view of the function.
+ * @returns {Promise<void>}
+ */
+async function inOwnTree(cfg, look) {
+	await make(cfg);
+	const place = cfg.site === "mount" ? "held" : "fresh";
+	if (cfg.site === "mount") api.tree.first.held = { x: 1 };
+	await api.slothlet.api.add(`tree.first.${place}`, { default: refusing() }, { id: "N" });
+	await api.slothlet.context.run.self({}, async (view) => {
+		await view.slothlet.api.add("runOwn", OTHER);
+		look(view.tree.first[place]);
+	});
+}
+
+describe("a write plain JS refuses, in a run with a tree of its own", () => {
+	it.each(REFUSED_CONFIGS)(
+		"$mode/$runtime/$isolation/$site: $member refuses the write (plain JS: TypeError)",
+		async ({ write, full, ...cfg }) => {
+			// Under full isolation a run cannot keep a copy of a class reached through the function, and says so.
+			const refusal = cfg.isolation === "full" && full ? full : TypeError;
+			await inOwnTree(cfg, (h) => expect(() => write(h)).toThrow(refusal));
+		}
+	);
+
+	it.each(CONFIGS)("$mode/$runtime/$isolation: a read-only member the run deleted or redefined takes the write", async (cfg) => {
+		for (const site of ["mount", "fresh"]) {
+			await inOwnTree({ ...cfg, site }, (h) => {
+				delete h.ro;
+				h.ro = 2;
+				expect(h.ro).toBe(2);
+				Object.defineProperty(h, "own", { value: 1, writable: true, configurable: true });
+				h.own = 3;
+				expect(h.own).toBe(3);
+			});
+			await api.slothlet.shutdown();
+		}
+	});
+});
+
+/** A function and a class instance, each holding members plain JS does not let be deleted or redefined. */
+function pinned(kind) {
+	const value = kind === "function" ? () => 1 : new (class {})();
+	Object.defineProperty(value, "pin", { value: 1, writable: false, configurable: false, enumerable: true });
+	Object.defineProperty(value, "loose", { value: 1, writable: true, configurable: false, enumerable: true });
+	return value;
+}
+
+const FIXED = [
+	{ change: "a delete", apply: (h) => delete h.pin },
+	{ change: "a delete of a writable member", apply: (h) => delete h.loose },
+	{ change: "a delete after a write", apply: (h) => ((h.loose = 2), delete h.loose) },
+	{ change: "a new value", apply: (h) => Object.defineProperty(h, "pin", { value: 2 }) },
+	{ change: "making it writable", apply: (h) => Object.defineProperty(h, "pin", { writable: true }) },
+	{ change: "making it configurable", apply: (h) => Object.defineProperty(h, "loose", { configurable: true }) },
+	{ change: "hiding it", apply: (h) => Object.defineProperty(h, "loose", { enumerable: false }) },
+	{ change: "an accessor over it", apply: (h) => Object.defineProperty(h, "loose", { get: () => 2 }) }
+];
+
+const FIXED_CONFIGS = [];
+for (const cfg of CONFIGS)
+	for (const site of ["mount", "fresh"])
+		// A class instance added over a host object is merged with it rather than fronted: its members there are not asked.
+		for (const kind of site === "mount" ? ["function"] : ["function", "instance"])
+			for (const row of FIXED) FIXED_CONFIGS.push({ ...cfg, site, kind, ...row });
+
+describe("a member its value holds non-configurable, in a run with a tree of its own", () => {
+	it.each(FIXED_CONFIGS)("$mode/$runtime/$isolation/$site/$kind: $change is refused", async ({ apply, kind, ...cfg }) => {
+		await make(cfg);
+		const place = cfg.site === "mount" ? "held" : "fresh";
+		if (cfg.site === "mount") api.tree.first.held = { x: 1 };
+		await api.slothlet.api.add(`tree.first.${place}`, { default: pinned(kind) }, { id: "N" });
+		await api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add("runOwn", OTHER);
+			const h = view.tree.first[place];
+			expect(() => apply(h)).toThrow(TypeError);
+			expect(h.pin).toBe(1);
+			expect(() => Object.defineProperty(h, "pin", { value: 1 })).not.toThrow();
+		});
+	});
+});
+
+/** A value of each kind, holding one member plain JS lets be redefined freely and one it holds non-configurable. */
+const KINDS = {
+	function: () => () => 1,
+	class: () => class {},
+	instance: () => new (class {})(),
+	object: () => ({})
+};
+
+function partly(kind) {
+	const value = KINDS[kind]();
+	Object.defineProperty(value, "free", { value: 1, writable: true, enumerable: true, configurable: true });
+	Object.defineProperty(value, "loose", { value: 1, writable: true, enumerable: true, configurable: false });
+	return value;
+}
+
+/** What a definition naming one attribute leaves: the refusal, or the member as it is then read and described. */
+function partial(holder, key, attribute) {
+	try {
+		Object.defineProperty(holder, key, { [attribute]: false });
+	} catch (error) {
+		return { refused: error.constructor.name };
+	}
+	const { value, writable, enumerable } = Object.getOwnPropertyDescriptor(holder, key);
+	return { read: holder[key], value, writable, enumerable };
+}
+
+const PARTIAL_CONFIGS = [];
+for (const cfg of CONFIGS)
+	for (const site of ["mount", "fresh"])
+		for (const kind of Object.keys(KINDS))
+			for (const attribute of ["writable", "enumerable", "configurable"])
+				for (const key of ["free", "loose"]) {
+					// A class instance or a plain object added over a host object is merged with it rather than fronted, and a plain
+					// object's fixed member is described as one that may be hidden: neither asks the value's members.
+					if (site === "mount" && (kind === "instance" || kind === "object")) continue;
+					if (kind === "object" && key === "loose" && attribute === "enumerable") continue;
+					PARTIAL_CONFIGS.push({ ...cfg, site, kind, attribute, key });
+				}
+
+describe("a definition naming one attribute, in a run with a tree of its own", () => {
+	it.each(PARTIAL_CONFIGS)(
+		"$mode/$runtime/$isolation/$site/$kind: { $attribute: false } on $key keeps the rest, as in plain JS",
+		async ({ kind, attribute, key, ...cfg }) => {
+			await make(cfg);
+			const place = cfg.site === "mount" ? "held" : "fresh";
+			if (cfg.site === "mount") api.tree.first.held = { x: 1 };
+			const value = partly(kind);
+			const before = Object.getOwnPropertyDescriptor(value, key);
+			await api.slothlet.api.add(`tree.first.${place}`, { default: value }, { id: "N" });
+			await api.slothlet.context.run.self({}, async (view) => {
+				await view.slothlet.api.add("runOwn", OTHER);
+				expect(partial(view.tree.first[place], key, attribute)).toEqual(partial(partly(kind), key, attribute));
+			});
+			expect(Object.getOwnPropertyDescriptor(value, key)).toEqual(before);
+		}
+	);
+});
 
 describe("serializing what holds a class instance after a write in a run", () => {
 	it.each(HELD_CONFIGS)("$mode/$runtime/$isolation/$tree/$site: an instance in $holder shows the run's write", async (cfg) => {
