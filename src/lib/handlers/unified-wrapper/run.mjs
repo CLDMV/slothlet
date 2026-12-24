@@ -7580,15 +7580,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					____noteJsonWalkRead();
 					listPush(shape, takeMember(index, codeKeys, true));
 				}
-			} else if (atInstanceRoot) {
-				// The root's reads run the root's own branches (a member the root replaced, added or deleted since the run
-				// started reads as it was then): the walk takes each, as the view answers it.
-				const names = Objects.keys(view);
-				for (let index = 0; index < names.length; index++) {
-					____noteJsonWalkRead();
-					const made = takeMember(names[index], codeKeys);
-					if (made !== WALK_ABSENT) putMember(shape, names[index], made);
-				}
 			} else if (serializerShape(shape, codeKeys)) {
 				// The node's own serializer route answered the members it holds, and what the run wrote at the node went on top.
 			} else {

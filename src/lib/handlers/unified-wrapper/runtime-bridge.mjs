@@ -80,7 +80,10 @@ let trustedRootOwn,
 	CONTEXT_HOST_VALUES,
 	CONTEXT_WRITERS,
 	isRefusal,
-	SNAPSHOT_OMIT;
+	SNAPSHOT_OMIT,
+	resultViews,
+	rootGate,
+	WALK_SHAPES;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -121,10 +124,12 @@ const FRAMEWORK_SELF_ROOTS = setFrom(["slothlet", "shutdown", "destroy"]);
  * @param {string} key - Its key in its holder.
  * @param {Array<object>} stack - The objects being written, outermost first.
  * @param {boolean} [skipToJSON=false] - Do not look up `toJSON` on the value itself (it is the root being written).
+ * @param {string[]|null} [code=null] - The keys whose read ran a getter, added to when given, so the view over the
+ *   data decides them for the read of their path and the call of their holder, as a node read decides a getter.
  * @returns {*} The data, or {@link SNAPSHOT_OMIT}.
  * @private
  */
-function jsonSnapshot(value, key, stack, skipToJSON = false) {
+function jsonSnapshot(value, key, stack, skipToJSON = false, code = null) {
 	if (!skipToJSON && value !== null && (typeof value === "object" || typeof value === "function")) {
 		let toJSON;
 		try {
@@ -169,7 +174,8 @@ function jsonSnapshot(value, key, stack, skipToJSON = false) {
 			try {
 				const descriptor = Reflect.getOwnPropertyDescriptor(value, name);
 				if (!descriptor?.enumerable) continue;
-				member = jsonSnapshot(value[name], name, stack);
+				if (code !== null && typeof descriptor.get === "function") listPush(code, name);
+				member = jsonSnapshot(value[name], name, stack, false, code);
 			} catch (error) {
 				if (!isRefusal(error)) throw error;
 				continue;
@@ -183,18 +189,31 @@ function jsonSnapshot(value, key, stack, skipToJSON = false) {
 }
 
 /**
- * The `toJSON` `self` answers for an api whose root is an object and has no `toJSON` member of its own (#803): it
- * gives the data `JSON.stringify(api)` gives the host, less what the reader is refused (see
- * {@link jsonSnapshot}). A refusal of a member the reader did not name never throws here; a read of that
- * member by name still does.
+ * The `toJSON` `self` answers for an api whose root is an object and has no `toJSON` member of its own (#803): the
+ * data `JSON.stringify(api)` gives the host, read as the reader is (see {@link jsonSnapshot}), ended in the view over
+ * it, which decides each member by the root's own paths for whoever reads it now — so what one reader is refused is
+ * not missing for another who may read it, and a member a reader is refused is absent for it, under both
+ * attributions. A refusal of a member the reader did not name never throws here; a read of that member by name still
+ * does.
  * @this {object} The `self` being written.
  * @param {string} [key] - The key JSON passes.
- * @returns {*} The data.
+ * @returns {*} The view over the data, or the data when no instance can be placed for it.
  * @internal
  */
 function selfToJSON(key) {
-	const data = jsonSnapshot(this, typeof key === "string" ? key : "", [], true);
-	return data === SNAPSHOT_OMIT ? undefined : data;
+	const code = [];
+	const data = jsonSnapshot(this, typeof key === "string" ? key : "", [], true, code);
+	if (data === SNAPSHOT_OMIT) return undefined;
+	// The data is what a view decides for whoever reads it now (see `resultViews`): what the maker of the snapshot was
+	// denied is not missing for a reader who may read it, and a member a reader is refused is absent by the root's own
+	// paths, under both attributions. A getter key the snapshot ran is the view's to decide for read and call. An
+	// instance the frames cannot place keeps the plain data, as before.
+	const definer = frameDefiner();
+	const leaf = definer === null || definer === undefined ? null : (definer.wrapper ?? definer.leaves?.[0] ?? null);
+	const slothlet = leaf === null ? null : leaf.____slothlet;
+	if (slothlet === null || slothlet === undefined) return data;
+	WeakMapMethods.set(WALK_SHAPES, data, { path: "", code: setFrom(code) });
+	return resultViews(rootGate(slothlet), data, "", [undefined], null);
 }
 
 /**
@@ -702,6 +721,9 @@ export function RuntimeBridgeLayer(Base) {
 					CONTEXT_WRITERS = methods.rules.CONTEXT_WRITERS;
 					isRefusal = methods.is.refusal;
 					SNAPSHOT_OMIT = methods.values.SNAPSHOT_OMIT;
+					resultViews = methods.given.results;
+					rootGate = methods.root.gate;
+					WALK_SHAPES = methods.given.walkShapes;
 				});
 			}
 
