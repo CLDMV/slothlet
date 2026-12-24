@@ -21,8 +21,8 @@
  * The node is the instance a file exports alone (`alone/other.mjs`). The rows are defined in `tests/vitests/setup/instance-member-first-read.mjs`: every
  * rule shape there, outside a run, in a partial and a full run the host or the module opens, and in a full run the
  * module opens inside one the host opens; the read, the description and the listings; eager and lazy, async and live.
- * This file is a control: its rows pass on next unchanged, so they hold the shared row runner to the answers the
- * current next already gives, beside the files whose rows carry this PR's fixes.
+ * This file is a control: its rows carry none of this PR's changes, so they hold the shared row runner to the
+ * answers that stand without this PR, beside the files whose rows carry the fixes.
  * @module tests/vitests/suites/permissions/instance-member-proto-method-alone-first-read
  */
 
