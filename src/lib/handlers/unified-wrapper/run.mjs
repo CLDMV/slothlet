@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T02:39:06-08:00 (1798108746)
+ *	@Last modified time: 2026-12-24T03:13:08-08:00 (1798110788)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5083,8 +5083,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// read as the member it was, under the rules of its path, as the node's own child read there is. A function is handed
 		// out as a node of it, whose call is checked when made, as the node the instance holds now is.
 		const savedMember = (prop, value) => {
-			// A function member is handed out as itself, as next hands it out: the call site's own check
-			// decides the call (a method the caller runs on the run's view runs with the run's view as its
+			// A function member is handed out as itself: the call site's own check decides the call (a method the caller runs on the run's view runs with the run's view as its
 			// receiver, as the call site gives it), and a node's or a Proxy's call is checked already.
 			if (host || typeof prop !== "string" || value === null || typeof value !== "object") return value;
 			const permissionManager = slothlet.handlers?.permissionManager;

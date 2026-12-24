@@ -689,8 +689,8 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 		resolveWrapper(value) === null &&
 		(original === undefined || !isBuiltinFunction(original)) &&
 		// A method the layer forwards to the value under it that is no code of the module's (an
-		// EventEmitter's own `listenerCount`, a `Map`'s own `get`) is handed out as itself, as next hands
-		// it out: no node is made of it, its call is no call of the node's member, and the layer's own
+		// EventEmitter's own `listenerCount`, a `Map`'s own `get`) is handed out as itself: no node is
+		// made of it, its call is no call of the node's member, and the layer's own
 		// as-itself check answers it. One that is the module's code stays a node, whose call gates when
 		// it is made (#632).
 		(typeof value !== "function" ||
@@ -3068,8 +3068,7 @@ export function TrapsLayer(Base) {
 							// does, so the first read of a method answers the node there too; a member of a module's own
 							// Proxy is checked as a call of the node before it is handed out (#632). A module's own Proxy
 							// answers its members as that module, whoever reads it (#597): its reads in eager mode are the
-							// module's own, ungated, as next hands them out, and only a lazy read, which the view does not
-							// gate, is.
+							// module's own, ungated, and only a lazy read, which the view does not gate, is.
 							return layerMemberOut(
 								wrapper,
 								prop,
@@ -3327,8 +3326,8 @@ export function TrapsLayer(Base) {
 					const cycle = nodeInCycle(wrapper, value);
 					if (cycle !== null) return cycle.___createProxy();
 
-					// A getter's answer on a node a composition layer holds is handed out as itself, as next hands the
-					// member's own answer out (#590): the getter runs again on the next read, so nothing of the answer is
+					// A getter's answer on a node a composition layer holds is handed out as itself, the member's own
+					// answer (#590): the getter runs again on the next read, so nothing of the answer is
 					// kept or made a node of, and what it answers reads as the plain value the plain instance gives.
 					if (wrapperInternal.layerHeldMember === true && wrapper.___implAccessor(prop) !== null) return value;
 					// An inherited member read before with the same value is the node made for it then (#913).

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T03:51:39-08:00 (1797940299)
+ *	@Last modified time: 2026-12-24T03:13:08-08:00 (1798110788)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2553,8 +2553,8 @@ export function WaitingLayer(Base) {
 
 								// A value that is no call's promise settles the queued promise inside the invocation, under its caller, so the
 								// read resolving it is the read the invocation's own frame answers for. A call that was not queued keeps
-								// handBack exactly as on next: the same job reads `then` and the same rejection path runs (a call through a
-								// waiting proxy that has already materialized).
+								// the same job reads `then` and the same rejection path runs (a call through a waiting proxy that
+								// has already materialized).
 								let ___handed = ___underCaller(() => {
 									const ___result = ___invokeChainEnd(current, ___receiver);
 									if (___cell.resolveQueued === undefined || isCallPromise(___result)) return ___result;
