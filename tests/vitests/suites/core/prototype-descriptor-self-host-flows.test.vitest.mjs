@@ -39,10 +39,14 @@ const ROOT = path.join(process.cwd(), "tmp", "prototype-descriptor-self-host-flo
 
 const ROOT_SOURCE = `export default function root() {\n\treturn "root";\n}\nexport const helper = 1;\n`;
 
+// The function root's fixture also holds a plain function NODE (`util`), so a denied reader describes a function
+// node's own `prototype` beside the root's.
+const FN_SOURCE = `${ROOT_SOURCE}export const util = function u() {\n\treturn "u";\n};\n`;
+
 // The other root kinds the description answers for, as the plain function of each kind does: an arrow has no
 // `prototype` member at all, a class's is non-writable, and a sloppy function is a plain function's again.
 const KIND_SOURCES = {
-	fn: ROOT_SOURCE,
+	fn: FN_SOURCE,
 	arrow: `export default () => "root";\nexport const helper = 1;\n`,
 	cls: `export default class Root {\n\tm() {\n\t\treturn 1;\n\t}\n}\nexport const helper = 1;\n`,
 	sloppy: `export default new Function("return 'root';");\nexport const helper = 1;\n`
@@ -92,6 +96,18 @@ const kindModule = (entry) =>
 		`\treturn held === undefined ? "none" : [held.configurable, held.writable, held.enumerable, held.value === self.prototype].map((one) => String(one)[0]).join("");`,
 		`});`,
 		`export const now = () => S();`,
+		`export const rawUtil = () => R(() => {`,
+		`\tconst held = Object.getOwnPropertyDescriptor(self.util, "prototype");`,
+		`\treturn held === undefined ? null : { value: "value" in held ? held.value : "no-value-key", writable: held.writable, enumerable: held.enumerable, configurable: held.configurable };`,
+		`});`,
+		`export const write = () => R(() => {`,
+		`\tself.prototype.p = 1;`,
+		`\treturn self.prototype.p;`,
+		`});`,
+		`export const assign = () => R(() => {`,
+		`\tself.prototype = { mark: "assigned" };`,
+		`\treturn S();`,
+		`});`,
 		`export const desc = () => R(() => {`,
 		`\tconst held = D();`,
 		`\treturn held === undefined ? "none" : [held.configurable, held.writable, held.enumerable, "value" in held, held.value === undefined].map((one) => String(one)[0]).join("");`,
@@ -113,12 +129,24 @@ const kindModule = (entry) =>
 		`\tget shape() {`,
 		`\t\treturn S();`,
 		`\t},`,
+		`\tget desc() {`,
+		`\t\treturn desc();`,
+		`\t},`,
 		`\tget leak() {`,
 		`\t\treturn leak();`,
 		`\t},`,
 		`\tdefine,`,
 		`\tget mark() {`,
 		`\t\treturn R(() => String(D()?.value?.mark) + "/" + String(self.prototype?.mark));`,
+		`\t},`,
+		`\tget rawUtil() {`,
+		`\t\treturn rawUtil();`,
+		`\t},`,
+		`\tget write() {`,
+		`\t\treturn write();`,
+		`\t},`,
+		`\tget assign() {`,
+		`\t\treturn assign();`,
 		`\t}`,
 		`});`,
 		``
@@ -394,8 +422,175 @@ describe.each(entries)(
 					expect(await api.slothlet.context.run({}, () => holder.desc)).toBe("ftftt");
 					expect(await api.slothlet.context.run({}, () => api.slothlet.context.run({}, () => holder.desc))).toBe("ftftt");
 					expect(await api.slothlet.context.scope({ context: {}, fn: () => holder.desc })).toBe("ftftt");
-					// A call the deny refuses stays refused in a run; the read's refusal answers the description.
-					expect(await api.slothlet.context.run({}, () => module.desc())).toMatch(/^ERR:PERMISSION_DENIED/);
+					// A call in a run goes through, and its description answers the same with the value withheld, as it
+					// does outside a run: the read is refused, the description is not (docs/PERMISSIONS.md line 322).
+					expect(await api.slothlet.context.run({}, () => module.desc())).toBe("ftftt");
+				} finally {
+					await api.shutdown();
+				}
+			});
+
+			it("a denied reader describes a function node's own prototype with its value withheld", async () => {
+				const api = await startKind("fn", entry, mode, runtime, [{ caller: "mod.**", target: "**", effect: "deny" }]);
+				try {
+					const module = await api.mod.v;
+					const holder = await module.held();
+					// docs/PERMISSIONS.md line 322: a function's own `prototype` is described to a reader that may not
+					// read it with its value withheld, exactly this form - outside a run, and in one.
+					expect(await module.rawUtil()).toStrictEqual({ value: undefined, writable: true, enumerable: false, configurable: false });
+					expect(await api.slothlet.context.run({}, () => holder.rawUtil)).toStrictEqual({
+						value: undefined,
+						writable: true,
+						enumerable: false,
+						configurable: false
+					});
+				} finally {
+					await api.shutdown();
+				}
+			});
+
+			it("a denied reader's definition of the member answers the denial, an allowed one's the refusal", async () => {
+				const api = await startKind("fn", entry, mode, runtime, [{ caller: "mod.**", target: "**", effect: "deny" }]);
+				try {
+					const module = await api.mod.v;
+					const holder = await module.held();
+					// The permission check comes before the refusal of the definition: the fixed form would refuse it
+					// too, but what answers is the denial, outside a run and in one.
+					expect(await module.define({ value: { mark: "denied" } })).toMatch(/^ERR:PERMISSION_DENIED/);
+					expect(await api.slothlet.context.run({}, () => holder.define({ value: { mark: "denied" } }))).toMatch(/^ERR:PERMISSION_DENIED/);
+					expect(api.prototype?.mark).toBeUndefined();
+				} finally {
+					await api.shutdown();
+				}
+				// Beside it an allowed reader's definition the fixed form can't stand for is refused, not denied: the
+				// member's `prototype` is not configurable, so the definition answers `false`.
+				const plain = await startKind("fn", entry, mode, runtime);
+				try {
+					const module = await plain.mod.v;
+					expect(await module.define({ value: { mark: "kept" }, configurable: true })).toMatch(/^false /);
+				} finally {
+					await plain.shutdown();
+				}
+			});
+
+			it("a getter's plain write of the member in a run stays in the run", async () => {
+				const api = await startKind("fn", entry, mode, runtime);
+				try {
+					const module = await api.mod.v;
+					const holder = await module.held();
+					// A getter the host holds and runs inside the flow writes through `self.prototype` plainly: the
+					// write lands on the run's own, and the instance's own is untouched.
+					expect(await api.slothlet.context.run({}, () => holder.write)).toBe(1);
+					expect(api.prototype?.p).toBeUndefined();
+					// Outside the run the instance's own is the one written, as an ordinary write is.
+					expect(await holder.write).toBe(1);
+					expect(api.prototype?.p).toBe(1);
+				} finally {
+					await api.shutdown();
+				}
+			});
+
+			it("a plain assignment of the member in a run is refused, as on next", async () => {
+				const api = await startKind("fn", entry, mode, runtime);
+				try {
+					const module = await api.mod.v;
+					const holder = await module.held();
+					// The run refuses a plain assignment of the reserved member, as next does; nothing lands anywhere.
+					expect(await api.slothlet.context.run({}, () => holder.assign)).toMatch(/^ERR:LOOSE_SET_RESERVED_KEY/);
+					expect(api.prototype?.mark).toBeUndefined();
+					expect(await module.now()).toBe("ftft");
+				} finally {
+					await api.shutdown();
+				}
+			});
+
+			it("the host replaced the member before a run: read, description and read again are one object, in and out", async () => {
+				const api = await startKind("fn", entry, mode, runtime);
+				try {
+					const module = await api.mod.v;
+					const holder = await module.held();
+					api.prototype = { mark: "before" };
+					// Outside the run: the read and the description hold the same object, and a read again does too.
+					expect(await module.now()).toBe("ftft");
+					expect(await module.desc()).toBe("ftftf");
+					expect(await holder.mark).toBe("before/before");
+					// In a run: the run's snapshot of the host's replacement is described, and a read again is the
+					// same object.
+					expect(await api.slothlet.context.run({}, () => holder.mark)).toBe("before/before");
+					expect(await api.slothlet.context.run({}, () => holder.shape)).toBe("ftft");
+				} finally {
+					await api.shutdown();
+				}
+			});
+
+			it("a description outside a run and one inside it answer the same, in both orders", async () => {
+				const api = await startKind("fn", entry, mode, runtime);
+				try {
+					const module = await api.mod.v;
+					const holder = await module.held();
+					// A description outside a run first, then one inside it: the member was described once, and the
+					// run's own description of it does not throw and answers the same.
+					expect(await module.desc()).toBe("ftftf");
+					expect(await api.slothlet.context.run({}, () => holder.desc)).toBe("ftftf");
+				} finally {
+					await api.shutdown();
+				}
+				const second = await startKind("fn", entry, mode, runtime);
+				try {
+					const secondModule = await second.mod.v;
+					const secondHolder = await secondModule.held();
+					// The other way round: a description inside a run first, then one outside it.
+					expect(await second.slothlet.context.run({}, () => secondHolder.desc)).toBe("ftftf");
+					expect(await secondModule.desc()).toBe("ftftf");
+				} finally {
+					await second.shutdown();
+				}
+			});
+
+			it.each(["cls", "arrow"])("a %s root's own prototype is described as its own, denied or not", async (kind) => {
+				// What each kind's own description answers: a class's is non-writable and reported configurable on
+				// purpose (docs/PERMISSIONS.md line 330), an arrow has no `prototype` member at all. Under a deny the
+				// kind whose own `prototype` is the fixed one has it described with its value withheld, and a class's
+				// or an arrow's, which is not that one, is not described at all, as any member the reader may not
+				// read is not (#1739).
+				const shapes = { cls: "tfftf", arrow: "none" };
+				const deniedShapes = { cls: "none", arrow: "none" };
+				const denied = await startKind(kind, entry, mode, runtime, [{ caller: "mod.**", target: "**", effect: "deny" }]);
+				try {
+					const module = await denied.mod.v;
+					const holder = await module.held();
+					expect(await module.desc()).toBe(deniedShapes[kind]);
+					expect(await holder.desc).toBe(deniedShapes[kind]);
+					expect(await denied.slothlet.context.run({}, () => holder.desc)).toBe(deniedShapes[kind]);
+				} finally {
+					await denied.shutdown();
+				}
+				const plain = await startKind(kind, entry, mode, runtime);
+				try {
+					const module = await plain.mod.v;
+					const holder = await module.held();
+					expect(await module.desc()).toBe(shapes[kind]);
+					expect(await holder.desc).toBe(shapes[kind]);
+					expect(await plain.slothlet.context.run({}, () => holder.desc)).toBe(shapes[kind]);
+				} finally {
+					await plain.shutdown();
+				}
+			});
+
+			it("under a deny on writes the description stands and its value's write is refused as the plain write is", async () => {
+				const api = await startKind("fn", entry, mode, runtime, [{ caller: "mod.**", target: "**:write", effect: "deny" }]);
+				try {
+					const module = await api.mod.v;
+					const holder = await module.held();
+					// The read is not refused, so the description is the member's own. The write through its value
+					// and the plain write are one write at the member's path, refused alike, outside a run and in
+					// one (#1739).
+					expect(await module.desc()).toBe("ftftf");
+					expect(await holder.desc).toBe("ftftf");
+					expect(await holder.leak).toMatch(/^ERR:PERMISSION_DENIED/);
+					expect(await holder.write).toMatch(/^ERR:PERMISSION_DENIED/);
+					expect(await api.slothlet.context.run({}, () => holder.leak)).toMatch(/^ERR:PERMISSION_DENIED/);
+					expect(await api.slothlet.context.run({}, () => holder.write)).toMatch(/^ERR:PERMISSION_DENIED/);
 				} finally {
 					await api.shutdown();
 				}

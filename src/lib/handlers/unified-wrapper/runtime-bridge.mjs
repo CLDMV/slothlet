@@ -49,7 +49,7 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { segmentsOf } from "#helpers/segments";
 import { identityCeilings } from "#handlers/trusted-root";
 import { isBoxedPrimitive } from "#helpers/clone-context";
-import { describeFixedPrototype, holdsPrototypeFixed, refusesPrototypeDefinition } from "#helpers/fixed-prototype";
+import { describeFixedPrototype, holdsOwnPrototypeFixed, holdsPrototypeFixed, refusesPrototypeDefinition } from "#helpers/fixed-prototype";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -380,11 +380,10 @@ function runtimeTraps(contextManager, runtime) {
 		// and other code share is never given one, and a class root's `prototype`, which is one value for no two readers, is
 		// described as a class node describes it.
 		if (prop === "prototype" && (holdsPrototypeFixed(target) || WeakSetMethods.has(OWN_TARGETS, target))) {
-			const held = own ? Reflect.getOwnPropertyDescriptor(own, prop) : undefined;
 			const described = describeFixedPrototype(
 				target,
 				desc && "value" in desc ? { __proto__: null, ...desc, value } : desc,
-				held !== undefined && "value" in held && held.configurable === false && held.writable === true
+				holdsOwnPrototypeFixed(own)
 			);
 			if (described !== null) return described;
 		}
@@ -408,10 +407,74 @@ function runtimeTraps(contextManager, runtime) {
 		return { value: selfMember(prop, ctx.self[prop], resolved), ctx };
 	};
 
+	/**
+	 * The one reader of the root's fixed `prototype` (#1739): the reader is worked out once and the value is read
+	 * once, and the value and the description both come from that one read. The `get` trap answers the value - a
+	 * refusal by the read is the read's own; the `getOwnPropertyDescriptor` trap answers the description - a refusal
+	 * by that one read is the withheld form, never a throw (docs/PERMISSIONS.md line 322). Nothing is kept between
+	 * two reads. A read that needs no description builds none: only the caller that answers with one asks for it.
+	 * @param {object} target - The target of the trap.
+	 * @param {boolean} describe - Whether the description is built from the read.
+	 * @returns {{value: *, described: *, denied: SlothletError|null, ctx: object}|null} The value and the description
+	 *   the one read made, and the read's refusal when the reader may not read the member. Null when no reader stands
+	 *   for the read.
+	 */
+	const prototypeMember = (target, describe) => {
+		let taken;
+		let denied = null;
+		// A read made as the definer's (a module running as its definer in a flow, or outside any): the value is read
+		// here, in that execution, and the description is built from it in the same one.
+		const { ctx, resolved, read } = asDefiner(
+			"prototype",
+			describe
+				? (definerSelf) => {
+						// The definer's read of the member is that one read: its refusal is the description's answer,
+						// the withheld form, never a throw - as the reader's own read below answers it (#1739).
+						try {
+							taken = definerSelf["prototype"];
+						} catch (error) {
+							if (error?.code !== "PERMISSION_DENIED") throw error;
+							taken = undefined;
+							denied = error;
+						}
+						return describeOwn(current(null)?.self, target, "prototype", current(null)?.slothlet?.boundApi, taken);
+					}
+				: null
+		);
+		if (read) return { value: read.value, described: read.value, denied: null, ctx };
+		if (!ctx) return null;
+		try {
+			taken = selfMember("prototype", ctx.self["prototype"], resolved);
+		} catch (error) {
+			// The read is the reader's own: its refusal is thrown for the `get` trap and answered as the withheld form
+			// for the description.
+			if (error?.code !== "PERMISSION_DENIED") throw error;
+			denied = error;
+			taken = undefined;
+		}
+		return {
+			value: taken,
+			described: describe ? describeOwn(ctx?.self, target, "prototype", ctx?.slothlet?.boundApi, taken) : undefined,
+			denied,
+			ctx
+		};
+	};
+
 	const selfTraps = {
 		get(_, prop) {
 			// The binder an instance's file is given its own `self` through (#803), answered whoever reads it.
 			if (prop === bindKey) return bind;
+			// The root's fixed `prototype` is read through the one reader, so the value and the description are one
+			// read for the same reader (#1739). A read needs no description: none is built for it.
+			if (prop === "prototype" && (holdsPrototypeFixed(_) || WeakSetMethods.has(OWN_TARGETS, _))) {
+				const held = prototypeMember(_, false);
+				if (held === null) {
+					refuseUnknown(prop);
+					throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
+				}
+				if (held.denied) throw held.denied;
+				return held.value;
+			}
 			const got = memberRead(prop);
 			if (got === null) {
 				refuseUnknown(prop);
@@ -435,26 +498,18 @@ function runtimeTraps(contextManager, runtime) {
 			return prop in ctx.self;
 		},
 		getOwnPropertyDescriptor(target, prop) {
-			// A description of the root's `prototype` holds the value the `get` trap reads for this reader: taken once,
-			// before the reader is resolved, with the same call the `get` trap makes, so the description and the read
-			// are one read from one starting point (#1739). No other member is read here: describing one reads nothing,
-			// as on next - a listing never runs a root getter, and a denied member is listed, not thrown for.
-			const fixed = prop === "prototype" && (holdsPrototypeFixed(target) || WeakSetMethods.has(OWN_TARGETS, target));
-			let value;
-			if (fixed) {
-				try {
-					value = memberRead(prop)?.value;
-				} catch (error) {
-					// Under a deny on the member the read is refused and the description is not: it is described with
-					// its value withheld (docs/PERMISSIONS.md line 322). A refusal by that one read is the withheld
-					// form, never a throw; any other error passes through.
-					if (error?.code !== "PERMISSION_DENIED") throw error;
-					value = undefined;
-				}
+			// The description of the root's fixed `prototype` and the `get` trap's value are one read for the same
+			// reader (#1739): the one reader works the reader out once and reads the value once, and both come from it.
+			// A refusal by that one read is the withheld form here, never a throw (docs/PERMISSIONS.md line 322). No
+			// other member is read here: describing one reads nothing, as on next - a listing never runs a root getter,
+			// and a denied member is listed, not thrown for.
+			if (prop === "prototype" && (holdsPrototypeFixed(target) || WeakSetMethods.has(OWN_TARGETS, target))) {
+				const held = prototypeMember(target, true);
+				return held === null ? undefined : held.described;
 			}
-			const { ctx, read } = asDefiner(prop, () => describeOwn(current(null)?.self, target, prop, current(null)?.slothlet?.boundApi, value));
+			const { ctx, read } = asDefiner(prop, () => describeOwn(current(null)?.self, target, prop, current(null)?.slothlet?.boundApi));
 			if (read) return read.value;
-			return describeOwn(ctx?.self, target, prop, ctx?.slothlet?.boundApi, value);
+			return describeOwn(ctx?.self, target, prop, ctx?.slothlet?.boundApi);
 		},
 		// A change to `self` itself follows the rule a top-level `self.X = …` does and lands on the running
 		// instance's api, never on the object behind `self`, which every module of every instance shares (#625).
@@ -467,12 +522,14 @@ function runtimeTraps(contextManager, runtime) {
 			return Reflect.deleteProperty(selfChangeTarget(ctx, prop), prop);
 		},
 		defineProperty(own, prop, descriptor) {
-			if (refusesPrototypeDefinition(own, prop, descriptor)) return false;
 			const { ctx, read } = asDefiner(prop, (self) => Reflect.defineProperty(self, prop, descriptor), false);
 			if (read) return read.value;
 			if (!ctx) {
 				throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			}
+			// A definition the fixed form can't stand for is refused after the permission check: a denied reader's
+			// definition answers the denial, not the refusal (#1739).
+			if (refusesPrototypeDefinition(own, prop, descriptor)) return false;
 			const target = selfChangeTarget(ctx, prop);
 			// A member `self` reported fixed would have to be fixed on that shared object: such a definition is refused.
 			if (descriptor.configurable === false) return false;

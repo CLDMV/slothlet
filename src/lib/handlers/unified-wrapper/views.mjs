@@ -3033,23 +3033,25 @@ function selfReadAsDefiner(selfProxy, prop, loadingInstanceID = null, hostFlowIn
 			: (MapMethods.get(RUNTIME_CALLABLE_SELVES, contextManager) ?? selfProxy);
 	// The leaves whose code is further out on the stack ran this code: they have to be allowed as well.
 	const ceiling = checks && definer.callers?.length ? Reflect.apply(combineCeilings, undefined, definer.callers) : null;
-	return {
-		value: readOnBehalf(undefined, () =>
-			contextManager.runInContext(
-				instanceID,
-				() => (use === null ? read[prop] : use(read)),
-				undefined,
-				[],
-				leaf,
-				true,
-				false,
-				ceiling,
-				null,
-				false,
-				true
-			)
+	let made;
+	const given = readOnBehalf(undefined, () =>
+		contextManager.runInContext(
+			instanceID,
+			() => (made = use === null ? read[prop] : use(read)),
+			undefined,
+			[],
+			leaf,
+			true,
+			false,
+			ceiling,
+			null,
+			false,
+			true
 		)
-	};
+	);
+	// The module's code gets what it read, not the host: a call's result that is a prototype is handed the host as the
+	// object itself (#667), which would take the run's view, or a restricted reader's handle, off it here (#1739).
+	return { value: made !== given && knownPrototype(leaf.____slothlet, behindMemberView(made)) !== undefined ? made : given };
 }
 
 /**

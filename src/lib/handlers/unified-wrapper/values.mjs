@@ -3010,7 +3010,10 @@ const ROOT_FUNCTION_ANSWERS = setFrom(["prototype", "toString", "name", "length"
  */
 function isRootFunctionAnswer(slothlet, prop) {
 	if (typeof slothlet.api !== "function" || !SetMethods.has(ROOT_FUNCTION_ANSWERS, prop)) return false;
-	return !Objects.getOwnPropertyDescriptor(slothlet.api, prop)?.enumerable;
+	const held = Objects.getOwnPropertyDescriptor(slothlet.api, prop);
+	// An object the host put there is held as an api node, which is a member, though the key stays non-enumerable: a
+	// description must not record it as the function's own `prototype` (#1739).
+	return !held?.enumerable && resolveWrapper(held?.value) === null;
 }
 
 /**
