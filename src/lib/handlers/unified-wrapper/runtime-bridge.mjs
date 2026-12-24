@@ -37,7 +37,6 @@ import {
 	SetMethods,
 	String,
 	concatLists,
-	WeakSet,
 	WeakSetMethods,
 	WeakMapMethods,
 	ArrayMethods,
@@ -49,7 +48,13 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { segmentsOf } from "#helpers/segments";
 import { identityCeilings } from "#handlers/trusted-root";
 import { isBoxedPrimitive } from "#helpers/clone-context";
-import { describeFixedPrototype, holdsOwnPrototypeFixed, holdsPrototypeFixed, refusesPrototypeDefinition } from "#helpers/fixed-prototype";
+import {
+	describeFixedPrototype,
+	holdsOwnPrototypeFixed,
+	holdsSelfPrototypeFixed,
+	refusesPrototypeDefinition,
+	selfFormTarget
+} from "#helpers/fixed-prototype";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -291,13 +296,6 @@ function assertFrameworkRootChange(slothlet, prop) {
 }
 
 /**
- * The targets of the callable `self` forms made for one instance's files: only these hold a function root's `prototype` fixed.
- * @type {WeakSet<Function>}
- * @private
- */
-const OWN_TARGETS = new WeakSet();
-
-/**
  * Build a runtime's `self` (both forms) and `context`, and register them for reads made while no call runs (#726).
  * @param {object} contextManager - The runtime's context manager.
  * @param {RuntimeAccess} runtime - How the runtime reads its stores.
@@ -379,7 +377,7 @@ function runtimeTraps(contextManager, runtime) {
 		// the target: it is the one the reader's `get` of the member reads, from the same read (`value`). The `self` the host
 		// and other code share is never given one, and a class root's `prototype`, which is one value for no two readers, is
 		// described as a class node describes it.
-		if (prop === "prototype" && (holdsPrototypeFixed(target) || WeakSetMethods.has(OWN_TARGETS, target))) {
+		if (prop === "prototype" && holdsSelfPrototypeFixed(target)) {
 			const described = describeFixedPrototype(
 				target,
 				desc && "value" in desc ? { __proto__: null, ...desc, value } : desc,
@@ -441,7 +439,15 @@ function runtimeTraps(contextManager, runtime) {
 					}
 				: null
 		);
-		if (read) return { value: read.value, described: read.value, denied: null, ctx };
+		if (read)
+			return {
+				// The definer's read answers both: the value is what it read (the callback's own `taken` when it ran —
+				// the description is `described`), and `read.value` when no callback was given, which is the member value.
+				value: describe ? taken : read.value,
+				described: read.value,
+				denied,
+				ctx
+			};
 		if (!ctx) return null;
 		try {
 			taken = selfMember("prototype", ctx.self["prototype"], resolved);
@@ -466,7 +472,7 @@ function runtimeTraps(contextManager, runtime) {
 			if (prop === bindKey) return bind;
 			// The root's fixed `prototype` is read through the one reader, so the value and the description are one
 			// read for the same reader (#1739). A read needs no description: none is built for it.
-			if (prop === "prototype" && (holdsPrototypeFixed(_) || WeakSetMethods.has(OWN_TARGETS, _))) {
+			if (prop === "prototype" && holdsSelfPrototypeFixed(_)) {
 				const held = prototypeMember(_, false);
 				if (held === null) {
 					refuseUnknown(prop);
@@ -503,7 +509,7 @@ function runtimeTraps(contextManager, runtime) {
 			// A refusal by that one read is the withheld form here, never a throw (docs/PERMISSIONS.md line 322). No
 			// other member is read here: describing one reads nothing, as on next - a listing never runs a root getter,
 			// and a denied member is listed, not thrown for.
-			if (prop === "prototype" && (holdsPrototypeFixed(target) || WeakSetMethods.has(OWN_TARGETS, target))) {
+			if (prop === "prototype" && holdsSelfPrototypeFixed(target)) {
 				const held = prototypeMember(target, true);
 				return held === null ? undefined : held.described;
 			}
@@ -666,7 +672,7 @@ function runtimeTraps(contextManager, runtime) {
 	// their own, so a `prototype` pinned on one target never reaches the `self` of another instance.
 	const makeCallable = () => {
 		const target = FunctionMethods.bind(function () {});
-		WeakSetMethods.add(OWN_TARGETS, target);
+		selfFormTarget(target);
 		return delegateFront(target, callableTraps, runningSelf);
 	};
 	// The one the host's code and every file no instance owns is given: it holds nothing fixed.
