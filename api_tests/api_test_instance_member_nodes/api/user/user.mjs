@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:33:09-08:00 (1798083189)
+ *	@Last modified time: 2026-12-24T05:10:25-08:00 (1798117825)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -223,6 +223,20 @@ export async function primitiveAt(segments) {
 export async function jsonAt(segments) {
 	try {
 		return JSON.stringify(await at(segments));
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * Call the node's own `toJSON` by hand, as a module that prints a node does, and serialize what it answers.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<*>} The JSON text the serializer answers, or the error's name.
+ */
+export async function handToJSONAt(segments) {
+	try {
+		const node = await at(segments);
+		return JSON.stringify(node.toJSON());
 	} catch (error) {
 		return error.constructor.name;
 	}
