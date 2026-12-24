@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:37:52-08:00 (1798087072)
+ *	@Last modified time: 2026-12-23T21:28:11-08:00 (1798090091)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -86,7 +86,7 @@ import {
 	WeakRef,
 	Map
 } from "#helpers/intrinsics";
-import { anyRunOpen, runsOpen, domainOf, isRawRunView } from "#helpers/run-snapshot";
+import { anyRunOpen, runsOpen, domainOf, isRawRunView, declaresPrivate } from "#helpers/run-snapshot";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
@@ -648,11 +648,12 @@ function liveReceiver(thisArg, methodNode) {
 	// (`.call()` / `.apply()`) stays the caller's view, whose writes are held to the caller (#625): the
 	// value itself would let any module write another module's instance through a method of its own.
 	// A node of a run's tree that holds members the run gave it over its live value stays the receiver, so the method
-	// reads and writes the run's copy (see runTreeHolds), as a method called on a copy works on the copy.
+	// reads and writes the run's copy (see runTreeHolds), as a method called on a copy works on the copy. An instance of
+	// a class that declares `#private` fields is the exception: only the instance has them.
 	const thisArgIsOwnIdentity =
 		thisArgIsLiveIdentity &&
-		thisArgWrapper.____slothletInternal.runHeldKeys === undefined &&
-		thisArgWrapper.____slothletInternal.runHiddenKeys === undefined &&
+		((thisArgWrapper.____slothletInternal.runHeldKeys === undefined && thisArgWrapper.____slothletInternal.runHiddenKeys === undefined) ||
+			(!util.types.isProxy(thisArgImpl) && declaresPrivate(thisArgImpl))) &&
 		(!WeakMapMethods.has(SELF_VIEW_NODES, thisArg) || selfIsMethodNode(thisArg, methodNode));
 	const effective = thisArgIsOwnIdentity ? thisArgImpl : thisArg;
 	// A method running on the value itself changes it where no trap sees it: the node is saved first for the runs
@@ -2638,8 +2639,10 @@ export function TrapsLayer(Base) {
 							const method = impl.toJSON;
 							enforceCodeMember(wrapper, method, kept);
 							const path = wrapperInternal.apiPath;
+							// A class instance's `toJSON` runs on what its methods run on, so it reads what they read of a run's writes.
+							const receiver = () => (isClassInstance(impl) ? liveReceiver(wrapperInternal.proxy, wrapper) : impl);
 							const serializeOwn = (readers, ___node, keptAccess = kept, args = []) =>
-								wrapper.___redactToJSONResult(Reflect.apply(method, impl, args), path, readers, keptAccess);
+								wrapper.___redactToJSONResult(Reflect.apply(method, receiver(), args), path, readers, keptAccess);
 							const ownToJSON = (...args) => serializeOwn([undefined], null, kept, args);
 							WeakMapMethods.set(SERIALIZERS, ownToJSON, serializeOwn);
 							return ownToJSON;
