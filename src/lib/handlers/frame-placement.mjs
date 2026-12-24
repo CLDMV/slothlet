@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-22T14:13:32-08:00 (1797977612)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3446,6 +3446,9 @@ function runtime_topLevelRunning(record) {
 			? { wrapper: module, ceiling: Reflect.apply(combineCeilings, undefined, concatLists([record.ceiling ?? null], others)) }
 			: null;
 	};
+	// Whether the walk passed a frame that is neither slothlet's own nor Node's own verified script: the window did
+	// not hold only slothlet's and Node's own frames. The far walk's reading is what the tail asks for.
+	let sawPlain = false;
 	const decide = (frames) => {
 		let index = -1;
 		// Whether the entry slothlet made for this flow itself was passed with no code of anyone's before it: the flow
@@ -3455,6 +3458,7 @@ function runtime_topLevelRunning(record) {
 		// The helper file the module imports that the innermost code runs in, while the walk looks for the code that
 		// called it.
 		let helper = null;
+		sawPlain = false;
 		for (const frame of framesOf(frames)) {
 			index++;
 			if (isFrameworkPath(frame.path) && !frame.evaluated) {
@@ -3476,6 +3480,7 @@ function runtime_topLevelRunning(record) {
 				if (runtime_isNodeScript(frame)) continue;
 				return UNACCOUNTED_SUPPLIER;
 			}
+			sawPlain = true;
 			const leaves = runtime_leavesAt(slothlet, frame);
 			if (leaves.length) {
 				if (!runtime_runsFileSource(frame) && !runtime_runsRunnerTransform(frame)) return UNACCOUNTED_SUPPLIER;
@@ -3562,11 +3567,17 @@ function runtime_topLevelRunning(record) {
 	};
 	const answer = decide(runtime_captureFrames(48));
 	if (answer !== undefined) return answer;
-	// Cut off with the stack going on: read further out, and when that still reaches no one's code (a package recursing
-	// past it, say) nothing says whose access it is. The flow is the module's, so it is refused as the module's flow,
-	// not left for a node the module read to settle as code no call accounts for.
+	// Cut off with the stack going on: read further out. Node's own code recursing between the file's frame and the
+	// access (a deep comparison, say) can outgrow that window too, and when the far window holds only slothlet's and
+	// Node's own frames the file's frame is found only on the whole stack, which is read then. When the far window held
+	// code of someone's or of no one's (a package recursing past it, say), its own reading stands: nothing says whose
+	// access it is, and the flow is the module's, so it is refused as the module's flow, not left for a node the module
+	// read to settle as code no call accounts for.
 	const far = decide(runtime_captureFrames(FAR_FRAMES));
-	return far === undefined ? REFUSED_SUPPLIER : far;
+	if (far !== undefined) return far;
+	if (sawPlain) return REFUSED_SUPPLIER;
+	const whole = decide(runtime_captureFrames(ALL_FRAMES));
+	return whole === undefined ? REFUSED_SUPPLIER : whole;
 }
 
 /**
@@ -5662,12 +5673,16 @@ function outerCallerCeiling(contextManager, instanceID, slothlet = null, origin 
 		if (identity?.unresolved && slothlet && runtime_checksPermissions(slothlet)) {
 			// The engine reading a member of a value a promise is resolved with (its `then`) is no code running it: with
 			// only slothlet's and Node's own frames on the stack, nothing runs the code, and it stays its definer's.
-			let running = false;
-			for (const frame of framesOf(runtime_captureFrames(FAR_FRAMES))) {
-				if (!frame.evaluated && (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:"))) continue;
-				running = true;
-				break;
-			}
+			// A capture cut off inside those frames is read on to the job's start first: Node's own code recursing deep
+			// (a deep comparison, say) can outgrow the window, and a frame of a module's beyond it is code running.
+			const scan = (frames) => {
+				for (const frame of framesOf(frames)) {
+					if (!frame.evaluated && (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:"))) continue;
+					return true;
+				}
+				return frames.truncated ? undefined : false;
+			};
+			const running = scan(runtime_captureFrames(FAR_FRAMES)) ?? scan(runtime_captureFrames(ALL_FRAMES));
 			if (!running) return null;
 			throw new SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("self") });
 		}
@@ -6341,23 +6356,29 @@ function calledByHost(instanceID) {
 	const reference = MapMethods.get(LIVE_INSTANCES, instanceID);
 	const slothlet = reference ? WeakRefMethods.deref(reference) : null;
 	if (!slothlet) return false;
-	let module = false;
-	for (const frame of framesOf(runtime_captureFrames(FAR_FRAMES))) {
-		if (isFrameworkPath(frame.path) && !frame.evaluated) {
-			if (frame.enter) return false;
-			continue;
+	// A capture cut off before the walk could say (the module's frame lies past the frames read, as it does under a
+	// deep run of Node's own code) is read on to the job's start: the answer is the host's only when the whole stack
+	// says so.
+	const scan = (frames) => {
+		let module = false;
+		for (const frame of framesOf(frames)) {
+			if (isFrameworkPath(frame.path) && !frame.evaluated) {
+				if (frame.enter) return false;
+				continue;
+			}
+			if (frame.async || isRunnerFrame(frame)) return false;
+			if (StringMethods.startsWith(frame.path, "node:")) continue;
+			if (frame.evaluated || isForeignScript(frame) || runtime_leafFileCopyOf(frame) !== null) return false;
+			if (runtime_leavesAtLocation(frame.path, frame.line, instanceID, frame.location ?? null)?.length) {
+				module = true;
+				continue;
+			}
+			if (runtime_frameInstanceTag(frame.line) !== null || runtime_actsForCaller(slothlet, frame)) continue;
+			if (module) return true;
 		}
-		if (frame.async || isRunnerFrame(frame)) return false;
-		if (StringMethods.startsWith(frame.path, "node:")) continue;
-		if (frame.evaluated || isForeignScript(frame) || runtime_leafFileCopyOf(frame) !== null) return false;
-		if (runtime_leavesAtLocation(frame.path, frame.line, instanceID, frame.location ?? null)?.length) {
-			module = true;
-			continue;
-		}
-		if (runtime_frameInstanceTag(frame.line) !== null || runtime_actsForCaller(slothlet, frame)) continue;
-		if (module) return true;
-	}
-	return false;
+		return frames.truncated ? undefined : false;
+	};
+	return scan(runtime_captureFrames(FAR_FRAMES)) ?? scan(runtime_captureFrames(ALL_FRAMES)) ?? false;
 }
 
 /**
@@ -8070,6 +8091,27 @@ const NEAR_FRAMES = 28;
 const FAR_FRAMES = 1024;
 
 /**
+ * The frames a capture reads when the whole stack is wanted: no budget, so the read runs to the job's start. Node's
+ * own code recursing between a module's frame and a gated read can outgrow any window (a deep comparison recurses a
+ * few frames a level), and the module's frame is found only on the whole stack. The engine's own stack bound keeps a
+ * capture here no longer than any synchronous stack can be.
+ * @type {number}
+ * @private
+ */
+const ALL_FRAMES = 2147483647;
+
+/**
+ * The whole-stack answer of {@link runtime_foreignCodeRunning}, by call record and access site, for the record's turn:
+ * a deep run of Node's own code between the record's frame and the access asks for it at every member it walks, and
+ * the answer is the record's own for all of them (the deciding frame is the record's, only further out as the walk
+ * goes deeper). The record lives for one synchronous run of its code, so the answer never outlives the stack it was
+ * read from.
+ * @type {WeakMap<object, {site: string, answer: object}>}
+ * @private
+ */
+const WHOLE_STACK_ANSWERS = new WeakMap();
+
+/**
  * The placers of single calls, by wrapper and description, so a call read again reuses its own.
  * @type {WeakMap<object, {description: object, place: Function}>}
  * @private
@@ -8126,11 +8168,15 @@ function runtime_foreignCodeRunning(record, capture = null) {
 	}
 	// `whole` says the capture reaches as far as the answer may need: a short first capture settles only what its own
 	// frames decide, and leaves anything that reads the frames further out to the full one.
+	// `sawPlain` says the walk passed a frame that is neither slothlet's own nor Node's own verified script — code of
+	// someone's, or of no one's — so the window did not hold only slothlet's and Node's own frames.
+	let sawPlain = false;
 	const decide = (frames, whole) => {
 		// Whether a builtin ran between the innermost code of anyone's (slothlet's own included) and the frames read
 		// since, which are only Node's own: Node's code calling a builtin acts for no one more than the builtin does.
 		let builtinSince = false;
 		let index = -1;
+		sawPlain = false;
 		// Slothlet's own frames are passed over by their path, the script they run in, and what they enter, so they are read no further.
 		for (const frame of framesOf(!Arrays.isArray(frames) && typeof frames.lean === "function" ? frames.lean() : frames)) {
 			index++;
@@ -8154,6 +8200,7 @@ function runtime_foreignCodeRunning(record, capture = null) {
 				}
 				return UNACCOUNTED_SUPPLIER;
 			}
+			sawPlain = true;
 			const placement = cached.place(frame);
 			if (placement?.matches.length) return isUnverifiedCode(frame, placement) ? UNACCOUNTED_SUPPLIER : null;
 			if (!whole) return undefined;
@@ -8184,12 +8231,95 @@ function runtime_foreignCodeRunning(record, capture = null) {
 	if (settled !== undefined || !near.truncated) return settled ?? null;
 	const full = decide(runtime_captureFrames(48), true);
 	if (full !== undefined) return full;
-	// Cut off inside slothlet's and Node's own frames, with the stack going on: the code making the access was not
-	// reached (Node's own code recursing, say `util.inspect` deep in a value, calls an api function from the bottom of
-	// it). It is read further out, and when that still reaches no one's code nothing says whose access it is: it is
-	// refused, not taken to be the leaf's own, and not settled by a node a module read and kept either.
-	const far = decide(runtime_captureFrames(FAR_FRAMES), true);
-	return far === undefined ? REFUSED_SUPPLIER : far;
+	// Cut off inside slothlet's and Node's own frames, with the stack going on: Node's own code recursing between the
+	// record's frame and the access (a deep comparison, say `util.inspect` walking a value, or Node's own deep equality)
+	// can outgrow any window, and when the far window holds only slothlet's and Node's own frames the record's frame is
+	// found only on the whole stack. Read on uncapped and decide on it; the answer is kept for the record at this
+	// access site, so a deep walk pays one full read per site, not one per member. When the far window held code of
+	// someone's or of no one's (a package recursing past it, say), the window's own reading stands: nothing says whose
+	// access it is, and it is refused, not taken to be the leaf's own, and not settled by a node a module read and kept
+	// either.
+	// One pass over the window's raw call sites, before any frame is converted: when every frame the window read is
+	// slothlet's own (entering nothing) or a verified script of Node's own, the window's own reading decides nothing,
+	// so the whole-stack answer is taken without converting the window at all. The first frame that fails — the
+	// record's own among them, a package's, a fake `node:` name's — is decided by the window's own reading, as before.
+	const farFrames = runtime_captureFrames(FAR_FRAMES);
+	if (!farFrames.truncated || !runtime_windowHoldsOnlyOwn(farFrames, FAR_FRAMES)) {
+		const far = decide(farFrames, true);
+		if (far !== undefined) return far;
+		if (sawPlain) return REFUSED_SUPPLIER;
+	}
+	const site = wholeStackSite(near);
+	const kept = WeakMapMethods.get(WHOLE_STACK_ANSWERS, record);
+	if (kept && kept.site === site) return kept.answer;
+	const whole = decide(runtime_captureFrames(ALL_FRAMES), true);
+	const answer = whole === undefined ? REFUSED_SUPPLIER : whole;
+	WeakMapMethods.set(WHOLE_STACK_ANSWERS, record, { site, answer });
+	return answer;
+}
+
+/**
+ * What names the access site a whole-stack answer was read at: the innermost frame's path, line and head, which are
+ * the same for every member the walk reads at one site and change when another site's is read.
+ * @param {Iterable<object>} frames - The capture taken nearest the access.
+ * @returns {string} The site's key.
+ * @private
+ */
+function wholeStackSite(frames) {
+	for (const frame of framesOf(frames)) return `${frame.path}\u0000${frame.line}\u0000${frame.head}`;
+	return "";
+}
+
+/**
+ * Whether every frame a capture read is a frame of slothlet's own that enters nothing, or of a verified script of
+ * Node's own: the reading of such a window decides nothing — nothing of anyone's is in it, and the record's own frame
+ * (a frame of the module's file, which passes neither test) is past it — so a reader that would walk the window can
+ * read past it instead (#2051). Read over the raw call sites, before any frame is converted: the pass is what makes
+ * a deep walk cheap, so it converts nothing. A window that was not read to its budget never passes, so the window's
+ * own reading — the verdict its last frames give — is taken as before.
+ *
+ * The pass keeps the table's key: a script is Node's own by its path and the hash it was loaded as
+ * ({@link NODE_SCRIPTS}), never by its path and line — a script compiled under a `node:` name carries that path, and
+ * only its hash says it is not Node's.
+ * @param {object} capture - A structured capture (see {@link runtime_captureFrames}).
+ * @param {number} limit - The budget the capture was read to.
+ * @returns {boolean} True when every frame the capture read passes.
+ * @private
+ */
+function runtime_windowHoldsOnlyOwn(capture, limit) {
+	const sites = capture?.callSites;
+	if (!Arrays.isArray(sites)) return false;
+	if (capture.truncated !== true || sites.length < limit) return false;
+	for (let index = 0; index < limit; index++) {
+		const site = sites[index];
+		const path = runtime_loadedPath(site);
+		if (path !== null && isFrameworkPath(path)) {
+			// A frame of slothlet's that enters a call decides (see decide): the pass fails on it.
+			if (runtime_entryKind(site.getFunctionName?.()) !== null) return false;
+			continue;
+		}
+		// A frame that resumed across an `await`, or one of the job's runners, decides wherever it is from (see
+		// decide, and isRunnerFrame): the pass fails on it.
+		if (site.isAsync?.() === true) return false;
+		const name = site.getFunctionName?.() ?? "";
+		if (
+			path !== null &&
+			(StringMethods.startsWith(path, "node:internal/process/task_queues") ||
+				path === "node:internal/timers" ||
+				RegExpMethods.exec(/\b(?:processTicksAndRejections|runMicrotasks)\b/, name) !== null)
+		)
+			return false;
+		if (path !== null && StringMethods.startsWith(path, "node:")) {
+			if (runtime_isNodeScript({ path, hash: site.getScriptHash?.() ?? null })) continue;
+			return false;
+		}
+		if (path !== null) return false;
+		// A frame with no location of its own is the engine's own (a builtin's frame: `Object.keys` walking a node,
+		// say), which the reading passes over as it passes Node's own; evaluated code without one is no one's.
+		if (runtime_isBuiltinSite(site)) continue;
+		return false;
+	}
+	return true;
 }
 
 /**
@@ -8507,6 +8637,8 @@ export function internals(consumer) {
 		runningOutsideFlow,
 		runtime_captureFrames,
 		runtime_captureBudget,
+		runtime_windowHoldsOnlyOwn,
+		ALL_FRAMES,
 		scopeEnteredByCode,
 		sampleStoreScripts,
 		runtime_codeWritersOnStack,
@@ -8564,6 +8696,8 @@ const guarded_runtime_realComparablePath = guardInternal(runtime_realComparableP
 const guarded_runtime_entryNames = guardInternal(runtime_entryNames, "runtime_entryNames", import.meta.url);
 /** @type {typeof runtime_captureFrames} */
 const guarded_runtime_captureFrames = guardInternal(runtime_captureFrames, "runtime_captureFrames", import.meta.url);
+/** @type {typeof runtime_windowHoldsOnlyOwn} */
+const guarded_runtime_windowHoldsOnlyOwn = guardInternal(runtime_windowHoldsOnlyOwn, "runtime_windowHoldsOnlyOwn", import.meta.url);
 /** @type {typeof runtime_captureBudget} */
 const guarded_runtime_captureBudget = guardInternal(runtime_captureBudget, "runtime_captureBudget", import.meta.url);
 /** @type {typeof forgetInstanceScripts} */
@@ -8636,6 +8770,8 @@ export {
 	guarded_runtime_entryNames as runtime_entryNames,
 	guarded_runtime_captureFrames as runtime_captureFrames,
 	guarded_runtime_captureBudget as runtime_captureBudget,
+	guarded_runtime_windowHoldsOnlyOwn as runtime_windowHoldsOnlyOwn,
+	ALL_FRAMES,
 	guarded_forgetInstanceScripts as forgetInstanceScripts,
 	guarded_enterCall as enterCall,
 	guarded_describeCall as describeCall,

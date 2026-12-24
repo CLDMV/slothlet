@@ -127,6 +127,8 @@ const {
 	runtime_orphanDefiner,
 	runtime_frameInstanceTag,
 	runtime_captureBudget,
+	runtime_windowHoldsOnlyOwn,
+	ALL_FRAMES,
 	stackHoldsInstanceCode,
 	supplierChainCeiling
 } = framePlacementInternals("lib/handlers/context-live");
@@ -2414,7 +2416,15 @@ export class LiveContextManager {
 		// that still reaches the end of nothing the access is refused.
 		if (answer === CUT_OFF) {
 			far = true;
-			answer = walk(capture(FAR_FRAMES), true);
+			// The window is cut off with the stack going on. When it holds only slothlet's and Node's own frames — a
+			// pass over its raw call sites tells, before any frame is converted (see
+			// runtime_windowHoldsOnlyOwn) — the record's frame is past it and nothing of anyone's is in it, so the
+			// walk reads on to the whole stack, where the frame is (#2051). When the window holds a frame of
+			// someone's or of no one's (a package recursing past it, say), the window's own reading stands, and the
+			// read is refused, not taken to be a suspended call's.
+			const farFrames = capture(FAR_FRAMES);
+			if (farFrames.truncated && runtime_windowHoldsOnlyOwn(farFrames, FAR_FRAMES)) answer = walk(capture(ALL_FRAMES), true);
+			else answer = walk(farFrames, true);
 		}
 		// A text stack an engine cuts short of the budget it was given does not report itself as cut: Firefox stops
 		// its own capture a few frames before the budget on a stack that resumes across `await`s, so fewer frames
