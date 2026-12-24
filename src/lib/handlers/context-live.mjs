@@ -128,7 +128,7 @@ const {
 	runtime_frameInstanceTag,
 	runtime_captureBudget,
 	runtime_windowHoldsOnlyOwn,
-	ALL_FRAMES,
+	runtime_ownFramePast,
 	stackHoldsInstanceCode,
 	supplierChainCeiling
 } = framePlacementInternals("lib/handlers/context-live");
@@ -2423,8 +2423,15 @@ export class LiveContextManager {
 			// someone's or of no one's (a package recursing past it, say), the window's own reading stands, and the
 			// read is refused, not taken to be a suspended call's.
 			const farFrames = capture(FAR_FRAMES);
-			if (farFrames.truncated && runtime_windowHoldsOnlyOwn(farFrames, FAR_FRAMES)) answer = walk(capture(ALL_FRAMES), true);
-			else answer = walk(farFrames, true);
+			if (farFrames.truncated && runtime_windowHoldsOnlyOwn(farFrames, FAR_FRAMES)) {
+				// Only a suspended call's own code settles it there: none found is not the host's either.
+				const past = runtime_ownFramePast((frame) => {
+					const placement = place(frame);
+					return placement?.matches.length > 0 && !isUnverifiedCode(frame, placement);
+				});
+				if (past && read) read.capture = past;
+				answer = (past && walk(past, true)) ?? AMBIGUOUS;
+			} else answer = walk(farFrames, true);
 		}
 		// A text stack an engine cuts short of the budget it was given does not report itself as cut: Firefox stops
 		// its own capture a few frames before the budget on a stack that resumes across `await`s, so fewer frames
