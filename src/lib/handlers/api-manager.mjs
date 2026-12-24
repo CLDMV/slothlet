@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
-	@Last modified time: 2026-12-23T15:21:32-08:00 (1798068092)
+ *	@Last modified time: 2026-12-23T17:05:41-08:00 (1798074341)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4272,9 +4272,14 @@ export class ApiManager extends ComponentBase {
 	 * });
 	 */
 	async addApiComponent(params) {
+		// The mount rank is taken here, synchronously at the entry before the first await — unless the
+		// caller handed one in: a caller that already awaits in front of this call (the `api.add`
+		// facade, a module mount) takes its number at its own entry and hands it over. Concurrent adds
+		// then hold numbers in the order they were invoked, whatever order their builds land (#2196).
+		const mountRank = params && "mountRank" in params ? params.mountRank : this.slothlet.handlers.ownership?.takeMountRank?.();
 		try {
 			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
-			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
+			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params, mountRank));
 		} finally {
 			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
 			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
@@ -4401,9 +4406,13 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * The body of {@link ApiManager#addApiComponent}.
+	 * @param {object} params - The add's parameters.
+	 * @param {number} [mountRank] - The mount rank the add took at its entry, or its caller handed in
+	 *   from its own; `undefined` when the add takes none (an array of paths, whose elements each take
+	 *   their own).
 	 * @private
 	 */
-	async #addApiComponentNow(params) {
+	async #addApiComponentNow(params, mountRank) {
 		// A call with no params is refused by the path validation below, as one with an empty apiPath is.
 		const { apiPath, folderPath, options = {}, versionConfig = null } = params || {};
 		// The module code making the add, when an entry point captured it before an await lost it: the live runtime
@@ -4846,13 +4855,13 @@ export class ApiManager extends ComponentBase {
 		// below and read by the history recording further down, so it is hoisted here: an add that
 		// did not reach the ownership block records at the path it was asked at (#1167).
 		let landingPath = effectivePath;
-		// Take the module's mount rank here, when the add starts and before its first registration: the
-		// rank is a number given once per mount, so concurrent adds take theirs in the order they start
-		// and an add's own registrations read the record the number lives on (#2196). This add counts
-		// itself in on the record — every add of the id does, and the record goes when the last one
-		// counts itself out and nothing is mounted — so a sibling add's failure cannot take the number
-		// the record holds, whoever of the two made the record (#2196).
-		this.slothlet.handlers.ownership?.armMountRecord?.(moduleID);
+		// Arm the record with the number this add took at its entry, or its caller handed in from its
+		// own: the first add of the id makes the record and spends its number, and the add's own
+		// registrations read the record the number lives on (#2196). This add counts itself in on the
+		// record — every add of the id does, and the record goes when the last one counts itself out
+		// and nothing is mounted — so a sibling add's failure cannot take the number the record holds,
+		// whoever of the two made the record (#2196).
+		this.slothlet.handlers.ownership?.armMountRecord?.(moduleID, mountRank);
 		// One way out for the count: the finally below counts this add out, so every exit between the
 		// arm and the endpoint — a throwing build or scan, a skipped placement, a later throw — gives
 		// the number back once no add of the id is under way any more, in one place instead of a call

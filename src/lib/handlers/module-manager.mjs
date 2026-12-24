@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T22:44:27-08:00 (1795934667)
+ *	@Last modified time: 2026-12-23T17:05:41-08:00 (1798074341)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -289,12 +289,14 @@ export class ModuleManager extends ComponentBase {
 	 *
 	 * @param {string|DiscoverResult} nameOrResult
 	 * @param {AddModuleOptions} [options]
+	 * @param {number} [mountRank] - The mount rank the mount's caller took at its own entry, before its
+	 *   first await; taken at the add itself when none was handed in (#2196).
 	 * @returns {Promise<MountResult>}
 	 * @throws {SlothletError} `MODULE_PACKAGE_NOT_FOUND` when a name cannot be resolved.
 	 * @throws {SlothletError} `INVALID_ARGUMENT` when `nameOrResult` is an object this instance's discover() did not return.
 	 * @throws {SlothletError} `MODULE_MOUNT_COLLISION` when the exact mountPath is already occupied and `collisionMode` is `"error"`.
 	 */
-	async addModule(nameOrResult, options = {}, writer = selfModuleReader(this.slothlet)) {
+	async addModule(nameOrResult, options = {}, writer = selfModuleReader(this.slothlet), mountRank) {
 		assertOptionKeys(options, "slothlet.api.modules.add.one", "slothlet.api.modules.add");
 		const collisionMode = collisionModeOf(options);
 		const discoverResult = await this.#resolveToDiscoverResult(nameOrResult, options);
@@ -303,7 +305,7 @@ export class ModuleManager extends ComponentBase {
 		// (a single DiscoverResult cannot be "multiple versions of itself").
 		// Callers that want multi-version mounting use addModules with the
 		// resolved DiscoverResult[] of every version.
-		const mountResult = await this.#mountSingle(discoverResult, collisionMode, null, writer);
+		const mountResult = await this.#mountSingle(discoverResult, collisionMode, null, writer, mountRank);
 		// Reinstall routine stacks for the just-mounted module (#362) — see the fuller rationale on the
 		// identical call in addModules(). addModule() has its own single-item mount path (not routed
 		// through addModules()), so it needs its own rebuildStacks() call; without it a module mounted
@@ -483,10 +485,11 @@ export class ModuleManager extends ComponentBase {
 	 * @param {DiscoverResult} discoverResult
 	 * @param {string} collisionMode
 	 * @param {{version: string, default: boolean}|null} versionConfig - When non-null, mount under the versioned prefix per G7 multi-version handling.
+	 * @param {number} [mountRank] - The mount rank the mount's caller took at its own entry; taken at the add when none was handed in (#2196).
 	 * @returns {Promise<MountResult>}
 	 * @private
 	 */
-	async #mountSingle(discoverResult, collisionMode, versionConfig, writer) {
+	async #mountSingle(discoverResult, collisionMode, versionConfig, writer, mountRank) {
 		const mountPathDotted = ArrayMethods.join(discoverResult.mount, ".");
 		const effectiveMountPath = versionConfig?.version ? `${versionConfig.version}.${mountPathDotted}` : mountPathDotted;
 
@@ -546,7 +549,8 @@ export class ModuleManager extends ComponentBase {
 				[MODULE_MANIFEST]: discoverResult.manifest
 			},
 			versionConfig: versionConfig ?? null,
-			writer
+			writer,
+			mountRank
 		});
 
 		// #407: register the module's own manifest-declared rules at the "manifest" precedence layer,
