@@ -101,16 +101,17 @@ export function refuseNamespaceClose(where, path) {
 
 /**
  * Whether a definition fixes a member of an open holder: `configurable: false`, or a new member whose descriptor leaves
- * `configurable` out (the language then makes it non-configurable). A holder that is not extensible was closed already,
- * and that closing was judged then: the definitions that follow it (the rest of a freeze) judge the node once, not once
- * a member.
+ * `configurable` out (the language then makes it non-configurable). A member a holder that is not extensible already has is
+ * not one: that closing was judged when the holder was closed, so the redefinitions that follow it (the rest of a freeze)
+ * do not judge the node again, once a member.
  * @param {object} holder - What holds the member now (to tell a new member from an existing one).
  * @param {string|symbol} prop - The member.
  * @param {object} descriptor - The descriptor as the trap receives it.
  * @returns {boolean}
  */
 export function isFixedDefinition(holder, prop, descriptor) {
-	if (!Reflect.isExtensible(holder)) return false;
+	// A member a closed holder already has was judged with the closing: `Object.freeze` redefines each one after it.
+	if (!Reflect.isExtensible(holder) && Reflect.getOwnPropertyDescriptor(holder, prop) !== undefined) return false;
 	if (descriptor.configurable === false) return true;
 	if ("configurable" in descriptor) return false;
 	return Reflect.getOwnPropertyDescriptor(holder, prop) === undefined;
