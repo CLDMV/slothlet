@@ -734,6 +734,13 @@ class Slothlet {
 	#retiredTrees = new Map();
 
 	/**
+	 * For each tree a run built of its own, by its epoch: the node each of its nodes was made below, and the key (see
+	 * {@link Slothlet#_noteRunParent}). Dropped with the tree, so a node something else still holds keeps no other.
+	 * @type {Map<number, WeakMap<object, {parent: object, key: string|symbol}>>}
+	 */
+	#runParents = new Map();
+
+	/**
 	 * Set by a restart whose runs keep trees loaded under the ID it leaves (see {@link Slothlet#keepScopeForCopies}):
 	 * the teardown leaves what slothlet keeps about that ID's files to the kept scope.
 	 * @type {boolean}
@@ -3630,6 +3637,7 @@ class Slothlet {
 			}
 		}
 		MapMethods.delete(this.#treeSets, values._treeEpoch);
+		MapMethods.delete(this.#runParents, values._treeEpoch);
 		MapMethods.set(this.#retiredTrees, values._treeEpoch, kind);
 		const handlers = values.handlers;
 		// A set always carries its handlers, and every runtime the suite runs carries marks. A host whose async runtime
@@ -3939,6 +3947,45 @@ class Slothlet {
 		if (owner === undefined || owner.ns === undefined || owner.torn === true) return null;
 		const snap = owner.snap ?? null;
 		return snap === null || snap.closed ? null : snap;
+	}
+
+	/**
+	 * Note the node a node of a run's tree was made below. It is held for as long as the tree is, whatever else happens
+	 * to the parent's own member meanwhile; nothing is noted for a tree already let go of. {@link Slothlet#_runParentOf}
+	 * is the one place that answers which node holds a node in a run's tree.
+	 * @param {object} child - The node made, of a run's tree.
+	 * @param {object} parent - The node it was made below.
+	 * @param {string|symbol} key - The member it was made for.
+	 * @returns {void}
+	 * @internal
+	 */
+	_noteRunParent(child, parent, key) {
+		const { epoch } = child.____slothletInternal;
+		if (MapMethods.has(this.#retiredTrees, epoch)) return;
+		let parents = MapMethods.get(this.#runParents, epoch);
+		if (parents === undefined) MapMethods.set(this.#runParents, epoch, (parents = new WeakMap()));
+		WeakMapMethods.set(parents, child, { parent, key });
+	}
+
+	/**
+	 * Which node holds a node in a run's tree: the node it was made below, and the key.
+	 * @param {object} child - The node.
+	 * @returns {{parent: object, key: string|symbol}|undefined} Undefined for a node with none noted: one outside a run's
+	 *   tree, the top of one, or one of a tree already let go of.
+	 * @internal
+	 */
+	_runParentOf(child) {
+		const parents = MapMethods.get(this.#runParents, child.____slothletInternal.epoch);
+		return parents === undefined ? undefined : WeakMapMethods.get(parents, child);
+	}
+
+	/**
+	 * How many run trees have nodes noted (see {@link Slothlet#_noteRunParent}), for tests.
+	 * @returns {number} The count.
+	 * @internal
+	 */
+	_runParentTreeCount() {
+		return MapMethods.size(this.#runParents);
 	}
 
 	/**

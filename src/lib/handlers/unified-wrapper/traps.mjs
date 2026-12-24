@@ -957,18 +957,26 @@ function runTreeHolds(wrapper, prop) {
 }
 
 /**
- * Once a node of a run's tree has changed, have every value above it that a node fronts live (a class instance, an object
- * the host assigned) hold the member the change was made below, as it holds one written on it directly: the next read
- * answers the node changed instead of making a new one over the module's object, and the value's methods run on the node,
- * so they read the change (see {@link runTreeHolds} and {@link liveReceiver}).
+ * Mark, up from a node of a run's tree that was changed, every member the change lies under on a value a node fronts live
+ * (a class instance, an object the host assigned).
+ *
+ * Call it after a change to the node succeeded. Afterwards, on each such value above the node:
+ * - the value's node holds, as its own member, the node on the way to the change, as it holds a member written on it
+ *   directly, so a read answers that node instead of making a new one over the module's object (see {@link runTreeHolds});
+ * - the value's methods run on its node, so they read the change (see {@link liveReceiver}).
+ *
+ * The module's objects are not changed. Nothing is marked above a member the run removed, on an emitter's members, or for
+ * what a getter answered. A node outside a run's tree has no node recorded above it, and nothing happens.
  * @param {UnifiedWrapper} wrapper - The node changed.
  * @returns {void}
  * @private
  */
 function holdInRunTree(wrapper) {
 	for (let child = wrapper; ;) {
-		const { runParent: parent, runKey: key, sourceValue, proxy } = child.____slothletInternal;
-		if (parent === undefined) return;
+		const { sourceValue, proxy } = child.____slothletInternal;
+		const above = child.____slothlet._runParentOf?.(child);
+		if (above === undefined) return;
+		const { parent, key } = above;
 		const internal = parent.____slothletInternal;
 		const impl = internal.impl;
 		// An array keeps a node per element already, found by the element. A module's own Proxy is asked nothing.
