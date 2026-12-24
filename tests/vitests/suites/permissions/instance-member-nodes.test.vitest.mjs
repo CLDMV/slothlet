@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T03:13:08-08:00 (1798110788)
+ *	@Last modified time: 2026-12-24T04:46:56-08:00 (1798116416)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -639,6 +639,33 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 				walkRefused = error.constructor.name;
 			}
 			expect(walkRefused).toBe("SlothletError");
+			await api.slothlet.shutdown();
+		});
+
+		it("a call deny on the node refuses toJSON called by hand", async () => {
+			// The serializer the node hands out is the framework's, and the walk it runs reads the node's members
+			// through the module's own Proxy, so the walk is checked as a call of the node (PERMISSIONS.md 359):
+			// calling `toJSON` by hand refuses the walk, as JSON.stringify calling it does — nothing of the shape
+			// JSON.stringify adds decides the refusal.
+			const api = await boot(config, shapes(["proxied"])["folder alone"]);
+			const node = await nodeAt(api, ["proxied"]);
+			let refused = "";
+			try {
+				node.toJSON();
+			} catch (error) {
+				refused = error.constructor.name;
+			}
+			expect(refused).toBe("SlothletError");
+			await api.slothlet.shutdown();
+		});
+
+		it("a call deny on the node refuses its JSON walk from a run", async () => {
+			// A module's code inside a run reads the node through its run view, and the walk it starts reads the
+			// node's members through the module's own Proxy all the same, so it is checked as a call of the node
+			// (PERMISSIONS.md 359) as a walk outside a run is.
+			const api = await boot(config, shapes(["proxied"])["folder alone"]);
+			const got = await api.slothlet.context.run({}, () => api.user.jsonAt(["proxied"]));
+			expect(got).toBe("SlothletError");
 			await api.slothlet.shutdown();
 		});
 	});
