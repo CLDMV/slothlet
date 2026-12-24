@@ -20,7 +20,7 @@
  *  CROSSINGS (membrane), CROSSING_ORIGINS (membrane), INBOUND_VIEWS (membrane), INSPECT_CUSTOM (membrane),
  *  NODE_MEMBER (views), PROTOTYPE_HANDLE_READER (views), SELF_MEMBER_VIEWS (views), SELF_VIEW_NODES (views),
  *  STAND_IN_RECORDS (membrane), WAITING_CHAINS (nodes), asOneModule (membrane), capturedViewChildren (views),
- *  enforceCodeMember (rules), functionOf (views), hasOwn (views), hasOwnMember (rules), memberHoldsCode (rules),
+ *  enforceCodeMember (rules), asBookRead (rules), functionOf (views), hasOwn (views), hasOwnMember (rules), memberHoldsCode (rules),
  *  memberPathOf (membrane), moduleKey (nodes), moduleObjectOf (nodes), nodeAtPath (nodes), nodeWrapperOf (nodes),
  *  prototypeChain (nodes), prototypeHandleOf (nodes), readGateDecision (rules), readsNothingBeneath (rules),
  *  recordedPrototype (run), resolveEnforcedCaller (rules), sameLookup (nodes), searchBudget (membrane), searchDepth
@@ -152,6 +152,7 @@ const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/values"
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let trustedRootOwn,
+	asBookRead,
 	hasOwn,
 	SELF_VIEW_NODES,
 	INSPECT_CUSTOM,
@@ -1690,10 +1691,15 @@ function heldAsPlainData(parent, key) {
 	const holder = isCompositionLayer(impl) ? layerUnderlying(impl) : impl;
 	if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return false;
 	// A module's own Proxy is asked as a listing of the node asks it (it describes each key the node lists); one whose
-	// trap throws holds nothing this can tell.
+	// trap throws holds nothing this can tell. The ask is the framework's own bookkeeping read (#597) — the rule the
+	// walk is answering is no caller of the node — and the Proxy's gOPD trap is the module's code: it runs as the
+	// module's own accessor run (see `onImpl`), so the module's code is not run ungated in the middle of the decision
+	// it feeds, where it could observe the rule being made of its own answer.
 	let described;
 	try {
-		described = Objects.getOwnPropertyDescriptor(holder, key);
+		described = isModuleProxy(holder)
+			? asBookRead(() => parent.___runAccessor(() => Objects.getOwnPropertyDescriptor(holder, key), undefined, [], true))
+			: Objects.getOwnPropertyDescriptor(holder, key);
 	} catch {
 		return false;
 	}
@@ -1726,12 +1732,29 @@ function isDataMemberAt(slothlet, apiPath) {
 	const segments = splitText(String(apiPath), ".");
 	// A member no read has made a node of yet (lazy mode reaches one before its first read) is the member the node above
 	// holds: a plain object or array its value holds as its own is the data member its node is classified as once made.
+	// The answer is stamped, so it stands once the node is made: a route that materializes the node without a read of it
+	// (the module's own listing) classifies the member by its node, and a node the member's export path does not locate
+	// is not classified data — the member would flip from data to not and a deny naming it would stop covering what it
+	// holds. It stays the data member the window said it is, for the member's whole life (#1437).
 	if (
 		node === null &&
 		segments.length > 1 &&
 		heldAsPlainData(nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, segments.length - 1), ".")), segments[segments.length - 1])
-	)
+	) {
+		let stamped = WeakMapMethods.get(DATA_MEMBERS_STAMPED, slothlet);
+		if (stamped === undefined) {
+			stamped = new Set();
+			WeakMapMethods.set(DATA_MEMBERS_STAMPED, slothlet, stamped);
+		}
+		SetMethods.add(stamped, String(apiPath));
 		return true;
+	}
+	// A member whose node a route made without a read of it keeps the answer the window above it stamped, when it did:
+	// the classification the node's own gives never loosens what the member's window covered (#1437).
+	if (node !== null) {
+		const stamped = WeakMapMethods.get(DATA_MEMBERS_STAMPED, slothlet);
+		if (stamped !== undefined && SetMethods.has(stamped, String(apiPath))) return true;
+	}
 	for (let length = segments.length - 1; length >= 1; length--) {
 		const above = nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, length), "."));
 		if (above !== null && holdsAssignedData(above)) return true;
@@ -1747,6 +1770,16 @@ function isDataMemberAt(slothlet, apiPath) {
  * @private
  */
 const DATA_READ_OPTIONS = new WeakMap();
+
+/**
+ * The paths whose member no read had made a node of when a rule asked, and the member the node above held as its own
+ * plain data (see {@link heldAsPlainData}): the member is the data member its node is classified as once made, so the
+ * window's answer stands for the member's whole life — a deny naming the member's path covers what it holds before its
+ * node is made and after (#1437). Per instance.
+ * @type {WeakMap<object, Set<string>>}
+ * @private
+ */
+const DATA_MEMBERS_STAMPED = new WeakMap();
 
 /**
  * The enforcement options of a read of data for an instance (see {@link DATA_READ_OPTIONS}).
@@ -4455,6 +4488,7 @@ export function ValuesLayer(Base) {
 					WAITING_CHAINS = methods.nodes.WAITING_CHAINS;
 					resolveEnforcedCaller = methods.rules.resolveEnforcedCaller;
 					enforceCodeMember = methods.rules.enforceCodeMember;
+					asBookRead = methods.rules.asBookRead;
 					hasOwnMember = methods.has.ownMember;
 					memberHoldsCode = methods.rules.memberHoldsCode;
 					readGateDecision = methods.read.gateDecision;
