@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T17:01:41-08:00 (1797901301)
+ *	@Last modified time: 2026-12-23T17:09:50-08:00 (1798074590)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,18 +16,19 @@
 /**
  * @fileoverview Serializing data that holds itself, directly or through another object or an array, never shows a
  * member the reader may not read: the walk answers a repeat on its path with the copy it is making of the object, so
- * the cycle closes on the copy, and the member is gone wherever the value appears. A cyclic `toJSON` result the
- * reader is denied nothing in is handed back as the module's own object, and a node a reader kept earlier serializes
- * as plain JavaScript does.
+ * the cycle closes on the copy, and the member is gone wherever the value appears. A copy stays only where a real
+ * change lies beneath it, so a cyclic object nothing is denied in is handed back as the module's own — beside a
+ * denied member, held at two keys, and as a node a reader kept earlier serializing as plain JavaScript does.
  *
  * @description
  * The fixture's `owner` file exports a plain object whose own `toJSON` gives data holding itself, an exported class
  * instance that holds itself with no `toJSON` of its own, an own `toJSON` giving the same self-holding instance on
  * each call, an own `toJSON` giving data the array of its own holds, two objects cycling through each other, an
- * object its array holds, and a plain object held twice with no cycle at all. A reader the rules name and a writer
- * they do not serialize them through `self`, now and from a timer through a node they kept, in eager and lazy mode,
- * the async and live runtime, and under both attributions. The expected answers are plain JavaScript's on the same
- * values with the member left out.
+ * object its array holds, and a plain object held twice with no cycle at all, beside a `toJSON` and a plain export
+ * holding an untouched self-holding sibling, and a `toJSON` holding one self-holding object at two keys. A reader
+ * the rules name and a writer they do not serialize them through `self`, now and from a timer through a node they
+ * kept, in eager and lazy mode, the async and live runtime, and under both attributions. The expected answers are
+ * plain JavaScript's on the same values with the member left out.
  * @module tests/vitests/suites/proxies/api-node-serialize-cycle
  */
 
@@ -244,6 +245,30 @@ describe.each(matrix)("serializing data that holds itself > $mode / $runtime / $
 		const want = rawOf(() => stripped(owner, "owner.cached"));
 		expect(await api.reader.raw("owner.cached")).toEqual(want);
 		expect(await api.writer.raw("owner.cached")).toEqual(want);
+	});
+
+	it("hands an untouched sibling of a denied member back as the module's own", async () => {
+		await build([
+			{ caller: "reader.**", target: "owner.sib.hidden", effect: "deny" },
+			{ caller: "reader.**", target: "owner.sibPlain.hidden", effect: "deny" }
+		]);
+		// The `toJSON` path: the sibling the result holds is the module's own object — two calls hand the same one,
+		// its `#private` getter reads, and a write to it is on it for the next call.
+		expect(await api.reader.sib("owner.sib")).toEqual({ same: true, n: 1, written: 42 });
+		// The plain-data path: the replacer is handed the sibling itself, and the write it makes is on the node for
+		// the next read.
+		const got = await api.reader.replacee("owner.sibPlain", "x");
+		expect(got.text).toEqual({ threw: "TypeError" });
+		expect(got.n).toBe(1);
+		expect(got.pub).toBe(1);
+		const again = await api.reader.replacee("owner.sibPlain", "x");
+		expect(again.n).toBe(1);
+		expect(again.pub).toBe(42);
+	});
+
+	it("keeps a shared object that holds itself the same object at every key nothing is denied beneath", async () => {
+		await build([{ caller: "reader.**", target: "owner.twinHold.hidden", effect: "deny" }]);
+		expect(await api.reader.shared("owner.twinHold")).toEqual({ same: true, hidden: false });
 	});
 
 	it("serializes a node the reader kept earlier as plain JavaScript does", async () => {

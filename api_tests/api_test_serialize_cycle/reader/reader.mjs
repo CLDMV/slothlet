@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T17:00:41-08:00 (1797901241)
+ *	@Last modified time: 2026-12-23T17:09:50-08:00 (1798074590)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -123,6 +123,58 @@ export function raw(path) {
 		const n = answer(() => first.n);
 		first.pub = 42;
 		return { same: first === second, n, written: second.pub };
+	});
+}
+
+/**
+ * What the node's `toJSON` gives, of the untouched sibling it holds: whether two calls hand the same object, what a
+ * `#private` getter on the sibling's class reads, and what the second call sees of a write to the first.
+ * @param {string} path - The path.
+ * @returns {{same: boolean, n: *, written: *, threw?: string}} The answers, or the throw.
+ */
+export function sib(path) {
+	return answer(() => {
+		const first = at(path).toJSON();
+		const second = at(path).toJSON();
+		const n = answer(() => first.x.n);
+		first.x.pub = 42;
+		return { same: first.x === second.x, n, written: second.x.pub };
+	});
+}
+
+/**
+ * `JSON.stringify` of the node at a path through a replacer that reads the sibling it is handed at `key`: what a
+ * `#private` getter on its class reads, and the member a write of its own leaves it with.
+ * @param {string} path - The path.
+ * @param {string} key - The member the replacer checks.
+ * @returns {{text: string|{threw: string}, n: *, pub: *}} The answers.
+ */
+export function replacee(path, key) {
+	let n;
+	let pub;
+	const text = answer(() =>
+		JSON.stringify(at(path), (k, v) => {
+			if (k === key && v !== null && typeof v === "object") {
+				n = answer(() => v.n);
+				pub = v.pub;
+				v.pub = 42;
+			}
+			return v;
+		})
+	);
+	return { text, n, pub };
+}
+
+/**
+ * What the node's `toJSON` gives, of the object it holds at two keys: whether both keys hand the same object, and
+ * whether the member the rules leave out is on the result.
+ * @param {string} path - The path.
+ * @returns {{same: boolean, hidden: boolean, threw?: string}} The answers, or the throw.
+ */
+export function shared(path) {
+	return answer(() => {
+		const out = at(path).toJSON();
+		return { same: out.a === out.b, hidden: "hidden" in out };
 	});
 }
 

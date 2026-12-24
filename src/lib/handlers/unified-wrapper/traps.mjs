@@ -23,6 +23,7 @@
 
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
+import { redactionCopyRecord, redactionCopies, settleRedactionCopies } from "#helpers/redaction-copies";
 import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import {
@@ -519,8 +520,8 @@ function holdsFixed(wrapper, target, prop) {
  *   the one reading now (a module serializing a node it kept, see {@link capturedView}).
  * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (see
  *   {@link resolveEnforcedCaller}), for the reader reading now.
- * @param {{changed: boolean}|undefined} [state] - What the walk had to change, shared over it; the top call hands
- *   `data` itself back when nothing was.
+ * @param {{byCopy: Map<object, object>}|undefined} [state] - The walk's copy book (see {@link redactionCopies}),
+ *   shared over the walk; the top call settles it and hands `data` itself back when no copy of it stays.
  * @returns {*} `data`, or a copy of it with what the reader may not read left out.
  * @private
  */
@@ -528,44 +529,56 @@ function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, k
 	if (state === undefined) {
 		if (!data || typeof data !== "object" || Arrays.isArray(data)) return data;
 		// A repeat on the path is answered with the copy being made of the object, so a cycle a member was left
-		// out of closes on the copy. When nothing had to be left out or re-held, the snapshot is handed back as
-		// it is, as the unredacted one is, so the cycle still closes on the object itself and what holds it —
-		// its `#private` getters, its writes — is the module's own.
-		const walk = { changed: false };
+		// out of closes on the copy. A copy stays only where a real change lies beneath it, so an untouched
+		// subtree is handed back as the object itself — its `#private` getters, its writes — is the module's own,
+		// and an object held at two keys stays the same object where nothing was denied beneath either.
+		const walk = redactionCopies();
 		const redacted = redactSerialized(wrapper, data, basePath, node, seen, callerOverride, kept, walk);
-		return walk.changed ? redacted : data;
+		return settleRedactionCopies(walk, redacted, data);
 	}
 	// A repeat on the current path is the copy being made of the object, never the object itself.
 	const onPath = WeakMapMethods.get(seen, data);
 	if (onPath !== undefined) return onPath();
 	let copy = null;
+	let record = null;
 	// The copy keeps the object's prototype, so a `toJSON` it inherits still serializes it.
-	const own = () => (copy ??= Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
+	const own = () => {
+		if (copy === null) {
+			copy = Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data);
+			record = redactionCopyRecord(state, copy);
+		}
+		return copy;
+	};
+	WeakMapMethods.set(seen, data, own);
 	for (let ofIndex = 0, ofList = Objects.keys(data); ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
 		const value = data[key];
 		const targetPath = `${basePath}.${key}`;
 		if (isTerminalData(value)) {
 			if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) {
-				state.changed = true;
 				delete own()[key];
+				record.base = true;
 			}
 		} else if (value !== null && typeof value === "object" && readsNothingBeneath(wrapper, targetPath, callerOverride, kept, null, value)) {
 			// An object member the rules leave the reader nothing of is left out, as a value it may not read is.
-			state.changed = true;
 			delete own()[key];
+			record.base = true;
 		} else if (Arrays.isArray(value)) {
-			state.changed = true;
 			own()[key] = node[key];
+			record.base = true;
 		} else if (serializesItself(value)) {
-			state.changed = true;
 			own()[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
+			record.base = true;
 		} else {
 			const redacted = redactSerialized(wrapper, value, targetPath, node[key], seen, callerOverride, kept, state);
-			if (redacted !== value) own()[key] = redacted;
+			if (redacted !== value) {
+				own()[key] = redacted;
+				const held = MapMethods.get(state.byCopy, redacted);
+				if (held !== undefined) listPush(record.kids, { key, original: value, record: held });
+			}
 		}
 	}
-	WeakSetMethods.delete(seen, data);
+	WeakMapMethods.delete(seen, data);
 	return copy ?? data;
 }
 
@@ -2690,7 +2703,7 @@ export function TrapsLayer(Base) {
 								let redacted = data;
 								for (let r = 0; r < readers.length; r++) {
 									const reader = readers[r];
-									redacted = redactSerialized(wrapper, redacted, wrapperInternal.apiPath, node, new WeakSet(), reader, kept);
+									redacted = redactSerialized(wrapper, redacted, wrapperInternal.apiPath, node, new WeakMap(), reader, kept);
 								}
 								return redacted;
 							}

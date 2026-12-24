@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T17:00:41-08:00 (1797901241)
+ *	@Last modified time: 2026-12-23T17:09:50-08:00 (1798074590)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -111,3 +111,20 @@ export const ring = Object.assign(new RingCycle(), { name: "ring" });
 export const boxedValue = boxed;
 export const sharedValue = shared;
 export const holder = { a: shared, b: shared };
+
+/** An instance that holds itself and answers a member through a `#private` getter, as the untouched sibling below. */
+const siblingSelf = new PrivateSelf();
+
+/** Data that holds itself beside a member the rules leave out, given as the serialization of `sib`. */
+const sibData = { pub: 1, hidden: "H", x: siblingSelf };
+
+/** A second instance of the same shape, for the plain export, so the two shapes' writes stay separate. */
+const plainSelf = new PrivateSelf();
+const plainData = { pub: 1, hidden: "H", x: plainSelf };
+
+/** A `toJSON` whose result holds an untouched sibling that holds itself, beside the member the rules leave out. */
+export const sib = { toJSON: () => sibData };
+/** The same shape as plain exported data, with no `toJSON` of its own. */
+export const sibPlain = plainData;
+/** A `toJSON` whose result holds one self-holding object at two keys, beside the member the rules leave out. */
+export const twinHold = { toJSON: () => ({ a: siblingSelf, b: siblingSelf, hidden: "H" }) };
