@@ -1286,6 +1286,15 @@ export function MaterializeLayer(Base) {
 					// Only what the run holds or removed: any other member on the wrapper is a cache of an earlier read, which the
 					// instance may have moved on from. No node outside a run's tree holds either.
 					const { runHeldKeys: extractFullImpl_held, runHiddenKeys: extractFullImpl_hidden } = wrapper.____slothletInternal;
+					// An instance with its own toJSON, met inside what holds it, serializes through its node, as it does alone.
+					if (
+						readMember !== null &&
+						typeof impl.toJSON === "function" &&
+						(extractFullImpl_held !== undefined || extractFullImpl_hidden !== undefined)
+					) {
+						const own = readMember(wrapper, "toJSON");
+						return own.withheld ? impl : { toJSON: own.value };
+					}
 					if (
 						readMember === null ||
 						typeof impl.toJSON === "function" ||
