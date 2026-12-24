@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:58-08:00 (1795869178)
+ *	@Last modified time: 2026-12-23T23:49:36-08:00 (1798098576)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -841,12 +841,9 @@ describe("what a module of a shut-down instance made, run under Node's own loade
 		expect(result.stderr).toBe("");
 		const out = JSON.parse(result.stdout);
 		expect(Object.keys(out)).toHaveLength(8);
-		// Refused in every row. A CommonJS file two instances load is one file under one path, so in eager mode its frames
-		// name no single instance and its definer cannot be told (#735): that is a refusal of the access. Every other row
-		// has no context to read `self` from.
-		const untellable = new Set(["cjs/eager/async", "cjs/eager/live"]);
-		for (const [key, value] of Object.entries(out))
-			expect([key, value]).toEqual([key, untellable.has(key) ? "PERMISSION_DENIED" : "CONTEXT_NOT_ACTIVE_SELF"]);
+		// Refused in every row: the code of a shut-down instance has no context to read `self` from. Each instance runs its
+		// own copy of a CommonJS file, so its frames name the instance as an ES module's do.
+		for (const [key, value] of Object.entries(out)) expect([key, value]).toEqual([key, "CONTEXT_NOT_ACTIVE_SELF"]);
 	});
 });
 
