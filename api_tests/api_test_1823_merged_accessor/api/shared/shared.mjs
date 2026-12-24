@@ -14,12 +14,22 @@
  */
 
 /**
- * @fileoverview The folder's own module of `shared`: its default object holds `me` too, with the same two functions the
- * file's holds.
+ * @fileoverview The folder's own module of `shared`: its default object holds `me` too, with the file's getter and a setter
+ * that stores four times the value (the file's stores three times).
  */
 import { makeSharedHolder } from "../../lib/merged.mjs";
 
-const holder = makeSharedHolder();
+const holder = makeSharedHolder(4);
+
+/**
+ * What this object holds at `me` now.
+ * @returns {string} "accessor", "data" or "none".
+ */
+holder.holdsFolder = () => {
+	const described = Object.getOwnPropertyDescriptor(holder, "me");
+	if (!described) return "none";
+	return "get" in described ? "accessor" : "data";
+};
 
 /**
  * The state the setters of this folder module's object write to.
