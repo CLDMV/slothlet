@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-23T19:33:09-08:00 (1798083189)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3058,7 +3058,7 @@ export function TrapsLayer(Base) {
 								kept,
 								access,
 								isModuleProxy(wrapperInternal.impl),
-								moduleProxyRoute(wrapperInternal.impl, prop) === null || wrapperInternal.mode === "lazy"
+								wrapperInternal.mode === "lazy"
 							);
 						}
 
@@ -3161,7 +3161,7 @@ export function TrapsLayer(Base) {
 								kept,
 								access,
 								isModuleProxy(wrapperInternal.impl),
-								moduleProxyRoute(wrapperInternal.impl, prop) === null || wrapperInternal.mode === "lazy"
+								wrapperInternal.mode === "lazy"
 							);
 						}
 						return wrapper.___createWaitingProxy([prop]);
@@ -3185,7 +3185,7 @@ export function TrapsLayer(Base) {
 							kept,
 							access,
 							isModuleProxy(wrapperInternal.impl),
-							moduleProxyRoute(wrapperInternal.impl, prop) === null || wrapperInternal.mode === "lazy"
+							wrapperInternal.mode === "lazy"
 						);
 					}
 
