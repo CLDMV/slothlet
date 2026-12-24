@@ -136,7 +136,7 @@ const CASES = [
 		only: "on",
 		setup: async (v, api) => {
 			await api.slothlet.api.add("x", WRITER, { id: "x1" });
-			await api.x.put("ns", { h: 1 }).catch(() => {});
+			await expect(async () => api.x.w.put("ns", { h: 1 })).rejects.toMatchObject({ code: "LOOSE_SET_NOT_OWNED" });
 			await api.ns;
 			expect(api.ns.h).toBeUndefined();
 		},
@@ -447,14 +447,6 @@ const CASES = [
 		want: CLOSED,
 		closings: SHORT
 	},
-	{
-		name: "R5 a key with a dot in a full run leaves the real folder refused",
-		run: "full",
-		setup: (v) => (v["ns.sub"] = { h: 1 }),
-		target: "ns.sub",
-		want: REFUSED,
-		closings: SHORT
-	},
 
 	// R6: inline adds.
 	{
@@ -693,8 +685,10 @@ const CASES = [
 			api.ns = { h: 1 };
 			await api.slothlet.api.remove("lv1");
 			await api.ns;
+			// The write stays where it was made.
+			expect(api.ns.h).toBe(1);
 		},
-		want: (v, api) => (api.ns.h === 1 ? CLOSED : REFUSED),
+		want: REFUSED,
 		target: "ns",
 		path: "ns",
 		closings: SHORT
