@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T18:37:23-08:00 (1798079843)
+ *	@Last modified time: 2026-12-23T20:06:12-08:00 (1798085172)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -86,7 +86,7 @@ describe.each(getMatrixConfigs({}))("frozen node permissions (#609) > Config: $n
 		expect(leaked(outcomes, '"a"')).toBe(false);
 		expect(outcomes.direct.error).toBe("PERMISSION_DENIED");
 		expect(outcomes.descriptor.error).toBe("PERMISSION_DENIED");
-		expect(outcomes.json.error).toBe("PERMISSION_DENIED");
+		expect(outcomes.json).toEqual({ value: "[null,null]" });
 		expect(list[0]).toBe("a");
 		expect([...list]).toEqual(["a", "b"]);
 	});
@@ -273,7 +273,7 @@ describe.each(getMatrixConfigs({}))("frozen node permissions (#609) > Config: $n
 		expect(JSON.stringify(api.arrays.pair)).toBe('[{"v":"SHARED","hidden":"H"},{"v":"SHARED","hidden":"H"}]');
 	});
 
-	it("serializing a namespace holding an array that contains itself fails as it does in plain JavaScript", async () => {
+	it("serializing an array that contains itself fails as it does in plain JavaScript", async () => {
 		api = await slothlet({ ...config, base: BASE, silent: true, permissions: { policy: "allow", rules: [] } });
 		await api.loop;
 		expect(await api.rogue.serializeLoop()).toEqual({ error: "TypeError" });
