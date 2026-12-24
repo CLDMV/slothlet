@@ -2412,6 +2412,20 @@ export class ApiBuilder extends ComponentBase {
 							current = undefined;
 							break;
 						}
+						// An un-materialized lazy node answers any member with a stand-in, so the walk here
+						// cannot tell existence past it without loading the node — and reading a member of
+						// one starts its load. A reload of a path under such a node resets it, so reading
+						// it would build the file's members only to throw them away: the path exists as far
+						// as the walk ever told once the node answers, and the walk stops there without a
+						// read (#1937). An invalidated node answers no member, so it is read as before and
+						// the not-found refusal stands.
+						const node = resolveWrapper(current);
+						const lazyUnloaded =
+							node !== null &&
+							node.____slothletInternal.mode === "lazy" &&
+							!node.____slothletInternal.state.materialized &&
+							node.____slothletInternal.invalid !== true;
+						if (lazyUnloaded) break;
 						current = current[part];
 					}
 

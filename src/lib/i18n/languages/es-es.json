@@ -460,6 +460,7 @@
 		"DEBUG_VERSION_UNREGISTERED": "Versión {version} dada de baja de {logicalPath}",
 		"PERMISSION_DENIED": "Acceso denegado: el llamador '{caller}' no tiene permiso para acceder a '{target}'",
 		"HINT_PERMISSION_DENIED": "Verifica las reglas de permisos para este par llamador/objetivo. Usa api.slothlet.permissions.global.rules.path('{target}') para inspeccionar las reglas activas.",
+		"HINT_PERMISSION_DENIED_UNLOADED": "El nodo en '{target}' todavía no se ha cargado, así que la escritura no puede evaluarse antes de que se cargue su archivo. Espere primero el nodo y después escriba.",
 		"HINT_UNREAD_GETTER_REFUSED": "El getter en '{target}' se ejecutó para decidir una función que nadie pudo identificar y falló. La llamada se rechaza hasta que una lectura del módulo responda la función.",
 		"PERMISSION_CAPABILITY_REFUSED": "La capacidad integrada '{capability}' ({route}) se deniega a '{caller}' mientras el sistema de permisos está activo: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "El host la habilita con una regla cuyo target es 'capability:{capability}' y effect 'allow', que nombre '{caller}' o un patrón que lo incluya.",

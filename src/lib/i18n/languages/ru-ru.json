@@ -460,6 +460,7 @@
 		"DEBUG_VERSION_UNREGISTERED": "Версия {version} удалена из {logicalPath}",
 		"PERMISSION_DENIED": "Доступ запрещён: вызывающий '{caller}' не имеет права доступа к '{target}'",
 		"HINT_PERMISSION_DENIED": "Проверьте правила разрешений для этой пары вызывающий/цель. Используйте api.slothlet.permissions.global.rules.path('{target}') для просмотра активных правил.",
+		"HINT_PERMISSION_DENIED_UNLOADED": "Узел по пути '{target}' ещё не загружен, поэтому запись нельзя оценить до загрузки его файла. Сначала дождитесь узла, затем выполняйте запись.",
 		"HINT_UNREAD_GETTER_REFUSED": "Геттер по пути '{target}' был запущен, чтобы определить функцию, которую никто не смог опознать, и он завершился ошибкой. Вызов отклоняется, пока чтение модуля не ответит за функцию.",
 		"PERMISSION_CAPABILITY_REFUSED": "Встроенная возможность '{capability}' ({route}) запрещена для '{caller}', пока система разрешений включена: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "Хост открывает её правилом с target 'capability:{capability}' и effect 'allow', называющим '{caller}' или подходящий шаблон.",

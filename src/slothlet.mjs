@@ -4200,7 +4200,7 @@ class Slothlet {
 
 	/**
 	 * Put the writes {@link Slothlet#runtimeWritesOf} kept back onto the nodes at the same keys of a reloaded tree's root
-	 * (#707). A lazy node holds them until it loads.
+	 * (#707). A lazy node holds them until it loads, and replays them when it is first touched (#1937).
 	 * @param {object|Function|null} root - The reloaded tree's root.
 	 * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - The writes.
 	 * @returns {void}
@@ -4411,6 +4411,7 @@ class Slothlet {
 			if (now === undefined || seen === undefined || !Objects.is(now.value, seen.value) || now.get !== seen.get || now.set !== seen.set)
 				MapMethods.delete(runtimeWrites.nodes, key);
 		}
+		// A lazy node a reload kept writes on stays unloaded, and replays them when it is first touched (#1937).
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
 		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
 

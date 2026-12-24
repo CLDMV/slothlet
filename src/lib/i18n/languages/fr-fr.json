@@ -460,6 +460,7 @@
 		"DEBUG_VERSION_UNREGISTERED": "Version {version} désinscrite de {logicalPath}",
 		"PERMISSION_DENIED": "Accès refusé : l'appelant '{caller}' n'est pas autorisé à accéder à '{target}'",
 		"HINT_PERMISSION_DENIED": "Vérifiez les règles d'autorisation pour ce couple appelant/cible. Utilisez api.slothlet.permissions.global.rules.path('{target}') pour inspecter les règles actives.",
+		"HINT_PERMISSION_DENIED_UNLOADED": "Le nœud à '{target}' n'est pas encore chargé, l'écriture ne peut donc pas être évaluée avant le chargement de son fichier. Attendez d'abord le nœud, puis écrivez.",
 		"HINT_UNREAD_GETTER_REFUSED": "L'accesseur à '{target}' a été exécuté pour décider d'une fonction que personne ne pouvait nommer, et il a échoué. L'appel est refusé jusqu'à ce qu'une lecture du module réponde à la fonction.",
 		"PERMISSION_CAPABILITY_REFUSED": "La capacité intégrée '{capability}' ({route}) est refusée à '{caller}' tant que le système d'autorisations est actif : {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "L'hôte l'ouvre avec une règle dont le target est 'capability:{capability}' et l'effect 'allow', nommant '{caller}' ou un motif qui le couvre.",

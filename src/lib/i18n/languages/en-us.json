@@ -460,6 +460,7 @@
 		"DEBUG_VERSION_UNREGISTERED": "Version {version} unregistered from {logicalPath}",
 		"PERMISSION_DENIED": "Access denied: caller '{caller}' is not permitted to access '{target}'",
 		"HINT_PERMISSION_DENIED": "Check permission rules for this caller/target pair. Use api.slothlet.permissions.global.rules.path('{target}') to inspect active rules.",
+		"HINT_PERMISSION_DENIED_UNLOADED": "The node at '{target}' has not loaded yet, so the write cannot be judged before its file loads. Await the node first, then write.",
 		"HINT_UNREAD_GETTER_REFUSED": "The getter at '{target}' was run to decide a function nobody could name, and it failed. The call is refused until a read of the module answers the function.",
 		"PERMISSION_CAPABILITY_REFUSED": "Built-in capability '{capability}' ({route}) is refused to '{caller}' while the permission system is on: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "The host opens it for a caller with a rule whose target is 'capability:{capability}' and effect 'allow', naming '{caller}' or a pattern matching it.",

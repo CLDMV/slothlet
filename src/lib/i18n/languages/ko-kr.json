@@ -460,6 +460,7 @@
 		"DEBUG_VERSION_UNREGISTERED": "버전 {version}이(가) {logicalPath}에서 등록 취소됨",
 		"PERMISSION_DENIED": "접근 거부: 호출자 '{caller}'은(는) '{target}'에 접근할 권한이 없습니다",
 		"HINT_PERMISSION_DENIED": "이 호출자/대상 쌍의 권한 규칙을 확인하세요. api.slothlet.permissions.global.rules.path('{target}')를 사용하여 활성 규칙을 검사할 수 있습니다.",
+		"HINT_PERMISSION_DENIED_UNLOADED": "'{target}' 노드가 아직 로드되지 않아 파일이 로드되기 전에는 쓰기를 판정할 수 없습니다. 먼저 노드를 기다린 다음 쓰십시오.",
 		"HINT_UNREAD_GETTER_REFUSED": "'{target}'의 게터를 아무도 식별할 수 없는 함수를 결정하려고 실행했지만 실패했습니다. 모듈을 읽어 함수가 답변될 때까지 호출은 거부됩니다.",
 		"PERMISSION_CAPABILITY_REFUSED": "권한 시스템이 켜져 있는 동안 기본 제공 기능 '{capability}' ({route})은(는) '{caller}'에게 거부됩니다: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "호스트는 target이 'capability:{capability}'이고 effect가 'allow'이며 '{caller}' 또는 이와 일치하는 패턴을 지정하는 규칙으로 이를 허용합니다.",

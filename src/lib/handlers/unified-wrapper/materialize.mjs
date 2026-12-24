@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T12:51:21-08:00 (1798059081)
+ *	@Last modified time: 2026-12-23T15:50:56-08:00 (1798069856)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -77,6 +77,7 @@ const { enrollFront } = brandRecordInternals("lib/handlers/unified-wrapper/mater
 let trustedRootOwn,
 	registerLeafFile,
 	releaseLeafFileRefs,
+	dropLeafFileReferences,
 	dropLeafFileRefsSubtree,
 	hasOwn,
 	frameworkWrite,
@@ -95,6 +96,7 @@ let trustedRootOwn,
 	moduleObjectFor,
 	recordObjectCycleNode,
 	releaseModuleObjectNodes,
+	releaseFunctionRecords,
 	releaseReplacedSubtree,
 	registerModuleObject,
 	originalAccessor,
@@ -428,6 +430,10 @@ function loadApart(slothlet, load, wrapper) {
 function discardLazyTree(top) {
 	const seen = setFrom([top]);
 	top.___trackLazyLoad("discard");
+	// The function-keyed records the top holds go with the discard (its module-object ones go with the ___invalidate
+	// the caller runs): the impl's functions are keys the ESM loader keeps, and a record left under one holds the
+	// discarded generation for the instance's whole life (#1937).
+	releaseFunctionRecords(top);
 	const walk = (wrapper) => {
 		for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
@@ -438,6 +444,10 @@ function discardLazyTree(top) {
 			if (child === null || SetMethods.has(seen, child)) continue;
 			SetMethods.add(seen, child);
 			child.___trackLazyLoad("discard");
+			// The records of every node below go with the discard, the same as the top's (#1937): the walk a reload's
+			// release runs for an eager tree (releaseReplacedSubtree) lets go of each node's, and so does this one.
+			releaseModuleObjectNodes(child);
+			releaseFunctionRecords(child);
 			walk(child);
 		}
 	};
@@ -819,7 +829,9 @@ function replayWrites(node, ops) {
  * keyed by the module's own object (#1041) and the file index's references (#1236), its write journal and its refused
  * changes — so the fresh build's bookkeeping is clean; what differs is the wrapper: alive, forwarding, never loading.
  * A node below takes the re-point alone: its journal is what a reload keeps the writes it carried from (#707), and
- * the replaced tree's release (#1041) lets go of its records once nothing holds them. The mark (`repointed`) is what
+ * the re-point itself lets go of its records (#1041) and its file index's references — the replaced generation would
+ * otherwise stay reachable through records keyed by module objects the ESM loader keeps, and its entries would keep
+ * weighing every query at its file until a GC cleared their weak references (#1937). The mark (`repointed`) is what
  * the tree-copy checks read, not the negative epoch alone: a run's first tree copy is epoch -1 as well, and nothing of
  * a run's own tree answers for a re-pointed node.
  * A frozen or sealed node keeps the object it was (eager mode's reload leaves it as it was), so it is not re-pointed and
@@ -846,8 +858,14 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 		top.____slothletInternal.repointAfterLoad = repointWhenLoaded(top, topValue);
 		return true;
 	}
+	// The records and index references go at the re-point, not at a GC: the module objects the ESM loader keeps
+	// would hold every generation a reload replaced (#1937), and the entries would weigh every query at the file.
+	// A re-pointed node is not a removed one (#726): its references are duplicates of the live node's at its path,
+	// so they go unconditionally here — the permission-gated release stays on the removed-node paths, where
+	// ___invalidate runs it.
 	releaseModuleObjectNodes(top);
-	releaseLeafFileRefs(top);
+	releaseFunctionRecords(top);
+	dropLeafFileReferences(top, true);
 	// The count first: a re-pointed node never loads again, and the tracker takes nothing of one once it is marked (#1302).
 	top.___trackLazyLoad("discard");
 	top.____slothletInternal.pendingChanges = null;
@@ -883,6 +901,12 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 			child.____slothletInternal.epoch = -1;
 			child.____slothletInternal.repointed = true;
 			child.____slothletInternal.repointedAt = child.____slothlet._liveEpoch ?? 0;
+			// The re-pointed child's records and index references go here, the same as the top's (#1937): the records
+			// are keyed by module objects the ESM loader keeps for the process, and each reload's generation would
+			// otherwise stay reachable through them, the whole subtree below included.
+			releaseModuleObjectNodes(child);
+			releaseFunctionRecords(child);
+			dropLeafFileReferences(child, true);
 			walk(child);
 		}
 	};
@@ -926,6 +950,7 @@ export function MaterializeLayer(Base) {
 					moduleObjectFor = methods.module.objectFor;
 					recordObjectCycleNode = methods.module.recordCycleNode;
 					releaseModuleObjectNodes = methods.module.releaseModuleObjectNodes;
+					releaseFunctionRecords = methods.module.releaseFunctionRecords;
 					releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
 					registerModuleObject = methods.module.registerModuleObject;
 					originalAccessor = methods.nodes.originalAccessor;
@@ -948,6 +973,7 @@ export function MaterializeLayer(Base) {
 					isThenableModuleValue = methods.is.thenableModuleValue;
 					registerLeafFile = methods.uw.registerLeafFile;
 					releaseLeafFileRefs = methods.uw.releaseLeafFileRefs;
+					dropLeafFileReferences = methods.uw.dropLeafFileReferences;
 					dropLeafFileRefsSubtree = methods.module.dropLeafFileRefsSubtree;
 					resolveWrapper = methods.uw.resolveWrapper;
 					setFromNames = methods.uw.setFromNames;
@@ -1930,12 +1956,31 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.userAssignedKeys = null;
 				// The notes of members a queued removal came before go with the queue they answered (#1249 review).
 				this.____slothletInternal.writtenAfterDelete = null;
-				this.____slothletInternal.runtimeKeys = null;
-				this.____slothletInternal.runtimeBuilt = null;
+				// The notes of the members the record keeps stay: a kept member's built state is what a write that puts it
+				// back is judged against, and the load re-notes the ones it applies (#1132, see ___keepRuntimeMembers).
+				// The rest go with the build they noted.
+				let keptNotes = null;
+				let keptNotedKeys = null;
+				const builtNotes = this.____slothletInternal.runtimeBuilt;
+				if (builtNotes != null && keptWrites !== null) {
+					const keepNote = (list) => {
+						for (let index = 0; index < list.length; index++) {
+							const note = MapMethods.get(builtNotes, list[index][0]);
+							if (note === undefined) continue;
+							MapMethods.set((keptNotes ??= new Map()), list[index][0], note);
+							SetMethods.add((keptNotedKeys ??= new Set()), list[index][0]);
+						}
+					};
+					keepNote(mapEntriesToArray(keptWrites.own));
+					if (keptWrites.changed != null) keepNote(mapEntriesToArray(keptWrites.changed));
+				}
+				this.____slothletInternal.runtimeKeys = keptNotedKeys;
+				this.____slothletInternal.runtimeBuilt = keptNotes;
 				// The prototype the node took in place of its module value's goes with the node it replaces, as a reload
 				// resets prototypes (#1136).
 				this.____slothletInternal.runPrototype = undefined;
 				this.____slothletInternal.keptWrites = keptWrites;
+				this.___surfaceKeptWrites();
 
 				// Clear waiting proxy caches - stale references from previous materialization.
 				// Unreachable else: the constructor sets waitingProxyCache to a Map and nothing reassigns it. Kept as a guard.
@@ -2391,19 +2436,34 @@ export function MaterializeLayer(Base) {
 			 * no longer holds (a deletion). An array node's elements and `length` are read off its array. The assigned
 			 * members that stand after every member of the module's are in `after` (#1257): a write made after a deletion,
 			 * or one beside the module's members, lists last, and the reload puts it back there, not at the place the
-			 * module gives a member by its name.
+			 * module gives a member by its name. A member the record keeps that has a note carries the state it was built
+			 * with in `built` (#1132): a node the record outlives — a lazy node a reload replaced, whose write is put back
+			 * on the successor — is judged against it when a write puts the member back.
 			 * @param {Set<object>} [seen] - Wrappers already walked.
+			 * @param {boolean} [drop=false] - Take a member judged no change off the node as well (the reload's own read,
+			 *   which is followed by the reload): the wrapper's own copy of a member the value holds goes with the change
+			 *   it was, and the value's member answers again. The other readers only read.
 			 * @returns {{own: Map<string|symbol, PropertyDescriptor>, changed: Map<string|symbol, PropertyDescriptor|null>,
 			 *   children: Map<string|symbol, object>, after: Set<string|symbol>}|null} The members, or null when there are none.
 			 * @private
 			 */
-			___runtimeWrites(seen = new Set()) {
+			___runtimeWrites(seen = new Set(), drop = false) {
 				if (SetMethods.has(seen, this)) return null;
 				SetMethods.add(seen, this);
 				const kept = this.____slothletInternal.keptWrites ?? null;
+				// The member the node's value holds at a key, as its descriptor: what the module has, which a write that
+				// put a member back is judged against (#1132). Read off the value, never through the member.
+				const implForBuilt = this.____slothletInternal.impl;
+				const moduleMember = (key) =>
+					implForBuilt !== null &&
+					(typeof implForBuilt === "object" || typeof implForBuilt === "function") &&
+					!util.types.isProxy(implForBuilt)
+						? Reflect.getOwnPropertyDescriptor(implForBuilt, key)
+						: undefined;
 				const own = new Map();
 				const changed = new Map();
 				const children = new Map();
+				const builtNotes = new Map();
 				const after = kept !== null ? setFrom(setToArray(kept.after)) : new Set();
 				if (kept !== null) {
 					for (let index = 0, list = mapEntriesToArray(kept.own); index < list.length; index++)
@@ -2412,6 +2472,9 @@ export function MaterializeLayer(Base) {
 						MapMethods.set(changed, list[index][0], list[index][1]);
 					for (let index = 0, list = mapEntriesToArray(kept.children); index < list.length; index++)
 						MapMethods.set(children, list[index][0], list[index][1]);
+					if (kept.built != null)
+						for (let index = 0, list = mapEntriesToArray(kept.built); index < list.length; index++)
+							MapMethods.set(builtNotes, list[index][0], list[index][1]);
 				}
 				for (let index = 0, keys = Reflect.ownKeys(this); index < keys.length; index++) {
 					const key = keys[index];
@@ -2428,6 +2491,35 @@ export function MaterializeLayer(Base) {
 						child?.____slothletInternal.userAssigned === true ||
 						(this.____slothletInternal.userAssignedKeys != null && SetMethods.has(this.____slothletInternal.userAssignedKeys, key));
 					if (!moduleNode && assigned) {
+						// A member the value holds too, put back to what the value has, is no change (#1132): the note comes
+						// off, the key is no one's assignment, and the file's value wins again.
+						const noted = this.____slothletInternal.runtimeBuilt;
+						if (descriptor !== undefined && noted != null && MapMethods.has(noted, key)) {
+							let built = MapMethods.get(noted, key);
+							// A write over a member the value holds that the wrapper did not was noted with absence as its
+							// built state: the value's own member is what the module has.
+							if (built === undefined) {
+								const moduleHeld = moduleMember(key);
+								if (moduleHeld !== undefined) {
+									noteRuntimeChange(this, key, moduleHeld);
+									built = moduleHeld;
+								}
+							}
+							if (memberUnchanged(built, descriptor)) {
+								unnoteRuntimeChange(this, key);
+								SetMethods.delete(this.____slothletInternal.userAssignedKeys, key);
+								if (this.____slothletInternal.userAssignedKeys != null && this.____slothletInternal.userAssignedKeys.size === 0)
+									this.____slothletInternal.userAssignedKeys = null;
+								MapMethods.delete(changed, key);
+								MapMethods.delete(children, key);
+								// The wrapper's own copy of the member goes with the change it was: the value's member answers again.
+								if (drop && descriptor.configurable) delete this[key];
+								continue;
+							}
+							// The member stands as a change: its built state goes with it, for a write that puts it back to be
+							// judged against (#1132).
+							if (built !== undefined) MapMethods.set(builtNotes, key, built);
+						}
 						MapMethods.set(own, key, descriptor);
 						MapMethods.delete(changed, key);
 						MapMethods.delete(children, key);
@@ -2459,6 +2551,17 @@ export function MaterializeLayer(Base) {
 					const key = keys[index];
 					if (MapMethods.has(own, key)) continue;
 					const member = this.___runtimeMember(key);
+					// A write over a member the value holds that the wrapper did not was noted with absence as its built
+					// state: the value's own member is what the module has (#1132).
+					if (
+						member !== undefined &&
+						runtimeBuilt != null &&
+						MapMethods.has(runtimeBuilt, key) &&
+						MapMethods.get(runtimeBuilt, key) === undefined
+					) {
+						const moduleHeld = moduleMember(key);
+						if (moduleHeld !== undefined) noteRuntimeChange(this, key, moduleHeld);
+					}
 					// A member back at the state the node was built with is no change to keep (#1132): the file's new value
 					// wins. A write that bypassed the noting (the framework's own, a run's) can leave one behind.
 					if (
@@ -2469,12 +2572,26 @@ export function MaterializeLayer(Base) {
 					) {
 						unnoteRuntimeChange(this, key);
 						MapMethods.delete(changed, key);
+						// The wrapper's own copy of a member the value holds goes with the change it was: the value's member
+						// answers again.
+						if (drop && hasOwn(this, key)) {
+							const held = Reflect.getOwnPropertyDescriptor(this, key);
+							if (held !== undefined && held.configurable) delete this[key];
+						}
 						continue;
 					}
 					if (member === undefined) MapMethods.delete(changed, key);
-					else MapMethods.set(changed, key, member);
+					else {
+						MapMethods.set(changed, key, member);
+						// The member stands as a change: its built state goes with it, for a write that puts it back to be
+						// judged against (#1132).
+						const built = MapMethods.get(runtimeBuilt, key);
+						if (built !== undefined) MapMethods.set(builtNotes, key, built);
+					}
 				}
-				return own.size === 0 && changed.size === 0 && children.size === 0 ? null : { own, changed, children, after };
+				return own.size === 0 && changed.size === 0 && children.size === 0
+					? null
+					: { own, changed, children, after, ...(builtNotes.size > 0 ? { built: builtNotes } : {}) };
 			}
 
 			/**
@@ -2543,14 +2660,28 @@ export function MaterializeLayer(Base) {
 							MapMethods.delete(kept.changed, list[index][0]);
 							MapMethods.delete(kept.children, list[index][0]);
 						}
-						for (let index = 0, list = writes.changed ? mapEntriesToArray(writes.changed) : []; index < list.length; index++) {
+						for (let index = 0, list = writes.changed ? mapEntriesToArray(writes.changed) : []; index < list.length; index++)
 							if (!MapMethods.has(kept.own, list[index][0]) && !MapMethods.has(kept.changed, list[index][0]))
 								MapMethods.set(kept.changed, list[index][0], list[index][1]);
+						// A built state rides with the member it was taken on: an entry this node already keeps keeps its own.
+						if (writes.built != null) {
+							kept.built ??= new Map();
+							for (let index = 0, list = mapEntriesToArray(writes.built); index < list.length; index++)
+								if (!MapMethods.has(kept.built, list[index][0])) MapMethods.set(kept.built, list[index][0], list[index][1]);
 						}
 						for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++)
 							if (!MapMethods.has(kept.children, list[index][0])) MapMethods.set(kept.children, list[index][0], list[index][1]);
 					} else this.____slothletInternal.keptWrites = writes;
+					this.___surfaceKeptWrites();
 					return;
+				}
+				// A member removed before the reload and written again since is the later write's, and stands after the module's own.
+				for (let index = 0, list = writes.changed ? mapEntriesToArray(writes.changed) : []; index < list.length; index++) {
+					const key = list[index][0];
+					if (list[index][1] !== null || !hasOwn(this, key) || !this.___isUserAssignedKey(key)) continue;
+					MapMethods.delete(writes.changed, key);
+					const written = Reflect.getOwnPropertyDescriptor(this, key);
+					if (written.configurable && delete this[key]) Reflect.defineProperty(this, key, written);
 				}
 				// The members to put back after every member of the module's, in the order they stood (#1257): the ones that
 				// stood there before the reload, and the ones the module no longer has, which the define below appends. A
@@ -2579,6 +2710,20 @@ export function MaterializeLayer(Base) {
 					if (!SetMethods.has(placeLast, key)) continue;
 					Reflect.deleteProperty(this, key);
 					Reflect.defineProperty(this, key, list[index][1]);
+				}
+				// A member the record carries a built state for is noted again on the node it is put back on (#1132): the
+				// state it was built with is what a write that puts it back is judged against, also when the record
+				// outlived the node it was taken on — a reload replaced it, and this node is its successor. A node that
+				// holds a note of its own keeps it: its own capture is at least as fresh.
+				if (writes.built != null) {
+					const ownNotes = this.____slothletInternal.runtimeBuilt;
+					for (let index = 0, list = mapEntriesToArray(writes.built); index < list.length; index++)
+						if (
+							MapMethods.has(writes.own, list[index][0]) &&
+							hasOwn(this, list[index][0]) &&
+							(ownNotes == null || !MapMethods.has(ownNotes, list[index][0]))
+						)
+							noteRuntimeChange(this, list[index][0], list[index][1]);
 				}
 				this.___keepRuntimeMembers(writes.changed);
 				for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++) {
@@ -2656,6 +2801,46 @@ export function MaterializeLayer(Base) {
 						Reflect.deleteProperty(impl, key);
 				}
 				if (length !== undefined && length !== null) Reflect.defineProperty(array, "length", length);
+			}
+
+			/**
+			 * Put the members a reload kept on this unloaded node onto its surface, as if code had written them right after
+			 * the reload (#707, #1937): nothing loads, every read answers them, and a later write or removal is the later one.
+			 * They leave the kept record, so each is held in one place. A removal, an array node's element or `length`, and
+			 * what was kept on the nodes below stay in the record for the load, which brings what they apply to.
+			 * @returns {void}
+			 * @private
+			 */
+			___surfaceKeptWrites() {
+				const internal = this.____slothletInternal;
+				const kept = internal.keptWrites;
+				if (kept == null) return;
+				const place = (from, key, descriptor) => {
+					if (descriptor === null || key === "length" || isPosition(key)) return;
+					if (!hasOwn(this, key)) {
+						if (!Reflect.defineProperty(this, key, descriptor)) return;
+						// A placed member is findable by the next capture in exactly one way: one the record carries a
+						// built state for is noted again below, and is judged against that state; one it carries none for
+						// is an assigned key noted with absence, whichever map it came from — the next capture then asks
+						// the module itself, and a delete takes the note off (#1132).
+						if (from === kept.own || kept.built == null || !MapMethods.has(kept.built, key)) {
+							SetMethods.add((internal.userAssignedKeys ??= new Set()), key);
+							noteRuntimeChange(this, key, undefined);
+						}
+						if (SetMethods.has(kept.after, key)) SetMethods.add((internal.writtenAfterDelete ??= new Set()), key);
+					}
+					MapMethods.delete(from, key);
+				};
+				for (let index = 0, list = mapEntriesToArray(kept.own); index < list.length; index++)
+					place(kept.own, list[index][0], list[index][1]);
+				for (let index = 0, list = kept.changed ? mapEntriesToArray(kept.changed) : []; index < list.length; index++)
+					place(kept.changed, list[index][0], list[index][1]);
+				// A member the record carries a built state for is noted again: a write that puts it back to what the
+				// module has is judged no change against it (#1132), also when the record outlived the node it was taken
+				// on — a reload replaced it, and this node is its successor.
+				if (kept.built != null)
+					for (let index = 0, list = mapEntriesToArray(kept.built); index < list.length; index++)
+						noteRuntimeChange(this, list[index][0], list[index][1]);
 			}
 
 			/**
@@ -2924,6 +3109,8 @@ export function MaterializeLayer(Base) {
 							delete this.____slothletInternal.impl[key];
 							continue;
 						}
+						// A member code holds here since before the load is a definition over the module's accessor (#1937).
+						if (hasOwn(this, key) && this.___isUserAssignedKey(key)) continue;
 						defineAdoptedAccessor(this, key, descriptor, descriptor.enumerable);
 						continue;
 					}

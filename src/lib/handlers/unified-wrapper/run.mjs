@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-23T10:48:28-08:00 (1798051708)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3495,8 +3495,8 @@ function checkpointNodeBuiltins(domain, node) {
 /**
  * Save a node as it is before the instance changes it, for the runs that started since it last changed (see
  * `beforeChange` in `helpers/run-snapshot`): called by every trap that changes a node. A change a run's `self` is making
- * (kept in the run), a build, the framework's own bookkeeping, a node of a run's own tree, and a lazy node not loaded
- * yet are left alone.
+ * (kept in the run), a build, the framework's own bookkeeping, and a node of a run's own tree are answered by their own
+ * paths below; every other node the change reaches is saved, loaded or not.
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
  * @returns {void}
  * @private
@@ -3508,7 +3508,10 @@ function snapshotBarrier(wrapper) {
 	if (runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper) return;
 	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
 	const internal = wrapper.____slothletInternal;
-	if (internal.mode === "lazy" && !internal.state.materialized) return;
+	// An unloaded lazy node a change reaches is saved like a loaded node is (#1937, #2018): what a run that started
+	// since reads of it is its surface — the members the reload keeps there, and the nothing a node with none holds —
+	// and the change, a write, a definition or a deletion, is one the run must not see. Saved before it lands, the
+	// change reaches the node once the run's read has answered as of the run's start, as on a loaded node.
 	// A node of a run's own tree is saved for the runs opened in that run, which read it as of their start on it.
 	if (inRunTree(wrapper)) {
 		beforeChange(slothlet._runTreeSnapshot?.(internal.epoch) ?? null, wrapper, captureNode);
