@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-23T16:58:00-08:00 (1798073880)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -946,7 +946,7 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 				return deferred;
 			}
 			// A `then` that is a non-writable, non-configurable own property cannot be deferred (a Proxy
-			// must answer it with its own value): react to it now, as before. This is the one read of
+			// must answer it with its own value): react to it now. This is the one read of
 			// `then` left on this path (#1341), and only for that thenable.
 			return hookManager.observeThenable(
 				result,
@@ -3765,11 +3765,11 @@ export function TrapsLayer(Base) {
 							// plain JS reads and calls it. With reactions to run, the one view carries them: its `then`
 							// runs them once, at the await, and settles with what they make of the value.
 							// A queued lazy call already hands its caller a promise (await first), so the leaf's thenable is
-							// reacted to on the call, as next does, and the class quiets it (#745).
+							// reacted to on the call, and the class quiets it (#745).
 							if (___sink !== null) {
-								// One read of `then` decides it, as next's does (#1341).
-								const ___queuedThen = result.then;
-								if (typeof ___queuedThen === "function") return settleThenable(result, fulfilledReaction, rejectedReaction, ___queuedThen);
+								// One read of `then` decides it (#1341).
+								const queuedThen = result.then;
+								if (typeof queuedThen === "function") return settleThenable(result, fulfilledReaction, rejectedReaction, queuedThen);
 								return fulfilledReaction(result);
 							}
 							if (!hasHooks && !frontsBump && wrapper.____slothlet.config?.hook?.errors !== "suppress") {
@@ -3778,7 +3778,7 @@ export function TrapsLayer(Base) {
 							const deferred = deferThenableHandout(result, fulfilledReaction, rejectedReaction, () => {});
 							if (deferred !== undefined) return deferred;
 							// A `then` that is a non-writable, non-configurable own property cannot be deferred (a Proxy
-							// must answer it with its own value): react to it now, as before. This is the one read of
+							// must answer it with its own value): react to it now. This is the one read of
 							// `then` left on this path (#1341), and only for that thenable.
 							return settleThenable(result, fulfilledReaction, rejectedReaction, result.then);
 						}

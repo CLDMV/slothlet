@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T14:31:29-08:00 (1797892289)
+ *	@Last modified time: 2026-12-23T16:58:00-08:00 (1798073880)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -266,6 +266,9 @@ function thenableView(thenable, onUnviewable, onThen, onMember) {
 		new NativeProxy(thenable, {
 			get(target, key) {
 				if (key === "then") {
+					// A `then` the object fixed after the view was made (frozen, or defined read-only) must be answered
+					// with its own value, the engine's invariant: the read answers the real `then`, as plain JS does.
+					if (fixed(key)) return Reflect.get(target, key, target);
 					let value;
 					try {
 						value = Reflect.get(target, key, target);
@@ -385,10 +388,12 @@ export function deferThenableHandout(thenable, onFulfilled, onRejected, onUnview
 				try {
 					return FunctionMethods.call(value, target, composedFulfilled, composedRejected);
 				} catch (error) {
-					// A `then` that throws before it settled rejects the await, as plain JS's does; the call's
-					// rejected reaction runs for it once.
+					// A `then` that throws before it settled throws from the caller's `then` call, as plain JS's does,
+					// and rejects the await it was called for. The call's rejected reaction runs for it once, first: what
+					// it throws is what the call throws, and what it returns recovers the settlement.
 					if (reactionsFired) throw error;
-					return composedRejected(error);
+					reactionsFired = true;
+					return pass(thenFulfilled, onRejected(error));
 				}
 			};
 		},
@@ -2169,16 +2174,18 @@ export class HookManager extends ComponentBase {
 			const next = makeNext(hook, index, currentArgs, state, invokeSync);
 			try {
 				const result = runtime_callHookHandler(hook, { path, args: currentArgs, next, caller, entry, api, ctx, version: hook.version });
+				const returned = state.returned;
+				// What `next()` handed back is passed through as it is, without a read of its `then`: a `then` that is a
+				// getter runs when it is read, and plain JS reads it once, at the await (#1369).
+				if (state.called && Objects.is(result, returned)) return result;
 				// Object-only thenable test, as everywhere else on a value path: a lazy callable wrapper
 				// answers `.then` on purpose (see executeAfterHooks).
 				if (!(result && typeof result === "object" && typeof result.then === "function")) return result;
-				const returned = state.returned;
 				// A thenable is accepted only when next() was called and itself returned one: the caller already
 				// gets a thenable then, so whatever thenable the handler returns adds no asynchrony the target did not.
 				if (!(state.called && returned && typeof returned === "object" && typeof returned.then === "function")) {
 					throw new this.SlothletError("HOOK_AROUND_RETURNED_PROMISE", { id: hook.id, path });
 				}
-				if (result === returned) return result;
 				return observeReturnedThenable(hook, result);
 			} catch (error) {
 				sinkAround(hook, error);
