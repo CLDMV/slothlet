@@ -1913,13 +1913,11 @@ export function MaterializeLayer(Base) {
 					};
 					const take = (key, holder) => {
 						const held = Objects.getOwnPropertyDescriptor(holder, key);
-						if ("value" in held && holder === wrapper) {
+						// A data member from the wrapper or from the impl (an adopted child the impl still holds, #1519)
+						// is extracted when it fronts a node, so a cycle through it answers the node already built.
+						if ("value" in held) {
 							const child = resolveWrapper(held.value);
 							hold(key, child ? UnifiedWrapper._extractFullImpl(child, readMember, null, members, building) : held.value, held);
-							return;
-						}
-						if ("value" in held) {
-							hold(key, held.value, held);
 							return;
 						}
 						const read = readMember(wrapper, key);

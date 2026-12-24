@@ -19,4 +19,14 @@
 
 const c = { v: 1 };
 c.self = c;
-export { c };
+
+// Two objects that hold each other, exporting neither directly at the top.
+const a = { v: "a" };
+const b = { v: "b" };
+a.other = b;
+b.other = a;
+
+// A plain object that a caller can point back at its node.
+const box = { v: 1 };
+
+export { a, b, box, c };
