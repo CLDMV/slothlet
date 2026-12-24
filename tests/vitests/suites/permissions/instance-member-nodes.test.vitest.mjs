@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T04:46:56-08:00 (1798116416)
+ *	@Last modified time: 2026-12-24T05:19:02-08:00 (1798118342)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -612,16 +612,11 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 		])("a call deny on the node refuses its JSON, rules %s", async (ruleName, shape) => {
 			// A read through a Proxy a node holds runs the module's traps, so it is checked as a call of that node
 			// (PERMISSIONS.md 359): the walk JSON.stringify makes reads the node's members through it, so a shape
-			// that refuses the call refuses the walk.
+			// that refuses the call refuses the walk. The reader is the module the rules name, as the plain member
+			// read the walk stands for is; the host's walk answers as it does with no rules — the host holds the
+			// node, and no rule here names it.
 			const api = await boot(config, shape);
-			const node = await nodeAt(api, ["proxied"]);
-			let refused = "";
-			try {
-				JSON.stringify(node);
-			} catch (error) {
-				refused = error.constructor.name;
-			}
-			expect(refused).toBe("SlothletError");
+			expect(await api.user.jsonAt(["proxied"])).toBe("SlothletError");
 			await api.slothlet.shutdown();
 		});
 
@@ -630,15 +625,8 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			// node (PERMISSIONS.md 359): refused under `proxied.**`. The serializer itself is handed out as it is —
 			// reading `toJSON` answers a function — and the walk it starts is what refuses.
 			const api = await boot(config, shapes(["proxied"])["folder alone"]);
-			const node = await nodeAt(api, ["proxied"]);
-			expect(typeof node.toJSON).toBe("function");
-			let walkRefused = "";
-			try {
-				JSON.stringify(node);
-			} catch (error) {
-				walkRefused = error.constructor.name;
-			}
-			expect(walkRefused).toBe("SlothletError");
+			expect(typeof (await api.user.readAt(["proxied"], "toJSON"))).toBe("function");
+			expect(await api.user.jsonAt(["proxied"])).toBe("SlothletError");
 			await api.slothlet.shutdown();
 		});
 
@@ -648,14 +636,7 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			// calling `toJSON` by hand refuses the walk, as JSON.stringify calling it does — nothing of the shape
 			// JSON.stringify adds decides the refusal.
 			const api = await boot(config, shapes(["proxied"])["folder alone"]);
-			const node = await nodeAt(api, ["proxied"]);
-			let refused = "";
-			try {
-				node.toJSON();
-			} catch (error) {
-				refused = error.constructor.name;
-			}
-			expect(refused).toBe("SlothletError");
+			expect(await api.user.handToJSONAt(["proxied"])).toBe("SlothletError");
 			await api.slothlet.shutdown();
 		});
 
