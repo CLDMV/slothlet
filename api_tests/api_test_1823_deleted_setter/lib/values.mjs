@@ -18,6 +18,9 @@
  * run the same code on to get the expected answers.
  */
 
+/** The key of the accessor `symTrap` holds. */
+export const SYM_KEY = Symbol.for("slothlet.1823.symbol");
+
 /**
  * Make a fresh set of the module's values.
  *
@@ -29,7 +32,8 @@
  * getter-only one still there when the api is built, which the teardown deletes. `trap` and `trapReplaced` hold
  * setters that throw: the teardown deletes the first, and replaces the second with a setter that does not, so a write
  * shows which setter answered it by whether it throws. `keep` holds the accessor a runtime define copies onto another
- * node, whose setter stores on the object it closes over (#1823).
+ * node, whose setter stores on the object it closes over (#1823). `symTrap` holds a throwing setter under a symbol key,
+ * which the teardown deletes.
  *
  * @returns {object} The values.
  */
@@ -133,6 +137,18 @@ export function makeValues() {
 		configurable: true
 	});
 
+	const symTrap = { store: 1 };
+	Object.defineProperty(symTrap, SYM_KEY, {
+		get() {
+			return symTrap.store;
+		},
+		set() {
+			throw new Error("the setter from the start ran");
+		},
+		enumerable: true,
+		configurable: true
+	});
+
 	const keep = { store: 1 };
 	Object.defineProperty(keep, "acc", {
 		get() {
@@ -145,7 +161,7 @@ export function makeValues() {
 		configurable: true
 	});
 
-	return { del, replaced, late, lateReplaced, ga, lateGa, lateGo, trap, trapReplaced, keep };
+	return { del, replaced, late, lateReplaced, ga, lateGa, lateGo, trap, trapReplaced, symTrap, keep };
 }
 
 /**
@@ -158,6 +174,7 @@ export function takeDown(values) {
 	delete values.lateGa.acc;
 	delete values.lateGo.acc;
 	delete values.trap.acc;
+	delete values.symTrap[SYM_KEY];
 	Object.defineProperty(values.trapReplaced, "moved", {
 		set(value) {
 			values.trapReplaced.store = value;
@@ -194,6 +211,50 @@ export function stateOf(values) {
 		lateGaKeys: Object.keys(values.lateGa).join(","),
 		lateGoStore: values.lateGo.store,
 		lateGoKeys: Object.keys(values.lateGo).join(","),
-		keepStore: values.keep.store
+		keepStore: values.keep.store,
+		trapStore: values.trap.store,
+		trapReplacedStore: values.trapReplaced.store,
+		symTrapStore: values.symTrap.store
 	};
+}
+
+/**
+ * Make a fresh function that holds accessors as members, and the teardown that deletes and replaces them: `trap` holds
+ * a get-and-set accessor whose setter throws, which the teardown deletes; `trapReplaced` holds a setter that throws,
+ * which the teardown replaces with one that stores what it is given.
+ * @returns {{fx: Function, state: object, takeDown: function(): void}} The function, its state and its teardown.
+ */
+export function makeFx() {
+	const state = { trap: 1, trapReplaced: 1 };
+	const fx = function fx() {
+		return "fx";
+	};
+	Object.defineProperty(fx, "trap", {
+		get() {
+			return state.trap;
+		},
+		set() {
+			throw new Error("the setter from the start ran");
+		},
+		enumerable: true,
+		configurable: true
+	});
+	Object.defineProperty(fx, "trapReplaced", {
+		set() {
+			throw new Error("the setter from the start ran");
+		},
+		enumerable: true,
+		configurable: true
+	});
+	const takeDown = () => {
+		delete fx.trap;
+		Object.defineProperty(fx, "trapReplaced", {
+			set(value) {
+				state.trapReplaced = value;
+			},
+			enumerable: true,
+			configurable: true
+		});
+	};
+	return { fx, state, takeDown };
 }
