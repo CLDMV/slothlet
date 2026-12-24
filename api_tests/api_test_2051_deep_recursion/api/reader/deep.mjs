@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T04:01:47-08:00 (1798027307)
+ *	@Last modified time: 2026-12-23T20:02:26-08:00 (1798084946)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -44,6 +44,12 @@ function getterTwin() {
 	for (let index = 0; index < 300; index++) nested = { n: nested };
 	return nested;
 }
+
+/**
+ * A plain twin of `deep.d2`, built in this module.
+ * @type {object}
+ */
+const TWIN2 = { n: { leaf: 1 } };
 
 /**
  * Run a check and report its outcome.
@@ -111,8 +117,7 @@ export const PLANTED = "SLOTHLET_2051_PLANTED";
 
 /**
  * Run the closure the host planted on the global, from this module: the closure is another module's, and the read it
- * makes is that module's, before and after this module's own deep comparison has warmed the whole-stack answer
- * (#2051).
+ * makes is that module's, before and after this module's own deep comparison (#2051).
  * @returns {*} What the planted closure answered, or the code of what it threw.
  */
 export function runPlanted() {
@@ -127,67 +132,6 @@ export function runPlanted() {
  */
 export function runGiven(given) {
 	return attempt(() => given());
-}
-
-/**
- * Run the closures another module planted on the globals, from this call: each read they make is that module's, made
- * inside this call, at the bottom of Node's own deep code for the comparisons and the print (#2051, #597).
- * @param {Record<string, string>} names - The globals the closures are planted under (see the attack fixture).
- * @returns {Array<*>} What each closure answered, or the code of what it threw, in the order compare, compare-node,
- *   print, walk.
- */
-export function runAttack(names) {
-	return [
-		attempt(() => globalThis[names.compare]()),
-		attempt(() => globalThis[names.compareNode](self.deep.d300)),
-		attempt(() => globalThis[names.print]()),
-		attempt(() => globalThis[names.walk]())
-	];
-}
-
-/**
- * Compare `deep.d300` from this module, then run the planted closures: this call's own answer must not reach the
- * other module's reads (#2051).
- * @param {Record<string, string>} names - The globals the closures are planted under.
- * @returns {Array<*>} This call's answer, then what each planted closure answered.
- */
-export function ownCompareThenPlanted(names) {
-	const own = deepCmp();
-	return [own, runAttack(names)];
-}
-
-/**
- * Run the planted closures, then compare `deep.d300` from this module: the other module's answers must not reach
- * this call's own read (#2051).
- * @param {Record<string, string>} names - The globals the closures are planted under.
- * @returns {Array<*>} What each planted closure answered, then this call's answer.
- */
-export function plantedThenOwnCompare(names) {
-	const planted = runAttack(names);
-	return [planted, deepCmp()];
-}
-
-/**
- * Compare `deep.d300` from this module, await, then run the planted closures: this call's answer must not survive
- * its own suspension into the other module's reads (#2051).
- * @param {Record<string, string>} names - The globals the closures are planted under.
- * @returns {Promise<Array<*>>} This call's answer, then what each planted closure answered.
- */
-export async function compareAwaitThenPlanted(names) {
-	const own = deepCmp();
-	await null;
-	return [own, runAttack(names)];
-}
-
-/**
- * Await, then run the planted closures beside this call's own suspension: the reads answer while the flow is
- * suspended (#2051).
- * @param {Record<string, string>} names - The globals the closures are planted under.
- * @returns {Promise<Array<*>>} What each planted closure answered.
- */
-export async function plantedAfterAwait(names) {
-	await null;
-	return runAttack(names);
 }
 
 /**
@@ -245,3 +189,95 @@ export async function hang() {
  * @returns {string} A fixed answer.
  */
 export const ping = () => "pong";
+
+/**
+ * Hand the deep node to a caller the host points at a global, so a planted closure can be given it (#2051).
+ * @returns {object} The node.
+ */
+export function readNode() {
+	return self.deep.d300;
+}
+
+/**
+ * Run a function the host handed in, with a node of the deep file and its plain twin: the host function's own
+ * comparison, or a package's, runs inside this call (#2051).
+ * @param {function(object, object): *} given - The function to run.
+ * @param {boolean} [deep=true] - Whether the node is the deep one or the shallow one.
+ * @returns {*} What it answered, or the code of what it threw.
+ */
+export function runGivenEq(given, deep = true) {
+	return attempt(() => given(deep ? self.deep.d300 : self.deep.d2, deep ? TWIN : TWIN2));
+}
+
+/**
+ * Await, then run a host-compiled function comparing a node of the deep file against its plain twin, so the
+ * access is made by evaluated code run inside this call (#2051).
+ * @param {function} given - The function the host compiled, called with the comparison, the node and the twin.
+ * @param {boolean} [deep=true] - Whether the node is the deep one or the shallow one.
+ * @returns {Promise<*>} What it answered, or the code of what it threw.
+ */
+export async function runEvaled(given, deep = true) {
+	await null;
+	return attempt(() => given(isDeepStrictEqual, deep ? self.deep.d300 : self.deep.d2, deep ? TWIN : TWIN2));
+}
+
+/**
+ * Run one planted closure by its global's name (#2051).
+ * @param {string} name - The global the closure is planted under.
+ * @returns {*} What it answered, or the code of what it threw.
+ */
+export function plantedOne(name) {
+	return attempt(() => globalThis[name]());
+}
+
+/**
+ * Await, then run one planted closure by its global's name (#2051).
+ * @param {string} name - The global the closure is planted under.
+ * @returns {Promise<*>} What it answered, or the code of what it threw.
+ */
+export async function plantedOneAfterAwait(name) {
+	await null;
+	return plantedOne(name);
+}
+
+/**
+ * Run one planted closure by its global's name, with one argument (#2051).
+ * @param {string} name - The global the closure is planted under.
+ * @param {*} arg - The argument to pass it.
+ * @returns {*} What it answered, or the code of what it threw.
+ */
+export function plantedOneArg(name, arg) {
+	return attempt(() => globalThis[name](arg));
+}
+
+/**
+ * Compare `deep.d300` from this module, then run one planted closure: this call's own answer must not reach the
+ * other module's read (#2051).
+ * @param {string} name - The global the closure is planted under.
+ * @returns {Array<*>} This call's answer, then what the planted closure answered.
+ */
+export function ownCompareThenPlantedOne(name) {
+	return [deepCmp(), plantedOne(name)];
+}
+
+/**
+ * Run one planted closure, then compare `deep.d300` from this module: the other module's answer must not reach
+ * this call's own read (#2051).
+ * @param {string} name - The global the closure is planted under.
+ * @returns {Array<*>} What the planted closure answered, then this call's answer.
+ */
+export function plantedOneThenOwnCompare(name) {
+	return [plantedOne(name), deepCmp()];
+}
+
+/**
+ * Compare `deep.d300` from this module, await, then run one planted closure: this call's answer must not survive
+ * its own suspension into the other module's read (#2051).
+ * @param {string} name - The global the closure is planted under.
+ * @returns {Promise<Array<*>>} This call's answer, then what the planted closure answered.
+ */
+export async function compareAwaitThenPlantedOne(name) {
+	const own = deepCmp();
+	await null;
+	return [own, plantedOne(name)];
+}
