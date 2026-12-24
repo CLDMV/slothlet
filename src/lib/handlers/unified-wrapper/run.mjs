@@ -483,6 +483,39 @@ function subtreeAsStarted(wrapper, snap) {
 }
 
 /**
+ * How many values a node stands for (see {@link backingAt}).
+ * @type {number}
+ * @private
+ */
+const BACKINGS = 4;
+
+/**
+ * One of the values a node stands for: the module's own object it was built from, the source value, its impl, and the
+ * value the framework's composition layer holds under the impl.
+ * @param {object} internal - The node's internal record.
+ * @param {number} index - Which value, from 0 to {@link BACKINGS} less one.
+ * @returns {*} The value.
+ * @private
+ */
+function backingAt(internal, index) {
+	if (index === 0) return internal.moduleObject;
+	if (index === 1) return internal.sourceValue;
+	return index === 2 ? internal.impl : layerUnderlying(internal.impl);
+}
+
+/**
+ * Whether a value is one a node stands for (see {@link backingAt}): a node holding it has its own record of it.
+ * @param {object} internal - The node's internal record.
+ * @param {object} value - The value.
+ * @returns {boolean} True when the node stands for it.
+ * @private
+ */
+function standsFor(internal, value) {
+	for (let index = 0; index < BACKINGS; index++) if (backingAt(internal, index) === value) return true;
+	return false;
+}
+
+/**
  * The object a node stands for, when the window saved that object as itself (it had no node when the file was saved,
  * see {@link saveUnread}), else null.
  * @param {object} domain - The instance's run domain.
@@ -492,12 +525,10 @@ function subtreeAsStarted(wrapper, snap) {
  */
 function savedSource(domain, wrapper) {
 	const internal = wrapper.____slothletInternal;
-	const list = [internal.moduleObject, internal.sourceValue, internal.impl];
-	for (let index = 0; index < 3; index++) {
-		let value = list[index];
+	for (let index = 0; index < BACKINGS; index++) {
+		const value = backingAt(internal, index);
 		if (value === null || value === undefined || typeof value !== "object" || util.types.isProxy(value)) continue;
-		value = layerUnderlying(value);
-		if (value !== null && typeof value === "object" && WeakMapMethods.has(domain.versions, value)) return value;
+		if (WeakMapMethods.has(domain.versions, value)) return value;
 	}
 	return null;
 }
@@ -556,24 +587,19 @@ function captureFile(wrapper) {
 	if (!inRunTree(wrapper) && moduleObjectOf(wrapper) === null) {
 		const impl = wrapper.____slothletInternal.impl;
 		const holder = impl !== null && typeof impl === "object" && !util.types.isProxy(impl) ? layerUnderlying(impl) : null;
-		if (holder !== null) {
-			for (let index = 0, keys = Reflect.ownKeys(holder); index < keys.length; index++) {
-				const described = Reflect.getOwnPropertyDescriptor(holder, keys[index]);
-				const member = MapMethods.get(made.members, keys[index]);
-				if (member === undefined || member.live || !("value" in described)) continue;
-				const value = described.value;
-				if (value === null || typeof value !== "object" || util.types.isProxy(value) || resolveWrapper(value) !== null) continue;
-				const child = member.value !== null && typeof member.value === "object" ? resolveWrapper(member.value) : null;
-				if (child === null) continue;
-				const internal = child.____slothletInternal;
-				if (
-					internal.sourceValue !== value &&
-					internal.moduleObject !== value &&
-					internal.impl !== value &&
-					layerUnderlying(internal.impl) !== value
-				)
-					MapMethods.set(made.members, keys[index], { __proto__: null, ...member, value });
-			}
+		// Only a member the node holds as a node of its own can be one the object no longer holds.
+		const own = holder === null ? [] : Reflect.ownKeys(wrapper);
+		for (let index = 0; index < own.length; index++) {
+			const key = own[index];
+			const member = MapMethods.get(made.members, key);
+			if (member === undefined || member.live) continue;
+			const child = member.value !== null && typeof member.value === "object" ? resolveWrapper(member.value) : null;
+			if (child === null) continue;
+			const described = Reflect.getOwnPropertyDescriptor(holder, key);
+			if (described === undefined || !("value" in described)) continue;
+			const value = described.value;
+			if (value === null || typeof value !== "object" || util.types.isProxy(value) || resolveWrapper(value) !== null) continue;
+			if (!standsFor(child.____slothletInternal, value)) MapMethods.set(made.members, key, { __proto__: null, ...member, value });
 		}
 	}
 	return made;
@@ -584,14 +610,18 @@ function captureFile(wrapper) {
  * in the runs open.
  * @param {object} domain - The instance's run domain.
  * @param {UnifiedWrapper} node - The node.
+ * @param {Set<object>} seen - What the window's walk has saved already (one set for all the nodes of the file).
+ * @param {function(object): boolean} skip - Tells the objects the walk leaves alone.
  * @returns {void}
  * @private
  */
-function saveUnread(domain, node) {
+function saveUnread(domain, node, seen, skip) {
 	if (inRunTree(node)) return;
-	const impl = node.____slothletInternal.impl;
 	let holder = moduleObjectOf(node);
-	if (holder === null) holder = impl !== null && typeof impl === "object" && !util.types.isProxy(impl) ? layerUnderlying(impl) : null;
+	if (holder === null) {
+		const impl = node.____slothletInternal.impl;
+		holder = impl !== null && typeof impl === "object" && !util.types.isProxy(impl) ? layerUnderlying(impl) : null;
+	}
 	if (holder === null || builtinKind(holder) !== null) return;
 	for (let index = 0, keys = Reflect.ownKeys(holder); index < keys.length; index++) {
 		const described = Reflect.getOwnPropertyDescriptor(holder, keys[index]);
@@ -599,11 +629,8 @@ function saveUnread(domain, node) {
 		if (value === null || typeof value !== "object" || util.types.isProxy(value) || resolveWrapper(value) !== null) continue;
 		const mine = Reflect.getOwnPropertyDescriptor(node, keys[index]);
 		const child = mine !== undefined && mine.value !== null && typeof mine.value === "object" ? resolveWrapper(mine.value) : null;
-		if (child !== null) {
-			const internal = child.____slothletInternal;
-			if (internal.sourceValue === value || internal.moduleObject === value || internal.impl === value) continue;
-		}
-		checkpointBuiltin(domain, value);
+		if (child !== null && standsFor(child.____slothletInternal, value)) continue;
+		checkpointDeep(domain, value, seen, skip);
 	}
 }
 
@@ -3679,7 +3706,14 @@ function snapshotBarrier(wrapper) {
 	// A node over a built-in (a `Map`) holds its entries in the built-in, which a method running on it changes as itself;
 	// a composed node holds it under the framework's layer.
 	const impl = layerUnderlying(internal.impl);
-	if (impl !== null && typeof impl === "object" && !util.types.isProxy(impl) && builtinKind(impl) !== null) checkpointBuiltin(domain, impl);
+	if (impl !== null && typeof impl === "object" && !util.types.isProxy(impl)) {
+		if (builtinKind(impl) !== null) checkpointBuiltin(domain, impl);
+		// The object the node stands for is what a run reads when no node followed it (see {@link nodeVersion}).
+		else beforeChange(domain, impl, shallowCopy);
+	}
+	// The module's own object behind a node holds what the node shows; a change made through the node is made to it too.
+	const raw = moduleObjectOf(wrapper);
+	if (raw !== null) beforeChange(domain, raw, shallowCopy);
 }
 
 /**
@@ -8447,7 +8481,7 @@ export function RunLayer(Base) {
 					runViewNode,
 					refreshFrontStood,
 					SETTLED_CHECKPOINTS,
-					captureNode
+					captureFile
 				});
 				Base.define("checkpoint", {
 					handout: checkpointHandout,
@@ -8625,6 +8659,8 @@ export function RunLayer(Base) {
 				// A call made in a run saves nothing: what it changes through the module's own variables reaches the runs that read it.
 				if (!filePath || runningRecord(slothlet) !== null) return;
 				checkpointOnce(domain, filePath, () => {
+					const seen = new Set();
+					const skip = (held) => resolveWrapper(held) !== null;
 					const nodes = fileNodes(slothlet, filePath);
 					// The nodes standing for what the getters of the file's nodes answered are the file's too: no file index holds
 					// them (see answerNode in values), so they are found through the nodes the file's build made (#1469).
@@ -8638,7 +8674,7 @@ export function RunLayer(Base) {
 						const internal = node.____slothletInternal;
 						if (internal.invalid || (internal.mode === "lazy" && !internal.state.materialized)) continue;
 						beforeChange(domain, node, captureFile);
-						saveUnread(domain, node);
+						saveUnread(domain, node, seen, skip);
 						// What the file exports as built-ins (a `Map`) and the prototypes of its own its code changes as themselves.
 						checkpointNodeBuiltins(domain, node);
 						checkpointNodePrototypes(domain, node);
