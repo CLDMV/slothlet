@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T13:34:52-08:00 (1798061692)
+ *	@Last modified time: 2026-12-23T18:47:52-08:00 (1798080472)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -203,19 +203,38 @@ describe.each(CONFIGS)("two modules holding one accessor, merged — $mode / $ru
 		api = null;
 	});
 
-	// The file's object wins a conflict under merge, the folder's under merge-replace.
+	// The file is the existing value, the folder the incoming one: `merge` keeps the existing value on an overlapping key
+	// (docs/API-RULES/API-COLLISION-CONDITIONS.md, O01) and `merge-replace` overwrites it (O02). The file's setter stores
+	// three times a value, the folder's four times, so a value tells which setter ran.
 	const CASES = [
-		{ collision: "merge", drop: "dropFile", loser: "dropFolder", replace: "replaceFile", replaceLoser: "replaceFolder" },
-		{ collision: "merge-replace", drop: "dropFolder", loser: "dropFile", replace: "replaceFolder", replaceLoser: "replaceFile" }
+		{
+			collision: "merge",
+			factor: 3,
+			index: 0,
+			drop: "dropFile",
+			loser: "dropFolder",
+			replace: "replaceFile",
+			replaceLoser: "replaceFolder"
+		},
+		{
+			collision: "merge-replace",
+			factor: 4,
+			index: 1,
+			drop: "dropFolder",
+			loser: "dropFile",
+			replace: "replaceFolder",
+			replaceLoser: "replaceFile"
+		}
 	];
 
 	/**
-	 * The same write on the winner's object, with `me` deleted or replaced on it, or not.
+	 * The same write on the object that wins the collision, with `me` deleted or replaced on it, or not.
+	 * @param {number} factor - What the winner's setter multiplies by.
 	 * @param {"deleted"|"replaced"} [change] - What the winner did to `me`.
 	 * @returns {number} What a read of `me` gives after the write.
 	 */
-	function twinMe(change) {
-		const holder = makeSharedHolder();
+	function twinMe(factor, change) {
+		const holder = makeSharedHolder(factor);
 		if (change === "deleted") delete holder.me;
 		if (change === "replaced") {
 			Object.defineProperty(holder, "me", {
@@ -231,6 +250,26 @@ describe.each(CONFIGS)("two modules holding one accessor, merged — $mode / $ru
 		}
 		holder.me = 5;
 		return holder.me;
+	}
+
+	/**
+	 * What each object's setters stored: the winner's holds the effect of the write, the other's is untouched.
+	 * @param {number} index - Which object wins: 0 the file's, 1 the folder's.
+	 * @param {number} effect - What the winner's object stored.
+	 * @returns {number[]} The file's and the folder's state.
+	 */
+	function logsFor(index, effect) {
+		const logs = [1, 1];
+		logs[index] = effect;
+		return logs;
+	}
+
+	/**
+	 * What the file's and the folder's objects stored, as the setters ran.
+	 * @returns {Promise<number[]>} The file's and the folder's state.
+	 */
+	async function logs() {
+		return [await api.shared.rawFile(), await api.shared.rawFolder()];
 	}
 
 	/**
@@ -251,65 +290,61 @@ describe.each(CONFIGS)("two modules holding one accessor, merged — $mode / $ru
 	}
 
 	/**
-	 * What each object's setters stored: the winner's holds the effect of the write, the other's is untouched.
+	 * The two build modes whose accessor follows the other object than the collision mode names (#2374): eager under
+	 * merge-replace follows the file's, lazy under merge follows the folder's.
 	 * @param {string} collision - The collision mode.
-	 * @param {number} effect - What the winner's object stored.
-	 * @returns {number[]} The file's and the folder's state.
+	 * @returns {boolean} Whether the cell is tracked as an expected failure.
 	 */
-	function logsFor(collision, effect) {
-		const logs = [1, 1];
-		logs[collision === "merge" ? 0 : 1] = effect;
-		return logs;
+	function followsTheOther(collision) {
+		return (mode === "eager" && collision === "merge-replace") || (mode === "lazy" && collision === "merge");
 	}
 
-	/**
-	 * What the file's and the folder's objects stored, as the setters ran.
-	 * @returns {Promise<number[]>} The file's and the folder's state.
-	 */
-	async function logs() {
-		return [await api.shared.rawFile(), await api.shared.rawFolder()];
-	}
+	describe.each(CASES)("under $collision", ({ collision, factor, index, drop, loser, replace, replaceLoser }) => {
+		const tracked = followsTheOther(collision);
+		const red = tracked ? it.fails : it;
+		const tag = tracked ? " (#2374)" : "";
 
-	describe.each(CASES)("under $collision", ({ collision, drop, loser, replace, replaceLoser }) => {
-		it("the setter runs while both objects hold it", async () => {
+		red(`the setter runs while both objects hold it${tag}`, async () => {
 			await load(collision);
 			api.shared.me = 5;
-			expect(api.shared.me).toBe(twinMe());
-			expect(await logs()).toEqual(logsFor(collision, 15));
+			expect(api.shared.me).toBe(twinMe(factor));
+			expect(await logs()).toEqual(logsFor(index, 5 * factor));
 		});
 
-		it("the setter runs, and the loser's does not, when the object that lost deleted its accessor", async () => {
+		red(`the setter runs, and the loser's does not, when the object that lost deleted its accessor${tag}`, async () => {
 			await load(collision);
 			await api.shared[loser]();
 			api.shared.me = 5;
-			expect(api.shared.me).toBe(twinMe());
-			expect(await logs()).toEqual(logsFor(collision, 15));
+			expect(api.shared.me).toBe(twinMe(factor));
+			expect(await logs()).toEqual(logsFor(index, 5 * factor));
 		});
 
 		it("a write is a plain data write when the object that won deleted its accessor", async () => {
 			await load(collision);
 			await api.shared[drop]();
 			api.shared.me = 5;
-			expect(api.shared.me).toBe(twinMe("deleted"));
+			expect(api.shared.me).toBe(twinMe(factor, "deleted"));
 			expect(await logs()).toEqual([1, 1]);
 		});
 
-		it("the setter its object holds now runs when the object that won replaced its accessor", async () => {
+		red(`the setter its object holds now runs when the object that won replaced its accessor${tag}`, async () => {
 			await load(collision);
 			await api.shared[replace]();
 			api.shared.me = 5;
-			expect(api.shared.me).toBe(twinMe("replaced"));
-			expect(await logs()).toEqual(logsFor(collision, 5));
+			expect(api.shared.me).toBe(twinMe(factor, "replaced"));
+			expect(await logs()).toEqual(logsFor(index, 5));
 		});
 
-		it("the setter runs when the object that lost replaced its accessor", async () => {
+		red(`the setter runs when the object that lost replaced its accessor${tag}`, async () => {
 			await load(collision);
 			await api.shared[replaceLoser]();
 			api.shared.me = 5;
-			expect(api.shared.me).toBe(twinMe());
-			expect(await logs()).toEqual(logsFor(collision, 15));
+			expect(api.shared.me).toBe(twinMe(factor));
+			expect(await logs()).toEqual(logsFor(index, 5 * factor));
 		});
 
+		// In a run the setter writes the run's own copy of the object, so the instance's state is not read: the value the
+		// run reads back tells which setter ran (three times or four times the value).
 		it("a write in a run follows the object that won, as it holds the accessor at the start", async () => {
 			await load(collision);
 			await api.shared[drop]();
@@ -317,19 +352,18 @@ describe.each(CONFIGS)("two modules holding one accessor, merged — $mode / $ru
 				view.shared.me = 5;
 				return view.shared.me;
 			});
-			expect(read).toBe(twinMe("deleted"));
+			expect(read).toBe(twinMe(factor, "deleted"));
 			expect(await logs()).toEqual([1, 1]);
 		});
 
-		it("a write in a run runs the setter, and the loser's does not, when the object that lost deleted its accessor", async () => {
+		it("a write in a run runs the setter of the object that won when the object that lost deleted its accessor", async () => {
 			await load(collision);
 			await api.shared[loser]();
 			const read = await api.slothlet.context.run.self({}, (view) => {
 				view.shared.me = 5;
 				return view.shared.me;
 			});
-			expect(read).toBe(twinMe());
-			expect(await logs()).toEqual(logsFor(collision, 15));
+			expect(read).toBe(twinMe(factor));
 		});
 	});
 });

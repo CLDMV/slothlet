@@ -85,20 +85,20 @@ export function getMe() {
 }
 
 /**
- * The setter two modules share: it stores three times what it is given on whatever object it runs on.
- * @param {number} value - The value.
- * @returns {void}
- */
-export function setMe(value) {
-	this._me = value * 3;
-}
-
-/**
- * Make a fresh object that holds the shared accessor.
+ * Make a fresh object that holds the accessor: the getter is shared, the setter stores `factor` times what it is given on
+ * whatever object it runs on, so the value a write leaves tells which object's setter ran.
+ * @param {number} [factor=3] - What the setter multiplies by.
  * @returns {object} The object.
  */
-export function makeSharedHolder() {
+export function makeSharedHolder(factor = 3) {
 	const holder = { _me: 1 };
-	Object.defineProperty(holder, "me", { get: getMe, set: setMe, enumerable: true, configurable: true });
+	Object.defineProperty(holder, "me", {
+		get: getMe,
+		set(value) {
+			this._me = value * factor;
+		},
+		enumerable: true,
+		configurable: true
+	});
 	return holder;
 }
