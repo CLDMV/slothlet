@@ -1271,6 +1271,8 @@ const api = await slothlet({
 });
 ```
 
+A member that a class instance holds isn't an export. With `export default new Store()`, the host reads and calls `api.store._token` as it would on the instance itself, whether the instance is alone in its file, has named exports beside it or sits in a folder of its own name. An underscore export beside the instance (`export const _limit = 3`) is still private to the module, and other modules are refused both.
+
 `permissions.private.scope` picks what a member is private to. `"module"` is the default described above. `"folder"` makes it private to the folder of files that exports it, the rule in 3.x: the other files of that folder read it, and a subfolder is a module of its own. The folder is compared by the two files' paths (a URL's folder in a browser), never by its name: two modules that each have a `billing` folder are two folders.
 
 ```text
