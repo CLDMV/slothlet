@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T22:34:23-08:00 (1798007663)
+ *	@Last modified time: 2026-12-24T02:39:06-08:00 (1798108746)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,6 +34,7 @@ import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import {
 	isCompositionLayer,
+	isCompositionProxy,
 	isRevokedProxy,
 	layerForwards,
 	layerHeldKeys,
@@ -1407,6 +1408,10 @@ function accessorGetterOf(wrapper, prop) {
  * answerNode(nsWrapper, "n", held); // a node at ns.n over held, as nsWrapper's child at ns.d is over its object
  */
 function answerNode(wrapper, prop, raw) {
+	// A value no node stands for is handed out as itself (null here): a node stands for an object or a function
+	// only, and the per-answer cache holds its values by identity — a `WeakMap`, which a primitive answer (a
+	// getter answering a string or a number) cannot key.
+	if (raw === null || (typeof raw !== "object" && typeof raw !== "function")) return null;
 	const node = heldAnswerNode(wrapper, prop, raw);
 	if (node !== null) noteAnswerNode(wrapper, prop, node);
 	return node;
@@ -2282,6 +2287,10 @@ function isModuleStandIn(value) {
 function isModuleProxy(value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function") || !util.types.isProxy(value)) return false;
 	if (isSlothletValue(value) || isFrameworkInternal(value)) return false;
+	// A composition layer's bound form of a method is the layer's own artifact, never a module's own Proxy (#597):
+	// taking it for one membranes it where the permission system is on (#726), and the membrane's answer is the
+	// module's, not the method's — the method's receiver is the layer's to keep.
+	if (isCompositionProxy(value) && !isCompositionLayer(value)) return false;
 	if (isCompositionLayer(value)) return isModuleProxy(layerUnderlying(value));
 	return true;
 }
