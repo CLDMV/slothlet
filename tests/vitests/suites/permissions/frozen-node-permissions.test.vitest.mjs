@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T17:09:50-08:00 (1798074590)
+ *	@Last modified time: 2026-12-23T18:37:23-08:00 (1798079843)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -233,6 +233,53 @@ describe.each(getMatrixConfigs({}))("frozen node permissions (#609) > Config: $n
 		expect(outcome.error).toBeUndefined();
 		expect(JSON.parse(outcome.value).virt).toEqual([null]);
 		expect(JSON.stringify(outcome)).not.toContain("SECRET");
+	});
+
+	it("serializing a namespace reads an array an array holds as plain JavaScript reads it", async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true, permissions: { policy: "allow", rules: [] } });
+		await api.arrays;
+		expect(await api.rogue.serializeArrayMember("nest")).toEqual({ value: "[[1,2],[3,4]]" });
+	});
+
+	it("serializing a namespace leaves out a refused element of an array an array holds, as null", async () => {
+		const rules = [{ caller: "rogue.**", target: "arrays.nest.0.1", effect: "deny" }];
+		api = await slothlet({ ...config, base: BASE, silent: true, permissions: { policy: "allow", rules } });
+		await api.arrays;
+		expect(await api.rogue.serializeArrayMember("nest")).toEqual({ value: "[[1,null],[3,4]]" });
+		expect(JSON.stringify(api.arrays.nest)).toBe("[[1,2],[3,4]]");
+	});
+
+	it("serializing a namespace reads an empty array as plain JavaScript does", async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true, permissions: { policy: "allow", rules: [] } });
+		await api.arrays;
+		expect(await api.rogue.serializeArrayMember("empty")).toEqual({ value: "[]" });
+	});
+
+	it("serializing a namespace leaves a member of the object an array holds at one position only out, the same object behind both", async () => {
+		const rules = [{ caller: "rogue.**", target: "arrays.twice.0.hidden", effect: "deny" }];
+		api = await slothlet({ ...config, base: BASE, silent: true, permissions: { policy: "allow", rules } });
+		await api.arrays;
+		expect(await api.rogue.serializeArrayMember("twice")).toEqual({
+			value: '[{"v":"SHARED"},{"v":"SHARED","hidden":"H"}]'
+		});
+		expect(JSON.stringify(api.arrays.twice)).toBe('[{"v":"SHARED","hidden":"H"},{"v":"SHARED","hidden":"H"}]');
+	});
+
+	it("serializing a namespace leaves out a refused element whole, with the object behind the allowed one shown", async () => {
+		const rules = [{ caller: "rogue.**", target: "arrays.pair.0.**", effect: "deny" }];
+		api = await slothlet({ ...config, base: BASE, silent: true, permissions: { policy: "allow", rules } });
+		await api.arrays;
+		expect(await api.rogue.serializeArrayMember("pair")).toEqual({ value: '[null,{"v":"SHARED","hidden":"H"}]' });
+		expect(JSON.stringify(api.arrays.pair)).toBe('[{"v":"SHARED","hidden":"H"},{"v":"SHARED","hidden":"H"}]');
+	});
+
+	it("serializing a namespace holding an array that contains itself fails as it does in plain JavaScript", async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true, permissions: { policy: "allow", rules: [] } });
+		await api.loop;
+		expect(await api.rogue.serializeLoop()).toEqual({ error: "TypeError" });
+		const loopTwin = [];
+		loopTwin.push(loopTwin);
+		expect(() => JSON.stringify(loopTwin)).toThrow(TypeError);
 	});
 
 	it.each(["string", "symbol"])(

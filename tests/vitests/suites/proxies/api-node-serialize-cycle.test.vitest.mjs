@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T17:09:50-08:00 (1798074590)
+ *	@Last modified time: 2026-12-23T18:37:23-08:00 (1798079843)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -46,9 +46,9 @@ const ATTRIBUTIONS = ["precise", "fast"];
 const matrix = MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => ATTRIBUTIONS.map((attribution) => ({ mode, runtime, attribution }))));
 
 const CYCLIC = ["owner.cfg", "owner.inst", "owner.cycled", "owner.ring", "owner.boxedValue"];
-// `boxedValue`'s array member serializes through its node, which answers in two laps where plain JavaScript gives
-// one — next's own answering, with nothing the reader may not read shown in either — so its keys are held to the
-// plain-JS twin only through `JSON.stringify` and the cutting replacer.
+// `boxedValue`'s array member serializes element by element, each element decided by its path, with nothing
+// the reader may not read shown in either — so its keys are held to the plain-JS twin only through
+// `JSON.stringify` and the cutting replacer.
 const KEYED = ["owner.cfg", "owner.inst", "owner.cycled", "owner.ring"];
 const PATHS = [...CYCLIC, "owner.holder"];
 
