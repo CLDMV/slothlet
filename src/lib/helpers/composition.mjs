@@ -110,6 +110,53 @@ const LAYERS = new WeakMap();
 const COPY_SOURCES = new WeakMap();
 
 /**
+ * Where each accessor an object carries was taken from: the object that held it, by the object carrying it and then the
+ * member's key. A merge of two modules' members puts one module's accessor on an object made for the other (see
+ * {@link carryAccessorHolder}), so the object it sits on says nothing of where it came from.
+ * @type {WeakMap<object, Map<PropertyKey, object>>}
+ * @private
+ */
+const CARRIED_HOLDERS = new WeakMap();
+
+/**
+ * Record that the accessor an object carries at a key was taken from `holder`, which keeps deciding what the accessor
+ * is while it holds one there (see `implAccessorAt`).
+ * @param {object} carrier - The object now carrying the accessor.
+ * @param {PropertyKey} key - The member's key.
+ * @param {object} holder - The object the accessor was taken from.
+ * @returns {void}
+ * @package
+ *
+ * @example
+ * carryAccessorHolder(merged, "total", fileObject);
+ */
+export function carryAccessorHolder(carrier, key, holder) {
+	if (carrier === null || (typeof carrier !== "object" && typeof carrier !== "function")) return;
+	let held = WeakMapMethods.get(CARRIED_HOLDERS, carrier);
+	if (held === undefined) {
+		held = new Map();
+		WeakMapMethods.set(CARRIED_HOLDERS, carrier, held);
+	}
+	MapMethods.set(held, key, holder);
+}
+
+/**
+ * The object the accessor an object carries at a key was taken from (see {@link carryAccessorHolder}).
+ * @param {unknown} carrier - The object carrying the accessor.
+ * @param {PropertyKey} key - The member's key.
+ * @returns {object|undefined} The holder, or undefined when none was recorded for the key.
+ * @package
+ *
+ * @example
+ * carriedAccessorHolder(merged, "total") === fileObject; // true
+ */
+export function carriedAccessorHolder(carrier, key) {
+	if (carrier === null || (typeof carrier !== "object" && typeof carrier !== "function")) return undefined;
+	const held = WeakMapMethods.get(CARRIED_HOLDERS, carrier);
+	return held === undefined ? undefined : MapMethods.get(held, key);
+}
+
+/**
  * Recognizes an api node: a slothlet wrapper proxy, which a layer hands back as it is rather than
  * binding it as a method (a lazy one has a function target, and wrapping it would hide it as a node).
  * The wrapper module registers it through {@link setApiNodeCheck}; this module does not import it.
@@ -648,6 +695,15 @@ export function copyForComposition(value, { addsMembers = false } = {}) {
 		}
 	const copy = Objects.create(Objects.getPrototypeOf(value), descriptors);
 	WeakMapMethods.set(COPY_SOURCES, copy, value);
+	// A copy of an object that carries accessors taken from other objects carries them from the same ones.
+	const carried = WeakMapMethods.get(CARRIED_HOLDERS, value);
+	if (carried !== undefined) {
+		const carriedCopy = new Map();
+		for (let ofIndex = 0, ofList = mapEntriesToArray(carried); ofIndex < ofList.length; ofIndex++) {
+			MapMethods.set(carriedCopy, ofList[ofIndex][0], ofList[ofIndex][1]);
+		}
+		WeakMapMethods.set(CARRIED_HOLDERS, copy, carriedCopy);
+	}
 	return copy;
 }
 
