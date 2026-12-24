@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T14:01:31-08:00 (1797976891)
+ *	@Last modified time: 2026-12-23T16:45:00-08:00 (1798073100)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,8 @@ import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import {
+	instanceBehind,
+	isExportBesideInstance,
 	isCompositionLayer,
 	layerForwards,
 	layerHeldKeys,
@@ -493,7 +495,7 @@ function takeInvariantRead(wrapper, prop) {
 function holdsFixed(wrapper, target, prop) {
 	if (isFixedOnTarget(target, prop)) return true;
 	if (target !== wrapper && isFixedOnTarget(wrapper, prop)) return true;
-	const impl = wrapper.____slothletInternal.impl;
+	const impl = instanceBehind(wrapper.____slothletInternal.impl);
 	return impl !== null && typeof impl === "object" && !util.types.isProxy(impl) && isFixedOnTarget(impl, prop);
 }
 
@@ -654,13 +656,60 @@ function liveReceiver(thisArg, methodNode) {
 		thisArgWrapper.____slothletInternal.runHeldKeys === undefined &&
 		thisArgWrapper.____slothletInternal.runHiddenKeys === undefined &&
 		(!WeakMapMethods.has(SELF_VIEW_NODES, thisArg) || selfIsMethodNode(thisArg, methodNode));
-	const effective = thisArgIsOwnIdentity ? thisArgImpl : thisArg;
+	const thisArgInstance = instanceBehind(thisArgImpl);
+	const effective = thisArgIsOwnIdentity ? thisArgInstance : thisArg;
 	// A method running on the value itself changes it where no trap sees it: the node is saved first for the runs
 	// open (see helpers/run-snapshot).
 	if (thisArgIsOwnIdentity && anyRunOpen()) snapshotBarrier(thisArgWrapper);
 	// The value stands for its node when it comes back through `self` (#625).
-	if (thisArgIsOwnIdentity) WeakMapMethods.set(SELF_INSTANCE_NODES, thisArgImpl, unwrapSelfView(thisArg));
+	if (thisArgIsOwnIdentity) WeakMapMethods.set(SELF_INSTANCE_NODES, thisArgInstance, unwrapSelfView(thisArg));
 	return effective;
+}
+
+/**
+ * Whether a node a class instance's member was built into still stands for what the instance holds there: the value it
+ * fronts, or the plain object the value it fronts was copied from.
+ * @param {object|null} node - The node's wrapper.
+ * @param {*} current - What the instance holds now.
+ * @returns {boolean} True when the node is that member's.
+ * @private
+ */
+function standsForMember(node, current) {
+	const internal = node?.____slothletInternal;
+	if (internal === undefined || internal === null) return false;
+	return internal.impl === current || (hasOwn(internal, "sourceValue") && internal.sourceValue === current);
+}
+
+/**
+ * The node a function's code runs as: whom the calls it makes come from, and whom its reads and writes are held to. A
+ * method of a class instance composed with other exports runs as the instance's node, whose module's code it is; any
+ * other function as its own node.
+ * @param {object} wrapper - The wrapper of the node called.
+ * @returns {object} The wrapper its code runs as.
+ * @private
+ *
+ * @example
+ * // store.mjs: export default new Store(); export const version = 1;
+ * // Store#save calls self.db.write(): the caller is `store`, not `store.save`
+ */
+function codeNode(wrapper) {
+	const node = wrapper.____slothletInternal.instanceNode;
+	if (node === undefined || node.____slothletInternal.invalid) return wrapper;
+	// A reload can leave the instance without the exports that stood beside it: its methods run as its own nodes then.
+	const impl = node.____slothletInternal.impl;
+	return instanceBehind(impl) !== impl ? node : wrapper;
+}
+
+/**
+ * Where a definition of a member through a class instance's node lands: the instance, or the layer of named exports over
+ * it for a member that layer holds or hides.
+ * @param {object} impl - The node's value.
+ * @param {string|symbol} prop - The member.
+ * @returns {object} The object that takes the definition.
+ * @private
+ */
+function definitionHolder(impl, prop) {
+	return layerForwards(impl, prop) ? instanceBehind(impl) : impl;
 }
 
 /**
@@ -709,7 +758,7 @@ function instanceForOwnNode(args, receiver, slothlet, kept) {
 		const arg = args[index];
 		if (arg === null || (typeof arg !== "object" && typeof arg !== "function")) continue;
 		const node = resolveWrapper(unwrapSelfView(arg));
-		if (node?.____slothletInternal?.impl !== receiver) continue;
+		if (instanceBehind(node?.____slothletInternal?.impl) !== receiver) continue;
 		if (!callerReadsUnrestricted(slothlet, node, kept)) continue;
 		if (out === args) out = listCopy(args);
 		out[index] = receiver;
@@ -789,7 +838,7 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 				impl,
 				thisArg,
 				targetArgs,
-				wrapper,
+				codeNode(wrapper),
 				true,
 				false,
 				null,
@@ -1146,7 +1195,7 @@ function heldMemberDescriptor(wrapper, prop) {
 	// A member a node of a run's tree removed from the live value it fronts reads as absent on the node (#1136): the
 	// value keeps it, which the node answers as without.
 	if (runTreeHides(wrapper, prop)) return undefined;
-	const impl = wrapper.____slothletInternal.impl;
+	const impl = instanceBehind(wrapper.____slothletInternal.impl);
 	if (Arrays.isArray(impl)) {
 		const array = isCompositionLayer(impl) ? layerUnderlying(impl) : impl;
 		if (prop === "length" || isPosition(prop)) return Reflect.getOwnPropertyDescriptor(array, prop) ?? undefined;
@@ -1318,7 +1367,7 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	}
 	// The node's own store is no measure of a data member it holds: what the node reports decides whether it takes a write.
 	if (own !== undefined && !reportsWritable(wrapper, prop)) return false;
-	const impl = internal.impl;
+	const impl = instanceBehind(internal.impl);
 	// A run's view of the object the node holds (a node of a run's own tree) is the framework's: the write goes through
 	// it to the object it reads, which lands it on the receiver.
 	if (own === undefined && isRawRunView(impl)) return Reflect.set(impl, prop, value, receiver);
@@ -1412,7 +1461,7 @@ function gateDataNodeMember(wrapper, prop, kept, access) {
 	if (prop === "then" || isFrameworkReservedKey(prop)) return;
 	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
 	if (!permissionManager || !permissionManager.isEnabled() || !permissionManager.isReadGatingEnabled()) return;
-	const impl = wrapper.____slothletInternal.impl;
+	const impl = instanceBehind(wrapper.____slothletInternal.impl);
 	// A primitive a loaded node holds (a lazy folder kept before it loaded as one) is data like a built-in (#797).
 	if (nodePrimitive(wrapper) !== NO_NODE_PRIMITIVE) {
 		wrapper.___gateNodeValue(kept, access);
@@ -1598,7 +1647,7 @@ function markWritten(wrapper, value) {
 function prototypeOnSharedValue(wrapper) {
 	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return false;
 	const internal = wrapper.____slothletInternal;
-	const impl = internal.impl;
+	const impl = instanceBehind(internal.impl);
 	if (moduleObjectOf(wrapper) !== null || Arrays.isArray(impl)) return true;
 	return (
 		impl !== null &&
@@ -2316,7 +2365,7 @@ export function TrapsLayer(Base) {
 					// its own. A `__proto__` the module's value holds or inherits from below `Object.prototype` is a member like any
 					// other.
 					if (prop === "__proto__") {
-						const protoImpl = wrapperInternal.impl;
+						const protoImpl = instanceBehind(wrapperInternal.impl);
 						if (
 							protoImpl !== null &&
 							typeof protoImpl === "object" &&
@@ -2722,7 +2771,7 @@ export function TrapsLayer(Base) {
 							const stale =
 								typeof cachedDesc.get === "function"
 									? current !== null && (typeof current === "object" || typeof current === "function")
-									: cachedDesc.value !== current && resolveWrapper(cachedDesc.value)?.____slothletInternal.impl !== current;
+									: cachedDesc.value !== current && !standsForMember(resolveWrapper(cachedDesc.value), current);
 							if (stale) delete wrapper[prop];
 						}
 					}
@@ -2792,7 +2841,7 @@ export function TrapsLayer(Base) {
 					if (wrapperInternal.impl !== null && wrapperInternal.impl !== undefined) {
 						// If ____impl is a custom Proxy, delegate property access directly to it
 						// Custom proxies handle their own property access logic (array indices, computed properties, etc.)
-						if (!arrayElement && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
+						if (!arrayElement && typeof wrapperInternal.impl === "object" && util.types.isProxy(instanceBehind(wrapperInternal.impl))) {
 							// A module's own Proxy answers as that module, whoever reads it (#597). What it hands out is not a node of its
 							// own, so the module's code among it — a method of a class instance behind a composition layer — is checked
 							// as a call of the node before it is handed out (#632).
@@ -2888,7 +2937,7 @@ export function TrapsLayer(Base) {
 							(wrapperInternal.impl &&
 								// A Proxy answers reads through its get trap, which can serve members its `in` check does not
 								// report; the read below asks it, as eager does (#585 review).
-								!util.types.isProxy(wrapperInternal.impl) &&
+								!util.types.isProxy(instanceBehind(wrapperInternal.impl)) &&
 								!wrapper.___implHas(wrapperInternal.impl, prop))) &&
 						wrapper.___moduleInheritance(prop) === null
 					) {
@@ -2916,7 +2965,11 @@ export function TrapsLayer(Base) {
 						});
 
 						// If ____impl is already set and is a custom proxy, delegate even during inFlight.
-						if (wrapperInternal.impl && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
+						if (
+							wrapperInternal.impl &&
+							typeof wrapperInternal.impl === "object" &&
+							util.types.isProxy(instanceBehind(wrapperInternal.impl))
+						) {
 							const proxied = wrapper.___readImplMember(prop);
 							// A member the module's own Proxy does not have is not gated: a lazy read, which the view does not gate, is.
 							if (proxied !== undefined && wrapperInternal.mode === "lazy") enforceModuleReadGate(wrapper, prop, proxied, kept, access);
@@ -2931,7 +2984,7 @@ export function TrapsLayer(Base) {
 						!arrayElement &&
 						wrapperInternal.impl &&
 						typeof wrapperInternal.impl === "object" &&
-						util.types.isProxy(wrapperInternal.impl)
+						util.types.isProxy(instanceBehind(wrapperInternal.impl))
 					) {
 						// Return the value directly - don't wrap it
 						// This preserves custom proxy behavior for array access, computed properties, etc.
@@ -2951,7 +3004,7 @@ export function TrapsLayer(Base) {
 					let value = arrayElement ? arrayElement.value : wrapperInternal.impl ? wrapper.___readImplMember(prop, ____receiver) : undefined;
 					// A member the node inherits from its own prototype, or the module's object inherits from its, stays inherited:
 					// read as a member of the node is, and never kept as one of the node's own (#913).
-					const inheritedImpl = wrapperInternal.impl;
+					const inheritedImpl = instanceBehind(wrapperInternal.impl);
 					const isInherited =
 						value !== undefined &&
 						!arrayElement &&
@@ -3017,7 +3070,7 @@ export function TrapsLayer(Base) {
 					// Such a member holding the module's code — a static method, a member defined on the function — is handed out
 					// as it is, so reading it is checked as a call of the node (#632).
 					// A member inherited from the engine runs on the node, as on the plain value (#630).
-					const currentImpl = wrapperInternal.impl;
+					const currentImpl = instanceBehind(wrapperInternal.impl);
 					if (
 						typeof currentImpl === "function" &&
 						!FunctionMethods.call(PrototypeFunctions.Object.propertyIsEnumerable, currentImpl, prop)
@@ -3055,7 +3108,7 @@ export function TrapsLayer(Base) {
 
 					// A function member that is this node's own function, or an ancestor's, is that node, as in plain JS: it closes
 					// the cycle where a new node below would open another level on every read.
-					const cycle = nodeInCycle(wrapper, value);
+					const cycle = isExportBesideInstance(wrapperInternal.impl, prop) ? null : nodeInCycle(wrapper, value);
 					if (cycle !== null) return cycle.___createProxy();
 
 					// An inherited member read before with the same value is the node made for it then (#913).
@@ -3300,7 +3353,7 @@ export function TrapsLayer(Base) {
 													impl,
 													effectiveThisArg,
 													args,
-													wrapper,
+													codeNode(wrapper),
 													true,
 													false,
 													null,
@@ -3467,7 +3520,7 @@ export function TrapsLayer(Base) {
 														impl,
 														effectiveThisArg,
 														args,
-														wrapper,
+														codeNode(wrapper),
 														true,
 														false,
 														null,
@@ -3562,7 +3615,7 @@ export function TrapsLayer(Base) {
 									impl,
 									effectiveThisArg,
 									args,
-									wrapper,
+									codeNode(wrapper),
 									true,
 									false,
 									null,
@@ -4412,7 +4465,10 @@ export function TrapsLayer(Base) {
 							return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value });
 						}
 						// A member that is the node's own function, or an ancestor's, is described holding that node, as reading it gives.
-						const cycle = implDescriptor && "value" in implDescriptor ? nodeInCycle(wrapper, implDescriptor.value) : null;
+						const cycle =
+							implDescriptor && "value" in implDescriptor && !isExportBesideInstance(wrapper.____slothletInternal.impl, prop)
+								? nodeInCycle(wrapper, implDescriptor.value)
+								: null;
 						if (cycle !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: cycle.___createProxy() });
 						if (implDescriptor !== null) return virtualizeDescriptor(describeImplMember(wrapper, implDescriptor));
 					}
@@ -4969,7 +5025,7 @@ export function TrapsLayer(Base) {
 								// write silently (no throw) and must not be reported as a successful assignment
 								// — that would suppress the strict-mode TypeError a real object write would raise.
 								// A setter the impl holds runs as the module the node belongs to, never as the writer (#597).
-								const setSucceeded = wrapper.___writeImplMember(prop, value);
+								const setSucceeded = wrapper.___writeImplMember(prop, value, ownWrite);
 								if (!setSucceeded) return false;
 								landed();
 								const existingDescriptor = Objects.getOwnPropertyDescriptor(wrapper, prop);
@@ -5029,7 +5085,7 @@ export function TrapsLayer(Base) {
 									if (hasOwn(wrapper, prop)) delete wrapper[prop];
 									return true;
 								}
-								if (!wrapper.___writeImplMember(prop, value)) return false;
+								if (!wrapper.___writeImplMember(prop, value, ownWrite)) return false;
 								landed();
 								if (hasOwn(wrapper, prop)) delete wrapper[prop];
 								return true;
@@ -5343,12 +5399,13 @@ export function TrapsLayer(Base) {
 					// A key the backing object cannot delete (a non-configurable own property) fails before anything is
 					// retired: its child wrapper stays live and the key stays assigned.
 					const backing = wrapper.____slothletInternal.impl;
+					const backingInstance = instanceBehind(backing);
 					if (
 						!isInternal &&
 						backing !== null &&
 						typeof backing === "object" &&
-						!util.types.isProxy(backing) &&
-						Reflect.getOwnPropertyDescriptor(backing, prop)?.configurable === false
+						!util.types.isProxy(backingInstance) &&
+						Reflect.getOwnPropertyDescriptor(backingInstance, prop)?.configurable === false
 					) {
 						return false;
 					}
@@ -6097,7 +6154,7 @@ export function TrapsLayer(Base) {
 							// An accessor is held as the node adopted it, so whoever reads it off the instance runs it as the node's module.
 							const instance =
 								moduleObject === null && !MapMethods.has(FRAMEWORK_WRITES, wrapper) && !inRunTree(wrapper) && definesOnInstance(wrapper)
-									? wrapper.____slothletInternal.impl
+									? definitionHolder(wrapper.____slothletInternal.impl, prop)
 									: null;
 							const instanceDescriptor = "value" in raw ? raw : descriptor;
 							// All are checked before any changes, so a refusal by one leaves the others as they were.
@@ -6281,11 +6338,11 @@ export function TrapsLayer(Base) {
 						if (
 							impl !== null &&
 							typeof impl === "object" &&
-							!util.types.isProxy(impl) &&
+							!util.types.isProxy(instanceBehind(impl)) &&
 							hasOwn(internal, "sourceValue") &&
-							internal.sourceValue === impl
+							internal.sourceValue === instanceBehind(impl)
 						)
-							return Reflect.setPrototypeOf(impl, unwrapSelfView(proto));
+							return Reflect.setPrototypeOf(instanceBehind(impl), unwrapSelfView(proto));
 						// A function node never writes to the module's function (a member written through it stays the node's), and
 						// a namespace slothlet composed is no value of a module's: either takes the prototype on its own record,
 						// which the node reports and inherits from (see fillPrototype). Any other node answers true only

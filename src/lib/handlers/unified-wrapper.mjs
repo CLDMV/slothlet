@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T00:53:04-08:00 (1797929584)
+ *	@Last modified time: 2026-12-23T16:45:00-08:00 (1798073100)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1426,6 +1426,8 @@ class UnifiedWrapper extends TrapsLayer(
 	 * @param {{parent: object, key: PropertyKey, byIndex: boolean, sourceValue: *}|null} [options.__position=null] - Internal:
 	 *   set by ___createChildWrapper for a child whose path follows an array position; applied before the constructor
 	 *   adopts members, so the child's own members are built under the position-following path too.
+	 * @param {UnifiedWrapper} [options.__instanceNode] - Internal: the node of the class instance, composed with other
+	 *   exports, that this node is a member of or lies below: its code runs as that node.
 	 * @param {boolean} [options.__unindexed=false] - Internal: the node stands for what a getter answered, or lies below
 	 *   one, so it is not indexed at its file nor recorded as its function's node.
 	 *
@@ -1474,6 +1476,7 @@ class UnifiedWrapper extends TrapsLayer(
 			// Set by ___createChildWrapper for a node standing for what a getter answered, and every node below one: the node
 			// is not indexed at its file nor recorded as its function's node (see answerNode in unified-wrapper/values).
 			__unindexed = false,
+			__instanceNode = undefined,
 			// `{ value }` for a node built from a file whose module value is `null` or `undefined` (#792): a read of
 			// the node answers that value (see holdsNullish). initialImpl alone cannot say which it was.
 			nullishDefault = null
@@ -1498,6 +1501,7 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.mode = mode;
 		internal.apiPath = apiPath;
 		if (__unindexed) internal.unindexed = true;
+		if (__instanceNode !== undefined) internal.instanceNode = __instanceNode;
 		if (__position) {
 			internal.sourceValue = __position.sourceValue;
 			followPosition(internal, __position.parent, __position.key, __position.byIndex);

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T03:51:39-08:00 (1797940299)
+ *	@Last modified time: 2026-12-23T16:45:00-08:00 (1798073100)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -35,7 +35,7 @@ import {
 } from "#helpers/promise-context";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
-import { isCompositionLayer, layerMethodOriginal } from "#helpers/composition";
+import { instanceBehind, isCompositionLayer, layerMethodOriginal } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
 import {
@@ -1458,7 +1458,7 @@ export function WaitingLayer(Base) {
 										if (
 											current.____slothletInternal.impl &&
 											typeof current.____slothletInternal.impl === "object" &&
-											util.types.isProxy(current.____slothletInternal.impl)
+											util.types.isProxy(instanceBehind(current.____slothletInternal.impl))
 										) {
 											// Delegate this chainProp and all remaining to custom proxy. The first read runs the module's
 											// trap, read for the reader the chain was read by as a call of the node, as getTrap reads it (#632).
@@ -1470,8 +1470,9 @@ export function WaitingLayer(Base) {
 											// What the Proxy hands back is still the member the reader read at the node's path, so the
 											// read gate eager applies to the same read (a view's handOut) applies here: a member the
 											// rules deny is refused once the folder the read loads has loaded (#1494). The chain's
-											// remaining hops run as plain reads of what the Proxy handed back, as eager's do.
-											enforceRead(current, chainProp, result, __readGateCaller);
+											// remaining hops run as plain reads of what the Proxy handed back, as eager's do. The host's
+											// read is answered as the Proxy answers it, as it is once the node has loaded.
+											enforceRead(current, chainProp, result, __readGateCaller, null, null, true);
 											for (let i = __chainIndex + 1; i < propChain.length; i++) {
 												if (result === null || result === undefined) return undefined;
 												result = result[propChain[i]];
@@ -1556,7 +1557,7 @@ export function WaitingLayer(Base) {
 									if (
 										current.____slothletInternal.impl &&
 										typeof current.____slothletInternal.impl === "object" &&
-										util.types.isProxy(current.____slothletInternal.impl) &&
+										util.types.isProxy(instanceBehind(current.____slothletInternal.impl)) &&
 										!isCompositionLayer(current.____slothletInternal.impl) &&
 										!(__readGateCaller?.currentWrapper && wrapper.____slothlet.handlers?.permissionManager?.isEnabled())
 									) {
@@ -1744,7 +1745,7 @@ export function WaitingLayer(Base) {
 							wrapper.____slothletInternal.impl !== null &&
 							wrapper.____slothletInternal.impl !== undefined &&
 							typeof wrapper.____slothletInternal.impl === "object" &&
-							util.types.isProxy(wrapper.____slothletInternal.impl)
+							util.types.isProxy(instanceBehind(wrapper.____slothletInternal.impl))
 						) {
 							// Direct delegation to custom proxy
 							// Traverse propChain through the custom proxy first
@@ -1775,7 +1776,7 @@ export function WaitingLayer(Base) {
 								if (
 									current.____slothletInternal.impl &&
 									typeof current.____slothletInternal.impl === "object" &&
-									util.types.isProxy(current.____slothletInternal.impl)
+									util.types.isProxy(instanceBehind(current.____slothletInternal.impl))
 								) {
 									// Traverse remaining propChain through the custom proxy, as the module it belongs to (#597)
 									return onImpl(current, (impl) => {
@@ -1822,7 +1823,7 @@ export function WaitingLayer(Base) {
 								current &&
 								current.____slothletInternal.impl &&
 								typeof current.____slothletInternal.impl === "object" &&
-								util.types.isProxy(current.____slothletInternal.impl)
+								util.types.isProxy(instanceBehind(current.____slothletInternal.impl))
 							) {
 								// A module's own Proxy answers as that module (#597).
 								return current.___readImplMember(prop);
@@ -2398,7 +2399,7 @@ export function WaitingLayer(Base) {
 										currentWrapper.____slothletInternal.impl !== null &&
 										onImpl(currentWrapper, (impl) => prop in impl)
 									) {
-										lastObject = currentWrapper.____slothletInternal.impl; // Track parent object
+										lastObject = instanceBehind(currentWrapper.____slothletInternal.impl); // Track parent object
 										lastImplNode = currentWrapper;
 										// A built-in whose method the chain is about to call on it as itself is saved first for the runs open, as
 										// one handed out as itself is (see helpers/run-snapshot).

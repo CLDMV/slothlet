@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T15:53:47-08:00 (1797724427)
+ *	@Last modified time: 2026-12-23T16:45:00-08:00 (1798073100)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,7 +30,7 @@
 
 import { util, EventEmitter } from "#helpers/platform";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
-import { copySourceOf, isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
+import { instanceBehind, copySourceOf, isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import {
 	ArrayMethods,
@@ -635,6 +635,7 @@ function moduleObjectFor(wrapper, value, asMember, filePath = wrapper.____slothl
 		if (source === undefined) break;
 		root = source;
 	}
+	root = instanceBehind(root);
 	if (root === null || typeof root !== "object" || Arrays.isArray(root) || util.types.isProxy(root)) return null;
 	// The cycle record for the object no module owns — an instance of a class (#1375); a plain object's node answers
 	// the cycle checks without one (see {@link recordObjectCycleNode}), the way it did before the record existed.
@@ -703,6 +704,7 @@ function recordObjectCycleNode(wrapper, value) {
 		if (source === undefined) break;
 		root = source;
 	}
+	root = instanceBehind(root);
 	if (root === null || typeof root !== "object" || Arrays.isArray(root) || util.types.isProxy(root)) return null;
 	// An instance of a class only (#1375): the record answers the cycle checks for the object no module owns, which
 	// an instance's self-reference needs. A plain object's node answers the way it did before the record existed —
@@ -1125,7 +1127,7 @@ function followModuleObject(wrapper, target, prop, integrity = true) {
  */
 function reportsWritable(wrapper, prop) {
 	if (wrapper.____slothletInternal.readOnlyKeys && SetMethods.has(wrapper.____slothletInternal.readOnlyKeys, prop)) return false;
-	const impl = wrapper.____slothletInternal.impl;
+	const impl = instanceBehind(wrapper.____slothletInternal.impl);
 	const live = impl !== null && (typeof impl === "object" || typeof impl === "function") && !util.types.isProxy(impl) ? impl : null;
 	const holder = moduleObjectOf(wrapper) ?? live;
 	const held = holder === null ? undefined : Reflect.getOwnPropertyDescriptor(holder, prop);
@@ -1836,7 +1838,7 @@ function nodeHarborsCode(value) {
 	};
 	try {
 		if (holdsSymbolFunction(wrapper)) return true;
-		const impl = wrapper.____slothletInternal?.impl;
+		const impl = instanceBehind(wrapper.____slothletInternal?.impl);
 		if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return false;
 		// A module's own Proxy runs its traps on every operation on the node (#597).
 		if (util.types.isProxy(impl)) return isModuleProxy(impl);
@@ -2388,7 +2390,7 @@ export function NodesLayer(Base) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/nodes", import.meta.url);
 				const wrapper = this;
 				const internal = wrapper.____slothletInternal;
-				const impl = internal.impl;
+				const impl = instanceBehind(internal.impl);
 				if (impl === null || typeof impl !== "object" || util.types.isProxy(impl)) return null;
 				if (!isClassInstance(impl) || !hasOwn(internal, "sourceValue") || internal.sourceValue !== impl || hasOwn(impl, "constructor"))
 					return null;
@@ -2431,7 +2433,7 @@ export function NodesLayer(Base) {
 			___instancePrototypeSite() {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/nodes", import.meta.url);
 				const wrapper = this;
-				const impl = wrapper.____slothletInternal.impl;
+				const impl = instanceBehind(wrapper.____slothletInternal.impl);
 				if (impl === null || typeof impl !== "object") return undefined;
 				const held = WeakMapMethods.get(INSTANCE_PROTOTYPE_SITES, wrapper);
 				const current = util.types.isProxy(impl) ? undefined : Reflect.getPrototypeOf(impl);
@@ -2483,7 +2485,7 @@ export function NodesLayer(Base) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/nodes", import.meta.url);
 				const wrapper = this;
 				const internal = wrapper.____slothletInternal;
-				const impl = internal.impl;
+				const impl = instanceBehind(internal.impl);
 				if (impl === null || typeof impl !== "object" || util.types.isProxy(impl)) return undefined;
 				if (!isClassInstance(impl) || !hasOwn(internal, "sourceValue") || internal.sourceValue !== impl) return undefined;
 				if (internal.deferChildAdopt || (EventEmitter && inherits(impl, EventEmitter))) return undefined;

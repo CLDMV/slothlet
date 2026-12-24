@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T16:13:35-08:00 (1797984815)
+ *	@Last modified time: 2026-12-23T16:45:00-08:00 (1798073100)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,6 +21,7 @@
  * @internal
  */
 
+import { instanceBehind } from "#helpers/composition";
 import { segmentsOf } from "#helpers/segments";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
@@ -1493,7 +1494,7 @@ function classOwnerInstance(slothlet, value, wrapper) {
 	// methods run on the instance.
 	const runNode = runViewNode(value);
 	if (runNode !== null) {
-		const impl = resolveWrapper(runNode)?.____slothletInternal?.impl;
+		const impl = instanceBehind(resolveWrapper(runNode)?.____slothletInternal?.impl);
 		if (impl === null || typeof impl !== "object" || util.types.isProxy(impl) || Arrays.isArray(impl)) return null;
 		if (!ownsClassOf(slothlet, impl, wrapper)) return null;
 		const snap = runningRecord(slothlet)?.snap ?? null;
@@ -1502,7 +1503,7 @@ function classOwnerInstance(slothlet, value, wrapper) {
 	if (WeakMapMethods.has(SELF_VIEW_NODES, value)) {
 		const nodeWrapper = resolveWrapper(value);
 		const internal = nodeWrapper?.____slothletInternal;
-		const impl = internal?.impl;
+		const impl = instanceBehind(internal?.impl);
 		if (!internal || internal.invalid || impl === null || typeof impl !== "object" || util.types.isProxy(impl) || Arrays.isArray(impl))
 			return null;
 		// A node of a run's tree holding members the run gave it over its value stays the node (see runTreeHolds).

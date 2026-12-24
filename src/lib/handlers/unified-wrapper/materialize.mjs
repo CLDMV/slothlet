@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T09:33:01-08:00 (1798047181)
+ *	@Last modified time: 2026-12-23T16:45:00-08:00 (1798073100)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,7 +25,10 @@ import { util, EventEmitter } from "#helpers/platform";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	copyForComposition,
+	instanceBehind,
+	isExportBesideInstance,
 	isCompositionLayer,
+	layerForwards,
 	layerHeldKeys,
 	layerMethodOriginal,
 	layerUnderlying,
@@ -2501,7 +2504,7 @@ export function MaterializeLayer(Base) {
 				const holdsIt =
 					impl !== null &&
 					(typeof impl === "object" || typeof impl === "function") &&
-					!util.types.isProxy(impl) &&
+					!util.types.isProxy(instanceBehind(impl)) &&
 					Objects.hasOwn(impl, key);
 				return holdsIt ? undefined : null;
 			}
@@ -2642,10 +2645,11 @@ export function MaterializeLayer(Base) {
 					if (
 						impl !== null &&
 						(typeof impl === "object" || typeof impl === "function") &&
-						!util.types.isProxy(impl) &&
+						!util.types.isProxy(instanceBehind(impl)) &&
 						Objects.hasOwn(impl, key)
 					)
-						Reflect.deleteProperty(impl, key);
+						// A member of the instance under a layer goes from the instance, as the delete took it.
+						Reflect.deleteProperty(layerForwards(impl, key) ? instanceBehind(impl) : impl, key);
 				}
 				if (length !== undefined && length !== null) Reflect.defineProperty(array, "length", length);
 			}
@@ -3024,7 +3028,7 @@ export function MaterializeLayer(Base) {
 
 					// A function further up the tree is the node there, as in plain JS: never a new node below (its own function
 					// is skipped above, and served by the get trap).
-					const cycleNode = nodeInCycle(this, value, false);
+					const cycleNode = isExportBesideInstance(this.____slothletInternal.impl, key) ? null : nodeInCycle(this, value, false);
 					if (cycleNode !== null) {
 						Objects.defineProperty(this, key, {
 							__proto__: null,
@@ -3755,6 +3759,15 @@ export function MaterializeLayer(Base) {
 					parentIsArray || this.____slothletInternal.followsPosition
 						? { parent: this, key, byIndex: parentIsArray, sourceValue: value }
 						: null;
+				// A member of a class instance composed with other exports, and every node below it, runs its code as the
+				// instance's node (see codeNode in traps).
+				const holderImpl = this.____slothletInternal.impl;
+				const instanceNode =
+					instanceBehind(holderImpl) === holderImpl
+						? this.____slothletInternal.instanceNode
+						: layerForwards(holderImpl, key)
+							? this
+							: undefined;
 				let nestedWrapper;
 				try {
 					nestedWrapper = new UnifiedWrapper(this.____slothlet, {
@@ -3778,7 +3791,8 @@ export function MaterializeLayer(Base) {
 						__position: position,
 						// A node standing for what a getter answered is not indexed at its file, nor is any node below it (see
 						// answerNode in values).
-						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0
+						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0,
+						__instanceNode: instanceNode
 					});
 				} finally {
 					if (trackCycle) {
