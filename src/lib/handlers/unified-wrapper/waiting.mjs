@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T08:52:32-08:00 (1797958352)
+ *	@Last modified time: 2026-12-24T03:21:45-08:00 (1798111305)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -73,7 +73,7 @@ import {
 	WeakMapMethods,
 	WeakSetMethods
 } from "#helpers/intrinsics";
-import { pinToCurrentCaller } from "#helpers/caller-pinning";
+import { namesRegistering, pinToCurrentCaller } from "#helpers/caller-pinning";
 import { internals as framePlacementInternals } from "#handlers/frame-placement";
 import { anyRunOpen, builtinCopy, builtinKind, handOutRaw } from "#helpers/run-snapshot";
 
@@ -87,7 +87,7 @@ checkFrameworkScript();
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { registryKind, enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/waiting");
-const { registeringMakerModule } = framePlacementInternals("lib/handlers/unified-wrapper/waiting");
+const { enterCall } = framePlacementInternals("lib/handlers/unified-wrapper/waiting");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -832,10 +832,6 @@ export function WaitingLayer(Base) {
 				// outside a module.
 				const __readGateStore = wrapper.____slothlet.contextManager?.tryGetContext?.();
 				const __liveReadIdentity = __readGateStore ? wrapper.____slothlet.contextManager?.getCallerIdentity?.() : null;
-				// Whose code is making this access, the frames tell while it is synchronous: the host's own code a module's
-				// call runs (a function the host handed the call) makes the accesses it makes as the host's, so the call
-				// waiting on this chain is the host's too, whoever's flow the chain applies in (#1588).
-				const __makerMade = __readGateStore ? registeringMakerModule(wrapper.____instanceID) : null;
 				// A held view reading through this node reads for its reader as well as for whoever is reading (see
 				// heldStandInRead): the reader is who the read is made as, and a module reading through it a call the reader's
 				// standing has to fit within. A read no one could be found making stays no one's.
@@ -870,9 +866,6 @@ export function WaitingLayer(Base) {
 								currentWrapper: __readGateIdentity?.currentWrapper ?? null,
 								ceiling: __readGateIdentity?.ceiling ?? null,
 								context: __readGateStore?.context ?? null,
-								// The access the host's own code made, where a module's call runs it: the reads are made as the
-								// call's standing holds them, and the call waiting on the chain is the host's (#1588).
-								hostMade: !__heldRead && __makerMade === false,
 								[trustedRootOwn.TRUSTED_ROOT]: !__heldRead && __readGateStore?.[trustedRootOwn.TRUSTED_ROOT] === true
 							}
 						: null;
@@ -1931,6 +1924,10 @@ export function WaitingLayer(Base) {
 						if (propChain.length !== 0 && wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized)
 							enforceUnloadedCall(wrapper, standInPath(wrapper, propChain), args);
 						const ___cell = { outer: undefined };
+						// A registering call queued here applies after the frames of whoever made it are gone: who that is is read
+						// now (see `decideRegistrant` in `handlers/frame-placement`) and carried to the application.
+						if (namesRegistering(propChain))
+							___cell.registration = wrapper.____slothlet.contextManager?.registrantAtCall?.(wrapper.____instanceID) ?? null;
 						// A call whose node has not loaded applies once it has; the continuation its application awaits can run
 						// behind another call's, so the calls would land out of the order they were made. Each one waits for the
 						// call made before it (#1132). One made from inside another's application runs within it and waits for
@@ -2076,6 +2073,11 @@ export function WaitingLayer(Base) {
 						// A construction's application is made with the AS_CONSTRUCT-marked invoke (see `construct`): read
 						// here, before the queued call's own wrapper replaces `invoke` and would drop the marker.
 						const ___asConstructCall = invoke[AS_CONSTRUCT] === true;
+						// The registration read at the call, in place for the application's synchronous part.
+						if (___cell.registration) {
+							const ___unregistered = invoke;
+							invoke = (fn, self) => wrapper.____slothlet.contextManager.runCarrying(___cell.registration, () => ___unregistered(fn, self));
+						}
 						try {
 							const ___handBack = (value) => handBack(value, () => ___cell.outer);
 							// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
@@ -2129,24 +2131,26 @@ export function WaitingLayer(Base) {
 							// Code a module handed out, run while no call runs or no call accounts for it, makes the call as its definer,
 							// told by its frames, as its `self` read was (#726). With `references.capture` off only the live caller counts.
 							const ___definerRead = {};
-							// A call the read gate recorded no module for is the host's: whoever's call happens to be running when the
-							// chain loads and the queued call applies did not make it, so the identity ambient at the application is
-							// not the caller's, and the invocation runs as the host made it, as one with no captured caller does
-							// (#595, #1588). So is a call the read gate saw the host's own code make, where a module's call ran it:
-							// the frames said so while the access was synchronous, and the flow the chain applies in is not the
-							// maker's (#1588).
-							const ___hostMadeCall =
-								___capture && __readGateCaller !== null && (__readGateCaller.currentWrapper === null || __readGateCaller.hostMade === true);
-							const ___capturedCallerWrapper = ___hostMadeCall
-								? null
-								: (___liveCallerWrapper ??
-									___creationCallerWrapper ??
-									(___capture ? hostRunDefiner(wrapper.____slothlet, true, ___definerRead) : null));
+							const ___capturedCallerWrapper =
+								___liveCallerWrapper ??
+								___creationCallerWrapper ??
+								(___capture ? hostRunDefiner(wrapper.____slothlet, true, ___definerRead) : null);
 							// The reader a view of `self` made this call for, when it did (the `standInViewCall` token its
 							// application took, this body's synchronous part): the views handing the result back claim their
 							// mapping onto the queued promise's settlement by it, and only a view whose reader it names may
 							// (#1254). A call the host made on its own has no reader to name, and claims nothing.
 							___cell.caller = ___viewCall !== null ? ___viewCall.reader : ___capturedCallerWrapper;
+							// Who the queued call runs as, answered now, while the frames of whoever made it are on the stack, and
+							// kept for this call alone: a module, the host, or (where it could not be told) nobody, the call having
+							// been refused above. The application takes it and asks no frame who made the call.
+							___cell.answer = ___capture ? (___capturedCallerWrapper ?? "host") : null;
+							// The host's call applies as a call slothlet entered, so a check made with nobody's code between it and
+							// that call is the host's (see runtime_definerAt).
+							const ___asAnswered = (thunk) =>
+								___cell.answer === "host" &&
+								(___liveIdentity?.pinnedToHost || typeof wrapper.____slothlet.contextManager?.runRegisteredAsHost === "function")
+									? () => enterCall(null, thunk, null, [])
+									: thunk;
 							// LAZY_LIVE context restoration: after the async boundary the live
 							// context stack has already unwound (runInContext.finally restored state).
 							// Use the captured caller + runInContext (with the explicit instanceID)
@@ -2156,7 +2160,8 @@ export function WaitingLayer(Base) {
 							// by, re-established as below (#1254): the settlement is what reads the value's `then`, and the caller it
 							// must see is the invocation's — settling from the body's own frame leaves the read no caller, for the
 							// resolving function's call has cut the engine's walk by then.
-							const ___underCaller = (thunk) => {
+							const ___underCaller = (queued) => {
+								const thunk = ___asAnswered(queued);
 								if (___capturedCallerWrapper && wrapper.____slothlet.contextManager) {
 									const ___instanceStore =
 										wrapper.____slothlet.contextManager.instances instanceof Map

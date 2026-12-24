@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T03:44:41-08:00 (1796557481)
+ *	@Last modified time: 2026-12-24T03:21:45-08:00 (1798111305)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -105,26 +105,38 @@ export function registeredOwnerOf(listener, slothlet) {
 	return byInstance === undefined ? undefined : MapMethods.get(byInstance, slothlet);
 }
 
-/** Node's own registering methods, below and above slothlet's patches. */
+/** Node's own registering methods, below and above slothlet's patches (see {@link isRegisteringNode}). */
 const REGISTERING = new WeakSet();
-/** Record the methods Node registers a listener through (see {@link registrarOf}). */
+/** Record the methods Node registers a listener through (see {@link isRegisteringNode}). */
 export function recordRegistering(...methods) {
 	for (let index = 0; index < methods.length; index++)
 		if (typeof methods[index] === "function") WeakSetMethods.add(REGISTERING, methods[index]);
 }
 /**
- * The module registering a listener: the one executing, or, while the call executing is one of an emitter node's own
- * registering methods (`self.bus.on(...)`, Node's code, no module's), the module that made that call.
- * @param {object|null|undefined} wrapper - The wrapper the registration was attributed to.
- * @param {object|Function|null|undefined} caller - The module that made the call, or a thunk answering it.
- * @returns {object|null|undefined} The wrapper to record the listener for.
+ * Whether a node is one of an emitter node's own registering methods (`self.bus.on`): a call of it registers for the
+ * code that made the call, never for the node.
+ * @param {object|null|undefined} wrapper - The wrapper being called.
+ * @returns {boolean} True for such a node.
  * @internal
  */
-export function registrarOf(wrapper, caller) {
+export function isRegisteringNode(wrapper) {
 	const impl = wrapper?.____slothletInternal?.impl;
-	return typeof impl === "function" && WeakSetMethods.has(REGISTERING, impl)
-		? ((typeof caller === "function" && !caller.____slothletInternal ? caller() : caller) ?? null)
-		: wrapper;
+	return typeof impl === "function" && WeakSetMethods.has(REGISTERING, impl);
+}
+
+/**
+ * Whether a call queued on a node that has not loaded may be a registering one, told by its member names: the last, or
+ * the one before `call` / `apply`.
+ * @param {ArrayLike<string|symbol>} chain - The member names of the call.
+ * @returns {boolean} True when it names a registering method.
+ * @internal
+ */
+export function namesRegistering(chain) {
+	const last = chain[chain.length - 1];
+	const member = last === "call" || last === "apply" ? chain[chain.length - 2] : last;
+	return (
+		member === "on" || member === "once" || member === "addListener" || member === "prependListener" || member === "prependOnceListener"
+	);
 }
 
 /**
@@ -344,7 +356,7 @@ export function internals(consumer) {
 		])
 	)
 		throw ownBindingsRefusal("lib/helpers/caller-pinning", import.meta.url);
-	if (consumer === "lib/handlers/context-live") return { setApiCallerPinner, recordRegisteredOwner, registrarOf };
+	if (consumer === "lib/handlers/context-live") return { setApiCallerPinner, recordRegisteredOwner };
 	if (consumer === "lib/builders/api_builder") return { markCallerLocked };
 	if (consumer === "lib/handlers/unified-wrapper/run") return { isCallerLocked };
 	return { markCallerLocked, isCallerLocked, registeredOwnerOf };

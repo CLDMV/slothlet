@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:44:35-08:00 (1798040675)
+ *	@Last modified time: 2026-12-24T03:21:45-08:00 (1798111305)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1651,7 +1651,9 @@ function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = r
 		if (started === true) return null;
 		if (started.caller !== null) return started.caller.____slothlet === slothlet ? started.caller : null;
 	}
-	const definer = frameDefiner(contextManager.runningInstanceID?.() ?? null, stack);
+	// In a flow pinned to the host, "no module's code" is the host only where the frames show the host's own file.
+	const trace = identity?.pinnedToHost ? { ranOut: false, classify: slothlet, host: false } : undefined;
+	const definer = frameDefiner(contextManager.runningInstanceID?.() ?? null, stack, trace);
 	// Code of a file several running instances hold, with nothing naming which of them is running, or code at a file of
 	// theirs running in a script that is not the file's: it names some module's file, so it is not run as the host's.
 	if (definer?.shared || definer?.foreign) {
@@ -1660,6 +1662,10 @@ function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = r
 		// allowed without the read (see callerCouldBeRefused) — so shared or foreign code calling it is allowed too.
 		throw new SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("self") });
 	}
+	// Pinned to the host, code nothing can be told for (evaluated or `data:` code, say), and a module's code no single
+	// leaf stands for, are not the host's.
+	if (trace !== undefined && (definer?.unplaced || definer?.leaves || (!definer && !trace.host)))
+		throw new SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("self") });
 	const leaf = definer?.wrapper;
 	if (!leaf || leaf.____slothlet !== slothlet) return null;
 	// The others the code is held to as well: the leaves further out on the stack, and, for a helper file's own code,

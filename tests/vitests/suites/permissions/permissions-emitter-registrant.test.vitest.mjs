@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T03:21:46-08:00 (1798111306)
+ *	@Last modified time: 2026-12-24T03:54:51-08:00 (1798113291)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,10 +22,12 @@
  * @module tests/vitests/suites/permissions/permissions-emitter-registrant
  */
 
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { AsyncResource } from "node:async_hooks";
-import { once } from "node:events";
-import { fileURLToPath } from "node:url";
+import { on as eventsOn, once } from "node:events";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { SlothletError } from "@cldmv/slothlet/errors";
@@ -193,7 +195,7 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 	it("handed code registers for the module that wrote it, under the call it runs inside", async () => {
 		const read = async (denied) => {
 			await on([...(denied ? [{ caller: denied, target: "vault.**", effect: "deny" }] : []), ...CAPABILITIES]);
-			await api.author.go.go();
+			await api.author.go();
 			await settle();
 			out().length = 0;
 			await api.bus.plain.emit("evt");
@@ -207,7 +209,7 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 		expect(await read("author.**")).toEqual([DENIED]);
 		expect(await read("runner.**")).toEqual([DENIED]);
 		await on([{ caller: "reader.**", target: "author.**", effect: "deny" }, ...CAPABILITIES]);
-		await api.author.go.go();
+		await api.author.go();
 		expect(await api.reader.d.raw()).toBe(false);
 	});
 
@@ -273,13 +275,33 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 		expect(await emitted(shape)).toEqual(both("vault"));
 	});
 
+	it.each(SHAPES)("a registration reached only through 1,100 frames of a package's recursion gets no standing: %s", async (shape) => {
+		await on(GUEST_DENIED);
+		await api.bus[shape].listenerCount("evt");
+		const root = mkdtempSync(path.join(os.tmpdir(), "registrant-"));
+		try {
+			const dir = path.join(root, "node_modules", "deep");
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(path.join(dir, "index.mjs"), "export const deep = (depth, fn) => (depth === 0 ? fn() : deep(depth - 1, fn));\n");
+			const { deep } = await import(/* @vite-ignore */ pathToFileURL(path.join(dir, "index.mjs")).href);
+			const node = api.bus[shape];
+			await deep(1100, node.on.bind(node, "evt", hostListener(api)));
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+		expect(await emitted(shape)).toEqual(live ? { host: ["vault"], guest: [DENIED] } : both(DENIED));
+	});
+
 	it.each(SHAPES)("Node's own functions registering for the host: %s", async (shape) => {
 		await on(GUEST_DENIED);
 		await api.bus[shape].listenerCount("evt");
+		const events = eventsOn(api.bus[shape], "evt");
 		const waiting = once(api.bus[shape], "evt");
 		await api.bus[shape].once("evt", hostListener(api));
 		await api.bus[shape].emit("evt");
 		await waiting;
+		expect((await events.next()).done).toBe(false);
+		await events.return();
 		await settle();
 		expect(out()).toEqual(["vault"]);
 	});
@@ -348,6 +370,116 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 			expect(nested).toBeInstanceOf(TypeError);
 		}
 	);
+
+	/** What a `data:` module hands back: code nothing can be told for. */
+	const dataModule = async (source) => import(/* @vite-ignore */ `data:text/javascript,${source}`);
+
+	/** The errors thrown where nothing catches them while `run` and its jobs settle. */
+	const uncaught = async (run) => {
+		const listeners = process.listeners("uncaughtException");
+		const thrown = [];
+		process.removeAllListeners("uncaughtException");
+		process.on("uncaughtException", (error) => thrown.push(error?.code ?? String(error)));
+		try {
+			await run();
+			await settle();
+		} finally {
+			process.removeAllListeners("uncaughtException");
+			for (const listener of listeners) process.on("uncaughtException", listener);
+		}
+		return thrown;
+	};
+
+	const ORDERS = [["host first"], ["guest first"]];
+
+	it.each(ORDERS)("two calls queued on one node that has not loaded each keep their own answer: %s", async (order) => {
+		await on(GUEST_DENIED);
+		const guest = await api.guest.g.giveReader();
+		const { read } = await dataModule("export const read=(a)=>a.vault.box.get()");
+		const answers = [];
+		const settled = async (call) => {
+			try {
+				return await call;
+			} catch (error) {
+				return error?.code ?? String(error);
+			}
+		};
+		await api.bus.plain.on("evt", async () => {
+			const host = () => settled(api.vault.box.get());
+			const module = () => settled(guest());
+			const data = () => settled(read(api));
+			const calls = order === "host first" ? [host, module, data] : [data, module, host];
+			const results = await Promise.all(calls.map((call) => call()));
+			answers.push(...(order === "host first" ? results : results.reverse()));
+		});
+		await api.bus.plain.emit("evt");
+		await settle();
+		expect(answers).toEqual(["vault", DENIED, DENIED]);
+	});
+
+	const NODE_ROWS = SHAPES.flatMap((shape) => ["on", "once", "prependListener"].map((method) => [method, shape]));
+
+	it.each(NODE_ROWS)("a node the host registers as the listener runs as the host: %s, %s", async (method, shape) => {
+		for (const listener of [() => api.vault.box.record, () => (value) => api.vault.box.record(value)]) {
+			await on(GUEST_DENIED);
+			await api.bus[shape][method]("evt", listener());
+			out().length = 0;
+			await api.guest.g.emit(shape);
+			await settle();
+			expect(out()).toEqual(["vault"]);
+			await api.shutdown();
+			api = null;
+		}
+	});
+
+	it.each(SHAPES)("a node a module registers as the listener stays the module's: %s", async (shape) => {
+		await on(GUEST_DENIED);
+		const thrown = await uncaught(async () => {
+			try {
+				await api.guest.g.regNode(shape);
+				out().length = 0;
+				await api.bus[shape].emit("evt");
+			} catch (error) {
+				expect(error?.code).toBe(DENIED);
+			}
+		});
+		expect(out()).toEqual([]);
+		expect(thrown.filter((code) => code !== DENIED)).toEqual([]);
+	});
+
+	it("a node a module's code queues from the host's listener is refused", async () => {
+		await on(GUEST_DENIED);
+		const queue = await api.guest.g.giveQueue();
+		const { queueNode } = await dataModule("export const queueNode=(a)=>queueMicrotask(a.vault.box.record)");
+		await api.vault.box.get();
+		await api.bus.plain.on("evt", () => queue());
+		await api.bus.plain.on("evt", () => queueNode(api));
+		out().length = 0;
+		const thrown = await uncaught(() => api.bus.plain.emit("evt"));
+		expect(out()).toEqual([]);
+		expect(thrown).toEqual([DENIED, DENIED]);
+	});
+
+	it.each(SHAPES)("code named as slothlet's entering function is not taken for it: %s", async (shape) => {
+		await on(GUEST_DENIED);
+		const { make } = await dataModule(
+			"export const make=(a,out)=>async function slothlet_enterCall(){try{await a.vault.box.record()}catch(e){out.push(e?.code??String(e))}}"
+		);
+		await api.bus[shape].on("evt", make(api, out()));
+		expect(await emitted(shape)).toEqual(both(DENIED));
+	});
+
+	it.each(["queueMicrotask", "setTimeout"])("a node the host schedules itself runs: %s", async (scheduler) => {
+		await on(GUEST_DENIED);
+		await api.vault.box.get();
+		out().length = 0;
+		const thrown = await uncaught(async () => {
+			globalThis[scheduler](api.vault.box.record);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		});
+		expect(thrown).toEqual([]);
+		expect(out()).toEqual(["vault"]);
+	});
 
 	it("the async runtime holds no patch of the live runtime's", async () => {
 		await on(GUEST_DENIED);

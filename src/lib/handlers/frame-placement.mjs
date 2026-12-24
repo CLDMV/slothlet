@@ -5813,22 +5813,27 @@ function runtime_leavesAtLocation(path, line, running = null, location = null) {
  * @param {string|null} [running=null] - The instance whose flow is running, when something names one (see the
  *   context managers' `runningInstanceID`): a file several running instances load untold apart is then that one's.
  * @param {Iterable<object>|null} [stack=null] - The stack, when already read (see {@link readNearStack}).
+ * @param {{ranOut: boolean, classify?: object, host?: boolean}} [trace] - With `classify` (the instance), the walk tells the
+ *   host's own code apart from code nothing can be told for: `host` is set only where it is the host's (see
+ *   {@link runtime_definerAt}).
  * @returns {{wrapper: object, callers: Array<object>}|{leaves: Array<object>, callers: Array<object>}|{unplaced: true, shared?: true, foreign?: true}|null} The
  *   definer. `shared` marks code of a file more than one running instance holds, with nothing naming which; `foreign`
  *   code at an instance's file running in a script that is not the file's (see {@link isForeignScript}).
  * @internal
  */
-function frameDefiner(running = null, stack = null) {
-	const trace = { ranOut: false };
+function frameDefiner(running = null, stack = null, trace = { ranOut: false }) {
 	const near = stack ?? runtime_captureFrames(24);
 	const definer = runtime_holdDetachedJob(runtime_definerAt(near, running, trace), near);
 	// A capture that ended before the walk could say (the module's frame lies past the frames of slothlet's own, as it does
 	// under the run of a run) is read further: a stack read to the end says who the code is, and one cut off again stays as read.
 	if (near.truncated && trace.ranOut) {
-		const farTrace = { ranOut: false };
+		const farTrace = { ...trace, ranOut: false };
 		const far = runtime_captureFrames(FAR_FRAMES);
 		const further = runtime_holdDetachedJob(runtime_definerAt(far, running, farTrace), far);
-		if (!far.truncated || !farTrace.ranOut) return further;
+		if (!far.truncated || !farTrace.ranOut) {
+			trace.host = farTrace.host;
+			return further;
+		}
 	}
 	return definer;
 }
@@ -6364,30 +6369,63 @@ function calledByHost(instanceID) {
 }
 
 /**
- * Whether the code that made the registering call a captured flow carries is the instance's own, or the host's own
- * (#1588): the innermost frame below slothlet's own, past Node's own machinery (the store run's, a resource's), is
- * the code that made the call. A frame of the instance's (a module's file, or a helper's or a package's acting for
- * it) says the module the flow names did; a frame no file of the instance's holds says the host did. Null when the
- * frames cannot say (an async boundary or Node's job runner cut the walk), which keeps the caller as it stands.
- * @param {string} instanceID - The instance whose flow the registering call ran in.
- * @returns {boolean|null} True for the instance's code, false for the host's, null when the frames cannot say.
+ * Whether a frame runs a file's own source: a real file, running the code that file holds (or the code a test runner
+ * made of it). A `data:`, `blob:` or `wasm:` location, a name that is no file, and code compiled under a file's name do
+ * not. A browser reports no script hashes, so there only the scheme is checked.
+ * @param {{path: string, hash: string|null, key: string|null}} frame - A frame.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function runtime_runsOwnSource(frame) {
+	if (RegExpMethods.exec(/^(?:data|blob|wasm):/, frame.path) !== null) return false;
+	if (!isNode) return true;
+	if (RegExpMethods.exec(/^(?:\/|[A-Za-z]:|file:)/, frame.path) === null) return false;
+	return runtime_runsFileSource(frame) || runtime_runsRunnerTransform(frame);
+}
+
+/**
+ * Who the frames say is running the code that is about to make a registering call, read before the call is entered.
+ * @param {object} slothlet - The instance.
+ * @returns {{kind: "module", wrapper: object, ceiling: *}|{kind: "host"}|{kind: "unknown"}} The answer.
+ * @private
+ */
+function runtime_registrantByFrames(slothlet) {
+	const trace = { ranOut: false, classify: slothlet, host: false };
+	const definer = frameDefiner(slothlet.instanceID, null, trace);
+	if (definer === null) return { kind: trace.host ? "host" : "unknown" };
+	const wrapper = definer.wrapper ?? definer.leaves?.[0];
+	if (!wrapper || wrapper.____slothlet !== slothlet) return { kind: "unknown" };
+	// With several leaves and nothing to tell them apart, the code is held to every one of them.
+	const callers = concatLists(definer.leaves ? copyList(definer.leaves, 1) : [], definer.callers ?? []);
+	return { kind: "module", wrapper, ceiling: callers.length ? Reflect.apply(combineCeilings, undefined, callers) : null };
+}
+
+/**
+ * Who made a registering call through an emitter node's own method: the one place that decides it, for both runtimes
+ * and for a call queued on a node that has not loaded.
+ *
+ * The runtime's own answer for the code one call out comes first. A module it names is the answer, and code it cannot
+ * account for is no one's: neither reads the stack. Only where it names no module (`host`), or where the call was
+ * handed code and none of another module's was found running (`undecided`), do the frames say: the host's own file,
+ * a module's code, or nothing. With the permission system off or disabled nothing is read.
+ * @param {{kind: "module"|"host"|"unknown"|"undecided", wrapper?: object, ceiling?: *}} told - The runtime's answer.
+ * @param {string} instanceID - The instance.
+ * @returns {{kind: "module"|"host"|"unknown", wrapper?: object, ceiling?: *, byFrames?: boolean}} The answer;
+ *   `byFrames` marks an `unknown` the frames gave.
  * @internal
  */
-function registeringMakerModule(instanceID) {
+function decideRegistrant(told, instanceID) {
+	if (told.kind === "module" || told.kind === "unknown") return told;
 	const reference = MapMethods.get(LIVE_INSTANCES, instanceID);
 	const slothlet = reference ? WeakRefMethods.deref(reference) : null;
-	if (!slothlet) return null;
-	for (const frame of framesOf(runtime_captureFrames(FAR_FRAMES))) {
-		if (isFrameworkPath(frame.path)) continue;
-		if (frame.async || isRunnerFrame(frame)) return null;
-		if (StringMethods.startsWith(frame.path, "node:")) continue;
-		if (frame.evaluated || isForeignScript(frame)) return null;
-		if (runtime_leavesAtLocation(frame.path, frame.line, instanceID, frame.location ?? null, frame)?.length) return true;
-		if (runtime_leafFileCopyOf(frame) !== null || runtime_frameInstanceTag(frame.line) !== null) return true;
-		if (runtime_helperOwner(frame, null) || runtime_actsForCaller(slothlet, frame)) return true;
-		return false;
-	}
-	return null;
+	if (!slothlet || !runtime_checksPermissions(slothlet))
+		return told.kind === "undecided" ? { kind: "module", wrapper: told.wrapper, ceiling: told.ceiling ?? null } : { kind: "host" };
+	const answer = runtime_registrantByFrames(slothlet);
+	if (answer.kind === "unknown") return { kind: "unknown", byFrames: true };
+	// The handed code turned out a module's: it runs under the call it was handed to as well.
+	if (answer.kind === "module" && told.kind === "undecided" && told.ceiling)
+		return { ...answer, ceiling: answer.ceiling ? combineCeilings(told.ceiling, answer.ceiling) : told.ceiling };
+	return answer;
 }
 
 /**
@@ -6705,8 +6743,12 @@ function runtime_siteCount(_error, callSites) {
  * {@link frameDefiner}).
  * @param {Iterable<object> & {truncated: boolean}} frames - The frames.
  * @param {string|null} running - The instance whose flow is running, when something names one.
- * @param {{ranOut: boolean}|null} [trace=null] - Told `ranOut` when the capture ended before the walk could say: it went
- *   past the last frame with nothing decided, or placing the code on its leaf needed frames past the last one.
+ * @param {{ranOut: boolean, classify?: object, host?: boolean}|null} [trace=null] - Told `ranOut` when the capture ended
+ *   before the walk could say: it went past the last frame with nothing decided, or placing the code on its leaf needed
+ *   frames past the last one. With `classify` (the instance), a `null` answer means the host's code only where `host`
+ *   is set: a frame of a real file running its own source, the instance's in no way. Node's own scripts and code acting
+ *   for its caller are passed over, and a call slothlet entered, a `data:`, `blob:` or `wasm:` location, a name that is
+ *   no file, or a file whose source the frame does not run leaves nothing to say.
  * @param {boolean} [withCallers=true] - Whether to work out the definer's `callers`, which a caller that reads only the definer's
  *   own leaf leaves out (the walk over the frames further out is the costly part).
  * @returns {{wrapper: object, callers: Array<object>}|{leaves: Array<object>, callers: Array<object>}|{unplaced: true, shared?: true}|null} The definer.
@@ -6716,12 +6758,27 @@ function runtime_definerAt(frames, running, trace = null, withCallers = true) {
 	let index = -1;
 	// The helper file of an instance the innermost code runs in, while the walk looks for the leaf that called it.
 	let helper = null;
+	const classify = trace?.classify ?? null;
+	// Whether any code but slothlet's own has been passed: what stands between an access and the call slothlet entered.
+	let passed = false;
 	for (const frame of framesOf(runtime_walkOf(frames))) {
 		index++;
-		if (isFrameworkPath(frame.path) && !frame.evaluated) continue;
+		if (isFrameworkPath(frame.path) && !frame.evaluated) {
+			if (classify === null || !frame.enter) continue;
+			// Straight from the access to the call slothlet entered, with nobody's code between: the call is what made it,
+			// a node the host registered as a listener say, and it is the flow's own.
+			if (!passed) trace.host = true;
+			return helper ? (runtime_leafOfHelper(helper) ?? null) : null;
+		}
 		// A helper's code with no leaf's code calling it (the helper's function handed out as it is): the modules of the
 		// files that import it stand for it, all of them.
 		if (frame.async || isRunnerFrame(frame)) return helper ? (runtime_leafOfHelper(helper) ?? null) : null;
+		passed = true;
+		// Telling the host apart: Node's own code acts for whoever called it, and a `node:` name anyone compiled is no one's.
+		if (classify !== null && !frame.evaluated && StringMethods.startsWith(frame.path, "node:")) {
+			if (runtime_isNodeScript(frame)) continue;
+			return null;
+		}
 		// With no permission system on, nothing is refused: such code runs as plain JavaScript (#726).
 		if (frame.evaluated) return runtime_anyInstanceChecks() ? { unplaced: true } : null;
 		// Code at an instance's file running in a script slothlet does not recognise as the file's (code compiled under
@@ -6747,6 +6804,12 @@ function runtime_definerAt(frames, running, trace = null, withCallers = true) {
 			// no one's code, and is refused rather than taken for the page's.
 			if (copy && !isNode && !helper) return runtime_anyInstanceChecks() ? { unplaced: true } : null;
 			// The host's code, or a package's, called it: no leaf did.
+			if (classify !== null && !helper) {
+				if (runtime_actsForCaller(classify, frame)) continue;
+				// Code loaded under an instance's tag is a module's, even before a node stands for it.
+				if (runtime_frameInstanceTag(frame.line) === null) trace.host = runtime_runsOwnSource(frame);
+				return null;
+			}
 			return helper ? (runtime_leafOfHelper(helper) ?? null) : null;
 		}
 		if (helper) {
@@ -8528,7 +8591,7 @@ export function internals(consumer) {
 		microtaskMadeByNode,
 		onlyHostCode,
 		readNearStack,
-		registeringMakerModule,
+		decideRegistrant,
 		outerCallerCeiling,
 		ownReceiver,
 		recordInstanceBoundApi,

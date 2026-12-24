@@ -93,7 +93,7 @@ import {
 	listSplice
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
-import { registrarOf } from "#helpers/caller-pinning";
+import { isRegisteringNode } from "#helpers/caller-pinning";
 import { closeLayer, holdsValue, markLayer, matchShape, openLayer } from "#helpers/boundary-patch-layers";
 import { internals as asyncResourceInternals, noteScopeOverrides } from "#helpers/async-resource-context";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
@@ -152,7 +152,7 @@ const {
 	microtaskMadeByNode,
 	onlyHostCode,
 	ownReceiver,
-	registeringMakerModule,
+	decideRegistrant,
 	resolveSupplier,
 	pendingLoadAtStack,
 	runningOutsideFlow,
@@ -176,6 +176,9 @@ const LOAD_STORE = Symbol("slothlet.loadStore");
  * @private
  */
 const OUTSIDE_FLOW = Symbol("slothlet.outsideFlow");
+
+/** Marks a listener flow that is the store ambient where the listener was registered (see `flowFor`). */
+const AMBIENT = Symbol("slothlet.ambientFlow");
 
 /**
  * The flow a stand-in store {@link AsyncContextManager#outsideView} made stands outside of: code that entered that flow
@@ -3082,22 +3085,19 @@ export class AsyncContextManager {
 				// the load that is evaluating the file, whoever else's load is pending with it. isFlow answers false
 				// here (the file's node does not exist yet), and the registration is the load's all the same.
 				if (store.moduleLoad) return manager.activeStore();
-				// A store the host's own work runs in (the deferred application of a call the read gate saw the host
-				// make, run as the host's, #1588) is a flow the host opened, whatever module's store it was made from:
-				// what registers in it keeps it, and its dispatch runs with no module on it, as the host's does.
-				if (
-					store[FLOW_OF] === undefined &&
-					!isFlow(store) &&
-					store[trustedRootOwn.HOST_PIN] !== true &&
-					store[trustedRootOwn.TRUSTED_ROOT] !== true
-				)
-					return undefined;
+				if (store[FLOW_OF] === undefined && !isFlow(store)) return undefined;
 				return manager.activeStore();
 			},
 			// Entered by slothlet, the listener and what it calls are the flow's code (see activeStore). A load's
 			// store enters through the load's record, so the listener runs as the file's module the load evaluated
 			// it for (#1175), never as whoever emits.
 			run(store, fn, thisArg, args) {
+				if (AMBIENT in store) {
+					const ambient = store[AMBIENT];
+					return ambient === undefined
+						? manager.store.exit(Reflect.apply, fn, thisArg, args)
+						: manager.store.run(ambient, Reflect.apply, fn, thisArg, args);
+				}
 				if (store.moduleLoad)
 					return manager.runInContext(
 						store.instanceID,
@@ -3117,22 +3117,129 @@ export class AsyncContextManager {
 					);
 				// Entered through the call's own frame: the frames past it are the code that emitted, not the listener's flow, so the
 				// walk that tells who runs stops here instead of reading on into the emitter's callers. A flow with no module on
-				// it (the host's) enters through the same frame with no wrapper to name, so the walk never reads on into the code
-				// that emitted either (#1588).
+				// it (the host's) enters through the same frame with no wrapper to name.
 				return manager.store.run(store, enterCall, store.currentWrapper ?? null, fn, thisArg, args);
 			},
-			// The module that made the registering call a captured flow carries: the caller the flow names, unless the code
-			// that made the call is the host's own, which the frames tell — the host's code a module's call runs keeps the
-			// registration it makes through an emitter node's own method for the host, not for the call that runs it (#1588).
-			makerOf(flow) {
-				const registrar = registrarOf(flow.currentWrapper, flow.callerWrapper);
-				if (registrar === flow.currentWrapper || registrar === null || registrar === undefined) return registrar ?? null;
-				// The frames tell whose code made the registering call: the host's own code a module's call runs keeps the
-				// registration for the host (#1588); code of the instance's own (a module's, a helper's, a package's acting
-				// for it) keeps it for the module the flow names. What the frames cannot say keeps the caller as it stands.
-				return registeringMakerModule(storeInstanceID(flow)) === false ? null : registrar;
+			// The registering call made through an emitter node's own method that is running in this flow, or null.
+			registration() {
+				const current = manager.#registering;
+				return current !== null && manager.store !== null && manager.store.getStore() === current.store ? current : null;
+			},
+			// The flow a listener registered through an emitter node's own method keeps, by who registered it.
+			flowFor({ instanceID, answer, outer, ambient }) {
+				// The host's: a flow with no module on it, marked as the host's own is (see `TRUSTED_ROOT` and `HOST_PIN` in
+				// `handlers/trusted-root`), so it runs as the host with no rules applied, whoever emits.
+				if (answer.kind === "host") {
+					const store = { ...outer, currentWrapper: null, callerWrapper: null, callerCeiling: null, currentCeiling: null, record: null };
+					Objects.defineProperty(store, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
+					Objects.defineProperty(store, trustedRootOwn.HOST_PIN, { __proto__: null, value: true, configurable: true });
+					return store;
+				}
+				// Code the frames could not tell: a stand-in with no reader, so every access it makes is refused.
+				if (answer.byFrames === true) return manager.outsideView(MapMethods.get(manager.instances, instanceID) ?? outer, instanceID, null);
+				// A module's, or what the flow already could not account for: the flow the raw emitter's patch would keep at
+				// that point. Where that is none, the store that was ambient there, not the node call's.
+				return outer.moduleLoad || outer[FLOW_OF] !== undefined || isFlow(outer) ? outer : { __proto__: null, [AMBIENT]: ambient };
 			}
 		});
+	}
+
+	/**
+	 * The registering call through an emitter node's own method now running (see `decideRegistrant` in
+	 * `handlers/frame-placement`): the answer and the flow one call out, for the store the node's call runs in.
+	 * @type {{instanceID: string, answer: object, outer: object, ambient: object|undefined, store: object}|null}
+	 * @private
+	 */
+	#registering = null;
+
+	/**
+	 * A registering call's answer carried from a call queued on a node that had not loaded, for its application's
+	 * synchronous part (see {@link AsyncContextManager#runCarrying}).
+	 * @type {object|null}
+	 * @private
+	 */
+	#carried = null;
+
+	/**
+	 * Who makes a registering call made now in a store's flow: what the flow itself says of the code one call out.
+	 * @param {object} store - The store the calling code runs in.
+	 * @returns {{kind: "module"|"host"|"unknown"|"undecided", wrapper?: object, ceiling?: *}} The answer, for `decideRegistrant`.
+	 * @private
+	 */
+	#toldOf(store) {
+		if (store.moduleLoad && !store.currentWrapper) return { kind: "unknown" };
+		const record = this.#recordOf(store);
+		if (!record) {
+			if (store[OUTSIDE_FLOW] === true) return { kind: "unknown" };
+			return store.currentWrapper
+				? { kind: "module", wrapper: store.currentWrapper, ceiling: store.currentCeiling ?? null }
+				: { kind: "host" };
+		}
+		const own = { kind: "module", wrapper: record.wrapper, ceiling: record.ceiling ?? null };
+		// The host's code a module's code called: the frames were read for the stand-in, not for this call.
+		if (store[HOST_CALLED] === true) return { ...own, kind: "undecided" };
+		// A call handed no code is the flow's answer: nothing on the stack overrides it.
+		if (!record.flagged && !record.topLevel && !record.made) return own;
+		const supplier = resolveSupplier(record);
+		if (supplier?.refused || supplier?.unaccounted) return { kind: "unknown" };
+		if (supplier) return { kind: "module", wrapper: supplier.wrapper, ceiling: supplier.ceiling ?? null };
+		return record.flagged ? { ...own, kind: "undecided" } : own;
+	}
+
+	/**
+	 * Who is making a registering call right now, read before the call is entered: the answer, and the flow one call out.
+	 * @param {string} instanceID - The instance.
+	 * @param {object} [baseStore] - The store the calling code runs in, when already told.
+	 * @returns {{instanceID: string, answer: object, outer: object, ambient: object|undefined}|null} The registration,
+	 *   or null when the instance has no store.
+	 * @internal
+	 */
+	registrantAtCall(instanceID, baseStore) {
+		if (this.store === null) return null;
+		let outer = baseStore;
+		if (outer === undefined) {
+			const active = this.activeStore();
+			outer = active && storeInstanceID(active) === instanceID ? active : MapMethods.get(this.instances, instanceID);
+		}
+		if (!outer) return null;
+		return { instanceID, answer: decideRegistrant(this.#toldOf(outer), instanceID), outer, ambient: this.store.getStore() };
+	}
+
+	/**
+	 * Run the application of a call queued on a node that had not loaded, with who made it, read when it was made.
+	 * @param {object} registration - What {@link AsyncContextManager#registrantAtCall} answered.
+	 * @param {Function} fn - The application.
+	 * @returns {*} What `fn` returns.
+	 * @internal
+	 */
+	runCarrying(registration, fn) {
+		const previous = this.#carried;
+		this.#carried = registration;
+		try {
+			return fn();
+		} finally {
+			this.#carried = previous;
+		}
+	}
+
+	/**
+	 * The registration the call of an emitter node's own registering method runs with.
+	 * @param {string} instanceID - The instance.
+	 * @param {object} baseStore - The store of the calling code.
+	 * @param {object} executionStore - The store the node's call runs in.
+	 * @returns {object|null} The registration, or null when there is no flow to read.
+	 * @private
+	 */
+	#registrationFor(instanceID, baseStore, executionStore) {
+		const running = this.#registering;
+		let registration;
+		// A registering method Node calls from another (`once` calling `on`) is the same registration.
+		if (running !== null && running.store === baseStore) registration = running;
+		else if (this.#carried !== null && this.#carried.instanceID === instanceID) {
+			registration = this.#carried;
+			this.#carried = null;
+		} else registration = this.registrantAtCall(instanceID, baseStore);
+		return registration === null ? null : { ...registration, store: executionStore };
 	}
 
 	/**
@@ -3325,9 +3432,64 @@ export class AsyncContextManager {
 				? (value) => attributeResult(currentWrapper, value, callerIsHost, executionStore.callerWrapper ?? null, receiver, held)
 				: (value) => value;
 
-		// Only wrap in als.run() if we're not already in the right context
-		if (isActiveOurInstance) {
-			// Already in correct context - use a child ALS context so currentWrapper/callerWrapper propagate correctly
+		// An emitter node's own registering method: who is making the call is read before it is entered.
+		const previousRegistering = this.#registering;
+		if (currentWrapper && !asHost && isRegisteringNode(currentWrapper))
+			this.#registering = this.#registrationFor(instanceID, baseStore, executionStore);
+
+		try {
+			// Only wrap in als.run() if we're not already in the right context
+			if (isActiveOurInstance) {
+				// Already in correct context - use a child ALS context so currentWrapper/callerWrapper propagate correctly
+				return this.als.run(executionStore, () => {
+					try {
+						const result =
+							currentWrapper && !asHost ? enterCall(currentWrapper, fn, thisArg, args) : FunctionMethods.apply(fn, thisArg, args);
+						// Wrap class instances to preserve context. For an async leaf the synchronous
+						// return is a pending Promise (Promise is excluded from class-instance detection),
+						// so wrap the RESOLVED value instead — otherwise an async leaf that returns a class
+						// instance never gets context-preserving method wrapping (#328). No rejection
+						// handler: async rejections already propagate untouched here, matching the leaf
+						// error contract pinned by sync-leaf-error-propagation (#252).
+						if (inheritsFrom(result, Promise) || IS_PROMISE(result)) {
+							return ownDerive(result, (value) =>
+								this.#wrapClassInstanceResult(
+									attributed(value),
+									instanceID,
+									executionStore.currentWrapper,
+									callerIsHost,
+									held,
+									args,
+									attribute
+								)
+							);
+						}
+						return this.#wrapClassInstanceResult(
+							attributed(result),
+							instanceID,
+							executionStore.currentWrapper,
+							callerIsHost,
+							held,
+							args,
+							attribute
+						);
+					} catch (error) {
+						// Rethrow framework errors directly so they propagate with their original code.
+						// rawErrors also opts out non-SlothletError throws so framework callbacks keep
+						// their original error type/code/status.
+						if (rawErrors || inheritsFrom(error, SlothletError)) throw error;
+						throw new SlothletError(
+							"CONTEXT_EXECUTION_FAILED",
+							{
+								instance: instanceID
+							},
+							{ cause: error }
+						);
+					}
+				});
+			}
+
+			// Not in context or switching instance - create new ALS context
 			return this.als.run(executionStore, () => {
 				try {
 					const result =
@@ -3374,64 +3536,9 @@ export class AsyncContextManager {
 					);
 				}
 			});
+		} finally {
+			this.#registering = previousRegistering;
 		}
-
-		// Not in context or switching instance - create new ALS context
-		return this.als.run(executionStore, () => {
-			try {
-				const result = currentWrapper && !asHost ? enterCall(currentWrapper, fn, thisArg, args) : FunctionMethods.apply(fn, thisArg, args);
-				// Wrap class instances to preserve context. For an async leaf the synchronous
-				// return is a pending Promise (Promise is excluded from class-instance detection),
-				// so wrap the RESOLVED value instead — otherwise an async leaf that returns a class
-				// instance never gets context-preserving method wrapping (#328). No rejection
-				// handler: async rejections already propagate untouched here, matching the leaf
-				// error contract pinned by sync-leaf-error-propagation (#252).
-				if (inheritsFrom(result, Promise) || IS_PROMISE(result)) {
-					return ownDerive(result, (value) =>
-						this.#wrapClassInstanceResult(attributed(value), instanceID, executionStore.currentWrapper, callerIsHost, held, args, attribute)
-					);
-				}
-				return this.#wrapClassInstanceResult(
-					attributed(result),
-					instanceID,
-					executionStore.currentWrapper,
-					callerIsHost,
-					held,
-					args,
-					attribute
-				);
-			} catch (error) {
-				// Rethrow framework errors directly so they propagate with their original code.
-				// rawErrors also opts out non-SlothletError throws so framework callbacks keep
-				// their original error type/code/status.
-				if (rawErrors || inheritsFrom(error, SlothletError)) throw error;
-				throw new SlothletError(
-					"CONTEXT_EXECUTION_FAILED",
-					{
-						instance: instanceID
-					},
-					{ cause: error }
-				);
-			}
-		});
-	}
-
-	/**
-	 * Run `fn` as the host's own work in the instance's flow (#1588): the invocation runs with no module on it, the way
-	 * the live runtime's runs a callback the host registered (see its `runRegisteredAsHost`). A deferred call the read
-	 * gate saw the host's own code make applies through this, so what the call does — a listener it registers through
-	 * an emitter node's own method among it — is the host's, not whichever module's flow the chain happened to apply in.
-	 * @param {string} instanceID - The instance whose flow the call runs in.
-	 * @param {Function} fn - The callback.
-	 * @param {*} thisArg - `this` for the callback.
-	 * @param {Array} args - Arguments for the callback.
-	 * @returns {*} The callback's return value; its own errors propagate unchanged.
-	 * @public
-	 */
-	runRegisteredAsHost(instanceID, fn, thisArg, args) {
-		// The instance shut down after the registration: nothing left to attribute to.
-		if (!MapMethods.has(this.instances, instanceID)) return FunctionMethods.apply(fn, thisArg, args);
-		return this.runInContext(instanceID, fn, thisArg, args, null, false, true);
 	}
 
 	/**

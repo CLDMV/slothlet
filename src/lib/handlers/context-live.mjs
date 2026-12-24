@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T08:17:22-08:00 (1797956242)
+ *	@Last modified time: 2026-12-24T03:21:44-08:00 (1798111304)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -100,12 +100,13 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
+import { isRegisteringNode } from "#helpers/caller-pinning";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
 const { setApiContextChecker } = eventemitterContextInternals("lib/handlers/context-live");
-const { setApiCallerPinner, recordRegisteredOwner, registrarOf } = callerPinningInternals("lib/handlers/context-live");
+const { setApiCallerPinner, recordRegisteredOwner } = callerPinningInternals("lib/handlers/context-live");
 const { reinstateSchedulerPatching } = schedulerContextInternals("lib/handlers/context-live");
 const trustedRootOwn = trustedRootInternals("lib/handlers/context-live");
 const { buildCapturedFlowStore, INSTANCE_FLOW, REOPENED_FLOW } = trustedRootOwn;
@@ -114,8 +115,8 @@ const {
 	attributeResult,
 	enterCall,
 	createFramePlacer,
+	decideRegistrant,
 	describeCall,
-	frameDefiner,
 	handedCallArguments,
 	hostCodeRunning,
 	readNearStack,
@@ -269,6 +270,19 @@ class HostCallback {
 	constructor(by) {
 		this.by = by;
 	}
+}
+
+/**
+ * What a call's identity says of the code itself, for a registration made through an emitter node's own method: the
+ * module whose code it is (`maker`: the one that supplied it, where the call was handed code), and `undecided` where
+ * the call was handed code and none of another module's was found running.
+ * @param {object} record - The call's record.
+ * @param {object} identity - The identity read for it.
+ * @returns {{maker: object, undecided: boolean}} The two.
+ * @private
+ */
+function toldBy(record, identity) {
+	return { maker: identity.currentWrapper, undecided: Boolean(record.flagged) && !identity.supplied };
 }
 
 /**
@@ -2098,6 +2112,7 @@ export class LiveContextManager {
 			return { currentWrapper: null, callerWrapper, unresolved: true, unaccounted: true, inCallOf: record.wrapper };
 		return {
 			currentWrapper: supplier ? supplier.wrapper : record.wrapper,
+			supplied: Boolean(supplier),
 			callerWrapper,
 			ceiling: supplier ? supplier.ceiling : (record.ceiling ?? undefined),
 			callerCeiling: callerCeiling ?? undefined,
@@ -2119,42 +2134,29 @@ export class LiveContextManager {
 	 * callback is left unpinned, as before.
 	 *
 	 * @param {object} store - Instance context store.
-	 * @returns {{wrapper: object|null, callerCeiling?: object|null, inFlight: boolean, ambiguous?: boolean}} The module
-	 *   to pin to (null for the host), the ceiling the registering call ran under — the registrar's when the resolved
-	 *   call is one of an emitter node's own registering methods (`self.bus.on(...)`, #700) — whether any call of the
-	 *   store is in flight — with none, a host registration needs no pin — and whether the registration could not be
-	 *   attributed.
+	 * @returns {{wrapper: object|null, inFlight: boolean, ambiguous?: boolean}} The module to pin to (null
+	 *   for the host), whether any call of the store is in flight — with none, a host registration needs
+	 *   no pin — and whether the registration could not be attributed.
 	 * @private
 	 */
 	#registrationIdentity(store) {
 		const suspended = this.#suspendedFor(store);
 		const entered = this.#enteredFor(store);
 		const inFlight = SetMethods.size(suspended) > 0 || entered.length > 0;
-		const callerCeiling = store.callerCeiling ?? null;
 		if (store.__authoritativeWrapper) {
 			const identity = this.#authoritativeIdentity(store, null, null);
 			if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
-			return {
-				wrapper: identity.currentWrapper,
-				callerCeiling: identity.callerCeiling ?? callerCeiling,
-				ceiling: identity.ceiling ?? null,
-				inFlight
-			};
+			return { wrapper: identity.currentWrapper, ceiling: identity.ceiling ?? null, inFlight };
 		}
 		for (let index = entered.length - 1; index >= 0; index--) {
 			// A host callback a module's call set off registers as that call: what its code starts runs as far as the call may.
 			const by = startedBy(entered[index]);
-			if (by === null && isHostEntry(entered[index])) return { wrapper: null, inFlight, hostEntry: true };
+			if (by === null && isHostEntry(entered[index])) return { wrapper: null, inFlight };
 			if (entered[index] === UNATTRIBUTED_ENTRY) return { wrapper: null, inFlight, ambiguous: true };
 			if (by !== null) {
 				const identity = this.#recordIdentity(by, null, null);
 				if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
-				return {
-					wrapper: by.wrapper,
-					callerCeiling: identity.callerCeiling ?? callerCeiling,
-					ceiling: identity.ceiling ?? null,
-					inFlight
-				};
+				return { wrapper: by.wrapper, ceiling: identity.ceiling ?? null, inFlight, ...toldBy(by, identity) };
 			}
 			if (entered[index]) {
 				// Code a caller handed the entered call registers as that caller, under the call's ceiling (#597): the call
@@ -2167,10 +2169,10 @@ export class LiveContextManager {
 				const loading = entered[index].topLevel && identity.currentWrapper === entered[index].wrapper ? entered[index].loading : null;
 				return {
 					wrapper: entered[index].wrapper,
-					callerCeiling: identity.callerCeiling ?? callerCeiling,
 					ceiling: identity.ceiling ?? null,
 					inFlight,
-					loading
+					loading,
+					...toldBy(entered[index], identity)
 				};
 			}
 		}
@@ -2178,12 +2180,7 @@ export class LiveContextManager {
 			// The host's own code a module's call started registers as that call (after an `await`, as before it).
 			const identity = this.#restingIdentity(store);
 			if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
-			return {
-				wrapper: identity.currentWrapper ?? null,
-				callerCeiling: identity.callerCeiling ?? callerCeiling,
-				ceiling: identity.ceiling ?? null,
-				inFlight
-			};
+			return { wrapper: identity.currentWrapper ?? null, ceiling: identity.ceiling ?? null, inFlight, undecided: true };
 		}
 		const resolved = this.#resolveSuspendedFromStack(suspended);
 		// One of several calls, the stack not saying which, is no one call to pin to: left unpinned too.
@@ -2195,23 +2192,13 @@ export class LiveContextManager {
 			// No call in flight names the code: the host's own code a module's call started registers as that call.
 			const resting = this.#restingIdentity(store);
 			return resting.currentWrapper && !resting.unresolved
-				? {
-						wrapper: resting.currentWrapper,
-						callerCeiling: resting.callerCeiling ?? callerCeiling,
-						ceiling: resting.ceiling ?? null,
-						inFlight
-					}
+				? { wrapper: resting.currentWrapper, ceiling: resting.ceiling ?? null, inFlight, undecided: true }
 				: { wrapper: null, inFlight };
 		}
 		if (resolved.unattributed) return { wrapper: null, inFlight, ambiguous: true };
 		const identity = this.#entryIdentity(resolved);
 		if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
-		return {
-			wrapper: identity.currentWrapper ?? null,
-			callerCeiling: identity.callerCeiling ?? callerCeiling,
-			ceiling: identity.ceiling ?? null,
-			inFlight
-		};
+		return { wrapper: identity.currentWrapper ?? null, ceiling: identity.ceiling ?? null, inFlight };
 	}
 
 	/**
@@ -2664,7 +2651,11 @@ export class LiveContextManager {
 			// of, never one a sibling flow left in the active field — and who on it registered the callbacks.
 			const active = this.tryGetContext();
 			const store = active ? this.#flowStoreOf(active) : active;
-			const registration = store ? this.#registrationIdentity(store) : null;
+			// A registration through an emitter node's own registering method (`self.bus.on(...)`) was told before the node's
+			// call was entered (see `decideRegistrant`); any other is told here.
+			const running = this.#registering;
+			const node = running !== null && store && store.currentWrapper === running.node ? running : null;
+			const registration = node !== null ? node.registration : store ? this.#registrationIdentity(store) : null;
 			// Registered by a file's own top level while slothlet loads it (#726): pinned to the load, so what the file
 			// starts runs as the file's module, as the async runtime's store for the load has it.
 			if (!registration?.wrapper && SetMethods.size(this.#loads)) {
@@ -2681,7 +2672,8 @@ export class LiveContextManager {
 					});
 			}
 			if (!store) return listeners;
-			const { wrapper, ceiling, inFlight, ambiguous, loading } = registration;
+			let { wrapper, ceiling, inFlight, ambiguous } = registration;
+			const { loading } = registration;
 			if (loading)
 				return mapList(listeners, (listener) => {
 					if (typeof listener !== "function") return listener;
@@ -2691,7 +2683,15 @@ export class LiveContextManager {
 			// Registered by the host with nothing in flight: no identity to pin. Unattributable module code: not handed the
 			// host's standing either. Either way the callback still runs in the flow it was registered in, so it never
 			// sees the context of a run() / scope() flow open when it fires.
-			if (ambiguous || (!wrapper && !inFlight))
+			// Through a node the answer is who made the call: a module's, the host's, or no one's, which is left unpinned and
+			// without the host's standing, as an unattributable registration is.
+			const answer = node?.answer ?? null;
+			if (answer !== null) {
+				ambiguous = answer.kind === "unknown";
+				wrapper = answer.wrapper ?? null;
+				ceiling = answer.ceiling ?? null;
+			}
+			if (ambiguous || (answer === null && !wrapper && !inFlight))
 				return mapList(listeners, (listener) =>
 					typeof listener === "function"
 						? carryFlow(ambiguous ? listener : setOffListener(listener, store.instanceID), store, !ambiguous)
@@ -2699,45 +2699,20 @@ export class LiveContextManager {
 				);
 			// A call one module's code made into another inside a run: what it pins is that call's alone, and the host's code
 			// does not keep it (#1524; see scopeSource).
-			const callOfAnother = !!store.parentInstanceID && store.currentWrapper === wrapper && !hostKeepsMadeIn(store);
+			const callOfAnother =
+				!!store.parentInstanceID && (node !== null ? node.current : store.currentWrapper) === wrapper && !hostKeepsMadeIn(store);
 			// A resource made there by the code of another file than the call's (a callback the caller handed it) is that
 			// file's: its scope is kept for that file's code, and for the host's as the host keeps the run the code runs in
 			// (#1524; see makerOfResource).
 			const maker = callOfAnother && this.#pinSource !== null ? this.#makerOfResource(store) : null;
-			// What the listener runs for is recorded on the function the code registered, so what the emitter's
-			// `listeners()` hands back is held to the rules of the module that registered each listener (#700). When the
-			// registration went through an emitter node's own registering method (`self.bus.on(...)`), the module that made
-			// that call is the registrar, not the node the method belongs to: the listener is pinned to, and recorded for,
-			// that module, on both runtimes. The registering call is the innermost entered call, so the flow's caller
-			// field is the answer the registrar's question has: the same wrapper the caller identity would resolve, read
-			// off the store as a thunk, with no stack read at the registration — unless the code that made the call is the
-			// host's own, which the frames tell: the host's registration through the node stays the host's even where a
-			// module's call runs it (#1588).
-			let registrar = registrarOf(wrapper, () => store.callerWrapper);
-			if (registrar !== null && registrar !== undefined && registrar !== wrapper) {
-				// The frames name the code that made the registering call: no module's, so the host made it and the
-				// registration is the host's (#1588). Code the frames place on a module's file is that module's.
-				if (frameDefiner(store.instanceID) === null) registrar = null;
-			}
-			// Pinned as the registrar, the listener runs under the registrar's standing, not the node call's: its ceiling
-			// is the ceiling the registering call ran under. A registration through the node with no module behind it is
-			// the host's: the listener runs as the host (see HOST_ENTRY), under no ceiling, whoever sets it off, as the
-			// async runtime's corrected flow runs it (#1588) — a registration the resolving read found inside a host entry
-			// (a deferred call the host made applying) is the host's the same way. A registration no call accounts for
-			// keeps the host-callback pin: it runs as far as the call that sets it off may (#595).
-			const pinCeiling = registrar === wrapper ? (ceiling ?? null) : (registration.callerCeiling ?? null);
 			return mapList(listeners, (listener) => {
 				if (typeof listener !== "function") return listener;
-				recordRegisteredOwner(listener, registrar);
-				const pinnedListener = carryFlow(
-					wrapper !== null && registrar === null
-						? pinListener(listener, store.instanceID, null, null, HOST_ENTRY)
-						: registration.hostEntry === true && registrar === null
-							? pinListener(listener, store.instanceID, null, null, HOST_ENTRY)
-							: pinListener(listener, store.instanceID, registrar, pinCeiling),
-					store,
-					!registrar
-				);
+				// What the listener runs for is recorded on the function the code registered, so what the emitter's
+				// `listeners()` hands back is held to the rules of the module that registered each listener (#700).
+				recordRegisteredOwner(listener, wrapper);
+				// The host's through a node runs as the host whoever emits (see HOST_ENTRY).
+				const entry = answer !== null && !wrapper ? HOST_ENTRY : undefined;
+				const pinnedListener = carryFlow(pinListener(listener, store.instanceID, wrapper, ceiling ?? null, entry), store, !wrapper);
 				if (callOfAnother && this.#pinSource !== null && this.#pinSource !== false) {
 					this.#pinSource.hostKeeps = maker !== null ? maker.hostKeeps : false;
 					if (maker !== null) this.#pinSource.maker = maker;
@@ -2802,9 +2777,8 @@ export class LiveContextManager {
 		 * @param {string} instanceID - Instance it was registered on.
 		 * @param {object|null} wrapper - The module that registered it, or null for the host.
 		 * @param {object|null} ceiling - The call the registering code ran inside, when that call was not its own (#597).
-		 * @param {symbol} [entry] - The host's entry the callback runs under when no module registered it, where the
-		 *   registration says which one: the host's own (see HOST_ENTRY) for a registration the host made through an
-		 *   emitter node's own method, the call that sets it off (see HostCallback) where nothing says who will.
+		 * @param {symbol} [entry] - The host's entry a callback no module registered runs under, where the registration says
+		 *   which; otherwise the call that sets it off decides (see HostCallback).
 		 * @returns {Function} The pinned callback.
 		 */
 		const pinListener = (listener, instanceID, wrapper, ceiling, entry) => {
@@ -2823,7 +2797,11 @@ export class LiveContextManager {
 				// Same reason the pinned-hook and pin call sites pass it.
 				// A host registration made while calls were in flight runs as the host (#595): left unpinned
 				// it would be attributed, when it runs, to whichever call is then the only one suspended.
-				if (!wrapper)
+				if (!wrapper) {
+					// A listener the host registered through a node is entered as a call, as the async runtime enters it, so
+					// that a node registered as the listener is the listener's own call (see runtime_definerAt).
+					if (entry === HOST_ENTRY)
+						return liveContextManagerRef.runRegisteredAsHost(instanceID, enterCall, null, [null, listener, this, args], entry);
 					return liveContextManagerRef.runRegisteredAsHost(
 						instanceID,
 						listener,
@@ -2831,6 +2809,7 @@ export class LiveContextManager {
 						args,
 						entry ?? new HostCallback(liveContextManagerRef.#callRunning(instanceID))
 					);
+				}
 				// A promise the callback returns is the callback's own, handed back as it is (#597): followed to settle the
 				// call, never reacted to, so a rejection its code leaves unhandled is reported and one it handles is not.
 				return liveContextManagerRef.runInContext(
@@ -3467,6 +3446,81 @@ export class LiveContextManager {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * The registration through an emitter node's own registering method now running (see `decideRegistrant` in
+	 * `handlers/frame-placement`).
+	 * @type {{instanceID: string, answer: object, registration: object|null, current: object|null, node: object}|null}
+	 * @private
+	 */
+	#registering = null;
+
+	/**
+	 * A registering call's answer carried from a call queued on a node that had not loaded, for its application's
+	 * synchronous part (see {@link LiveContextManager#runCarrying}).
+	 * @type {object|null}
+	 * @private
+	 */
+	#carried = null;
+
+	/**
+	 * Who is making a registering call right now, read before the call is entered.
+	 * @param {string} instanceID - The instance.
+	 * @returns {{instanceID: string, answer: object, registration: object, current: object|null}|null} The registration,
+	 *   or null when the instance has no store.
+	 * @internal
+	 */
+	registrantAtCall(instanceID) {
+		const active = this.tryGetContext(instanceID);
+		const store = active ? this.#flowStoreOf(active) : MapMethods.get(this.instances, instanceID);
+		if (!store) return null;
+		const registration = this.#registrationIdentity(store);
+		const { wrapper, ceiling, ambiguous, maker, undecided } = registration;
+		const module = maker ?? wrapper;
+		const told = ambiguous
+			? { kind: "unknown" }
+			: module
+				? { kind: undecided ? "undecided" : "module", wrapper: module, ceiling: ceiling ?? null }
+				: { kind: "host" };
+		return { instanceID, answer: decideRegistrant(told, instanceID), registration, current: store.currentWrapper ?? null };
+	}
+
+	/**
+	 * Run the application of a call queued on a node that had not loaded, with who made it, read when it was made.
+	 * @param {object} registration - What {@link LiveContextManager#registrantAtCall} answered.
+	 * @param {Function} fn - The application.
+	 * @returns {*} What `fn` returns.
+	 * @internal
+	 */
+	runCarrying(registration, fn) {
+		const previous = this.#carried;
+		this.#carried = registration;
+		try {
+			return fn();
+		} finally {
+			this.#carried = previous;
+		}
+	}
+
+	/**
+	 * The registration the call of an emitter node's own registering method runs with.
+	 * @param {string} instanceID - The instance.
+	 * @param {object} node - The node's wrapper.
+	 * @param {object} store - The instance's store, before the call is entered.
+	 * @returns {object|null} The registration, or null when there is no flow to read.
+	 * @private
+	 */
+	#registrationFor(instanceID, node, store) {
+		const running = this.#registering;
+		let registration;
+		// A registering method Node calls from another (`once` calling `on`) is the same registration.
+		if (running !== null && store.currentWrapper === running.node) registration = running;
+		else if (this.#carried !== null && this.#carried.instanceID === instanceID) {
+			registration = this.#carried;
+			this.#carried = null;
+		} else registration = this.registrantAtCall(instanceID);
+		return registration === null ? null : { ...registration, node };
 	}
 
 	/**
@@ -4271,6 +4325,12 @@ export class LiveContextManager {
 		// Pin the store's resting identity before anything below can change the field it is read from.
 		this.#baselineFor(store);
 
+		// An emitter node's own registering method: who is making the call is read before it is entered.
+		const registering =
+			currentWrapper && !asHost && isRegisteringNode(currentWrapper)
+				? this.#registrationFor(targetInstanceID, currentWrapper, store)
+				: null;
+
 		// Set current instance (synchronous). The raw field is saved and restored, never the resolved one.
 		const previousInstanceID = this.#activeID;
 		const previousWrapper = store.currentWrapper;
@@ -4395,9 +4455,12 @@ export class LiveContextManager {
 		try {
 			let result;
 			this.#syncDepth++;
+			const previousRegistering = this.#registering;
+			if (registering !== null) this.#registering = registering;
 			try {
 				result = currentWrapper && !asHost ? enterCall(currentWrapper, fn, thisArg, args) : FunctionMethods.apply(fn, thisArg, args);
 			} finally {
+				this.#registering = previousRegistering;
 				this.#syncDepth--;
 				if (carriesAwaits) this.#activeID = previousInstanceID;
 				if (hostStores) this.#leaveHost(hostStores);

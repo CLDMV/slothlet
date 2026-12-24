@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T03:21:44-08:00 (1798111304)
+ *	@Last modified time: 2026-12-24T03:54:49-08:00 (1798113289)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,6 +34,26 @@ export function giveOwn() {
 	return async function ownListener() {
 		await read();
 	};
+}
+
+export function giveReader() {
+	return async function guestReader() {
+		try {
+			return await self.vault.box.get();
+		} catch (error) {
+			return error?.code ?? String(error);
+		}
+	};
+}
+
+export function giveQueue() {
+	return function guestQueue() {
+		queueMicrotask(self.vault.box.record);
+	};
+}
+
+export async function regNode(shape) {
+	await self.bus[shape].on("evt", self.vault.box.record);
 }
 
 export function viaHostCallback(callback) {
