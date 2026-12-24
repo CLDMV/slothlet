@@ -1529,12 +1529,12 @@ const ROOT_CLOSED_TARGETS = new WeakMap();
 function rootClosedSelfTarget(slothlet, target) {
 	let own = WeakMapMethods.get(ROOT_CLOSED_TARGETS, target);
 	if (own !== undefined) return own;
-	own =
-		typeof target === "function"
-			? function () {
-					return Reflect.apply(target, this, arguments);
-				}
-			: { __proto__: null };
+	// The copy is a bound function, not a plain `function`: a plain function carries its own `prototype` (writable,
+	// non-configurable), a member the root target may not hold — an arrow root's target holds none — and which a close
+	// never defines, so the closed form would list it and answer not frozen while the root is. A bound function carries
+	// none, and stays callable and constructable: the closed form's apply and construct run the file's own form, so the
+	// copy itself is never called or constructed (`this` of a call the language makes on it is not forwarded).
+	own = typeof target === "function" ? FunctionMethods.bind(target, null) : { __proto__: null };
 	for (let index = 0, keys = Reflect.ownKeys(target); index < keys.length; index++) {
 		const key = keys[index];
 		const held = Reflect.getOwnPropertyDescriptor(target, key);
