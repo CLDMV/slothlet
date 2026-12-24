@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T16:16:18-08:00 (1798071378)
+ *	@Last modified time: 2026-12-23T21:16:06-08:00 (1798089366)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -38,6 +38,8 @@ import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TORN, makeValues, reAdd, stateOf, takeDown } from "../../../../api_tests/api_test_2259_nested_setter/lib/values.mjs";
+import { CLOSED, closeDown, closedState, keyOf, makeClosed } from "../../../../api_tests/api_test_2259_nested_setter/lib/closed.mjs";
+import { both, restore } from "../../../../api_tests/api_test_2259_nested_setter/lib/both.mjs";
 
 const FIXTURE = path.resolve("api_tests/api_test_2259_nested_setter");
 const BASE = path.join(FIXTURE, "api");
@@ -715,3 +717,126 @@ describe.each(CONFIGS)(
 		});
 	}
 );
+
+describe.each(CONFIGS)("a hidden or symbol accessor deleted before its object was closed — $mode / $runtime", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		api = null;
+	});
+
+	const writers = {
+		host: (view, name) => {
+			view.closed[name][keyOf(name)] = 5;
+		},
+		module: (view, name) => view.closed.write(name, 5)
+	};
+
+	describe.each(BASIC)("permissions %s", (label) => {
+		const { permissions, deny } = PERMISSIONS[label];
+
+		describe.each(Object.keys(writers))("a %s write", (writer) => {
+			it.each([
+				["before the run", 1],
+				["before the run", 2],
+				["before the run", 3],
+				["after the run opened", 1],
+				["after the run opened", 2],
+				["after the run opened", 3]
+			])("is decided by the object as it was at the run's start, changed %s, %i deep", async (when, depth) => {
+				api = await slothlet({ base: BASE, mode, runtime, silent: true, ...(permissions ? { permissions } : {}) });
+				for (const name of CLOSED) await api.closed[name].store;
+				const each = async (view) => {
+					const answers = {};
+					for (const name of CLOSED) {
+						try {
+							await writers[writer](view, name);
+							answers[name] = "ok";
+						} catch (error) {
+							answers[name] = codeOf(error);
+						}
+					}
+					return answers;
+				};
+				let results;
+				if (when === "before the run") {
+					await api.closed.tear();
+					results = await nest(api, depth, each);
+				} else results = await afterOpen(api, depth, false, (host) => host.closed.tear(), each);
+
+				const values = makeClosed();
+				if (when === "before the run") closeDown(values);
+				const seen = snapshotOf(values);
+				if (when !== "before the run") closeDown(values);
+				const expected = {};
+				for (const name of CLOSED) {
+					if (deny && writer === "module") {
+						expected[name] = "PERMISSION_DENIED";
+						continue;
+					}
+					try {
+						seen[name][keyOf(name)] = 5;
+						expected[name] = "ok";
+					} catch (error) {
+						expected[name] = codeOf(error);
+					}
+				}
+				expect(results).toEqual(expected);
+				expect(await api.closed.raw()).toEqual(closedState(values));
+			});
+		});
+	});
+});
+
+describe.each(CONFIGS)("an object two files export, changed through one of them — $mode / $runtime", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		api = null;
+		restore();
+	});
+
+	const writers = {
+		host: (view) => {
+			view.both.m.me = 5;
+		},
+		module: (view) => view.closed.writeShared(5)
+	};
+
+	describe.each(BASIC)("permissions %s", (label) => {
+		const { permissions, deny } = PERMISSIONS[label];
+
+		describe.each(Object.keys(writers))("a %s write", (writer) => {
+			it.each(["remove", "store", "lock", "swap"].flatMap((change) => [1, 2, 3].map((depth) => [change, depth])))(
+				"is decided by the object as it was at the run's start, after `%s` on the other file, %i deep",
+				async (change, depth) => {
+					restore();
+					api = await slothlet({ base: BASE, mode, runtime, silent: true, ...(permissions ? { permissions } : {}) });
+					await api.both.m.held;
+					await api.both.n.held;
+					let result;
+					await afterOpen(
+						api,
+						depth,
+						false,
+						(host) => host.both.n[change](),
+						async (view) => {
+							try {
+								await writers[writer](view);
+								result = "ok";
+							} catch (error) {
+								result = codeOf(error);
+							}
+						}
+					);
+					// The twin: the setter the object held at the start runs; under a deny the module's write is refused.
+					const denied = deny && writer === "module";
+					expect(result).toBe(denied ? "PERMISSION_DENIED" : "ok");
+					expect(both.held).toBe(denied ? 1 : 15);
+				}
+			);
+		});
+	});
+});
