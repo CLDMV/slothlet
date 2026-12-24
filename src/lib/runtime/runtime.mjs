@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:41:25-08:00 (1797666085)
+ *	@Last modified time: 2026-12-24T13:07:00-08:00 (1798146420)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -61,6 +61,7 @@ import { internals as instanceImportsInternals } from "#helpers/instance-imports
 import * as asyncRuntimeModule from "#runtime/async";
 import * as liveRuntimeModule from "#runtime/live";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
+import { selfToJSONProxy } from "#helpers/self-tojson";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
@@ -319,7 +320,9 @@ const callableSelfTraps = {
 function makeCallableSelf(own = true) {
 	const target = runtime_selfShell(FunctionMethods.bind(function () {}));
 	if (own) WeakMapMethods.set(OWN_RUNTIME_SELVES, target, new Map());
-	return markSlothletProxy(delegateFront(target, callableSelfTraps, activeSelf));
+	const callable = markSlothletProxy(delegateFront(target, callableSelfTraps, activeSelf));
+	selfToJSONProxy(callable);
+	return callable;
 }
 
 /**
@@ -414,6 +417,9 @@ export const instance = Objects.freeze({
 
 // The runtime's own Proxies are slothlet's, never a module's (#597).
 for (const proxy of [objectSelf, callableSelf, context]) markSlothletProxy(proxy);
+// A `toJSON` of these forms may be grabbed, so the view route knows them (see self-tojson).
+selfToJSONProxy(objectSelf);
+selfToJSONProxy(callableSelf);
 
 // Each instance's files get the form of `self` its api root takes (#803).
 registerSelfForms(
