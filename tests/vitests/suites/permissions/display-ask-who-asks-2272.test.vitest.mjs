@@ -20,7 +20,8 @@
  * flow naming a caller. Both ask another node's inspect hook for what to show. The ask must be answered to the module
  * the member read names: with a rule denying the module the asked node, nothing readable, callable or writable comes
  * back, outside a run and inside one, on a plain node, on a Proxy node, on an array Proxy, on a node with a named
- * export beside the Proxy, and from a hook nested in its own Proxy's target. With no rule in the way the ask works.
+ * export beside the Proxy, and from a hook nested in its own Proxy's target. With no rule in the way the ask works:
+ * a write through the ask's answer never reaches the node, and the module's own write through `self` lands.
  * The module prints byte for byte as a plain twin prints. The rows run eager/lazy x async/live with permissions none,
  * off, disabled and on (precise, fast).
  * @module tests/vitests/suites/permissions/display-ask-who-asks-2272
@@ -64,6 +65,7 @@ function makeRowBase() {
 		writeFileSync(join(rowDir, "reader", `${route}.mjs`), readerModule(route));
 	}
 	writeFileSync(join(rowDir, "reader", "ownproxy.mjs"), ownProxyModule());
+	writeFileSync(join(rowDir, "reader", "askwrite.mjs"), askWriteModule());
 	return rowDir;
 }
 
@@ -150,6 +152,59 @@ export default new Proxy(
 `;
 }
 
+/**
+ * A reader whose module asks the vault's display hook from its own method and writes through the answer, beside the
+ * write through `self` and the member read the rows call directly.
+ * @returns {string} The module's source.
+ */
+function askWriteModule() {
+	return `import util from "node:util";
+import { self } from "@cldmv/slothlet/runtime";
+
+export default {
+	async askWrite() {
+		const out = { label: "askwrite", direct: "ok" };
+		try {
+			out.direct = self.vault.px.pub;
+		} catch (error) {
+			out.direct = error?.code ?? "threw";
+		}
+		let answer;
+		try {
+			answer = self.vault.px[util.inspect.custom](2, {}, util.inspect);
+		} catch (error) {
+			out.ask = error?.code ?? "threw";
+		}
+		if (out.ask === undefined && answer !== null && answer !== undefined) {
+			try {
+				answer.pub = "VIA_ANSWER";
+				out.wrote = true;
+			} catch {
+				out.wrote = false;
+			}
+		}
+		(globalThis.__ask2272 ??= []).push(out);
+		return out;
+	},
+	async writeSelf() {
+		try {
+			self.vault.px.pub = "VIA_SELF";
+			return "ok";
+		} catch (error) {
+			return error?.code ?? "threw";
+		}
+	},
+	async pub() {
+		try {
+			return self.vault.px.pub;
+		} catch (error) {
+			return error?.code ?? "threw";
+		}
+	}
+};
+`;
+}
+
 const RUNTIME_MODES = [
 	["async", "eager"],
 	["async", "lazy"],
@@ -210,6 +265,7 @@ describe.each(RUNTIME_MODES.flatMap(([runtime, mode]) => SETTINGS.map((setting) 
 			await api.reader.named;
 			await api.reader.ownproxy;
 			await api.reader.handed;
+			await api.reader.askwrite;
 			await api.vault.px;
 			await api.vault.named;
 			await api.vault.arr;
@@ -290,6 +346,22 @@ describe.each(RUNTIME_MODES.flatMap(([runtime, mode]) => SETTINGS.map((setting) 
 				const handed = probeOf("handed");
 				expect(handed.read).toBe("SECRET");
 				expect(handed.call).toBe("1");
+			});
+
+			it("a write through the ask's answer never reaches the node", async () => {
+				await make(false);
+				const out = await api.reader.askwrite.askWrite();
+				expect(out.wrote, "the ask's answer took the write").toBe(true);
+				expect(out.direct, "the ask ran with the module asking").toBe("SECRET");
+				expect(await api.reader.askwrite.pub(), "the module still reads the old value").toBe("SECRET");
+				expect(api.vault.px.pub, "the host still reads the old value").toBe("SECRET");
+			});
+
+			it("the module's own write through self lands", async () => {
+				await make(false);
+				expect(await api.reader.askwrite.writeSelf(), "the module's write through self is allowed").toBe("ok");
+				expect(await api.reader.askwrite.pub(), "the module reads the written value").toBe("VIA_SELF");
+				expect(api.vault.px.pub, "the host reads the written value").toBe("VIA_SELF");
 			});
 		} else {
 			it("with no rules the ask works, outside and inside a run", async () => {
