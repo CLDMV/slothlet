@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-23T20:43:24-08:00 (1798087404)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6091,8 +6091,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									// The module's object holds no accessor at the member anymore: the write is a plain data
 									// write, kept by the run below. A `{ proxy: true }` answer is decided the same way, as a
 									// guard: the impl is the module's own Proxy, whose members its own traps answer (#1394), and
-									// a run's write to such a member never reaches this branch (a probe of a Proxy reporting an
-									// accessor found it handed to the Proxy first).
+									// a run's write to such a member never reaches this branch: it is handed to the Proxy
+									// first.
 								} else {
 									const holder = nodeWrapperOf(effective);
 									if (holder !== null) assertOwnedWrite(holder, prop);

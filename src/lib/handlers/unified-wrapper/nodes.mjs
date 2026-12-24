@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T13:34:52-08:00 (1798061692)
+ *	@Last modified time: 2026-12-23T20:43:24-08:00 (1798087404)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -209,9 +209,9 @@ function accessorHeld(holder, prop) {
  * none there anymore (the accessor is gone, or a data member stands there now), as on the object the accessor was taken
  * from. `{ proxy: true }` for an impl whose own Proxy answers the key, which no descriptor can be asked of: the node
  * routes reads and writes through the Proxy itself (#1394), so the places that decide a write by this answer treat it
- * as no accessor to decide by, the way a deleted one is. A guard: no write reaches it that a probe found — a host
- * write and a run's write to a member whose Proxy reports an accessor are both handed to the Proxy's own traps before
- * a node's accessor is asked, in eager and lazy, async and live.
+ * as no accessor to decide by, the way a deleted one is. A guard: a host write and a run's write to a member whose
+ * Proxy reports an accessor are both handed to the Proxy's own traps before a node's accessor is asked, in eager and
+ * lazy, async and live.
  *
  * The module's own object is asked first: a node built from a copy of it (see `moduleObjectOf`) adopted its accessors
  * from the copy, and it is the object the module's own code deletes or replaces one on. A node whose impl is the
@@ -309,6 +309,43 @@ function accessorAtHolder(holder, prop) {
 function adoptedRecordOf(wrapper, key) {
 	const records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
 	return records === undefined ? undefined : MapMethods.get(records, key);
+}
+
+/**
+ * Drop the record of the accessor a wrapper adopted at a key, once the node's member was deleted or defined anew: what
+ * stands there after is the node's own, and the object the accessor came from decides nothing for it.
+ * @param {object} wrapper - The wrapper.
+ * @param {string|symbol} key - The member's key.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * dropAdoptedRecord(wrapper, "total");
+ */
+function dropAdoptedRecord(wrapper, key) {
+	const records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
+	if (records !== undefined) MapMethods.delete(records, key);
+}
+
+/**
+ * The accessor that stands now where a node took one from an object it doesn't front (a merge brought it), when the
+ * module replaced it there: a read then runs the getter the object holds now, as a write runs its setter (#1823).
+ * @param {object} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member's key.
+ * @param {PropertyDescriptor|undefined} own - The node's own descriptor there.
+ * @returns {PropertyDescriptor|null} The accessor, or null when the node's own still answers.
+ * @internal
+ *
+ * @example
+ * replacedAccessor(wrapper, "total", Object.getOwnPropertyDescriptor(wrapper, "total"));
+ */
+function replacedAccessor(wrapper, prop, own) {
+	if (own === undefined || "value" in own) return null;
+	const record = adoptedRecordOf(wrapper, prop);
+	if (record === undefined || (record.holder === undefined && record.from === wrapper.____slothletInternal.impl)) return null;
+	if (!isModuleAdoptedAccessor(wrapper, prop, own)) return null;
+	const live = implAccessorAt(wrapper, prop);
+	return live === null || live.proxy === true || live.descriptor.get === originalAccessor(own).get ? null : live.descriptor;
 }
 
 /**
@@ -648,8 +685,9 @@ const MODULE_ADOPTED_ACCESSORS = new WeakMap();
 
 /**
  * The nodes holding an accessor a merge took from another module's object, by instance: the file that object belongs to
- * does not list them (see `fileNodes`), and its code changes what they answer by.
- * @type {WeakMap<object, Set<WeakRef<object>>>}
+ * does not list them (see `fileNodes`), and its code changes what they answer by. `answers` keeps which of them each
+ * file's code can change (see {@link nodesMergedFrom}), until a node is noted or a noted node takes a new record.
+ * @type {WeakMap<object, {nodes: Set<WeakRef<object>>, noted: WeakSet<object>, answers: Map<string, WeakRef<object>[]>}>}
  * @private
  */
 const MERGED_ACCESSOR_NODES = new WeakMap();
@@ -665,16 +703,35 @@ const MERGED_ACCESSOR_NODES = new WeakMap();
  */
 function noteMergedAccessorNode(wrapper) {
 	const instance = wrapper.____slothlet;
-	let nodes = WeakMapMethods.get(MERGED_ACCESSOR_NODES, instance);
-	if (nodes === undefined) {
-		nodes = new Set();
-		WeakMapMethods.set(MERGED_ACCESSOR_NODES, instance, nodes);
+	let merged = WeakMapMethods.get(MERGED_ACCESSOR_NODES, instance);
+	if (merged === undefined) {
+		merged = { nodes: new Set(), noted: new WeakSet(), answers: new Map() };
+		WeakMapMethods.set(MERGED_ACCESSOR_NODES, instance, merged);
 	}
-	SetMethods.add(nodes, new WeakRef(wrapper));
+	if (!WeakSetMethods.has(merged.noted, wrapper)) {
+		WeakSetMethods.add(merged.noted, wrapper);
+		SetMethods.add(merged.nodes, new WeakRef(wrapper));
+	}
+	MapMethods.clear(merged.answers);
 }
 
 /**
- * The nodes of an instance holding an accessor a merge took from an object a file exports.
+ * Drop the answers kept per file when a noted node takes a new accessor record, or a new module object.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * forgetMergedAnswers(wrapper);
+ */
+function forgetMergedAnswers(wrapper) {
+	const merged = WeakMapMethods.get(MERGED_ACCESSOR_NODES, wrapper.____slothlet);
+	if (merged !== undefined && WeakSetMethods.has(merged.noted, wrapper)) MapMethods.clear(merged.answers);
+}
+
+/**
+ * The nodes of an instance holding an accessor a merge took from an object a file exports. The answer is kept per file,
+ * so a later call into a file costs one lookup.
  * @param {object} instance - The instance.
  * @param {string} filePath - The file.
  * @returns {object[]} The nodes' wrappers.
@@ -685,23 +742,36 @@ function noteMergedAccessorNode(wrapper) {
  */
 function nodesMergedFrom(instance, filePath) {
 	const found = [];
-	const nodes = WeakMapMethods.get(MERGED_ACCESSOR_NODES, instance);
+	const merged = WeakMapMethods.get(MERGED_ACCESSOR_NODES, instance);
 	const ownership = instance.handlers?.ownership;
-	if (nodes === undefined || !ownership) return found;
-	for (const reference of setValues(nodes)) {
+	if (merged === undefined || !ownership) return found;
+	const kept = MapMethods.get(merged.answers, filePath);
+	if (kept !== undefined) {
+		for (let index = 0; index < kept.length; index++) {
+			const wrapper = WeakRefMethods.deref(kept[index]);
+			if (wrapper !== undefined) listPush(found, wrapper);
+		}
+		return found;
+	}
+	const answer = [];
+	for (const reference of setValues(merged.nodes)) {
 		const wrapper = WeakRefMethods.deref(reference);
 		if (wrapper === undefined) {
-			SetMethods.delete(nodes, reference);
+			SetMethods.delete(merged.nodes, reference);
 			continue;
 		}
-		for (const entry of mapEntries(WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper))) {
-			const holder = entry[1].holder;
+		const records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
+		if (records === undefined) continue;
+		for (const entry of mapEntries(records)) {
+			const holder = entry[1].holder ?? wrapper.____slothletInternal.moduleObject ?? undefined;
 			if (holder === undefined) continue;
 			if (!ownership.resolveExportPath(filePath, holder) && !ownership.resolveMemberExportPaths(filePath, holder)) continue;
 			listPush(found, wrapper);
+			listPush(answer, reference);
 			break;
 		}
 	}
+	MapMethods.set(merged.answers, filePath, answer);
 	return found;
 }
 
@@ -757,13 +827,15 @@ function prototypeGiven(wrapper) {
  *   because the build put a named export of the file there.
  * @param {boolean} [binding=false] - With `prop`: null is answered for a member the object has never held either, one the node
  *   alone holds (a named export the file has beside an object default), which a read of what the node held must still list.
+ * @param {boolean} [replacing=false] - With `prop`: the member is being defined or deleted, so an accessor a merge brought
+ *   to it no longer keeps the member from this object.
  * @returns {object|null} The module's object, or null.
  * @private
  *
  * @example
  * moduleObjectOf(resolveWrapper(api.m.config)); // the `config` object m.mjs exports
  */
-function moduleObjectOf(wrapper, prop = undefined, binding = false) {
+function moduleObjectOf(wrapper, prop = undefined, binding = false, replacing = false) {
 	const internal = wrapper.____slothletInternal;
 	const object = internal.moduleObject;
 	if (object === null || object === undefined || object === internal.impl) return null;
@@ -773,7 +845,8 @@ function moduleObjectOf(wrapper, prop = undefined, binding = false) {
 	// default: the node holds it, and the module's object never does.
 	if (prop !== undefined) {
 		// An accessor a merge took from another module's object is not this object's member either, whatever it holds there.
-		const holder = adoptedRecordOf(wrapper, prop)?.holder;
+		// A definition or a delete ends that accessor on the node, so it reaches this object as before the merge.
+		const holder = replacing ? undefined : adoptedRecordOf(wrapper, prop)?.holder;
 		if (holder !== undefined && holder !== object) return null;
 		const origin = internal.memberExportPaths?.[prop];
 		if (Arrays.isArray(origin) && origin[0] !== "default" && !hasOwn(object, prop)) return null;
@@ -985,7 +1058,15 @@ function recordObjectCycleNode(wrapper, value) {
 function registerModuleObject(wrapper, object) {
 	moduleObjectKeys(object);
 	WeakMapMethods.set(MODULE_OBJECT_SEEN, wrapper, { object, members: moduleObjectMembers(object) });
-	WeakMapMethods.set(moduleObjectNodesOf(wrapper.____slothlet, true), object, wrapper);
+	forgetMergedAnswers(wrapper);
+	const nodes = moduleObjectNodesOf(wrapper.____slothlet, true);
+	// An object two files export is fronted by a node of each: a call into either file changes what both answer by.
+	const other = WeakMapMethods.get(nodes, object);
+	if (other !== undefined && other !== wrapper) {
+		noteMergedAccessorNode(other);
+		noteMergedAccessorNode(wrapper);
+	}
+	WeakMapMethods.set(nodes, object, wrapper);
 }
 
 /**
@@ -2286,9 +2367,12 @@ export function NodesLayer(Base) {
 				Base.define("nodes", {
 					valueOfFor,
 					implAccessorAt,
+					dropAdoptedRecord,
+					replacedAccessor,
 					accessorHolderOf,
 					heldAccessors,
 					noteMergedAccessorNode,
+					forgetMergedAnswers,
 					nodesMergedFrom,
 					viewAccessor,
 					standInApiPath,
