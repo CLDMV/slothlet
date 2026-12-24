@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-23T20:43:24-08:00 (1798087404)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -385,6 +385,8 @@ let reservedKeysOwn,
 	ADOPTED_ACCESSORS,
 	isModuleAdoptedAccessor,
 	implAccessorAt,
+	dropAdoptedRecord,
+	replacedAccessor,
 	isModuleStandIn,
 	moduleProxyRoute,
 	definesOnInstance,
@@ -1782,6 +1784,8 @@ export function TrapsLayer(Base) {
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					isModuleAdoptedAccessor = methods.nodes.isModuleAdoptedAccessor;
 					implAccessorAt = methods.nodes.implAccessorAt;
+					dropAdoptedRecord = methods.nodes.dropAdoptedRecord;
+					replacedAccessor = methods.nodes.replacedAccessor;
 					realClass = registered;
 					UnifiedWrapper = registered;
 					INSPECT_HOOKS = methods.values.INSPECT_HOOKS;
@@ -2755,10 +2759,15 @@ export function TrapsLayer(Base) {
 						// that receiver, as the language answers the same read of a plain object: the member lives on the
 						// wrapper, the read was made on the receiver.
 						const cachedDesc = Objects.getOwnPropertyDescriptor(wrapper, prop);
+						const replaced = replacedAccessor(wrapper, prop, cachedDesc);
 						const cached =
 							receiverIsForeign(wrapper, ____receiver) && cachedDesc !== undefined && typeof cachedDesc.get === "function"
 								? FunctionMethods.call(cachedDesc.get, ____receiver)
-								: wrapper[prop];
+								: replaced !== null
+									? typeof replaced.get === "function"
+										? wrapper.___runAccessor(replaced.get, wrapper.____slothletInternal.proxy ?? wrapper, [], false)
+										: undefined
+									: wrapper[prop];
 						// If it's a wrapper (proxy) with a primitive impl, return the unwrapped value
 						// This ensures live runtime gets the actual value, not the wrapper object
 						const _cachedWrapper = resolveWrapper(cached);
@@ -2854,10 +2863,15 @@ export function TrapsLayer(Base) {
 							// that receiver, as the language answers the same read of a plain object: the member lives on
 							// the wrapper, the read was made on the receiver.
 							const cachedDesc2 = Objects.getOwnPropertyDescriptor(wrapper, prop);
+							const replaced2 = replacedAccessor(wrapper, prop, cachedDesc2);
 							const cached =
 								receiverIsForeign(wrapper, ____receiver) && cachedDesc2 !== undefined && typeof cachedDesc2.get === "function"
 									? FunctionMethods.call(cachedDesc2.get, ____receiver)
-									: wrapper[prop];
+									: replaced2 !== null
+										? typeof replaced2.get === "function"
+											? wrapper.___runAccessor(replaced2.get, wrapper.____slothletInternal.proxy ?? wrapper, [], false)
+											: undefined
+										: wrapper[prop];
 							// If cached is a wrapper (proxy) in lazy mode that needs materialization, trigger it — never inside a
 							// `slothlet.node()` path resolution: its reads start no load (#1533).
 							const _cachedWrapper4 = resolveWrapper(cached);
@@ -4927,8 +4941,7 @@ export function TrapsLayer(Base) {
 								// stands there now): the write is a plain data write, as on the object, decided below. A
 								// `{ proxy: true }` answer is decided the same way, as a guard: the impl is the module's own
 								// Proxy, whose members its own traps answer (#1394), and a host write to such a member never
-								// reaches this branch (a probe of a Proxy reporting an accessor found it handed to the
-								// Proxy first).
+								// reaches this branch: it is handed to the Proxy first.
 							} else {
 								if (!ownAccessor.set) return false;
 								landed();
@@ -5403,7 +5416,9 @@ export function TrapsLayer(Base) {
 					// from the object does (#746); a member the object holds non-configurably stays, and so does the node's.
 					// The framework's own removals (a mount taken off the node) change only the node.
 					const moduleObject =
-						isInternal || MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper) ? null : moduleObjectOf(wrapper, prop);
+						isInternal || MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper)
+							? null
+							: moduleObjectOf(wrapper, prop, false, true);
 					if (moduleObject !== null && hasOwn(moduleObject, prop) && !Reflect.deleteProperty(moduleObject, prop)) return false;
 					// Remove from ____impl if it's an object, before anything is retired: the backing value may refuse (its own
 					// proxy, a frozen/sealed export #485), and the node then reports it the way the object itself would —
@@ -5459,6 +5474,7 @@ export function TrapsLayer(Base) {
 						if (descriptor?.configurable) {
 							delete wrapper[prop];
 						}
+						dropAdoptedRecord(wrapper, prop);
 					}
 
 					// A function impl's own fixed property (a function's `prototype`, a class's `prototype`) cannot
@@ -6141,7 +6157,8 @@ export function TrapsLayer(Base) {
 							}
 							// A node built from a copy of a module's own object defines the member on that object too, as the same
 							// definition of the object does (#746).
-							const moduleObject = MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper) ? null : moduleObjectOf(wrapper, prop);
+							const moduleObject =
+								MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper) ? null : moduleObjectOf(wrapper, prop, false, true);
 							// A class instance the node holds as it is takes the definition too, as a write through the node lands on it
 							// (#589): it then lists and serializes the member where it was made, as the instance defined on does (#971).
 							// An accessor is held as the node adopted it, so whoever reads it off the instance runs it as the node's module.
@@ -6167,6 +6184,7 @@ export function TrapsLayer(Base) {
 							const wasWritable = wasData && reportsWritable(wrapper, prop);
 							if (bindsTarget) Reflect.defineProperty(target, prop, shellDescriptor);
 							if (!Reflect.defineProperty(wrapper, prop, storeDescriptorOf(wrapper, prop, descriptor))) return false;
+							if ("value" in descriptor || "get" in descriptor || "set" in descriptor) dropAdoptedRecord(wrapper, prop);
 							// A deletion of the member queued for the load is behind this definition, which lands
 							// at once: the member ends as the defined one, as on the plain object (#653), and — a
 							// deletion having come before it — lists where the definition put it (#1249 review).
