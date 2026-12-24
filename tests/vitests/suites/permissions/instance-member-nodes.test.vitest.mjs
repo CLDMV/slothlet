@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T02:39:06-08:00 (1798108746)
+ *	@Last modified time: 2026-12-24T03:13:08-08:00 (1798110788)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -581,6 +581,17 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			await api.slothlet.shutdown();
 		});
 
+		it("a call deny on the holder withholds the proxied member's members from the JSON", async () => {
+			// Reading a member through a Proxy a node holds runs the module's traps, so it is checked as a call of
+			// that node (PERMISSIONS.md 359): the direct read of inner.a is refused, and a member a rule denies
+			// stays out of the JSON (PERMISSIONS.md 322) — the walk keeps no member its direct read refuses. The
+			// plain member beside it keeps its content.
+			const api = await boot(config, { rules: [{ caller: "user.**", target: "holder.**:call", effect: "deny" }] });
+			const got = await api.user.listedAndJsonAt(["holder", "data"]);
+			expect(JSON.parse(got.json)).toEqual({ inner: {}, plain: 1 });
+			await api.slothlet.shutdown();
+		});
+
 		it("a member a rule denies by name stays out of the listing and the JSON", async () => {
 			// What a member of a module's own Proxy holds is refused to a denied reader on every route (#1880): a
 			// member a rule denies stays out of the listing and the JSON (PERMISSIONS.md 322), so no denied reader
@@ -590,6 +601,44 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			const got = await api.user.listedAndJsonAt(["proxied"]);
 			expect(got.listed).not.toContain("box");
 			expect(JSON.parse(got.json)).not.toHaveProperty("box");
+			await api.slothlet.shutdown();
+		});
+
+		it.each([
+			["folder", shapes(["proxied"]).folder],
+			["folder alone", shapes(["proxied"])["folder alone"]],
+			["every call", shapes(["proxied"])["every call"]],
+			["locked", shapes(["proxied"]).locked]
+		])("a call deny on the node refuses its JSON, rules %s", async (ruleName, shape) => {
+			// A read through a Proxy a node holds runs the module's traps, so it is checked as a call of that node
+			// (PERMISSIONS.md 359): the walk JSON.stringify makes reads the node's members through it, so a shape
+			// that refuses the call refuses the walk.
+			const api = await boot(config, shape);
+			const node = await nodeAt(api, ["proxied"]);
+			let refused = "";
+			try {
+				JSON.stringify(node);
+			} catch (error) {
+				refused = error.constructor.name;
+			}
+			expect(refused).toBe("SlothletError");
+			await api.slothlet.shutdown();
+		});
+
+		it("a call deny on the node refuses its JSON walk under the wildcard deny", async () => {
+			// The walk reads the node's members through the module's own Proxy, so it is checked as a call of the
+			// node (PERMISSIONS.md 359): refused under `proxied.**`. The serializer itself is handed out as it is —
+			// reading `toJSON` answers a function — and the walk it starts is what refuses.
+			const api = await boot(config, shapes(["proxied"])["folder alone"]);
+			const node = await nodeAt(api, ["proxied"]);
+			expect(typeof node.toJSON).toBe("function");
+			let walkRefused = "";
+			try {
+				JSON.stringify(node);
+			} catch (error) {
+				walkRefused = error.constructor.name;
+			}
+			expect(walkRefused).toBe("SlothletError");
 			await api.slothlet.shutdown();
 		});
 	});
