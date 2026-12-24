@@ -8522,14 +8522,8 @@ export class ApiManager extends ComponentBase {
 		};
 		const carryValue = (value) => {
 			const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-			// A node written at runtime is carried as what was written, for the copy to make its own node of.
-			const impl = wrapper !== null ? (wrapper.____impl ?? value) : value;
-			// A layer's write state — the members it holds and hides — is mutable state inside the impl (#2017): a
-			// copy that shared the layer would answer the run's writes on the instance. The copy lays its own layer
-			// over the same value, holding what the copied layer held as of the carry, so a change made through the
-			// copy stays in the copy, as one made through any node of it does.
-			return isCompositionLayer(impl) ? copyForComposition(impl) : impl;
-		};
+			return wrapper !== null ? (wrapper.____impl ?? value) : value;
+		};;
 		const createdBy = (path) => {
 			// A member under a symbol key has no api path: no module is recorded as having created it.
 			if (path === null) return null;
@@ -8538,7 +8532,22 @@ export class ApiManager extends ComponentBase {
 				if (history[index].source === CREATED_SOURCE) return history[index].moduleID;
 			return null;
 		};
+		// The node a carried composition layer is held as (#2017): a layer is a Proxy, which wrap-on-set stores as it is, so
+		// written bare the copy's tree would hold no node at the mount, and none of a node's traps would answer there: the
+		// host's changes would not reach the instance, and the run's view would take the layer for a value of the run's own.
+		// It is held as the instance holds it, by a node over the layer, marked as assigned.
+		const layerNode = (target, key, value) => {
+			if (!isCompositionLayer(value)) return value;
+			const holder = resolveWrapper(target);
+			if (holder === null) return value;
+			const node = holder.___createChildWrapper(key, value);
+			const made = node === null || node === undefined ? null : resolveWrapper(node);
+			if (made === null) return value;
+			made.____slothletInternal.userAssigned = true;
+			return node;
+		};
 		const write = (target, key, value, path) => {
+			value = layerNode(target, key, value);
 			const before = runtimeMemberState(target, key);
 			try {
 				frameworkWrite(target, () => {
@@ -8579,7 +8588,7 @@ export class ApiManager extends ComponentBase {
 							enumerable: accessor.enumerable === true,
 							configurable: accessor.configurable !== false
 						}
-					: { __proto__: null, ...described, value };
+					: { __proto__: null, ...described, value: layerNode(target, key, value) };
 			try {
 				frameworkWrite(target, () => {
 					Reflect.defineProperty(target, key, descriptor);

@@ -6816,7 +6816,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				"writable" in descriptor ? descriptor.writable === true : before !== undefined && "value" in before && before.writable === true;
 			Reflect.defineProperty(shell, prop, {
 				__proto__: null,
-				value: "value" in descriptor ? readMember(prop, view) : before?.value,
+				value: "value" in descriptor ? descriptor.value : before?.value,
 				writable,
 				enumerable,
 				configurable: false
