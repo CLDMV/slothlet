@@ -82,7 +82,7 @@ import {
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 import { isSlothletProxy } from "#handlers/framework-internals";
-import { copySourceOf } from "#helpers/composition";
+import { copySourceOf, isCompositionLayer, layerUnderlying } from "#helpers/composition";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
@@ -728,6 +728,29 @@ function resultCodeAllowed(record, key) {
 }
 
 /**
+ * Whether a member of a serialized value is the module's own Proxy, directly or behind the wrapper, crossing,
+ * stand-in or composition layer the build put over it on the way out: the module's own Proxy is what the member is,
+ * and its traps are the module's code, so its members are decided by path like one (#1994). The plain
+ * {@link isModuleProxy} answers for the bare form; a member the build handed out through its own machinery — a node
+ * whose impl fronts one, a crossing or stand-in of one, a layer laid over either — is the same member handed out,
+ * and stays excluded where it is slothlet's own value over anything else.
+ * @param {*} value - The member.
+ * @returns {boolean} Whether the member is a module's own Proxy.
+ * @private
+ */
+function isModuleProxyMember(value) {
+	if (isModuleProxy(value)) return true;
+	const crossing = WeakMapMethods.get(CROSSINGS, value);
+	if (crossing !== undefined) return isModuleProxyMember(crossing.original);
+	const standIn = WeakMapMethods.get(STAND_IN_RECORDS, value);
+	if (standIn !== undefined) return isModuleProxyMember(standIn.original);
+	if (isCompositionLayer(value)) return isModuleProxyMember(layerUnderlying(value));
+	const wrapper = resolveWrapper(value);
+	const impl = wrapper === null || wrapper === undefined ? undefined : wrapper.____slothletInternal?.impl;
+	return impl !== null && impl !== undefined && isModuleProxy(impl);
+}
+
+/**
  * Whether a member a serialized value only inherits is there for the reader, found by descriptors with nothing of the
  * value run: a data member by the read of the member's path, an accessor — and a member behind a Proxy on the chain —
  * by the read of the member's path and the call of the object that holds it (see {@link resultCodeAllowed}).
@@ -739,7 +762,7 @@ function resultCodeAllowed(record, key) {
 function resultInheritedAllowed(record, key) {
 	let at = Reflect.getPrototypeOf(record.value);
 	for (let depth = 0; depth < 64 && at !== null && (typeof at === "object" || typeof at === "function"); depth++) {
-		if (isModuleProxy(at)) return resultCodeAllowed(record, key);
+		if (isModuleProxyMember(at)) return resultCodeAllowed(record, key);
 		const described = Reflect.getOwnPropertyDescriptor(at, key);
 		if (described !== undefined) return "value" in described ? resultDecision(record, key).allowed : resultCodeAllowed(record, key);
 		at = Reflect.getPrototypeOf(at);
@@ -809,11 +832,14 @@ function resultWithheld(record, key, inherited = false) {
 	}
 	if (!("value" in descriptor)) return !resultCodeAllowed(record, key);
 	const member = descriptor.value;
-	// A member that is a module's own Proxy is code to the view: its key is decided for the read of its path and the
-	// call of the object that holds it, before any trap of it runs, and what it holds is decided by path once the
-	// reader is handed it (see the view over it).
-	if (member !== null && typeof member === "object" && isModuleProxy(member) && resolveWrapper(member) === null)
-		return !resultCodeAllowed(record, key);
+	// A member that is a module's own Proxy is code to the view: its key is decided for the call of the object that
+	// holds it and the probe beneath it, before any trap of it runs. An exact deny on the Proxy's own path covers the
+	// path alone (#1994 own-path rule) — what the Proxy answers is decided fresh, member by member, once the reader
+	// is handed it (see the view over it).
+	if (member !== null && typeof member === "object" && isModuleProxyMember(member)) {
+		if (!resultDecision(record, key, { holder: true, operation: "call" }).allowed) return true;
+		return resultReadsNothingBeneath(record, key);
+	}
 	if (member !== null && typeof member === "object" && !isTerminalData(member) && resolveWrapper(member) === null)
 		return resultReadsNothingBeneath(record, key);
 	if (typeof member === "function") return false;
@@ -851,10 +877,13 @@ function resultEntry(record, key, entry) {
 	if (entry === null || (typeof entry !== "object" && typeof entry !== "function"))
 		return resultDecision(record, key).allowed ? entry : undefined;
 	if (resultNodeOf(entry) === null) {
-		// An entry that is a module's own Proxy is code like an accessor: decided for the read of the entry's path and
-		// the call of the collection that holds it, before any trap of it runs.
-		if (typeof entry === "object" && isModuleProxy(entry) && resolveWrapper(entry) === null)
-			return resultCodeAllowed(record, key) ? resultMember(record, key, entry) : undefined;
+		// An entry that is a module's own Proxy is code like an accessor: decided for the call of the collection that
+		// holds it and the probe beneath it (an exact deny on the Proxy's own path covers the path alone, #1994),
+		// before any trap of it runs.
+		if (typeof entry === "object" && isModuleProxyMember(entry)) {
+			if (!resultDecision(record, key, { holder: true, operation: "call" }).allowed) return undefined;
+			return resultReadsNothingBeneath(record, key) ? undefined : resultMember(record, key, entry);
+		}
 		if (typeof entry === "object" && !isTerminalData(entry) && resultReadsNothingBeneath(record, key)) return undefined;
 		if (isTerminalData(entry) && !resultDecision(record, key).allowed) return undefined;
 	}
@@ -943,7 +972,7 @@ function resultMember(record, key, member) {
 	}
 	// A module's own Proxy is decided by path, member by member, once the reader is handed the view over it: its kind
 	// is left unread, since reading it would run its traps before any key is decided.
-	const isProxyMember = isModuleProxy(member);
+	const isProxyMember = isModuleProxyMember(member);
 	const kind = isProxyMember ? null : dataKind(member);
 	if (!isProxyMember && kind !== "map" && kind !== "set" && (isTerminalData(member) || kind !== null)) return member;
 	// A cycle closes on the view of the ancestor holding the same object.
@@ -983,7 +1012,7 @@ function resultView(wrapper, value, path, made, kept, parent = null) {
 	// A module's own Proxy the view stands over: every one of its keys is decided by path before Get runs (see the
 	// `get` trap), so no descriptor of it is read and no trap of it runs before a key is decided. Its kind is left
 	// unread as well: a Proxy is decided by path, member by member, not by the kind its traps would report.
-	const proxy = isModuleProxy(value);
+	const proxy = isModuleProxyMember(value);
 	const kind = proxy ? null : dataKind(behindResultView(value));
 	const walked = WeakMapMethods.get(WALK_SHAPES, value);
 	const record = {
@@ -4826,6 +4855,7 @@ export function MembraneLayer(Base) {
 		class Membrane extends Base {
 			static {
 				Base.define("membrane", {
+					isModuleProxyMember,
 					reconcileMade,
 					runMirrored,
 					INSPECT_CUSTOM,
