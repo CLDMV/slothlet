@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T21:00:09-08:00 (1798088409)
+ *	@Last modified time: 2026-12-23T21:25:06-08:00 (1798089906)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1209,14 +1209,17 @@ export function MaterializeLayer(Base) {
 
 				// A class instance is not adopted (#589), so it is intact too. Rebuilding it as a plain object
 				// would drop its prototype, and with it the methods and getters the instance answers.
-				// What a run wrote on one in a tree of its own is held by the node, not by the module's instance: serialized,
-				// a copy with the instance's prototype holds it over the instance's own members.
+				// What a run wrote on one in a tree of its own, or deleted from it, is held by the node, not by the module's
+				// instance: serialized, a copy with the instance's prototype holds what the node lists, over the instance's members.
 				if (isClassInstance(impl)) {
-					const extractFullImpl_written =
-						readMember === null || typeof impl.toJSON === "function"
-							? []
-							: filterList(Objects.keys(wrapper), (key) => !SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key));
-					if (extractFullImpl_written.length === 0) return impl;
+					const extractFullImpl_fromNode = readMember !== null && typeof impl.toJSON !== "function";
+					const extractFullImpl_written = extractFullImpl_fromNode
+						? filterList(Objects.keys(wrapper), (key) => !SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key))
+						: [];
+					const extractFullImpl_own = Objects.keys(impl);
+					const extractFullImpl_listed = extractFullImpl_fromNode ? Objects.keys(wrapper.___createProxy()) : extractFullImpl_own;
+					const extractFullImpl_kept = filterList(extractFullImpl_own, (key) => ArrayMethods.includes(extractFullImpl_listed, key));
+					if (extractFullImpl_written.length === 0 && extractFullImpl_kept.length === extractFullImpl_own.length) return impl;
 					const extractFullImpl_instance = Objects.create(Reflect.getPrototypeOf(impl));
 					const extractFullImpl_put = (key, value) =>
 						Objects.defineProperty(extractFullImpl_instance, key, {
@@ -1226,8 +1229,8 @@ export function MaterializeLayer(Base) {
 							enumerable: true,
 							configurable: true
 						});
-					for (let ofIndex = 0, ofList = Objects.keys(impl); ofIndex < ofList.length; ofIndex++)
-						extractFullImpl_put(ofList[ofIndex], impl[ofList[ofIndex]]);
+					for (let ofIndex = 0; ofIndex < extractFullImpl_kept.length; ofIndex++)
+						extractFullImpl_put(extractFullImpl_kept[ofIndex], impl[extractFullImpl_kept[ofIndex]]);
 					for (let ofIndex = 0; ofIndex < extractFullImpl_written.length; ofIndex++) {
 						const held = wrapper[extractFullImpl_written[ofIndex]];
 						const child = resolveWrapper(held);
