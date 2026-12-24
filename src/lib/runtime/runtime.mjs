@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:41:25-08:00 (1797666085)
+ *	@Last modified time: 2026-12-23T22:52:03-08:00 (1798095123)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -60,6 +60,7 @@ import { internals as instanceImportsInternals } from "#helpers/instance-imports
 // only inside the functions below, so the import order between them and this file does not matter.
 import * as asyncRuntimeModule from "#runtime/async";
 import * as liveRuntimeModule from "#runtime/live";
+import { describeFixedPrototype, holdsPrototypeFixed, refusesPrototypeDefinition } from "#helpers/fixed-prototype";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -185,26 +186,9 @@ const selfTraps = {
 		// A function root's `prototype` (writable, not configurable) is held fixed by the target of a form made for one
 		// instance, from the first description, and is described so (#1656). Its value is never read from the target. The
 		// form the host's code shares is never given one, and a class root's `prototype` is described as a class node's is.
-		if (prop === "prototype") {
-			const held = Reflect.getOwnPropertyDescriptor(target, prop);
-			if (
-				desc &&
-				"value" in desc &&
-				desc.configurable === false &&
-				desc.writable === true &&
-				WeakMapMethods.has(OWN_RUNTIME_SELVES, target)
-			) {
-				if (!held && Reflect.isExtensible(target)) {
-					Reflect.defineProperty(target, prop, {
-						__proto__: null,
-						value: undefined,
-						writable: true,
-						enumerable: false,
-						configurable: false
-					});
-				}
-				if (Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false) return desc;
-			} else if (!desc && held && held.configurable === false) return held;
+		if (prop === "prototype" && (holdsPrototypeFixed(target) || WeakMapMethods.has(OWN_RUNTIME_SELVES, target))) {
+			const described = describeFixedPrototype(target, desc, desc?.configurable === false && desc.writable === true);
+			if (described !== null) return described;
 		}
 		// If the property exists, return a descriptor that's always configurable
 		// to avoid proxy invariant violations (since the proxy target is an empty object)
@@ -219,6 +203,7 @@ const selfTraps = {
 		return Reflect.deleteProperty(selfFor(target, getCurrentRuntime()), prop);
 	},
 	defineProperty(target, prop, descriptor) {
+		if (refusesPrototypeDefinition(target, prop, descriptor)) return false;
 		return Reflect.defineProperty(selfFor(target, getCurrentRuntime()), prop, descriptor);
 	},
 	setPrototypeOf(target, proto) {
