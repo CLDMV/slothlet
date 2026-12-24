@@ -448,6 +448,35 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			expect(await api.user.readAt(layout.node, "box", "s")).toEqual(before);
 		});
 
+		// A deny naming a data member's path exactly covers what the member holds before the member's node is made and
+		// after: the member is the data member its node is classified as once made, so the window's answer stands — a
+		// route that materializes the node without a read of it (the module's own listing, a description) never loosens
+		// the coverage (#1437).
+		it("a deny of a data member's read keeps covering beneath once its node is made", async () => {
+			const api = await boot(config, shapes(layout.node)["member read"]);
+			const before = await api.user.readAt(layout.node, "box", "s");
+			await api.user.listAt(layout.node);
+			const afterListed = await api.user.readAt(layout.node, "box", "s");
+			await api.user.describeAt(layout.node, "box");
+			const afterDescribed = await api.user.readAt(layout.node, "box", "s");
+			expect(afterListed).toEqual(before);
+			expect(afterDescribed).toEqual(before);
+		});
+
+		it("a deny of a held data member's read keeps covering beneath once its node is made", async () => {
+			const path = layout.node.join(".");
+			const api = await boot(config, {
+				rules: [{ caller: "user.**", target: `${path}.nested:read`, effect: "deny" }]
+			});
+			const before = await api.user.readAt(layout.node, "nested", "in");
+			await api.user.listAt(layout.node);
+			const afterListed = await api.user.readAt(layout.node, "nested", "in");
+			await api.user.describeAt(layout.node, "nested");
+			const afterDescribed = await api.user.readAt(layout.node, "nested", "in");
+			expect(afterListed).toEqual(before);
+			expect(afterDescribed).toEqual(before);
+		});
+
 		if (config.mode === "lazy") {
 			it("the first read of the unloaded lazy folder answers as the control's", async () => {
 				const control = await boot(config);
