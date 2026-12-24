@@ -1162,6 +1162,12 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		descriptor = { __proto__: null, ...descriptor, value: heldValueNamed(unwrapStoredView(descriptor.value), fixedCurrent) };
 		value = descriptor.value;
 	}
+	// A node a delete or a removal took off the tree stands for nothing: storing it at the root is refused, as a node's trap
+	// refuses it. A fresh value at the key works, and the build's and the framework's own writes are not a put-back.
+	if (!isOwnRootWrite(slothlet) && op !== "delete") {
+		const incoming = op === "set" ? value : "value" in descriptor ? descriptor.value : undefined;
+		slothlet.handlers.apiManager.refuseRetiredPutBack(incoming);
+	}
 	// 3. What the language refuses: a key only the target holds (its inspect hook) is the target's own; a closed root takes
 	// no new key.
 	if (op === "define" && !hasOwn(api, prop) && hasOwn(target, prop)) return Reflect.defineProperty(target, prop, descriptor);
@@ -1330,8 +1336,16 @@ function deleteRootMember(slothlet, target, api, prop) {
 	if (runSink !== null) return runSink({ op: "delete" });
 	const held = Objects.hasOwn(api, prop);
 	const own = isOwnRootWrite(slothlet);
+	// The member the root held, read by descriptor so an accessor's getter never runs on the way out.
+	const heldDescriptor = held && !own && typeof prop === "string" ? Reflect.getOwnPropertyDescriptor(api, prop) : undefined;
 	if (!Reflect.deleteProperty(api, prop)) return false;
 	noteRootWrite(slothlet, api, prop, false);
+	// The node a delete by code took off the root is retired as remove() retires it, once the delete has gone through; the
+	// build's and the framework's own deletes retire nothing here (see ApiManager#retireDeleted).
+	if (heldDescriptor !== undefined && "value" in heldDescriptor) {
+		const taken = resolveWrapper(heldDescriptor.value);
+		if (taken !== null) slothlet.handlers.apiManager.retireDeleted(taken, prop);
+	}
 	// A member deleted drops the record of it when it was one module code created (see ApiManager#forgetCreated; #1483),
 	// whoever deleted it — a module, a root view's reader, the host — as a delete through a node's own trap does: nothing
 	// is left to own, so a module no longer reads what someone else puts where its creation was, and whoever creates the

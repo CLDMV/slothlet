@@ -2265,6 +2265,99 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Retire a node a removal or a delete took off the tree: the steps `remove()` takes after the member is gone. The
+	 * node is invalid for good, it and the nodes under it are marked removed (see {@link ApiManager#isRemovedCaller}), its
+	 * value and members are dropped and it counts as unloaded.
+	 * @param {object} wrapper - The node's wrapper.
+	 * @returns {void}
+	 * @private
+	 */
+	#retireNode(wrapper) {
+		// Permanently invalidate — checked by ___materialize()'s own `invalid` guard (both
+		// before starting and again after its async work resolves) so a still-in-flight
+		// loader.materialize: true materialization on this now-removed wrapper can't apply
+		// its result later. Without this, a later impl:changed from that stale materialization
+		// would be silently accepted if the same moduleID is re-added before it resolves — the
+		// re-add's own clearUnregistered() call lifts the ownership-level stale-registration
+		// guard, but nothing here previously stopped the wrapper itself from finishing (#372/
+		// #373 review, suppressed finding).
+		wrapper.____slothletInternal.invalid = true;
+		// The removed node and every node under it are gone: code they made, a function handed out among it, has
+		// no standing left (#625), as a removed module's has none.
+		this.#markRemovedSubtree(wrapper);
+		// Set impl to null to prevent stale access
+		if (wrapper.____slothletInternal.impl !== undefined) {
+			wrapper.____slothletInternal.impl = null;
+			// What the node held is dropped: an adopted function's provenance goes with it (#1159).
+			wrapper.____slothletInternal.adoptedCallableFrom = null;
+		}
+		// Clear children from wrapper to release references
+		const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
+		for (let ofIndex = 0, ofList = childKeys; ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			delete wrapper[key];
+		}
+		// Mark as un-materialized so it won't try to access null impl
+		// wrapper.____slothletInternal.state is always populated; the FALSE branch is unreachable.
+		/* v8 ignore else */
+		if (wrapper.____slothletInternal.state) {
+			wrapper.____slothletInternal.state.materialized = false;
+			wrapper.____slothletInternal.state.inFlight = false;
+		}
+	}
+
+	/**
+	 * Retire the node a delete by code took off the tree, as `remove()` retires the node it takes off: its records are
+	 * released, it is marked removed with the nodes under it and then invalidated, so a reference held to it reads as
+	 * after a removal and storing it back is refused. Called once the delete has succeeded, for a delete that is neither
+	 * the framework's nor a build's nor a run's own. A node stored at the path from another one (an alias, whose own api
+	 * path is another) is left whole: the delete took only the member that held it.
+	 * Does not emit `impl:removed`, clear user metadata or prune parents: those are the removal's own.
+	 *
+	 * @param {object} wrapper - The deleted node's wrapper.
+	 * @param {string} atPath - The api path the member was deleted from.
+	 * @returns {boolean} Whether the node was retired (false for an alias).
+	 * @internal
+	 *
+	 * @example
+	 * apiManager.retireDeleted(resolveWrapper(removedMember), "a.x");
+	 */
+	retireDeleted(wrapper, atPath) {
+		if (String(wrapper.____slothletInternal.apiPath ?? "") !== atPath) return false;
+		// The functions captured for routines at and under the path go as remove() lets them go: it invalidates them, so
+		// one taken off the node earlier answers as it does after a removal.
+		const owner = this.slothlet.handlers.ownership?.getCurrentOwner(atPath)?.moduleID;
+		if (owner !== undefined) this.slothlet.handlers.routineManager?.pruneSubtree?.(atPath, owner);
+		releaseReplacedSubtree(wrapper);
+		// As the removal retires it, first: the members under it are still on it, so they are marked with it.
+		this.#retireNode(wrapper);
+		// Then what a delete has always let go of: its file references, its lazy count and the changes queued for it.
+		wrapper.___invalidate();
+		return true;
+	}
+
+	/**
+	 * Refuse storing a node a delete or a removal took off the tree: it stands for nothing, so no member of the api may
+	 * hold it as its own. A fresh value at the key is stored as any value is, and a node a reload replaced is not a
+	 * removed one. Anything stored inside a new container is not looked into: it reads as the removed node reads.
+	 *
+	 * @param {*} value - The value about to be stored, a view `self` handed out already unwrapped to its node.
+	 * @param {object|null} [holder] - The node the value is stored on, which may hold itself.
+	 * @returns {void}
+	 * @throws {SlothletError} RETIRED_NODE_PUT_BACK when the value is a removed node.
+	 * @internal
+	 *
+	 * @example
+	 * apiManager.refuseRetiredPutBack(value, wrapper);
+	 */
+	refuseRetiredPutBack(value, holder = null) {
+		if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
+		const node = resolveWrapper(value);
+		if (node === null || node === holder || node.____slothletInternal.removed !== true) return;
+		throw new this.SlothletError("RETIRED_NODE_PUT_BACK", { path: segmentsOf(node.____slothletInternal.apiPath) });
+	}
+
+	/**
 	 * Mark a removed node and every node under it as removed (#625; see {@link ApiManager#isRemovedCaller}). Members are
 	 * read by descriptor, so no module's getter runs.
 	 * @param {object} wrapper - The removed node's wrapper.
@@ -3556,37 +3649,7 @@ export class ApiManager extends ComponentBase {
 			// A version dispatcher removed with the last version is not a wrapper.
 			if (resolveWrapper(removedImpl)) {
 				const wrapper = resolveWrapper(removedImpl);
-				// Permanently invalidate — checked by ___materialize()'s own `invalid` guard (both
-				// before starting and again after its async work resolves) so a still-in-flight
-				// loader.materialize: true materialization on this now-removed wrapper can't apply
-				// its result later. Without this, a later impl:changed from that stale materialization
-				// would be silently accepted if the same moduleID is re-added before it resolves — the
-				// re-add's own clearUnregistered() call lifts the ownership-level stale-registration
-				// guard, but nothing here previously stopped the wrapper itself from finishing (#372/
-				// #373 review, suppressed finding).
-				wrapper.____slothletInternal.invalid = true;
-				// The removed node and every node under it are gone: code they made, a function handed out among it, has
-				// no standing left (#625), as a removed module's has none.
-				this.#markRemovedSubtree(wrapper);
-				// Set impl to null to prevent stale access
-				if (wrapper.____slothletInternal.impl !== undefined) {
-					wrapper.____slothletInternal.impl = null;
-					// What the node held is dropped: an adopted function's provenance goes with it (#1159).
-					wrapper.____slothletInternal.adoptedCallableFrom = null;
-				}
-				// Clear children from wrapper to release references
-				const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
-				for (let ofIndex = 0, ofList = childKeys; ofIndex < ofList.length; ofIndex++) {
-					const key = ofList[ofIndex];
-					delete wrapper[key];
-				}
-				// Mark as un-materialized so it won't try to access null impl
-				// wrapper.____slothletInternal.state is always populated; the FALSE branch is unreachable.
-				/* v8 ignore else */
-				if (wrapper.____slothletInternal.state) {
-					wrapper.____slothletInternal.state.materialized = false;
-					wrapper.____slothletInternal.state.inFlight = false;
-				}
+				this.#retireNode(wrapper);
 			}
 		}
 
