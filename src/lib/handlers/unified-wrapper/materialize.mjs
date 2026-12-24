@@ -2821,9 +2821,12 @@ export function MaterializeLayer(Base) {
 						if (!Reflect.defineProperty(this, key, descriptor)) return;
 						// A placed member is findable by the next capture in exactly one way: one the record carries a
 						// built state for is noted again below, and is judged against that state; one it carries none for
-						// is an assigned key, whichever map it came from (#1132).
-						if (from === kept.own || kept.built == null || !MapMethods.has(kept.built, key))
+						// is an assigned key noted with absence, whichever map it came from — the next capture then asks
+						// the module itself, and a delete takes the note off (#1132).
+						if (from === kept.own || kept.built == null || !MapMethods.has(kept.built, key)) {
 							SetMethods.add((internal.userAssignedKeys ??= new Set()), key);
+							noteRuntimeChange(this, key, undefined);
+						}
 						if (SetMethods.has(kept.after, key)) SetMethods.add((internal.writtenAfterDelete ??= new Set()), key);
 					}
 					MapMethods.delete(from, key);
