@@ -24,7 +24,7 @@
 // Proxy-detection API, so isProxy returns false — slothlet's OWN wrappers are detected via
 // resolveWrapper(), so only arbitrary USER proxies (rare in browser) lose detection.
 
-import { holdImpl } from "#helpers/structure-close";
+import { holdImpl, bindNodeResolver } from "#helpers/structure-close";
 import { isNode, util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { isCompositionLayer, layerUnderlying, internals as compositionInternals } from "#helpers/composition";
 import { SlothletError } from "#errors";
@@ -1902,6 +1902,9 @@ function resolveWrapper(value) {
 	if (UnifiedWrapper.____isWrapperInstance(value) && value.____slothletInternal != null) return value;
 	return null;
 }
+
+// A node stored on another node is told from a value of its own here, for the closing rules (#1464).
+bindNodeResolver((value) => resolveWrapper(unwrapSelfView(value)));
 
 /**
  * Whether `value` is, or is a node fronting, a Proxy whose traps are a module's code: a module's

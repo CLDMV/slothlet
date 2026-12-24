@@ -88,7 +88,7 @@
 // component-init path (_initializeComponents) touches fs/path/url; browser mode uses
 // _initializeComponentsBrowser.
 import { isNode, fs, fsp, path, url, createRequire, AsyncLocalStorage } from "#helpers/platform";
-import { allowStructureClose } from "#helpers/structure-close";
+import { allowStructureClose, closeKindOfInternal } from "#helpers/structure-close";
 import { internals as contextInternals } from "#factories/context";
 import { warnIfCoverageWithoutImporter } from "#processors/loader";
 import { SlothletError, SlothletWarning } from "#errors";
@@ -1443,7 +1443,13 @@ class Slothlet {
 					// Where the value sits in its file's module namespace (#484), resolved by the wrapper.
 					exportPath: data.exportPath ?? null,
 					memberExportPaths: data.memberExportPaths ?? null,
-					collisionMode: collisionMode
+					collisionMode: collisionMode,
+					// What an inline add holds has no file to read an export path from, so the raw value does not say what a
+					// function in it is: the node it was placed as does (#1464).
+					kind:
+						typeof data.filePath === "string" && StringMethods.startsWith(data.filePath, "synthetic:")
+							? closeKindOfInternal(resolveWrapper(data.____wrapperRef)?.____slothletInternal, data.____wrapperRef)
+							: null
 				});
 				// #398: ownership has now decided placement — surface the PUBLIC, post-placement
 				// impl:created to consumers, but ONLY for the contribution that actually won this path.
