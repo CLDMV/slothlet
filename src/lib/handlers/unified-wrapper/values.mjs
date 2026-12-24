@@ -170,6 +170,7 @@ let trustedRootOwn,
 	searchDepth,
 	searchBudget,
 	nodeAtPath,
+	moduleProxyMember,
 	prototypeHandleOf,
 	CROSSINGS,
 	CROSSING_ORIGINS,
@@ -1690,9 +1691,36 @@ function isDataMemberAt(slothlet, apiPath) {
 		if (held.isCallable || held.impl === null || typeof held.impl !== "object" || isTerminalData(held.impl)) return false;
 	}
 	const segments = splitText(String(apiPath), ".");
+	// A member of a module's data that is the module's own Proxy is the module's own state, not data the holder
+	// covers: an exact deny on the Proxy's own path covers the path alone (#1994 own-path rule), and what the Proxy
+	// answers beneath it is decided fresh, member by member.
+	if (isModuleProxyMemberAt(slothlet, segments)) return false;
 	for (let length = segments.length - 1; length >= 1; length--) {
 		const above = nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, length), "."));
 		if (above !== null && holdsAssignedData(above)) return true;
+	}
+	return false;
+}
+
+/**
+ * Whether the member of a module's data a path names is the module's own Proxy, found by descriptors with nothing of
+ * the value run: the deepest node whose impl holds the member by descriptor, and that member a module's own Proxy
+ * (see {@link isModuleProxy}).
+ * @param {object} slothlet - The instance.
+ * @param {string[]} segments - The path's segments.
+ * @returns {boolean} Whether the member there is a module's own Proxy.
+ * @private
+ */
+function isModuleProxyMemberAt(slothlet, segments) {
+	for (let length = segments.length - 1; length >= 1; length--) {
+		const above = nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, length), "."));
+		if (above === null) continue;
+		const held = above.____slothletInternal;
+		if (held.impl === null || typeof held.impl !== "object" || isTerminalData(held.impl)) return false;
+		const described = Reflect.getOwnPropertyDescriptor(held.impl, segments[length]);
+		if (described === undefined || !("value" in described)) return false;
+		const member = described.value;
+		return member !== null && typeof member === "object" && moduleProxyMember(member);
 	}
 	return false;
 }
@@ -4360,6 +4388,7 @@ export function ValuesLayer(Base) {
 					functionOf = methods.function.of;
 					SELF_MEMBER_VIEWS = methods.views.SELF_MEMBER_VIEWS;
 					SELF_VIEW_NODES = methods.views.SELF_VIEW_NODES;
+					moduleProxyMember = methods.membrane.isModuleProxyMember;
 					CROSSING_ORIGINS = methods.membrane.CROSSING_ORIGINS;
 					CROSSINGS = methods.membrane.CROSSINGS;
 					INBOUND_VIEWS = methods.membrane.INBOUND_VIEWS;
