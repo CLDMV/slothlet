@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T12:51:21-08:00 (1798059081)
+ *	@Last modified time: 2026-12-23T19:31:07-08:00 (1798083067)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -119,7 +119,7 @@ let trustedRootOwn,
 	isClassInstance,
 	resolveWrapper,
 	registerProxy,
-	captureNode,
+	captureFile,
 	runTreeHides,
 	heldMemberDescriptor,
 	memberUnchanged,
@@ -376,7 +376,7 @@ function checkpointLoaded(wrapper) {
 		SetMethods.add(seen, node);
 		const internal = node.____slothletInternal;
 		if (internal.invalid || (internal.mode === "lazy" && !internal.state.materialized)) return;
-		beforeChange(domain, node, captureNode);
+		beforeChange(domain, node, captureFile);
 		checkpointNodeBuiltins(domain, node);
 		checkpointNodePrototypes(domain, node);
 		const keys = Reflect.ownKeys(node);
@@ -955,7 +955,7 @@ export function MaterializeLayer(Base) {
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					wrapperDebugEnabled = methods.wrapper.debugEnabled;
 					registerProxy = methods.values.registerProxy;
-					captureNode = methods.run.captureNode;
+					captureFile = methods.run.captureFile;
 					runTreeHides = methods.run.treeHides;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					memberUnchanged = methods.traps.memberUnchanged;

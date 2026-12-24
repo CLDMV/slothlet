@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T12:30:00-08:00 (1798057800)
+ *	@Last modified time: 2026-12-23T19:31:07-08:00 (1798083067)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,6 +19,7 @@
  * @module api_tests/api_test_2287_own_variable/api/data/data
  */
 
+import { EventEmitter } from "node:events";
 import { self } from "@cldmv/slothlet/runtime";
 import { G, swapRep } from "../../lib/state.mjs";
 
@@ -56,13 +57,31 @@ export const list = [{ a: 1 }];
 export const map = new Map([["o", { x: 1 }]]);
 export const box = new Box(1);
 
+/** An object whose setter and getter change what the file exports through its own variable. */
+export const knob = {
+	set lvl(value) {
+		acc.count = value;
+	},
+	get hit() {
+		acc.count = 5;
+		return 5;
+	}
+};
+
+/** A listener of the module on an emitter the test holds, changing the count through the module's own variable. */
+G.bus = new EventEmitter();
+G.bus.on("poke", () => {
+	acc.count = 7;
+});
+
 const CHANGES = {
-	none: () => {},
 	count: () => {
 		acc.count = 9;
 	},
-	count5: () => {
-		acc.count = 5;
+	nine: () => {
+		acc.count = 9;
+		list[0].a = 9;
+		box.size = 9;
 	},
 	nested: () => {
 		acc.nested = 7;
@@ -142,6 +161,17 @@ export function noop() {
 }
 
 /**
+ * Hand out a function that changes the count through the module's own variable when it is called later.
+ * @returns {function(): number} The function.
+ */
+export function bump() {
+	return () => {
+		acc.count = 7;
+		return 0;
+	};
+}
+
+/**
  * Make a change through the module's own variables.
  * @param {string} key - The change.
  * @returns {number} Zero.
@@ -167,6 +197,7 @@ export function give(key) {
  * @returns {Promise<number>} Zero.
  */
 export async function later(key) {
+	G.entered?.();
 	await G.gate;
 	CHANGES[key]();
 	return 0;
