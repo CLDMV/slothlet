@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T03:24:44-08:00 (1798025084)
+ *	@Last modified time: 2026-12-23T20:37:52-08:00 (1798087072)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,7 +29,7 @@
  * The copy's node takes the members the instance's node reports as its own, so what the add's value holds — a member
  * of the function's own, an object a named export puts there — is the copy's to write as well, at the mount under
  * every collision mode. Reads of members the add added, replaced or removed answer as the instance's, a run opened in
- * the run writes there as the run does, and a reload inside the run, an instance reload and an instance add while the
+ * the run keeps its writes to itself under full isolation, and a reload inside the run, an instance reload and an instance add while the
  * run is open leave the run's writes in the run.
  *
  * Fixture (written at run time): `api/tree/first/a.mjs` builds `api.tree.first`; `other/leaf.mjs` is the folder a run
@@ -293,11 +293,8 @@ for (const shape of ["mount", "down", "object"]) {
 					view.tree.first.hns.x = 9;
 					expect(view.tree.first.hns.x).toBe(9);
 				});
-				// Once the run has a tree of its own, its change lands in the run's tree under full isolation. Under
-				// partial isolation the view is the shared `self`, so a change the run's tree's node takes reaches the
-				// instance as well — but at the mount the member is the copy's layer's own, which takes the write
-				// before any route to the instance, so the instance is unchanged there under either isolation.
-				expect(api.tree.first.hns.x).toBe(shape === "mount" || cfg.isolation === "full" ? 5 : 9);
+				// Once the run has a tree of its own, its change lands there, under either isolation.
+				expect(api.tree.first.hns.x).toBe(5);
 			}
 		);
 
@@ -308,7 +305,7 @@ for (const shape of ["mount", "down", "object"]) {
 				Object.defineProperty(view.tree.first.hns, "made", { value: 7, writable: true, enumerable: true, configurable: true });
 				expect(view.tree.first.hns.made).toBe(7);
 			});
-			expect(api.tree.first.hns.made).toBe(shape === "mount" || cfg.isolation === "full" ? undefined : 7);
+			expect(api.tree.first.hns.made).toBe(undefined);
 		});
 
 		it.each(CONFIGS)("$mode/$runtime/$permissions/$isolation: a deletion through the view stays in the run", async (cfg) => {
@@ -322,7 +319,7 @@ for (const shape of ["mount", "down", "object"]) {
 				delete view.tree.first.hns.x;
 				expect(view.tree.first.hns.x).toBeUndefined();
 			});
-			expect(api.tree.first.hns.x).toBe(shape === "mount" || cfg.isolation === "full" ? 5 : undefined);
+			expect(api.tree.first.hns.x).toBe(5);
 		});
 	});
 }
@@ -381,31 +378,27 @@ for (const collision of COLLISIONS) {
 			}
 		);
 
-		it.each(CONFIGS)(
-			"$mode/$runtime/$permissions/$isolation: a run opened in the run writes what the add's value holds as the run does",
-			async (cfg) => {
-				api = await makeMember(cfg, collision);
-				await api.slothlet.context.run.self({}, async (view) => {
-					await view.slothlet.api.add("runOwn", OTHER);
-					await api.slothlet.context.run.self({}, async (inner) => {
-						inner.tree.first.hns.own = 9;
-						inner.tree.first.hns.cfg.a = 9;
-						expect(inner.tree.first.hns.own).toBe(9);
-						expect(inner.tree.first.hns.cfg.a).toBe(9);
-					});
-					// Under full isolation the inner run writes the tree it reads, the outer's, and reads the write
-					// back. Under partial isolation the inner run has no tree of its own, so its view is the shared
-					// `self` and the write reaches the instance; what the outer run's own view answers then is not
-					// asserted here — partial reads of a tree the run owns are not settled (the review's finding 4).
-					if (cfg.isolation === "full") {
-						expect(view.tree.first.hns.own).toBe(9);
-						expect(view.tree.first.hns.cfg.a).toBe(9);
-					}
+		it.each(CONFIGS)("$mode/$runtime/$permissions/$isolation: a run opened in the run writes what the add's value holds", async (cfg) => {
+			api = await makeMember(cfg, collision);
+			await api.slothlet.context.run.self({}, async (view) => {
+				await view.slothlet.api.add("runOwn", OTHER);
+				await api.slothlet.context.run.self({}, async (inner) => {
+					inner.tree.first.hns.own = 9;
+					inner.tree.first.hns.cfg.a = 9;
+					expect(inner.tree.first.hns.own).toBe(9);
+					expect(inner.tree.first.hns.cfg.a).toBe(9);
 				});
-				expect(api.tree.first.hns.own).toBe(cfg.isolation === "full" ? 1 : 9);
-				expect(api.tree.first.hns.cfg.a).toBe(cfg.isolation === "full" ? 1 : 9);
-			}
-		);
+				// Under full isolation the inner run's write stays in the inner run. Under partial isolation the inner run
+				// starts from the instance and has no tree of its own, so its write reaches the instance; what the outer
+				// run's view answers then is not asserted here.
+				if (cfg.isolation === "full") {
+					expect(view.tree.first.hns.own).toBe(1);
+					expect(view.tree.first.hns.cfg.a).toBe(1);
+				}
+			});
+			expect(api.tree.first.hns.own).toBe(cfg.isolation === "full" ? 1 : 9);
+			expect(api.tree.first.hns.cfg.a).toBe(cfg.isolation === "full" ? 1 : 9);
+		});
 
 		it.each(CONFIGS)(
 			"$mode/$runtime/$permissions/$isolation: a reload inside the run is refused and the run's write stays in the run",
