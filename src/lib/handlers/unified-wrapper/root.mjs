@@ -1867,7 +1867,7 @@ function hostRootTraps(slothlet, inRunTree, handler) {
  * @param {WeakMap<object, {given: boolean, prototype: (object|null)}>} records - The instance's record of a function
  *   root's prototype, per api the root reads.
  * @param {function(): object} instanceApi - The instance's own api (not a run's tree).
- * @param {function(object|Function): void} closeSelf - Close the instance's `self` as the root target closes, handed
+ * @param {function((object|Function)): void} closeSelf - Close the instance's `self` as the root target closes, handed
  *   the target of its own to hold (see {@link rootClosedSelfTarget}): the closed form's target is what its own
  *   invariants are checked against, so it holds the accessor halves the descriptions stand in, not the host's own.
  * @returns {Function|object} The root proxy.
