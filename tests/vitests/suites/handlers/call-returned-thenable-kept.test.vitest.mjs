@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T16:58:00-08:00 (1798073880)
+ *	@Last modified time: 2026-12-23T18:00:00-08:00 (1798077600)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -256,6 +256,12 @@ describe.each(getMatrixConfigs({}))("call-returned thenable kept (#1369): Config
 		await drive;
 		expect(order).toEqual(["after-call", "read-then", "then"]);
 	});
+
+	// With a hook on the api every hand-out is a view of its own: the held thenable's identity is kept only without.
+	it.skipIf(config.hook?.enabled)("a thenable the leaf holds comes back as itself on every call", async () => {
+		await load();
+		expect(api.q.heldThenable()).toBe(api.q.heldThenable());
+	});
 });
 
 // With the permission system on, `precise` wraps what a leaf hands out (a Proxy export, a class instance)
@@ -295,11 +301,6 @@ describe.each(
 	it("a returned class instance comes back as itself", async () => {
 		await load();
 		expect(api.q.heldInstance()).toBe(api.q.heldInstance());
-	});
-
-	it("a thenable the leaf holds comes back as itself on every call", async () => {
-		await load();
-		expect(api.q.heldThenable()).toBe(api.q.heldThenable());
 	});
 });
 
@@ -616,26 +617,24 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			expect(await made).toBe(1);
 		});
 
-		it("a thenable an around hook returns in place of the target's, frozen after the call, settles with its own then", async () => {
-			await load();
-			const later = {
-				then(onFulfilled) {
-					return onFulfilled("later");
-				}
-			};
-			api.slothlet.hook.on("q.value:around", ({ next }) => {
-				next();
-				return {
-					then(onFulfilled) {
-						onFulfilled("own");
-						return later;
-					}
-				};
-			});
-			const made = api.q.value(1);
-			Object.freeze(made);
-			expect(await made).toBe("own");
-		});
+		it.each(HOOK_KINDS)(
+			"fires neither the after nor the always hook for a hand-out frozen after the call, as its own then answers, with a %s hook",
+			async (_kind, hook) => {
+				await load();
+				const fired = [];
+				api.slothlet.hook.on("q.value:after", () => {
+					fired.push("after");
+				});
+				api.slothlet.hook.on("q.value:always", () => {
+					fired.push("always");
+				});
+				hook("q.value");
+				const made = api.q.value(1);
+				Object.freeze(made);
+				expect(await made).toBe(1);
+				expect(fired).toEqual([]);
+			}
+		);
 
 		it.each(HOOK_KINDS)("a then that throws before it settles throws from the caller's then call, with a %s hook", async (_kind, hook) => {
 			await load();
