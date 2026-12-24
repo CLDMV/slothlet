@@ -117,6 +117,7 @@ let runtime_unwrapClassInstance,
 	PROTOTYPE_HANDLE_READER,
 	isPrototypeHandle,
 	unwrapSelfView,
+	privateCallResult,
 	selfReader,
 	selfModuleReader,
 	SELF_MEMBER_VIEWS,
@@ -914,6 +915,10 @@ function resultMember(record, key, member) {
 				if (own) resultRefuseCall(record, key);
 				if (collection) return collectionCall(record, key, member, this, args);
 				const out = Reflect.apply(member, own && builtin ? this : this === view ? record.value : behindResultView(this), args);
+				// A method that answers its own receiver hands back the view the reader holds (see privateCallResult): the
+				// receiver is handed in as itself, so `return this` is the view, and a cycle through it closes as plain
+				// JavaScript's does.
+				if (this === view && privateCallResult(out, record.value, view) === view) return view;
 				// A nested `toJSON` (one JSON.stringify reaches in its walk) gives what stands for this object, at its path.
 				if (
 					key === "toJSON" &&
@@ -4941,6 +4946,7 @@ export function MembraneLayer(Base) {
 					selfReader = methods.self.reader;
 					selfView = methods.self.view;
 					unwrapSelfView = methods.views.unwrapSelfView;
+					privateCallResult = methods.run.privateCallResult;
 					SELF_INSTANCE_NODES = methods.views.SELF_INSTANCE_NODES;
 					SELF_MEMBER_VIEWS = methods.views.SELF_MEMBER_VIEWS;
 					SELF_VIEW_NODES = methods.views.SELF_VIEW_NODES;
