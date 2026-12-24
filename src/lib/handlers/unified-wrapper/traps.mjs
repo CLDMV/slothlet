@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T02:39:06-08:00 (1798108746)
+ *	@Last modified time: 2026-12-24T03:13:08-08:00 (1798110788)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2903,6 +2903,19 @@ export function TrapsLayer(Base) {
 						// The snapshot for the given readers (`undefined` for whoever is reading now), read through `node`: a
 						// module's kept node serializes for that module and for the module serializing it.
 						const serialize = (readers, node, kept = null) => {
+							// A read through a Proxy a node holds runs the module's traps, so it is checked as a call of that
+							// node (PERMISSIONS.md 359): this walk reads the node's members through it, so a reader the rules
+							// leave no call of the node to is refused here, before any member is read — the walk is not
+							// quietly emptied. A plain object's walk runs no handler of the module's, and is not checked.
+							if (isModuleProxy(wrapperInternal.impl) || isModuleStandIn(wrapperInternal.impl)) {
+								const verdict = readGateDecision(wrapper, wrapperInternal.apiPath, undefined, kept, null, null, "call");
+								if (!verdict.allowed) {
+									throw new wrapper.____SlothletError("PERMISSION_DENIED", {
+										caller: verdict.caller,
+										target: segmentsOf(wrapperInternal.apiPath)
+									});
+								}
+							}
 							// A getter is read through its node as whoever serializes now; one that reader may not run is left out,
 							// as a member the reader may not read is.
 							const readMember = (holder, key) => {
