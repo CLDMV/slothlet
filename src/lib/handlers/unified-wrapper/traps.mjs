@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:33:09-08:00 (1798083189)
+ *	@Last modified time: 2026-12-24T02:39:06-08:00 (1798108746)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -687,7 +687,15 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 		value !== null &&
 		(typeof value === "object" || typeof value === "function") &&
 		resolveWrapper(value) === null &&
-		(original === undefined || !isBuiltinFunction(original))
+		(original === undefined || !isBuiltinFunction(original)) &&
+		// A method the layer forwards to the value under it that is no code of the module's (an
+		// EventEmitter's own `listenerCount`, a `Map`'s own `get`) is handed out as itself, as next hands
+		// it out: no node is made of it, its call is no call of the node's member, and the layer's own
+		// as-itself check answers it. One that is the module's code stays a node, whose call gates when
+		// it is made (#632).
+		(typeof value !== "function" ||
+			!layerForwards(impl, prop) ||
+			memberHoldsCode(original ?? value, searchDepth(wrapper.____slothlet) + 1, searchBudget(wrapper.____slothlet)))
 	) {
 		// A member holding the module's code is checked as a call of the node before it is made a node of (#632);
 		// a class instance member is a read, as the kept-node route answers it.
