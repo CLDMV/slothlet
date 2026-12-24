@@ -27,8 +27,8 @@
  *
  * Expected values come from the rule (PERMISSIONS.md, the definer rule): code runs with the rights of the module that
  * wrote it and of whoever runs it, so the bag's function is refused the vault whoever runs it and however deep Node's
- * own code is between; `sup`'s own code is allowed. Past the depth slothlet reads, nothing says whose code it is, and
- * the access is refused for anyone.
+ * own code is between; `sup`'s own code is allowed. Past the depth the stack is read to, a module's own access settles as its own,
+ * and another module's is refused.
  * @module tests/vitests/suites/permissions/permissions-deep-internal-stack
  */
 
@@ -86,9 +86,9 @@ describe.each(matrix)("an access from deep inside Node's own code > $mode / $run
 		expect(await api.sup.own(depth)).toBe("SECRET");
 	});
 
-	it("past the depth the stack is read to, the access is refused for anyone", async () => {
+	it("past the depth the stack is read to, a module's own access settles as its own, and another module's is refused", async () => {
 		await open();
 		expect(await api.sup.viaBag(400)).toBe("THREW");
-		expect(await api.sup.own(400)).toBe("THREW");
+		expect(await api.sup.own(400)).toBe("SECRET");
 	});
 });
