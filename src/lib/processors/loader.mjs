@@ -1064,7 +1064,9 @@ export class Loader extends ComponentBase {
 		const options = {
 			fresh: true,
 			importer: perModule ? filePath : null,
-			mount: perModule ? (moduleID ?? null) : null
+			mount: perModule ? (moduleID ?? null) : null,
+			// The script the leaf is compiled as names the mount it is loaded for.
+			leafMount: moduleID || null
 		};
 		// The instance's own files load through the handle the instance holds for its ID; a load under another ID (a
 		// caller driving the loader directly) goes through the cache of an ID no instance holds.
