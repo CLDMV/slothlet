@@ -204,6 +204,7 @@ let trustedRootOwn,
 	gateDecision,
 	codeReadAllowed,
 	resultViews,
+	readGatingOn,
 	WALK_CODE,
 	WALK_ABSENT,
 	WALK_SHAPES,
@@ -7621,7 +7622,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const gate = atInstanceRoot ? rootGate(slothlet) : nodeWrapperOf(instanceNodeOf(real));
 			const pm = slothlet.handlers?.permissionManager;
 			const shape = FunctionMethods.call(walkShape, this, new Map());
-			if (gate === null || gate === undefined || !pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return shape;
+			if (gate === null || gate === undefined || !readGatingOn(pm)) return shape;
 			const path = String(gate.____slothletInternal.apiPath ?? "");
 			return resultViews(gate, shape, path, [undefined], null);
 		};
@@ -8373,6 +8374,7 @@ export function RunLayer(Base) {
 				Base.define("is", { callerLocked: isCallerLocked });
 				Base.linkLayer(this, (methods, registered) => {
 					reconcileMade = methods.membrane.reconcileMade;
+					readGatingOn = methods.membrane.readGatingOn;
 					uncross = methods.membrane.uncross;
 					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
 					RUN_INSTANCE_VIEWS = methods.membrane.RUN_INSTANCE_VIEWS;

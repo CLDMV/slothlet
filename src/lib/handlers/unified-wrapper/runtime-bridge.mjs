@@ -79,6 +79,7 @@ let trustedRootOwn,
 	makerInstanceID,
 	readOnBehalf,
 	CROSSINGS,
+	readGatingOn,
 	isSlothletValue,
 	CONTEXT_HOST_VALUES,
 	CONTEXT_WRITERS,
@@ -243,17 +244,6 @@ function selfToJSON(key) {
 		WeakMapMethods.set(WALK_SHAPES, node, { path: marked.path, code: setFrom(marked.keys) });
 	}
 	return resultViews(rootGate(slothlet), data, "", [undefined], null);
-}
-
-/**
- * Whether a store's read gating is on now: the store's permission manager is enabled and read gating with it. The one
- * place the decision is made; the view route and the plain delegate both ask it.
- * @param {object|undefined} pm - The store's permission manager, or nothing when the store has none.
- * @returns {boolean} Whether reads gate now.
- * @private
- */
-function readGatingOn(pm) {
-	return pm?.isEnabled() === true && pm.isReadGatingEnabled() === true;
 }
 
 /**
@@ -783,6 +773,7 @@ export function RuntimeBridgeLayer(Base) {
 					makerInstanceID = methods.nodes.makerInstanceID;
 					readOnBehalf = methods.read.onBehalf;
 					CROSSINGS = methods.membrane.CROSSINGS;
+					readGatingOn = methods.membrane.readGatingOn;
 					isSlothletValue = methods.is.slothletValue;
 					CONTEXT_HOST_VALUES = methods.rules.CONTEXT_HOST_VALUES;
 					CONTEXT_WRITERS = methods.rules.CONTEXT_WRITERS;

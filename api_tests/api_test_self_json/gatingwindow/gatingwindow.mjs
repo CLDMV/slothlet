@@ -22,7 +22,6 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { item } from "../gwowner/gwowner.mjs";
 
 /** The `toJSON` grabbed in the window. @type {Function|null} */
 let taken = null;
@@ -65,13 +64,14 @@ export function deniedNow() {
 }
 
 /**
- * Call the `toJSON` grabbed earlier with data of its own as `this`, as a function attached to other data runs, and
- * answer what JSON gives for that data.
- * @returns {{text: string}|{threw: string}} The JSON text of the data, or the code of what it threw.
+ * Call the `toJSON` grabbed earlier with the node of another module's data as `this`, as a function attached to other
+ * data runs, and answer what JSON gives for it: the plain route reads the node as this module may, so a member the
+ * rules deny it stays out either way the call is routed.
+ * @returns {{text: string}|{threw: string}} The JSON text of the node, or the code of what it threw.
  */
 export function attached() {
 	try {
-		return { text: JSON.stringify(Reflect.apply(taken, item, [])) };
+		return { text: JSON.stringify(Reflect.apply(taken, self.gwowner.item, [])) };
 	} catch (error) {
 		return { threw: error.code ?? error.name };
 	}

@@ -401,6 +401,7 @@ let reservedKeysOwn,
 	frontsLiveValue,
 	ordinaryKeyOrder,
 	runMirrored,
+	readGatingOn,
 	isModuleProxy,
 	noteAnswerNode,
 	forgetAnswerNode,
@@ -1735,6 +1736,7 @@ export function TrapsLayer(Base) {
 				Base.linkLayer(this, (methods, registered) => {
 					isModuleProxy = methods.is.moduleProxy;
 					runMirrored = methods.membrane.runMirrored;
+					readGatingOn = methods.membrane.readGatingOn;
 					ordinaryKeyOrder = methods.ordinary.keyOrder;
 					definesOnInstance = methods.rules.definesOnInstance;
 					frontsLiveValue = methods.rules.frontsLiveValue;
@@ -2181,7 +2183,7 @@ export function TrapsLayer(Base) {
 								// serializer is what answers, never a scan of it.
 								if (prop === "toJSON" && arrValue === undefined && !extract) {
 									const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
-									if (permissionManager?.isEnabled() && permissionManager.isReadGatingEnabled()) {
+									if (readGatingOn(permissionManager)) {
 										const arrayView = resultViews(wrapper, arrImpl, String(wrapper.____slothletInternal?.apiPath ?? ""), [undefined], null);
 										const record = viewRecordOf(arrayView);
 										if (record !== undefined) {

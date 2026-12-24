@@ -633,6 +633,17 @@ function decideResultAt(record, path, operation) {
 }
 
 /**
+ * Whether a store's read gating is on now: the store's permission manager is enabled and read gating with it. The one
+ * place the decision is made; the view routes and the plain delegate across the wrapper's parts all ask it.
+ * @param {object|undefined} pm - The store's permission manager, or nothing when the store has none.
+ * @returns {boolean} Whether reads gate now.
+ * @private
+ */
+function readGatingOn(pm) {
+	return pm?.isEnabled() === true && pm.isReadGatingEnabled() === true;
+}
+
+/**
  * The read gate's verdict on a member of a serialized value, at the view's path and the member's name, for whoever
  * reads now. Every verdict is asked fresh: an answer is kept for no reader and no epoch, since anything of a module's
  * may run between two reads of one view and a changed rule answers differently the moment it is made.
@@ -665,7 +676,7 @@ function resultDecisionPath(record, path, how = {}) {
 	const pm = slothlet.handlers.permissionManager;
 	// With the permission system off, or read gating off, a reader is handed the plain object, as it is for a view made
 	// then: a view held from before reads whole until gating is on again.
-	if (!pm.isEnabled() || !pm.isReadGatingEnabled()) return { allowed: true, caller: null };
+	if (!readGatingOn(pm)) return { allowed: true, caller: null };
 	// Every verdict is asked fresh, for whoever reads now. An answer kept across a flow's reads is a cache the rules
 	// refuse: a getter, an element's own `toJSON`, a Proxy's traps, the reader's replacer or a rule condition may run
 	// between two reads of the same view and answer as another reader, and a rule added, removed or a mode, a gating or
@@ -1179,7 +1190,7 @@ function ownsAlone(slothlet, apiManager, parts, reader, ceilings) {
 function resultViews(wrapper, data, path, readers, kept) {
 	const slothlet = wrapper.____slothlet;
 	const pm = slothlet.handlers?.permissionManager;
-	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return data;
+	if (!readGatingOn(pm)) return data;
 	// What a module's function gave the framework is the object itself, never a crossing view of it: the view is the
 	// reader's way in, and it reads the object's own members.
 	data = uncross(data);
@@ -4841,6 +4852,7 @@ export function MembraneLayer(Base) {
 					sameCrossing,
 					guardOn,
 					uncross,
+					readGatingOn,
 					madeOriginal,
 					standInAnswer,
 					CROSSING_ORIGINS,
