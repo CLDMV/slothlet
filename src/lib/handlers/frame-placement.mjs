@@ -3581,7 +3581,10 @@ function runtime_topLevelRunning(record) {
 	const whole = past && decide(past);
 	// The load's own file: a frame of it, which alone `place` matches — the file's own and its imported locations.
 	// Code of another module's running inside the flow (a closure of its own planted on a global, run by the load's
-	// timer) is met first and refuses, as the window's own reading would (#2051, #597).
+	// timer) is met first and refuses, as the window's own reading would (#2051, #597). A helper's location matches
+	// the same predicate, and the whole-stack decide then answers the helper's flow of every importer (helperFlow);
+	// past the window the answer is kept to the load's file alone, since the load's flow is what is being asked about
+	// and a helper's flow is wider than it.
 	const own = past && (whole === null || (whole && !whole.unaccounted && describeCall(whole.wrapper).filePath === filePath));
 	return own ? whole : REFUSED_SUPPLIER;
 }
@@ -5842,6 +5845,8 @@ function frameDefiner(running = null, stack = null) {
 	const definer = runtime_holdDetachedJob(runtime_definerAt(near, running, trace), near);
 	// A capture that ended before the walk could say (the module's frame lies past the frames of slothlet's own, as it does
 	// under the run of a run) is read further: a stack read to the end says who the code is, and one cut off again stays as read.
+	// This walk runs at a job's start, with nothing of a module's calling anything below the job's code, so no deep
+	// recursion can hide a frame past the window; a window cut off again there is Node's own recursion, which names no one.
 	if (near.truncated && trace.ranOut) {
 		const farTrace = { ranOut: false };
 		const far = runtime_captureFrames(FAR_FRAMES);
@@ -6565,7 +6570,9 @@ function runningOutsideFlow(instanceID, owners, making = false, hostOwns = true,
 		return { own, clean: own && ended && !foreign && !switched, found, begun, host: host === true };
 	};
 	// The deciding frame is nearly always a few frames below slothlet's own: a short capture settles it, and the stack is
-	// read further only when it does not. Cut off even then, the code is not taken for the flow's.
+	// read further only when it does not. Cut off even then, the code is not taken for the flow's: this resolution runs
+	// at a job's start, with nothing of a module's calling anything below the job's code, so no deep recursion can hide
+	// a frame past the window there, and a window cut off again is Node's own recursion, which names no one.
 	const near = stack ?? runtime_captureFrames(NEAR_FRAMES);
 	let answer = decide(near);
 	if (answer.own === undefined) answer = decide(runtime_captureFrames(FAR_FRAMES));
@@ -6575,7 +6582,8 @@ function runningOutsideFlow(instanceID, owners, making = false, hostOwns = true,
 	let definer = runtime_definerAt(near, instanceID, trace, false);
 	// A capture that ended before the walk could say (the module's frame lies past the frames of slothlet's own, or what
 	// places it does) is read further, as the frames above are: a stack read to the end says who the code is, and one
-	// that is cut off again stays as read.
+	// that is cut off again stays as read. Like the resolution above, this runs at a job's start, so no deep recursion
+	// can hide a frame past the window there; a window cut off again is Node's own recursion, which names no one.
 	if (near.truncated && trace.ranOut) {
 		const farTrace = { ranOut: false };
 		const far = runtime_captureFrames(FAR_FRAMES);
@@ -8284,11 +8292,16 @@ function runtime_ownFramePast(isOwn, capture = null) {
 			if (frame.enter) return null;
 			continue;
 		}
-		if (frame.async || isRunnerFrame(frame) || frame.evaluated || isForeignScript(frame)) return null;
+		if (frame.evaluated || isForeignScript(frame)) return null;
 		if (StringMethods.startsWith(frame.path, "node:") && runtime_isNodeScript(frame)) continue;
-		if (!isOwn(frame)) return null;
-		all.past = true;
-		return all;
+		// The running code's own frame settles even when it resumed across an `await` or a runner took it up: the walks
+		// inside the window settle such a frame as the running code's own, and the answer past the window is the same
+		// one question. Code of no one's that a runner took up is still refused, as is any frame that is not own.
+		if (isOwn(frame)) {
+			all.past = true;
+			return all;
+		}
+		return null;
 	}
 	return null;
 }
@@ -8346,6 +8359,14 @@ function runtime_firstOther(sites, limit) {
 			(StringMethods.startsWith(path, "node:internal/process/task_queues") ||
 				path === "node:internal/timers" ||
 				RegExpMethods.exec(/\b(?:processTicksAndRejections|runMicrotasks)\b/, name) !== null)
+		)
+			return index;
+		// The runner's last shape (isRunnerFrame's fourth arm): a verified Node script under `node:internal/async_hooks`
+		// trampolining a callback is a runner of the job's, wherever it sits.
+		if (
+			path === "node:internal/async_hooks" &&
+			RegExpMethods.exec(/\bcallbackTrampoline\b/, name) !== null &&
+			runtime_isNodeScript({ path, hash: site.getScriptHash?.() ?? null })
 		)
 			return index;
 		if (path !== null && StringMethods.startsWith(path, "node:")) {
