@@ -100,7 +100,8 @@ export async function probe() {
 		await at("selfReadAfter", () => self.syn.x.self?.secret),
 		await at("arrayCycle", () => self.syn.x.list?.[0]?.secret),
 		await as("instIdentity", () => (self.syn.x.inst === undefined ? "absent" : self.syn.x.inst.me === self.syn.x.inst ? "node" : "other")),
-		await as("instTwice", () => (self.syn.x.inst === undefined ? "absent" : self.syn.x.inst.me?.me === self.syn.x.inst ? "node" : "other"))
+		await as("instTwice", () => (self.syn.x.inst === undefined ? "absent" : self.syn.x.inst.me?.me === self.syn.x.inst ? "node" : "other")),
+		await as("listX", () => Object.keys(self.syn.x ?? {}).join(","))
 	]);
 }
 
