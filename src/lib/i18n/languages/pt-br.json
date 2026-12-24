@@ -77,6 +77,8 @@
 		"HINT_RUN_LIFECYCLE_REFUSED": "A chamada reconstruiria, reiniciaria ou desmontaria uma cópia da instância, o que um retrato não faz. Peça-a a partir de código que execute fora de qualquer run() / scope(); o trabalho que o run deixou para trás (temporizadores, cadeias de promessas, ouvintes) ainda conta como dentro dele.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "Não é possível definir '{path}' como somente leitura e não configurável com um objeto ou função em uma única etapa enquanto as permissões estão ativas: o valor teria de ser entregue como está, sem verificação.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Atribua o membro primeiro e depois bloqueie-o: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
+		"PERMISSION_MEMBER_FIXED_ACCESSOR": "Não é possível definir '{path}' como não configurável com um definidor enquanto as permissões estão ativas: ele teria de ser descrito a cada leitor exatamente como é mantido, definidor incluído.",
+		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "Defina o acessor como configurável (o padrão): a descrição então decide o definidor pelas regras, e um leitor que não possa escrever não recebe nenhum.",
 		"MODULE_RESERVED_EXPORT": "A exportação do módulo '{name}' usa um nome reservado e não pode ser carregada.",
 		"HINT_MODULE_RESERVED_EXPORT": "Os nomes de exportação reservados são os próprios manipuladores de wrapper do framework (___materialize, ____impl, ...), pelos quais essa exportação sempre seria ocultada. Renomeie a exportação.",
 		"MODULE_THENABLE_EXPORT": "'{location}' tem um 'then' chamável, que tornaria seu nó da API aguardável, e não pode ser carregado.",

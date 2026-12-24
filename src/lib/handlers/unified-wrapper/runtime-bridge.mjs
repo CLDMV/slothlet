@@ -62,6 +62,7 @@ const { delegateFront } = brandRecordInternals("lib/handlers/unified-wrapper/run
  * registered (see `WrapperBase.linkLayer`), before any wrapper exists.
  */
 let trustedRootOwn,
+	readerDescriptor,
 	contextRead,
 	RUNTIME_CONTEXTS,
 	selfChangeTarget,
@@ -370,9 +371,9 @@ function runtimeTraps(contextManager, runtime) {
 	 * @param {PropertyKey} prop - The member.
 	 * @returns {PropertyDescriptor|undefined} The description.
 	 */
-	const describeOwn = (root, target, prop) => {
+	const describeOwn = (root, target, prop, slothlet) => {
 		if (!root) return undefined;
-		const desc = Reflect.getOwnPropertyDescriptor(root, prop);
+		let desc = Reflect.getOwnPropertyDescriptor(root, prop);
 		// A function root's `prototype` (writable, not configurable) is described so through a `self` made for one instance:
 		// its target holds it fixed from the first description, as the root's own does (#1656). The value is never read from
 		// the target. The `self` the host and other code share is never given one, and a class root's `prototype`, which is
@@ -402,6 +403,11 @@ function runtimeTraps(contextManager, runtime) {
 			const held = Reflect.getOwnPropertyDescriptor(target, prop);
 			if (held && held.configurable === false) return held;
 		}
+		// An accessor is decided for the reader it is handed to (see rootReaderDescriptor): the root's own
+		// description answers a member no surface holds fixed already, and one the invariants bind — which the root
+		// reports exactly as its target holds it, the engine requiring that of it — is answered here, over this
+		// `self`'s own target, which holds none of it (#1921).
+		if (desc && !("value" in desc) && slothlet?.api) desc = readerDescriptor(slothlet, prop, desc, desc.configurable === false);
 		// If the property exists on root, return a descriptor that's always configurable
 		// to avoid proxy invariant violations (since the proxy target is an empty object)
 		if (desc) {
@@ -441,9 +447,9 @@ function runtimeTraps(contextManager, runtime) {
 			return prop in ctx.self;
 		},
 		getOwnPropertyDescriptor(target, prop) {
-			const { ctx, read } = asDefiner(prop, () => describeOwn(current(null)?.self, target, prop));
+			const { ctx, read } = asDefiner(prop, () => describeOwn(current(null)?.self, target, prop, current(null)?.slothlet));
 			if (read) return read.value;
-			return describeOwn(ctx?.self, target, prop);
+			return describeOwn(ctx?.self, target, prop, ctx?.slothlet);
 		},
 		// A change to `self` itself follows the rule a top-level `self.X = …` does and lands on the running
 		// instance's api, never on the object behind `self`, which every module of every instance shares (#625).
@@ -683,6 +689,7 @@ export function RuntimeBridgeLayer(Base) {
 				Base.linkLayer(this, (methods, registered) => {
 					realClass = registered;
 					trustedRootOwn = methods.uw.trustedRootOwn;
+					readerDescriptor = methods.root.readerDescriptor;
 					contextRead = methods.rules.contextRead;
 					RUNTIME_CONTEXTS = methods.rules.RUNTIME_CONTEXTS;
 					selfChangeTarget = methods.self.changeTarget;

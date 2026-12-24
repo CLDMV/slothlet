@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:38:00-08:00 (1798087080)
+ *	@Last modified time: 2026-12-24T07:14:14-08:00 (1798125254)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -113,8 +113,10 @@ let trustedRootOwn,
 	isRootFunctionAnswer,
 	isHostRead,
 	assertRootChange,
+	assertOwnedWriteAt,
 	enforcePermission,
 	refuseFixedObjectDefinition,
+	refuseFixedAccessorDefinition,
 	inspectLabel,
 	inspectSafe,
 	inspectStable,
@@ -640,32 +642,36 @@ function rootMemberRead(slothlet, prop, value) {
 
 /**
  * The api root's description of a member, as a node describes its own: none for a data value the reader may not
- * read, a file's primitive default export described by its value, and an accessor the reader may not read described
- * as it is with refusing halves (#1484).
+ * read, a file's primitive default export described by its value, and an accessor described by
+ * {@link rootReaderDescriptor} — a getter that refuses at its call to a reader the read refuses, and the setter
+ * handed out by the write check the assignment runs (#1484, #1793).
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The member's key.
  * @param {PropertyDescriptor} descriptor - The api root's own descriptor of it.
+ * @param {boolean} [describeSet=true] - Whether the accessor's setter is decided for the reader. Only a decision of
+ *   the value withheld (see {@link rootWithheld}) asks without it: what it answers never depends on the setter.
  * @returns {PropertyDescriptor|undefined} The description.
  * @internal
  */
-function rootMemberDescriptor(slothlet, prop, descriptor) {
-	if (readsGated(slothlet)) {
+function rootMemberDescriptor(slothlet, prop, descriptor, describeSet = true) {
+	// A data member is decided by the read alone (see isReadRedacted); an accessor also by the write its setter
+	// stands for, which the write-only gate checks while the reads are not gated too (#1921).
+	if (
+		readsGated(slothlet) ||
+		(!("value" in descriptor) && slothlet.handlers?.apiManager?.writeChecked(typeof prop === "string" ? [prop] : []))
+	) {
 		const gate = rootGate(slothlet);
-		const decided = isHostRead(gate) && !slothlet.handlers.permissionManager.isPrivateTarget(String(prop));
+		const host = isHostRead(gate);
+		const decided = host && !slothlet.handlers.permissionManager.isPrivateTarget(String(prop));
 		// The root function's own `name` and `length` are described as they are read, without a check (see
 		// rootMemberRead); a member the root lists by that name is the module's and is decided as any other.
 		const builtin = typeof slothlet.api === "function" && isLanguageNameDescriptor(prop, descriptor);
 		if (!decided && !builtin && isReadRedacted(gate, prop)) return undefined;
-		// An accessor the reader may not read is described as it is, holding refusing halves (#1484): the description
-		// is still given, and running a half it holds is refused, as a node's adopted half runs under its check (see
-		// rootAccessorHalf). The root function's own `name` and `length` are read without a check, and are no
-		// accessors, so a builtin description is handed as it is.
-		const refused = !decided && !builtin ? rootAccessorRefusal(slothlet, prop, descriptor) : null;
-		if (refused !== null) {
-			const standIn = { __proto__: null, ...descriptor };
-			if (typeof descriptor.get === "function") standIn.get = rootAccessorHalf(slothlet, prop, descriptor.get, "get");
-			if (typeof descriptor.set === "function") standIn.set = rootAccessorHalf(slothlet, prop, descriptor.set, "set");
-			return standIn;
+		// The root function's own `name` and `length` are read without a check, and are no accessors, so a
+		// builtin description is handed as it is.
+		if (!decided && !builtin && !("value" in descriptor)) {
+			const handed = rootReaderDescriptor(slothlet, prop, descriptor, false, describeSet, host);
+			if (handed !== descriptor) return handed;
 		}
 	}
 	// The root function's own `prototype` and `toString`, described only to a reader that may call the root, as a function
@@ -695,7 +701,7 @@ function rootMemberDescriptor(slothlet, prop, descriptor) {
  */
 function rootWithheld(slothlet, prop) {
 	const held = slothlet.api ? Objects.getOwnPropertyDescriptor(slothlet.api, prop) : undefined;
-	return held !== undefined && rootMemberDescriptor(slothlet, prop, held) === undefined;
+	return held !== undefined && rootMemberDescriptor(slothlet, prop, held, false) === undefined;
 }
 
 /**
@@ -712,34 +718,18 @@ function registerRoot(root) {
 /**
  * What the api root's target holds for a member once the invariants bind it there: a file's primitive default export
  * as its value, as a read of it answers, and anything else as the root holds it. An accessor the target holds is held
- * with the root's stand-in halves, as an open root's description holds them (see {@link rootMemberDescriptor}): the
- * target's own descriptor is what every description reports once the member is fixed (a definition with
- * `configurable: false`, or a member a close pins), and the invariants require that report to name the halves the
- * target holds — so the halves the target takes decide, and a module the read rule refuses cannot run the accessor's
- * own getter or setter from the description it is given (#1921). The stand-in decides when it is called, by who calls
- * it, and is the same function every holder is described, as a node's adopted half is (see `adoptAccessor`).
+ * with the host's own halves: the target is what the engine compares a definition against, so a member a close pins
+ * or a definition fixes keeps exactly what the host named, and the host's own redefinition of it answers like plain
+ * JavaScript (#1921). What a reader is handed instead is decided where the description is answered (see
+ * {@link rootReaderDescriptor}).
  * @param {PropertyDescriptor} descriptor - The api's own descriptor of the member.
- * @param {object|null} [slothlet=null] - The instance, to hold the root function's own code members as stand-ins and
- *   an accessor's wrapped halves.
+ * @param {object|null} [slothlet=null] - The instance, to hold the root function's own code members as stand-ins.
  * @param {string|symbol|null} [prop=null] - The member's key.
  * @param {object|Function|null} [target=null] - The root proxy's target, whose stand-in for the same value is kept.
  * @returns {PropertyDescriptor} The descriptor the target holds.
  * @private
  */
-function rootShellDescriptor(descriptor, slothlet = null, prop = null, target = null, wrapHalves = true) {
-	if (
-		wrapHalves &&
-		slothlet !== null &&
-		!("value" in descriptor) &&
-		(typeof descriptor.get === "function" || typeof descriptor.set === "function")
-	) {
-		return {
-			__proto__: null,
-			...descriptor,
-			get: typeof descriptor.get === "function" ? rootAccessorHalf(slothlet, prop, descriptor.get, "get") : undefined,
-			set: typeof descriptor.set === "function" ? rootAccessorHalf(slothlet, prop, descriptor.set, "set") : undefined
-		};
-	}
+function rootShellDescriptor(descriptor, slothlet = null, prop = null, target = null) {
 	const value = descriptor.value;
 	if (!("value" in descriptor) || value === null || (typeof value !== "object" && typeof value !== "function")) return descriptor;
 	// The root function's own `prototype` or `toString`, fixed read-only, is held as a stand-in every holder may be
@@ -819,20 +809,12 @@ function rootMemberNode(slothlet, prop, value) {
  */
 function rootFixedMember(slothlet, prop, fixed, described) {
 	if (!("value" in fixed)) {
-		// A fixed accessor's description is reported as the target holds it, halves included, as the invariants
-		// require of a member the target holds fixed. When the target holds the host's own halves (an accessor
-		// made non-configurable on an open root), the language allows neither leaving the member out nor other
-		// halves there, so a reader refused either half is refused the lookup itself (#1921): the trap throws, as
-		// a prototype's member that cannot be hidden is. Halves the seal wrapped stand in for the host's, and a
-		// call of one is decided for who calls it (see rootAccessorHalf). A read of it is still a read of the
-		// member, refused before its getter runs (#1484).
-		if (described) {
-			if (!rootHalvesStandIn(slothlet, prop, fixed)) {
-				const refusal = rootAccessorRefusal(slothlet, prop, fixed);
-				if (refusal !== null) refuseRootAccessor(slothlet, prop, refusal);
-			}
-			return fixed;
-		}
+		// A fixed accessor's description reports the halves the target holds, exactly as they are held: the engine
+		// holds a proxy whose target carries the member fixed to that report, so no reader's own answer may differ
+		// here (#1921). What a reader is handed instead is decided where `self` answers, over a target of its own
+		// (see {@link rootReaderDescriptor} at describeOwn, and the closed self's own target). A read of it is still
+		// a read of the member, refused before its getter runs (#1484).
+		if (described) return fixed;
 		const decision = rootHalfDecision(slothlet, prop, fixed, "get");
 		if (decision !== null) refuseRootAccessor(slothlet, prop, decision);
 		return Reflect.get(slothlet.api, prop);
@@ -1158,6 +1140,22 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// 1. The write check, once. A member that does not exist yet (#1552, judged in PermissionManager#resolveAccess) and a
 	// level that allows creating a member only (#1717) are decided inside it.
 	assertRootChange(slothlet, prop);
+	// A definition that names a set and fixes a root accessor non-configurable is refused while the permission system
+	// is on (#1793, the user's approval of 2026-12-21): the host may not fix an accessor it holds a setter of in one
+	// step. A seal or a freeze names no half, so a close passes, and so does the two-step fix that names
+	// `configurable: false` alone — what that leaves is answered where the description is (see
+	// {@link rootReaderDescriptor}). A member the invariants already bind is the engine's to judge: a definition it
+	// takes fixes nothing new, so the host's redefinition of an accessor a close pinned answers like plain JavaScript.
+	if (op === "define" && "set" in descriptor && descriptor.set !== undefined && slothlet.handlers?.permissionManager?.isEnabled()) {
+		const held = Reflect.getOwnPropertyDescriptor(api, prop);
+		if (held === undefined || held.configurable === true) {
+			// Omitted `configurable` is `false` for a member that does not exist yet, and the held one for one that
+			// does: only a definition that fixes the accessor is refused, not one an accessor keeps configurable
+			// through.
+			if (!("configurable" in descriptor ? descriptor.configurable : held === undefined ? false : held.configurable))
+				refuseFixedAccessorDefinition(slothlet, prop);
+		}
+	}
 	// A change the root refuses pins nothing: the function root's own `prototype` is fixed once the change is allowed.
 	if (op !== "set") fixRootPrototype(slothlet, target, prop);
 	// The root function's own `prototype`, fixed on the target, refuses a removal, as a function's does (#1652).
@@ -1297,9 +1295,9 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		held = Reflect.getOwnPropertyDescriptor(api, prop);
 		if (fixedPrototype) {
 			// A definition the invariants bind the target to (a member made non-configurable) is written as the
-			// definition names it: the engine compares what the target holds against it, so no stand-in half can
-			// take the host's place there (see rootHalvesStandIn) (#1921).
-			const shell = rootShellDescriptor({ __proto__: null, ...held, configurable: false }, slothlet, prop, target, false);
+			// definition names it: the engine compares what the target holds against it, so the target holds the
+			// host's own halves, and the host's redefinition of the member answers like plain JavaScript (#1921).
+			const shell = rootShellDescriptor({ __proto__: null, ...held, configurable: false }, slothlet, prop, target);
 			if (!Reflect.defineProperty(target, prop, shellHoldingNamed(shell, change.descriptor))) return false;
 		} else if (!held.configurable || !Reflect.isExtensible(target)) {
 			// A definition a full-isolation run with a tree of its own is making is the run tree's: the tree shares the
@@ -1307,15 +1305,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 			// where it would outlive the run and be the instance's (#2041). The run's views report a member they fixed
 			// through their own shells (see `fixOnShell` in run), and the root describes a member of the tree it reads
 			// as configurable (see `getOwnPropertyDescriptor`).
-			// When the target already holds the stand-ins the seal loop gave the member (see rootClose), the shell
-			// keeps them: a close's own pass over the members (`Object.seal`, `Object.freeze`) re-defines each one
-			// non-configurable through here, and the invariants bind the target to the halves it holds, which are the
-			// api's own stand-ins, not the api's originals (#1921).
-			const pinned = Reflect.getOwnPropertyDescriptor(target, prop);
-			const standIn = pinned !== undefined && rootHalvesStandIn(slothlet, prop, pinned);
-			const shell = standIn
-				? { __proto__: null, ...held, get: pinned.get, set: pinned.set }
-				: rootShellDescriptor(held, slothlet, prop, target, false);
+			const shell = rootShellDescriptor(held, slothlet, prop, target);
 			if (!slothlet._readsRunTree() && !Reflect.defineProperty(target, prop, shellHoldingNamed(shell, change.descriptor))) return false;
 		}
 	}
@@ -1503,85 +1493,137 @@ const ROOT_HOST_CHANGES = {
 const EMPTY_PATH = Objects.freeze([]);
 
 /**
+ * The targets the closed `self` forms take (see {@link rootClosedSelfTarget}), by the root target they copy: one per
+ * target, so closing a root already closed hands the same target back.
+ * @type {WeakMap<object|Function, object|Function>}
+ * @private
+ */
+const ROOT_CLOSED_TARGETS = new WeakMap();
+
+/**
+ * The target a closed `self` holds: the root target's members, each accessor's halves replaced by the descriptions'
+ * stand-ins (see {@link rootAccessorHalf}), so the closed form reports the halves every reader is given, and each
+ * stand-in decides for the half it stands for by who calls it. One copy per target, taken at the close: the root is
+ * closed, so nothing it holds changes after (#827, #1921).
+ * @param {object} slothlet - The instance.
+ * @param {object|Function} target - The root proxy's target.
+ * @returns {object|Function} The closed self's own target.
+ * @private
+ */
+function rootClosedSelfTarget(slothlet, target) {
+	let own = WeakMapMethods.get(ROOT_CLOSED_TARGETS, target);
+	if (own !== undefined) return own;
+	own =
+		typeof target === "function"
+			? function () {
+					return Reflect.apply(target, this, arguments);
+				}
+			: { __proto__: null };
+	for (let index = 0, keys = Reflect.ownKeys(target); index < keys.length; index++) {
+		const key = keys[index];
+		const held = Reflect.getOwnPropertyDescriptor(target, key);
+		if (held === undefined) continue;
+		if (!("value" in held) && slothlet?.api) {
+			const standIn = { __proto__: null, ...held };
+			if (typeof held.get === "function") standIn.get = rootAccessorHalf(slothlet, key, held.get, "get");
+			if (typeof held.set === "function") standIn.set = rootAccessorHalf(slothlet, key, held.set, "set");
+			Reflect.defineProperty(own, key, standIn);
+			continue;
+		}
+		Reflect.defineProperty(own, key, held);
+	}
+	// The copy answers as the target does: its prototype, and closed, so the form's keys and closings answer as the
+	// root's do.
+	Reflect.setPrototypeOf(own, Reflect.getPrototypeOf(target));
+	Reflect.preventExtensions(own);
+	WeakMapMethods.set(ROOT_CLOSED_TARGETS, target, own);
+	return own;
+}
+
+/**
  * The gate's decision for the half of an accessor the api root holds at `prop` that `kind` names, taken on the
- * member's own descriptor: the getter the accessor holds runs when the read is answered, so the read half is
- * decided before it does (#1484), as a data member's read is decided at its name, and the setter stands for a
- * write, decided as the write at the member is (#1921). The framework's own protocol symbols are read as plain
- * JS reads them, whatever the rules say.
+ * descriptor the caller holds: the getter the accessor holds runs when the read is answered, so the read half is
+ * decided before it does (#1484), as a data member's read is decided at its name. The setter stands for a write,
+ * held to the very check a write at the member meets (#1921, #1793): the assignment's own check (see
+ * {@link assertOwnedWriteAt}) decides it, whatever the member holds now, so a half the host removed is decided like
+ * the write it stands for (a kept setter is refused once the accessor no longer holds a setter, and answers once the
+ * member is gone) — and a protocol symbol's setter is checked like any write at the root.
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The member's key.
- * @param {PropertyDescriptor} [described] - The api's own descriptor of the member, when the caller holds it.
+ * @param {PropertyDescriptor} [described] - The descriptor the half stands for, when the caller holds it (a kept
+ *   half answers by it, see {@link rootAccessorHalf}); the api's own descriptor of the member otherwise.
  * @param {"get"|"set"} [kind="get"] - The half the decision is made for.
- * @returns {{allowed: boolean, caller: string|null}|null} The decision that refuses the half, or `null` when the
- *   member is none the gate decides: nothing the root holds, a data member, a half-less accessor, or a protocol symbol.
+ * @returns {{allowed: boolean, caller: string|null, error: SlothletError}|null} The decision that refuses the half,
+ *   or `null` when the half is allowed: nothing the root holds, a data member, a half-less accessor, a protocol
+ *   symbol's getter, or a half neither gate checks is none the gate decides.
  * @private
  */
 function rootHalfDecision(slothlet, prop, described, kind = "get") {
-	if (!readsGated(slothlet)) return null;
-	if (typeof prop === "symbol" && SetMethods.has(protocolSymbols, prop)) return null;
+	const parts = typeof prop === "string" ? [prop] : [];
+	// Nothing is decided while the half's own gate is not checking: the reads for a getter, the writes for a setter
+	// (the system off or disabled checks neither, and a write-only gate checks a setter while the reads run ungated,
+	// #1921).
+	if (!(kind === "get" ? readsGated(slothlet) : slothlet.handlers?.apiManager?.writeChecked(parts))) return null;
 	if (described === undefined) described = Objects.getOwnPropertyDescriptor(slothlet.api, prop);
 	if (!described || "value" in described) return null;
 	// The decision is made when the accessor holds the half it is asked for, a getter or a setter (#1921): a
 	// setter-only accessor is decided as any other, so a reader the gate refuses is refused its setter too.
 	if (typeof (kind === "get" ? described.get : described.set) !== "function") return null;
 	const gate = rootGate(slothlet);
-	const decision = readGateDecision(gate, String(prop), undefined, null, null);
-	if (kind === "get" || !decision.allowed) return decision.allowed ? null : decision;
-	// The setter stands for a write, as the write through the member's path is (#1921): a write needs the read
-	// (see ApiManager#assertWriteAccess), and the write rules decide it as they decide a write at the member.
-	const caller = decision.caller;
-	if (caller === null) return null;
-	const pm = slothlet.handlers?.permissionManager;
-	if (pm !== undefined && pm.decideWrite(caller, String(prop)) === "deny") return { allowed: false, caller };
+	if (kind === "get") {
+		// A protocol symbol's getter is read as plain JS reads it, whatever the rules say: the framework's own
+		// protocol members are no module's to gate.
+		if (typeof prop === "symbol" && SetMethods.has(protocolSymbols, prop)) return null;
+		const decision = readGateDecision(gate, String(prop), undefined, null, null);
+		return decision.allowed ? null : decision;
+	}
+	// The setter stands for a write, as the write through the member's path is (#1921): held to the assignment's
+	// own check, whose refusals are the description's answer — `PERMISSION_DENIED` for a write rule, and the
+	// ownership refusals a module that does not own the root is given (#1793). The check stands whatever the read
+	// gating is (a write-only gate decides it too), and a protocol symbol's setter is checked like any write at
+	// the root.
+	try {
+		assertOwnedWriteAt(gate, parts);
+	} catch (error) {
+		if (error?.code !== "PERMISSION_DENIED" && error?.code !== "LOOSE_SET_NOT_OWNED" && error?.code !== "LOOSE_SET_UNATTRIBUTED")
+			throw error;
+		return { allowed: false, caller: null, error };
+	}
 	return null;
 }
 
 /**
- * The decision that refuses a reader an accessor the api root holds when it may not be given the halves it holds:
- * refused when the half for either operation it holds is refused, since a half cannot be replaced by one that
- * decides for its caller on a member the invariants bind (#1921).
- * @param {object} slothlet - The instance.
- * @param {string|symbol} prop - The accessor's key.
- * @param {PropertyDescriptor} [described] - The accessor's own descriptor, when it is already at hand.
- * @returns {{allowed: boolean, caller: string|null}|null} The decision that refuses it, or `null` when every half
- *   the accessor holds is allowed the reader.
- * @private
- */
-function rootAccessorRefusal(slothlet, prop, described) {
-	const getter = rootHalfDecision(slothlet, prop, described, "get");
-	if (getter !== null) return getter;
-	return rootHalfDecision(slothlet, prop, described, "set");
-}
-
-/**
  * Refuse a read of an accessor the api root holds, as {@link enforceRead} refuses a read of a data member: the
- * getter the accessor holds runs when the read is answered, so the refusal comes before it does (#1484).
+ * getter the accessor holds runs when the read is answered, so the refusal comes before it does (#1484). A refusal
+ * the write check answered is thrown as it is, so a kept setter is refused with the assignment's own error (#1793).
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The accessor's key.
- * @param {{caller: string|null}} decision - The read gate's decision that refuses it.
+ * @param {{caller: string|null, error?: SlothletError}} decision - The decision that refuses it.
  * @returns {void}
- * @throws {SlothletError} PERMISSION_DENIED when the reader may not read the member.
+ * @throws {SlothletError} PERMISSION_DENIED when the reader may not read the member, and the write check's own
+ *   refusal for a half that stands for a write.
  * @private
  */
 function refuseRootAccessor(slothlet, prop, decision) {
+	if (decision.error) throw decision.error;
 	const gate = rootGate(slothlet);
 	throw new gate.____SlothletError("PERMISSION_DENIED", { caller: decision.caller, target: segmentsOf(String(prop)) });
 }
 
 /**
- * Each instance's refusing stand-ins for the halves of its accessors, by the member's key: the half map holds the
- * stand-in each half was given, and the stand-in set names the stand-ins themselves, so a description can tell the
- * api's own halves from the host's (see {@link rootHalvesStandIn}). The same half of the same member is stood in
- * once per instance, so describing it twice gives the same function, as a node's adopted half is (see
- * `adoptAccessor`).
- * @type {WeakMap<object, Map<string|symbol, {half: WeakMap<Function, Function>, standIns: WeakSet<Function>, originals: WeakMap<Function, Function>}>>}
+ * Each instance's refusing stand-ins for the halves of its accessors, by the member's key: each half's map holds the
+ * stand-in the half was given (one per half, so a member described with one function for both halves is handed two
+ * that decide for the half they stand for — see {@link rootAccessorHalf}), and the stand-in set names the stand-ins
+ * themselves. The same half of the same member is stood in once per instance, so describing it twice gives the same
+ * function, as a node's adopted half is (see `adoptAccessor`).
+ * @type {WeakMap<object, Map<string|symbol, {half: {get: WeakMap<Function, Function>, set: WeakMap<Function, Function>}, standIns: WeakSet<Function>, originals: WeakMap<Function, Function>}>>}
  * @private
  */
 const ROOT_ACCESSOR_HALVES = new WeakMap();
 
 /**
  * The half a stand-in stands for, when the half a definition names is one the api root's descriptions stood in
- * (see {@link rootAccessorHalf}): a description given back names the accessor it stood for, as the same
+ * (see {@link rootAccessorHalf}): a description given back defines the accessor it stood for, as the same
  * descriptor does in plain JS (#1921).
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The accessor's key.
@@ -1599,33 +1641,12 @@ function rootOriginalHalf(slothlet, prop, half) {
 }
 
 /**
- * Whether the halves the api root's target holds for an accessor are the api's own stand-ins (see
- * {@link rootAccessorHalf}), which a description serves to any reader, the call deciding for who calls it: they
- * are when the seal wrapped them (see {@link rootClose}). The host's own halves, which an accessor made
- * non-configurable on an open root keeps, cannot be served to a reader a rule refuses, so the lookup itself is
- * (#1921).
- * @param {object} slothlet - The instance.
- * @param {string|symbol} prop - The accessor's key.
- * @param {PropertyDescriptor} fixed - The target's own descriptor.
- * @returns {boolean} True when every half the descriptor holds is a stand-in.
- * @private
- */
-function rootHalvesStandIn(slothlet, prop, fixed) {
-	const halves = WeakMapMethods.get(ROOT_ACCESSOR_HALVES, slothlet);
-	if (halves === undefined) return false;
-	const made = MapMethods.get(halves, prop);
-	if (made === undefined) return false;
-	const get = typeof fixed.get === "function" ? fixed.get : null;
-	const set = typeof fixed.set === "function" ? fixed.set : null;
-	return (get === null || WeakSetMethods.has(made.standIns, get)) && (set === null || WeakSetMethods.has(made.standIns, set));
-}
-
-/**
- * A stand-in for a half of an accessor the api root holds, handed out in the description of a member the reader
- * may not read (#1484): the half runs under its check when it is called, the way a node's adopted half does (see
- * `adoptAccessor`), so a description one reader kept is answered as the reader calling it is. A call the gate
- * refuses runs none of the half it stands for, and one it allows runs the half outside a borrowing run, as the
- * root's own reads do (#936).
+ * A stand-in for a half of an accessor the api root holds, handed out in the description of a member the reader may
+ * not run the half of (#1484): the half runs under its check when it is called, the way a node's adopted half does
+ * (see `adoptAccessor`), so a description one reader kept is answered as the reader calling it is, and decides for
+ * the half it stands for whatever the member holds now (see {@link rootHalfDecision}). A call the gate refuses runs
+ * none of the half it stands for, and one it allows runs the half outside a borrowing run, as the root's own reads
+ * do (#936).
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The accessor's key.
  * @param {Function} half - The getter or setter the stand-in stands for.
@@ -1637,18 +1658,111 @@ function rootAccessorHalf(slothlet, prop, half, kind = "get") {
 	let halves = WeakMapMethods.get(ROOT_ACCESSOR_HALVES, slothlet);
 	if (halves === undefined) WeakMapMethods.set(ROOT_ACCESSOR_HALVES, slothlet, (halves = new Map()));
 	let made = MapMethods.get(halves, prop);
-	if (made === undefined) MapMethods.set(halves, prop, (made = { half: new WeakMap(), standIns: new WeakSet(), originals: new WeakMap() }));
-	let standIn = WeakMapMethods.get(made.half, half);
+	if (made === undefined)
+		MapMethods.set(
+			halves,
+			prop,
+			(made = { half: { get: new WeakMap(), set: new WeakMap() }, standIns: new WeakSet(), originals: new WeakMap() })
+		);
+	// A half a description already stood in stands as it is: describing it again wraps no wrapper.
+	if (WeakSetMethods.has(made.standIns, half)) return half;
+	let standIn = WeakMapMethods.get(made.half[kind], half);
 	if (standIn !== undefined) return standIn;
 	standIn = function () {
-		const decision = rootHalfDecision(slothlet, prop, undefined, kind);
+		const decision = rootHalfDecision(slothlet, prop, { [kind]: half }, kind);
 		if (decision !== null) refuseRootAccessor(slothlet, prop, decision);
 		return slothlet._borrowers !== 0 ? treeBorrow.outside(Reflect.apply, half, this, arguments) : Reflect.apply(half, this, arguments);
 	};
-	WeakMapMethods.set(made.half, half, standIn);
+	WeakMapMethods.set(made.half[kind], half, standIn);
 	WeakSetMethods.add(made.standIns, standIn);
 	WeakMapMethods.set(made.originals, standIn, half);
 	return standIn;
+}
+
+/**
+ * The `set` a root accessor's description hands out, decided with the write check the assignment to the member runs
+ * (see {@link assertOwnedWriteAt}, which refuses with the assignment's own codes): `undefined` for the host, and for
+ * every reader while no write is checked; a stand-in that re-checks the write on every call (see
+ * {@link rootAccessorHalf}) for a reader the check allows; and for a reader it refuses `null` — no setter — where the
+ * language lets the description drop the half, or the stand-in, which refuses at its call, where it does not (a
+ * member the invariants bind, see {@link rootReaderDescriptor}). A reader whose identity the live runtime cannot tell
+ * is refused as the assignment is, so the description fails closed with it.
+ * @param {object} slothlet - The instance.
+ * @param {string|symbol} prop - The accessor's key.
+ * @param {Function} setter - The setter as the api holds it.
+ * @param {boolean} pinned - Whether the member is one the invariants bind the surface to, whose description may
+ *   report no other halves (see {@link rootReaderDescriptor}).
+ * @param {boolean|null} [host=null] - Whether the reader is the host, decided already by the read the description
+ *   makes (see {@link rootMemberDescriptor}); deciding it again would read the caller's identity a second time.
+ * @returns {Function|null|undefined} The setter to describe, `null` for none, `undefined` to describe it as held.
+ * @private
+ */
+function rootSetterHand(slothlet, prop, setter, pinned, host = null) {
+	// Every reader while the system is off or disabled is handed the setter as it is held, whatever the member's
+	// name is covered by (a built-in write rule keeps checking a framework-named member while the system is off).
+	if (!slothlet.handlers?.permissionManager?.isEnabled()) return undefined;
+	const parts = typeof prop === "string" ? [prop] : [];
+	if (!slothlet.handlers?.apiManager?.writeChecked(parts)) return undefined;
+	if (host === null) host = isHostRead(rootGate(slothlet));
+	if (host) return undefined;
+	// The half's own decision (see rootHalfDecision) is the hand's answer: a member the invariants bind keeps a half
+	// that decides for the write it stands for; one it does not bind drops the half (a member the reader cannot
+	// assign describes).
+	const decision = rootHalfDecision(slothlet, prop, { set: setter }, "set");
+	return decision !== null && !pinned ? null : rootAccessorHalf(slothlet, prop, setter, "set");
+}
+
+/**
+ * The description of an accessor the api root holds, as a reader is handed it: the getter by the read it answers
+ * (a refusing stand-in to a reader the read refuses, the getter itself to one it allows), and the setter by the
+ * write check the assignment to the member runs (see {@link rootSetterHand}) — none to a reader the check refuses
+ * where the language lets the description drop the half, a stand-in that decides at its call where it does not.
+ * The host, and every reader while the permission system is off, is handed the accessor as it is held, so the
+ * host keeps its own halves (`get` and `set` as it named them).
+ * @param {object} slothlet - The instance.
+ * @param {string|symbol} prop - The accessor's key.
+ * @param {PropertyDescriptor} descriptor - The descriptor the surface holds (the api's own, or the one the
+ *   invariants bind a target to).
+ * @param {boolean} pinned - Whether the member is one the invariants bind a surface to: the description may report
+ *   no other halves then, so a refused half is stood in rather than dropped. `self` answers a member it reports
+ *   fixed (a closed root's, or a run view's shell's) with it, and a configurable accessor of an open root without.
+ * @param {boolean} [describeSet=true] - Whether the setter is decided for the reader.
+ * @param {boolean|null} [host=null] - Whether the reader is the host, when the description already decided it.
+ * @returns {PropertyDescriptor} The description.
+ * @private
+ */
+function rootReaderDescriptor(slothlet, prop, descriptor, pinned, describeSet = true, host = null) {
+	if (!slothlet?.api || "value" in descriptor) return descriptor;
+	// A member no surface holds fixed is described as it is held while neither the reads nor the writes are checked:
+	// the setter hand below is what decides there, and it is the write check's only when writes are checked (a
+	// write-only gate decides an accessor's setter while the reads run ungated, #1921).
+	if (!pinned && !readsGated(slothlet) && !slothlet.handlers?.apiManager?.writeChecked(typeof prop === "string" ? [prop] : []))
+		return descriptor;
+	const gate = rootGate(slothlet);
+	const protocol = typeof prop === "symbol" && SetMethods.has(protocolSymbols, prop);
+	// One read decision for the description: the getter's, which decides the getter and names who reads — the
+	// host's caller is none. A protocol symbol's getter is never refused, and its reader is asked for the
+	// setter's hand alone.
+	const read = readsGated(slothlet) && !protocol ? readGateDecision(gate, String(prop), undefined, null, null) : null;
+	if (read !== null && read.allowed && read.caller === null) return descriptor;
+	if (host === null) host = read === null ? isHostRead(gate) : false;
+	if (host) return descriptor;
+	const standIn = { __proto__: null, ...descriptor };
+	let changed = false;
+	if (read !== null && !read.allowed && typeof descriptor.get === "function") {
+		standIn.get = rootAccessorHalf(slothlet, prop, descriptor.get, "get");
+		changed = true;
+	}
+	if (describeSet && typeof descriptor.set === "function") {
+		const handed = rootSetterHand(slothlet, prop, descriptor.set, pinned, host);
+		if (handed !== undefined) {
+			// A member the invariants bind keeps a half that decides for the write it stands for, whatever the
+			// check answered; one it does not bind drops the half (a member the reader cannot assign describes).
+			standIn.set = handed === null ? undefined : handed;
+			changed = true;
+		}
+	}
+	return changed ? standIn : descriptor;
 }
 
 /**
@@ -1753,7 +1867,9 @@ function hostRootTraps(slothlet, inRunTree, handler) {
  * @param {WeakMap<object, {given: boolean, prototype: (object|null)}>} records - The instance's record of a function
  *   root's prototype, per api the root reads.
  * @param {function(): object} instanceApi - The instance's own api (not a run's tree).
- * @param {function(object): void} closeSelf - Close the instance's `self` as the root target closes.
+ * @param {function(object|Function): void} closeSelf - Close the instance's `self` as the root target closes, handed
+ *   the target of its own to hold (see {@link rootClosedSelfTarget}): the closed form's target is what its own
+ *   invariants are checked against, so it holds the accessor halves the descriptions stand in, not the host's own.
  * @returns {Function|object} The root proxy.
  * @internal
  */
@@ -1945,8 +2061,11 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 						rootGiven() ? rootPrototypeFor(slothlet, rootViews, held, true) : held,
 						api
 					);
-					// A module's `self` is closed as the root it stands for is (#827).
-					if (closed) closeSelf(target);
+					// A module's `self` is closed as the root it stands for is (#827). The closed form takes a target of its
+					// own, holding the accessor halves the descriptions stand in (see {@link rootClosedSelfTarget}): the
+					// form's target is what its own invariants are checked against, so it may not share the root's, which
+					// holds the host's own halves.
+					if (closed) closeSelf(rootClosedSelfTarget(slothlet, target));
 					return closed;
 				},
 				getOwnPropertyDescriptor: (target, prop) => {
@@ -2000,7 +2119,9 @@ export function RootLayer(Base) {
 					gate: rootGate,
 					fileOf: rootFileOf,
 					noteRootFile,
+					accessorHalf: rootAccessorHalf,
 					proxy: rootProxy,
+					readerDescriptor: rootReaderDescriptor,
 					treeWrites,
 					keepTreeWrites
 				});
@@ -2026,11 +2147,13 @@ export function RootLayer(Base) {
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					ROOT_PROXIES = methods.rules.ROOT_PROXIES;
 					assertRootChange = methods.rules.assertRootChange;
+					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceRead = methods.rules.enforceRead;
 					memberHoldsCode = methods.rules.memberHoldsCode;
 					pinnedCodeMember = methods.rules.pinnedCodeMember;
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
+					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
 					takeRunWrite = methods.run.takeRunWrite;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;

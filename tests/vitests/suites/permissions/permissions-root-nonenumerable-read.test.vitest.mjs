@@ -174,12 +174,14 @@ describe.each(matrix)(
 			expect(calls.hiddenAcc).toBe(0);
 		});
 
-		it("refuses to run the setter an accessor's description holds", async () => {
+		it("drops the setter a reader the write check refuses is handed none of, and runs none of it", async () => {
 			await build([]);
 			const described = await api.reader.descriptorOf("gatedAcc");
 			expect(described.hasGet).toBe(true);
-			expect(described.hasSet).toBe(true);
-			expect(await api.reader.callSetter("gatedAcc", "V")).toBe(DENIED);
+			// The open root's answer (#1793, the review's H2): a reader the write check refuses is described with no
+			// set, as a member it cannot assign describes — and the setter the member holds is never run.
+			expect(described.hasSet).toBe(false);
+			expect(await api.reader.callSetter("gatedAcc", "V")).toBe("no-set");
 			expect(calls.gatedSet).toBe(0);
 		});
 

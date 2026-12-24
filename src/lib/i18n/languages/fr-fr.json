@@ -77,6 +77,8 @@
 		"HINT_RUN_LIFECYCLE_REFUSED": "L'appel reconstruirait, redémarrerait ou détruirait une copie de l'instance, ce qu'un instantané ne fait pas. Demandez-le depuis du code qui s'exécute hors de tout run() / scope() ; le travail laissé par le run (minuteurs, chaînes de promesses, écouteurs) compte toujours comme à l'intérieur.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "Impossible de définir '{path}' en lecture seule et non configurable avec un objet ou une fonction en une seule étape lorsque les permissions sont actives : la valeur devrait être transmise telle quelle, sans contrôle.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Affectez d'abord le membre, puis verrouillez-le : {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
+		"PERMISSION_MEMBER_FIXED_ACCESSOR": "Impossible de définir '{path}' non configurable avec un mutateur lorsque les permissions sont actives : il devrait être décrit à chaque lecteur exactement comme il est détenu, mutateur inclus.",
+		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "Définissez l'accesseur configurable (sa valeur par défaut) : la description décide alors son mutateur selon les règles, et un lecteur qui ne peut pas écrire n'en reçoit aucun.",
 		"MODULE_RESERVED_EXPORT": "L'export de module '{name}' utilise un nom réservé et ne peut pas être chargé.",
 		"HINT_MODULE_RESERVED_EXPORT": "Les noms d'export réservés sont les propres poignées de wrapper du framework (___materialize, ____impl, ...), par lesquelles un tel export serait toujours masqué. Renommez l'export.",
 		"MODULE_THENABLE_EXPORT": "'{location}' a un 'then' appelable, qui rendrait son nœud d'API awaitable, et ne peut pas être chargé.",

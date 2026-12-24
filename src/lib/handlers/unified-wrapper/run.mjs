@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-24T07:14:15-08:00 (1798125255)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -191,6 +191,8 @@ let trustedRootOwn,
 	isModuleProxy,
 	isModuleStandIn,
 	rootGate,
+	readerDescriptor,
+	accessorHalf,
 	sameLookup,
 	FRAMEWORK_MEMBERS,
 	registerFrameworkMember,
@@ -7062,7 +7064,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 											enumerable: held.enumerable === true,
 											configurable: true
 										};
-									} else return { __proto__: null, ...held, configurable: true };
+									} else
+										return {
+											__proto__: null,
+											// A member the root held when the run started is decided for its reader as the root's
+											// description is (see rootReaderDescriptor): a member the invariants bind — the
+											// root's target holds it fixed — keeps a half the write check refuses as a stand-in
+											// that refuses at its call, and one it does not bind drops the half a reader the
+											// write check refuses is handed none of (#1921, #1793).
+											...readerDescriptor(slothlet, prop, held, held.configurable === false),
+											configurable: true
+										};
 								}
 								const version = snapshotOf();
 								if (version !== null) {
@@ -7114,6 +7126,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							) {
 								const present = Reflect.getOwnPropertyDescriptor(shell, prop);
 								if (present === undefined || present.configurable) {
+									// An accessor is fixed with the halves the descriptions stand in (see
+									// rootReaderDescriptor): the shell is what this view's invariants are checked against,
+									// and the stand-ins decide for the halves they stand for by who calls them, so every
+									// reader of the view is answered the same halves and a call of one runs under its check
+									// (#1921).
+									const fixedAccessor =
+										"value" in desc
+											? null
+											: {
+													__proto__: null,
+													...desc,
+													get: typeof desc.get === "function" ? accessorHalf(slothlet, prop, desc.get, "get") : undefined,
+													set: typeof desc.set === "function" ? accessorHalf(slothlet, prop, desc.set, "set") : undefined
+												};
 									Reflect.defineProperty(
 										shell,
 										prop,
@@ -7125,7 +7151,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 													enumerable: desc.enumerable,
 													configurable: false
 												}
-											: { __proto__: null, get: desc.get, set: desc.set, enumerable: desc.enumerable, configurable: false }
+											: {
+													__proto__: null,
+													get: fixedAccessor.get,
+													set: fixedAccessor.set,
+													enumerable: desc.enumerable,
+													configurable: false
+												}
 									);
 								}
 								const heldFixed = Reflect.getOwnPropertyDescriptor(shell, prop);
@@ -8320,6 +8352,8 @@ export function RunLayer(Base) {
 					isModuleProxy = methods.is.moduleProxy;
 					isModuleStandIn = methods.is.moduleStandIn;
 					rootGate = methods.root.gate;
+					readerDescriptor = methods.root.readerDescriptor;
+					accessorHalf = methods.root.accessorHalf;
 					sameLookup = methods.nodes.sameLookup;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
 					registerFrameworkMember = methods.rules.registerFrameworkMember;
