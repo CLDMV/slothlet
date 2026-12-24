@@ -1138,6 +1138,24 @@ function runtimeTraps(contextManager, runtime) {
 }
 
 /**
+ * Forwards to the Run layer's `sharedRunView`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function sharedRunView(node) {
+	return M.run.sharedRunView(node);
+}
+
+/**
+ * Forwards to the Run layer's `hostObjectFront`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function hostObjectFront(slothlet, snap, held, raw) {
+	return M.run.hostObjectFront(slothlet, snap, held, raw);
+}
+
+/**
  * Forwards to the Run layer's `makeRunSelf`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2302,6 +2320,7 @@ export function internals(consumer) {
 		case "lib/builders/api_builder":
 			return {
 				resolveWrapper,
+				sharedRunView,
 				makeRunSelf,
 				// Read when called: the node layer hands nodeAtPath over once the layers are composed.
 				nodeAtPath: (slothlet, apiPath) => nodeAtPath(slothlet, apiPath),
@@ -2362,6 +2381,7 @@ export function internals(consumer) {
 				sameSnapshotMember,
 				builtinBehind,
 				reportsWritable,
+				hostObjectFront,
 				originalAccessor: originalAccessorOf
 			};
 		case "lib/handlers/event-manager":
