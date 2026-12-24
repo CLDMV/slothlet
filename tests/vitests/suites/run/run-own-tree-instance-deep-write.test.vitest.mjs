@@ -23,8 +23,11 @@
  * mount) or at a fresh path.
  */
 import path from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { resolveWrapper } from "#handlers/unified-wrapper";
 
 const ROOT = path.join(process.cwd(), "api_tests", "api_test_2393_instance_deep_write");
 const BASE = path.join(ROOT, "api");
@@ -46,6 +49,20 @@ class Svc {
 	}
 	deep() {
 		return this.inner.n;
+	}
+}
+
+v8.setFlagsFromString("--expose-gc");
+const gc = vm.runInNewContext("gc");
+
+/**
+ * Collect garbage, after the jobs that may still hold something have ended.
+ * @returns {Promise<void>} Resolves once collected.
+ */
+async function collect() {
+	for (let i = 0; i < 3; i++) {
+		await new Promise((done) => setImmediate(done));
+		gc();
 	}
 }
 
@@ -194,21 +211,36 @@ describe("a change below a member of a class instance, in a run with a tree of i
 	// CONTEXT-PROPAGATION.md, "Nested runs": an inner run under full isolation starts from what its parent's view shows.
 	it.each(FULL_SITE_CONFIGS)("$mode/$runtime/$isolation/$site: row 10, a run opened in the run reads the write", async (cfg) => {
 		const { svc, place } = await mounted(cfg);
-		const seen = [];
+		let seen;
 		await api.slothlet.context.run.self({}, async (view) => {
 			await view.slothlet.api.add("runOwn", OTHER);
 			view.tree.first[place].s.o.b = 5;
 			await api.slothlet.context.run.self({}, async (inner) => {
-				seen.push(inner.tree.first[place].s.o.b);
-			});
-			await api.slothlet.context.run.self({}, async (inner) => {
-				await inner.slothlet.api.add("innerOwn", OTHER);
-				seen.push(inner.tree.first[place].s.o.b);
+				seen = inner.tree.first[place].s.o.b;
 			});
 		});
 		untouched(svc);
-		expect(seen).toEqual([5, 5]);
+		expect(seen).toBe(5);
 	});
+
+	// At the mount, an inner run's own add replays the member the host wrote, which is not covered here.
+	it.each(FULL_SITE_CONFIGS.filter((cfg) => cfg.site === "fresh"))(
+		"$mode/$runtime/$isolation/$site: row 10, a run in the run with a tree of its own reads the write",
+		async (cfg) => {
+			const { svc, place } = await mounted(cfg);
+			let seen;
+			await api.slothlet.context.run.self({}, async (view) => {
+				await view.slothlet.api.add("runOwn", OTHER);
+				view.tree.first[place].s.o.b = 5;
+				await api.slothlet.context.run.self({}, async (inner) => {
+					await inner.slothlet.api.add("innerOwn", OTHER);
+					seen = inner.tree.first[place].s.o.b;
+				});
+			});
+			untouched(svc);
+			expect(seen).toBe(5);
+		}
+	);
 
 	// The same section: a change made through the inner view stays in the inner run.
 	it.each(FULL_SITE_CONFIGS)("$mode/$runtime/$isolation/$site: row 11, an inner run's write stays in it", async (cfg) => {
@@ -237,6 +269,19 @@ describe("a change below a member of a class instance, in a run with a tree of i
 		});
 		untouched(svc);
 		expect(seen).toBe(5);
+	});
+
+	it.each(FULL_SITE_CONFIGS)("$mode/$runtime/$isolation/$site: a write on an instance below, made before the tree", async (cfg) => {
+		const { svc, place } = await mounted(cfg);
+		let seen;
+		await api.slothlet.context.run.self({}, async (view) => {
+			view.tree.first[place].s.inner.n = 5;
+			await view.slothlet.api.add("runOwn", OTHER);
+			const s = view.tree.first[place].s;
+			seen = [s.inner.n, s.deep(), JSON.parse(JSON.stringify(s)).inner.n];
+		});
+		untouched(svc);
+		expect(seen).toEqual([5, 5, 5]);
 	});
 
 	// The same section: each caller is answered as the read gate answers it, a value the run wrote included.
@@ -282,6 +327,146 @@ describe("a change below a member of a class instance, in a run with a tree of i
 			return ["o" in s, o.b];
 		});
 		expect(seen).toEqual([false, 2]);
+	});
+});
+
+describe("a collection between the changes a run makes below a member of a class instance", () => {
+	it.each(SITE_CONFIGS)("$mode/$runtime/$isolation/$site: between two writes, and before the read", async (cfg) => {
+		const { svc, place } = await mounted(cfg);
+		let seen;
+		await api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add("runOwn", OTHER);
+			view.tree.first[place].s.o.b = 5;
+			await collect();
+			view.tree.first[place].s.o.d.e = 6;
+			await collect();
+			const s = view.tree.first[place].s;
+			seen = [s.o.b, s.o.d.e, JSON.parse(JSON.stringify(s)).o.d.e];
+		});
+		untouched(svc);
+		expect(seen).toEqual([5, 6, 6]);
+	});
+
+	it.each(SITE_CONFIGS)("$mode/$runtime/$isolation/$site: a write on a member kept across a read and a collection", async (cfg) => {
+		const { svc, place } = await mounted(cfg);
+		let seen;
+		await api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add("runOwn", OTHER);
+			const s = view.tree.first[place].s;
+			const d = s.o.d;
+			void s.o;
+			await collect();
+			d.e = 5;
+			seen = s.o.d.e;
+		});
+		untouched(svc);
+		expect(seen).toBe(5);
+	});
+
+	it.each(SITE_CONFIGS)("$mode/$runtime/$isolation/$site: the same for a member a descriptor handed out", async (cfg) => {
+		const { svc, place } = await mounted(cfg);
+		let seen;
+		await api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add("runOwn", OTHER);
+			const s = view.tree.first[place].s;
+			const d = Object.getOwnPropertyDescriptor(s.o, "d").value;
+			void s.o;
+			await collect();
+			d.e = 5;
+			seen = s.o.d.e;
+		});
+		untouched(svc);
+		expect(seen).toBe(5);
+	});
+
+	it.each(SITE_CONFIGS)("$mode/$runtime/$isolation/$site: the same in a module's code", async (cfg) => {
+		const { svc, place } = await mounted(cfg);
+		let seen;
+		await api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add("runOwn", OTHER);
+			seen = await view.reader.keep(place, collect);
+		});
+		untouched(svc);
+		expect(seen).toBe(5);
+	});
+});
+
+/** The ways a run that has a tree of its own ends; each gets the instance's api and what the run does with its view. */
+const ENDS = {
+	returns: (instance, act) => instance.slothlet.context.run.self({}, act),
+	throws: (instance, act) =>
+		expect(
+			instance.slothlet.context.run.self({}, (view) =>
+				act(view).then(() => {
+					throw new Error("thrown");
+				})
+			)
+		).rejects.toThrow("thrown"),
+	"a rejected promise": (instance, act) =>
+		expect(
+			instance.slothlet.context.run.self({}, async (view) => {
+				await act(view);
+				return Promise.reject(new Error("rejected"));
+			})
+		).rejects.toThrow("rejected"),
+	nested: (instance, act) => instance.slothlet.context.run.self({}, () => instance.slothlet.context.run.self({}, act)),
+	scope: (instance, act) => instance.slothlet.context.scope({ context: {}, self: true, fn: act })
+};
+
+describe("what a run's tree noted is dropped with the tree", () => {
+	it.each(CONFIGS.flatMap((cfg) => Object.keys(ENDS).map((end) => ({ ...cfg, end }))))(
+		"$mode/$runtime/$isolation: a run that ends as $end",
+		async ({ end, ...cfg }) => {
+			const { place } = await mounted({ ...cfg, site: "fresh" });
+			const instance = resolveWrapper(api.tree.first).____slothlet;
+			let during;
+			await ENDS[end](api, async (view) => {
+				await view.slothlet.api.add(`runOwn`, OTHER);
+				view.tree.first[place].s.o.b = 5;
+				during = instance._runParentTreeCount();
+			});
+			await collect();
+			expect([during > 0, instance._runParentTreeCount()]).toEqual([true, 0]);
+		}
+	);
+
+	it.each(CONFIGS)("$mode/$runtime/$isolation: a shutdown while a run is open", async (cfg) => {
+		const { place } = await mounted({ ...cfg, site: "fresh" });
+		const instance = resolveWrapper(api.tree.first).____slothlet;
+		let started;
+		const open = new Promise((done) => (started = done));
+		let finish;
+		const held = new Promise((done) => (finish = done));
+		const running = api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add("runOwn", OTHER);
+			view.tree.first[place].s.o.b = 5;
+			started();
+			await held;
+		});
+		await open;
+		expect(instance._runParentTreeCount()).toBeGreaterThan(0);
+		await api.slothlet.shutdown();
+		api = null;
+		finish();
+		await running;
+		expect(instance._runParentTreeCount()).toBe(0);
+	});
+
+	it.each(FULL_SITE_CONFIGS)("$mode/$runtime/$isolation/$site: a node kept past its run reads and takes a write", async (cfg) => {
+		const { svc, place } = await mounted(cfg);
+		let kept;
+		let raw;
+		await api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add("runOwn", OTHER);
+			view.tree.first[place].s.o.b = 5;
+			kept = view.tree.first[place].s;
+			raw = Object.getOwnPropertyDescriptor(kept, "o").value;
+		});
+		await collect();
+		expect([kept.o.b, raw.b]).toEqual([5, 5]);
+		raw.d.e = 7;
+		expect(raw.d.e).toBe(7);
+		untouched(svc);
 	});
 });
 
