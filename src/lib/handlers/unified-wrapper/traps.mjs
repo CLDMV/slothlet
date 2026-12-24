@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-23T19:57:26-08:00 (1798084646)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -278,6 +278,7 @@ let reservedKeysOwn,
 	runTreeHides,
 	ownsPrototype,
 	moduleObjectOf,
+	sharedObjectOf,
 	OBJECT_PROTO_SETTER,
 	moduleObjectKeys,
 	NO_NODE_PRIMITIVE,
@@ -1027,12 +1028,12 @@ function defineOnSealedShell(wrapper, target, prop, descriptor) {
 	if (!current) return false;
 	const impl = wrapper.____slothletInternal.impl;
 	// A node fronting a module's own object defines on that object too, as freezing the object would (#757). A node of a
-	// run's tree shares the module's values with the instance: it changes itself alone (#1133).
+	// run's tree shares the module's values with the instance: it changes the run's copy of the object (#1133).
 	const holder = Arrays.isArray(impl)
 		? arrayKeyHolder(impl, prop)
-		: MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper)
+		: MapMethods.has(FRAMEWORK_WRITES, wrapper)
 			? null
-			: moduleObjectOf(wrapper, prop);
+			: sharedObjectOf(wrapper, prop, true);
 	const mirrors = holder !== null && hasOwn(holder, prop);
 	let attributes = descriptor;
 	let mirrored = descriptor;
@@ -1819,6 +1820,7 @@ export function TrapsLayer(Base) {
 					instanceClassNode = methods.instance.classNode;
 					moduleObjectKeys = methods.module.objectKeys;
 					moduleObjectOf = methods.module.objectOf;
+					sharedObjectOf = methods.module.sharedObjectOf;
 					nodePrimitive = methods.node.primitive;
 					originalAccessor = methods.nodes.originalAccessor;
 					prototypeForHolder = methods.prototype.forHolder;
@@ -5040,7 +5042,7 @@ export function TrapsLayer(Base) {
 						// that object too, as the same assignment to the object does, so the module's code reads what was written
 						// (#746). The object refusing the write (a member it holds read-only) refuses it here, before the node
 						// changes.
-						const moduleObject = ownWrite || runTreeNode ? null : moduleObjectOf(wrapper, prop);
+						const moduleObject = ownWrite ? null : sharedObjectOf(wrapper, prop, true);
 						if (moduleObject !== null && !writeModuleObject(wrapper, moduleObject, prop, value)) return false;
 						// A member defined read-only through the node takes no assignment, as on an object (#749).
 						if (
@@ -5361,8 +5363,7 @@ export function TrapsLayer(Base) {
 					// A node built from a copy of a module's own object deletes the member from that object too, as deleting it
 					// from the object does (#746); a member the object holds non-configurably stays, and so does the node's.
 					// The framework's own removals (a mount taken off the node) change only the node.
-					const moduleObject =
-						isInternal || MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper) ? null : moduleObjectOf(wrapper, prop);
+					const moduleObject = isInternal || MapMethods.has(FRAMEWORK_WRITES, wrapper) ? null : sharedObjectOf(wrapper, prop, true);
 					if (moduleObject !== null && hasOwn(moduleObject, prop) && !Reflect.deleteProperty(moduleObject, prop)) return false;
 					// Remove from ____impl if it's an object, before anything is retired: the backing value may refuse (its own
 					// proxy, a frozen/sealed export #485), and the node then reports it the way the object itself would —
@@ -6100,7 +6101,7 @@ export function TrapsLayer(Base) {
 							}
 							// A node built from a copy of a module's own object defines the member on that object too, as the same
 							// definition of the object does (#746).
-							const moduleObject = MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper) ? null : moduleObjectOf(wrapper, prop);
+							const moduleObject = MapMethods.has(FRAMEWORK_WRITES, wrapper) ? null : sharedObjectOf(wrapper, prop, true);
 							// A class instance the node holds as it is takes the definition too, as a write through the node lands on it
 							// (#589): it then lists and serializes the member where it was made, as the instance defined on does (#971).
 							// An accessor is held as the node adopted it, so whoever reads it off the instance runs it as the node's module.
@@ -6195,11 +6196,11 @@ export function TrapsLayer(Base) {
 						}
 						// A node fronting a module's own object closes that object too, as closing the object does (#757): the
 						// object refusing it refuses it here, before the node changes. Composing never changes a module's value, and
-						// neither does a node of a run's own tree, which shares the module's values with the instance: it closes itself.
+						// neither does a node of a run's own tree, which shares the module's values with the instance: it closes the run's copy.
 						const moduleObject =
-							wrapper.____slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper)
+							wrapper.____slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper)
 								? null
-								: moduleObjectOf(wrapper);
+								: sharedObjectOf(wrapper, undefined, true);
 						if (moduleObject !== null && !Reflect.preventExtensions(moduleObject)) return false;
 						// So does a node over a module's own Proxy, which answers every operation on the node with its traps, behind the
 						// layer the build put over it or not: one that refuses to be closed leaves the node open, as it stays open

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:03:52-08:00 (1798049032)
+ *	@Last modified time: 2026-12-23T19:57:26-08:00 (1798084646)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -99,7 +99,7 @@ import {
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
-import { GENERATION_EPOCH, GENERATION_REPLACED } from "#helpers/flow-stores";
+import { GENERATION_EPOCH, GENERATION_REPLACED, RUN_CLOSED, RUN_PROTOTYPE } from "#helpers/flow-stores";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -327,6 +327,107 @@ function carryMember(target, source, key) {
 		configurable: true
 	});
 }
+
+// The accessor a node holds for a member, as the code that defined it gave it (an adoption's rebinding undone), or
+// null for a data member or none. Read off the descriptor: nothing runs.
+const heldAccessor = (holder, key) => {
+	let described;
+	try {
+		described = Reflect.getOwnPropertyDescriptor(holder, key);
+	} catch {
+		return null;
+	}
+	if (!isAccessor(described)) return null;
+	return {
+		__proto__: null,
+		...originalAccessor(described),
+		enumerable: described.enumerable === true,
+		configurable: described.configurable !== false
+	};
+};
+// A node no module mounted (an object or function the host set on the api, held as a node) is a runtime write: the
+// copy, built from the modules, has none of its own there, and takes what was written.
+const writtenNode = (value) => {
+	const moduleID = resolveWrapper(value).____slothletInternal?.moduleID;
+	return moduleID === null || moduleID === undefined;
+};
+// Whether a node's value still holds every member the node does, the nodes below it included: it then stands for the
+// node as it is, and stays the one object every key that holds it shares.
+const holdsAll = (wrapper, visited = new WeakSet()) => {
+	const impl = wrapper.____impl;
+	if (impl === null || typeof impl !== "object" || WeakSetMethods.has(visited, wrapper)) return true;
+	WeakSetMethods.add(visited, wrapper);
+	for (let index = 0, keys = Reflect.ownKeys(wrapper); index < keys.length; index++) {
+		const key = keys[index];
+		if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key) || isFrameworkReservedKey(key)) continue;
+		if (Reflect.getOwnPropertyDescriptor(wrapper, key)?.enumerable !== true || heldAccessor(wrapper, key) !== null) continue;
+		if (!Objects.hasOwn(impl, key)) return false;
+		const member = wrapper[key];
+		const child = member !== null && (typeof member === "object" || typeof member === "function") ? resolveWrapper(member) : null;
+		if (child === null ? !Objects.is(member, impl[key]) : writtenNode(member) && !holdsAll(child, visited)) return false;
+	}
+	return true;
+};
+// What such a node holds, as a value for the copy: the node keeps the members of an object it was given on itself
+// (its value is left without them), so a plain object or array is carried as one made of the node's members, the
+// nodes below it carried the same way. Anything else is carried as the node's value.
+const writtenValue = (wrapper, startMembers = null, made = new Map()) => {
+	const impl = wrapper.____impl;
+	if (impl === null || typeof impl !== "object") return impl;
+	const prototype = Reflect.getPrototypeOf(impl);
+	const isArray = Arrays.isArray(impl);
+	if (!isArray && prototype !== Objects.prototype && prototype !== null) return impl;
+	if (MapMethods.has(made, wrapper)) return MapMethods.get(made, wrapper);
+	const value = isArray ? [] : Objects.create(prototype);
+	MapMethods.set(made, wrapper, value);
+	const atStart = startMembers === null ? null : startMembers(wrapper);
+	if (atStart !== null) {
+		for (let index = 0, list = mapEntriesToArray(atStart); index < list.length; index++) {
+			const key = list[index][0];
+			if (key === LENGTH_AT_START) continue;
+			const saved = list[index][1];
+			if (isAccessor(saved)) {
+				Reflect.defineProperty(value, key, {
+					__proto__: null,
+					get: saved.get,
+					set: saved.set,
+					enumerable: saved.enumerable === true,
+					configurable: saved.configurable !== false
+				});
+				continue;
+			}
+			const member = saved.value;
+			const child = member !== null && (typeof member === "object" || typeof member === "function") ? resolveWrapper(member) : null;
+			value[key] = child === null ? member : writtenNode(member) ? writtenValue(child, startMembers, made) : (child.____impl ?? member);
+		}
+		return value;
+	}
+	// Its enumerable members, under a symbol key as under a string one (#1269).
+	const enumerableKeys = (object) =>
+		filterList(Reflect.ownKeys(object), (key) => Reflect.getOwnPropertyDescriptor(object, key)?.enumerable === true);
+	const keys = setFrom(enumerableKeys(impl));
+	for (let index = 0, own = enumerableKeys(wrapper); index < own.length; index++)
+		if (!SetMethods.has(ComponentBase.INTERNAL_KEYS, own[index]) && !isFrameworkReservedKey(own[index])) SetMethods.add(keys, own[index]);
+	for (let index = 0, list = setToArray(keys); index < list.length; index++) {
+		const key = list[index];
+		// A getter or setter the node holds stays one on the value: reading it here would run it once and keep
+		// what it answered then (#1273).
+		const accessor = heldAccessor(Objects.hasOwn(wrapper, key) ? wrapper : impl, key);
+		if (accessor !== null) {
+			Reflect.defineProperty(value, key, { __proto__: null, ...accessor });
+			continue;
+		}
+		let member;
+		try {
+			member = Objects.hasOwn(wrapper, key) ? wrapper[key] : impl[key];
+		} catch {
+			continue;
+		}
+		const child = member !== null && (typeof member === "object" || typeof member === "function") ? resolveWrapper(member) : null;
+		value[key] = child === null ? member : writtenNode(member) ? writtenValue(child, startMembers, made) : (child.____impl ?? member);
+	}
+	return value;
+};
 
 /**
  * Manages runtime API component lifecycle (add/remove/reload).
@@ -7310,98 +7411,14 @@ export class ApiManager extends ComponentBase {
 				? { __proto__: null, ...held, writable: reportsWritable(wrapper, key) }
 				: held;
 		};
-		// The accessor a node holds for a member, as the code that defined it gave it (an adoption's rebinding undone), or
-		// null for a data member or none. Read off the descriptor: nothing runs.
-		const heldAccessor = (holder, key) => {
-			let described;
-			try {
-				described = Reflect.getOwnPropertyDescriptor(holder, key);
-			} catch {
-				return null;
-			}
-			if (!isAccessor(described)) return null;
-			return {
-				__proto__: null,
-				...originalAccessor(described),
-				enumerable: described.enumerable === true,
-				configurable: described.configurable !== false
-			};
-		};
 		const isTreeNode = (value) => {
 			if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
 			const wrapper = resolveWrapper(value);
 			return wrapper !== null && !wrapper.____slothletInternal?.userAssigned;
 		};
-		// A node no module mounted (an object or function the host set on the api, held as a node) is a runtime write: the
-		// copy, built from the modules, has none of its own there, and takes what was written.
-		const writtenNode = (value) => {
-			const moduleID = resolveWrapper(value).____slothletInternal?.moduleID;
-			return moduleID === null || moduleID === undefined;
-		};
 		// A node the copy, built from the modules, has none of its own for: one no module mounted, or one a module's code
 		// created at runtime (`self.made = { … }`), which the copy's modules do not build either (#1269).
 		const runtimeNode = (value, path) => writtenNode(value) || createdBy(path) !== null;
-		// What such a node holds, as a value for the copy: the node keeps the members of an object it was given on itself
-		// (its value is left without them), so a plain object or array is carried as one made of the node's members, the
-		// nodes below it carried the same way. Anything else is carried as the node's value.
-		const writtenValue = (wrapper, made = new Map()) => {
-			const impl = wrapper.____impl;
-			if (impl === null || typeof impl !== "object") return impl;
-			const prototype = Reflect.getPrototypeOf(impl);
-			const isArray = Arrays.isArray(impl);
-			if (!isArray && prototype !== Objects.prototype && prototype !== null) return impl;
-			if (MapMethods.has(made, wrapper)) return MapMethods.get(made, wrapper);
-			const value = isArray ? [] : Objects.create(prototype);
-			MapMethods.set(made, wrapper, value);
-			const atStart = startMembers(wrapper);
-			if (atStart !== null) {
-				for (let index = 0, list = mapEntriesToArray(atStart); index < list.length; index++) {
-					const key = list[index][0];
-					if (key === LENGTH_AT_START) continue;
-					const saved = list[index][1];
-					if (isAccessor(saved)) {
-						Reflect.defineProperty(value, key, {
-							__proto__: null,
-							get: saved.get,
-							set: saved.set,
-							enumerable: saved.enumerable === true,
-							configurable: saved.configurable !== false
-						});
-						continue;
-					}
-					const member = saved.value;
-					const child = member !== null && (typeof member === "object" || typeof member === "function") ? resolveWrapper(member) : null;
-					value[key] = child === null ? member : writtenNode(member) ? writtenValue(child, made) : (child.____impl ?? member);
-				}
-				return value;
-			}
-			// Its enumerable members, under a symbol key as under a string one (#1269).
-			const enumerableKeys = (object) =>
-				filterList(Reflect.ownKeys(object), (key) => Reflect.getOwnPropertyDescriptor(object, key)?.enumerable === true);
-			const keys = setFrom(enumerableKeys(impl));
-			for (let index = 0, own = enumerableKeys(wrapper); index < own.length; index++)
-				if (!SetMethods.has(ComponentBase.INTERNAL_KEYS, own[index]) && !isFrameworkReservedKey(own[index]))
-					SetMethods.add(keys, own[index]);
-			for (let index = 0, list = setToArray(keys); index < list.length; index++) {
-				const key = list[index];
-				// A getter or setter the node holds stays one on the value: reading it here would run it once and keep
-				// what it answered then (#1273).
-				const accessor = heldAccessor(Objects.hasOwn(wrapper, key) ? wrapper : impl, key);
-				if (accessor !== null) {
-					Reflect.defineProperty(value, key, { __proto__: null, ...accessor });
-					continue;
-				}
-				let member;
-				try {
-					member = Objects.hasOwn(wrapper, key) ? wrapper[key] : impl[key];
-				} catch {
-					continue;
-				}
-				const child = member !== null && (typeof member === "object" || typeof member === "function") ? resolveWrapper(member) : null;
-				value[key] = child === null ? member : writtenNode(member) ? writtenValue(child, made) : (child.____impl ?? member);
-			}
-			return value;
-		};
 		const walk = async (fromWrapper, toWrapper, path) => {
 			if (WeakSetMethods.has(visited, fromWrapper)) return;
 			WeakSetMethods.add(visited, fromWrapper);
@@ -7490,7 +7507,7 @@ export class ApiManager extends ComponentBase {
 					if (ownBuiltin(toProxy, key, toValue, memberPath)) continue;
 					if (isTreeNode(toValue)) await walk(resolveWrapper(fromValue), resolveWrapper(toValue), memberPath);
 					else if (toValue === undefined && runtimeNode(fromValue, memberPath))
-						write(toProxy, key, writtenValue(resolveWrapper(fromValue)), memberPath);
+						write(toProxy, key, writtenValue(resolveWrapper(fromValue), startMembers), memberPath);
 					continue;
 				}
 				if (Objects.hasOwn(toWrapper, key) && Objects.is(toWrapper[key], fromValue)) {
@@ -7534,7 +7551,7 @@ export class ApiManager extends ComponentBase {
 				if (ownBuiltin(toTarget, key, toValue, memberPath)) continue;
 				if (isTreeNode(toValue)) await walk(resolveWrapper(fromValue), resolveWrapper(toValue), memberPath);
 				else if (toValue === undefined && runtimeNode(fromValue, memberPath))
-					write(toTarget, key, writtenValue(resolveWrapper(fromValue)), memberPath);
+					write(toTarget, key, writtenValue(resolveWrapper(fromValue), startMembers), memberPath);
 				continue;
 			}
 			if (Objects.hasOwn(toRoot, key) && Objects.is(toRoot[key], fromValue)) continue;
@@ -7558,7 +7575,8 @@ export class ApiManager extends ComponentBase {
 		const root = this.slothlet.boundApi;
 		const carried = (value) => {
 			const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-			return wrapper !== null ? (wrapper.____impl ?? value) : value;
+			if (wrapper === null) return value;
+			return (writtenNode(value) && !holdsAll(wrapper) ? writtenValue(wrapper) : wrapper.____impl) ?? value;
 		};
 		// A member the tree's runtime changed is noted for a reload to keep (#1132): the carry is the tree's own change,
 		// and a framework write takes no note of itself (see `notingTrap` in `unified-wrapper/traps`). A write that left
@@ -7590,10 +7608,11 @@ export class ApiManager extends ComponentBase {
 		};
 		for (let ofIndex = 0; ofIndex < log.length; ofIndex++) {
 			const entry = log[ofIndex];
-			if (entry.prop === null) {
-				// A change to the object at the path itself: a prototype given to it, or its closing. Made through the node as
-				// the run's own change, so a node of the run's tree that shares a module's value with the instance takes the
-				// prototype as its own and the instance's value keeps its own.
+			if (entry.prop === null || entry.prop === RUN_PROTOTYPE || entry.prop === RUN_CLOSED) {
+				// A change to the object at the path itself: a prototype given to it, or its closing. Kept under the
+				// object's own member map under the framework's own keys (see `keep` in `unified-wrapper/run`), and made through
+				// the node as the run's own change, so a node of the run's tree that shares a module's value with the instance takes
+				// the prototype as its own and the instance's value keeps its own.
 				let node = root;
 				for (let step = 0; step < entry.parts.length && node !== null && node !== undefined; step++) node = node[entry.parts[step]];
 				if (node === null || (typeof node !== "object" && typeof node !== "function")) continue;

@@ -3942,6 +3942,23 @@ class Slothlet {
 	}
 
 	/**
+	 * The snapshot of the run that owns a tree (see {@link Slothlet#_runTreeSnapshot}) when that run keeps its changes to
+	 * itself: null for a run under partial isolation, whose writes are made on the instance's objects themselves.
+	 * @param {number} epoch - The tree's epoch.
+	 * @returns {object|null} The run's snapshot.
+	 * @internal
+	 *
+	 * @example
+	 * const snap = slothlet._fullRunTreeSnapshot(wrapper.____slothletInternal.epoch);
+	 */
+	_fullRunTreeSnapshot(epoch) {
+		const snap = this._runTreeSnapshot(epoch);
+		if (snap === null) return null;
+		const run = WeakMapMethods.get(this.#treeOwners, MapMethods.get(this.#treeSets, epoch).values.api)[RUN_SELF];
+		return run === undefined || run === null ? null : snap;
+	}
+
+	/**
 	 * [SILENT_BUILD] - Whether the calling code builds a copy of a tree for a run (see {@link Slothlet#buildCopy}),
 	 * which announces nothing to lifecycle subscribers: nothing is loaded that was not loaded before.
 	 * @returns {boolean} True in such a build.

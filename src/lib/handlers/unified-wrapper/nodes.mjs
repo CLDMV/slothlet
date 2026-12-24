@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T20:38:22-08:00 (1798000702)
+ *	@Last modified time: 2026-12-23T19:57:26-08:00 (1798084646)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,6 +32,7 @@ import { util, EventEmitter } from "#helpers/platform";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { copySourceOf, isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
+import { anyRunOpen, heldCopy, ownCopy } from "#helpers/run-snapshot";
 import {
 	ArrayMethods,
 	Arrays,
@@ -78,6 +79,7 @@ const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/nodes")
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let trustedRootOwn,
+	snapshotBarrier,
 	dropLeafFileRefs,
 	hasOwn,
 	FRAMEWORK_WRITES,
@@ -535,6 +537,30 @@ function moduleObjectOf(wrapper, prop = undefined, binding = false) {
 		if (binding && !hasOwn(object, prop) && !SetMethods.has(moduleObjectKeys(object), prop)) return null;
 	}
 	return object;
+}
+
+/**
+ * The object a node's members are read from and written to: the module's own object it fronts (see
+ * {@link moduleObjectOf}), or, for a node of a run's own tree, the run's one copy of that object, so every node of the
+ * tree over the object and every getter that answers it are one object in the run and the module's stays as it is.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {PropertyKey} [prop] - A member about to be written (see {@link moduleObjectOf}).
+ * @param {boolean} [change=false] - Whether the object is about to be changed: the run's copy is made when it has none.
+ * @returns {object|null} The object, or null when there is none, or the run has made no copy.
+ * @private
+ */
+function sharedObjectOf(wrapper, prop = undefined, change = false) {
+	const object = moduleObjectOf(wrapper, prop);
+	if (object === null || !inRunTree(wrapper)) return object;
+	const epoch = wrapper.____slothletInternal.epoch;
+	const snap = wrapper.____slothlet._fullRunTreeSnapshot?.(epoch) ?? null;
+	// A run under partial isolation has no copy of its own: a node of its tree holds what the run writes itself.
+	if (snap === null) return null;
+	const copy = change ? ownCopy(snap, object) : heldCopy(snap, object);
+	// The members the copy is made with are the module object's: one the run deletes is a member the copy has held.
+	if (copy !== null && WeakMapMethods.get(MODULE_OBJECT_KEYS, copy) === undefined)
+		WeakMapMethods.set(MODULE_OBJECT_KEYS, copy, setFrom(concatLists(Objects.keys(object), Objects.keys(copy))));
+	return copy;
 }
 
 /**
@@ -1085,8 +1111,6 @@ function nodePrimitive(wrapper) {
 function followModuleObject(wrapper, target, prop, integrity = true) {
 	const internal = wrapper.____slothletInternal;
 	if (internal.moduleObject === null || internal.moduleObject === undefined) return;
-	// A node of a run's tree holds what the run reads: the tree as of the run's start and what the run wrote since.
-	if (inRunTree(wrapper)) return;
 	if (prop !== undefined && typeof prop !== "string") return;
 	if (
 		internal.followingModule ||
@@ -1096,7 +1120,7 @@ function followModuleObject(wrapper, target, prop, integrity = true) {
 	)
 		return;
 	if (!Reflect.isExtensible(target)) return;
-	const object = moduleObjectOf(wrapper);
+	const object = sharedObjectOf(wrapper);
 	if (object === null) return;
 	internal.followingModule = true;
 	try {
@@ -2004,9 +2028,12 @@ function moduleMemberChanged(wrapper, object, key, held) {
 	let seen = WeakMapMethods.get(MODULE_OBJECT_SEEN, wrapper);
 	if (seen === undefined || seen.object !== object) {
 		// A node handed another node's object (a reload reusing it) was just built from that object as it is.
-		seen = { object, members: moduleObjectMembers(object) };
+		// A node of a run's own tree was built from the module's object, not from the run's copy of it: what differs in the
+		// copy is what the run changed since.
+		const copied = inRunTree(wrapper) && object !== wrapper.____slothletInternal.moduleObject;
+		seen = { object, members: moduleObjectMembers(copied ? wrapper.____slothletInternal.moduleObject : object) };
 		WeakMapMethods.set(MODULE_OBJECT_SEEN, wrapper, seen);
-		return false;
+		if (!copied) return false;
 	}
 	const before = MapMethods.get(seen.members, key);
 	if (held === undefined) {
@@ -2087,6 +2114,7 @@ export function NodesLayer(Base) {
 				});
 				Base.define("module", {
 					objectOf: moduleObjectOf,
+					sharedObjectOf,
 					objectFor: moduleObjectFor,
 					recordCycleNode: recordObjectCycleNode,
 					objectKeys: moduleObjectKeys,
@@ -2114,6 +2142,7 @@ export function NodesLayer(Base) {
 				Base.define("captured", { viewNodes: capturedViewNodes });
 				Base.linkLayer(this, (methods, registered) => {
 					inRunTree = methods.run.inRunTree;
+					snapshotBarrier = methods.run.snapshotBarrier;
 					realClass = registered;
 					INTRINSICS = methods.values.INTRINSICS;
 					NODE_VALUE_OFS = methods.values.NODE_VALUE_OFS;
@@ -2285,6 +2314,8 @@ export function NodesLayer(Base) {
 				if (!moduleMemberChanged(wrapper, object, key, held)) return;
 				const mine = Reflect.getOwnPropertyDescriptor(wrapper, key);
 				if (mine !== undefined && !mine.configurable) return;
+				// A run opened in the run reads the node of its tree as it was when it started, so it is saved first.
+				if (inRunTree(wrapper) && anyRunOpen()) snapshotBarrier(wrapper);
 				if (held === undefined) {
 					if (mine === undefined || !SetMethods.has(seen, key)) return;
 					SetMethods.delete(seen, key);
@@ -2339,7 +2370,7 @@ export function NodesLayer(Base) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/nodes", import.meta.url);
 				const wrapper = this;
 				const internal = wrapper.____slothletInternal;
-				if (internal.moduleObject === null || internal.moduleObject === undefined || inRunTree(wrapper)) return;
+				if (internal.moduleObject === null || internal.moduleObject === undefined) return;
 				if (
 					internal.followingModule ||
 					internal.integritySyncing ||
@@ -2348,7 +2379,7 @@ export function NodesLayer(Base) {
 				)
 					return;
 				if (!Reflect.isExtensible(target)) return;
-				const object = moduleObjectOf(wrapper);
+				const object = sharedObjectOf(wrapper);
 				if (object === null || Reflect.isExtensible(object)) return;
 				followModuleObject(wrapper, target, undefined, false);
 				const { proxy } = internal;

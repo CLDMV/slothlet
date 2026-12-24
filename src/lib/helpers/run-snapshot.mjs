@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:05:00-08:00 (1797041100)
+ *	@Last modified time: 2026-12-23T19:57:26-08:00 (1798084646)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1515,6 +1515,31 @@ export function ownCopy(snap, raw) {
 		listPush(snap.copyList, copy);
 	} else beforeChange(snap, copy, shallowCopy);
 	return copy;
+}
+
+/**
+ * The run's own copy of `raw`, when the run has one (see {@link ownCopy}); a copy of the run's is its own.
+ * @param {RunSnapshot} snap - The run.
+ * @param {object} raw - The object.
+ * @returns {object|null} The copy, or null.
+ * @internal
+ */
+export function heldCopy(snap, raw) {
+	return WeakMapMethods.has(snap.origins, raw) ? raw : (WeakMapMethods.get(snap.copies, raw) ?? null);
+}
+
+/**
+ * What a run's own copy of an object (see {@link heldCopy}) held at `start` on the run's clock, for a run opened in it.
+ * @param {RunSnapshot} snap - The run.
+ * @param {object} copy - The copy.
+ * @param {number} start - The start on it of the run opened in it.
+ * @returns {object|undefined} The content: the copy itself while it is as it was then, undefined for one made since.
+ * @internal
+ */
+export function copyVersionAt(snap, copy, start) {
+	if (WeakMapMethods.get(snap.created, copy) >= start) return undefined;
+	const held = versionAt(snap, copy, start);
+	return held === CURRENT ? copy : held;
 }
 
 /**
