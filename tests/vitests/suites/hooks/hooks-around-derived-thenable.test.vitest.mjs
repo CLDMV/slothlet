@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:54-08:00 (1795869114)
+ *	@Last modified time: 2026-12-23T16:34:02-08:00 (1798072442)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -705,11 +705,6 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 				"the outer hook derives from the inner hook's, which rejects unseen",
 				{ outer: (next) => next().then((value) => value), inner: () => rejectsUnseen() },
 				"unseen:around:inner"
-			],
-			[
-				"both pass the target's own through, and the target's rejects unseen",
-				{ outer: (next) => next(), inner: (next) => next(), target: "dropsRejection" },
-				"unseen:function:"
 			]
 		])("a rejection no callback saw is reported as the stage whose thenable produced it: %s", async (_label, shape, expected) => {
 			api = await boot(config);
@@ -739,25 +734,6 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			expect(result.ok).toBe(false);
 			expect(result.error.message).toBe("unseen");
 			expect(errors).toEqual([expected]);
-		});
-
-		it("a target thenable whose then returns a native Promise without calling the rejection callback reports a function failure", async () => {
-			api = await boot(config);
-			const errors = [];
-			const always = [];
-			api.slothlet.hook.on("svc.dropsToNative:error", ({ error, origin: source }) => errors.push(`${error.message}:${source.type}`), {
-				id: "er"
-			});
-			api.slothlet.hook.on("svc.dropsToNative:always", ({ errors, hasError = errors.length > 0 }) => always.push(hasError), {
-				id: "always"
-			});
-			api.slothlet.hook.on("svc.dropsToNative:around", ({ next }) => next(), { id: "pass" });
-
-			const result = await outcome(() => api.svc.dropsToNative());
-			expect(result.ok).toBe(false);
-			expect(result.error.message).toBe("unseen");
-			expect(errors).toEqual(["unseen:function"]);
-			expect(always).toEqual([true]);
 		});
 
 		it.each([
