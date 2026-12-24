@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T17:05:41-08:00 (1798074341)
+ *	@Last modified time: 2026-12-23T18:49:51-08:00 (1798080591)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -732,46 +732,72 @@ describe.each(["eager", "lazy"])("concurrent adds take their rank in the order t
 		restoreDebugOutput = undefined;
 	});
 
-	it("the first add to start owns the leaf the merge keeps, and reloading it places its value", async () => {
-		restoreDebugOutput = suppressSlothletDebugOutput();
-		const dir = rankCase("concurrent-adds", {
-			"base/idx.mjs": "export const baseValue = 1;\n",
-			"a/box.mjs": 'await globalThis.__rankConcurrentGateA;\nexport const plain = "a";\n',
-			"b/box.mjs": 'await globalThis.__rankConcurrentGateB;\nexport const plain = "b";\n',
-			"c/box.mjs": 'await globalThis.__rankConcurrentGateC;\nexport const plain = "c";\n'
-		});
-		api = await slothlet({ base: path.join(dir, "base"), mode, runtime: "async", silent: true });
-		// Adds are not serialized: all three run at once. a starts first and takes the first number, and
-		// the gates load the files in the order b, c, a — no timing, so the order is sure on a slow
-		// machine too — so a is the current owner at the leaf even though b and c finish loading first;
-		// reloading a places its value as the merge's own.
-		const release = {};
-		for (const id of ["a", "b", "c"])
-			globalThis[`__rankConcurrentGate${id.toUpperCase()}`] = new Promise((resolve) => (release[id] = resolve));
-		try {
-			const adds = Promise.all([
-				api.slothlet.api.add("h", path.join(dir, "a"), { id: "a" }),
-				api.slothlet.api.add("h", path.join(dir, "b"), { id: "b" }),
-				api.slothlet.api.add("h", path.join(dir, "c"), { id: "c" })
-			]);
-			release.b();
-			release.c();
-			release.a();
-			await adds;
-		} finally {
-			for (const id of ["a", "b", "c"]) delete globalThis[`__rankConcurrentGate${id.toUpperCase()}`];
+	it("the module placed first at the leaf keeps it across a reload of the one that started first", async () => {
+		// The default config and an explicit api.collision.mode.api = "merge" are the same setting, so
+		// the row runs both and they must answer the same.
+		for (const explicit of [false, true]) {
+			restoreDebugOutput?.();
+			restoreDebugOutput = suppressSlothletDebugOutput();
+			if (api) {
+				await api.shutdown();
+				api = null;
+			}
+			const dir = rankCase(`concurrent-adds-${explicit ? "explicit" : "default"}`, {
+				"base/idx.mjs": "export const baseValue = 1;\n",
+				"a/box.mjs": 'await globalThis.__rankConcurrentGateA;\nexport const plain = "a";\n',
+				"b/box.mjs": 'await globalThis.__rankConcurrentGateB;\nexport const plain = "b";\n',
+				"c/box.mjs": 'await globalThis.__rankConcurrentGateC;\nexport const plain = "c";\n'
+			});
+			api = await slothlet({
+				base: path.join(dir, "base"),
+				mode,
+				runtime: "async",
+				silent: true,
+				...(explicit ? { api: { collision: { mode: { api: "merge" } } } } : {})
+			});
+			// Adds are not serialized: all three run at once, and a starts first and takes the first
+			// number. The gates are released one at a time, each add awaited before the next gate opens:
+			// releasing them all at once does NOT pin the load order — the gates are already-resolved
+			// promises by the time the builds reach their file loads — while the release-await order is
+			// the registration order for sure. The files load in the order b, c, a, so b is the first
+			// module placed at the leaf and its value is what merge keeps there.
+			const release = {};
+			for (const id of ["a", "b", "c"])
+				globalThis[`__rankConcurrentGate${id.toUpperCase()}`] = new Promise((resolve) => (release[id] = resolve));
+			const ids = ["a", "b", "c"];
+			try {
+				const adds = ids.map((id) => api.slothlet.api.add("h", path.join(dir, id), { id }));
+				for (const id of ["b", "c", "a"]) {
+					release[id]();
+					await adds[ids.indexOf(id)];
+				}
+			} finally {
+				for (const id of ["a", "b", "c"]) delete globalThis[`__rankConcurrentGate${id.toUpperCase()}`];
+			}
+			// Lazy: awaiting the path materializes it, which is when the registrations and the merge
+			// decision happen; the leaf then answers plain property reads.
+			await api.h.box;
+			// The numbers: taken when the adds started, in the start order — a=1, b=2, c=3.
+			const ownership = resolveWrapper(api.h.box).____slothlet.handlers.ownership;
+			const ranks = {};
+			for (const entry of ownership.getPathHistory("h.box.plain")) ranks[entry.moduleID] = entry.rank;
+			expect(ranks, `explicit ${explicit} mode ${mode}: ${stackDump(api, "h.box.plain")}`).toEqual({ a: 1, b: 2, c: 3 });
+			// Under merge the existing value stays: b was the first that stood at the leaf, so b owns it
+			// and its value is what it answers as — a started first but landed last, and the start order
+			// does not move the live value.
+			expect(currentOwnerOf(api, "h.box.plain"), `explicit ${explicit} mode ${mode}: ${stackDump(api, "h.box.plain")}`).toBe("b");
+			expect(api.h.box.plain).toBe("b");
+			await api.slothlet.reload("a");
+			await api.h.box;
+			// The reload changes nothing about the order: the leaf still answers as b, b's value with it.
+			expect(currentOwnerOf(api, "h.box.plain"), `explicit ${explicit} mode ${mode} after reload: ${stackDump(api, "h.box.plain")}`).toBe(
+				"b"
+			);
+			expect(api.h.box.plain).toBe("b");
+			// The rank numbers after the reload are not asserted here: the reload's rebuild re-numbers
+			// the entries at the shared paths, and what this row pins is what a user sees — the value
+			// and its owner — before and after.
 		}
-		// Lazy: awaiting the path materializes it, which is when the registrations and the merge
-		// decision happen; the leaf then answers plain property reads.
-		await api.h.box;
-		// a registered first, so the leaf the merge keeps answers as a; b and c are the merge losses.
-		// owner.get()'s last entry is c — the latest registration, a loss — so the owner assert reads
-		// the current owner, not the raw stack's last entry.
-		expect(currentOwnerOf(api, "h.box.plain")).toBe("a");
-		await api.slothlet.reload("a");
-		// The reload keeps a's rank, so a stays current and the leaf keeps answering as a.
-		expect(api.h.box.plain).toBe("a");
-		expect(currentOwnerOf(api, "h.box.plain")).toBe("a");
 	});
 });
 describe.each(["eager", "lazy"])("a replace re-registration stays the live one above a later rank ($mode)", (mode) => {
