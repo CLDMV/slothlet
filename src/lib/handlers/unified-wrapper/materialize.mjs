@@ -3872,6 +3872,11 @@ export function MaterializeLayer(Base) {
 				if (this.____slothletInternal.repointed !== true) {
 					nestedWrapper.____slothletInternal.epoch = this.____slothletInternal.epoch;
 					nestedWrapper.____slothletInternal.lazyTally = this.____slothletInternal.lazyTally;
+					// In a run's tree, the node it was made below: what the run changes on it is held from there up (see holdInRunTree in traps).
+					if (this.____slothletInternal.epoch < 0) {
+						nestedWrapper.____slothletInternal.runParent = this;
+						nestedWrapper.____slothletInternal.runKey = key;
+					}
 				}
 				// The node it was made below, which no file index finds it through: a read made through it in another tree finds
 				// the node standing for its own object there from it (see ownObjectSite in values).
