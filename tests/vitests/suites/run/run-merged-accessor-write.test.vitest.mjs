@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T03:51:57-08:00 (1798026717)
+ *	@Last modified time: 2026-12-23T13:34:52-08:00 (1798061692)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -84,9 +84,10 @@ function twin(key, tornDown) {
  * @param {boolean} withModule - Whether the module's own writes are tried (the module is in the file).
  * @param {boolean} [lazySymbols=true] - Whether the symbol-keyed accessor is tried in lazy mode.
  * @param {boolean} [symbols=true] - Whether the symbol-keyed accessor is tried at all.
+ * @param {string} [symbolIssue] - The issue a symbol-keyed accessor the merge loses is tracked in.
  * @returns {void}
  */
-function rowsFor(title, loader, withModule, lazySymbols = true, symbols = true) {
+function rowsFor(title, loader, withModule, lazySymbols = true, symbols = true, symbolIssue = "") {
 	describe.each(CONFIGS)(`${title} — $mode / $runtime`, (config) => {
 		let handles;
 
@@ -95,7 +96,18 @@ function rowsFor(title, loader, withModule, lazySymbols = true, symbols = true) 
 			handles = null;
 		});
 
-		const keys = KEYS.filter((entry) => typeof entry.key !== "symbol" || (symbols && (config.mode === "eager" || lazySymbols)));
+		const symbolsKept = symbols && (config.mode === "eager" || lazySymbols);
+		const keys = KEYS.filter((entry) => typeof entry.key !== "symbol" || symbolsKept);
+
+		// The symbol-keyed accessor is lost by the merge itself, as on next: the rows fail until the issue is fixed.
+		if (!symbolsKept) {
+			it.fails(`a host write to a symbol-keyed accessor follows the module's setter (${symbolIssue})`, async () => {
+				handles = await loader(config);
+				const node = handles.node();
+				node[SYM] = 5;
+				expect({ read: node[SYM], state: await handles.state() }).toEqual(twin(SYM, false));
+			});
+		}
 
 		describe.each(STATES)("$label", ({ tornDown }) => {
 			it.each(keys)("a host write to $label", async ({ key }) => {
@@ -155,7 +167,9 @@ for (const collision of COLLISIONS) {
 		},
 		true,
 		// A lazy merge of a file and a folder takes the file's string-keyed members only, as it does on next.
-		false
+		false,
+		true,
+		"#2334"
 	);
 }
 
@@ -177,7 +191,8 @@ rowsFor(
 	true,
 	true,
 	// api.slothlet.api.add() takes a file's string-keyed members only, as it does on next.
-	false
+	false,
+	"#2193"
 );
 
 describe.each(CONFIGS)("two modules holding one accessor, merged — $mode / $runtime", ({ mode, runtime }) => {
@@ -235,29 +250,48 @@ describe.each(CONFIGS)("two modules holding one accessor, merged — $mode / $ru
 		return api;
 	}
 
+	/**
+	 * What each object's setters stored: the winner's holds the effect of the write, the other's is untouched.
+	 * @param {string} collision - The collision mode.
+	 * @param {number} effect - What the winner's object stored.
+	 * @returns {number[]} The file's and the folder's state.
+	 */
+	function logsFor(collision, effect) {
+		const logs = [1, 1];
+		logs[collision === "merge" ? 0 : 1] = effect;
+		return logs;
+	}
+
+	/**
+	 * What the file's and the folder's objects stored, as the setters ran.
+	 * @returns {Promise<number[]>} The file's and the folder's state.
+	 */
+	async function logs() {
+		return [await api.shared.rawFile(), await api.shared.rawFolder()];
+	}
+
 	describe.each(CASES)("under $collision", ({ collision, drop, loser, replace, replaceLoser }) => {
 		it("the setter runs while both objects hold it", async () => {
 			await load(collision);
 			api.shared.me = 5;
 			expect(api.shared.me).toBe(twinMe());
+			expect(await logs()).toEqual(logsFor(collision, 15));
 		});
 
-		// An eager merge-replace follows the object that lost for a member it deleted, as it does on next.
-		it.skipIf(mode === "eager" && collision === "merge-replace")(
-			"the setter runs when the object that lost deleted its accessor",
-			async () => {
-				await load(collision);
-				await api.shared[loser]();
-				api.shared.me = 5;
-				expect(api.shared.me).toBe(twinMe());
-			}
-		);
+		it("the setter runs, and the loser's does not, when the object that lost deleted its accessor", async () => {
+			await load(collision);
+			await api.shared[loser]();
+			api.shared.me = 5;
+			expect(api.shared.me).toBe(twinMe());
+			expect(await logs()).toEqual(logsFor(collision, 15));
+		});
 
 		it("a write is a plain data write when the object that won deleted its accessor", async () => {
 			await load(collision);
 			await api.shared[drop]();
 			api.shared.me = 5;
 			expect(api.shared.me).toBe(twinMe("deleted"));
+			expect(await logs()).toEqual([1, 1]);
 		});
 
 		it("the setter its object holds now runs when the object that won replaced its accessor", async () => {
@@ -265,6 +299,7 @@ describe.each(CONFIGS)("two modules holding one accessor, merged — $mode / $ru
 			await api.shared[replace]();
 			api.shared.me = 5;
 			expect(api.shared.me).toBe(twinMe("replaced"));
+			expect(await logs()).toEqual(logsFor(collision, 5));
 		});
 
 		it("the setter runs when the object that lost replaced its accessor", async () => {
@@ -272,6 +307,7 @@ describe.each(CONFIGS)("two modules holding one accessor, merged — $mode / $ru
 			await api.shared[replaceLoser]();
 			api.shared.me = 5;
 			expect(api.shared.me).toBe(twinMe());
+			expect(await logs()).toEqual(logsFor(collision, 15));
 		});
 
 		it("a write in a run follows the object that won, as it holds the accessor at the start", async () => {
@@ -282,9 +318,10 @@ describe.each(CONFIGS)("two modules holding one accessor, merged — $mode / $ru
 				return view.shared.me;
 			});
 			expect(read).toBe(twinMe("deleted"));
+			expect(await logs()).toEqual([1, 1]);
 		});
 
-		it("a write in a run runs the setter when the object that lost deleted its accessor", async () => {
+		it("a write in a run runs the setter, and the loser's does not, when the object that lost deleted its accessor", async () => {
 			await load(collision);
 			await api.shared[loser]();
 			const read = await api.slothlet.context.run.self({}, (view) => {
@@ -292,6 +329,7 @@ describe.each(CONFIGS)("two modules holding one accessor, merged — $mode / $ru
 				return view.shared.me;
 			});
 			expect(read).toBe(twinMe());
+			expect(await logs()).toEqual(logsFor(collision, 15));
 		});
 	});
 });
