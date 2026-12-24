@@ -744,7 +744,7 @@ function resultCodeAllowed(record, key) {
 function resultInheritedAllowed(record, key) {
 	let at = Reflect.getPrototypeOf(record.value);
 	for (let depth = 0; depth < 64 && at !== null && (typeof at === "object" || typeof at === "function"); depth++) {
-		if (util.types.isProxy(at)) return resultCodeAllowed(record, key);
+		if (isModuleProxy(at)) return resultCodeAllowed(record, key);
 		const described = Reflect.getOwnPropertyDescriptor(at, key);
 		if (described !== undefined) return "value" in described ? resultDecision(record, key).allowed : resultCodeAllowed(record, key);
 		at = Reflect.getPrototypeOf(at);
@@ -768,6 +768,18 @@ function resultRefuseCall(record, key) {
 }
 
 /**
+ * The descriptor a view reports for an array's `length`: the view holds nothing fixed, so a `writable: false` over a
+ * writable target is reported open, as the view reports every other member — the language refuses a fixed `length`
+ * through a Proxy with a `TypeError` from its invariants.
+ * @param {object} descriptor - The raw descriptor.
+ * @returns {object} The descriptor to report.
+ * @private
+ */
+function lengthDescriptorOf(descriptor) {
+	return descriptor.writable === false ? { __proto__: null, ...descriptor, writable: true } : descriptor;
+}
+
+/**
  * Whether a member of a serialized value is absent from its view: data the reader may not read at the view's path and
  * the member's name, a getter whose path it may not read, and an object member it may read nothing beneath. Read by
  * descriptor: nothing of the value runs.
@@ -778,9 +790,11 @@ function resultRefuseCall(record, key) {
  * @private
  */
 function resultWithheld(record, key, inherited = false) {
-	if (typeof key !== "string") return false;
 	const value = record.value;
 	if (record.array && key === "length") return false;
+	// A symbol key is decided at the path the read gate uses, as a string key is: the member is looked up and decided
+	// by the same steps, and an inherited engine symbol (`Symbol.iterator`, `Symbol.toPrimitive`) passes as the builtin
+	// function member it is (a function member is not withheld at its key; its call is decided separately).
 	// A module's own Proxy the view stands over: every key is decided by path before Get runs, whatever its
 	// descriptors or its `has` answer, so a refused reader runs no trap of it and an allowed one gets what Get gives.
 	if (record.proxy) {
@@ -803,7 +817,7 @@ function resultWithheld(record, key, inherited = false) {
 	// A member that is a module's own Proxy is code to the view: its key is decided for the read of its path and the
 	// call of the object that holds it, before any trap of it runs, and what it holds is decided by path once the
 	// reader is handed it (see the view over it).
-	if (member !== null && typeof member === "object" && util.types.isProxy(member) && resolveWrapper(member) === null)
+	if (member !== null && typeof member === "object" && isModuleProxy(member) && resolveWrapper(member) === null)
 		return !resultCodeAllowed(record, key);
 	if (member !== null && typeof member === "object" && !isTerminalData(member) && resolveWrapper(member) === null)
 		return resultReadsNothingBeneath(record, key);
@@ -844,7 +858,7 @@ function resultEntry(record, key, entry) {
 	if (resultNodeOf(entry) === null) {
 		// An entry that is a module's own Proxy is code like an accessor: decided for the read of the entry's path and
 		// the call of the collection that holds it, before any trap of it runs.
-		if (typeof entry === "object" && util.types.isProxy(entry) && resolveWrapper(entry) === null)
+		if (typeof entry === "object" && isModuleProxy(entry) && resolveWrapper(entry) === null)
 			return resultCodeAllowed(record, key) ? resultMember(record, key, entry) : undefined;
 		if (typeof entry === "object" && !isTerminalData(entry) && resultReadsNothingBeneath(record, key)) return undefined;
 		if (isTerminalData(entry) && !resultDecision(record, key).allowed) return undefined;
@@ -891,10 +905,15 @@ function resultMember(record, key, member) {
 			const collection = record.collection;
 			// A function the value holds as a member of its own is called as a function of a node is: when the rules allow it.
 			const own = !collection && typeof key === "string" && Reflect.getOwnPropertyDescriptor(record.value, key) !== undefined;
+			// The engine's generic methods are handed out as they are, so their `this` is the view and every element,
+			// callback argument and write comes back through the traps. A builtin the value holds as a member of its own
+			// stays call-gated and runs with the view as `this`, so its write goes through the traps too.
+			const builtin = isBuiltinFunction(member);
+			if (!collection && !own && builtin) return member;
 			method = function (...args) {
 				if (own) resultRefuseCall(record, key);
 				if (collection) return collectionCall(record, key, member, this, args);
-				const out = Reflect.apply(member, this === view ? record.value : behindResultView(this), args);
+				const out = Reflect.apply(member, own && builtin ? this : this === view ? record.value : behindResultView(this), args);
 				// A nested `toJSON` (one JSON.stringify reaches in its walk) gives what stands for this object, at its path.
 				if (
 					key === "toJSON" &&
@@ -925,7 +944,7 @@ function resultMember(record, key, member) {
 	}
 	// A module's own Proxy is decided by path, member by member, once the reader is handed the view over it: its kind
 	// is left unread, since reading it would run its traps before any key is decided.
-	const isProxyMember = util.types.isProxy(member);
+	const isProxyMember = isModuleProxy(member);
 	const kind = isProxyMember ? null : dataKind(member);
 	if (!isProxyMember && kind !== "map" && kind !== "set" && (isTerminalData(member) || kind !== null)) return member;
 	// A cycle closes on the view of the ancestor holding the same object.
@@ -965,7 +984,7 @@ function resultView(wrapper, value, path, made, kept, parent = null) {
 	// A module's own Proxy the view stands over: every one of its keys is decided by path before Get runs (see the
 	// `get` trap), so no descriptor of it is read and no trap of it runs before a key is decided. Its kind is left
 	// unread as well: a Proxy is decided by path, member by member, not by the kind its traps would report.
-	const proxy = util.types.isProxy(value);
+	const proxy = isModuleProxy(value);
 	const kind = proxy ? null : dataKind(behindResultView(value));
 	const walked = WeakMapMethods.get(WALK_SHAPES, value);
 	const record = {
@@ -992,15 +1011,18 @@ function resultView(wrapper, value, path, made, kept, parent = null) {
 	};
 	const handler = {
 		get: (_, key) => {
-			// A member the reader may not read is absent from the view, as from a copy with it left out.
-			if (typeof key === "string") {
-				// A module's own Proxy the view stands over: the key is decided by path before Get runs, so a refused
-				// reader runs no trap of it, and an allowed one gets what Get gives, classified as it is given.
-				if (record.proxy) {
-					if (resultWithheld(record, key, true)) return undefined;
-					return resultMember(record, key, Reflect.get(value, key, value));
-				}
-				if (Reflect.has(value, key) && resultWithheld(record, key, true)) return undefined;
+			// A member the reader may not read is absent from the view, as from a copy with it left out. A symbol key is
+			// decided at the path the read gate uses, as a string key is.
+			if (record.proxy) {
+				if (resultWithheld(record, key, true)) return undefined;
+				return resultMember(record, key, Reflect.get(value, key, value));
+			}
+			if (Reflect.has(value, key)) {
+				if (resultWithheld(record, key, true)) return undefined;
+			} else if (!resultInheritedAllowed(record, key)) {
+				// A key only the prototype chain answers, walked by descriptors with nothing of the value run: a member
+				// behind a Proxy on the chain is decided by path before Get runs.
+				return undefined;
 			}
 			return resultMember(record, key, Reflect.get(value, key, value));
 		},
@@ -1011,9 +1033,9 @@ function resultView(wrapper, value, path, made, kept, parent = null) {
 			// what Get gives, never what the Proxy's own descriptor claims.
 			if (record.proxy) {
 				if (resultWithheld(record, key)) return undefined;
-				if (array && key === "length") return Reflect.getOwnPropertyDescriptor(value, key);
 				const proxyDescriptor = Reflect.getOwnPropertyDescriptor(value, key);
 				if (!proxyDescriptor) return undefined;
+				if (array && key === "length") return lengthDescriptorOf(proxyDescriptor);
 				if ("value" in proxyDescriptor)
 					return {
 						__proto__: null,
@@ -1036,7 +1058,7 @@ function resultView(wrapper, value, path, made, kept, parent = null) {
 			}
 			const descriptor = Reflect.getOwnPropertyDescriptor(value, key);
 			if (!descriptor || resultWithheld(record, key)) return undefined;
-			if (array && key === "length") return descriptor;
+			if (array && key === "length") return lengthDescriptorOf(descriptor);
 			// The view holds nothing fixed, so each member is described as one that can still change.
 			if ("value" in descriptor)
 				return { __proto__: null, ...descriptor, value: resultMember(record, key, descriptor.value), configurable: true };
