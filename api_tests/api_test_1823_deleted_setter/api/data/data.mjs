@@ -19,7 +19,7 @@
  * run calls into the file with.
  */
 import { self } from "@cldmv/slothlet/runtime";
-import { makeValues, stateOf, takeDown } from "../../lib/values.mjs";
+import { makeValues, stateOf, takeDown, SYM_KEY } from "../../lib/values.mjs";
 
 const values = makeValues();
 
@@ -41,6 +41,8 @@ export const lateGo = values.lateGo;
 export const trap = values.trap;
 /** The accessor whose setter throws, replaced on a call into the file by one that does not. */
 export const trapReplaced = values.trapReplaced;
+/** The symbol-keyed accessor whose setter throws, deleted on a call into the file. */
+export const symTrap = values.symTrap;
 /** The accessor a runtime define copies onto another node; its setter stores on this object. */
 export const keep = values.keep;
 
@@ -161,4 +163,13 @@ export function writeTrapByModule() {
  */
 export function writeTrapReplacedByModule() {
 	self.data.trapReplaced.moved = 5;
+}
+
+/**
+ * A module write through its own `self` to the throwing accessor held under a symbol key, which its teardown deleted
+ * (#1823).
+ * @returns {void}
+ */
+export function writeSymTrapByModule() {
+	self.data.symTrap[SYM_KEY] = 5;
 }
