@@ -8377,11 +8377,13 @@ export class ApiManager extends ComponentBase {
 			for (let ofIndex = 0, ofList = memberKeys(implForReload); ofIndex < ofList.length; ofIndex++) {
 				const k = ofList[ofIndex];
 				const setAside = !!split && (MapMethods.has(split.foreign, k) || MapMethods.has(split.shared, k));
-				if (!setAside && !ArrayMethods.includes(unmerged, k)) {
-					Objects.defineProperty(withoutSetAside, k, Objects.getOwnPropertyDescriptor(implForReload, k));
-					// An accessor keeps the object it was taken from.
-					unifiedWrapperOwn.UnifiedWrapper._carryAccessorHolder(withoutSetAside, k, implForReload);
-				}
+				if (!setAside && !ArrayMethods.includes(unmerged, k))
+					unifiedWrapperOwn.UnifiedWrapper._placeMember(
+						withoutSetAside,
+						k,
+						Objects.getOwnPropertyDescriptor(implForReload, k),
+						implForReload
+					);
 			}
 			implForReload = withoutSetAside;
 		}
