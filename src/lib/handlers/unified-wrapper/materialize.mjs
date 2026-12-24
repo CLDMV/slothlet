@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T21:25:06-08:00 (1798089906)
+ *	@Last modified time: 2026-12-23T21:33:46-08:00 (1798090426)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1210,16 +1210,22 @@ export function MaterializeLayer(Base) {
 				// A class instance is not adopted (#589), so it is intact too. Rebuilding it as a plain object
 				// would drop its prototype, and with it the methods and getters the instance answers.
 				// What a run wrote on one in a tree of its own, or deleted from it, is held by the node, not by the module's
-				// instance: serialized, a copy with the instance's prototype holds what the node lists, over the instance's members.
+				// instance: serialized, a copy with the instance's prototype holds it over the instance's members.
 				if (isClassInstance(impl)) {
-					const extractFullImpl_fromNode = readMember !== null && typeof impl.toJSON !== "function";
-					const extractFullImpl_written = extractFullImpl_fromNode
-						? filterList(Objects.keys(wrapper), (key) => !SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key))
-						: [];
-					const extractFullImpl_own = Objects.keys(impl);
-					const extractFullImpl_listed = extractFullImpl_fromNode ? Objects.keys(wrapper.___createProxy()) : extractFullImpl_own;
-					const extractFullImpl_kept = filterList(extractFullImpl_own, (key) => ArrayMethods.includes(extractFullImpl_listed, key));
-					if (extractFullImpl_written.length === 0 && extractFullImpl_kept.length === extractFullImpl_own.length) return impl;
+					// Only what the run holds or removed: any other member on the wrapper is a cache of an earlier read, which the
+					// instance may have moved on from. No node outside a run's tree holds either.
+					const { runHeldKeys: extractFullImpl_held, runHiddenKeys: extractFullImpl_hidden } = wrapper.____slothletInternal;
+					if (
+						readMember === null ||
+						typeof impl.toJSON === "function" ||
+						(extractFullImpl_held === undefined && extractFullImpl_hidden === undefined)
+					)
+						return impl;
+					const extractFullImpl_written = filterList(
+						Objects.keys(wrapper),
+						(key) => extractFullImpl_held !== undefined && SetMethods.has(extractFullImpl_held, key)
+					);
+					const extractFullImpl_kept = filterList(Objects.keys(impl), (key) => !runTreeHides(wrapper, key));
 					const extractFullImpl_instance = Objects.create(Reflect.getPrototypeOf(impl));
 					const extractFullImpl_put = (key, value) =>
 						Objects.defineProperty(extractFullImpl_instance, key, {
