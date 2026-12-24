@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:03:52-08:00 (1798049032)
+ *	@Last modified time: 2026-12-23T20:37:52-08:00 (1798087072)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -7239,11 +7239,18 @@ export class ApiManager extends ComponentBase {
 			const impl = wrapper !== null ? (wrapper.____impl ?? value) : value;
 			// A layer's write state — the members it holds and hides — is mutable state inside the impl (#2017): a
 			// copy that shared the layer would answer the run's writes on the instance. The copy lays its own layer
-			// over the same value, holding the layer's members as its own; every value it answers is handed out
-			// through the run's own hand-out (`handOutRaw`), as a read of the value outside the layer is, and a
+			// over the same value, holding the layer's members as its own; the node over it hands out what it answers,
+			// as at every other path, a built-in as the run's own copy of it (`handOutRaw`), and a
 			// write made through the copy lands on the copy instead of reaching the value — no member the value
 			// holds is forwarded to, one the value holds read-only as its own included.
-			return isCompositionLayer(impl) ? copyForComposition(impl, { handOut: (handed) => handOutRaw(snap, handed) }) : impl;
+			return isCompositionLayer(impl)
+				? copyForComposition(impl, {
+						handOut: (handed, inherited = false) =>
+							inherited || builtinBehind(handed) !== null
+								? unifiedWrapperOwn.hostObjectFront(this.slothlet, snap, handOutRaw(snap, handed), handed)
+								: handed
+					})
+				: impl;
 		};
 		const createdBy = (path) => {
 			// A member under a symbol key has no api path: no module is recorded as having created it.
@@ -7253,7 +7260,22 @@ export class ApiManager extends ComponentBase {
 				if (history[index].source === CREATED_SOURCE) return history[index].moduleID;
 			return null;
 		};
+		// The node a carried composition layer is held as (#2017): a layer is a Proxy, which wrap-on-set stores as it is, so
+		// written bare the copy's tree would hold no node at the mount, and none of a node's traps would answer there: the
+		// host's changes would not reach the instance, and the run's view would take the layer for a value of the run's own.
+		// It is held as the instance holds it, by a node over the layer, marked as assigned.
+		const layerNode = (target, key, value) => {
+			if (!isCompositionLayer(value)) return value;
+			const holder = resolveWrapper(target);
+			if (holder === null) return value;
+			const node = holder.___createChildWrapper(key, value);
+			const made = node === null || node === undefined ? null : resolveWrapper(node);
+			if (made === null) return value;
+			made.____slothletInternal.userAssigned = true;
+			return node;
+		};
 		const write = (target, key, value, path) => {
+			value = layerNode(target, key, value);
 			const before = runtimeMemberState(target, key);
 			try {
 				frameworkWrite(target, () => {
@@ -7294,7 +7316,7 @@ export class ApiManager extends ComponentBase {
 							enumerable: accessor.enumerable === true,
 							configurable: accessor.configurable !== false
 						}
-					: { __proto__: null, ...described, value };
+					: { __proto__: null, ...described, value: layerNode(target, key, value) };
 			try {
 				frameworkWrite(target, () => {
 					Reflect.defineProperty(target, key, descriptor);

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-23T20:37:52-08:00 (1798087072)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5381,7 +5381,13 @@ export function TrapsLayer(Base) {
 						return true;
 					}
 					const deleteFrom = Arrays.isArray(backing) ? arrayKeyHolder(backing, prop) : backing;
-					if (!isInternal && !Arrays.isArray(backing) && isCompositionLayer(backing) && layerForwards(backing, prop)) {
+					if (
+						!isInternal &&
+						!Arrays.isArray(backing) &&
+						!inRunTree(wrapper) &&
+						isCompositionLayer(backing) &&
+						layerForwards(backing, prop)
+					) {
 						// A member a layer forwards from the value it composes over (a module's own Proxy) is the value's
 						// own: the removal reaches the value, as deleting the member from the value would (#746). Taken
 						// off the layer alone it would only be hidden there (see layerOver's deleteProperty), and a member
@@ -5390,6 +5396,7 @@ export function TrapsLayer(Base) {
 						// value's own delete trap answers, as plain JS answers a delete through a Proxy: it runs for a
 						// member the value does not hold as well, and a trap that refuses turns the strict delete into
 						// the same TypeError. No has ask runs first: plain JS asks has for nothing on the way.
+						// A run's copy of a layer is the run's own: the removal hides the member there, and the value keeps it.
 						if (!Reflect.deleteProperty(layerUnderlying(backing), prop)) return false;
 					} else if (
 						deleteFrom &&
@@ -6045,7 +6052,7 @@ export function TrapsLayer(Base) {
 								liveImpl !== undefined &&
 								(typeof liveImpl === "object" || typeof liveImpl === "function") &&
 								!Arrays.isArray(liveImpl) &&
-								!util.types.isProxy(liveImpl) &&
+								(!util.types.isProxy(liveImpl) || isCompositionLayer(liveImpl)) &&
 								!(EventEmitter && inherits(liveImpl, EventEmitter))
 							) {
 								// A class instance takes the accessor as the node adopted it (#589); a plain object takes the
