@@ -98,6 +98,7 @@ let trustedRootOwn,
 	MODULE_ADOPTED_ACCESSORS,
 	accessorHolderOf,
 	noteMergedAccessorNode,
+	forgetMergedAnswers,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
 	moduleObjectFor,
@@ -167,6 +168,7 @@ function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true, holder
 		WeakMapMethods.set(MODULE_ADOPTED_ACCESSORS, wrapper, records);
 	}
 	if (holder !== undefined && MapMethods.get(records, key)?.holder === undefined) noteMergedAccessorNode(wrapper);
+	else forgetMergedAnswers(wrapper);
 	MapMethods.set(records, key, {
 		adopted: { get: adopted.get, set: adopted.set },
 		raw: { get: accessor.get, set: accessor.set },
@@ -987,6 +989,7 @@ export function MaterializeLayer(Base) {
 					MODULE_ADOPTED_ACCESSORS = methods.nodes.MODULE_ADOPTED_ACCESSORS;
 					accessorHolderOf = methods.nodes.accessorHolderOf;
 					noteMergedAccessorNode = methods.nodes.noteMergedAccessorNode;
+					forgetMergedAnswers = methods.nodes.forgetMergedAnswers;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
@@ -1137,21 +1140,23 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
-			 * Record, for an accessor copied onto a plain object that will become a node's value, the object the accessor was
-			 * taken from, so the node that adopts it asks that object about it (see `implAccessorAt`).
+			 * Copy a member onto another object as described, and take its record along: for an accessor, the object it
+			 * was taken from is recorded on the target, so the node that adopts it asks that object about it (see
+			 * `implAccessorAt`). A data member has no such record.
 			 *
-			 * @param {object} target - The plain object, or function, now carrying the accessor.
+			 * @param {object} target - The plain object, or function, that will become a node's value.
 			 * @param {PropertyKey} key - The member's key.
-			 * @param {object} source - The wrapper, or the plain object, the accessor was copied from.
-			 * @param {boolean} [fromImpl=false] - True when the accessor was read off the wrapper's value.
+			 * @param {PropertyDescriptor} descriptor - How the member is to be defined on the target.
+			 * @param {object} source - The wrapper, or the plain object, the member is copied from.
+			 * @param {boolean} [fromImpl=false] - True when the member was read off the wrapper's value.
 			 * @returns {void}
 			 * @package
 			 *
 			 * @example
-			 * Object.defineProperty(impl, "total", UnifiedWrapper._memberDescriptor(fileWrapper, "total"));
-			 * UnifiedWrapper._carryAccessorHolder(impl, "total", fileWrapper);
+			 * UnifiedWrapper._placeMember(impl, "total", UnifiedWrapper._memberDescriptor(fileWrapper, "total"), fileWrapper);
 			 */
-			static _carryAccessorHolder(target, key, source, fromImpl = false) {
+			static _placeMember(target, key, descriptor, source, fromImpl = false) {
+				Objects.defineProperty(target, key, descriptor);
 				const described = Reflect.getOwnPropertyDescriptor(target, key);
 				if (described === undefined || "value" in described) return;
 				const wrapper = source instanceof UnifiedWrapper ? source : resolveWrapper(source);
@@ -1455,19 +1460,17 @@ export function MaterializeLayer(Base) {
 					if (isFrameworkReservedKey(key)) continue;
 					const onImpl = Objects.getOwnPropertyDescriptor(impl, key);
 					if (onImpl !== undefined) {
-						Objects.defineProperty(extractFullImpl_result, key, onImpl);
-						UnifiedWrapper._carryAccessorHolder(extractFullImpl_result, key, wrapper, true);
+						UnifiedWrapper._placeMember(extractFullImpl_result, key, onImpl, wrapper, true);
 						continue;
 					}
 					const held = Objects.getOwnPropertyDescriptor(wrapper, key);
 					if (!("value" in held)) {
-						Objects.defineProperty(extractFullImpl_result, key, {
-							__proto__: null,
-							...originalAccessor(held),
-							enumerable: held.enumerable,
-							configurable: true
-						});
-						UnifiedWrapper._carryAccessorHolder(extractFullImpl_result, key, wrapper);
+						UnifiedWrapper._placeMember(
+							extractFullImpl_result,
+							key,
+							{ __proto__: null, ...originalAccessor(held), enumerable: held.enumerable, configurable: true },
+							wrapper
+						);
 						continue;
 					}
 					const child = resolveWrapper(held.value);
@@ -1481,8 +1484,7 @@ export function MaterializeLayer(Base) {
 					const key = ofList[ofIndex];
 					// Exactly the reserved set every trap gates on, not an `__` prefix: a module's own `__x` survives.
 					if (isFrameworkReservedKey(key) || hasOwn(extractFullImpl_result, key)) continue;
-					Objects.defineProperty(extractFullImpl_result, key, Objects.getOwnPropertyDescriptor(impl, key));
-					UnifiedWrapper._carryAccessorHolder(extractFullImpl_result, key, wrapper, true);
+					UnifiedWrapper._placeMember(extractFullImpl_result, key, Objects.getOwnPropertyDescriptor(impl, key), wrapper, true);
 				}
 
 				// Preserve metadata keys needed by ___createChildWrapper for file path resolution: modes-processor puts
