@@ -56,6 +56,13 @@ const settle = async () => {
 	for (let turn = 0; turn < 30; turn++) await new Promise((resolve) => setImmediate(resolve));
 };
 
+/** Wait for the first answer to arrive (a lazy leaf loads from disk before it answers), then for the rest to settle. */
+const arrived = async (list = out()) => {
+	const deadline = Date.now() + 2000;
+	while (list.length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
+	await settle();
+};
+
 /** The host's own listener. */
 const hostListener = (api) => async () => {
 	try {
@@ -84,10 +91,10 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 		await settle();
 		out().length = 0;
 		await api.bus[shape].emit("evt");
-		await settle();
+		await arrived();
 		const host = out().splice(0);
 		await api.guest.g.emit(shape);
-		await settle();
+		await arrived();
 		return { host, guest: out().splice(0) };
 	};
 	const both = (answer) => ({ host: [answer], guest: [answer] });
@@ -302,7 +309,7 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 		await waiting;
 		expect((await events.next()).done).toBe(false);
 		await events.return();
-		await settle();
+		await arrived();
 		expect(out()).toEqual(["vault"]);
 	});
 
@@ -310,7 +317,7 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 		await on(GUEST_DENIED);
 		await api.bus[shape].on("evt", api.vault.box.record);
 		await api.bus[shape].emit("evt");
-		await settle();
+		await arrived();
 		expect(out()).toEqual(["vault"]);
 	});
 
@@ -399,21 +406,21 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 		const answers = [];
 		const settled = async (call) => {
 			try {
-				return await call;
+				return await call();
 			} catch (error) {
 				return error?.code ?? String(error);
 			}
 		};
 		await api.bus.plain.on("evt", async () => {
-			const host = () => settled(api.vault.box.get());
-			const module = () => settled(guest());
-			const data = () => settled(read(api));
+			const host = () => settled(() => api.vault.box.get());
+			const module = () => settled(() => guest());
+			const data = () => settled(() => read(api));
 			const calls = order === "host first" ? [host, module, data] : [data, module, host];
 			const results = await Promise.all(calls.map((call) => call()));
 			answers.push(...(order === "host first" ? results : results.reverse()));
 		});
 		await api.bus.plain.emit("evt");
-		await settle();
+		await arrived(answers);
 		expect(answers).toEqual(["vault", DENIED, DENIED]);
 	});
 
@@ -425,7 +432,7 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 			await api.bus[shape][method]("evt", listener());
 			out().length = 0;
 			await api.guest.g.emit(shape);
-			await settle();
+			await arrived();
 			expect(out()).toEqual(["vault"]);
 			await api.shutdown();
 			api = null;
@@ -489,7 +496,7 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 			answers.push(await api.runner.b.read(box), await api.vault.box.get());
 		});
 		await api.bus.plain.emit("evt");
-		await settle();
+		await arrived(answers);
 		expect(answers).toEqual([DENIED, "vault"]);
 	});
 
