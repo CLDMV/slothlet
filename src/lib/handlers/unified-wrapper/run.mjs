@@ -171,6 +171,7 @@ let trustedRootOwn,
 	viewAccessor,
 	implAccessorAt,
 	heldAccessors,
+	nodesMergedFrom,
 	isModuleAdoptedAccessor,
 	unwrapSelfView,
 	FRAMEWORK_SERIALIZERS,
@@ -8290,6 +8291,7 @@ export function RunLayer(Base) {
 					originalAccessor = methods.nodes.originalAccessor;
 					implAccessorAt = methods.nodes.implAccessorAt;
 					heldAccessors = methods.nodes.heldAccessors;
+					nodesMergedFrom = methods.nodes.nodesMergedFrom;
 					isModuleAdoptedAccessor = methods.nodes.isModuleAdoptedAccessor;
 					reportsWritable = methods.nodes.reportsWritable;
 					realClass = registered;
@@ -8454,6 +8456,9 @@ export function RunLayer(Base) {
 					const listed = setFrom(nodes);
 					const below = new Set();
 					for (let index = 0, count = nodes.length; index < count; index++) answerNodesBelow(nodes[index], below);
+					// A node a merge gave an accessor of an object of the file's holds what that object holds there.
+					const merged = nodesMergedFrom(slothlet, filePath);
+					for (let index = 0; index < merged.length; index++) SetMethods.add(below, merged[index]);
 					for (const node of setValues(below)) if (!SetMethods.has(listed, node)) listPush(nodes, node);
 					for (let index = 0; index < nodes.length; index++) {
 						const node = nodes[index];
