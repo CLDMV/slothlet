@@ -32,6 +32,7 @@ import { resolveWrapper } from "#handlers/unified-wrapper";
 const ROOT = path.join(process.cwd(), "api_tests", "api_test_2393_instance_deep_write");
 const BASE = path.join(ROOT, "api");
 const OTHER = path.join(ROOT, "other");
+const MODULE = path.join(ROOT, "module");
 
 /** The instance's own member that is a class instance too. */
 class Inner {
@@ -414,10 +415,28 @@ function changeThenAssign(s) {
 	return [outcome, s.o.b];
 }
 
+/** A service whose member can't be deleted. */
+class Unremovable {
+	constructor() {
+		Object.defineProperty(this, "o", { value: { b: 1 }, writable: true, enumerable: true, configurable: false });
+	}
+}
+
+/**
+ * Change a member below, then report whether the member above it takes a write and whether it can be deleted.
+ * @param {object} s - The service.
+ * @returns {Array<boolean>} The description's `writable`, and what deleting the member answers.
+ */
+function changeThenDescribe(s) {
+	s.o.b = 5;
+	return [Object.getOwnPropertyDescriptor(s, "o").writable, Reflect.deleteProperty(s, "o")];
+}
+
 /** Services whose member above a change takes an assignment or refuses it. */
 const ABOVE = {
 	"a writable member": () => new Svc(),
-	"a member that is not writable": () => new Fixed()
+	"a member that is not writable": () => new Fixed(),
+	"a member that is not configurable": () => new Unremovable()
 };
 
 describe("an assignment to the member above a change, in a run with a tree of its own", () => {
@@ -432,6 +451,22 @@ describe("an assignment to the member above a change, in a run with a tree of it
 			});
 			expect(svc.o.b).toBe(1);
 			expect(seen).toEqual(changeThenAssign(ABOVE[above]()));
+		}
+	);
+});
+
+describe("the member above a change, in a run with a tree of its own", () => {
+	it.each(SITE_CONFIGS.flatMap((cfg) => Object.keys(ABOVE).map((above) => ({ ...cfg, above }))))(
+		"$mode/$runtime/$isolation/$site: $above is described and deleted as in plain JavaScript",
+		async ({ above, ...cfg }) => {
+			const { svc, place } = await mounted(cfg, undefined, ABOVE[above]());
+			let seen;
+			await api.slothlet.context.run.self({}, async (view) => {
+				await view.slothlet.api.add("runOwn", OTHER);
+				seen = changeThenDescribe(view.tree.first[place].s);
+			});
+			expect(svc.o.b).toBe(1);
+			expect(seen).toEqual(changeThenDescribe(ABOVE[above]()));
 		}
 	);
 });
@@ -605,5 +640,179 @@ describe("a change below a member of an object the host wrote, in a run with a t
 		expect(plain).toEqual({ arr: [1] });
 		expect(api.tree.first.plain.arr.length).toBe(1);
 		expect(seen).toEqual([2, 1, 2]);
+	});
+});
+
+/** What each written member reads, directly and in JSON. */
+const MEMBERS = {
+	n: { read: (inst) => inst.n, write: (inst) => (inst.n = 9), written: 9 },
+	o: { read: (inst) => inst.o.a, write: (inst) => (inst.o.a = 9), written: 9 },
+	list: { read: (inst) => [...inst.list], write: (inst) => inst.list.push(9), written: [1, 9] }
+};
+
+/**
+ * Build an instance and add the file whose class instance is written to.
+ * @param {object} cfg - The row's configuration.
+ * @param {object} [permissions] - The permission settings.
+ * @returns {Promise<void>} Resolves once mounted.
+ */
+async function mountedFile(cfg, permissions) {
+	await make(cfg, permissions);
+	await api.slothlet.api.add("tree.first.fr", MODULE, { id: "M" });
+	await api.tree.first.fr;
+}
+
+/**
+ * The instance, as a view or the host reaches it.
+ * @param {object} root - The view, or the host's api.
+ * @returns {Promise<object>} The instance.
+ */
+async function fileInstance(root) {
+	await root.tree.first.fr;
+	return await root.tree.first.fr.inst;
+}
+
+/**
+ * Write, reload the module, and read the member directly and out of the instance's JSON.
+ * @param {object} view - The run's view.
+ * @param {object} row - The row: `member`, `by` ("path" or "id"), `writer` ("host" or "module").
+ * @returns {Promise<Array<*>>} The member read, and as the JSON has it.
+ */
+async function writeAndReload(view, { member, by = "id", writer = "host" }) {
+	const { read, write } = MEMBERS[member];
+	if (writer === "module") await view.reader.write(member);
+	else write(await fileInstance(view));
+	await view.slothlet.api.reload(by === "id" ? "M" : "tree.first.fr");
+	const inst = await fileInstance(view);
+	return [read(inst), read(JSON.parse(JSON.stringify(inst)))];
+}
+
+const RELOAD_ROWS = [];
+for (const mode of ["eager", "lazy"])
+	for (const runtime of ["async", "live"])
+		for (const by of ["path", "id"])
+			for (const writer of ["host", "module"])
+				for (const member of ["n", "o"]) RELOAD_ROWS.push({ mode, runtime, isolation: "full", by, writer, member });
+
+// RELOAD.md, "Runtime writes are kept in both modes".
+describe("a write on a file module's class instance, kept across a reload a run makes", () => {
+	it.each(RELOAD_ROWS)("$mode/$runtime, $writer writes $member, reload by $by", async (row) => {
+		await mountedFile(row);
+		let seen;
+		await api.slothlet.context.run.self({}, async (view) => {
+			seen = await writeAndReload(view, row);
+		});
+		expect(seen).toEqual([9, 9]);
+	});
+
+	const SHAPES = [];
+	for (const mode of ["eager", "lazy"]) for (const member of ["n", "o", "list"]) SHAPES.push({ mode, runtime: "async", member });
+
+	it.each(SHAPES)("$mode/$runtime, $member: a run with a tree of its own", async (row) => {
+		await mountedFile({ ...row, isolation: "full" });
+		let seen;
+		await api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add("runOwn", OTHER);
+			seen = await writeAndReload(view, row);
+		});
+		expect(seen).toEqual([MEMBERS[row.member].written, MEMBERS[row.member].written]);
+	});
+
+	it.each(SHAPES)("$mode/$runtime, $member: a nested run", async (row) => {
+		await mountedFile({ ...row, isolation: "full" });
+		let seen;
+		await api.slothlet.context.run.self({}, async () => {
+			await api.slothlet.context.run.self({}, async (inner) => {
+				seen = await writeAndReload(inner, row);
+			});
+		});
+		expect(seen).toEqual([MEMBERS[row.member].written, MEMBERS[row.member].written]);
+	});
+
+	it.each(SHAPES)("$mode/$runtime, $member: a partial run", async (row) => {
+		await mountedFile({ ...row, isolation: "partial" });
+		let seen;
+		await api.slothlet.context.run.self({}, async (view) => {
+			seen = await writeAndReload(view, row);
+		});
+		expect(seen).toEqual([MEMBERS[row.member].written, MEMBERS[row.member].written]);
+	});
+
+	it.each(SHAPES.filter((row) => row.member === "list"))("$mode/$runtime, $member: a full run", async (row) => {
+		await mountedFile({ ...row, isolation: "full" });
+		let seen;
+		await api.slothlet.context.run.self({}, async (view) => {
+			seen = await writeAndReload(view, row);
+		});
+		expect(seen).toEqual([
+			[1, 9],
+			[1, 9]
+		]);
+	});
+
+	// CONTEXT-PROPAGATION.md: what the host writes through `api` in a run is made in the run's copy too.
+	it("lazy/async/partial: the host writes after the run has its own tree", async () => {
+		await mountedFile({ mode: "lazy", runtime: "async", isolation: "partial" });
+		let seen;
+		await api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add("runOwn", OTHER);
+			(await fileInstance(api)).n = 9;
+			await view.slothlet.api.reload("M");
+			seen = JSON.parse(JSON.stringify(await fileInstance(view))).n;
+		});
+		expect(seen).toBe(9);
+	});
+
+	it.each(["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime, isolation: "full" }))))(
+		"$mode/$runtime: a deny on the member written below stays after the reload",
+		async (cfg) => {
+			const rules = [
+				{ caller: "reader.**", target: "tree.first.fr.inst.o", effect: "deny" },
+				{ caller: "reader.**", target: "tree.first.fr.inst.o.**", effect: "deny" }
+			];
+			await mountedFile(cfg, { policy: "allow", rules });
+			let before;
+			let after;
+			await api.slothlet.context.run.self({}, async (view) => {
+				before = await view.reader.see();
+				(await fileInstance(view)).o.a = 9;
+				await view.slothlet.api.reload("M");
+				after = await view.reader.see();
+			});
+			expect([before[0], after[0]]).toEqual(["DENIED", "DENIED"]);
+			expect([before[1], after[1]].filter((json) => json.includes('"a"'))).toEqual([]);
+		}
+	);
+});
+
+/** How each member of a host-added service is written and read. */
+const HOST_ADDED = {
+	count: { read: (s) => s.count, write: (s) => (s.count = 9) },
+	"o.b": { read: (s) => s.o.b, write: (s) => (s.o.b = 9) }
+};
+
+describe("a write on a host-added class instance, in JSON after a reload a run makes", () => {
+	const ROWS = [];
+	for (const mode of ["eager", "lazy"])
+		for (const runtime of ["async", "live"])
+			for (const member of Object.keys(HOST_ADDED)) ROWS.push({ mode, runtime, isolation: "full", member });
+
+	it.each(ROWS)("$mode/$runtime, $member: directly and in JSON, after one reload and two", async (cfg) => {
+		const { read, write } = HOST_ADDED[cfg.member];
+		const svc = new Svc();
+		await make(cfg);
+		await api.slothlet.api.add("tree.first.fr", { inst: svc }, { id: "M" });
+		await api.tree.first.fr;
+		const seen = [];
+		await api.slothlet.context.run.self({}, async (view) => {
+			write(await fileInstance(view));
+			for (let reloads = 0; reloads < 2; reloads++) {
+				await view.slothlet.api.reload("M");
+				const inst = await fileInstance(view);
+				seen.push(read(inst), read(JSON.parse(JSON.stringify(inst))));
+			}
+		});
+		untouched(svc);
+		expect(seen).toEqual([9, 9, 9, 9]);
 	});
 });

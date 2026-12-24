@@ -126,6 +126,8 @@ let trustedRootOwn,
 	runTreeHolds,
 	inRunTree,
 	heldMemberDescriptor,
+	holdInRunTree,
+	holdOnRunTree,
 	memberUnchanged,
 	noteRuntimeChange,
 	unnoteRuntimeChange,
@@ -1031,6 +1033,8 @@ export function MaterializeLayer(Base) {
 					inRunTree = methods.run.inRunTree;
 					ownRunTreeArray = methods.run.ownRunTreeArray;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
+					holdInRunTree = methods.traps.holdInRunTree;
+					holdOnRunTree = methods.traps.holdOnRunTree;
 					memberUnchanged = methods.traps.memberUnchanged;
 					noteRuntimeChange = methods.traps.noteRuntimeChange;
 					unnoteRuntimeChange = methods.traps.unnoteRuntimeChange;
@@ -2919,6 +2923,8 @@ export function MaterializeLayer(Base) {
 						if (refused !== null) listPush(refused, { node: this, key });
 						continue;
 					}
+					// Put back on a node of a run's tree, it is the run's there as when it was written: no read takes it for stale.
+					if (inRunTree(this)) holdOnRunTree(this, key);
 					if (resolveWrapper(entry[1].value)?.____slothletInternal?.userAssigned !== true)
 						SetMethods.add((this.____slothletInternal.userAssignedKeys ??= new Set()), key);
 				}
@@ -2940,7 +2946,10 @@ export function MaterializeLayer(Base) {
 					}
 					const value = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
 					const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-					if (child !== null && child.____slothlet === this.____slothlet) child.___keepRuntimeWrites(entry[1], refused);
+					if (child === null || child.____slothlet !== this.____slothlet) continue;
+					child.___keepRuntimeWrites(entry[1], refused);
+					// In a run's tree the node just made for the member is held from there up, as after the write itself.
+					holdInRunTree(child);
 				}
 			}
 
@@ -3012,7 +3021,7 @@ export function MaterializeLayer(Base) {
 					}
 					if (current !== undefined && !current.configurable) continue;
 					if (member !== null) {
-						Reflect.defineProperty(this, key, member);
+						if (Reflect.defineProperty(this, key, member) && inRunTree(this)) holdOnRunTree(this, key);
 						continue;
 					}
 					if (current !== undefined) {
@@ -4230,6 +4239,8 @@ export function MaterializeLayer(Base) {
 				if (this.____slothletInternal.repointed !== true) {
 					nestedWrapper.____slothletInternal.epoch = this.____slothletInternal.epoch;
 					nestedWrapper.____slothletInternal.lazyTally = this.____slothletInternal.lazyTally;
+					// In a run's tree, the node it was made below: what the run changes on it is held from there up (see holdInRunTree in traps).
+					if (this.____slothletInternal.epoch < 0) this.____slothlet._noteRunParent?.(nestedWrapper, this, key);
 				}
 				// The node it was made below, which no file index finds it through: a read made through it in another tree finds
 				// the node standing for its own object there from it (see ownObjectSite in values).
