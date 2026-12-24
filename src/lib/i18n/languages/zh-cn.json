@@ -73,6 +73,8 @@
 		"HINT_API_MEMBER_THEN_RESERVED": "API 节点上的 then 方法会在每次 await 该节点时被调用，而不是解析该节点。保存数据的 then 没有问题。请为该方法使用其他名称。",
 		"RUN_PROXY_WRITE_REFUSED": "无法在隔离运行中更改 '{path}'：它是其模块创建的 Proxy，而运行无法保留它的副本。请调用该模块导出的函数来更改它；该更改会到达应用。",
 		"HINT_RUN_PROXY_WRITE_REFUSED": "运行会实时读取模块 Proxy 的成员，因此通过它的写入无法留在运行内。在运行外更改该成员，或在运行内调用模块导出的函数，都会到达应用。",
+		"RETIRED_NODE_PUT_BACK": "无法将 '{path}' 存回 api:该节点已被删除或移除,已不属于 api 的节点不能再次存入。请改为在该键上存入新值,或重新添加该模块。",
+		"HINT_RETIRED_NODE_PUT_BACK": "通过代码删除 api 成员会移除该节点,与 api.slothlet.api.remove() 相同:持有的引用表现得和移除后一样,把该节点存回去会让一个已移除的节点进入树中。在键上存入新值可以正常工作,重新添加则会带回模块的值。",
 		"RUN_LIFECYCLE_REFUSED": "无法在隔离的 run 内部执行 '{operation}'：run 是实例在其开始时刻的快照，run 内部会拒绝 reload()、restart()、shutdown() 和 destroy()。请在 run 外部进行该调用。",
 		"HINT_RUN_LIFECYCLE_REFUSED": "该调用会重建、重启或拆除实例的副本，而快照不会这样做。请在任何 run() / scope() 之外运行的代码中发起；run 留下的后续工作（定时器、promise 链、监听器）仍算作其内部。",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "权限开启时，无法一步将 '{path}' 定义为持有对象或函数的只读且不可配置成员：该值将不得不原样交出，无法检查。",
