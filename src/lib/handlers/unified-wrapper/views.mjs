@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T08:49:54-08:00 (1798044594)
+ *	@Last modified time: 2026-12-24T02:28:47-08:00 (1798108127)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2284,11 +2284,22 @@ function selfView(node, reader, from = null, access = null) {
 			},
 			getOwnPropertyDescriptor(_, prop) {
 				refuseEnded();
-				// The reader's own descriptor ask of a node fronting a module's own Proxy, forwarded once (#2093): marked right
-				// before the ask, so the node's descriptor trap forwards it and answers nothing else of the module's Proxy. Any
-				// other node is asked as it is.
+				const isFronted = fronted();
+				// For a node fronting a module's own Proxy, the run's `self` at the node's path answers the description as it
+				// answers the read (see the get trap): the function or object described is the one a read hands out (#2093).
+				const at = isFronted ? runServed() : null;
+				if (at !== null)
+					return armCheck(
+						armKey(),
+						prop,
+						runSelfDelegated(() => Reflect.getOwnPropertyDescriptor(at, prop))
+					);
+				// The reader's own descriptor ask of such a node, forwarded once (#2093): marked right before the ask, so the
+				// node's descriptor trap forwards it and answers nothing else of the module's Proxy. A view standing over a
+				// captured view leaves the mark to that view, which makes its own right before it asks the node. Any other
+				// node is asked as it is.
 				let descriptor;
-				if (!fronted()) descriptor = Reflect.getOwnPropertyDescriptor(node, prop);
+				if (!isFronted || checkKey === null) descriptor = Reflect.getOwnPropertyDescriptor(node, prop);
 				else {
 					const previous = rulesShared.proxyAsk;
 					rulesShared.proxyAsk = { key: checkWrapper, prop };

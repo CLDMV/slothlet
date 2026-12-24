@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-24T02:28:47-08:00 (1798108127)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -7111,7 +7111,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// view of an outer run's is asked through that run's view, which marks it for the node it reads: this view
 							// leaves it, and takes `forward` only to read the value from what the ask answers, which no read of the
 							// member asks for again.
-							const forward = nodeWrapperOf(node) ?? (WeakMapMethods.has(RUN_OF_VIEW, node) ? nodeWrapperOf(runViewNode(node)) : null);
+							const forward = nodeWrapperOf(instanceNodeOf(node));
 							let desc;
 							if (WeakMapMethods.has(RUN_OF_VIEW, node)) desc = readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, prop));
 							else if (forward === null) desc = Reflect.getOwnPropertyDescriptor(node, prop);
@@ -7340,7 +7340,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const fillShape = (shape) => {
 			const version = snapshotOf();
 			const gate = real === undefined || real === null ? null : nodeWrapperOf(real);
-			const frontsProxy = gate !== null && moduleProxyRoute(gate.____slothletInternal.impl, null) !== null;
+			// Behind a run opened in another, what this view reads through is that run's view: the node is the one behind it.
+			const front = nodeWrapperOf(instanceNodeOf(real));
+			const frontsProxy = front !== null && moduleProxyRoute(front.____slothletInternal.impl, null) !== null;
 			const names = Reflect.ownKeys(view);
 			for (let index = 0; index < names.length; index++) {
 				const name = names[index];

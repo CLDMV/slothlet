@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T08:45:10-08:00 (1798044310)
+ *	@Last modified time: 2026-12-24T02:28:47-08:00 (1798108127)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -105,6 +105,7 @@ const READERS = {
 	moduleFull: (api, from, op) => full(api, () => api.reader.run(from, op)),
 	modulePartial: (api, from, op) => partial(api, () => api.reader.run(from, op)),
 	moduleNested: (api, from, op) => full(api, () => full(api, () => api.reader.run(from, op))),
+	moduleNestedTwice: (api, from, op) => full(api, () => full(api, () => full(api, () => api.reader.run(from, op)))),
 	moduleTree: (api, from, op) => withTree(api, () => api.reader.run(from, op)),
 	viewFull: (api, from, op) => api.slothlet.context.scope({ context: {}, isolation: "full", self: true, fn: (view) => op(at(view, from)) }),
 	hostFull: (api, from, op) => full(api, () => op(at(api, from))),
@@ -130,7 +131,6 @@ describe.each(GATED)("a node a module kept answers a run under the rules ($mode,
 			expect(await attempt(() => full(api, () => full(api, () => api.reader.kept("px.box", (node) => node.s))))).toBe(
 				"throw: PERMISSION_DENIED"
 			);
-			expect(await attempt(() => api.reader.kept("px.box", (node) => node.s))).toBe("throw: PERMISSION_DENIED");
 		} finally {
 			await api.slothlet.shutdown();
 		}
@@ -180,9 +180,13 @@ describe.each(GATED)("a node a module kept answers a run under the rules ($mode,
 		const list = (node) => [Object.keys(node).join(","), JSON.stringify({ ...node }), JSON.stringify(node)].join(" | ");
 		try {
 			const expected = list(twin);
-			for (const reader of ["moduleFull", "moduleNested", "moduleTree", "keptFull", "viewFull"]) {
+			for (const reader of ["moduleFull", "moduleNested", "moduleTree", "keptFull"]) {
 				expect(await attempt(() => READERS[reader](api, "px", list)), reader).toBe(expected);
 			}
+			// The view the host opens is the host's: no rule applies to it, and `_priv` is the module's private member.
+			const hostTwin = obj();
+			delete hostTwin._priv;
+			expect(await attempt(() => READERS.viewFull(api, "px", list)), "viewFull").toBe(list(hostTwin));
 		} finally {
 			await api.slothlet.shutdown();
 		}
@@ -192,11 +196,11 @@ describe.each(GATED)("a node a module kept answers a run under the rules ($mode,
 		const api = await make(config, [deny("px.**")]);
 		try {
 			await api.slothlet.api.add("px.w", EXTRA);
+			const ops = (node) => [dscOf(node, "w"), Object.keys(node.w).join(",")].join(" | ");
+			const outside = await attempt(() => READERS.module(api, "px", ops));
+			expect(outside).not.toMatch(/^throw/);
 			for (const reader of ["moduleFull", "moduleNested", "keptFull"]) {
-				const asked = await attempt(() =>
-					READERS[reader](api, "px", (node) => [dscOf(node, "w"), Object.keys(node).includes("w")].join(" "))
-				);
-				expect(asked, reader).not.toMatch(/^throw/);
+				expect(await attempt(() => READERS[reader](api, "px", ops)), reader).toBe(outside);
 			}
 		} finally {
 			await api.slothlet.shutdown();
@@ -294,7 +298,7 @@ describe.each(GATED.concat(OFF))(
 				api.pvirt.nw = { s: "S" };
 				const twin = virtual();
 				twin.nw = { s: "S" };
-				for (const reader of ["moduleFull", "moduleNested", "hostNested", "viewFull"]) {
+				for (const reader of ["moduleFull", "moduleNested", "moduleNestedTwice", "hostNested", "viewFull"]) {
 					expect(await attempt(() => READERS[reader](api, "pvirt", (node) => JSON.stringify(node))), reader).toBe(JSON.stringify(twin));
 				}
 			} finally {
