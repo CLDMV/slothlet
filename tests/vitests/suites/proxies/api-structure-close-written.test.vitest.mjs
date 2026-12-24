@@ -114,22 +114,20 @@ describe.each(CONFIGS)("a value written over a path leaves the entries as they a
 			expect(Object.isFrozen(api.ns)).toBe(true);
 		});
 
-		// A lazy merge add marks the added module's entry as the merge loss today (it builds before the base's node loads),
-		// where an eager add does not, so an entry the write sits beside is not live in lazy mode. These two shapes read the
-		// entries beneath and above the write and are asserted for eager mode only; the lazy order is the add's to change.
-		it.runIf(mode === "eager")(
-			"removing the module mounted over the write brings back what the entries below say: the base's folder answers again",
-			async () => {
-				await load();
-				await api.slothlet.api.add("ns", SUB, { id: "x" });
-				api.ns = { h: 1 };
-				await api.slothlet.api.remove("x");
-				expect(() => Object.freeze(api.ns)).toThrow(REFUSED);
-			}
-		);
-
-		it.runIf(mode === "eager")("a folder another module merges on top of the write is structure", async () => {
+		// The folder is awaited before each add here: in lazy mode a merge add made over a folder that has not loaded builds its
+		// own content first, which leaves the added module's entry the merge loss, and these two shapes read that entry.
+		it("removing the module mounted over the write brings back what the entries below say: the base's folder answers again", async () => {
 			await load();
+			await api.ns;
+			await api.slothlet.api.add("ns", SUB, { id: "x" });
+			api.ns = { h: 1 };
+			await api.slothlet.api.remove("x");
+			expect(() => Object.freeze(api.ns)).toThrow(REFUSED);
+		});
+
+		it("a folder another module merges on top of the write is structure", async () => {
+			await load();
+			await api.ns;
 			api.ns = { h: 1 };
 			await api.slothlet.api.add("ns", SUB, { id: "m" });
 			expect(() => Object.freeze(api.ns)).toThrow(REFUSED);
