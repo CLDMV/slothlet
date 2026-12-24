@@ -534,6 +534,7 @@ describe("changes at a mount over a host object, in a run with a tree of its own
 		expect([exports.default.deep, exports.default.ro]).toEqual([{ a: 1 }, 1]);
 	});
 
+
 	it.each(CONFIGS)("$mode/$runtime/$isolation: the view prints what a member holds", async (cfg) => {
 		await make(cfg);
 		await api.slothlet.context.run.self({}, async (view) => {
