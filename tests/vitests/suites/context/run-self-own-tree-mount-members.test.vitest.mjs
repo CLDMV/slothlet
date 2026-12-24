@@ -135,9 +135,58 @@ async function make(cfg, permissions) {
 	return exports;
 }
 
+/** A class whose method and `toJSON` read a public field. */
+class Counted {
+	count = 1;
+	get() {
+		return this.count;
+	}
+	toJSON() {
+		return { count: this.count };
+	}
+}
+
+/** The same with a `#private` field beside it. */
+class Sealed {
+	#p = 3;
+	count = 1;
+	get() {
+		return `${this.#p}:${this.count}`;
+	}
+	toJSON() {
+		return { p: this.#p, count: this.count };
+	}
+}
+
+/**
+ * Mount an instance, write its public field in a run, and hand what the run sees to `look`.
+ * @param {object} cfg - The configuration, with `tree` and `site`.
+ * @param {Function} Type - The instance's class.
+ * @param {Function} look - Reads the instance in the run.
+ * @returns {Promise<*>} What `look` answered.
+ */
+async function writtenInRun(cfg, Type, look) {
+	await make(cfg);
+	const place = cfg.site === "mount" ? "held" : "fresh";
+	if (cfg.site === "mount") api.tree.first.held = { x: 1 };
+	await api.slothlet.api.add(`tree.first.${place}`, { default: () => 1, s: new Type() }, { id: "N" });
+	let out;
+	await api.slothlet.context.run.self({}, async (view) => {
+		if (cfg.tree === "ownTree") await view.slothlet.api.add("runOwn", OTHER);
+		const instance = view.tree.first[place].s;
+		instance.count = 5;
+		out = look(instance);
+	});
+	return out;
+}
+
+const RECEIVER_CONFIGS = [];
 const CONFIGS = [];
 for (const mode of ["eager", "lazy"])
 	for (const runtime of ["async", "live"]) for (const isolation of ["full", "partial"]) CONFIGS.push({ mode, runtime, isolation });
+
+for (const cfg of CONFIGS)
+	for (const tree of ["noTree", "ownTree"]) for (const site of ["mount", "fresh"]) RECEIVER_CONFIGS.push({ ...cfg, tree, site });
 
 const RULE_CONFIGS = [];
 for (const cfg of CONFIGS)
@@ -175,6 +224,28 @@ describe("a rule below a member of a mount over a host object", () => {
 			const own = tree === "ownTree" || tree === "nestedOwn" || (tree === "nested" && cfg.isolation === "full");
 			if (effect === "deny" || own)
 				expect([exports.secret, exports.cfg.secret, exports.list[0].secret, exports.svc.secret]).toEqual(["s", "s", "s", "s"]);
+		}
+	);
+});
+
+describe("a method and a toJSON of a class instance after a write in a run", () => {
+	it.each(RECEIVER_CONFIGS)("$mode/$runtime/$isolation/$tree/$site: a method reads the run's write", async (cfg) => {
+		expect(await writtenInRun(cfg, Counted, (instance) => instance.get())).toBe(5);
+	});
+
+	// Without a tree of its own, a run under full isolation serializes from the instance itself.
+	it.each(RECEIVER_CONFIGS.filter((cfg) => cfg.tree === "ownTree" || cfg.isolation === "partial"))(
+		"$mode/$runtime/$isolation/$tree/$site: a toJSON reads the run's write",
+		async (cfg) => {
+			expect(await writtenInRun(cfg, Counted, (instance) => JSON.stringify(instance))).toBe('{"count":5}');
+		}
+	);
+
+	it.each(RECEIVER_CONFIGS)(
+		"$mode/$runtime/$isolation/$tree/$site: with a #private field, the method and toJSON both run and agree",
+		async (cfg) => {
+			const [method, json] = await writtenInRun(cfg, Sealed, (instance) => [instance.get(), JSON.parse(JSON.stringify(instance))]);
+			expect(method).toBe(`${json.p}:${json.count}`);
 		}
 	);
 });
