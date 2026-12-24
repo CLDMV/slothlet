@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T14:41:35-08:00 (1797979295)
+ *	@Last modified time: 2026-12-23T03:21:00-08:00 (1798024860)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1058,7 +1058,9 @@ export class Loader extends ComponentBase {
 		const options = {
 			fresh: true,
 			importer: perModule ? filePath : null,
-			mount: perModule ? (moduleID ?? null) : null
+			mount: perModule ? (moduleID ?? null) : null,
+			// The script the leaf is compiled as names the mount it is loaded for.
+			leafMount: moduleID || null
 		};
 		// The instance's own files load through the handle the instance holds for its ID; a load under another ID (a
 		// caller driving the loader directly) goes through the cache of an ID no instance holds.

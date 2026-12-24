@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-23T16:55:00-08:00 (1798073700)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -442,6 +442,44 @@ const HELPER_SCRIPTS = new Map();
 const HELPER_SEALS = new Map();
 
 /**
+ * The sources a CommonJS scope loads, by script hash: each is sealed for the scope that loaded it (see
+ * {@link sealLoadedSource}), so its hash names the instance ID, and the mount, whose copy of the file ran it. A CommonJS
+ * file runs under its plain path, which every copy of it shares, and its source is the same text in each; the seal is
+ * what tells one scope's copy from another's. Kept apart from {@link LOADED_SCRIPTS}, which holds the newest few of a
+ * key and so could not keep every live instance's. A record is small (which scope, and the text the script ran), and
+ * stays known after its instance reloads, restarts or shuts down: code the scope handed out is still that scope's, and
+ * a count is never what drops it. The text is the file's source without the seal, held in a body object shared by every
+ * record of the file with that content (see {@link internScopeText}), so frame placement reads the positions of the text the copy ran,
+ * whatever the file on disk holds now.
+ * @type {Map<string, {key: string, instance: string, mount: string|null, helper: boolean, body: {text: string}}>}
+ * @private
+ */
+const SCOPE_SCRIPTS = new Map();
+
+/**
+ * The hashes of {@link SCOPE_SCRIPTS} by script key, oldest first.
+ * @type {Map<string, Set<string>>}
+ * @private
+ */
+const SCOPED_BY_KEY = new Map();
+
+/**
+ * The newest bodies of each script key that scopes loaded (see {@link internScopeText}), so a file loaded again with the
+ * same content shares the body of the load before.
+ * @type {Map<string, Array<{text: string}>>}
+ * @private
+ */
+const SCOPE_TEXTS = new Map();
+
+/**
+ * The random values the sources of one scope are sealed with, by instance ID and then by script key, mount and kind (see
+ * {@link SCOPE_SCRIPTS}): drawn the first time the scope loads the file, so a file the scope loads again is the same script.
+ * @type {Map<string, Map<string, string>>}
+ * @private
+ */
+const SCOPE_SEALS = new Map();
+
+/**
  * Who loaded each file no instance tags, as this copy's resolve hook saw it resolved (#597): by the file's path (forward
  * slashes, no query, the real path Node resolves to), the URLs of the files that import it — a module's instance copy
  * with its tags, a package file, the host's own — and, when the named importer is a file nothing loaded through the
@@ -679,17 +717,40 @@ const SCRIPTS_READER = Objects.freeze({
 	lookup: (key, hash) => {
 		const hashes = MapMethods.get(LOADED_SCRIPTS, key);
 		const helpers = MapMethods.get(HELPER_SCRIPTS, key);
-		const helper = hash !== undefined && Boolean(helpers == null ? undefined : ArrayMethods.includes(helpers, hash));
+		const scoped = MapMethods.get(SCOPED_BY_KEY, key);
+		const at = hash === undefined ? undefined : MapMethods.get(SCOPE_SCRIPTS, hash);
+		// A source a CommonJS scope loaded: which scope it was, when it is a script of this key (see SCOPE_SCRIPTS).
+		const scope = at !== undefined && at.key === key ? { instance: at.instance, mount: at.mount, helper: at.helper, body: at.body } : null;
+		const helper =
+			(hash !== undefined && Boolean(helpers == null ? undefined : ArrayMethods.includes(helpers, hash))) || scope?.helper === true;
 		return {
-			known: Boolean(hashes?.length || helpers?.length),
-			has: helper || (hash !== undefined && Boolean(hashes == null ? undefined : ArrayMethods.includes(hashes, hash))),
-			helper
+			known: Boolean(hashes?.length || helpers?.length || (scoped == null ? 0 : SetMethods.size(scoped))),
+			has: helper || scope !== null || (hash !== undefined && Boolean(hashes == null ? undefined : ArrayMethods.includes(hashes, hash))),
+			helper,
+			// Only a script a CommonJS scope loaded names its scope, so the answer for any other script keeps its three fields.
+			...(scope === null ? {} : { scope })
 		};
 	},
-	hashes: (key) => concatLists(MapMethods.get(LOADED_SCRIPTS, key) ?? [], MapMethods.get(HELPER_SCRIPTS, key) ?? []),
+	hashes: (key) =>
+		concatLists(
+			MapMethods.get(LOADED_SCRIPTS, key) ?? [],
+			MapMethods.get(HELPER_SCRIPTS, key) ?? [],
+			setToArray(MapMethods.get(SCOPED_BY_KEY, key) ?? new Set())
+		),
 	text: (key, hash) => {
+		const scoped = MapMethods.get(SCOPED_BY_KEY, key);
+		if (hash !== undefined && hash !== null) {
+			const at = MapMethods.get(SCOPE_SCRIPTS, hash);
+			if (at !== undefined && at.key === key) return at.body.text;
+		}
 		const texts = MapMethods.get(LOADED_TEXTS, key);
-		if (!texts) return undefined;
+		if (!texts) {
+			// Nothing but a scope's sources under the key: the newest of them, when no hash says which.
+			if ((hash === undefined || hash === null) && scoped != null && SetMethods.size(scoped)) {
+				return MapMethods.get(SCOPE_SCRIPTS, ArrayMethods.at(setToArray(scoped), -1))?.body.text;
+			}
+			return undefined;
+		}
 		if (hash !== undefined && hash !== null) return MapMethods.get(texts, hash);
 		// No hash to go by (an engine that reports none): the newest source loaded under the key, its own loads first.
 		const newest =
@@ -697,7 +758,8 @@ const SCRIPTS_READER = Objects.freeze({
 			(MapMethods.get(HELPER_SCRIPTS, key) == null ? undefined : ArrayMethods.at(MapMethods.get(HELPER_SCRIPTS, key), -1));
 		return newest === undefined ? undefined : MapMethods.get(texts, newest);
 	},
-	count: () => SetMethods.size(setFrom(concatLists(mapKeysToArray(LOADED_SCRIPTS), mapKeysToArray(HELPER_SCRIPTS)))),
+	count: () =>
+		SetMethods.size(setFrom(concatLists(mapKeysToArray(LOADED_SCRIPTS), mapKeysToArray(HELPER_SCRIPTS), mapKeysToArray(SCOPED_BY_KEY)))),
 	packageImporters: (path) => setToArray(MapMethods.get(PACKAGE_IMPORTERS, packageKey(path)))
 });
 
@@ -3786,10 +3848,12 @@ function splitQuery(ref) {
  *   helper files once per importing api file (`helpers: "module"`): a private cache per api file instead of one per
  *   instance.
  * @param {string|null} [options.mount=null] - That api file's mount, carried onto the ES modules it requires.
+ * @param {string|null} [options.leafMount=null] - The mount the leaf is loaded for, which the script the leaf's file is
+ *   compiled as names (see {@link sealLoadedSource}).
  * @returns {*} The file's `module.exports`.
  * @private
  */
-function scopeRequire(filePath, instanceID, { fresh = false, importer = null, mount = null } = {}) {
+function scopeRequire(filePath, instanceID, { fresh = false, importer = null, mount = null, leafMount = null } = {}) {
 	const requireFn = NODE.module.createRequire(filePath);
 	const resolved = requireFn.resolve(filePath);
 	const cache = requireFn.cache;
@@ -3848,7 +3912,7 @@ function scopeRequire(filePath, instanceID, { fresh = false, importer = null, mo
 		if (!MapMethods.has(LEAVES, instanceID)) MapMethods.set(LEAVES, instanceID, new Set());
 		SetMethods.add(MapMethods.get(LEAVES, instanceID), resolved);
 	}
-	ACTIVE = { instanceID, anchor: resolved, importer, mount, fresh };
+	ACTIVE = { instanceID, anchor: resolved, importer, mount, fresh, leafMount };
 	try {
 		return requireFn(resolved);
 	} finally {
@@ -4057,6 +4121,10 @@ function releaseScope(instanceID) {
 			held = ofEntry[1];
 		if (held.instanceID === instanceID) MapMethods.delete(TICKETS, ticket);
 	}
+	// What the instance's CommonJS scopes were sealed with goes with it. The scripts they loaded stay known by their hash,
+	// with the text each ran, so code the scope handed out is still told as that scope's, and placed by the text it ran
+	// (see SCOPE_SCRIPTS).
+	MapMethods.delete(SCOPE_SEALS, String(instanceID));
 	// The scripts this copy recorded for the instance's own copies of its files go with it (#597).
 	for (
 		let ofIndex = 0, ofList = concatLists(mapKeysToArray(LOADED_SCRIPTS), mapKeysToArray(HELPER_SCRIPTS));
@@ -4816,25 +4884,67 @@ function setScriptKey(keyOf) {
 }
 
 /**
+ * The body a CommonJS scope's record of a file keeps (see {@link SCOPE_SCRIPTS}): the one a load of the file with this
+ * content before it kept, so reloading a file that did not change adds no copy of its text. The text sits in a frozen
+ * object of its own so that what is made from it (frame placement's source, with its line starts) hangs off that object
+ * and not off the text, which is never used as a key. Of each script key the newest {@link SCRIPTS_PER_KEY} different
+ * bodies are looked up; one older than that stays with the records that name it.
+ * @param {string} key - The script key.
+ * @param {string} text - The file's source, without the seal.
+ * @returns {{text: string}} The body to keep.
+ * @private
+ */
+function internScopeText(key, text) {
+	let bodies = MapMethods.get(SCOPE_TEXTS, key);
+	if (bodies === undefined) MapMethods.set(SCOPE_TEXTS, key, (bodies = []));
+	for (let ofIndex = 0; ofIndex < bodies.length; ofIndex++) if (bodies[ofIndex].text === text) return bodies[ofIndex];
+	const body = Objects.freeze({ text });
+	listPush(bodies, body);
+	if (bodies.length > SCRIPTS_PER_KEY) listSplice(bodies, 0, bodies.length - SCRIPTS_PER_KEY);
+	return body;
+}
+
+/**
  * Record the hash of the source an instance's ES module, or any CommonJS file, is compiled from (#597): the SHA-256
  * V8 reports for every frame of that script (`CallSite#getScriptHash()`), so code compiled elsewhere under the file's
  * name — whose script has another hash — is not taken for it. V8 hashes the text it compiles: the source decoded as
  * UTF-8 (a byte that is not UTF-8 becomes U+FFFD) without a byte-order mark, which both loaders drop. Kept by script
  * key, the newest {@link SCRIPTS_PER_KEY} each, where frame placement reads them; an instance's are dropped when it
- * shuts down (see {@link releaseInstanceScope}). Best effort, since a hook registered after this one could still
+ * shuts down (see {@link releaseInstanceScope}), except the ones a CommonJS scope loaded (see {@link SCOPE_SCRIPTS}). Best effort, since a hook registered after this one could still
  * change the source, which only makes such frames fail closed. TypeScript is hashed as Node compiles it, its types
  * stripped.
  * @param {string} url - The module URL, query included.
  * @param {{format?: string, source?: string|ArrayBufferView|ArrayBuffer}} result - The load hook's result.
  * @param {boolean} [helper=false] - A helper load of the file (see {@link HELPER_SCRIPTS}): its hash is listed there.
+ * @param {{instance: string, mount: string|null, seal?: string}|null} [scope=null] - The CommonJS scope that loaded it:
+ *   its hash is then kept for that scope (see {@link SCOPE_SCRIPTS}), not among the key's newest. `seal` is the tail
+ *   {@link sealLoadedSource} added to the source, left off the text kept for the scope.
  * @returns {void}
  * @private
  */
-function recordLoadedSource(url, result, helper = false) {
+function recordLoadedSource(url, result, helper = false, scope = null) {
 	const text = compiledText(result);
 	if (text === null) return;
 	const hash = HOST.sha256(text);
 	const key = scriptKeyOf(url);
+	if (scope !== null) {
+		MapMethods.set(SCOPE_SCRIPTS, hash, {
+			key,
+			instance: scope.instance,
+			mount: scope.mount ?? null,
+			helper,
+			body: internScopeText(
+				key,
+				scope.seal !== undefined && StringMethods.endsWith(text, scope.seal)
+					? StringMethods.slice(text, 0, text.length - scope.seal.length)
+					: text
+			)
+		});
+		let hashes = MapMethods.get(SCOPED_BY_KEY, key);
+		if (hashes === undefined) MapMethods.set(SCOPED_BY_KEY, key, (hashes = new Set()));
+		SetMethods.add(hashes, hash);
+		return;
+	}
 	// A helper load is listed apart from the file's own loads (see HELPER_SCRIPTS).
 	const lists = helper ? HELPER_SCRIPTS : LOADED_SCRIPTS;
 	let hashes = MapMethods.get(lists, key);
@@ -4901,17 +5011,30 @@ function loadedText(result) {
  * @param {object} result - The load hook's result.
  * @param {boolean} [helper=false] - A helper load of the file (see {@link HELPER_SCRIPTS}), sealed with the key's helper
  *   value.
+ * @param {{instance: string, mount: string|null}|null} [scope=null] - The CommonJS scope loading the file: its source is
+ *   then sealed with a value of that scope's own and recorded under its hash (see {@link SCOPE_SCRIPTS}).
  * @returns {object} The result to hand on: the sealed source, or the result as it was when it carries no source text.
  * @private
  */
-function sealLoadedSource(url, result, helper = false) {
+function sealLoadedSource(url, result, helper = false, scope = null) {
 	const text = loadedText(result);
 	if (text === null) return result;
 	const key = scriptKeyOf(url);
-	let value = MapMethods.get(helper ? HELPER_SEALS : SEALS, key);
-	if (value === undefined) MapMethods.set(helper ? HELPER_SEALS : SEALS, key, (value = HOST.randomUUID()));
-	const sealed = { ...result, source: `${text}\n/* ${value} */\n` };
-	recordLoadedSource(url, sealed, helper);
+	let value;
+	if (scope === null) {
+		value = MapMethods.get(helper ? HELPER_SEALS : SEALS, key);
+		if (value === undefined) MapMethods.set(helper ? HELPER_SEALS : SEALS, key, (value = HOST.randomUUID()));
+	} else {
+		// A CommonJS scope's copy of the file: sealed with a value of the scope's own, so the script's hash names the scope.
+		let seals = MapMethods.get(SCOPE_SEALS, scope.instance);
+		if (seals === undefined) MapMethods.set(SCOPE_SEALS, scope.instance, (seals = new Map()));
+		const sealKey = `${key}\u0000${scope.mount ?? ""}\u0000${helper ? "helper" : "leaf"}`;
+		value = MapMethods.get(seals, sealKey);
+		if (value === undefined) MapMethods.set(seals, sealKey, (value = HOST.randomUUID()));
+	}
+	const seal = `\n/* ${value} */\n`;
+	const sealed = { ...result, source: `${text}${seal}` };
+	recordLoadedSource(url, sealed, helper, scope === null ? null : { ...scope, seal });
 	return sealed;
 }
 
@@ -5190,7 +5313,11 @@ const HOOKS = Objects.freeze({
 		// A CommonJS file an instance's scope loads is recorded as it loads (#597). A `require()` of the file anywhere else
 		// is another module of the file (#691). A leaf's file an api file requires itself is a helper of that file's.
 		const kind = StringMethods.startsWith(url, "file:") ? scopeLoadKind(url) : null;
-		if (kind !== null && shouldRecordCommonJS(url, result)) return sealLoadedSource(url, result, kind === "helper");
+		if (kind !== null && shouldRecordCommonJS(url, result)) {
+			// The script names the scope that loads it: every copy of the file runs under one path, in one source.
+			const scope = { instance: String(ACTIVE.instanceID), mount: kind === "leaf" ? (ACTIVE.leafMount ?? null) : null };
+			return sealLoadedSource(url, result, kind === "helper", scope);
+		}
 		return result;
 	}
 });
