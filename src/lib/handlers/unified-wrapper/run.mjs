@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T23:16:14-08:00 (1798096574)
+ *	@Last modified time: 2026-12-24T02:32:55-08:00 (1798108375)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1763,15 +1763,14 @@ function carryRunChanges(slothlet, record, asBuild, fromStart) {
  */
 function markCreatedChanges(slothlet, changes) {
 	if (changes === null || changes === undefined || changes.length === 0) return;
-	const handlers = slothlet[INSTANCE_FIELD]("handlers") ?? null;
-	const ownership = handlers?.ownership ?? null;
-	const apiManager = handlers?.apiManager ?? null;
-	if (ownership === null || apiManager === null) return;
+	const ownership = slothlet[INSTANCE_FIELD]("handlers")?.ownership ?? null;
+	if (ownership === null) return;
 	for (let index = 0; index < changes.length; index++) {
 		const change = changes[index];
 		if ((change.op !== "set" && change.op !== "define") || typeof change.prop !== "string" || change.created) continue;
-		// The instance's records answer, not the tree's: the changes are the instance's, carried in.
-		const creator = apiManager.createdOwnerOf(ArrayMethods.join(concatLists(mapList(change.parts, String), [change.prop]), "."), ownership);
+		// The instance's records answer, not the tree's: the changes are the instance's, carried in. The latest
+		// created entry answers, not the current one: a later registration or a replace leaves the creation standing.
+		const creator = ownership.creatorOf(ArrayMethods.join(concatLists(mapList(change.parts, String), [change.prop]), "."));
 		if (creator !== null) change.created = creator;
 	}
 }

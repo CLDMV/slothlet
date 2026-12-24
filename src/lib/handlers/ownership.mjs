@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T23:16:14-08:00 (1798096574)
+ *	@Last modified time: 2026-12-24T02:32:55-08:00 (1798108375)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -84,6 +84,14 @@ const { resolveWrapper, runCreatedOwner } = unifiedWrapperInternals("lib/handler
 // Rule 12 (F07) (O15): userAssigned overrides survive replace/reload — api-manager.mjs ~L711
 
 const REGISTRATION_SOURCE_CONFIRM = "subtree-confirm";
+
+/**
+ * The `source` of an ownership entry the registry records for a member module code created at runtime (see
+ * `ApiManager#recordCreated`), and of the record a full-isolation run keeps for one its `self` created (see
+ * `#runKept`). The one spelling of the word: every reader of it reads this constant.
+ * @type {string}
+ */
+export const CREATED_SOURCE = "created";
 
 /**
  * `register()`'s `source` value for the one call site that genuinely evaluates a fresh,
@@ -1367,7 +1375,7 @@ export class OwnershipManager extends ComponentBase {
 		return {
 			moduleID: kept.moduleID,
 			value: value !== null && (typeof value === "object" || typeof value === "function") ? undefined : value,
-			source: "created"
+			source: CREATED_SOURCE
 		};
 	}
 
@@ -1427,6 +1435,24 @@ export class OwnershipManager extends ComponentBase {
 		const kept = this.#runKept(apiPath);
 		if (kept !== undefined) return kept === null ? [] : [kept];
 		return MapMethods.get(this.pathToModule, apiPath) || [];
+	}
+
+	/**
+	 * The module the registry records as having created the member at `apiPath` (ApiManager#recordCreated writes the
+	 * record): the latest entry in the member's history that is a creation. The current entry is not asked: a later registration of the member, and a replace (which transfers
+	 * nothing), stand above the creation without taking it away; a delete forgets the record (see
+	 * `ApiManager#forgetCreated`), so a member created anew by someone else answers them.
+	 * @param {string} apiPath - The api path.
+	 * @returns {string|null} The creating module's id, or null when nothing created the member there.
+	 * @public
+	 *
+	 * @example
+	 * ownership.creatorOf("p.store.made"); // "C"
+	 */
+	creatorOf(apiPath) {
+		const history = this.getPathHistory(apiPath);
+		for (let at = history.length - 1; at >= 0; at--) if (history[at].source === CREATED_SOURCE) return history[at].moduleID;
+		return null;
 	}
 
 	/**

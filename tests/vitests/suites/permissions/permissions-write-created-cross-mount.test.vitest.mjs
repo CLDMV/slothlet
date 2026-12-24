@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T22:17:34-08:00 (1798093054)
+ *	@Last modified time: 2026-12-24T02:32:55-08:00 (1798108375)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -66,8 +66,10 @@ const READ_BACK = { value: "1", fn: "made", obj: "1" };
  * the stored function gives (it runs as `C`), `fnRead` what `C`'s read of a function member gives, `peerWrite` what
  * `A`'s replace and delete answer without a rule letting it, `symbolWrite` what `A`'s replace of the symbol-keyed
  * member answers, and `accessorRead` / `accessorWrite` what `C`'s read of, and replace of, the accessor it created
- * answer. `fnRead` and the accessor answers are decided at the member's path under `policy: "deny"`, so the owner
- * grant answers them where it is on and the policy refuses them where it is not.
+ * answer. `fnRead` is decided at the member's path under `policy: "deny"` — the owner grant answers it where it is
+ * on and the policy refuses it where it is not. An accessor's read and write are decided at the node that holds it
+ * (PERMISSIONS.md, "Who owns what"), like any accessor's, so a rule letting `C` write the member does not let `C`
+ * call the node: under `policy: "deny"` both answer the policy, with the owner grant or not.
  */
 const CASES = [
 	{
@@ -96,8 +98,9 @@ const CASES = [
 		secretGet: "PERMISSION_DENIED",
 		fnRead: "made",
 		peerWrite: "LOOSE_SET_NOT_OWNED",
-		// A symbol member has no path of its own for the record to name, so the words' refusal is the one the record
-		// cannot give yet (#1736): the write is held to the node's path, and the node's owner writes.
+		// A symbol member has no path of its own for the record to name, so the refusal a string-keyed member gets
+		// is the one the record cannot give yet (#1736): the write is held to the node's path, and the node's owner
+		// writes.
 		symbolWrite: "done",
 		accessorRead: "made:PERMISSION_DENIED:unset",
 		accessorWrite: "done"
@@ -138,8 +141,8 @@ const CASES = [
 		fnRead: "made",
 		peerWrite: "LOOSE_SET_NOT_OWNED",
 		symbolWrite: "done",
-		accessorRead: "made:PERMISSION_DENIED:unset",
-		accessorWrite: "done"
+		accessorRead: "PERMISSION_DENIED",
+		accessorWrite: "PERMISSION_DENIED"
 	}
 ];
 
@@ -229,9 +232,9 @@ describe.each(CONFIGS)("a module creating a member on the node of a module mount
 				expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.createSymbolic(route))).toBe("done");
 				expect(api.q.maker.readSymbolic()).toBe("1");
 				// A symbol member has no path of its own for the record to name: the write is matched against the
-				// node's path, so the write rules and the write-side read answer it, and the words' refusal is the
-				// one the record cannot give yet (#1736) — the node's owner writes it, and under `policy: "deny"`
-				// without the owner grant the policy refuses that read.
+				// node's path, so the write rules and the write-side read answer it, and the refusal a string-keyed
+				// member gets is the one the record cannot give yet (#1736) — the node's owner writes it, and under
+				// `policy: "deny"` without the owner grant the policy refuses that read.
 				expect(withSuppressedSlothletErrorOutputSync(() => api.p.peer.replaceSymbolic())).toBe(symbolWrite);
 				if (symbolWrite !== "done") expect(api.q.maker.readSymbolic()).toBe("1");
 			}
@@ -241,16 +244,16 @@ describe.each(CONFIGS)("a module creating a member on the node of a module mount
 			await load(permissions());
 			expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.createAccessor())).toBe("done");
 			expect(ownersOf("p.store.made")).toEqual(["C"]);
-			// C's read is judged at the member's path, where the record of it stands: the owner grant answers it
-			// where it is on, and the policy refuses it where it is not, as C's read of a function it created is.
-			// The get half runs as C: the module at s answers what C's rules decide for C.
+			// C's read is judged at the node that holds the accessor, as every accessor's is: the owner grant of the
+			// member does not reach it, and the policy answers it where it is on. The get half runs as C: the module
+			// at s answers what C's rules decide for C.
 			expect(api.q.maker.readMade()).toBe(accessorRead);
 			// The host's read runs the same half, as C.
 			expect(String(api.p.store.made)).toBe(`made:${secretGet}:unset`);
 			// A's write of the member answers as ownership decides, and where it lands the set half runs as C.
 			expect(withSuppressedSlothletErrorOutputSync(() => api.p.peer.replaceMade())).toBe(peerWrite);
 			if (peerWrite === "done") expect(api.q.maker.accessorHeldValue()).toBe("peer");
-			// C's write is judged at the member's path the same way, and the state it wrote is C's own.
+			// C's write runs the set half the same way, judged at the node, and the state it wrote is C's own.
 			expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.replaceMade())).toBe(accessorWrite);
 			if (accessorWrite === "done") {
 				expect(api.q.maker.accessorHeldValue()).toBe("2");
@@ -576,6 +579,155 @@ describe.each(CONFIGS)("a module creating a member on the node of a module mount
 			};
 			const outcomes = isolation === null ? await steps() : await api.slothlet.context.scope({ context: {}, isolation, fn: steps });
 			expect(outcomes).toEqual({ remove: "done", owners: [], create: "done", read: "peer" });
+		});
+	});
+});
+
+/**
+ * The accessor a module creates on another module's node is read at the rules of the node that holds it, as every
+ * accessor's is (PERMISSIONS.md, "Who owns what"). The member-path judging this round replaces answered the other
+ * way: next refused the reader at the node, and let it through on the member's path. A caller allowed only the node
+ * is refused by the member's own read gate on both trees, so the half's judgment shows where the node's deny bites.
+ */
+describe("an accessor created on another module's node is read at the rules of the node that holds it", () => {
+	let api;
+
+	afterEach(async () => {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		api = null;
+	});
+
+	/**
+	 * Load the base module and mount `S` at `s`, `A` at `p` and `C` at `q`.
+	 * @param {object} permissions - The permissions config.
+	 * @returns {Promise<object>} The composed api.
+	 */
+	async function load(permissions) {
+		api = await slothlet({ base: BASE, mode: "eager", runtime: "async", silent: true, permissions });
+		await api.slothlet.api.add("s", path.join(FIXTURE, "s"), { id: "S" });
+		await api.slothlet.api.add("p", path.join(FIXTURE, "a"), { id: "A" });
+		await api.slothlet.api.add("q", path.join(FIXTURE, "c"), { id: "C" });
+	}
+
+	const ownersOf = (apiPath) => [...(api.slothlet.owner.get(apiPath) ?? [])];
+
+	it("refuses the node's refuser the read, and still answers its creator", async () => {
+		await load({ policy: "allow", rules: [GRANT, { caller: "p.**", target: "p.store", effect: "deny" }] });
+		expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.createAccessor())).toBe("done");
+		expect(ownersOf("p.store.made")).toEqual(["C"]);
+		// A's rules deny it the call of p.store: the read is answered there, and the member's record does not move
+		// the judgment to the member's path.
+		expect(api.p.peer.readMade()).toBe("PERMISSION_DENIED");
+		// C has no deny on the node: its own read is answered at the node too, and the get half runs as C.
+		expect(api.q.maker.readMade()).toBe("made:get:unset");
+	});
+});
+
+/**
+ * An accessor a module created before a run is carried into the tree the run gets as the accessor it is, with the
+ * creator the instance recorded for it: the owner answers inside the run as outside it.
+ */
+describe("the creator of an accessor created before a run is carried into the run's tree", () => {
+	let api;
+
+	afterEach(async () => {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		api = null;
+	});
+
+	async function load() {
+		api = await slothlet({ base: BASE, mode: "eager", runtime: "async", silent: true, permissions: { mode: "off" } });
+		await api.slothlet.api.add("s", path.join(FIXTURE, "s"), { id: "S" });
+		await api.slothlet.api.add("p", path.join(FIXTURE, "a"), { id: "A" });
+		await api.slothlet.api.add("q", path.join(FIXTURE, "c"), { id: "C" });
+	}
+
+	const ownersOf = (apiPath) => [...(api.slothlet.owner.get(apiPath) ?? [])];
+
+	it("answers the creator inside the run as outside it", async () => {
+		await load();
+		expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.createAccessor())).toBe("done");
+		const inRun = async () => {
+			const owners = ownersOf("p.store.made");
+			const read = api.q.maker.readMade();
+			await api.slothlet.api.add("t", path.join(FIXTURE, "s"), { id: "T" });
+			const carried = ownersOf("p.store.made");
+			return { owners, read, carried };
+		};
+		const outcomes = await api.slothlet.context.scope({ context: {}, isolation: "full", fn: inRun });
+		expect(outcomes).toEqual({ owners: ["C"], read: "made:get:unset", carried: ["C"] });
+	});
+});
+
+/**
+ * The record of who created a member answers the latest entry in the member's history that is a creation
+ * (OwnershipManager#creatorOf): a later registration stands above the creation without taking it away, and a delete
+ * forgets the record, so a member created anew answers its new creator. The answer is read where it is used: the
+ * changes a partial run carries into the tree it gets name the creator the instance recorded.
+ */
+describe("who created a member stays answered across what happens to it", () => {
+	let api;
+
+	afterEach(async () => {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		api = null;
+	});
+
+	async function load() {
+		api = await slothlet({ base: BASE, mode: "eager", runtime: "async", silent: true, permissions: { mode: "off" } });
+		await api.slothlet.api.add("s", path.join(FIXTURE, "s"), { id: "S" });
+		await api.slothlet.api.add("p", path.join(FIXTURE, "a"), { id: "A" });
+		await api.slothlet.api.add("q", path.join(FIXTURE, "c"), { id: "C" });
+	}
+
+	const ownersOf = (apiPath) => [...(api.slothlet.owner.get(apiPath) ?? [])];
+
+	/**
+	 * Carry the instance's changes into the tree a partial run gets, and read the owners the run answers.
+	 * @returns {Promise<object>} The owners of the member and of a member created inside it, in the run.
+	 */
+	const carried = async () => {
+		await api.slothlet.api.add("t", path.join(FIXTURE, "s"), { id: "T" });
+		return { owners: ownersOf("p.store.made"), inner: ownersOf("p.store.made.v"), read: api.q.maker.readMade() };
+	};
+
+	it("answers the creator of a member another module later replaced", async () => {
+		await load();
+		expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.create("value"))).toBe("done");
+		expect(withSuppressedSlothletErrorOutputSync(() => api.p.peer.replaceMade())).toBe("done");
+		// Replacing transfers nothing: the creation stands above what A wrote, and the record still names C.
+		expect(await api.slothlet.context.scope({ context: {}, isolation: "partial", fn: carried })).toEqual({
+			owners: ["C"],
+			inner: [],
+			read: "peer"
+		});
+	});
+
+	it("answers the module that created the member anew after it was removed", async () => {
+		await load();
+		expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.create("value"))).toBe("done");
+		expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.deleteMade())).toBe("done");
+		expect(withSuppressedSlothletErrorOutputSync(() => api.p.peer.recreateMade())).toBe("done");
+		// The delete forgot the record, so the member created anew is A's, not C's again.
+		expect(await api.slothlet.context.scope({ context: {}, isolation: "partial", fn: carried })).toEqual({
+			owners: ["A"],
+			inner: [],
+			read: "peer2"
+		});
+	});
+
+	it("answers the creator of a member created inside a member created above it", async () => {
+		await load();
+		expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.create("obj"))).toBe("done");
+		// The member created with the object carries as its creator's too: the record at the member's own path names
+		// C, as the one at the object's does. The run's answer for the object itself carries one entry more than the
+		// placing path outside a run records (the carry's node registration names the node's mount owner, A, beneath
+		// C's created entry, where outside a run the placing write adopts the creator before it registers) — C stays
+		// the current owner, so the words hold; the extra entry is reported, not picked here.
+		expect(await api.slothlet.context.scope({ context: {}, isolation: "partial", fn: carried })).toEqual({
+			owners: ["A", "C"],
+			inner: ["C"],
+			read: "1"
 		});
 	});
 });

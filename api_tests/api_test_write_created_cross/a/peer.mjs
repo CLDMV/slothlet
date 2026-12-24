@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:51:00-08:00 (1798087860)
+ *	@Last modified time: 2026-12-24T02:32:55-08:00 (1798108375)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,6 +32,29 @@ function attempt(step) {
 	} catch (error) {
 		return error?.code ?? error?.name ?? String(error);
 	}
+}
+
+/**
+ * Create the member `made` on the first module's node anew, after it was removed: delete what is there, then set.
+ * @returns {string} Its outcome.
+ * @example
+ * recreateMade(); // "done"
+ */
+export function recreateMade() {
+	return attempt(() => {
+		delete self.p.store.made;
+		self.p.store.made = "peer2";
+	});
+}
+
+/**
+ * Read the member `made` on the first module's node: this module's read of it.
+ * @returns {string} What the member answers, or the error code the read was refused with.
+ * @example
+ * readMade(); // "made"
+ */
+export function readMade() {
+	return attempt(() => String(self.p.store.made));
 }
 
 /**

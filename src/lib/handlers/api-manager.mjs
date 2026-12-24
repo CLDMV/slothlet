@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T23:16:14-08:00 (1798096574)
+ *	@Last modified time: 2026-12-24T02:32:55-08:00 (1798108375)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -96,11 +96,10 @@ import {
 	String,
 	StringMethods,
 	Symbol,
-	WeakMap,
-	WeakMapMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
+import { CREATED_SOURCE } from "./ownership.mjs";
 import { GENERATION_EPOCH, GENERATION_REPLACED } from "#helpers/flow-stores";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
@@ -239,8 +238,6 @@ const FRAMEWORK_ROOT_SEGMENTS = setFrom(["slothlet", "shutdown", "destroy"]);
  * @type {string}
  * @private
  */
-const CREATED_SOURCE = "created";
-
 /**
  * Member names the language reads off a value by itself, to serialize it or turn it into a primitive: a module that
  * gives a value one of them takes over how the value reads, whether or not the value had the member before.
@@ -403,14 +400,6 @@ export class ApiManager extends ComponentBase {
 	 * @type {WeakSet<object>}
 	 */
 	#syncing = new WeakSet();
-
-	/**
-	 * The halves of the accessors module code created at runtime, each to the member's api path and instance (see
-	 * {@link ApiManager#noteCreatedAccessor}): an accessor stands on no node of its own, so the record of it lives
-	 * beside the halves. Entries die with the halves.
-	 * @type {WeakMap<Function, {slothlet: object, apiPath: string}>}
-	 */
-	#createdAccessorHalves = new WeakMap();
 
 	/**
 	 * The ids of the modules built under the current instance ID.
@@ -1874,70 +1863,6 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * The module a member at `apiPath` is recorded as created by ({@link ApiManager#recordCreated}): the latest entry
-	 * in the member's history that is a creation. A later registration of the member, and a replace (which transfers
-	 * nothing), leave the creation standing; a delete forgets it, so a member created anew by someone else answers
-	 * them ({@link ApiManager#forgetCreated}). A member held as an accessor is recorded the same way, so an accessor
-	 * module code created on another module's node answers its creator here; the read of its halves is judged at the
-	 * member's path, where the record stands, and not at the node holding it. The one answer to who created a
-	 * member: every reader of that question reads it here.
-	 * @param {string} apiPath - The api path.
-	 * @param {object} [ownership=this.slothlet.handlers.ownership] - The registry the question is asked of, when it is
-	 *   not the manager's own instance's: a run carrying the instance's changes into a tree asks about the instance's
-	 *   records, and the tree it is being built for answers from its own.
-	 * @returns {string|null} The creating module's id, or null when nothing created the member there.
-	 * @public
-	 *
-	 * @example
-	 * apiManager.createdOwnerOf("p.store.made"); // "C"
-	 */
-	createdOwnerOf(apiPath, ownership = this.slothlet.handlers.ownership) {
-		if (!ownership) return null;
-		const history = ownership.getPathHistory(apiPath);
-		for (let at = history.length - 1; at >= 0; at--) if (history[at].source === CREATED_SOURCE) return history[at].moduleID;
-		return null;
-	}
-
-	/**
-	 * Record the halves of an accessor module code created at `parts` as that member's, so a half run anywhere is
-	 * judged at the member's path ({@link ApiManager#createdAccessorPathOf}): an accessor stands on no node of its own,
-	 * so the record is kept beside the halves themselves. A half whose member is gone answers nothing.
-	 * @param {string[]} parts - Segments of the api path the accessor was created at.
-	 * @param {{get?: Function, set?: Function}} descriptor - The descriptor the write defined.
-	 * @returns {void}
-	 * @public
-	 *
-	 * @example
-	 * apiManager.noteCreatedAccessor(["p", "store", "made"], { get, set });
-	 */
-	noteCreatedAccessor(parts, descriptor) {
-		const apiPath = ArrayMethods.join(parts, ".");
-		if (typeof descriptor?.get === "function")
-			WeakMapMethods.set(this.#createdAccessorHalves, descriptor.get, { slothlet: this.slothlet, apiPath });
-		if (typeof descriptor?.set === "function")
-			WeakMapMethods.set(this.#createdAccessorHalves, descriptor.set, { slothlet: this.slothlet, apiPath });
-	}
-
-	/**
-	 * The api path of the member an accessor half was created as, when that member is still recorded as created
-	 * ({@link ApiManager#createdOwnerOf}): the half a module stored as a member it created on another module's node is
-	 * judged at the member's path, where the record stands, and not at the node holding it (#1736). Null for a half
-	 * nothing recorded, another instance's, and one whose member is no longer a creation.
-	 * @param {object} slothlet - The instance the half belongs to.
-	 * @param {Function} half - The getter or setter.
-	 * @returns {string|null} The member's api path, or null.
-	 * @public
-	 *
-	 * @example
-	 * apiManager.createdAccessorPathOf(slothlet, getter); // "p.store.made"
-	 */
-	createdAccessorPathOf(slothlet, half) {
-		const held = half != null ? WeakMapMethods.get(this.#createdAccessorHalves, half) : null;
-		if (held === undefined || held === null || held.slothlet !== slothlet) return null;
-		return this.createdOwnerOf(held.apiPath) != null ? held.apiPath : null;
-	}
-
-	/**
 	 * Drop the record of a member module code created at runtime once it is deleted: nothing is left to own, and a module
 	 * that creates the member anew creates it as its own. A member anything else contributed to keeps its record, as a
 	 * loaded member deleted at runtime does.
@@ -1951,11 +1876,8 @@ export class ApiManager extends ComponentBase {
 	 */
 	forgetCreated(parts) {
 		const ownership = this.slothlet.handlers.ownership;
-		if (!ownership) return;
-		const apiPath = ArrayMethods.join(parts, ".");
-		const history = ownership.getPathHistory(apiPath);
-		if (history.length === 0 || !ArrayMethods.every(history, (entry) => entry.source === CREATED_SOURCE)) return;
-		ownership.forgetPath(apiPath);
+		if (!ownership || !this.createdOnly(parts)) return;
+		ownership.forgetPath(ArrayMethods.join(parts, "."));
 	}
 
 	/**
@@ -7374,10 +7296,7 @@ export class ApiManager extends ComponentBase {
 		const createdBy = (path) => {
 			// A member under a symbol key has no api path: no module is recorded as having created it.
 			if (path === null) return null;
-			const history = /* v8 ignore next */ fromOwnership?.getPathHistory?.(path) ?? [];
-			for (let index = history.length - 1; index >= 0; index--)
-				if (history[index].source === CREATED_SOURCE) return history[index].moduleID;
-			return null;
+			return /* v8 ignore next */ fromOwnership?.creatorOf?.(path) ?? null;
 		};
 		const write = (target, key, value, path) => {
 			const before = runtimeMemberState(target, key);
@@ -7430,6 +7349,11 @@ export class ApiManager extends ComponentBase {
 			}
 			if (accessor !== null) {
 				if (runtimeMemberChanged(before, runtimeMemberState(target, key))) noteRuntimeWrite(target, key);
+				// An accessor carried records its creator as a value carried does (see `createdBy`): the copy's registry
+				// holds the member as its creator's, as the tree carried from does. Nothing is recorded for the accessor
+				// object itself: its halves are not members of their own.
+				const creator = createdBy(path);
+				if (creator !== null) this.recordCreated(splitText(path, "."), creator, undefined);
 				return;
 			}
 			if (runtimeMemberChanged(before, runtimeMemberState(target, key))) noteRuntimeWrite(target, key);
