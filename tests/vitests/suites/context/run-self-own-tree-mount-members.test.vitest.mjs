@@ -146,6 +146,14 @@ class Counted {
 	}
 }
 
+/** A class without a `toJSON`, holding an object a method changes. */
+class Nested {
+	o = { b: 1 };
+	bump() {
+		this.o.b = 7;
+	}
+}
+
 /** The same with a `#private` field beside it. */
 class Sealed {
 	#p = 3;
@@ -241,13 +249,27 @@ describe("a method and a toJSON of a class instance after a write in a run", () 
 		}
 	);
 
+	// docs/CONTEXT-PROPAGATION.md, "`#private` methods": inside such a method, `this` reads and writes the instance, not
+	// the run's snapshot. A partial run without a tree of its own has written the instance itself.
 	it.each(RECEIVER_CONFIGS)(
-		"$mode/$runtime/$isolation/$tree/$site: with a #private field, the method and toJSON both run and agree",
+		"$mode/$runtime/$isolation/$tree/$site: with a #private field, the method and toJSON read the instance's own member",
 		async (cfg) => {
-			const [method, json] = await writtenInRun(cfg, Sealed, (instance) => [instance.get(), JSON.parse(JSON.stringify(instance))]);
-			expect(method).toBe(`${json.p}:${json.count}`);
+			const count = cfg.isolation === "partial" && cfg.tree === "noTree" ? 5 : 1;
+			const seen = await writtenInRun(cfg, Sealed, (instance) => [instance.count, instance.get(), JSON.stringify(instance)]);
+			expect(seen).toEqual([5, `3:${count}`, `{"p":3,"count":${count}}`]);
 		}
 	);
+});
+
+describe("serializing a class instance outside any run", () => {
+	it.each(CONFIGS)("$mode/$runtime/$isolation: a change a method made below a member read before is serialized", async (cfg) => {
+		await make(cfg);
+		await api.slothlet.api.add("tree.first.held", { default: () => 1, s: new Nested() }, { id: "N" });
+		const instance = api.tree.first.held.s;
+		expect(instance.o.b).toBe(1);
+		await instance.bump();
+		expect(JSON.stringify(instance)).toBe('{"o":{"b":7}}');
+	});
 });
 
 describe("changes at a mount over a host object, in a run with a tree of its own", () => {
