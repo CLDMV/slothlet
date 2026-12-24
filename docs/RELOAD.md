@@ -224,6 +224,8 @@ await api.slothlet.api.reload(pathOrModuleID, options);
 | API path    | `"plugins"`                         | Reloads all caches that contribute to or include that path |
 | moduleID    | `"core-plugins"`                    | Reloads that single cache entry                            |
 
+A reload leaves a top-level key that two modules merged at as the merge left it when one of the two holds a string, number, boolean, bigint, symbol, null or undefined there: whichever of the two modules is reloaded, by its moduleID or by the path, the value that kept the key is still the key's value, and a module whose file now exports one of those values in place of a namespace holds the key with it. A function that kept the key over an object, a null or a namespace stays the key's owner.
+
 An add of a single file reloads by its moduleID or its path like any other: the file is read again and its exports stay where the add mounted them.
 
 **Resolution order for path-based reload:**

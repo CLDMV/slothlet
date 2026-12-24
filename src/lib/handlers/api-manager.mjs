@@ -166,6 +166,33 @@ function runtimeMemberState(node, key) {
 }
 
 /**
+ * The value a build holds at a key, as the file exported it: a wrapper's own implementation, or the value itself.
+ * @param {*} built - A key of a module's build: a wrapper or a plain value.
+ * @returns {*} The implementation behind it.
+ * @private
+ */
+function builtImplOf(built) {
+	const node = resolveWrapper(built);
+	return node === null ? built : node.____slothletInternal.impl;
+}
+
+/**
+ * Whether a build's key holds one value with no members of its own to merge: a string, number, boolean, bigint, symbol,
+ * null or undefined. A namespace wrapper whose implementation is empty, or a lazy one not loaded yet, is not one.
+ * @param {*} built - A key of a module's build, or the node at a key of the api.
+ * @returns {boolean} True for such a value.
+ * @private
+ */
+function isLeafValue(built) {
+	const node = resolveWrapper(built);
+	const impl = node === null ? built : node.____slothletInternal.impl;
+	if (impl !== null && impl !== undefined) return typeof impl !== "object" && typeof impl !== "function";
+	if (node === null) return true;
+	const internal = node.____slothletInternal;
+	return Objects.keys(node).length === 0 && !(internal.mode === "lazy" && !internal.state.materialized);
+}
+
+/**
  * Whether a descriptor (or a saved member) is an accessor: a getter or setter answers it.
  * @param {*} described - The descriptor.
  * @returns {boolean} True for an accessor.
@@ -8201,6 +8228,33 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * After a reload rebuilt a module at the api root, record on its entries the values it holds at the keys another module
+	 * still holds: a key where it had one value with no members of its own keeps the value its code wrote, or else takes the
+	 * value its file exports, and never the value the module that holds the key has live.
+	 * @param {object} freshApi - The module's rebuilt api.
+	 * @param {string} moduleID - The reloaded module.
+	 * @param {Set<string>} reloadGroup - The modules rebuilt in this cycle.
+	 * @param {*} previousApi - The module's build from before the reload.
+	 * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean, value: *}>>} ownershipBefore - Ownership stacks from
+	 *   before the rebuild.
+	 * @returns {void}
+	 * @private
+	 */
+	#keepLeafEntries(freshApi, moduleID, reloadGroup, previousApi, ownershipBefore) {
+		const ownership = this.slothlet.handlers.ownership;
+		if (!ownership || ownershipBefore == null || previousApi == null) return;
+		for (let ofIndex = 0, ofList = Objects.keys(freshApi); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			const prior = MapMethods.get(ownershipBefore, key);
+			if (!prior || SetMethods.has(reloadGroup, ownership.snapshotOwner(prior))) continue;
+			const own = ArrayMethods.find(prior, ({ entry }) => entry.moduleID === moduleID);
+			if (!own || !isLeafValue(previousApi[key]) || !isLeafValue(freshApi[key])) continue;
+			// A value the module's code wrote differs from the one its file exported; one it did not write is its file's now.
+			ownership.setEntryValue(moduleID, key, Objects.is(own.value, builtImplOf(previousApi[key])) ? builtImplOf(freshApi[key]) : own.value);
+		}
+	}
+
+	/**
 	 * Restore API from fresh rebuild by updating existing wrapper.
 	 * For non-root endpoints, updates the wrapper's implementation without replacing structure.
 	 * For root endpoints, merges keys directly as addApiComponent does.
@@ -8259,11 +8313,51 @@ export class ApiManager extends ComponentBase {
 				const existingAtKey = this.slothlet.api[key];
 				const freshValue = freshApi[key];
 
+				// A key the module's skip add left alone is left alone by its reload: it holds no entry there.
+				if (collisionMode === "skip" && previousApi != null && !Objects.hasOwn(previousApi, key) && existingAtKey !== undefined) {
+					const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, key);
+					if (!prior || !ArrayMethods.some(prior, ({ entry }) => entry.moduleID === moduleID)) {
+						this.slothlet.handlers.ownership?.removePath(key, moduleID);
+					}
+					continue;
+				}
+
+				// A root key where a value with no members of its own is live, or where a reloaded module's is placed, holds one
+				// value, as a leaf one level down does (see _partitionNamespaceChildren): the reload rebuilds it only when one
+				// of the reloaded modules held it, and otherwise leaves the value that kept the key in place (#1772).
+				let ownKey = false;
+				const liveNode = forceReplace && existingAtKey ? resolveWrapper(existingAtKey) : null;
+				if (liveNode !== null && !liveNode.____slothletInternal.userAssigned) {
+					const liveLeaf = isLeafValue(liveNode);
+					const freshLeaf = isLeafValue(freshValue);
+					if (liveLeaf || freshLeaf) {
+						const ownership = this.slothlet.handlers.ownership;
+						const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, key);
+						const holder = prior
+							? ownership.snapshotOwner(prior)
+							: (ownership?.getCurrentOwner(key)?.moduleID ?? liveNode.____slothletInternal.moduleID);
+						if (!SetMethods.has(reloadGroup, holder)) continue;
+						if (liveLeaf && freshLeaf) {
+							// A module with nothing at the key whose merged neighbour's value is live does not hold that value.
+							const before = previousApi == null ? undefined : builtImplOf(previousApi[key]);
+							const liveImpl = builtImplOf(liveNode);
+							if ((before === null || before === undefined) && liveImpl !== null && liveImpl !== undefined) continue;
+							// The members another module merged onto the key stay with the node, as the add left them.
+							liveNode.___setImpl(builtImplOf(freshValue), moduleID);
+							continue;
+						}
+						// The module held members at the key and now exports one value with none, and it holds the key: that value
+						// replaces what was there.
+						ownKey = freshLeaf && previousApi != null && !isLeafValue(previousApi[key]);
+					}
+				}
+
 				// A root namespace another module also contributes to, or holds an add that replaced part of it, is rebuilt
 				// level by level as a shared namespace one level down is, so the other modules' members stay (#525, #530);
 				// one another module replaced whole keeps that module's content.
-				const contribution =
-					forceReplace && existingAtKey && resolveWrapper(existingAtKey) !== null
+				const contribution = ownKey
+					? "own"
+					: forceReplace && existingAtKey && resolveWrapper(existingAtKey) !== null
 						? this._rootKeyContribution(resolveWrapper(existingAtKey), key, reloadGroup, ownershipBefore, placement)
 						: "own";
 				if (contribution === "held") continue;
@@ -8411,6 +8505,7 @@ export class ApiManager extends ComponentBase {
 				}
 				// else: existing non-wrapper value - skip (shouldn't happen in normal flow)
 			}
+			this.#keepLeafEntries(freshApi, moduleID, reloadGroup, previousApi, ownershipBefore);
 		} else {
 			// Nested path - get existing wrapper and update its implementation
 			// This preserves the wrapper structure while updating the contained API
