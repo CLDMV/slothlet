@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-23T05:43:14-08:00 (1798033394)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6319,6 +6319,129 @@ function hostStartedByNames(instanceID, skip) {
 }
 
 /**
+ * Who made the promise the live init hook is stamping, in a flow the host opened (#1979): the modules whose code was
+ * running when it was made, or a loose answer when instance code nobody can name made it (a load's or helper's top
+ * level, evaluated or foreign code), or null when none did — the host's own code made it, or nothing of the
+ * instance's is on the stack. Read from the stack alone, once per promise: no answer is shared by the promises of a
+ * run and none is kept. Node's promise-hook frames are passed over first, or the read answers the host for a promise
+ * a module's code made (see {@link runtime_promiseMakerFrames}).
+ * @param {string} instanceID - The instance whose run store the promise was made in.
+ * @param {Set<object>|null} [loads=null] - The loads of the instance pending now, for a helper file's top level, whose
+ *   file no leaf or helper record names while it loads (#1175): its code is the load's, held to every module.
+ * @returns {{makers: Array<object>}|{loose: true}|null} The maker answer.
+ * @internal
+ */
+function runtime_promiseMaker(instanceID, loads = null) {
+	const reference = MapMethods.get(LIVE_INSTANCES, instanceID);
+	const slothlet = reference ? WeakRefMethods.deref(reference) : null;
+	if (!slothlet || !runtime_checksPermissions(slothlet) || !runtime_instanceRuns(slothlet)) return null;
+	// The cheap proof first, from the call sites alone: a stack whose sites are all the host's (or Node's own) made
+	// the promise with no frame of the instance's on it, and no frame is read for it (see hostStartedByNames). A
+	// stack with a frame that has to be placed says nothing here, and the frames are read below.
+	if (hostStartedByNames(instanceID, runtime_promiseMaker)) return null;
+	let frames = runtime_promiseMakerFrames(runtime_captureFrames(32));
+	let found = runtime_promiseMakerFrameAt(slothlet, frames);
+	if (found === -1 && frames.truncated) {
+		// The capture ended before its end could hold a frame of the instance's: read the whole stack once, as
+		// frameDefiner reads a walk that ran out.
+		frames = runtime_promiseMakerFrames(runtime_captureFrames(FAR_FRAMES));
+		found = runtime_promiseMakerFrameAt(slothlet, frames);
+	}
+	if (found === -1) {
+		// No frame the placement can name: a helper file's top level, whose file no leaf or helper record names while
+		// its load runs (#1175), is instance code nobody can name all the same — the load's, held to every module. A
+		// stack with no code of the instance's at all is not that: the running job's answer holds.
+		if (loads !== null && SetMethods.size(loads) !== 0 && loadOnStack(loads) !== null) return { loose: true };
+		return null;
+	}
+	// The code running is the instance's: the walk from its frame names it, or answers that nobody can name it (a
+	// load's or helper's top level, evaluated or foreign code), which is the loose answer.
+	const walk = copyList(frames, found);
+	walk.truncated = frames.truncated;
+	walk.trailingGap = frames.trailingGap;
+	const answer = runtime_definerAt(walk, instanceID, null);
+	if (answer === null || answer.unplaced) return { loose: true };
+	const makers = answer.wrapper ? [answer.wrapper] : copyList(answer.leaves ?? [], 0);
+	const callers = answer.callers ?? [];
+	for (let index = 0; index < callers.length; index++) {
+		const caller = callers[index];
+		if (!ArrayMethods.includes(makers, caller)) listPush(makers, caller);
+	}
+	return { makers };
+}
+
+/**
+ * The frames of a capture for the promise-maker read, with the frames of Node's promise hooks (the hooks' own, above
+ * the code that made the promise) and of slothlet's own taken off the front: the definer walk would otherwise read
+ * the hooks' own frame as the host's and answer the host for a promise a module's code made. The frames keep the
+ * capture's truncated mark.
+ * @param {Iterable<object>} read - The capture, innermost first.
+ * @returns {Array<object>} The frames, innermost first, the hooks' own taken off.
+ * @private
+ */
+function runtime_promiseMakerFrames(read) {
+	const all = [];
+	for (const frame of framesOf(read)) listPush(all, frame);
+	let from = 0;
+	while (from < all.length) {
+		const frame = all[from];
+		if (isFrameworkPath(frame.path) && !frame.evaluated) {
+			from++;
+			continue;
+		}
+		if (
+			StringMethods.startsWith(frame.path, "node:internal/promise_hooks") ||
+			StringMethods.startsWith(frame.path, "node:internal/async_hooks")
+		) {
+			from++;
+			continue;
+		}
+		break;
+	}
+	const frames = copyList(all, from);
+	frames.truncated = read.truncated;
+	frames.trailingGap = read.trailingGap;
+	return frames;
+}
+
+/**
+ * The innermost frame of running instance code on a stack read for the promise-maker read: a frame that is evaluated
+ * or foreign-script code, an untagged copy of an instance's file, a file an instance loaded under its tag, one it
+ * built leaves from, a CommonJS file of its own, a frame a leaf's source range holds, or a helper's frame. A frame
+ * inside an async function counts as its function's own: the promise it makes before its first `await` is its
+ * module's, and one it makes after one is still its code's. A frame of a call slothlet entered stops the read, as
+ * {@link loadOnStack} stops: slothlet's own machinery making something inside the call is the call's, and the frames
+ * below the call are whoever called it, not the maker. The host's frames and a package's are no one's instance code,
+ * and are passed over.
+ * @param {object} slothlet - The instance whose run store the promise was made in.
+ * @param {Array<object>} frames - The frames, innermost first.
+ * @returns {number} The frame's position, or -1 when none is the instance's.
+ * @private
+ */
+function runtime_promiseMakerFrameAt(slothlet, frames) {
+	for (let index = 0; index < frames.length; index++) {
+		const frame = frames[index];
+		if (isFrameworkPath(frame.path) && !frame.evaluated) {
+			if (frame.enter) return -1;
+			continue;
+		}
+		if (StringMethods.startsWith(frame.path, "node:")) continue;
+		if (
+			frame.evaluated ||
+			isForeignScript(frame) ||
+			runtime_isUntaggedCopy(frame) ||
+			runtime_frameInstanceTag(frame.line) !== null ||
+			runtime_isInstanceFile(frame.path) ||
+			SetMethods.has(runtime_commonJSLocations(slothlet.instanceID), frame.path) ||
+			runtime_leavesAtLocation(frame.path, frame.line, slothlet.instanceID, frame.location ?? null) !== null ||
+			runtime_helperOwner(frame, null) !== null
+		)
+			return index;
+	}
+	return -1;
+}
+
+/**
  * The innermost frames of the stack, for readers that each ask something of the same moment: hand it to
  * {@link hostCodeStart} and {@link frameDefiner}, which read further themselves where it was cut off.
  * @returns {Iterable<object>} The capture.
@@ -6903,7 +7026,24 @@ function runtime_holdDetachedJob(definer, frames) {
 	// hooks carry that past the awaits, where the stack cannot — a reaction that resumes with no awaiting frame
 	// below it would otherwise read as one any module could have started (docs/PERMISSIONS.md, "A flow no call
 	// waits for").
-	if (slothlet.contextManager.runningFlowHostStarted?.() === true) return definer;
+	if (slothlet.contextManager.runningFlowHostStarted?.() === true) {
+		// The promise's record names the modules whose code was running when it was made (#1979): the flow is held to
+		// them as well, beside its definer and the callers the frames place — a denied one refuses. Read per promise,
+		// from the stack alone: no answer is shared by the promises of a run.
+		const makers = slothlet.contextManager.runningFlowMakers?.() ?? null;
+		if (makers === null) return definer;
+		return {
+			...definer,
+			callers: setToArray(
+				setFrom(
+					concatLists(
+						definer.callers,
+						filterList(makers, (maker) => maker?.____slothlet === slothlet)
+					)
+				)
+			)
+		};
+	}
 	// The module call that started the flow, where the runtime could record it (Node's promise hooks): it holds the
 	// flow whoever awaits it, as the async runtime's store does.
 	const starter = slothlet.contextManager.runningFlowStarter?.() ?? null;
@@ -8480,6 +8620,8 @@ export function internals(consumer) {
 		forgetInstanceScripts,
 		generationRecords,
 		frameDefiner,
+		runtime_promiseMaker,
+		runtime_instanceLeaves,
 		runtime_resumedCall,
 		handedCallArguments,
 		pruneDeadLeafRefs,
