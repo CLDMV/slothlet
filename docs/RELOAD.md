@@ -206,6 +206,8 @@ The scoped `remove(apiPath, id)` form is a **recursive per-node detach pinned to
 
 Removing a module emits `impl:removed` lifecycle events for each affected path, triggers metadata cleanup for those paths, and cleans up the wrapper state.
 
+A `delete` of an api member by code (the host, or module code that may make it) retires the node it takes off as `remove()` does: a reference held to the node or to its members, and a function taken from it earlier, answer as they do after `remove()` of the same path. A node taken off by a delete or by `remove()` cannot be stored back: assigning it, `Object.defineProperty`, `Reflect.set`, `Object.assign` or a write into an array of the api, at the root or under another key, throws `RETIRED_NODE_PUT_BACK`. A fresh value at the key works. Such a node placed inside a new object, array or `Map` is stored as given and reads as removed. Deleting a member that holds the node of another path takes only the member off, and that node stays whole. A delete a `context.run()` keeps to itself retires nothing on the instance.
+
 Adding the module again after a removal loads its files from disk afresh, edits included, and their top level runs again (see [ESM / CJS Cache Busting](#esm--cjs-cache-busting)).
 
 ---
