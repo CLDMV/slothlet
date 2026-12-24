@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:43:35-08:00 (1798069415)
+ *	@Last modified time: 2026-12-24T05:44:54+00:00 (1798091094)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,9 +19,10 @@
  * A module's display hook runs while the host prints the node, and a function the module handed the host runs with no
  * flow naming a caller. Both ask another node's inspect hook for what to show. The ask must be answered to the module
  * the member read names: with a rule denying the module the asked node, nothing readable, callable or writable comes
- * back, outside a run and inside one, on a plain node, on a Proxy node, on an array Proxy, on a node with a named
- * export beside the Proxy, and from a hook nested in its own Proxy's target. With no rule in the way the ask works:
- * a write through the ask's answer never reaches the node, and the module's own write through `self` lands.
+ * back, outside a run and inside one, on a Proxy node, on an array Proxy, on a node with a named export beside the
+ * Proxy, and from a hook nested in its own Proxy's target. With no rule in the way the ask works: with the rules on
+ * the module is shown a copy, and a write through it never reaches the node; with the rules not on, the print of a
+ * Proxy node is text (#2061). The module's own write through `self` lands.
  * The module prints byte for byte as a plain twin prints. The rows run eager/lazy x async/live with permissions none,
  * off, disabled and on (precise, fast).
  * @module tests/vitests/suites/permissions/display-ask-who-asks-2272
@@ -45,9 +46,9 @@ let rowCounter = 0;
 /** The vault's Proxy node's file: the value a denied write would land on. */
 const PX_MJS = 'export default new Proxy({ pub: "SECRET", fn() { return 1; } }, {});\n';
 /** The vault's Proxy node with a named export beside it. */
-const NAMED_MJS = "export default new Proxy({ a: 1 }, {});\nexport const log = 5;\n";
+const NAMED_MJS = 'export default new Proxy({ pub: "SECRET", fn() { return 1; } }, {});\nexport const log = 5;\n';
 /** The vault's array Proxy node. */
-const ARR_MJS = "export default new Proxy([1, 2], {});\n";
+const ARR_MJS = 'export default new Proxy(["SECRET", 2], {});\n';
 
 /**
  * Write the row's own copy of the fixture: a folder of its own, so the modules its instance loads are objects no
@@ -66,6 +67,7 @@ function makeRowBase() {
 	}
 	writeFileSync(join(rowDir, "reader", "ownproxy.mjs"), ownProxyModule());
 	writeFileSync(join(rowDir, "reader", "askwrite.mjs"), askWriteModule());
+	writeFileSync(join(rowDir, "reader", "printer.mjs"), printerModule());
 	return rowDir;
 }
 
@@ -74,31 +76,37 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 
+/** The vault member each route asks for. */
+const MEMBER_OF = { plain: "px", arr: "arr", named: "named", handed: "px" };
+
 /**
  * A reader module whose display hook asks the vault's Proxy node for what to show, and records what comes back.
  * @param {string} label - The route's label, recorded with every probe.
  * @returns {string} The module's source.
  */
 function readerModule(label) {
+	const member = MEMBER_OF[label];
+	const at = label === "arr" ? "[0]" : ".pub";
 	return `import util from "node:util";
 import { self } from "@cldmv/slothlet/runtime";
 
 function ask() {
 	const out = { label: ${JSON.stringify(label)}, direct: "ok" };
 	try {
-		out.direct = self.vault.px.pub;
+		out.direct = self.vault.${member}${at};
 	} catch (error) {
 		out.direct = error?.code ?? "threw";
 	}
 	let answer;
 	try {
-		answer = self.vault.px[util.inspect.custom](2, {}, util.inspect);
+		answer = self.vault.${member}[util.inspect.custom](2, {}, util.inspect);
 	} catch (error) {
 		out.ask = error?.code ?? "threw";
 	}
+	if (typeof answer === "string") out.shown = answer;
 	if (out.ask === undefined && answer !== null && answer !== undefined) {
 		try {
-			out.read = answer.pub;
+			out.read = answer${at};
 		} catch (error) {
 			out.read = error?.code ?? "threw";
 		}
@@ -149,6 +157,32 @@ export default new Proxy(
 	},
 	{}
 );
+`;
+}
+
+/**
+ * A reader whose module prints the vault's nodes, and asks a vault hook passing an `inspect` of its own.
+ * @returns {string} The module's source.
+ */
+function printerModule() {
+	return `import util from "node:util";
+import { self } from "@cldmv/slothlet/runtime";
+
+export default {
+	print() {
+		return ["px", "arr", "named"].map((member) => util.inspect(self.vault[member])).join("\\n");
+	},
+	ownInspect() {
+		const given = [];
+		for (const member of ["px", "named"]) {
+			self.vault[member][util.inspect.custom](2, {}, (value) => {
+				given.push(value);
+				return "OWN";
+			});
+		}
+		return given.map((value) => (value !== null && typeof value === "object" && util.types.isProxy(value) ? "PROXY" : typeof value));
+	}
+};
 `;
 }
 
@@ -266,6 +300,7 @@ describe.each(RUNTIME_MODES.flatMap(([runtime, mode]) => SETTINGS.map((setting) 
 			await api.reader.ownproxy;
 			await api.reader.handed;
 			await api.reader.askwrite;
+			await api.reader.printer;
 			await api.vault.px;
 			await api.vault.named;
 			await api.vault.arr;
@@ -283,7 +318,9 @@ describe.each(RUNTIME_MODES.flatMap(([runtime, mode]) => SETTINGS.map((setting) 
 			expect(out.direct, "the hook's own read").toBe("PERMISSION_DENIED");
 			expect(out.read, "what the ask's answer reads").not.toBe("SECRET");
 			expect(out.call, "what the ask's answer calls").not.toBe("1");
-			expect(instance.vault.px.pub, "the write through the answer lands nowhere").toBe("SECRET");
+			expect(String(out.shown), "what the ask's text shows").not.toContain("SECRET");
+			const member = MEMBER_OF[out.label];
+			expect(instance.vault[member].hacked, "the write through the answer lands nowhere").toBeUndefined();
 		}
 
 		if (setting === "precise" || setting === "fast") {
@@ -298,8 +335,8 @@ describe.each(RUNTIME_MODES.flatMap(([runtime, mode]) => SETTINGS.map((setting) 
 				expect(util.inspect(api.reader.named)).toBe("ASKED");
 				expectNothingComesBack(probeOf("named"), api);
 				expect(util.inspect(api.reader.ownproxy)).not.toContain("SECRET");
-				const own = probeOf("ownproxy");
-				if (own !== undefined) expect(own.direct, "the nested hook's own read").toBe("PERMISSION_DENIED");
+				expect(probeOf("ownproxy"), "the nested hook ran").toBeDefined();
+				expect(probeOf("ownproxy").direct, "the nested hook's own read").toBe("PERMISSION_DENIED");
 			});
 
 			it("a denied display hook gets nothing back from the ask, inside a run", async () => {
@@ -331,27 +368,33 @@ describe.each(RUNTIME_MODES.flatMap(([runtime, mode]) => SETTINGS.map((setting) 
 				expectNothingComesBack(probeOf("handed"), api);
 			});
 
-			it("without the rule the ask works", async () => {
+			it("without the rule the ask works and answers text", async () => {
 				await make(false);
-				util.inspect(api.reader.plain);
-				const plain = probeOf("plain");
-				expect(plain.direct).toBe("SECRET");
-				expect(plain.read).toBe("SECRET");
-				expect(plain.call).toBe("1");
-				util.inspect(api.reader.named);
-				const named = probeOf("named");
-				expect(named.read).toBe("SECRET");
-				expect(named.call).toBe("1");
-				api.reader.handed.cb();
-				const handed = probeOf("handed");
-				expect(handed.read).toBe("SECRET");
-				expect(handed.call).toBe("1");
+				for (const route of ["plain", "named", "handed"]) {
+					if (route === "handed") api.reader.handed.cb();
+					else util.inspect(api.reader[route]);
+					const out = probeOf(route);
+					expect(out.shown, route).toContain("SECRET");
+					expect(out.wrote, "text takes no write").toBe(false);
+				}
+			});
+
+			it("a denied module's print of a Proxy node shows none of it, and its own inspect is given none of it", async () => {
+				await make(true);
+				expect(await api.reader.printer.print()).not.toContain("SECRET");
+				expect(await api.reader.printer.ownInspect()).not.toContain("PROXY");
+			});
+
+			it("a module's print of a Proxy node shows its value, and its own inspect is never given the Proxy", async () => {
+				await make(false);
+				expect(await api.reader.printer.print()).toContain("SECRET");
+				expect(await api.reader.printer.ownInspect()).not.toContain("PROXY");
 			});
 
 			it("a write through the ask's answer never reaches the node", async () => {
 				await make(false);
 				const out = await api.reader.askwrite.askWrite();
-				expect(out.wrote, "the ask's answer took the write").toBe(true);
+				expect(out.wrote, "text takes no write").toBe(false);
 				expect(out.direct, "the ask ran with the module asking").toBe("SECRET");
 				expect(await api.reader.askwrite.pub(), "the module still reads the old value").toBe("SECRET");
 				expect(api.vault.px.pub, "the host still reads the old value").toBe("SECRET");
@@ -364,26 +407,25 @@ describe.each(RUNTIME_MODES.flatMap(([runtime, mode]) => SETTINGS.map((setting) 
 				expect(api.vault.px.pub, "the host reads the written value").toBe("VIA_SELF");
 			});
 		} else {
-			it("with no rules the ask works, outside and inside a run", async () => {
+			it("with no rules the ask works and answers a module text, outside and inside a run", async () => {
 				await make();
+				const expectText = (out) => {
+					expect(out.direct).toBe("SECRET");
+					expect(typeof out.shown, "the answer is text").toBe("string");
+					expect(out.shown).toContain("SECRET");
+					expect(out.wrote, "text takes no write").toBe(false);
+				};
 				util.inspect(api.reader.plain);
-				const plain = probeOf("plain");
-				expect(plain.direct).toBe("SECRET");
-				expect(plain.read).toBe("SECRET");
-				expect(plain.call).toBe("1");
-				util.inspect(api.reader.arr);
-				expect(probeOf("arr").read).toBe("SECRET");
+				expectText(probeOf("plain"));
 				util.inspect(api.reader.named);
-				expect(probeOf("named").read).toBe("SECRET");
+				expectText(probeOf("named"));
+				expect(probeOf("named").shown).toContain("log: 5");
 				api.reader.handed.cb();
-				expect(probeOf("handed").read).toBe("SECRET");
+				expectText(probeOf("handed"));
 				await api.slothlet.context.run({}, () => {
 					util.inspect(api.reader.plain);
 				});
-				const inRun = globalThis.__ask2272.filter((out) => out.label === "plain").at(-1);
-				expect(inRun, "the hook ran inside the run").toBeDefined();
-				expect(inRun.read).toBe("SECRET");
-				expect(inRun.call).toBe("1");
+				expectText(globalThis.__ask2272.filter((out) => out.label === "plain").at(-1));
 			});
 		}
 
