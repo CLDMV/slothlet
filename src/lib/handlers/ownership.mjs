@@ -22,7 +22,7 @@ import { segmentsOf } from "#helpers/segments";
 import { util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { copySourceOf, isCompositionLayer, layerUnderlying } from "#helpers/composition";
-import { closeKindOfInternal, closeKindOfValue, holdsHanded } from "#helpers/structure-close";
+import { closeKindOfInternal, closeKindOfValue, holdsHanded, frontedNodeOf } from "#helpers/structure-close";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import {
 	ArrayMethods,
@@ -1143,12 +1143,12 @@ export class OwnershipManager extends ComponentBase {
 	/**
 	 * Whether closing a node is closing api structure (#1464): the node itself is judged, or for an alias the node it stands
 	 * for, never the path it was reached on.
-	 * 1. A node whose impl fronts another node is that node.
+	 * 1. A node whose impl is another node (see `frontedNodeOf` in `#helpers/structure-close`) is that node.
 	 * 2. The node's own answer: a node that holds a value the api was handed is judged by the entries mounted after the
 	 *    value was written (`entry.rank` above `handed.after`); any other node by the live entries at its own path; a path
 	 *    with no entry is data, unless slothlet made the node to hold a mount.
 	 * 3. Whatever that answer is, a node with structure standing below it can't be closed. The walk reads each member by its
-	 *    descriptor, so no getter runs, and takes only nodes that stand at this node's path plus the key.
+	 *    descriptor, so no getter runs, and takes only nodes that stand at this node's path plus the key, not the ones stored there from elsewhere.
 	 * @param {object} wrapper - The node's wrapper.
 	 * @returns {boolean} Whether the node is api structure.
 	 * @public
@@ -1167,10 +1167,8 @@ export class OwnershipManager extends ComponentBase {
 	#nodeIsStructure(wrapper, seen) {
 		let node = wrapper;
 		for (let hops = 0; hops < 64; hops++) {
-			const impl = node.____slothletInternal?.impl;
-			if (impl === null || impl === undefined || (typeof impl !== "object" && typeof impl !== "function")) break;
-			const fronted = resolveWrapper(impl);
-			if (fronted === null || fronted === undefined || fronted === node || fronted.____slothletInternal === undefined) break;
+			const fronted = frontedNodeOf(node.____slothletInternal?.impl);
+			if (fronted === null || fronted === node) break;
 			node = fronted;
 		}
 		const internal = node.____slothletInternal;
@@ -1190,6 +1188,8 @@ export class OwnershipManager extends ComponentBase {
 			const child = resolveWrapper(descriptor.value);
 			if (child === null || child === undefined || child.____slothletInternal === undefined) continue;
 			if (child.____slothletInternal.apiPath !== `${path}.${key}`) continue;
+			// A node stored here stands elsewhere: it is not below this one.
+			if (frontedNodeOf(child.____slothletInternal.impl) !== null) continue;
 			// A member that has not loaded is structure until it does.
 			if (child.____slothletInternal.mode === "lazy" && !child.____slothletInternal.state?.materialized) return true;
 			if (this.#nodeIsStructure(child, seen)) return true;
