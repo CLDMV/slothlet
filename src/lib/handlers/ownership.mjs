@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T21:34:56-08:00 (1798090496)
+ *	@Last modified time: 2026-12-23T23:18:03-08:00 (1798096683)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -666,15 +666,12 @@ export class OwnershipManager extends ComponentBase {
 			for (const apiPath of setValues(MapMethods.get(this.moduleToPath, moduleID))) {
 				// A root-level add places at every path the id holds; a mount at a path places what landed
 				// at and below it.
-				if (active.endpoint !== "" && apiPath !== active.endpoint && !StringMethods.startsWith(apiPath, `${active.endpoint}.`)) continue;
+				if (!this.#underEndpoint(apiPath, active.endpoint)) continue;
 				const stack = MapMethods.get(this.pathToModule, apiPath);
 				if (!stack || stack.length === 0) continue;
 				// What landed before this mount: an entry with a placement number at or below the mount's
 				// own. Another mount's build entries carry none yet — they land when that mount places.
-				const landedOthers = filterList(
-					stack,
-					(held) => held.moduleID !== moduleID && held.placed !== undefined && !(held.placed > active.placed)
-				);
+				const landedOthers = this.#landedBefore(stack, active.placed, null, moduleID);
 				const live = this.#liveEntry(landedOthers);
 				for (let index = 0; index < stack.length; index++) {
 					const entry = stack[index];
@@ -718,11 +715,7 @@ export class OwnershipManager extends ComponentBase {
 			let best = null;
 			for (const ofEntry of mapEntries(record?.placements)) {
 				const endpoint = ofEntry[0];
-				if (
-					(apiPath === endpoint || StringMethods.startsWith(apiPath, `${endpoint}.`)) &&
-					(best === null || endpoint.length > best[0].length)
-				)
-					best = ofEntry;
+				if (this.#underEndpoint(apiPath, endpoint) && (best === null || endpoint.length > best[0].length)) best = ofEntry;
 			}
 			if (best !== null) return best[1];
 		}
@@ -740,6 +733,44 @@ export class OwnershipManager extends ComponentBase {
 	 * @returns {Object|undefined} The live entry, or undefined for an empty stack.
 	 * @private
 	 */
+	/**
+	 * The entries at a path that had already landed when content placed at `bound`: an entry whose
+	 * placement number is set and at or below it — another mount's build entries carry none yet, and
+	 * the excluded entry, or every entry of the excluded module, is not among them (#2139). One
+	 * answer for every place that needs "what landed before": the settle, a fresh registration's
+	 * merge-loss decision, and the re-decision loop over a late arrival all read this.
+	 * @param {Array<Object>} stack - A path's ownership stack.
+	 * @param {number} bound - The placement number to read against.
+	 * @param {Object} [exceptEntry=null] - An entry to leave out (the one being decided).
+	 * @param {string} [exceptModule=null] - A module whose entries all leave out (the mount settling).
+	 * @returns {Array<Object>} The landed entries.
+	 * @private
+	 */
+	#landedBefore(stack, bound, exceptEntry = null, exceptModule = null) {
+		return filterList(
+			stack,
+			(held) =>
+				held.placed !== undefined &&
+				held.placed <= bound &&
+				held !== exceptEntry &&
+				(exceptModule === null || held.moduleID !== exceptModule)
+		);
+	}
+
+	/**
+	 * Whether `path` sits at or under `endpoint` — the endpoint itself, a descendant of it, or any
+	 * path at all when the endpoint is empty (a root-level add places at every path the id holds,
+	 * and a root prefix scopes everything) (#2139). One answer for the settle's endpoint scoping,
+	 * the record-placement lookup, the placement-mode match and the snapshot's prefix.
+	 * @param {string} path - The path to test.
+	 * @param {string} endpoint - The mount endpoint or scope prefix, or "" for every path.
+	 * @returns {boolean} Whether the path is the endpoint's or under it.
+	 * @private
+	 */
+	#underEndpoint(path, endpoint) {
+		return endpoint === "" || path === endpoint || StringMethods.startsWith(path, `${endpoint}.`);
+	}
+
 	#liveEntry(stack) {
 		// Unreachable: every caller passes a non-empty stack, as #currentEntry's callers do.
 		/* v8 ignore if */
@@ -957,7 +988,7 @@ export class OwnershipManager extends ComponentBase {
 		for (const ofEntry of mapEntries(modes)) {
 			const endpoint = ofEntry[0],
 				mode = ofEntry[1];
-			const covers = endpoint === "" || apiPath === endpoint || StringMethods.startsWith(apiPath, `${endpoint}.`);
+			const covers = this.#underEndpoint(apiPath, endpoint);
 			if (covers && endpoint.length > matchLength) {
 				match = mode;
 				matchLength = endpoint.length;
@@ -1214,7 +1245,7 @@ export class OwnershipManager extends ComponentBase {
 		// What landed before this registration: an entry with a placement number at or below its own.
 		// Another mount's build entries carry none yet — they land when that mount places — and this
 		// mount's own build entries are settled on its number when it places.
-		const landed = filterList(stack, (held) => held.placed !== undefined && !(held.placed > placed));
+		const landed = this.#landedBefore(stack, placed);
 		const isMergeLoss = this.#losesMerge(
 			landed.length === stack.length ? currentOwner : this.#liveEntry(landed),
 			moduleID,
@@ -1254,7 +1285,7 @@ export class OwnershipManager extends ComponentBase {
 			for (let index = 0; index < stack.length; index++) {
 				const above = stack[index];
 				if (above === entry || above.placed === undefined || above.placed <= placed || above.collisionMode !== "merge") continue;
-				const landedBefore = filterList(stack, (held) => held !== above && held.placed <= above.placed);
+				const landedBefore = this.#landedBefore(stack, above.placed, above);
 				// Decided as the placement's own, like the settle: `above`'s `source` may be the
 				// confirming re-touch that carried its value, and a confirm source is excluded from
 				// every loss decision (#372).
@@ -2236,7 +2267,7 @@ export class OwnershipManager extends ComponentBase {
 		for (const ofEntry of mapEntries(this.pathToModule)) {
 			const path = ofEntry[0],
 				stack = ofEntry[1];
-			if (prefix === "" || path === prefix || StringMethods.startsWith(path, `${prefix}.`)) {
+			if (this.#underEndpoint(path, prefix)) {
 				MapMethods.set(
 					snapshot,
 					path,
@@ -2256,15 +2287,12 @@ export class OwnershipManager extends ComponentBase {
 	 */
 	snapshotOwner(prior) {
 		if (!prior || prior.length === 0) return undefined;
-		let live;
-		for (let i = 0; i < prior.length; i++) {
-			if (prior[i].isMergeLoss) continue;
-			if (live === undefined || (prior[i].entry.placed ?? -1) > (live.placed ?? -1)) live = prior[i].entry;
-		}
-		if (live) return live.moduleID;
-		// Defensive floor, as in #liveEntry: register() never leaves a stack all merge-losses.
-		/* v8 ignore next */
-		return prior[prior.length - 1].entry.moduleID;
+		// The scan is #liveEntry's — the same question ("who is live at the path") gets one answer:
+		// the view puts each pair's snapshot-time loss flag on a copy of its entry, since the entry's
+		// own field may no longer carry it (a rebuild between the snapshot and this read re-decided
+		// it), and #liveEntry decides on the flag it reads.
+		const live = this.#liveEntry(mapList(prior, (ofPair) => ({ ...ofPair.entry, isMergeLoss: ofPair.isMergeLoss })));
+		return live?.moduleID;
 	}
 
 	/**
