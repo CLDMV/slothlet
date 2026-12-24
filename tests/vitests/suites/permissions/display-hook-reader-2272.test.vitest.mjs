@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T05:44:54+00:00 (1798091094)
+ *	@Last modified time: 2026-12-24T06:03:20+00:00 (1798092200)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -114,6 +114,9 @@ export default {
 	},
 	readMap() {
 		return typeof self.vault.map[util.inspect.custom];
+	},
+	callTaken() {
+		return Object.entries(globalThis.__hooks2272).map(([node, hook]) => ({ node, ...judge(hook(2, {}, util.inspect)) }));
 	},
 	run(hook) {
 		const answer = hook(2, {}, util.inspect);
@@ -286,13 +289,18 @@ describe.each(RUNTIME_MODES)("who a display hook answers as $runtime/$mode", ({ 
 	];
 
 	it.each(NOT_ON.flatMap((setting) => TAKE.map((take) => [setting, ...take])))(
-		"%s at the read and on at the call, taken by %s: refused",
+		"%s at the read and on at the call, taken by %s: the call is answered by who makes it",
 		async (setting, _label, take) => {
 			await make(setting);
 			await take();
 			api.slothlet.permissions.control.mode("on");
 			api.slothlet.permissions.rules.add(DENY);
-			expectRefused(await callTaken());
+			const module = await api.taker.callTaken();
+			expect(module.length, "every node taken").toBe(NODES.length);
+			expectRefused(module);
+			for (const node of ["obj", "inst", "fnv"]) {
+				expect(util.inspect(globalThis.__hooks2272[node](2, {}, util.inspect)), node).toContain("SECRET");
+			}
 		}
 	);
 
@@ -301,6 +309,14 @@ describe.each(RUNTIME_MODES)("who a display hook answers as $runtime/$mode", ({ 
 		await api.taker.take();
 		api.slothlet.permissions.control.mode("off");
 		expectShown(await callTaken());
+	});
+
+	it("on at the read, then off and on again before the call: refused", async () => {
+		await make("precise", true);
+		await api.taker.take();
+		api.slothlet.permissions.control.mode("off");
+		api.slothlet.permissions.control.mode("on");
+		expectRefused(await callTaken());
 	});
 
 	it("a deny added between the read and the call refuses", async () => {
@@ -337,13 +353,17 @@ describe.each(RUNTIME_MODES)("who a display hook answers as $runtime/$mode", ({ 
 		}
 	});
 
-	it.each([...ON, ...NOT_ON])("%s: an array's hook a module read from its description answers text and does not throw", async (setting) => {
+	it.each([...ON, ...NOT_ON])("%s: an array's hook a module read from its description does not throw", async (setting) => {
 		await make(setting);
 		const hook = api.taker.describeList();
 		if (ON.includes(setting)) api.slothlet.permissions.rules.add(DENY);
 		for (const answer of [hook(2, {}, util.inspect), await Promise.resolve(2).then(hook)]) {
-			expect(typeof answer).toBe("string");
-			if (ON.includes(setting)) expect(answer).not.toContain("SECRET");
+			// Read with the rules off, the hook answers by who calls it, and the host is given the array.
+			if (NOT_ON.includes(setting)) expect([...answer]).toEqual(["SECRET", 2]);
+			else {
+				expect(typeof answer).toBe("string");
+				expect(answer).not.toContain("SECRET");
+			}
 		}
 	});
 

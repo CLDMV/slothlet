@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T05:44:54+00:00 (1798091094)
+ *	@Last modified time: 2026-12-24T06:03:20+00:00 (1798092200)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -438,20 +438,21 @@ const UNTOLD_READER = Objects.freeze({ __proto__: null, wrapper: null, ceiling: 
 /**
  * The module reading a node's inspect hook now, kept with the hook it is handed: who called, by the flow or, where no
  * flow names a caller, by the frames, as the member read gate tells it. Only who read is kept, never what the rules
- * answered: they decide each time the hook is called. It is read with the rules off as well, as they can be switched on
- * before the hook is called.
+ * answered: they decide each time the hook is called. While the rules are off no reader is looked up: the hook then
+ * answers by who calls it.
  * @param {object} wrapper - The node's wrapper.
- * @returns {{wrapper: object|null, ceiling: object|null}|null} The reader; null for the host.
+ * @returns {{wrapper: object|null, ceiling: object|null}|null} The reader; null for the host, and while the rules are off.
  * @private
  */
 function inspectHookReader(wrapper) {
 	const slothlet = wrapper.____slothlet;
+	if (!slothlet?.handlers?.permissionManager?.isEnabled?.()) return null;
 	const identity = slothlet?.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 	if (identity?.currentWrapper) return { wrapper: identity.currentWrapper, ceiling: identity.ceiling ?? null };
 	if (identity?.unresolved) return UNTOLD_READER;
 	const held = {};
 	try {
-		const definer = hostRunDefiner(slothlet, false, null, held, identity, true);
+		const definer = hostRunDefiner(slothlet, false, null, held, identity);
 		return definer === null ? null : { wrapper: definer, ceiling: held.ceiling ?? null };
 	} catch (error) {
 		if (error?.code !== "PERMISSION_DENIED") throw error;
@@ -490,8 +491,8 @@ function shownAsReader(wrapper, reader, show) {
 }
 
 /**
- * What an inspect hook a module read answers, whoever calls it and whenever: text. With the rules on it is what that
- * module's own reads allow.
+ * What an inspect hook a module read with the rules on answers, whoever calls it and whenever: text. With the rules
+ * still on it is what that module's own reads allow.
  * @param {object} wrapper - The node's wrapper.
  * @param {{wrapper: object|null, ceiling: object|null}} reader - The reader (see {@link inspectHookReader}).
  * @param {Array<*>} args - The hook's arguments.
