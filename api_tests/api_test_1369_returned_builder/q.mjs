@@ -167,6 +167,29 @@ export function heldThenable() {
 }
 
 /**
+ * A thenable whose methods close it to new keys and delete one of its keys.
+ * @returns {{a: number, b: number, close: function, drop: function, then: function}} The thenable.
+ * @public
+ * @example
+ * const made = api.q.closable(); made.close(); made.drop("b"); Object.keys(made); // no "b"
+ */
+export function closable() {
+	return {
+		a: 1,
+		b: 2,
+		close() {
+			Object.preventExtensions(this);
+		},
+		drop(key) {
+			delete this[key];
+		},
+		then(resolve) {
+			resolve("closable");
+		}
+	};
+}
+
+/**
  * A native Promise result, for the control row.
  * @param {*} value - The value to resolve with.
  * @returns {Promise<*>} The promise.

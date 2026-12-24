@@ -228,12 +228,17 @@ export function isThenableShape(value) {
  * and its `then` answered by what `onThen` builds from the `then` the read ran — the hook that runs at
  * whoever settles on it.
  *
- * A Proxy must answer a read of a non-writable, non-configurable own property with its own value (the
- * engine's invariant), so such a member is handed out as it is; when it is `then`, no view can be put on
- * the thenable at all: `onUnviewable` is called and undefined returned, and the caller falls back to
- * reacting to it as it is. The same invariant is why every other such member is handed out as it is too.
+ * The view's Proxy target is a stand-in, not the thenable, so the engine's invariant for a fixed property (a read of
+ * a non-writable, non-configurable own property must answer its value) binds the stand-in and never the object's
+ * `then`. Every trap answers from the thenable. What the thenable fixes — a freeze, a seal, a read-only member, a
+ * closed object — is mirrored onto the stand-in as it is met, and a key the thenable deletes afterwards leaves the
+ * stand-in when the view is next asked about its keys, so the view reports the thenable's integrity and its keys.
+ * The view's `then` is one function for each `then` the object answers with: two reads answer the same function.
+ *
+ * A caller that wants no view of a thenable whose `then` is already fixed passes `onUnviewable`: it is called and
+ * undefined returned, and the caller falls back to reacting to the thenable as it is.
  * @param {object} thenable - The thenable, kept as is: its kind, prototype and members.
- * @param {function(): void} onUnviewable - Called instead when no view can replace its `then`.
+ * @param {function(): void|undefined} onUnviewable - Called instead when `then` is already fixed; absent, a view is made.
  * @param {function(*, object, boolean): *} onThen - Builds what a read of `then` answers with, from the
  *   `then` the read answered with — or, when the read threw, from the error it threw — the thenable, and
  *   whether the read threw.
@@ -245,42 +250,135 @@ export function isThenableShape(value) {
  */
 function thenableView(thenable, onUnviewable, onThen, onMember) {
 	const descriptor = Reflect.getOwnPropertyDescriptor(thenable, "then");
-	if (descriptor !== undefined && !descriptor.configurable && (!("value" in descriptor) || !descriptor.writable)) {
+	if (
+		onUnviewable !== undefined &&
+		descriptor !== undefined &&
+		!descriptor.configurable &&
+		(!("value" in descriptor) || !descriptor.writable)
+	) {
 		onUnviewable();
 		return undefined;
 	}
 	const bound = new Map();
-	const fixed = (key) => {
-		const own = Reflect.getOwnPropertyDescriptor(thenable, key);
-		return own !== undefined && !own.configurable && (!("value" in own) || !own.writable);
-	};
 	const memberOf =
 		onMember ??
 		((value, target, key) => {
 			if (!MapMethods.has(bound, key)) MapMethods.set(bound, key, FunctionMethods.bind(value, target));
 			return MapMethods.get(bound, key);
 		});
+	// The view's `then` is built once for each `then` function the object answers with, and kept by this view only:
+	// what it is built from is the same on every read, and who awaits is worked out when it is called. A `then` that
+	// is not callable, and a read of `then` that threw, are answered anew at each read.
+	const thens = new WeakMap();
+	const thenOf = (value) => {
+		if (typeof value !== "function") return onThen(value, thenable, false);
+		if (!WeakMapMethods.has(thens, value)) WeakMapMethods.set(thens, value, onThen(value, thenable, false));
+		return WeakMapMethods.get(thens, value);
+	};
+	const stand = Arrays.isArray(thenable) ? [] : {};
+	const frozenData = (own) => own !== undefined && !own.configurable && "value" in own && !own.writable;
+	// Mirrors one own property of the thenable onto the stand-in when the thenable fixes it (or, with `all`, whatever
+	// it holds), and answers the thenable's own descriptor. A fixed `then` is held as the function built from it.
+	const mirror = (key, all) => {
+		const own = Reflect.getOwnPropertyDescriptor(thenable, key);
+		if (own === undefined || (own.configurable && !all)) return own;
+		const held = Reflect.getOwnPropertyDescriptor(stand, key);
+		if (held !== undefined && held.configurable === own.configurable && held.writable === own.writable) return own;
+		let copy;
+		if ("value" in own) {
+			copy = Objects.assign({ __proto__: null }, own, {
+				value: key === "then" && frozenData(own) ? thenOf(own.value) : own.value
+			});
+		} else {
+			copy = {
+				__proto__: null,
+				enumerable: own.enumerable,
+				configurable: own.configurable,
+				get: own.get && (() => undefined),
+				set: own.set && (() => {})
+			};
+		}
+		Reflect.defineProperty(stand, key, copy);
+		return own;
+	};
+	// A closed thenable closes the stand-in, with the keys and the prototype the thenable has.
+	const close = () => {
+		if (!Reflect.isExtensible(stand) || Reflect.isExtensible(thenable)) return;
+		const keys = Reflect.ownKeys(thenable);
+		for (let at = 0; at < keys.length; at++) mirror(keys[at], true);
+		Reflect.setPrototypeOf(stand, Reflect.getPrototypeOf(thenable));
+		Reflect.preventExtensions(stand);
+	};
+	// The one place the stand-in is brought in line with the thenable before the view answers for its keys (`in`,
+	// the key list, a descriptor): a thenable closed to new keys closes the stand-in, and a key the thenable has
+	// since deleted leaves it, so what the engine holds the view to is what the thenable has now.
+	const sync = () => {
+		close();
+		const keys = Reflect.ownKeys(stand);
+		for (let at = 0; at < keys.length; at++) {
+			if (Reflect.getOwnPropertyDescriptor(thenable, keys[at]) === undefined) Reflect.deleteProperty(stand, keys[at]);
+		}
+	};
 	// The view is what a member's read answers with once it exists, so the trap reads it at call time — the
 	// member builder that chains on the view needs it, and the proxy does not exist until it is made.
 	const view = markSlothletProxy(
-		new NativeProxy(thenable, {
-			get(target, key) {
+		new NativeProxy(stand, {
+			get(_stand, key) {
+				const own = mirror(key);
 				if (key === "then") {
-					// A `then` the object fixed after the view was made (frozen, or defined read-only) must be answered
-					// with its own value, the engine's invariant: the read answers the real `then`, as plain JS does.
-					if (fixed(key)) return Reflect.get(target, key, target);
+					// A fixed `then` is the one the stand-in holds; one that is not callable is answered as it is.
+					if (frozenData(own))
+						return typeof own.value === "function" ? Reflect.getOwnPropertyDescriptor(stand, key).value : thenOf(own.value);
 					let value;
 					try {
-						value = Reflect.get(target, key, target);
+						value = Reflect.get(thenable, key, thenable);
 					} catch (error) {
-						return onThen(error, target, true);
+						return onThen(error, thenable, true);
 					}
-					return onThen(value, target, false);
+					return thenOf(value);
 				}
-				const value = Reflect.get(target, key, target);
-				if (typeof value !== "function" || fixed(key)) return value;
-				return memberOf(value, target, key, view);
-			}
+				const value = Reflect.get(thenable, key, thenable);
+				if (typeof value !== "function" || frozenData(own)) return value;
+				return memberOf(value, thenable, key, view);
+			},
+			set: (_stand, key, value) => Reflect.set(thenable, key, value, thenable),
+			has: (_stand, key) => {
+				sync();
+				return Reflect.has(thenable, key);
+			},
+			ownKeys: () => {
+				sync();
+				return Reflect.ownKeys(thenable);
+			},
+			getOwnPropertyDescriptor: (_stand, key) => {
+				sync();
+				const own = mirror(key);
+				if (own === undefined || own.configurable) return own;
+				const held = Reflect.getOwnPropertyDescriptor(stand, key);
+				return "value" in held && held.writable ? Objects.assign({ __proto__: null }, held, { value: own.value }) : held;
+			},
+			defineProperty: (_stand, key, desc) => {
+				if (!Reflect.defineProperty(thenable, key, desc)) return false;
+				close();
+				mirror(key);
+				return true;
+			},
+			deleteProperty: (_stand, key) => {
+				if (!Reflect.deleteProperty(thenable, key)) return false;
+				sync();
+				return true;
+			},
+			preventExtensions: () => {
+				if (!Reflect.preventExtensions(thenable)) return false;
+				close();
+				return true;
+			},
+			isExtensible: () => {
+				close();
+				return Reflect.isExtensible(thenable);
+			},
+			getPrototypeOf: () => Reflect.getPrototypeOf(thenable),
+			setPrototypeOf: (_stand, proto) => Reflect.setPrototypeOf(thenable, proto)
 		})
 	);
 	return view;
@@ -298,17 +396,17 @@ function thenableView(thenable, onUnviewable, onThen, onMember) {
  * The view is a Proxy, so a `then` that is a getter is read when it is asked for — as plain JS reads `then`
  * at the `await`, and one job before it calls it. The view's `then` returns what the object's `then` returns,
  * as plain JS's `obj.then(cb)` does — a reaction's throw goes to the caller's rejection callback, and a `then`
- * that throws before it settles rejects the await, once. A `then` that is a non-writable, non-configurable
- * own property cannot be answered by a Proxy with
- * anything but its own value (the engine's invariant), so no view can defer it: `onUnviewable` is called and
- * undefined returned, and the caller reacts to the thenable as it is.
+ * that throws before it settles rejects the await, once. A `then` the object fixes after the hand-out (a
+ * freeze, a read-only member) is answered by the one function the view built from it; one that is fixed
+ * already cannot be deferred: `onUnviewable` is called and undefined returned, and the caller reacts to the
+ * thenable as it is.
  *
  * @param {object} thenable - A thenable that is not a Promise of any kind.
  * @param {function(*): *} onFulfilled - The call's fulfilled reaction; its return settles the await, a throw
  *   rejects it. Runs once, at the first settlement.
  * @param {function(*): *} onRejected - The call's rejected reaction; its return recovers, a throw rejects.
  *   Runs once, at the first settlement.
- * @param {function(): void} onUnviewable - Called when no view can defer the `then`.
+ * @param {function(): void} onUnviewable - Called when the `then` is fixed already and no view is made.
  * @returns {object|undefined} The view, or undefined when `onUnviewable` was called.
  * @public
  */
