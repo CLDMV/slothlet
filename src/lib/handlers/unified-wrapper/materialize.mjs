@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T21:56:43-08:00 (1798091803)
+ *	@Last modified time: 2026-12-23T23:25:24-08:00 (1798097124)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3872,6 +3872,8 @@ export function MaterializeLayer(Base) {
 				if (this.____slothletInternal.repointed !== true) {
 					nestedWrapper.____slothletInternal.epoch = this.____slothletInternal.epoch;
 					nestedWrapper.____slothletInternal.lazyTally = this.____slothletInternal.lazyTally;
+					// In a run's tree, the node it was made below: what the run changes on it is held from there up (see holdInRunTree in traps).
+					if (this.____slothletInternal.epoch < 0) this.____slothlet._noteRunParent?.(nestedWrapper, this, key);
 				}
 				// The node it was made below, which no file index finds it through: a read made through it in another tree finds
 				// the node standing for its own object there from it (see ownObjectSite in values).
