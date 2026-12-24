@@ -954,11 +954,12 @@ function resultMember(record, key, member) {
 					return resultView(record.wrapper, out, record.path, record.made, record.kept, record.parent);
 				// What the method returned that is the raw value of this view, of one it stands inside, or of a member of
 				// either, is answered as that view: a method that returns `this` hands back the view the reader holds, so
-				// a cycle through it closes as plain JavaScript's does.
+				// a cycle through it closes as plain JavaScript's does. A run's view of a raw object the method returned
+				// (a method a run wrote, answering its receiver) stands for the object behind it, read as that object.
 				if (out !== null && typeof out === "object" && resolveWrapper(out) === null) {
-					const behind = behindResultView(out);
+					const behind = isRawRunView(out) ? rawBehind(out) : behindResultView(out);
 					for (let up = record; up !== null; up = up.parent) {
-						if (behindResultView(up.value) === behind) return up.view;
+						if (behindResultView(up.value) === behind || up.value === behind) return up.view;
 						const helds = mapValuesToArray(up.members);
 						for (let index = 0; index < helds.length; index++)
 							if (helds[index].value === out || behindResultView(helds[index].value) === behind) return helds[index].view;
