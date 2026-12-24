@@ -120,4 +120,53 @@ describe.each(matrix)("JSON.stringify(self) ($mode, $runtime)", ({ mode, runtime
 		api.slothlet.permissions.rules.remove(id);
 		expect(await api.x.gatingwindow.deniedNow()).toEqual({ hidden: "H" });
 	});
+
+	it("a member the maker was refused on the walk stays gone from what the call gave", async () => {
+		api = await mount("gatingwindow", { mode, runtime, permissions: { policy: "allow", rules: [] } });
+		await api.slothlet.api.add("gwowner", join(ROOT, "gwowner"), { id: "gwowner" });
+		await api.gwowner;
+		// The rule is on before the walk runs: the maker's read of the member is refused, and the shape the walk
+		// fixes holds no member for any reader to decide on.
+		const id = api.slothlet.permissions.rules.add({ caller: "x.**", target: "gwowner.item.hidden", effect: "deny" });
+		expect(await api.x.gatingwindow.grab()).toBe("function");
+		expect(await api.x.gatingwindow.take()).toEqual({ held: true });
+		expect(await api.x.gatingwindow.deniedThere()).toEqual({ hidden: false });
+		// The rule gone, what the call gave does not grow the member back: the shape was fixed without it. A walk
+		// made now would read it; the held one does not.
+		api.slothlet.permissions.rules.remove(id);
+		expect(await api.x.gatingwindow.deniedThere()).toEqual({ hidden: false });
+		expect(await api.x.gatingwindow.deniedNow()).toEqual({ hidden: null });
+	});
+
+	it("a held toJSON decides again on a closed root too", async () => {
+		api = await mount("gatingwindow", { mode, runtime, permissions: { policy: "allow", rules: [] } });
+		await api.slothlet.api.add("gwowner", join(ROOT, "gwowner"), { id: "gwowner" });
+		await api.gwowner;
+		// The window off: the module grabs the toJSON the window answers, the plain one.
+		await api.slothlet.permissions.control.gating.read(false);
+		expect(await api.x.gatingwindow.grab()).toBe("function");
+		// The root closed after the grab: the held function runs on the closed form of `self` now, and it decides
+		// again the same as on any other form.
+		Object.preventExtensions(api);
+		await api.slothlet.permissions.control.gating.read(true);
+		expect(await api.x.gatingwindow.take()).toEqual({ held: true });
+		const id = api.slothlet.permissions.rules.add({ caller: "x.**", target: "gwowner.item.hidden", effect: "deny" });
+		expect(await api.x.gatingwindow.deniedThere()).toEqual({ hidden: false });
+		api.slothlet.permissions.rules.remove(id);
+		expect(await api.x.gatingwindow.deniedNow()).toEqual({ hidden: "H" });
+	});
+
+	it("the held toJSON attached to other data serializes that data as plain data", async () => {
+		api = await mount("gatingwindow", { mode, runtime, permissions: { policy: "allow", rules: [] } });
+		await api.slothlet.api.add("gwowner", join(ROOT, "gwowner"), { id: "gwowner" });
+		await api.gwowner;
+		await api.slothlet.permissions.control.gating.read(false);
+		expect(await api.x.gatingwindow.grab()).toBe("function");
+		// The window on and a rule denying the member of the data the function is attached to: the call serializes
+		// that data as plain data — no walk shape is marked on it and no rule decides its members.
+		await api.slothlet.permissions.control.gating.read(true);
+		const id = api.slothlet.permissions.rules.add({ caller: "x.**", target: "gwowner.item.hidden", effect: "deny" });
+		expect(await api.x.gatingwindow.attached()).toEqual({ text: '{"shown":1,"hidden":"H"}' });
+		api.slothlet.permissions.rules.remove(id);
+	});
 });

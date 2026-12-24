@@ -235,7 +235,7 @@ function selfToJSON(key) {
 	// Nothing gates the data when the gating is off now: it goes out as the plain snapshot, with no shape marked on
 	// it, so a shape of this walk never stands on data a reader holds past the call.
 	const gates = slothlet.handlers?.permissionManager;
-	if (!gates?.isEnabled() || !gates.isReadGatingEnabled()) return data;
+	if (!readGatingOn(gates)) return data;
 	WeakMapMethods.set(WALK_SHAPES, data, { path: "", code: setFrom(code) });
 	for (const ofEntry of mapEntries(marks)) {
 		const node = ofEntry[0],
@@ -246,11 +246,23 @@ function selfToJSON(key) {
 }
 
 /**
+ * Whether a store's read gating is on now: the store's permission manager is enabled and read gating with it. The one
+ * place the decision is made; the view route and the plain delegate both ask it.
+ * @param {object|undefined} pm - The store's permission manager, or nothing when the store has none.
+ * @returns {boolean} Whether reads gate now.
+ * @private
+ */
+function readGatingOn(pm) {
+	return pm?.isEnabled() === true && pm.isReadGatingEnabled() === true;
+}
+
+/**
  * The `toJSON` the `self` proxy answers for an object root: the view route ({@link selfToJSON}) while the store's own
  * instance reads what it gates, the plain data otherwise — the instance the frames would place is only ever asked to
  * gate, so with nothing to gate the placement and the marking are waste on every serialization. The plain route asks
  * the gating again when it runs: a `toJSON` grabbed while a gating window was off is decided again once the window is
- * on, as a view held from before is — for the proxy it was grabbed from, never for a `this` it was attached to.
+ * on, as a view held from before is. The route is decided by the `this` the held function runs on: a self proxy of
+ * any of the store's forms takes the view route; a `this` that is not one serializes as plain data.
  * @param {object} ctx - The store active where `toJSON` is read: the one whose instance's gating `resultViews` would
  *   consult, since the frames place the code that serializes, and that code runs in this store.
  * @returns {function(string=): *} The `toJSON` to hand out.
@@ -258,11 +270,10 @@ function selfToJSON(key) {
  */
 function selfToJSONFor(ctx) {
 	const pm = ctx?.slothlet?.handlers?.permissionManager;
-	if (pm?.isEnabled() === true && pm.isReadGatingEnabled() === true) return selfToJSON;
+	if (readGatingOn(pm)) return selfToJSON;
 	return function slothlet_selfToJSONPlain(key) {
 		const gates = ctx?.slothlet?.handlers?.permissionManager;
-		if (gates?.isEnabled() === true && gates.isReadGatingEnabled() === true && isSelfToJSONProxy(this))
-			return Reflect.apply(selfToJSON, this, [key]);
+		if (readGatingOn(gates) && isSelfToJSONProxy(this)) return Reflect.apply(selfToJSON, this, [key]);
 		const data = jsonSnapshot(this, typeof key === "string" ? key : "", [], true);
 		return data === SNAPSHOT_OMIT ? undefined : data;
 	};

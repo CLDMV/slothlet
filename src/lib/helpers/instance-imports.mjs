@@ -123,6 +123,7 @@ import {
 import { readStack, stackText, unreadError } from "#helpers/stack-read";
 import { fromQueryTag, queryTag } from "#helpers/query-tag";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
+import { selfToJSONProxy } from "#helpers/self-tojson";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
@@ -1292,7 +1293,7 @@ function closedSelfForm(form, target) {
 		if (!("value" in fixed) || !fixed.writable) return fixed;
 		return { __proto__: null, ...fixed, value: described && "value" in described ? described.value : undefined };
 	};
-	return new NativeProxy(target, {
+	const proxy = new NativeProxy(target, {
 		get(t, prop) {
 			const value = Reflect.get(form, prop);
 			const fixed = Reflect.getOwnPropertyDescriptor(t, prop);
@@ -1321,6 +1322,10 @@ function closedSelfForm(form, target) {
 		apply: (_, thisArg, args) => Reflect.apply(form, thisArg, args),
 		construct: (_, args) => Reflect.construct(form, args)
 	});
+	// The closed form is one of the self forms a held `toJSON` takes the view route for: a grab made while the gating
+	// window was off is decided again once the window is on, the same as on any other form.
+	selfToJSONProxy(proxy);
+	return proxy;
 }
 
 /**
