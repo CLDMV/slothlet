@@ -37,7 +37,7 @@ import {
 	internals as unifiedWrapperInternals
 } from "#handlers/unified-wrapper";
 import { getInstanceToken } from "#handlers/lifecycle-token";
-import { isCompositionLayer, copyForComposition, holdMember } from "#helpers/composition";
+import { isCompositionLayer, copyForComposition, holdMember, carryAccessorHolder, carriedAccessorHolder } from "#helpers/composition";
 import {
 	ArrayMethods,
 	Arrays,
@@ -69,6 +69,20 @@ checkFrameworkScript();
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/builders/modes-processor");
 const { setInstanceSelfKind, defaultExportLooksCallable } = instanceImportsInternals("lib/builders/modes-processor");
 const { resolveWrapper, frameworkWrite } = unifiedWrapperOwn;
+/**
+ * Pass on, from one plain object to another it was copied onto, where the accessor at a key was taken from (see
+ * `carryAccessorHolder`).
+ * @param {object} from - The object the member was copied from.
+ * @param {object} to - The object it was copied onto.
+ * @param {PropertyKey} key - The member's key.
+ * @returns {void}
+ * @private
+ */
+function carryHolderFrom(from, to, key) {
+	const holder = carriedAccessorHolder(from, key);
+	if (holder !== undefined) carryAccessorHolder(to, key, holder);
+}
+
 /**
  * The generic file names a folder's ONLY file goes under the folder as: the file is the folder's
  * module, not a member of it, exactly as a file named like the folder is (see the single-file
@@ -440,6 +454,7 @@ export class ModesProcessor extends ComponentBase {
 				key,
 				accessor ?? { __proto__: null, value: sourceWrapper[key], writable: false, enumerable: true, configurable: true }
 			);
+			if (accessor) unifiedWrapperOwn.UnifiedWrapper._carryAccessorHolder(fn, key, sourceWrapper);
 		}
 	}
 
@@ -477,8 +492,10 @@ export class ModesProcessor extends ComponentBase {
 			const key = ofList[ofIndex];
 			if (SetMethods.has(unifiedWrapperOwn.UnifiedWrapper.INTERNAL_KEYS, key) || Reflect.getOwnPropertyDescriptor(composed, key)) continue;
 			const accessor = this.#accessorToCarry(moduleWrapper, key);
-			if (accessor) Objects.defineProperty(copy, key, accessor);
-			else holdMember(copy, key, moduleWrapper[key]);
+			if (accessor) {
+				Objects.defineProperty(copy, key, accessor);
+				unifiedWrapperOwn.UnifiedWrapper._carryAccessorHolder(copy, key, moduleWrapper);
+			} else holdMember(copy, key, moduleWrapper[key]);
 		}
 		return copy;
 	}
@@ -1466,8 +1483,10 @@ export class ModesProcessor extends ComponentBase {
 									SetMethods.add(modes_carryWinners, existingKey);
 								}
 								const existingAccessor = this.#accessorToCarry(existingCategory, existingKey);
-								if (existingAccessor) Objects.defineProperty(callableModule, existingKey, existingAccessor);
-								else holdMember(callableModule, existingKey, existingCategory[existingKey]);
+								if (existingAccessor) {
+									Objects.defineProperty(callableModule, existingKey, existingAccessor);
+									unifiedWrapperOwn.UnifiedWrapper._carryAccessorHolder(callableModule, existingKey, existingCategory);
+								} else holdMember(callableModule, existingKey, existingCategory[existingKey]);
 							}
 						}
 						moduleContent = callableModule;
@@ -2456,6 +2475,7 @@ export class ModesProcessor extends ComponentBase {
 															...Objects.getOwnPropertyDescriptor(modes_existingImpl, k),
 															configurable: true
 														});
+														unifiedWrapperOwn.UnifiedWrapper._carryAccessorHolder(implToWrap, k, modes_existingWrapper, true);
 													}
 												}
 												// A function default (a folder whose self-named file exports one) takes this arm.
@@ -2480,6 +2500,7 @@ export class ModesProcessor extends ComponentBase {
 													ck,
 													unifiedWrapperOwn.UnifiedWrapper._memberDescriptor(modes_existingWrapper, ck)
 												);
+												unifiedWrapperOwn.UnifiedWrapper._carryAccessorHolder(implToWrap, ck, modes_existingWrapper);
 											} else if (typeof implToWrap === "function" && implToWrap[ck] === undefined) {
 												implToWrap[ck] = modes_existingWrapper[ck];
 											}
@@ -2719,6 +2740,7 @@ export class ModesProcessor extends ComponentBase {
 									...Objects.getOwnPropertyDescriptor(existImpl, key),
 									configurable: true
 								});
+								unifiedWrapperOwn.UnifiedWrapper._carryAccessorHolder(modes_fileFolderImpl, key, modes_lazyExistingW, true);
 							}
 						}
 						// Also capture child properties from the existing wrapper
@@ -2737,6 +2759,7 @@ export class ModesProcessor extends ComponentBase {
 									ck,
 									unifiedWrapperOwn.UnifiedWrapper._memberDescriptor(modes_lazyExistingW, ck)
 								);
+								unifiedWrapperOwn.UnifiedWrapper._carryAccessorHolder(modes_fileFolderImpl, ck, modes_lazyExistingW);
 							}
 						}
 					}
@@ -3197,6 +3220,7 @@ export class ModesProcessor extends ComponentBase {
 										...Objects.getOwnPropertyDescriptor(fileFolderCollisionImpl, k),
 										configurable: true
 									});
+									carryHolderFrom(fileFolderCollisionImpl, implToWrap, k);
 								} else if (collisionMode === "merge" || collisionMode === "warn") {
 									this.#mergeCollisionNamespace(Objects.getOwnPropertyDescriptor(fileFolderCollisionImpl, k).value, implToWrap[k]);
 								}
@@ -3210,6 +3234,7 @@ export class ModesProcessor extends ComponentBase {
 										...Objects.getOwnPropertyDescriptor(fileFolderCollisionImpl, k),
 										configurable: true
 									});
+									carryHolderFrom(fileFolderCollisionImpl, implToWrap, k);
 								}
 							}
 						}
@@ -3374,8 +3399,10 @@ export class ModesProcessor extends ComponentBase {
 					}
 					if (collisionMode === "merge-replace" && Objects.hasOwn(mainValue, key)) continue;
 					const lazy_accessor = this.#accessorToCarry(materialized, key);
-					if (lazy_accessor) Objects.defineProperty(mainValue, key, lazy_accessor);
-					else holdMember(mainValue, key, materialized[key]);
+					if (lazy_accessor) {
+						Objects.defineProperty(mainValue, key, lazy_accessor);
+						unifiedWrapperOwn.UnifiedWrapper._carryAccessorHolder(mainValue, key, materialized);
+					} else holdMember(mainValue, key, materialized[key]);
 				}
 				if (this.slothlet.config.debug?.modes) {
 					this.slothlet.debug("modes", {
