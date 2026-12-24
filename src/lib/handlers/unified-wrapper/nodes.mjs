@@ -1163,6 +1163,23 @@ function runTreeHolds(wrapper, prop) {
 }
 
 /**
+ * Whether what a node of a run's tree holds under a key is something the run wrote there: it holds a member of the
+ * node's own (see {@link runTreeHolds}) that is not the node over the member its value has there itself, which is held
+ * only for a change below it (see `holdInRunTree` in traps). The one place that tells the two apart: whether the member
+ * takes a write is the value's to say until the run writes it.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @returns {boolean} True when the run wrote it.
+ * @private
+ */
+function runTreeWrote(wrapper, prop) {
+	if (!runTreeHolds(wrapper, prop)) return false;
+	const held = resolveWrapper(Reflect.getOwnPropertyDescriptor(wrapper, prop)?.value);
+	if (held === null) return true;
+	return held.____slothletInternal.sourceValue !== Reflect.getOwnPropertyDescriptor(wrapper.____slothletInternal.impl, prop)?.value;
+}
+
+/**
  * Whether a data member a node reports takes a write (#749): as the module's object holds it where the node fronts
  * one, or as the node's live value holds it; a member only the node holds is written through the node, so it is
  * writable unless it was defined read-only through the node.
@@ -1174,7 +1191,7 @@ function runTreeHolds(wrapper, prop) {
 function reportsWritable(wrapper, prop) {
 	if (wrapper.____slothletInternal.readOnlyKeys && SetMethods.has(wrapper.____slothletInternal.readOnlyKeys, prop)) return false;
 	// A member a run wrote on a node of its own tree is the node's: the value it stands over is not asked.
-	if (runTreeHolds(wrapper, prop)) return true;
+	if (runTreeWrote(wrapper, prop)) return true;
 	const impl = wrapper.____slothletInternal.impl;
 	const live = impl !== null && (typeof impl === "object" || typeof impl === "function") && !util.types.isProxy(impl) ? impl : null;
 	const holder = moduleObjectOf(wrapper) ?? live;
@@ -2138,6 +2155,7 @@ export function NodesLayer(Base) {
 					followModuleObject,
 					reportsWritable,
 					runTreeHolds,
+					runTreeWrote,
 					originalAccessor,
 					MAKERS,
 					nodesShared,
