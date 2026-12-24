@@ -483,6 +483,131 @@ function subtreeAsStarted(wrapper, snap) {
 }
 
 /**
+ * The object a node stands for, when the window saved that object as itself (it had no node when the file was saved,
+ * see {@link saveUnread}), else null.
+ * @param {object} domain - The instance's run domain.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @returns {object|null} The module's object.
+ * @private
+ */
+function savedSource(domain, wrapper) {
+	const internal = wrapper.____slothletInternal;
+	const list = [internal.moduleObject, internal.sourceValue, internal.impl];
+	for (let index = 0; index < 3; index++) {
+		let value = list[index];
+		if (value === null || value === undefined || typeof value !== "object" || util.types.isProxy(value)) continue;
+		value = layerUnderlying(value);
+		if (value !== null && typeof value === "object" && WeakMapMethods.has(domain.versions, value)) return value;
+	}
+	return null;
+}
+
+/**
+ * What a saved copy of an object holds, as the content of a node standing for that object (see {@link captureNode}).
+ * @type {WeakMap<object, {members: Map<PropertyKey, object>, extensible: boolean, prototype: (object|null)}>}
+ * @private
+ */
+const COPY_CONTENT = new WeakMap();
+
+/**
+ * The content of a node standing for an object, from the copy the window saved of that object.
+ * @param {object} copy - The saved copy (see `shallowCopy` in `helpers/run-snapshot`).
+ * @returns {{members: Map<PropertyKey, object>, extensible: boolean, prototype: (object|null)}} The content.
+ * @private
+ */
+function contentOfCopy(copy) {
+	let made = WeakMapMethods.get(COPY_CONTENT, copy);
+	if (made !== undefined) return made;
+	const members = new Map();
+	for (let index = 0, keys = Reflect.ownKeys(copy); index < keys.length; index++) {
+		const described = Reflect.getOwnPropertyDescriptor(copy, keys[index]);
+		if (isFrameworkReservedKey(keys[index])) continue;
+		MapMethods.set(
+			members,
+			keys[index],
+			"value" in described
+				? { __proto__: null, ...described }
+				: { __proto__: null, live: true, accessor: { __proto__: null, ...described } }
+		);
+	}
+	made = { members, extensible: Reflect.isExtensible(copy), prototype: Reflect.getPrototypeOf(copy) };
+	WeakMapMethods.set(COPY_CONTENT, copy, made);
+	return made;
+}
+
+/**
+ * What a node holds, to be saved before the file it belongs to runs outside every run: what the window saved of the
+ * object the node stands for when it has no node of its own yet, else {@link captureNode}; and for an array or an
+ * instance, the object each member holds now, not the node a member held before it was replaced.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @returns {{members: Map<PropertyKey, (object|symbol)>, extensible: boolean}} The content.
+ * @private
+ */
+function captureFile(wrapper) {
+	const domain = domainOf(wrapper.____slothlet);
+	if (domain !== null && !inRunTree(wrapper)) {
+		const source = savedSource(domain, wrapper);
+		if (source !== null && savedThisWindow(domain, source)) {
+			const held = versionAt(domain, source, domain.newest);
+			if (held !== CURRENT) return contentOfCopy(held);
+		}
+	}
+	const made = captureNode(wrapper);
+	if (!inRunTree(wrapper) && moduleObjectOf(wrapper) === null) {
+		const impl = wrapper.____slothletInternal.impl;
+		const holder = impl !== null && typeof impl === "object" && !util.types.isProxy(impl) ? layerUnderlying(impl) : null;
+		if (holder !== null) {
+			for (let index = 0, keys = Reflect.ownKeys(holder); index < keys.length; index++) {
+				const described = Reflect.getOwnPropertyDescriptor(holder, keys[index]);
+				const member = MapMethods.get(made.members, keys[index]);
+				if (member === undefined || member.live || !("value" in described)) continue;
+				const value = described.value;
+				if (value === null || typeof value !== "object" || util.types.isProxy(value) || resolveWrapper(value) !== null) continue;
+				const child = member.value !== null && typeof member.value === "object" ? resolveWrapper(member.value) : null;
+				if (child === null) continue;
+				const internal = child.____slothletInternal;
+				if (
+					internal.sourceValue !== value &&
+					internal.moduleObject !== value &&
+					internal.impl !== value &&
+					layerUnderlying(internal.impl) !== value
+				)
+					MapMethods.set(made.members, keys[index], { __proto__: null, ...member, value });
+			}
+		}
+	}
+	return made;
+}
+
+/**
+ * Save the objects a node's value holds that no node stands for yet, so a change made inside one later does not show
+ * in the runs open.
+ * @param {object} domain - The instance's run domain.
+ * @param {UnifiedWrapper} node - The node.
+ * @returns {void}
+ * @private
+ */
+function saveUnread(domain, node) {
+	if (inRunTree(node)) return;
+	const impl = node.____slothletInternal.impl;
+	let holder = moduleObjectOf(node);
+	if (holder === null) holder = impl !== null && typeof impl === "object" && !util.types.isProxy(impl) ? layerUnderlying(impl) : null;
+	if (holder === null || builtinKind(holder) !== null) return;
+	for (let index = 0, keys = Reflect.ownKeys(holder); index < keys.length; index++) {
+		const described = Reflect.getOwnPropertyDescriptor(holder, keys[index]);
+		const value = described === undefined ? undefined : described.value;
+		if (value === null || typeof value !== "object" || util.types.isProxy(value) || resolveWrapper(value) !== null) continue;
+		const mine = Reflect.getOwnPropertyDescriptor(node, keys[index]);
+		const child = mine !== undefined && mine.value !== null && typeof mine.value === "object" ? resolveWrapper(mine.value) : null;
+		if (child !== null) {
+			const internal = child.____slothletInternal;
+			if (internal.sourceValue === value || internal.moduleObject === value || internal.impl === value) continue;
+		}
+		checkpointBuiltin(domain, value);
+	}
+}
+
+/**
  * What a node holds now, as a run that started before its next change reads it (see `helpers/run-snapshot`): each
  * member the node holds on itself (a child node, or a value it keeps) and each its value holds, with the attributes it
  * has, as the node's own traps would find it. Accessors and the members of a module's own Proxy are left to be read
@@ -3550,7 +3675,7 @@ function snapshotBarrier(wrapper) {
 		return;
 	}
 	// Once per window: later changes in the same window find the node saved already.
-	if (!beforeChange(domain, wrapper, captureNode)) return;
+	if (!beforeChange(domain, wrapper, captureFile)) return;
 	// A node over a built-in (a `Map`) holds its entries in the built-in, which a method running on it changes as itself;
 	// a composed node holds it under the framework's layer.
 	const impl = layerUnderlying(internal.impl);
@@ -4104,7 +4229,12 @@ function nodeVersion(node, snap) {
 	const wrapper = nodeWrapperOf(node);
 	if (wrapper === null) return null;
 	const held = versionAt(snap.instance, wrapper, snap.base);
-	return held === CURRENT ? null : held;
+	if (held !== CURRENT) return held;
+	// A node over an object the window saved as itself reads that copy.
+	const source = inRunTree(wrapper) ? null : savedSource(snap.instance, wrapper);
+	if (source === null) return null;
+	const saved = versionAt(snap.instance, source, snap.base);
+	return saved === CURRENT ? null : contentOfCopy(saved);
 }
 
 /**
@@ -8478,9 +8608,9 @@ export function RunLayer(Base) {
 			}
 
 			/**
-			 * Before a file's code runs while a run is open: save every node of the file once per window (see
+			 * Before a file's code runs outside every run while a run is open: save every node of the file once per window (see
 			 * `checkpointOnce` in `helpers/run-snapshot`), so a change the code makes to what the file exports through its own
-			 * variables does not reach the runs open.
+			 * variables does not reach the runs open. An object a node holds that has no node yet is saved too.
 			 * @param {UnifiedWrapper} wrapper - The leaf about to run.
 			 * @returns {void}
 			 * @private
@@ -8492,9 +8622,8 @@ export function RunLayer(Base) {
 				const domain = domainOf(slothlet);
 				if (!runsOpen(domain)) return;
 				const filePath = wrapper.____slothletInternal.filePath;
-				if (!filePath) return;
-				// Once per file per window, whichever flow calls first: a call from a run saves what the instance holds then too,
-				// which is what the runs open read, and it spares every later call the work of telling whether it runs in one.
+				// A call made in a run saves nothing: what it changes through the module's own variables reaches the runs that read it.
+				if (!filePath || runningRecord(slothlet) !== null) return;
 				checkpointOnce(domain, filePath, () => {
 					const nodes = fileNodes(slothlet, filePath);
 					// The nodes standing for what the getters of the file's nodes answered are the file's too: no file index holds
@@ -8508,7 +8637,8 @@ export function RunLayer(Base) {
 						if (node.____slothlet !== slothlet) continue;
 						const internal = node.____slothletInternal;
 						if (internal.invalid || (internal.mode === "lazy" && !internal.state.materialized)) continue;
-						beforeChange(domain, node, captureNode);
+						beforeChange(domain, node, captureFile);
+						saveUnread(domain, node);
 						// What the file exports as built-ins (a `Map`) and the prototypes of its own its code changes as themselves.
 						checkpointNodeBuiltins(domain, node);
 						checkpointNodePrototypes(domain, node);
