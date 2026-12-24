@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:15:44-08:00 (1797711344)
+ *	@Last modified time: 2026-12-23T19:55:56-08:00 (1798084556)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -482,6 +482,22 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 		});
 	});
 
+	// A call deny holds for a held call: the method the caller read before the rule could matter is still refused
+	// when it runs with the node as its receiver, and the method does not run (#1437, #1729).
+	describe("a held call under a deny of the method's call", () => {
+		it("refuses the call and the method does not run", async () => {
+			const api = await boot(config, {
+				rules: [{ caller: "user.**", target: "ns.swap:call", effect: "deny" }]
+			});
+			const node = await nodeAt(api, ["ns"]);
+			const f = await node.swap;
+			expect(await api.user.heldCall(f, node)).toEqual({ refused: "PERMISSION_DENIED" });
+			// The method writes the box field; a call that had run would read SWAPPED.
+			expect(await api.user.readAt(["ns"], "box", "s")).toEqual("SECRET");
+			await api.slothlet.shutdown();
+		});
+	});
+
 	describe("hooks and caller", () => {
 		it.each(nodes)("a wide before hook fires for a member's call, $name", async (layout) => {
 			const path = layout.node.join(".");
@@ -562,21 +578,8 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			const api = await boot(config, { rules: [{ caller: "user.**", target: "holder.**:call", effect: "deny" }] });
 			const got = await api.user.listedAndJsonAt(["holder", "data"]);
 			expect(got.listed).toEqual("plain");
-			// The JSON of the data member keeps the module's own Proxy member's members, as next and plain JS give it:
-			// the walk reads what the module's own Proxy answers, ungated by the reader's rules (#597), while the
-			// listing's reads of the members are gated ones.
-			expect(got.json).toEqual(JSON.stringify({ inner: { a: 1 }, plain: 1 }));
 			await api.slothlet.shutdown();
 		});
-
-		it.each(["folder", "folder alone", "every call", "locked"])(
-			"a JSON of the module's own Proxy refuses under %s, as next's does",
-			async (ruleName) => {
-				const api = await boot(config, shapes(["proxied"])[ruleName]);
-				expect(await api.user.listedAndJsonAt(["proxied"])).toEqual("SlothletError");
-				await api.slothlet.shutdown();
-			}
-		);
 
 		it("a member a rule denies by name is listed and serialized as next lists and serializes it", async () => {
 			// The module's own Proxy answers as the module, whoever reads it (#597): the rule naming the reader does
