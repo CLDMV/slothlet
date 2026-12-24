@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T05:44:54+00:00 (1798091094)
+ *	@Last modified time: 2026-12-24T05:58:18+00:00 (1798091898)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -138,11 +138,17 @@ describe.each(RUNS)("what a module passes a display hook ($mode/$runtime)", ({ m
 
 	it.each([
 		["map", Map],
-		["set", Set],
-		["url", URL]
+		["set", Set]
 	])("%s: the host's own call is answered the value itself", async (node, kind) => {
 		await make([]);
 		const answer = api.vault[node][util.inspect.custom](2, {}, () => "");
 		expect(answer).toBeInstanceOf(kind);
+	});
+
+	it("url: the host's own call is answered the string a URL's own hook answers", async () => {
+		await make([]);
+		const twin = new URL("https://example.com/SECRET?b=2")[util.inspect.custom](2, {}, () => "");
+		expect(typeof twin).toBe("string");
+		expect(api.vault.url[util.inspect.custom](2, {}, () => "")).toBe(twin);
 	});
 });
