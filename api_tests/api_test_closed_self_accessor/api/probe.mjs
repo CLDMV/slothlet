@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T12:39:58-08:00 (1798144798)
+ *	@Last modified time: 2026-12-24T16:47:28-08:00 (1798159648)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,6 +16,15 @@
 import { self } from "@cldmv/slothlet/runtime";
 
 export const ready = () => "function";
+
+/**
+ * Put a member of the root's own at its top level, as the delete row's member to remove.
+ * @returns {number} What the member holds.
+ */
+export const make = () => {
+	self.mark = 1;
+	return self.mark;
+};
 
 /**
  * The getter the closed self's description of the accessor holds, as text: the stand-in the copy stood in is not
