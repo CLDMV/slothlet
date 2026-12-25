@@ -22,10 +22,15 @@
  * One read, one answer: which module a node fronting a module's own Proxy answers for, wherever the ownership
  * walks ask it — the write gate's host-owned climb, the ownership refusal's own walk, the read gate's owner grant
  * and the member-creation gate (#1627, #2195). A registration whose definer is a module answers over the base's
- * own, determinately, so the answer does not depend on the order the node's registrations landed in.
+ * own, determinately — the module-over-base answer does not depend on the order the node's registrations landed
+ * in; with two module definers the newest answers, whose Proxy is the live value.
  */
 
+import { checkFrameworkScript } from "#helpers/framework-hashes";
 import { listPush, String } from "#helpers/intrinsics";
+// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
+// stands the pinned comparison down for the whole run (#1756).
+checkFrameworkScript();
 
 /**
  * The live fronting registrations in an ownership stack, newest last: entries that front a module's own Proxy, that
