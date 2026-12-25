@@ -789,18 +789,18 @@ describe.each(COMBOS)(
 		 * so `wb` is not held there (nearest `#1810` and `#1809`).
 		 * @param {string} setup - The setup's name.
 		 * @param {string} relay - The relay's key.
-		 * @returns {string} `"ok"`, `"ERR:PERMISSION_DENIED"` or `"ERR:LOOSE_SET_NOT_OWNED"`.
+		 * @returns {string} `"ok"`, `"PERMISSION_DENIED"` or `"LOOSE_SET_NOT_OWNED"`.
 		 */
 		function expectedRelay(setup, relay) {
 			const denied = setup.startsWith("two modules and the runner");
-			if (relay === "leaf-sync-now") return denied ? "ERR:" + D : "ERR:" + W;
+			if (relay === "leaf-sync-now") return denied ? D : W;
 			if (relay === "leaf-aw-late") {
-				if (denied) return "ERR:" + D;
-				return runtime === "async" ? "ERR:" + W : "ok";
+				if (denied) return D;
+				return runtime === "async" ? W : "ok";
 			}
-			if (relay === "leaf-det-late") return denied && runtime === "live" ? "ERR:" + D : "ok";
-			if (relay === "plain-sync-now") return denied ? "ERR:" + D : "ok";
-			return denied && runtime === "live" ? "ERR:" + D : "ok";
+			if (relay === "leaf-det-late") return denied && runtime === "live" ? D : "ok";
+			if (relay === "plain-sync-now") return denied ? D : "ok";
+			return denied && runtime === "live" ? D : "ok";
 		}
 
 		RELAY_SETUPS.forEach(([setupName, mods, rules]) => {
