@@ -6556,12 +6556,12 @@ function runtime_promiseMakerFrames(read) {
 
 /**
  * The code that registered a reaction on a promise, as the reaction observer of the async context manager asks it
- * (#2195), and whether the reaction was slothlet's own machinery's: the same walk the promise-maker read makes, read
- * to the FIRST frame past the seam (the hooks' own and the seam's framework frames, which
- * {@link runtime_promiseMakerFrames} takes off the front) that says anything, instead of to the innermost instance
- * frame however far out it lies.
+ * (#2195), and whether the reaction was slothlet's own machinery's: the same walk the promise-maker read makes,
+ * whose front-strip ({@link runtime_promiseMakerFrames}) takes off the leading run of slothlet's own frames and of
+ * the promise hooks' own — the seam's frames, and the call machinery's frames adjacent to it — and the first frame
+ * past that run that says anything decides, instead of the innermost instance frame however far out it lies.
  *
- * - A frame of slothlet's own past the seam — whether it enters a call or not — is the machinery's: the call's
+ * - A frame of slothlet's own past the strip — whether it enters a call or not — is the machinery's: the call's
  *   wrapping and derivations register reactions of their own while the call runs, and the call's own code
  *   registered none, so the answer is `frameworkPassed` and no definer.
  * - A frame of the instance's is the registrar's: the definer walk from it (see {@link runtime_definerAt}) names
@@ -6571,8 +6571,12 @@ function runtime_promiseMakerFrames(read) {
  *
  * The definer is the same answer {@link frameDefiner} gives for the code reacting; the walk differs from it in two
  * ways, both needed for the observer's question: the promise hooks' own frames are passed over (frameDefiner reads
- * them as the host's), and the first frame past the seam decides, so slothlet's own frames between the seam and the
- * code answer as the machinery's instead of being walked past outward to code further out that did not react.
+ * them as the host's), and the first frame past the strip decides, so slothlet's own frames between the seam and the
+ * code answer as the machinery's instead of being walked past outward to code further out that did not react. What
+ * the strip eats is bounded by what is adjacent to the seam, so a machinery path whose landed definer's file equals
+ * the reacting flow's record's file could still be answered as the code's own — the observer's record-file match is
+ * what decides the mark, and a machinery path of that shape is the known limit of the read (not reachable through
+ * the public surface today).
  * @param {string} instanceID - The instance whose flow the reaction was registered in.
  * @returns {{frameworkPassed: boolean, definer: object|null}} `definer` is the registrar's wrapper when the code is
  *   the instance's; `frameworkPassed` says the reaction was slothlet's own machinery's. Neither marks a mark.
@@ -6586,7 +6590,28 @@ function runtime_reactionRegistrar(instanceID) {
 	const sites = readSitesFrom(runtime_reactionRegistrar);
 	if (sites === null) return none;
 	placementStamp();
-	const frames = runtime_promiseMakerFrames(runtime_structuredCapture(sites, MAKER_FRAMES));
+	let frames = runtime_promiseMakerFrames(runtime_structuredCapture(sites, MAKER_FRAMES));
+	for (let retry = 0; ; retry++) {
+		const answer = runtime_reactionRegistrarAt(slothlet, instanceID, frames);
+		// A capture that ended before its end could hold the deciding frame is read further, once, as the
+		// promise-maker read reads a walk that ran out (the sites are already read; the engine is not asked
+		// again). A walk that ran out twice says nothing.
+		if (answer !== null || !frames.truncated || retry > 0) return answer ?? none;
+		frames = runtime_promiseMakerFrames(runtime_structuredCapture(sites, sites.length + 1));
+	}
+}
+
+/**
+ * The walk of {@link runtime_reactionRegistrar} over one capture: the first frame past the strip that says anything
+ * decides (see that read for the classification).
+ * @param {object} slothlet - The instance.
+ * @param {string} instanceID - The instance.
+ * @param {Array<object>} frames - The frames, innermost first, the strip taken off.
+ * @returns {object|null} The answer, or null when the walk ran off the capture's end without deciding.
+ * @private
+ */
+function runtime_reactionRegistrarAt(slothlet, instanceID, frames) {
+	const none = { frameworkPassed: false, definer: null };
 	for (let index = 0; index < frames.length; index++) {
 		const frame = frames[index];
 		if (isFrameworkPath(frame.path) && !frame.evaluated) {
@@ -6615,7 +6640,8 @@ function runtime_reactionRegistrar(instanceID) {
 		// The host's or a package's: the registrar's code is no one's.
 		return none;
 	}
-	return none;
+	// The walk ran off the capture's end without deciding: the retry asks.
+	return null;
 }
 
 /**

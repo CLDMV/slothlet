@@ -1181,7 +1181,9 @@ export class ApiManager extends ComponentBase {
 	 */
 	#hostOwnedTarget(parts) {
 		const ownership = this.slothlet.handlers.ownership;
-		if (!ownership) return false;
+		if (!ownership || parts.length === 0) return false;
+		// A framework-root path follows the same climb as any other: a root whose registered owner is a
+		// module keeps the write's read gate, as any module-owned target does.
 		let at = ArrayMethods.join(parts, ".");
 		let owner = ownership.getCurrentOwner?.(at)?.moduleID ?? null;
 		for (let cut = StringMethods.lastIndexOf(at, "."); owner === null && cut > 0; cut = StringMethods.lastIndexOf(at, ".")) {
