@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T22:51:51-08:00 (1798095111)
+ *	@Last modified time: 2026-12-25T08:43:31-08:00 (1798217011)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -87,6 +87,16 @@ export function describeFixedPrototype(target, desc, fixed) {
 }
 
 /**
+ * Whether a description of a `prototype` is the fixed form the docs describe: a data member, writable, not configurable.
+ * @param {PropertyDescriptor|undefined} held - The description.
+ * @returns {boolean} True when it is.
+ * @internal
+ */
+export function isFixedPrototype(held) {
+	return held !== undefined && "value" in held && held.configurable === false && held.writable === true;
+}
+
+/**
  * Whether a root's own `prototype` is the fixed form the docs describe (writable, not configurable): the one a
  * function root holds, whose description a denied reader's read answers with the value withheld (#1739).
  * @param {object} own - The root the reader reads.
@@ -96,8 +106,7 @@ export function describeFixedPrototype(target, desc, fixed) {
 export function holdsOwnPrototypeFixed(own) {
 	// No reader stands for the read when there is no root: the own `prototype` is not the fixed one then.
 	if (own === undefined || own === null) return false;
-	const held = Reflect.getOwnPropertyDescriptor(own, "prototype");
-	return held !== undefined && "value" in held && held.configurable === false && held.writable === true;
+	return isFixedPrototype(Reflect.getOwnPropertyDescriptor(own, "prototype"));
 }
 
 /**

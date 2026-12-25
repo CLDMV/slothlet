@@ -51,6 +51,7 @@ import { isBoxedPrimitive } from "#helpers/clone-context";
 import {
 	describeFixedPrototype,
 	holdsOwnPrototypeFixed,
+	holdsPrototypeFixed,
 	holdsSelfPrototypeFixed,
 	refusesPrototypeDefinition,
 	selfFormTarget
@@ -357,9 +358,7 @@ function runtimeTraps(contextManager, runtime) {
 		if (!root) return [];
 		const keys = Reflect.ownKeys(root);
 		// A `prototype` the target holds fixed is listed whatever the root is now (proxy invariant).
-		if (Reflect.getOwnPropertyDescriptor(target, "prototype")?.configurable === false && !ArrayMethods.includes(keys, "prototype")) {
-			listPush(keys, "prototype");
-		}
+		if (holdsPrototypeFixed(target) && !ArrayMethods.includes(keys, "prototype")) listPush(keys, "prototype");
 		return keys;
 	};
 
@@ -516,7 +515,7 @@ function runtimeTraps(contextManager, runtime) {
 			// The description of the root's fixed `prototype` and the `get` trap's value are one read for the same
 			// reader (#1739): the one reader works the reader out once and reads the value once, and both come from it.
 			// A refusal by that one read is the withheld form here, never a throw (docs/PERMISSIONS.md line 322). No
-			// other member is read here: describing one reads nothing, as on next - a listing never runs a root getter,
+			// other member is read here: describing one reads nothing, as describing an accessor of a plain object runs nothing - a listing never runs a root getter,
 			// and a denied member is listed, not thrown for.
 			if (prop === "prototype" && holdsSelfPrototypeFixed(target)) {
 				const held = prototypeMember(target, true);
@@ -537,15 +536,23 @@ function runtimeTraps(contextManager, runtime) {
 			return Reflect.deleteProperty(selfChangeTarget(ctx, prop), prop);
 		},
 		defineProperty(own, prop, descriptor) {
-			const { ctx, read } = asDefiner(prop, (self) => Reflect.defineProperty(self, prop, descriptor), false);
+			// A definition the fixed form can't stand for is refused after the write check, which answers a denied writer first (#1739).
+			const refused = refusesPrototypeDefinition(own, prop, descriptor);
+			const { ctx, read } = asDefiner(
+				prop,
+				(self) => {
+					if (!refused) return Reflect.defineProperty(self, prop, descriptor);
+					selfChangeTarget(current(null), prop);
+					return false;
+				},
+				false
+			);
 			if (read) return read.value;
 			if (!ctx) {
 				throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			}
-			// A definition the fixed form can't stand for is refused after the permission check: a denied reader's
-			// definition answers the denial, not the refusal (#1739).
-			if (refusesPrototypeDefinition(own, prop, descriptor)) return false;
 			const target = selfChangeTarget(ctx, prop);
+			if (refused) return false;
 			// A member `self` reported fixed would have to be fixed on that shared object: such a definition is refused.
 			if (descriptor.configurable === false) return false;
 			if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };

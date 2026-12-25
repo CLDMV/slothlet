@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T22:48:27-08:00 (1798094907)
+ *	@Last modified time: 2026-12-25T08:43:31-08:00 (1798217011)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -55,7 +55,7 @@ const KIND_SOURCES = {
 // What each kind's own root answers for its `prototype`, read the way the rows read it: the first three letters are
 // configurable, writable, enumerable, the last whether the described value is what `self.prototype` reads. A class
 // root is described as a class node is, whose `prototype` is reported `configurable: true` on purpose
-// (docs/PERMISSIONS.md line 330): { writable: false, enumerable: false, configurable: true }.
+// (docs/PERMISSIONS.md, "Code a caller hands to a leaf runs as the caller"): { writable: false, enumerable: false, configurable: true }.
 const KIND_SHAPES = { fn: "ftft", arrow: "none", cls: "tfft", sloppy: "ftft" };
 // A module returning an object whose getter reads the root's `prototype` through `self`: the getter is code the
 // module handed out, and the host runs it inside the flow it opened.
@@ -117,9 +117,9 @@ const kindModule = (entry) =>
 		`\treturn held === undefined ? "none" : "desc";`,
 		`});`,
 		`export const list = () => R(() => Object.keys(self).join(","));`,
-		`export const leak = () => R(() => {`,
-		`\tD().value.leaked = "yes";`,
-		`\treturn self.prototype.leaked;`,
+		`export const writeThrough = () => R(() => {`,
+		`\tD().value.written = "yes";`,
+		`\treturn self.prototype.written;`,
 		`});`,
 		`export const define = (descriptor) => R(() => {`,
 		`\tconst ok = Reflect.defineProperty(self, "prototype", descriptor);`,
@@ -132,8 +132,8 @@ const kindModule = (entry) =>
 		`\tget desc() {`,
 		`\t\treturn desc();`,
 		`\t},`,
-		`\tget leak() {`,
-		`\t\treturn leak();`,
+		`\tget writeThrough() {`,
+		`\t\treturn writeThrough();`,
 		`\t},`,
 		`\tdefine,`,
 		`\tget mark() {`,
@@ -281,13 +281,13 @@ describe.each(entries)(
 					// The run defines its own `prototype` first, so there is a member of the run's own to write through;
 					// the write then lands on that object and nowhere else.
 					expect(await api.slothlet.context.run({}, () => module.define({ value: { mark: "def" } }))).toBe("true ftft def");
-					expect(await api.slothlet.context.run({}, () => module.leak())).toBe("yes");
-					expect(api.prototype?.leaked).toBeUndefined();
+					expect(await api.slothlet.context.run({}, () => module.writeThrough())).toBe("yes");
+					expect(api.prototype?.written).toBeUndefined();
 					expect(api.prototype?.mark).toBeUndefined();
 					// The same through a getter the host holds and runs inside the flow.
 					const holder = await module.held();
-					expect(await api.slothlet.context.run({}, () => holder.leak)).toBe("yes");
-					expect(api.prototype?.leaked).toBeUndefined();
+					expect(await api.slothlet.context.run({}, () => holder.writeThrough)).toBe("yes");
+					expect(api.prototype?.written).toBeUndefined();
 				} finally {
 					await api.shutdown();
 				}
@@ -359,10 +359,9 @@ describe.each(entries)(
 					}
 					// Plain JavaScript lets a function's `prototype` (writable, not configurable) become non-writable.
 					expect(refused).toBe("no-throw");
-					// What the reads answer after it is printed, not pinned: plain JavaScript answers `ffft`.
+					// What the reads answer after it is not pinned here: plain JavaScript answers `ffft`.
 					const outside = await module.now();
 					const inside = await api.slothlet.context.run({}, () => module.now());
-					console.log("non-writable afterwards, outside a run:", outside, "| in a run:", inside);
 					expect(outside).not.toMatch(/^ERR:/);
 					expect(inside).not.toMatch(/^ERR:/);
 				} finally {
@@ -413,7 +412,7 @@ describe.each(entries)(
 					expect(await module.now()).toMatch(/^ERR:PERMISSION_DENIED/);
 					expect(await api.slothlet.context.run({}, () => module.now())).toMatch(/^ERR:PERMISSION_DENIED/);
 					// The description is not: under a deny on the member the read is refused and the description is
-					// described with its value withheld (docs/PERMISSIONS.md line 322) - the refusal of that one read
+					// described with its value withheld (docs/PERMISSIONS.md, "Code a caller hands to a leaf runs as the caller") - the refusal of that one read
 					// is no value, never a throw. In a call, and through a getter the host holds and runs, in a run, a
 					// nested run and a partial scope.
 					expect(await module.desc()).toBe("ftftt");
@@ -423,7 +422,7 @@ describe.each(entries)(
 					expect(await api.slothlet.context.run({}, () => api.slothlet.context.run({}, () => holder.desc))).toBe("ftftt");
 					expect(await api.slothlet.context.scope({ context: {}, fn: () => holder.desc })).toBe("ftftt");
 					// A call in a run goes through, and its description answers the same with the value withheld, as it
-					// does outside a run: the read is refused, the description is not (docs/PERMISSIONS.md line 322).
+					// does outside a run: the read is refused, the description is not (docs/PERMISSIONS.md, "Code a caller hands to a leaf runs as the caller").
 					expect(await api.slothlet.context.run({}, () => module.desc())).toBe("ftftt");
 				} finally {
 					await api.shutdown();
@@ -435,7 +434,7 @@ describe.each(entries)(
 				try {
 					const module = await api.mod.v;
 					const holder = await module.held();
-					// docs/PERMISSIONS.md line 322: a function's own `prototype` is described to a reader that may not
+					// docs/PERMISSIONS.md, "Code a caller hands to a leaf runs as the caller": a function's own `prototype` is described to a reader that may not
 					// read it with its value withheld, exactly this form - outside a run, and in one.
 					expect(await module.rawUtil()).toStrictEqual({ value: undefined, writable: true, enumerable: false, configurable: false });
 					expect(await api.slothlet.context.run({}, () => holder.rawUtil)).toStrictEqual({
@@ -454,8 +453,7 @@ describe.each(entries)(
 				try {
 					const module = await api.mod.v;
 					const holder = await module.held();
-					// The permission check comes before the refusal of the definition: the fixed form would refuse it
-					// too, but what answers is the denial, outside a run and in one.
+					// A denied reader's definition answers the denial, outside a run and in one.
 					expect(await module.define({ value: { mark: "denied" } })).toMatch(/^ERR:PERMISSION_DENIED/);
 					expect(await api.slothlet.context.run({}, () => holder.define({ value: { mark: "denied" } }))).toMatch(/^ERR:PERMISSION_DENIED/);
 					expect(api.prototype?.mark).toBeUndefined();
@@ -490,12 +488,12 @@ describe.each(entries)(
 				}
 			});
 
-			it("a plain assignment of the member in a run is refused, as on next", async () => {
+			it("a plain assignment of the member in a run is refused as a reserved key", async () => {
 				const api = await startKind("fn", entry, mode, runtime);
 				try {
 					const module = await api.mod.v;
 					const holder = await module.held();
-					// The run refuses a plain assignment of the reserved member, as next does; nothing lands anywhere.
+					// A write through a run's `self` refuses a reserved key (docs/CONTEXT-PROPAGATION.md, "Full Isolation (Default)"); nothing lands anywhere.
 					expect(await api.slothlet.context.run({}, () => holder.assign)).toMatch(/^ERR:LOOSE_SET_RESERVED_KEY/);
 					expect(api.prototype?.mark).toBeUndefined();
 					expect(await module.now()).toBe("ftft");
@@ -549,7 +547,7 @@ describe.each(entries)(
 
 			it.each(["cls", "arrow"])("a %s root's own prototype is described as its own, denied or not", async (kind) => {
 				// What each kind's own description answers: a class's is non-writable and reported configurable on
-				// purpose (docs/PERMISSIONS.md line 330), an arrow has no `prototype` member at all. Under a deny the
+				// purpose (docs/PERMISSIONS.md, "Code a caller hands to a leaf runs as the caller"), an arrow has no `prototype` member at all. Under a deny the
 				// kind whose own `prototype` is the fixed one has it described with its value withheld, and a class's
 				// or an arrow's, which is not that one, is not described at all, as any member the reader may not
 				// read is not (#1739).
@@ -587,9 +585,9 @@ describe.each(entries)(
 					// one (#1739).
 					expect(await module.desc()).toBe("ftftf");
 					expect(await holder.desc).toBe("ftftf");
-					expect(await holder.leak).toMatch(/^ERR:PERMISSION_DENIED/);
+					expect(await holder.writeThrough).toMatch(/^ERR:PERMISSION_DENIED/);
 					expect(await holder.write).toMatch(/^ERR:PERMISSION_DENIED/);
-					expect(await api.slothlet.context.run({}, () => holder.leak)).toMatch(/^ERR:PERMISSION_DENIED/);
+					expect(await api.slothlet.context.run({}, () => holder.writeThrough)).toMatch(/^ERR:PERMISSION_DENIED/);
 					expect(await api.slothlet.context.run({}, () => holder.write)).toMatch(/^ERR:PERMISSION_DENIED/);
 				} finally {
 					await api.shutdown();
@@ -609,15 +607,74 @@ describe.each(entries)(
 						configurable: true
 					});
 					const module = await api.mod.v;
-					// Describing the member runs no getter of it: a description reads nothing, as on next - denied or not.
+					// Describing the member runs no getter of it: a description reads nothing, as describing an accessor of a plain object runs nothing - denied or not.
 					expect(await module.describe("gated")).toBe("desc");
 					expect(runs).toBe(0);
-					// The listing answers as on next, the denied member beside the prototype and no getter run. What it
-					// lists is printed, not pinned.
+					// The listing answers, the denied member beside the prototype, and runs no getter. What it lists is not
+					// pinned here.
 					const listed = await module.list();
-					console.log("listing with a denied member beside the prototype:", listed, "| getter runs:", runs);
 					expect(listed).not.toMatch(/^ERR:/);
 					expect(runs).toBe(0);
+				} finally {
+					await api.shutdown();
+				}
+			});
+		});
+	}
+);
+
+// What a view answers about its `prototype`, in the order plain JavaScript gives for the same operations on a function.
+const definitions = (holder) => ({
+	configurable: Reflect.defineProperty(holder, "prototype", { configurable: true }),
+	removed: Reflect.deleteProperty(holder, "prototype"),
+	after: shape(holder)
+});
+
+describe.each(entries)(
+	"a function root's prototype through the run's own view is the plain function's ($entry, $runtime)",
+	({ entry, runtime }) => {
+		describe.each(modes)("%s", (mode) => {
+			it("through run.self, a nested one and scope({ self: true })", async () => {
+				const api = await start(entry, mode, runtime);
+				try {
+					const { run, scope } = api.slothlet.context;
+					expect(await run.self({}, (view) => shape(view))).toEqual(PLAIN);
+					expect(await run.self({}, () => run.self({}, (view) => shape(view)))).toEqual(PLAIN);
+					expect(await scope({ context: {}, self: true, fn: (view) => shape(view) })).toEqual(PLAIN);
+					// Partial isolation hands the same view's answer.
+					expect(await scope({ context: {}, self: true, isolation: "partial", fn: (view) => shape(view) })).toEqual(PLAIN);
+				} finally {
+					await api.shutdown();
+				}
+			});
+
+			it("after the host changed it, and it is defined and removed as a function's is", async () => {
+				const api = await start(entry, mode, runtime);
+				try {
+					api.prototype.seed = "start";
+					const answers = await api.slothlet.context.run.self({}, (view) => {
+						api.prototype = { seed: "new" };
+						return { before: shape(view), seed: view.prototype.seed, ...definitions(view) };
+					});
+					expect(answers).toEqual({ before: PLAIN, seed: "start", configurable: false, removed: false, after: PLAIN });
+				} finally {
+					await api.shutdown();
+				}
+			});
+
+			it("a write through it stays in the run, and a read-only definition of the fixed form is refused without a throw", async () => {
+				const api = await start(entry, mode, runtime);
+				try {
+					const answers = await api.slothlet.context.run.self({}, (view) => {
+						const before = shape(view);
+						view.prototype.p = 1;
+						const written = view.prototype.p;
+						// The form refuses it, as `self` does in every other flow (a plain function takes it).
+						const readOnly = Reflect.defineProperty(view, "prototype", { writable: false });
+						return { before, written, readOnly, after: shape(view) };
+					});
+					expect(answers).toEqual({ before: PLAIN, written: 1, readOnly: false, after: PLAIN });
+					expect(api.prototype.p).toBeUndefined();
 				} finally {
 					await api.shutdown();
 				}
