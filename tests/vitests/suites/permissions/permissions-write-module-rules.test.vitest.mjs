@@ -262,7 +262,7 @@ describe.each(CONFIGS)("module write rules (#625) — $mode / $runtime", ({ mode
 			expect(granted).toEqual(every(granted, "done"));
 			expect(api.slothlet.permissions.rules.remove(ruleId)).toBe(true);
 			const refused = withSuppressedSlothletErrorOutputSync(() => api.guest.x.writeAt("victim.v"));
-			expect(refused).toEqual(every(refused, "LOOSE_SET_NOT_OWNED"));
+			expect(refused).toEqual({ ...every(refused, "LOOSE_SET_NOT_OWNED"), defineName: "done" });
 		});
 
 		it("refuses the same rule from a module the host did not delegate to", async () => {
