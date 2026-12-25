@@ -2268,8 +2268,17 @@ function isPlainData(value) {
  * // rule: deny reader.** → owner.config.nested.**
  * Object.keys(self.owner.config); // ["prim", "open"], as for a denied primitive member
  */
-function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, access = null, member = undefined) {
+function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, access = null, member = undefined, ownPathAlone = false) {
 	if (readGateDecision(wrapper, targetPath, callerOverride, kept, access).allowed) return false;
+	if (ownPathAlone) {
+		// The member is the module's own Proxy: an exact deny on its own path covers the path alone (#1994), so the
+		// probe beneath it is the decision, and nothing the manager covers at the path answers for it — the same
+		// decision a result view makes for the member (see resultReadsNothingBeneathPath).
+		const probePath = `${targetPath}.${ANY_MEMBER_SEGMENT}`;
+		const beneath = readGateDecision(wrapper, probePath, callerOverride, kept, access);
+		if (beneath.allowed) return false;
+		return !wrapper.____slothlet.handlers.permissionManager.allowsBeneath(beneath.caller, targetPath, probePath);
+	}
 	// Only a member of a module's data: a folder, a file or a function is listed whatever the rules on its path say. An
 	// object written to the api after it was built is data too, and so is a plain object or array no node stands for
 	// yet, which only data holds (#826).

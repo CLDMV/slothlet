@@ -1068,7 +1068,13 @@ function resultView(wrapper, value, path, made, kept, parent = null) {
 			}
 			return resultMember(record, key, Reflect.get(value, key, value));
 		},
-		has: (_, key) => Reflect.has(value, key) && !resultWithheld(record, key, true),
+		has: (_, key) => {
+			// A module's own Proxy the view stands over: the key is decided by path before its has trap runs, as the get
+			// and the descriptor traps decide theirs (see resultWithheld). One the view stands over that is not one: the
+			// language's own answer decides, as it does for a plain object.
+			if (record.proxy) return !resultWithheld(record, key, true) && Reflect.has(value, key);
+			return Reflect.has(value, key) && !resultWithheld(record, key, true);
+		},
 		ownKeys: () => filterList(Reflect.ownKeys(value), (key) => !resultWithheld(record, key)),
 		getOwnPropertyDescriptor: (_, key) => {
 			// A module's own Proxy the view stands over: the key is decided by path first, and the value described is
