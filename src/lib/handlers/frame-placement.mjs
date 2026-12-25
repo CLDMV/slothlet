@@ -6555,6 +6555,70 @@ function runtime_promiseMakerFrames(read) {
 }
 
 /**
+ * The code that registered a reaction on a promise, as the reaction observer of the async context manager asks it
+ * (#2195), and whether the reaction was slothlet's own machinery's: the same walk the promise-maker read makes, read
+ * to the FIRST frame past the seam (the hooks' own and the seam's framework frames, which
+ * {@link runtime_promiseMakerFrames} takes off the front) that says anything, instead of to the innermost instance
+ * frame however far out it lies.
+ *
+ * - A frame of slothlet's own past the seam — whether it enters a call or not — is the machinery's: the call's
+ *   wrapping and derivations register reactions of their own while the call runs, and the call's own code
+ *   registered none, so the answer is `frameworkPassed` and no definer.
+ * - A frame of the instance's is the registrar's: the definer walk from it (see {@link runtime_definerAt}) names
+ *   the code, `definer`. Answered with no `frameworkPassed`.
+ * - The host's or a package's frame is the registrar's too, and no one's: the walk stops there, and answers neither
+ *   (a package's code acts for whoever called it, and the host's code is the host's), so nothing is marked.
+ *
+ * The definer is the same answer {@link frameDefiner} gives for the code reacting; the walk differs from it in two
+ * ways, both needed for the observer's question: the promise hooks' own frames are passed over (frameDefiner reads
+ * them as the host's), and the first frame past the seam decides, so slothlet's own frames between the seam and the
+ * code answer as the machinery's instead of being walked past outward to code further out that did not react.
+ * @param {string} instanceID - The instance whose flow the reaction was registered in.
+ * @returns {{frameworkPassed: boolean, definer: object|null}} `definer` is the registrar's wrapper when the code is
+ *   the instance's; `frameworkPassed` says the reaction was slothlet's own machinery's. Neither marks a mark.
+ * @internal
+ */
+function runtime_reactionRegistrar(instanceID) {
+	const reference = MapMethods.get(LIVE_INSTANCES, instanceID);
+	const slothlet = reference ? WeakRefMethods.deref(reference) : null;
+	const none = { frameworkPassed: false, definer: null };
+	if (!slothlet) return none;
+	const sites = readSitesFrom(runtime_reactionRegistrar);
+	if (sites === null) return none;
+	placementStamp();
+	const frames = runtime_promiseMakerFrames(runtime_structuredCapture(sites, MAKER_FRAMES));
+	for (let index = 0; index < frames.length; index++) {
+		const frame = frames[index];
+		if (isFrameworkPath(frame.path) && !frame.evaluated) {
+			// A frame of slothlet's own past the seam, whether it enters a call or not, is the machinery's:
+			// the call's wrapping and derivations registered the reaction, the call's own code none.
+			return { frameworkPassed: true, definer: null };
+		}
+		if (StringMethods.startsWith(frame.path, "node:")) continue;
+		if (
+			frame.evaluated ||
+			isForeignScript(frame) ||
+			runtime_isUntaggedCopy(frame) ||
+			runtime_frameInstanceTag(frame.line) !== null ||
+			runtime_isInstanceFile(frame.path) ||
+			SetMethods.has(runtime_commonJSLocations(slothlet.instanceID), frame.path) ||
+			runtime_leavesAtLocation(frame.path, frame.line, slothlet.instanceID, frame.location ?? null) !== null ||
+			runtime_helperOwner(frame, null) !== null
+		) {
+			const walk = copyList(frames, index);
+			walk.truncated = frames.truncated;
+			walk.trailingGap = frames.trailingGap;
+			const answer = runtime_definerAt(walk, instanceID, null);
+			if (answer === null || answer.unplaced || !answer.wrapper) return none;
+			return { frameworkPassed: false, definer: answer.wrapper };
+		}
+		// The host's or a package's: the registrar's code is no one's.
+		return none;
+	}
+	return none;
+}
+
+/**
  * The innermost frame of running instance code on a stack read for the promise-maker read: a frame that is evaluated
  * or foreign-script code, an untagged copy of an instance's file, a file an instance loaded under its tag, one it
  * built leaves from, a CommonJS file of its own, a frame a leaf's source range holds, or a helper's frame. A frame
@@ -8887,6 +8951,7 @@ export function internals(consumer) {
 		generationRecords,
 		frameDefiner,
 		runtime_promiseMaker,
+		runtime_reactionRegistrar,
 		runtime_instanceLeaves,
 		runtime_resumedCall,
 		handedCallArguments,

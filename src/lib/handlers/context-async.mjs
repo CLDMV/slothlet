@@ -30,7 +30,7 @@ import {
 	registerHooks,
 	util
 } from "#helpers/platform";
-import { nativeThen, ownDerive } from "#helpers/promise-context";
+import { nativeThen, ownDerive, setReactionObserver } from "#helpers/promise-context";
 import { resourceStoreHolder, resourceStoreKnown } from "#helpers/async-store-slot";
 import { SlothletError } from "#errors";
 import { DEFAULT_CLOCK } from "#helpers/clock";
@@ -60,6 +60,7 @@ import {
 	isHandedOut,
 	isHostPrototype,
 	resolvesSupplier,
+	toComparablePath,
 	internals as framePlacementInternals
 } from "#handlers/frame-placement";
 import {
@@ -122,6 +123,16 @@ const trustedRootOwn = trustedRootInternals("lib/handlers/context-async");
 const CALLS_IN_FLIGHT = new WeakMap();
 
 /**
+ * How many calls are in flight across every wrapper (see {@link CALLS_IN_FLIGHT}): the O(1) gate the
+ * reaction observer reads. The WeakMap cannot be counted cheaply, and the observer runs at every
+ * external reaction, so it asks this first — no call in flight, no ancestor's ceiling can travel
+ * through a kept promise, and the observer's frame walk never runs.
+ * @type {number}
+ * @private
+ */
+let CALLS_IN_FLIGHT_COUNT = 0;
+
+/**
  * Count a call of `wrapper` as in flight (see {@link CALLS_IN_FLIGHT}).
  * @param {object} wrapper - The call's wrapper.
  * @returns {void}
@@ -130,6 +141,7 @@ const CALLS_IN_FLIGHT = new WeakMap();
 function callTakesFlight(wrapper) {
 	if (!wrapper) return;
 	WeakMapMethods.set(CALLS_IN_FLIGHT, wrapper, (WeakMapMethods.get(CALLS_IN_FLIGHT, wrapper) ?? 0) + 1);
+	CALLS_IN_FLIGHT_COUNT++;
 }
 
 /**
@@ -143,6 +155,7 @@ function callLands(wrapper) {
 	if (!wrapper) return;
 	const count = WeakMapMethods.get(CALLS_IN_FLIGHT, wrapper) ?? 0;
 	WeakMapMethods.set(CALLS_IN_FLIGHT, wrapper, count > 0 ? count - 1 : 0);
+	if (CALLS_IN_FLIGHT_COUNT > 0) CALLS_IN_FLIGHT_COUNT--;
 }
 
 /**
@@ -218,6 +231,7 @@ const {
 	makingLeaf,
 	microtaskMadeByNode,
 	onlyHostCode,
+	runtime_reactionRegistrar,
 	ownReceiver,
 	resolveSupplier,
 	pendingLoadAtStack,
@@ -3107,8 +3121,47 @@ export class AsyncContextManager {
 			sampleStoreScripts();
 			this.store = new SealedStorage();
 			this.#witness = new SealedStorage();
+			setReactionObserver(this.#reactionObserver());
 		}
 		return this.store;
+	}
+
+	/**
+	 * The observer the promise seam (`helpers/promise-context`, `setReactionObserver`) calls on every
+	 * external reaction, which marks the executing call's record kept (see
+	 * {@link AsyncContextManager#liveCeiling}): a
+	 * call whose OWN code kept a promise during its call carries its ceiling past its return, because
+	 * the flow it started is carried in on the promise it kept, not on its store alone (#2195).
+	 *
+	 * Gated first on the O(1) answers — no call in flight anywhere, or no instance with permissions
+	 * on this manager holds, means no kept mark can ever be read. Then it reads the executing flow's
+	 * call record and asks the frames who registered the reaction (see
+	 * {@link runtime_reactionRegistrar}): the first frame past the seam decides — a frame of
+	 * slothlet's own is the machinery's (the call's wrapping and derivations, not the call's own
+	 * code), a frame of the instance's names the registrar's code, and the host's or a package's is no
+	 * one's. Only the call's own code marks the record — code the call handed out reacting inside its
+	 * flow is its definer's, so a detached hand-off that registers no reaction of its own (`void
+	 * f()`) is not marked, and the IIFE's await that is the started call's code is not the started
+	 * call's.
+	 * @returns {Function} The observer.
+	 * @private
+	 */
+	#reactionObserver() {
+		const manager = this;
+		return function observeReaction() {
+			if (CALLS_IN_FLIGHT_COUNT === 0 || manager.permissionInstances === 0) return;
+			const als = manager.als;
+			const store = als === null ? undefined : als.getStore();
+			if (!store) return;
+			const record = manager.#recordOf(store);
+			if (!record || record.kept === true) return;
+			const file = record.wrapper?.____slothletInternal?.filePath;
+			if (!file) return;
+			const registrar = runtime_reactionRegistrar(store.instanceID);
+			if (registrar.frameworkPassed || !registrar.definer) return;
+			const definerFile = registrar.definer.____slothletInternal?.filePath;
+			if (definerFile && toComparablePath(definerFile) === toComparablePath(file)) record.kept = true;
+		};
 	}
 
 	/**
@@ -3817,8 +3870,11 @@ export class AsyncContextManager {
 			flight = null;
 		};
 		const load = () => {
-			// The module's node does not exist while the file loads; the wrapper the load names does, and it is
-			// the one the load's record puts above the calls its code makes.
+			// The module's node does not exist while the file loads. The wrapper the load names does not either
+			// on a first load — nothing can name it while nothing has seen it — so the flight below engages on
+			// a reload or a re-add only, where a wrapper exists to name; on a first load the load's code is
+			// no call's ceiling to carry, which is the same answer the rule reaches. When the wrapper does
+			// exist, it is the one the load's record puts above the calls its code makes.
 			const own = loading.wrapper();
 			if (own != null && flight === null) {
 				flight = own;
@@ -4381,28 +4437,43 @@ export class AsyncContextManager {
 		// Code that is accounted for and refused (a leaf's own function entered by a caller that may not call it).
 		if (supplier?.refused) return { currentWrapper: null, unresolved: true };
 		if (supplier?.unaccounted) return { currentWrapper: null, unresolved: true, unaccounted: true };
-		if (supplier) return { currentWrapper: supplier.wrapper, ceiling: this.#liveCeiling(supplier.ceiling) };
+		if (supplier) return { currentWrapper: supplier.wrapper, ceiling: this.#liveCeiling(supplier.ceiling, record) };
 		return { currentWrapper: record.wrapper, ceiling: record.ceiling ?? undefined };
 	}
 
 	/**
-	 * The ceiling a resumed flow is held to: the calls of it that are still in flight. A ceiling member whose
-	 * call has left flight (its synchronous return, or its returned promise's settle) is a detached hand-off's
-	 * parent: the continuation it started runs in the store that call left behind, but the call is not carrying
-	 * it any more, so the resumed code is asked of its own definer's rules and ownership alone (#2195, #1810).
-	 * A call still in flight keeps its ceiling member: the code resuming in its store is carried in on it (#726).
+	 * The ceiling a resumed flow is held to: the calls of it that are still in flight, and the chain
+	 * ancestors the ceiling-travel rule keeps. A ceiling member whose call has left flight (its synchronous
+	 * return, or its returned promise's settle) is a detached hand-off's parent: the continuation it started
+	 * runs in the store that call left behind, but the call is not carrying it any more, so the resumed code
+	 * is asked of its own definer's rules and ownership alone (#2195, #1810). A call still in flight keeps
+	 * its ceiling member: the code resuming in its store is carried in on it (#726). A finished call whose
+	 * record qualifies still carries its ceiling too — the parent's ceiling travels only through a promise
+	 * the parent made:
 	 *
-	 * The filter reaches the supplier's answer — the identity a resumed flow is read through. The record's own
-	 * ceiling, a scope's seeded one and a snapshot replay's keep their point-in-time captures as they are (#597):
-	 * a replay holds what the flow it reproduces was held to, whoever has settled since. The permission system of
-	 * the instance the ceiling's calls belong to decides whether the question is asked at all — with it off
-	 * nothing is checked, and the identity answers as it did; the chain is one instance's calls, and its first
-	 * member carries the instance (#597).
+	 * - its record is a load's top level (`topLevel: true`): a load is not a detached hand-off — its store is
+	 *   the canonical one a resumed flow is carried in on (#726), so the job a module's file waited on runs in
+	 *   the load that started it, and the load's whole ceiling — the chain that started it, the runner's
+	 *   included (#2043) — stays;
+	 * - its own code kept a promise during its call (`kept: true`, marked by the reaction observer, see
+	 *   {@link AsyncContextManager#reactionObserver}): the flow it started is carried in on the promise it
+	 *   kept, so it is not the ruled detached hand-off (`void f()`, no promise kept).
+	 *
+	 * A member with no record on the chain keeps today's answer: in flight or dropped — the rule only
+	 * un-drops members that are chain ancestors, so a scope's seeded one and a snapshot replay's keep their
+	 * point-in-time captures as they are (#597): a replay holds what the flow it reproduces was held to,
+	 * whoever has settled since.
+	 *
+	 * The filter reaches the supplier's answer — the identity a resumed flow is read through. The permission
+	 * system of the instance the ceiling's calls belong to decides whether the question is asked at all — with
+	 * it off nothing is checked, and the identity answers as it did; the chain is one instance's calls, and its
+	 * first member carries the instance (#597).
 	 * @param {object|ReadonlyArray<object>|null|undefined} ceiling - The ceiling the supplier answer carries.
+	 * @param {object|null} [record=null] - The executing flow's call record, whose chain the rule reads.
 	 * @returns {object|ReadonlyArray<object>|null|undefined} The ceiling with the finished calls taken out.
 	 * @private
 	 */
-	#liveCeiling(ceiling) {
+	#liveCeiling(ceiling, record = null) {
 		if (ceiling == null) return ceiling;
 		const members = ceilingMembers(ceiling);
 		// The instance's own permission system, read off the calls themselves — the manager runs several
@@ -4417,14 +4488,40 @@ export class AsyncContextManager {
 			}
 		}
 		if (!dropped) return ceiling;
+		// A load's record on the chain keeps the whole ceiling: the load is not a detached hand-off — its
+		// store is the canonical one a resumed flow is carried in on (#726), and the ceiling it carries is
+		// the chain that started it, the runner's included (#2043) — so the job a module's file waited on,
+		// and a listener a file registered while it loaded, are held to the loader chain still.
+		for (let node = record, depth = 0; node && depth < 64; node = node.parent, depth++) {
+			if (node.topLevel === true) return ceiling;
+		}
 		const kept = [];
 		for (let index = 0; index < members.length; index++) {
 			const member = members[index];
-			if (callInFlight(member)) listPush(kept, member);
+			if (callInFlight(member) || this.#chainRecordKept(record, member)) listPush(kept, member);
 		}
 		if (kept.length === 0) return undefined;
 		if (kept.length === 1) return kept[0];
 		return Reflect.apply(combineCeilings, undefined, kept);
+	}
+
+	/**
+	 * Whether a ceiling member is a chain ancestor whose own code kept a promise during its call (see
+	 * {@link AsyncContextManager#liveCeiling}): the record on the executing flow's chain that names the
+	 * member's wrapper is marked kept by the reaction observer. The same wrapper can sit on the chain more
+	 * than once (a re-entered call): any of its records marked keeps the member. A member no record on the
+	 * chain names does not qualify — today's answer holds for it.
+	 * @param {object|null} record - The executing flow's call record.
+	 * @param {object} member - The ceiling member's wrapper.
+	 * @returns {boolean} Whether the member qualifies.
+	 * @private
+	 */
+	#chainRecordKept(record, member) {
+		if (!record) return false;
+		for (let node = record, depth = 0; node && depth < 64; node = node.parent, depth++) {
+			if (node.wrapper === member && node.kept === true) return true;
+		}
+		return false;
 	}
 
 	/**

@@ -1155,7 +1155,10 @@ export class ApiManager extends ComponentBase {
 		// refusal (see #assertWriteAccess — "a deny that takes the read away refuses the write too"). A rule that
 		// refuses the writer the read refuses the write with PERMISSION_DENIED; the ownership answer,
 		// LOOSE_SET_NOT_OWNED, is what a write no write rule decides gets when the read is allowed.
-		if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight);
+		// Host-owned data is the exception: the caller's rules do not govern host-owned data — a host overwrite is
+		// the root module's — so the read gate is not consulted for it, and the ownership answer below is the
+		// whole decision (see #hostOwnedTarget).
+		if (callerWrapper && !this.#hostOwnedTarget(parts)) this.#assertWriteAccess(parts, callerWrapper, inFlight);
 		// The caller has a recorded mount point (or it would own the whole tree), so it has a module; its
 		// apiPath is always set alongside, and the `??` guards an inconsistent caller object.
 		const callerApiPath = /* v8 ignore next */ callerWrapper?.____slothletInternal?.apiPath ?? this.#ownedRoot(callerWrapper);
@@ -1163,6 +1166,29 @@ export class ApiManager extends ComponentBase {
 			path: segmentsOf(ArrayMethods.join(parts, ".")),
 			caller: callerApiPath
 		});
+	}
+
+	/**
+	 * Whether the api path a write targets is host-owned data: no module owns it, so the caller's rules do not
+	 * govern it — a host overwrite is the root module's. The nearest registered ancestor of the path answers, as
+	 * the ownership walks do (see {@link PermissionManager}'s climbs): an entry the root module (the base module)
+	 * holds, or no entry at all up to the api root — which no entry records and the root module's, as
+	 * {@link ApiManager#mayWrite}'s registry read answers for a member the host placed. A path a module created
+	 * or merged under its mount is that module's, and stays governed.
+	 * @param {string[]} parts - Segments of the api path being written.
+	 * @returns {boolean} Whether the target is host-owned data.
+	 * @private
+	 */
+	#hostOwnedTarget(parts) {
+		const ownership = this.slothlet.handlers.ownership;
+		if (!ownership) return false;
+		let at = ArrayMethods.join(parts, ".");
+		let owner = ownership.getCurrentOwner?.(at)?.moduleID ?? null;
+		for (let cut = StringMethods.lastIndexOf(at, "."); owner === null && cut > 0; cut = StringMethods.lastIndexOf(at, ".")) {
+			at = StringMethods.slice(at, 0, cut);
+			owner = ownership.getCurrentOwner?.(at)?.moduleID ?? null;
+		}
+		return owner === null || owner === this.slothlet.baseModuleID;
 	}
 
 	/**
