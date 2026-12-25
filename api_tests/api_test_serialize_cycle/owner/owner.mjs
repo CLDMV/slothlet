@@ -334,18 +334,30 @@ export const counted = {
  */
 export const countedRunsOf = () => countedRuns;
 
+/** How often the module's own Proxy's `get` trap has run. */
+let pxRuns = 0;
+
+/**
+ * How often the module's own Proxy's `get` trap has run.
+ * @returns {number} The count.
+ */
+export const pxRunsOf = () => pxRuns;
+
 /** A module's own Proxy whose `get` answers a key its own descriptor describes as a function. */
 const px = new Proxy(
 	{ secret() {}, b: 2 },
 	{
 		/**
-		 * Answers the key the module's own code names, whatever the value under it is.
+		 * Answers the key the module's own code names, whatever the value under it is, and counts its runs.
 		 * @param {object} t - The target.
 		 * @param {string|symbol} k - The key.
 		 * @param {object} r - The receiver.
 		 * @returns {*} What the key answers.
 		 */
-		get: (t, k, r) => (k === "secret" ? "SECRET" : Reflect.get(t, k, r))
+		get: (t, k, r) => {
+			pxRuns++;
+			return k === "secret" ? "SECRET" : Reflect.get(t, k, r);
+		}
 	}
 );
 
