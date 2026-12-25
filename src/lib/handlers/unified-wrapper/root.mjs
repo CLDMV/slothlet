@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
+ *	@Last modified time: 2026-12-25T14:53:13-08:00 (1798239193)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -641,6 +641,23 @@ function rootMemberRead(slothlet, prop, value) {
 }
 
 /**
+ * The module a description of a root accessor is made for, resolved once and passed along within that one synchronous
+ * description: its `get` and its `set` are decided for the same reader. Nothing keeps it. `null` while the system is
+ * off, and where the context manager names no module (the host, code told by its frames, or a tie), which every
+ * decision then resolves for itself.
+ * @param {object} slothlet - The instance.
+ * @returns {{store: object|null|undefined, identity: object}|null} The reader, with the store it was read on.
+ * @private
+ */
+function rootDescriber(slothlet) {
+	if (!slothlet.handlers?.permissionManager?.isEnabled()) return null;
+	const contextManager = slothlet.contextManager;
+	const identity = contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	if (!identity?.currentWrapper || identity.unresolved) return null;
+	return { store: contextManager.tryGetContext?.(slothlet.instanceID), identity };
+}
+
+/**
  * The api root's description of a member, as a node describes its own: none for a data value the reader may not
  * read, a file's primitive default export described by its value, and an accessor described by
  * {@link rootReaderDescriptor} — a getter that refuses at its call to a reader the read refuses, and the setter
@@ -656,9 +673,10 @@ function rootMemberRead(slothlet, prop, value) {
 function rootMemberDescriptor(slothlet, prop, descriptor, describeSet = true) {
 	// Whether the reader is the host, where deciding the redaction answers it: unknown otherwise.
 	let host = null;
+	const by = "value" in descriptor ? null : rootDescriber(slothlet);
 	if (readsGated(slothlet)) {
 		const gate = rootGate(slothlet);
-		host = isHostRead(gate);
+		host = by === null && isHostRead(gate);
 		const decided = host && !slothlet.handlers.permissionManager.isPrivateTarget(String(prop));
 		// The root function's own `name` and `length` are described as they are read, without a check (see
 		// rootMemberRead); a member the root lists by that name is the module's and is decided as any other.
@@ -667,7 +685,7 @@ function rootMemberDescriptor(slothlet, prop, descriptor, describeSet = true) {
 	}
 	// An accessor is described by what each of its halves is decided (see rootReaderDescriptor).
 	if (!("value" in descriptor)) {
-		const handed = rootReaderDescriptor(slothlet, prop, descriptor, false, describeSet, host);
+		const handed = rootReaderDescriptor(slothlet, prop, descriptor, false, describeSet, host, by);
 		if (handed !== descriptor) return handed;
 	}
 	// The root function's own `prototype` and `toString`, described only to a reader that may call the root, as a function
@@ -1591,8 +1609,9 @@ function mirrorClosedSelfTarget(slothlet, target, prop, shell) {
  * @param {PropertyDescriptor} [described] - The descriptor the half stands for, when the caller holds it (a kept
  *   half answers by it, see {@link rootAccessorHalf}); the api's own descriptor of the member otherwise.
  * @param {"get"|"set"} [kind="get"] - The half the decision is made for.
- * @param {{host: boolean|null}|null} [reader=null] - For a description: whether the reader is the host, when that is
- *   known already (`null` when it is not). `null` for a call of the half.
+ * @param {{host: boolean|null, by: object|null}|null} [reader=null] - For a description: whether the reader is the
+ *   host, when that is known already (`null` when it is not), and the module it is, when the description resolved it
+ *   (see {@link rootDescriber}). `null` for a call of the half.
  * @returns {{allowed: boolean, caller: string|null, error?: SlothletError}|null} `null` when nothing decides the half
  *   for this reader (no gate checks it, the root holds no such half, a protocol symbol's getter, or the reader is one
  *   the half is described to as it is held); the decision otherwise.
@@ -1615,12 +1634,12 @@ function rootHalfDecision(slothlet, prop, described, kind = "get", reader = null
 	const permissions = slothlet.handlers.permissionManager;
 	const gate = rootGate(slothlet);
 	const decide = () => {
-		if (kind === "get") return readGateDecision(gate, String(prop), undefined, null, null);
+		if (kind === "get") return readGateDecision(gate, String(prop), undefined, null, null, reader?.by ?? null);
 		// The setter stands for a write, as the write through the member's path is (#1921): held to the assignment's
 		// own check, whose refusals are the description's answer — `PERMISSION_DENIED` for a write rule, and the
 		// ownership refusals a module that does not own the root is given (#1793).
 		try {
-			assertOwnedWriteAt(gate, parts);
+			assertOwnedWriteAt(gate, parts, reader?.by ?? null);
 		} catch (error) {
 			if (error?.code !== "PERMISSION_DENIED" && error?.code !== "LOOSE_SET_NOT_OWNED" && error?.code !== "LOOSE_SET_UNATTRIBUTED")
 				throw error;
@@ -1738,11 +1757,12 @@ function rootAccessorHalf(slothlet, prop, half, kind = "get") {
  * @param {boolean} pinned - Whether the member is one the invariants bind the surface to, whose description may
  *   report no other halves (see {@link rootReaderDescriptor}).
  * @param {boolean|null} [host=null] - Whether the reader is the host, when that is known already.
+ * @param {object|null} [by=null] - The module the description is made for, when resolved (see {@link rootDescriber}).
  * @returns {Function|null|undefined} The setter to describe, `null` for none, `undefined` to describe it as held.
  * @private
  */
-function rootSetterHand(slothlet, prop, setter, pinned, host = null) {
-	const decision = rootHalfDecision(slothlet, prop, { set: setter }, "set", { host });
+function rootSetterHand(slothlet, prop, setter, pinned, host = null, by = null) {
+	const decision = rootHalfDecision(slothlet, prop, { set: setter }, "set", { host, by });
 	if (decision === null) return undefined;
 	return !decision.allowed && !pinned ? null : rootAccessorHalf(slothlet, prop, setter, "set");
 }
@@ -1763,12 +1783,16 @@ function rootSetterHand(slothlet, prop, setter, pinned, host = null) {
  *   fixed (a closed root's, or a run view's shell's) with it, and a configurable accessor of an open root without.
  * @param {boolean} [describeSet=true] - Whether the setter is decided for the reader.
  * @param {boolean|null} [host=null] - Whether the reader is the host, when the description already decided it.
+ * @param {object|null} [by] - The module the description is made for (see {@link rootDescriber}); resolved here when
+ *   the caller has not.
  * @returns {PropertyDescriptor} The description.
  * @private
  */
-function rootReaderDescriptor(slothlet, prop, descriptor, pinned, describeSet = true, host = null) {
+function rootReaderDescriptor(slothlet, prop, descriptor, pinned, describeSet = true, host = null, by = undefined) {
 	if (!slothlet?.api || "value" in descriptor) return descriptor;
-	const read = rootHalfDecision(slothlet, prop, descriptor, "get", { host });
+	if (by === undefined) by = rootDescriber(slothlet);
+	if (by !== null) host = false;
+	const read = rootHalfDecision(slothlet, prop, descriptor, "get", { host, by });
 	const standIn = { __proto__: null, ...descriptor };
 	let changed = false;
 	if (read?.allowed === false) {
@@ -1777,7 +1801,7 @@ function rootReaderDescriptor(slothlet, prop, descriptor, pinned, describeSet = 
 	}
 	if (describeSet && typeof descriptor.set === "function") {
 		// A read decision names a module: the setter's need not ask who reads again.
-		const handed = rootSetterHand(slothlet, prop, descriptor.set, pinned, read === null ? host : false);
+		const handed = rootSetterHand(slothlet, prop, descriptor.set, pinned, read === null ? host : false, by);
 		if (handed !== undefined) {
 			standIn.set = handed === null ? undefined : handed;
 			changed = true;

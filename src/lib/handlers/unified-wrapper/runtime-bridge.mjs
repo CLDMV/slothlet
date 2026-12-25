@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:41:02-08:00 (1797666062)
+ *	@Last modified time: 2026-12-25T14:53:14-08:00 (1798239194)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -404,10 +404,10 @@ function runtimeTraps(contextManager, runtime) {
 			if (held && held.configurable === false) return held;
 		}
 		// An accessor is decided for the reader it is handed to (see rootReaderDescriptor): the root's own
-		// description answers a member no surface holds fixed already, and one the invariants bind — which the root
-		// reports exactly as its target holds it, the engine requiring that of it — is answered here, over this
+		// description decided one it reports configurable already, and one the invariants bind — which the root
+		// reports exactly as its target holds it, the engine requiring that of it — is decided here, over this
 		// `self`'s own target, which holds none of it (#1921).
-		if (desc && !("value" in desc) && slothlet?.api) desc = readerDescriptor(slothlet, prop, desc, desc.configurable === false);
+		if (desc && !("value" in desc) && desc.configurable === false && slothlet?.api) desc = readerDescriptor(slothlet, prop, desc, true);
 		// If the property exists on root, return a descriptor that's always configurable
 		// to avoid proxy invariant violations (since the proxy target is an empty object)
 		if (desc) {
