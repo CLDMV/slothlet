@@ -5712,7 +5712,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const version = snapshotOf();
 			if (version !== null) {
 				const held = MapMethods.get(version.members, prop);
-				if (held === undefined) {
+				if (held === undefined && !(arrayView && (isArrayIndexKey(prop) || prop === "length"))) {
+					// An array's elements and length are data the store never records (arrays are never depleted, their
+					// indices are not adopted as children), so the snapshot holds nothing of them whatever the run started
+					// with: the fall-through below answers them from the array as of the run's start, as it answers any
+					// member the snapshot does not reach. Skipping the lookup for them keeps an element the array held at
+					// the run's start from being read as one it never held.
 					// An instance's own member the store never learned of — a raw write the module made on the instance, a
 					// constructor or a captured `this` reaching it — is what plain JavaScript answers over the class's
 					// accessor at the same key: the member itself, never the getter, as of the run's start or now. The
@@ -5736,7 +5741,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						gateShadow(prop, undefined, extract);
 						return undefined;
 					}
-				} else if (startAccessor(prop) !== undefined) {
+				} else if (held !== undefined && startAccessor(prop) !== undefined) {
 					// An accessor the node held then and the instance deleted since runs as it was then. A plain object it
 					// answers is the run's own copy of it (#1143), as one a getter still held answers.
 					const gate = nodeWrapperOf(real);
@@ -5755,7 +5760,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								? treeBorrow.outside(Reflect.apply, getter, receiver, [])
 								: Reflect.apply(getter, receiver, [])
 					);
-				} else if (!held.live) {
+				} else if (held !== undefined && !held.live) {
 					// The walk takes the member's data by the node's extract read, with no getter run and no gate made.
 					const read = extract ? WeakMapMethods.get(EXTRACT_MEMBERS, nodeWrapperOf(instanceNodeOf(real)) ?? real) : undefined;
 					const live = read !== undefined ? read(prop) : throughRunView(() => Reflect.get(real, prop));
@@ -7578,9 +7583,27 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const codeKeys = [];
 			if (arrayView) {
 				shape.length = 0;
-				for (let index = 0, length = view.length; index < length; index++) {
+				// The count is the walk's own read, taken as the walk takes every member — with no gate and none of the
+				// module's code run. A node whose length only its traps answer (a module's own Proxy over an array) has
+				// no walk read for it: the count is then the maker's own read of it, held to the rules — a maker refused
+				// the length loses the members, and the serialization is not refused with them.
+				const walked = memberFor("length");
+				let count;
+				if (typeof walked === "number") count = walked;
+				else {
+					try {
+						count = view.length;
+					} catch (error) {
+						if (error?.code !== "PERMISSION_DENIED") throw error;
+						count = 0;
+					}
+				}
+				for (let index = 0, length = typeof count === "number" ? count : 0; index < length; index++) {
 					____noteJsonWalkRead();
-					listPush(shape, takeMember(index, codeKeys, true));
+					// The element's key is the string the member is held and decided by: a number reaches the read as a
+					// key no listing or snapshot holds, and an element the array held at the run's start would read as
+					// one it never held.
+					listPush(shape, takeMember(String(index), codeKeys, true));
 				}
 			} else if (serializerShape(shape, codeKeys)) {
 				// The node's own serializer route answered the members it holds, and what the run wrote at the node went on top.
