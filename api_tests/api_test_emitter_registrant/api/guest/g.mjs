@@ -130,29 +130,36 @@ export function giveScheduler() {
 /** Values whose code is the guest's: each runs the vault's node when touched. */
 export function giveValue(kind) {
 	const run = () => self.vault.box.record();
+	// Handed out in an array, so that awaiting the call does not adopt the thenable.
 	if (kind === "thenable")
-		return {
-			then(resolve) {
-				run();
-				resolve();
+		return [
+			{
+				then(resolve) {
+					run();
+					resolve();
+				}
 			}
-		};
+		];
 	if (kind === "getter")
-		return {
-			get field() {
-				run();
-				return 1;
+		return [
+			{
+				get field() {
+					run();
+					return 1;
+				}
 			}
-		};
-	return new Proxy(
-		{},
-		{
-			get(_, key) {
-				if (key === "field") run();
-				return undefined;
+		];
+	return [
+		new Proxy(
+			{},
+			{
+				get(_, key) {
+					if (key === "field") run();
+					return undefined;
+				}
 			}
-		}
-	);
+		)
+	];
 }
 
 export function regOwn(shape) {
