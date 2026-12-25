@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:03:52-08:00 (1798049032)
+ *	@Last modified time: 2026-12-23T12:39:43-08:00 (1798058383)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,6 +37,7 @@
  * });
  */
 import { segmentsOf, UNSAFE_PATH_SEGMENTS } from "#helpers/segments";
+import { frontingContributor, liveFrontingEntries } from "#helpers/fronting-ownership";
 import { translate } from "#i18n";
 import { ComponentBase } from "#factories/component-base";
 import {
@@ -1127,12 +1128,14 @@ export class ApiManager extends ComponentBase {
 	 * @param {object|null} callerWrapper - The executing module's wrapper, or null for host code.
 	 * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight whose content is
 	 *   being checked (see {@link ApiManager#ownsPath}).
+	 * @param {boolean} [rulesOnly=false] - The module is not the one whose code makes the write: its rules have to allow
+	 *   the write, and whether it owns the path is not asked.
 	 * @returns {void}
 	 * @throws {SlothletError} `PERMISSION_DENIED` when a write rule denies the write or the module would be refused a read
 	 *   of the member it changes, and `LOOSE_SET_NOT_OWNED` when the path is outside the caller's mount point.
 	 * @public
 	 */
-	assertOwnedWrite(parts, callerWrapper, inFlight = null) {
+	assertOwnedWrite(parts, callerWrapper, inFlight = null, rulesOnly = false) {
 		if (!this.frameworkProtected()) return;
 		if (callerWrapper) {
 			const callerPath = String(callerWrapper.____slothletInternal?.apiPath ?? "");
@@ -1145,10 +1148,18 @@ export class ApiManager extends ComponentBase {
 			// An allowing write rule grants the write, whatever the module owns — to a module that is still there.
 			if (decision === "grant" && !this.isRemovedCaller(callerWrapper)) return this.#assertWriteAccess(parts, callerWrapper, inFlight);
 		}
-		if (!this.ownershipEnforced() || this.ownsPath(parts, callerWrapper, inFlight)) {
+		if (rulesOnly || !this.ownershipEnforced() || this.ownsPath(parts, callerWrapper, inFlight)) {
 			if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight);
 			return;
 		}
+		// A write needs the read, whoever owns the path: the writer's read gate is consulted before the ownership
+		// refusal (see #assertWriteAccess — "a deny that takes the read away refuses the write too"). A rule that
+		// refuses the writer the read refuses the write with PERMISSION_DENIED; the ownership answer,
+		// LOOSE_SET_NOT_OWNED, is what a write no write rule decides gets when the read is allowed.
+		// Host-owned data is the exception: the caller's rules do not govern host-owned data — a host overwrite is
+		// the root module's — so the read gate is not consulted for it, and the ownership answer below is the
+		// whole decision (see #hostOwnedTarget).
+		if (callerWrapper && !this.#hostOwnedTarget(parts)) this.#assertWriteAccess(parts, callerWrapper, inFlight);
 		// The caller has a recorded mount point (or it would own the whole tree), so it has a module; its
 		// apiPath is always set alongside, and the `??` guards an inconsistent caller object.
 		const callerApiPath = /* v8 ignore next */ callerWrapper?.____slothletInternal?.apiPath ?? this.#ownedRoot(callerWrapper);
@@ -1156,6 +1167,25 @@ export class ApiManager extends ComponentBase {
 			path: segmentsOf(ArrayMethods.join(parts, ".")),
 			caller: callerApiPath
 		});
+	}
+
+	/**
+	 * Whether the api path a write targets is host-owned data: no module owns it, so the caller's rules do not
+	 * govern it — a host overwrite is the root module's. The climb is the permission system's own (see
+	 * {@link PermissionManager#ownerOfPath}): an entry the root module (the base module) holds, or no entry at
+	 * all up to the api root — which no entry records and the root module's, as {@link ApiManager#mayWrite}'s
+	 * registry read answers for a member the host placed. A path a module created or merged under its mount is
+	 * that module's, and stays governed; a node fronting a module's own Proxy is the contributor's (#1627), so
+	 * a write beneath it keeps the read gate.
+	 * @param {string[]} parts - Segments of the api path being written.
+	 * @returns {boolean} Whether the target is host-owned data.
+	 * @private
+	 */
+	#hostOwnedTarget(parts) {
+		const permissionManager = this.slothlet.handlers.permissionManager;
+		if (!permissionManager || parts.length === 0) return false;
+		const owner = permissionManager.ownerOfPath(ArrayMethods.join(parts, "."));
+		return owner === null || owner === this.slothlet.baseModuleID;
 	}
 
 	/**
@@ -1218,12 +1248,15 @@ export class ApiManager extends ComponentBase {
 				const ancestorAt = this.#memberAt(ancestorParts);
 				const ancestorNode = resolveWrapper(ancestorAt.value);
 				const ancestor = ArrayMethods.join(ancestorParts, ".");
+				// The one test a read beneath the path is held to answers every member the value's own shape cannot
+				// decide: a node's path, an accessor's own, one the value inherits — a class prototype's accessor, what
+				// its getter last answered (#1469), decided without running the getter — and a path the registry
+				// records but the walk did not reach (a getter's answer node is one). The shape decides only for a
+				// plain own value member the walk reached and no node stands for (a write that is making it).
 				const ancestorHoldsData =
-					ancestorNode !== null
+					ancestorNode !== null || ancestorAt.accessor || ancestorAt.inherited || !ancestorAt.held
 						? dataReadOptions(this.slothlet).dataMember(ancestor)
-						: ancestorAt.exists &&
-							!ancestorAt.accessor &&
-							ancestorAt.value !== null &&
+						: ancestorAt.value !== null &&
 							typeof ancestorAt.value === "object" &&
 							(Arrays.isArray(ancestorAt.value) || this.#isPlainObject(ancestorAt.value));
 				if (!ancestorHoldsData) continue;
@@ -1988,9 +2021,9 @@ export class ApiManager extends ComponentBase {
 				(entry) => inFlight === null || String(entry.moduleID) !== inFlight.moduleID || MapMethods.has(inFlight.prior, at)
 			);
 			if (length < parts.length) {
-				const fronting = filterList(stack, (entry) => entry.frontsUserProxy === true && !entry.isMergeLoss && !entry.shadowedBy);
+				const fronting = liveFrontingEntries(stack);
 				if (fronting.length > 0 && (nearer === false || length === parts.length - 1))
-					return String(fronting[fronting.length - 1].moduleID) === moduleID;
+					return frontingContributor(fronting, this.slothlet.baseModuleID) === moduleID;
 			}
 			// The nearest registered ancestor's answer, recorded and kept.
 			if (stack.length === 0) continue;

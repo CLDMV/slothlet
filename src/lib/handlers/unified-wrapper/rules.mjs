@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:44:35-08:00 (1798040675)
+ *	@Last modified time: 2026-12-23T12:39:43-08:00 (1798058383)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -100,6 +100,7 @@ let trustedRootOwn,
 	hostStartedByNames,
 	readNearStack,
 	runtime_codeWritersOnStack,
+	runtime_writerOnStack,
 	leafOfCopy,
 	hasOwn,
 	HOST_READER,
@@ -872,18 +873,51 @@ function assertOwnedWriteAt(wrapper, parts) {
 	if (!slothlet.handlers.apiManager.writeChecked(parts)) return;
 	// The executing call's identity, never the store's own caller field: under the live runtime that field
 	// names whichever call entered last, which is not who is running once calls overlap.
-	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	let identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 	// Code the live runtime cannot attribute to one of several suspended calls is module code with no
 	// owner to check against: refused, rather than handed the host's standing.
 	if (identity?.unresolved) {
 		throw new wrapper.____SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 	}
-	const caller = identity?.currentWrapper;
-	if (!caller) return;
-	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597).
+	let caller = identity?.currentWrapper;
+	let heldWrite = false;
+	if (!caller) {
+		// Code no call of its own is running made this write: whose it is, the frames tell, the way they do for
+		// that code's reads and calls (#1979) — a callback the host runs that a module supplied, or a module's
+		// code no call accounts for, writes as that module, checked as an owned write, every write told by the
+		// stack it runs in, so no write is ever held to a definer another code's write resolved. The cheap proof
+		// that the host's own code started it runs first (see {@link hostStartedByNames}, inside
+		// {@link hostRunDefiner}), and the stack is read once there, shared with the walk that names the writer —
+		// a full stack read before it is wasted on a write the cheap proof settles, and on one
+		// `caller.provenance` is off for, which reads nothing at all.
+		const held = {};
+		const definer = hostRunDefiner(slothlet, false, null, held, identity);
+		if (!definer) return;
+		identity = { currentWrapper: definer, ceiling: held.ceiling ?? undefined };
+		caller = definer;
+		heldWrite = true;
+	}
+	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597). Code no
+	// call of its own is running (above) is held to its makers and starter beside its writer as well: their rules have
+	// to allow the write, and the path is its writer's own to own, not theirs (#1979) — no rule of another module's
+	// makes a path that module's to write. A ceiling writer is asked its ownership only while its call is the one
+	// running — its frames on the stack: on the live runtime, a ceiling writer whose await the write resumed past has
+	// no frame there, and is held to its rules alone, as a maker is (#1810); a leaf whose call is still running keeps
+	// its frames, and its ownership answer with them.
+	const live = slothlet.config?.runtime === "live";
+	const awaited = live ? new Map() : null;
 	for (let ofIndex = 0, ofList = concatLists([caller], identityCeilings(identity)); ofIndex < ofList.length; ofIndex++) {
 		const writer = ofList[ofIndex];
-		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer);
+		let rulesOnly = heldWrite && writer !== caller;
+		if (!rulesOnly && awaited !== null && writer !== caller) {
+			let isAwaited = MapMethods.get(awaited, writer);
+			if (isAwaited === undefined) {
+				isAwaited = !runtime_writerOnStack(slothlet, writer);
+				MapMethods.set(awaited, writer, isAwaited);
+			}
+			rulesOnly = isAwaited;
+		}
+		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, rulesOnly);
 	}
 	// A function another module handed over to run, which runs none of that module's code (a bound built-in), makes the
 	// write for that module too, which has to be allowed it.
@@ -3368,6 +3402,7 @@ export function RulesLayer(Base) {
 					leafOfCopy = methods.uw.leafOfCopy;
 					resolveWrapper = methods.uw.resolveWrapper;
 					runtime_codeWritersOnStack = methods.uw.runtime_codeWritersOnStack;
+					runtime_writerOnStack = methods.uw.runtime_writerOnStack;
 					SlothletTypeError = methods.uw.SlothletTypeError;
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					releaseReplacedImplRecords = methods.module.releaseReplacedImplRecords;

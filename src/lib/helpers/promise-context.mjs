@@ -513,6 +513,49 @@ function runtime_classHandled(record, parent) {
 }
 
 /**
+ * The observer of the reactions this module tells apart, or null. Set by the async context manager
+ * (`handlers/context-async`): one registration, like the caller pinner's (`helpers/caller-pinning`)
+ * — the manager whose store is live holds it. Fired at each seam that sees a reaction, before the
+ * stamp, with the promise reacted on; the observer reads the flows it needs itself, and a second
+ * fire for a reaction it already read (a process where the live runtime's promise patch and the
+ * engine's hook both run — the same reaction at two seams) re-reads to the same answer or returns
+ * on the mark it set. An observer that throws is swallowed: the stamp and the class handling run as
+ * they would without it.
+ * @type {Function|null}
+ * @private
+ */
+let reactionObserver = null;
+
+/**
+ * Register the observer of the reactions this module tells apart (see {@link reactionObserver}).
+ * @param {Function|null} observer - Takes the promise reacted on. `null` clears the registration.
+ * @returns {void}
+ * @internal
+ */
+export function setReactionObserver(observer) {
+	reactionObserver = typeof observer === "function" ? observer : null;
+}
+
+/**
+ * Tell the reaction observer (see {@link reactionObserver}) a reaction was registered on `promise` —
+ * before the own-reaction gate at both seams that run it (the `then` patch's wrapper and the engine's
+ * promise hook): a flow carried on a promise of slothlet's own holds own reactions up for the
+ * promise's whole flight, which would silence the gated report exactly where an ancestor's own code
+ * awaits inside it (#2195). The observer guards itself; never throws.
+ * @param {*} promise - The promise reacted to.
+ * @returns {void}
+ * @private
+ */
+function runtime_observedReaction(promise) {
+	if (reactionObserver === null) return;
+	try {
+		reactionObserver(promise);
+	} catch {
+		// An observer that throws never breaks the stamping, or the flows it reads.
+	}
+}
+
+/**
  * A reaction other than one of slothlet's own was registered on `promise`: stamp it, and when it is a class member,
  * the class is handled. Run by the engine's promise hook and by the `then` patch; never throws.
  * @param {*} promise - The promise reacted to.
@@ -958,6 +1001,9 @@ function holdHandledPromises() {
 	try {
 		reactionHook.stop = ENGINE_PROMISE_HOOKS.createHook({
 			init(promise, parent) {
+				// The observer reads the registrar through the frames while it runs, whoever's reaction this is —
+				// before the own-reaction gate, which a flow of slothlet's own holds up for its whole flight (#2195).
+				if (parent !== undefined) runtime_observedReaction(parent);
 				// Not a reaction (a promise made by `new Promise`, `async` code, a combinator), or one of slothlet's own.
 				if (parent === undefined || OWN_REACTIONS !== 0) return;
 				runtime_sawReaction(parent);
@@ -1141,6 +1187,7 @@ function enablePromisePatching() {
 	const wrapper = {
 		then(onFulfilled, onRejected) {
 			// Disabled while another copy's wrapper sat on top of this one: a plain pass-through.
+			runtime_observedReaction(this);
 			if (OWN_REACTIONS === 0) runtime_sawReaction(this);
 			if (!layer.active) return FunctionMethods.call(original, this, onFulfilled, onRejected);
 			// Both reactions were registered by the same caller: resolved once for the pair.

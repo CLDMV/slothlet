@@ -149,6 +149,7 @@ const { isCallerLocked } = callerPinningInternals("lib/handlers/unified-wrapper/
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let trustedRootOwn,
+	hostRunDefiner,
 	fileNodes,
 	outerCallerCeiling,
 	hasOwn,
@@ -858,12 +859,32 @@ function forwardedTo(real, call) {
  */
 function actingStore(record) {
 	const slothlet = record?.owner;
-	if (slothlet === null || slothlet === undefined || record.torn) return undefined;
+	// A run that is over acts for no one: its work is done, and code a view of it runs after that is the
+	// caller's own, told by the frames as any code outside the run is (#1277). The copy may stand a while
+	// longer still (torn down once the instance is idle), so the run's own end is what closes it here.
+	if (slothlet === null || slothlet === undefined || record.torn || record.done) return undefined;
 	const store = record.stores?.[0];
 	// A view's own trap running inside another of the same run's is not code using the view.
 	if (store === undefined || slothlet._viewRun === record) return undefined;
 	// Code already in the view's run runs as it is; code of any other run, or the host's, is acting for it.
 	return ambientRecord(slothlet) === record ? undefined : store;
+}
+
+/**
+ * Who the code using a view outside any flow is, read before the view's run is entered (#1979): the host's own code
+ * stays the host, and code the frames name as a module's is that module, so a denied module's write or call through a
+ * view the run's work is still pending in is refused the way it is inside the run. The live runtime tells the caller
+ * from the frames at the access itself, and is left as it is. Read once per use, from the stack alone: no answer is
+ * shared and none is kept.
+ * @param {object} slothlet - The instance the view belongs to.
+ * @returns {{wrapper: object, ceiling: object|null}|null} The caller, or null for the host's own code.
+ * @private
+ */
+function rvTold(slothlet) {
+	if (slothlet.contextManager.kind === "live") return null;
+	const held = {};
+	const wrapper = hostRunDefiner(slothlet, false, null, held);
+	return wrapper === null ? null : { wrapper, ceiling: held.ceiling ?? null };
 }
 
 /**
@@ -878,7 +899,7 @@ function inRunOf(record, fn) {
 	const store = actingStore(record);
 	if (store === undefined) return fn();
 	const slothlet = record.owner;
-	return slothlet.contextManager.runInRunStore(slothlet.instanceID, store, fn);
+	return slothlet.contextManager.runInRunStore(slothlet.instanceID, store, fn, () => rvTold(slothlet));
 }
 
 /**
@@ -897,7 +918,12 @@ function callInRunOf(record, acts, fn) {
 	if (takeForward(record) || !acts) return asUserCode(slothlet, fn);
 	const store = actingStore(record);
 	if (store === undefined) return asUserCode(slothlet, fn);
-	const result = slothlet.contextManager.runInRunStore(slothlet.instanceID, store, () => asUserCode(slothlet, fn));
+	const result = slothlet.contextManager.runInRunStore(
+		slothlet.instanceID,
+		store,
+		() => asUserCode(slothlet, fn),
+		() => rvTold(slothlet)
+	);
 	return util.types.isGeneratorObject(result) ? stepsInRunOf(record, result) : result;
 }
 
@@ -1434,8 +1460,11 @@ function viewTraps(record, handler, acts = true) {
 			try {
 				return store === undefined
 					? FunctionMethods.call(trap, handler, a, b, c, d)
-					: record.owner.contextManager.runInRunStore(record.owner.instanceID, store, () =>
-							FunctionMethods.call(trap, handler, a, b, c, d)
+					: record.owner.contextManager.runInRunStore(
+							record.owner.instanceID,
+							store,
+							() => FunctionMethods.call(trap, handler, a, b, c, d),
+							() => rvTold(record.owner)
 						);
 			} finally {
 				if (owner !== undefined) owner._viewRun = previous;
@@ -8253,6 +8282,7 @@ export function RunLayer(Base) {
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
 					enforceCallAtPath = methods.rules.enforceCallAtPath;
+					hostRunDefiner = methods.rules.hostRunDefiner;
 					readOnBehalf = methods.read.onBehalf;
 					gateDecision = methods.read.gateDecision;
 					hasOwn = methods.has.own;
