@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T09:04:06-08:00 (1798218246)
+ *	@Last modified time: 2026-12-25T10:59:57-08:00 (1798225197)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -152,7 +152,9 @@ describe.each([
 		try {
 			await api.deep.ping();
 			await api.timer.ping();
-			expect(await waitFor(() => api.timer.results().own)).toBe(true);
+			// The timer resolves a promise with its answer the moment it gives it: the row waits for that event, never
+			// on a bounded poll of a time.
+			expect(await api.timer.ownDone()).toBe(true);
 		} finally {
 			await api.slothlet.shutdown();
 		}

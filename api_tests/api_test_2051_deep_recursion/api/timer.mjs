@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:02:26-08:00 (1798084946)
+ *	@Last modified time: 2026-12-25T10:47:13-08:00 (1798224433)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -66,11 +66,19 @@ let readinessTicks = 0;
  * given is `undefined`, which is what the host's wait reads as still waiting. */
 const result = { own: undefined, other: undefined };
 
+/** The host's wait for the timer's own comparison: it resolves with the answer the moment the timer gives it, so a
+ * row waiting on the answer waits for the event itself, never on a bounded poll of a time. Kept here like the
+ * answers: one instance's timer resolves its own wait only. */
+let settleOwn = null;
+const ownAnswer = new Promise((resolve) => {
+	settleOwn = resolve;
+});
+
 setTimeout(function own() {
 	if (!deepReady()) {
-		if (readinessTicks++ > 300) result.own = "unready";
+		if (readinessTicks++ > 300) settleOwn((result.own = "unready"));
 		else return setTimeout(own, 10);
-	} else result.own = attempt(() => isDeepStrictEqual(self.deep.d300, TWIN));
+	} else settleOwn((result.own = attempt(() => isDeepStrictEqual(self.deep.d300, TWIN))));
 	let ticks = 0;
 	const wait = () =>
 		setTimeout(() => {
@@ -92,6 +100,13 @@ setTimeout(function own() {
  * @returns {{own: *, other: *}} The answers so far, undefined where the timer has not answered yet.
  */
 export const results = () => ({ own: result.own, other: result.other });
+
+/**
+ * Wait for this instance's timer to answer its own comparison: the promise resolves with the answer the moment the
+ * timer gives it, so the host waits for the event itself and never on a poll of a time.
+ * @returns {Promise<*>} The answer, once the timer has given it.
+ */
+export const ownDone = () => ownAnswer;
 
 /**
  * Queue a job for this instance's timer to run: the global name of a closure another module planted. Kept on this
