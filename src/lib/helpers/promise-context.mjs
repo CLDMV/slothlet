@@ -515,9 +515,12 @@ function runtime_classHandled(record, parent) {
 /**
  * The observer of the reactions this module tells apart, or null. Set by the async context manager
  * (`handlers/context-async`): one registration, like the caller pinner's (`helpers/caller-pinning`)
- * — the manager whose store is live holds it. Fired once per external reaction, before the stamp,
- * with the promise reacted on; the observer reads the flows it needs itself. An observer that
- * throws is swallowed: the stamp and the class handling run as they would without it.
+ * — the manager whose store is live holds it. Fired at each seam that sees a reaction, before the
+ * stamp, with the promise reacted on; the observer reads the flows it needs itself, and a second
+ * fire for a reaction it already read (a process where the live runtime's promise patch and the
+ * engine's hook both run — the same reaction at two seams) re-reads to the same answer or returns
+ * on the mark it set. An observer that throws is swallowed: the stamp and the class handling run as
+ * they would without it.
  * @type {Function|null}
  * @private
  */
