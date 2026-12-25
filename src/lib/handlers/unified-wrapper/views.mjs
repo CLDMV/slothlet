@@ -3274,6 +3274,33 @@ const SERIALIZERS = new WeakMap();
 const FRAMEWORK_SERIALIZERS = new WeakSet();
 
 /**
+ * The marker a walk's member read answers where reading the member would run a module's code (a getter, a Proxy's
+ * trap): the walk runs none of it, and the walk that builds a shape reads the member through the gated read of the
+ * module making the walk instead. Compared by identity; no module code can name it.
+ * @type {symbol}
+ * @private
+ */
+const WALK_CODE = Symbol("slothlet walk code");
+
+/**
+ * The member read of each node's proxy that takes the node's data without the read gate and without running module
+ * code (see {@link UnifiedWrapper.___createProxy}): what a walk inside a run reads a node's members through. Keyed by
+ * the wrapper, like {@link SERIALIZERS}.
+ * @type {WeakMap<object, function((string|symbol)): *>}
+ * @private
+ */
+const EXTRACT_MEMBERS = new WeakMap();
+
+/**
+ * The marker a walk's read of a code member answers when the module making the walk may not read it, or may not call
+ * the object that holds it: the member is not run for it, and the key is absent from the shape for every reader — who
+ * makes the call counts, so a getter the module serializing is refused runs for no reader.
+ * @type {symbol}
+ * @private
+ */
+const WALK_ABSENT = Symbol("slothlet walk absent");
+
+/**
  * Per-reader views over shared child wrappers.
  *
  * Shape: `WeakMap<capturingModule, WeakMap<ceiling, WeakMap<childWrapper, view>>>` — the ceiling level is the
@@ -4444,6 +4471,9 @@ export function ViewsLayer(Base) {
 					readsEngineProto,
 					SERIALIZERS,
 					FRAMEWORK_SERIALIZERS,
+					WALK_CODE,
+					WALK_ABSENT,
+					EXTRACT_MEMBERS,
 					GUARD_VIEWS,
 					sameValue,
 					PENDING_INVARIANT_READ,

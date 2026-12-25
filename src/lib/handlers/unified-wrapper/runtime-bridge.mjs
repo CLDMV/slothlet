@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:41:02-08:00 (1797666062)
+ *	@Last modified time: 2026-12-24T13:06:44-08:00 (1798146404)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,6 +30,7 @@ import { SlothletError } from "#errors";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	FunctionMethods,
+	Map,
 	MapMethods,
 	NativeProxy,
 	Reflect,
@@ -37,6 +38,7 @@ import {
 	SetMethods,
 	String,
 	concatLists,
+	mapEntries,
 	WeakSet,
 	WeakSetMethods,
 	WeakMapMethods,
@@ -46,6 +48,7 @@ import {
 	Arrays
 } from "#helpers/intrinsics";
 import { ownBindingsRefusal } from "#helpers/instance-imports";
+import { isSelfToJSONProxy, selfToJSONProxy } from "#helpers/self-tojson";
 import { segmentsOf } from "#helpers/segments";
 import { identityCeilings } from "#handlers/trusted-root";
 import { isBoxedPrimitive } from "#helpers/clone-context";
@@ -76,11 +79,15 @@ let trustedRootOwn,
 	makerInstanceID,
 	readOnBehalf,
 	CROSSINGS,
+	readGatingOn,
 	isSlothletValue,
 	CONTEXT_HOST_VALUES,
 	CONTEXT_WRITERS,
 	isRefusal,
-	SNAPSHOT_OMIT;
+	SNAPSHOT_OMIT,
+	resultViews,
+	rootGate,
+	WALK_SHAPES;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -121,10 +128,17 @@ const FRAMEWORK_SELF_ROOTS = setFrom(["slothlet", "shutdown", "destroy"]);
  * @param {string} key - Its key in its holder.
  * @param {Array<object>} stack - The objects being written, outermost first.
  * @param {boolean} [skipToJSON=false] - Do not look up `toJSON` on the value itself (it is the root being written).
+ * @param {string[]|null} [code=null] - The keys whose read ran a getter at THIS node, added to when given, so the
+ *   view over the node's data decides them for the read of their path and the call of their holder, as a node read
+ *   decides a getter. Each node's keys are its own: a nested node's getters are decided at the nested node's view,
+ *   never at the root's, and a name a nested getter shares with a top-level data member stays data at the top.
+ * @param {string} [path=""] - The api path the node's data stands at, its members named under.
+ * @param {Map<object, {path: string, keys: string[]}>|null} [marks=null] - The nested nodes holding getters, by the
+ *   node with the api path the node's data stands at, added to when given (the root's own keys travel in `code`).
  * @returns {*} The data, or {@link SNAPSHOT_OMIT}.
  * @private
  */
-function jsonSnapshot(value, key, stack, skipToJSON = false) {
+function jsonSnapshot(value, key, stack, skipToJSON = false, code = null, path = "", marks = null) {
 	if (!skipToJSON && value !== null && (typeof value === "object" || typeof value === "function")) {
 		let toJSON;
 		try {
@@ -152,7 +166,17 @@ function jsonSnapshot(value, key, stack, skipToJSON = false) {
 			for (let i = 0; i < length; i++) {
 				let element;
 				try {
-					element = jsonSnapshot(value[i], String(i), stack);
+					// An element's own getters are its own node's to mark: each element collects into an array of its own,
+					// and an array node holds none of its own (its members are plain values).
+					element = jsonSnapshot(
+						value[i],
+						String(i),
+						stack,
+						false,
+						code !== null ? [] : null,
+						path === "" ? String(i) : `${path}.${i}`,
+						marks
+					);
 				} catch (error) {
 					if (!isRefusal(error)) throw error;
 					element = SNAPSHOT_OMIT;
@@ -169,13 +193,15 @@ function jsonSnapshot(value, key, stack, skipToJSON = false) {
 			try {
 				const descriptor = Reflect.getOwnPropertyDescriptor(value, name);
 				if (!descriptor?.enumerable) continue;
-				member = jsonSnapshot(value[name], name, stack);
+				if (code !== null && typeof descriptor.get === "function") listPush(code, name);
+				member = jsonSnapshot(value[name], name, stack, false, code !== null ? [] : null, path === "" ? name : `${path}.${name}`, marks);
 			} catch (error) {
 				if (!isRefusal(error)) throw error;
 				continue;
 			}
 			if (member !== SNAPSHOT_OMIT) out[name] = member;
 		}
+		if (code !== null && code.length !== 0 && marks !== null && path !== "") MapMethods.set(marks, out, { path, keys: code });
 		return out;
 	} finally {
 		ArrayMethods.pop(stack);
@@ -183,18 +209,64 @@ function jsonSnapshot(value, key, stack, skipToJSON = false) {
 }
 
 /**
- * The `toJSON` `self` answers for an api whose root is an object and has no `toJSON` member of its own (#803): it
- * gives the data `JSON.stringify(api)` gives the host, less what the reader is refused (see
- * {@link jsonSnapshot}). A refusal of a member the reader did not name never throws here; a read of that
- * member by name still does.
+ * The `toJSON` `self` answers for an api whose root is an object and has no `toJSON` member of its own (#803): the
+ * data `JSON.stringify(api)` gives the host, read as the reader is (see {@link jsonSnapshot}), ended in the view over
+ * it, which decides each member by the root's own paths for whoever reads it now — so what one reader is refused is
+ * not missing for another who may read it, and a member a reader is refused is absent for it, under both
+ * attributions. A refusal of a member the reader did not name never throws here; a read of that member by name still
+ * does.
  * @this {object} The `self` being written.
  * @param {string} [key] - The key JSON passes.
- * @returns {*} The data.
+ * @returns {*} The view over the data, or the data when no instance can be placed for it or nothing gates it now.
  * @internal
  */
 function selfToJSON(key) {
-	const data = jsonSnapshot(this, typeof key === "string" ? key : "", [], true);
-	return data === SNAPSHOT_OMIT ? undefined : data;
+	const code = [];
+	const marks = new Map();
+	const data = jsonSnapshot(this, typeof key === "string" ? key : "", [], true, code, "", marks);
+	if (data === SNAPSHOT_OMIT) return undefined;
+	// The data is what a view decides for whoever reads it now (see `resultViews`): what the maker of the snapshot was
+	// denied is not missing for a reader who may read it, and a member a reader is refused is absent by the root's own
+	// paths, under both attributions. A getter key the snapshot ran is the view's to decide for read and call. An
+	// instance the frames cannot place keeps the plain data, as before.
+	const definer = frameDefiner();
+	const leaf = definer === null || definer === undefined ? null : (definer.wrapper ?? definer.leaves?.[0] ?? null);
+	const slothlet = leaf === null ? null : leaf.____slothlet;
+	if (slothlet === null || slothlet === undefined) return data;
+	// Nothing gates the data when the gating is off now: it goes out as the plain snapshot, with no shape marked on
+	// it, so a shape of this walk never stands on data a reader holds past the call.
+	const gates = slothlet.handlers?.permissionManager;
+	if (!readGatingOn(gates)) return data;
+	WeakMapMethods.set(WALK_SHAPES, data, { path: "", code: setFrom(code) });
+	for (const ofEntry of mapEntries(marks)) {
+		const node = ofEntry[0],
+			marked = ofEntry[1];
+		WeakMapMethods.set(WALK_SHAPES, node, { path: marked.path, code: setFrom(marked.keys) });
+	}
+	return resultViews(rootGate(slothlet), data, "", [undefined], null, true);
+}
+
+/**
+ * The `toJSON` the `self` proxy answers for an object root: the view route ({@link selfToJSON}) while the store's own
+ * instance reads what it gates, the plain data otherwise — the instance the frames would place is only ever asked to
+ * gate, so with nothing to gate the placement and the marking are waste on every serialization. The plain route asks
+ * the gating again when it runs: a `toJSON` grabbed while a gating window was off is decided again once the window is
+ * on, as a view held from before is. The route is decided by the `this` the held function runs on: a self proxy of
+ * any of the store's forms takes the view route; a `this` that is not one serializes as plain data.
+ * @param {object} ctx - The store active where `toJSON` is read: the one whose instance's gating `resultViews` would
+ *   consult, since the frames place the code that serializes, and that code runs in this store.
+ * @returns {function(string=): *} The `toJSON` to hand out.
+ * @internal
+ */
+function selfToJSONFor(ctx) {
+	const pm = ctx?.slothlet?.handlers?.permissionManager;
+	if (readGatingOn(pm)) return selfToJSON;
+	return function slothlet_selfToJSONPlain(key) {
+		const gates = ctx?.slothlet?.handlers?.permissionManager;
+		if (readGatingOn(gates) && isSelfToJSONProxy(this)) return Reflect.apply(selfToJSON, this, [key]);
+		const data = jsonSnapshot(this, typeof key === "string" ? key : "", [], true);
+		return data === SNAPSHOT_OMIT ? undefined : data;
+	};
 }
 
 /**
@@ -425,7 +497,7 @@ function runtimeTraps(contextManager, runtime) {
 			const value = ctx.self[prop];
 			// An object root with no `toJSON` of its own serializes as `api` does for the host, less what the reader is
 			// refused, which is left out rather than thrown for (#803).
-			if (prop === "toJSON" && value === undefined && typeof ctx.self !== "function") return selfToJSON;
+			if (prop === "toJSON" && value === undefined && typeof ctx.self !== "function") return selfToJSONFor(ctx);
 			return selfMember(prop, value, resolved);
 		},
 		ownKeys(target) {
@@ -575,6 +647,7 @@ function runtimeTraps(contextManager, runtime) {
 		},
 		runningSelf
 	);
+	selfToJSONProxy(objectSelf);
 
 	// The traps of the callable `self` (#803): a call or construction of it is one of the api root, held to the root's call
 	// rule as `self.call()` is, and it reports the root's prototype.
@@ -598,7 +671,9 @@ function runtimeTraps(contextManager, runtime) {
 	const makeCallable = () => {
 		const target = FunctionMethods.bind(function () {});
 		WeakSetMethods.add(OWN_TARGETS, target);
-		return delegateFront(target, callableTraps, runningSelf);
+		const callable = delegateFront(target, callableTraps, runningSelf);
+		selfToJSONProxy(callable);
+		return callable;
 	};
 	// The one the host's code and every file no instance owns is given: it holds nothing fixed.
 	const callableSelf = delegateFront(
@@ -606,6 +681,7 @@ function runtimeTraps(contextManager, runtime) {
 		callableTraps,
 		runningSelf
 	);
+	selfToJSONProxy(callableSelf);
 
 	// The user-provided context: what `slothlet.context.run()` / `scope()` set, read in the running call's store.
 	const context = new NativeProxy(
@@ -697,11 +773,15 @@ export function RuntimeBridgeLayer(Base) {
 					makerInstanceID = methods.nodes.makerInstanceID;
 					readOnBehalf = methods.read.onBehalf;
 					CROSSINGS = methods.membrane.CROSSINGS;
+					readGatingOn = methods.membrane.readGatingOn;
 					isSlothletValue = methods.is.slothletValue;
 					CONTEXT_HOST_VALUES = methods.rules.CONTEXT_HOST_VALUES;
 					CONTEXT_WRITERS = methods.rules.CONTEXT_WRITERS;
 					isRefusal = methods.is.refusal;
 					SNAPSHOT_OMIT = methods.values.SNAPSHOT_OMIT;
+					resultViews = methods.given.results;
+					rootGate = methods.root.gate;
+					WALK_SHAPES = methods.given.walkShapes;
 				});
 			}
 

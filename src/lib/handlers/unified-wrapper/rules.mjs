@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:44:35-08:00 (1798040675)
+ *	@Last modified time: 2026-12-24T11:57:21-08:00 (1798142241)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -92,6 +92,8 @@ const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let trustedRootOwn,
+	WALK_CODE,
+	EXTRACT_MEMBERS,
 	releaseReplacedImplRecords,
 	handedLeafFunctions,
 	frameDefiner,
@@ -1267,6 +1269,30 @@ function enforceNodeReportRead(wrapper, nodePath, callerOverride) {
 }
 
 /**
+ * Read a member of a plain holder for a walk taking a node's data, by descriptors alone: the holder's own member when
+ * it holds one, then its prototype chain's. An accessor met on the way, or a Proxy anywhere on the chain, is the
+ * module's code the walk does not run: the walk's WALK_CODE marker answers instead, and the walk reads the member
+ * through the gated read it makes as the module it runs for.
+ * @param {object|Function} holder - The plain holder read.
+ * @param {string|symbol} prop - The member read.
+ * @returns {*} The member's value, or WALK_CODE where reading it would run the module's code.
+ * @private
+ */
+function extractChainRead(holder, prop) {
+	let at = holder;
+	for (let depth = 0; depth < 64 && at !== null && (typeof at === "object" || typeof at === "function"); depth++) {
+		if (util.types.isProxy(at)) return WALK_CODE;
+		const described = Reflect.getOwnPropertyDescriptor(at, prop);
+		if (described !== undefined) {
+			if (!("value" in described)) return WALK_CODE;
+			return at[prop];
+		}
+		at = Reflect.getPrototypeOf(at);
+	}
+	return undefined;
+}
+
+/**
  * Enforce read-level permission gating for a property read off a module API path.
  *
  * Default-on whenever permissions are configured; opt out via `permissions.gating.read: false`. Gates **terminal data values** — primitives
@@ -1393,6 +1419,25 @@ function readGateDecision(
 		verdict = readGateFor(wrapper, targetPath, ceiling, ctx, operation);
 	}
 	return verdict;
+}
+
+/**
+ * Whether a member whose read runs code — a getter of its own or one the value inherits, or a member that is a
+ * module's own Proxy — is there for the reader: the read of the member's path, then the call of the object that
+ * holds it, as a node read decides a getter at the holder's own path. Nothing of the member runs before both are
+ * allowed (see the walk's `makerRead`, which asks the same two verdicts).
+ * @param {object} wrapper - The node's wrapper, or the root's gate.
+ * @param {string} key - The member's key.
+ * @param {object|string|undefined} [reader] - Who reads, when the verdict is asked for a reader named elsewhere;
+ *   resolved from the flow when none is given (an explicit `null` names no caller, as `readGateDecision` takes it).
+ * @param {{wrapper: object, reader: object}|null} [kept=null] - The access a node a module kept is making.
+ * @returns {boolean} Whether the reader may read it and call its holder.
+ * @private
+ */
+function codeReadAllowed(wrapper, key, reader, kept = null) {
+	const path = memberPathOf(wrapper, key);
+	if (!readGateDecision(wrapper, path, reader, kept, null, null, "read").allowed) return false;
+	return readGateDecision(wrapper, String(wrapper.____slothletInternal?.apiPath ?? ""), reader, kept, null, null, "call").allowed;
 }
 
 /**
@@ -2223,8 +2268,17 @@ function isPlainData(value) {
  * // rule: deny reader.** → owner.config.nested.**
  * Object.keys(self.owner.config); // ["prim", "open"], as for a denied primitive member
  */
-function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, access = null, member = undefined) {
+function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, access = null, member = undefined, ownPathAlone = false) {
 	if (readGateDecision(wrapper, targetPath, callerOverride, kept, access).allowed) return false;
+	if (ownPathAlone) {
+		// The member is the module's own Proxy: an exact deny on its own path covers the path alone (#1994), so the
+		// probe beneath it is the decision, and nothing the manager covers at the path answers for it — the same
+		// decision a result view makes for the member (see resultReadsNothingBeneathPath).
+		const probePath = `${targetPath}.${ANY_MEMBER_SEGMENT}`;
+		const beneath = readGateDecision(wrapper, probePath, callerOverride, kept, access);
+		if (beneath.allowed) return false;
+		return !wrapper.____slothlet.handlers.permissionManager.allowsBeneath(beneath.caller, targetPath, probePath);
+	}
 	// Only a member of a module's data: a folder, a file or a function is listed whatever the rules on its path say. An
 	// object written to the api after it was built is data too, and so is a plain object or array no node stands for
 	// yet, which only data holds (#826).
@@ -3222,6 +3276,7 @@ export function RulesLayer(Base) {
 		class Rules extends Base {
 			static {
 				Base.define("rules", {
+					extractChainRead,
 					FRAMEWORK_WRITES,
 					ROOT_PROXIES,
 					refuseEndedAccess,
@@ -3281,6 +3336,7 @@ export function RulesLayer(Base) {
 				Base.define("read", {
 					withAccess: readWithAccess,
 					gateDecision: readGateDecision,
+					codeReadAllowed,
 					gateFor: readGateFor,
 					onBehalf: readOnBehalf,
 					asReader: readAsReader
@@ -3289,6 +3345,8 @@ export function RulesLayer(Base) {
 				Base.define("has", { ownMember: hasOwnMember });
 				Base.linkLayer(this, (methods, registered) => {
 					isPrivateFunctionMember = methods.is.privateFunctionMember;
+					WALK_CODE = methods.views.WALK_CODE;
+					EXTRACT_MEMBERS = methods.views.EXTRACT_MEMBERS;
 					inherits = methods.values.inherits;
 					isClassInstance = methods.is.classInstance;
 					realClass = registered;
@@ -3559,7 +3617,42 @@ export function RulesLayer(Base) {
 			 * @returns {*} The member's value.
 			 * @private
 			 */
-			___readImplMember(prop, receiver) {
+			/**
+			 * The node's data for a walk inside a run: the reconstruction its own serializer builds (see
+			 * `UnifiedWrapper._extractFullImpl`), read with no gate and none of the module's code run — the private
+			 * route beside `serialize` that hands the walk the data without the view over it. A member whose read would
+			 * run the module's code (a getter, a Proxy's trap) is held in the data as the walk's WALK_CODE marker, which
+			 * the walk reads through the gated read of the module making the walk; what the walk builds, a view decides
+			 * for each reader.
+			 * @returns {object|*} The node's data, with WALK_CODE where a member is code.
+			 * @private
+			 */
+			___extractForWalk() {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
+				const wrapper = this;
+				const readMember = (holder, key) => {
+					const reader = WeakMapMethods.get(EXTRACT_MEMBERS, holder);
+					const got =
+						reader !== undefined
+							? reader(key)
+							: holder !== null && (typeof holder === "object" || typeof holder === "function")
+								? extractChainRead(holder, key)
+								: undefined;
+					// A code member rides in the data as the walk's marker: the walk that takes the data reads it as its
+					// module, and the key is marked code for the view over the shape.
+					return { value: got === WALK_CODE ? WALK_CODE : got };
+				};
+				const data = UnifiedWrapper._extractFullImpl(wrapper, readMember);
+				// _extractFullImpl re-adds reload-only metadata (____childFilePaths — absolute file paths — for lazy
+				// folder leaves) that must never reach a walk's shape.
+				if (data && typeof data === "object") {
+					delete data.____childFilePaths;
+					delete data.____childFilePathsPreMaterialize;
+				}
+				return data;
+			}
+
+			___readImplMember(prop, receiver, extract = false) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
 				const impl = wrapper.____slothletInternal.impl;
@@ -3574,21 +3667,25 @@ export function RulesLayer(Base) {
 				// through them does not re-enter this route.
 				if (outer === null) {
 					const runView = runStoredViewFor(wrapper.____slothlet, impl);
-					if (runView !== null) return runSelfDelegated(() => runView[prop]);
+					if (runView !== null) return extract ? WALK_CODE : runSelfDelegated(() => runView[prop]);
 				}
 				// A member the module's object inherits from a prototype set on it is read as the object reads it (#757).
 				const inherited = wrapper.___moduleInheritance(prop);
-				if (inherited !== null) return Reflect.get(inherited, prop, outer ?? own);
+				if (inherited !== null) return extract ? extractChainRead(inherited, prop) : Reflect.get(inherited, prop, outer ?? own);
 				// A member the node inherits from a prototype given to it is read from there, on the node, as plain JS reads it.
 				// While the node's prototype is its value's own, the value answers for what it inherits, below.
 				const prototype = prototypeGiven(wrapper) ? wrapper.___nodeInherits(prop) : undefined;
 				if (prototype !== undefined) {
+					if (extract) return prototype === null ? undefined : extractChainRead(prototype, prop);
 					return prototype === null ? undefined : Reflect.get(prototype, prop, outer ?? own);
 				}
 				const accessor = wrapper.___implAccessor(prop);
 				// A member the module's own Proxy answers is read through it (#1394). A Proxy further down the
 				// value's chain — one the module put on a class instance's prototype (#1445) — is not the node's
 				// own route: the read answers from the impl, walking the chain as plain JavaScript does.
+				// A walk taking the node's data runs no accessor and no trap of a module's own Proxy: both are the
+				// module's code, which the walk leaves to the gated read it makes as its module.
+				if (extract && accessor) return WALK_CODE;
 				if (accessor?.proxy)
 					return moduleProxyRoute(impl, prop) !== null
 						? wrapper.___runAccessor(() => (accessor.underlying ?? impl)[prop], undefined, [], true)
@@ -3602,6 +3699,7 @@ export function RulesLayer(Base) {
 				// A run's view of the object the node holds (a node of a run's own tree) is the framework's, not the module's:
 				// the receiver rides through it as through the object itself.
 				if (outer !== null && isRawRunView(impl)) return Reflect.get(impl, prop, outer);
+				if (extract) return util.types.isProxy(impl) ? WALK_CODE : extractChainRead(impl, prop);
 				return impl[prop];
 			}
 

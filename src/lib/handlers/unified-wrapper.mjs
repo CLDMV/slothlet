@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-24T11:57:23-08:00 (1798142243)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -386,6 +386,8 @@ setProxyCheck((value) => value !== null && (typeof value === "object" || typeof 
 // stand-in or the async runtime's context wrapper stands for, where the view is of one. The host's front over a run's
 // copy of a built-in (see `hostFront` in the run layer) stands for that copy.
 setCloneViewReader((value) => {
+	const allowed = resultClone(value);
+	if (allowed !== undefined) return allowed;
 	const hostCopy = HOST_FRONTS === undefined ? undefined : WeakMapMethods.get(HOST_FRONTS, value);
 	if (hostCopy !== undefined) return hostCopy;
 	const crossing = WeakMapMethods.get(CROSSINGS, value);
@@ -769,6 +771,7 @@ let isPrototypeHandle,
 	registeredWrapper,
 	isRegisteredProxy,
 	isSlothletValue,
+	resultClone,
 	FRAMEWORK_VIEW_TARGETS,
 	prototypeChain,
 	isPosition,
@@ -1332,6 +1335,7 @@ class UnifiedWrapper extends TrapsLayer(
 			registeredWrapper = methods.values.registeredWrapper;
 			isRegisteredProxy = methods.is.registeredProxy;
 			isSlothletValue = methods.is.slothletValue;
+			resultClone = methods.given.clone;
 			FRAMEWORK_VIEW_TARGETS = methods.rules.FRAMEWORK_VIEW_TARGETS;
 			isModuleProxy = methods.is.moduleProxy;
 			prototypeChain = methods.prototype.chain;
