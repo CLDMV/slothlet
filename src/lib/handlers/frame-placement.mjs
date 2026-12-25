@@ -27,6 +27,7 @@
  */
 import { segmentsOf } from "#helpers/segments";
 import { checkFrameworkScript, frameworkHashList, frameworkSourceTransformed } from "#helpers/framework-hashes";
+import { loadsInFlight } from "#helpers/loads-in-flight";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { fromQueryTag } from "#helpers/query-tag";
 import { DEFAULT_SEARCH_DEPTH, DEFAULT_SEARCH_PROPERTIES } from "#helpers/defaults";
@@ -5211,6 +5212,10 @@ function createModuleLoad(slothlet, filePath, moduleID, reload = null) {
 		},
 		filePath,
 		moduleID: moduleID ?? null,
+		// Whether the file is still being evaluated: its top level runs before its leaves exist, so code reading `self`
+		// in the load's flow meanwhile has none, even where a node from an earlier load stands for the file (#1696). The
+		// loader clears it once the load settles; what the file started runs with `self` from then on.
+		evaluating: true,
 		// The stamp this load's import was made under (a reload's), or null: tells two loads of one file apart.
 		reload: reload === null || reload === undefined ? null : String(reload),
 		// The context the instance runs in now: a reload moves it to a new ID once that ID's context is set up.
@@ -6793,14 +6798,23 @@ function runtime_importedUnder(wrapper, location) {
  * instance's loader is loading (see `Loader#loadingFile`). Its top-level code runs as its module path (S4).
  * @param {object} slothlet - The instance.
  * @param {string|null} [importer=null] - The importing file's URL, for an import being resolved as the file links.
+ * @param {boolean} [topLevel=false] - Ask whether a loading file's top level is running, whatever unmounted code it
+ *   called is innermost (see {@link runtime_topLevelLoadIn}).
+ * @param {object|null} [loader=null] - The loader to ask; null for the one the running code reads through the instance.
  * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
  * @internal
  */
-function runtime_loadingFileRunning(slothlet, importer = null) {
-	const loader = slothlet?.processors?.loader;
+function runtime_loadingFileRunning(slothlet, importer = null, topLevel = false, loader = null) {
+	loader ??= slothlet?.processors?.loader;
 	if (typeof loader?.loadingFile !== "function") return null;
 	if (importer !== null) return loader.loadingFile(toComparablePath(importer), runtime_frameModuleTag(importer));
-	for (const frame of framesOf(runtime_captureFrames(24))) {
+	const frames = runtime_captureFrames(24);
+	if (topLevel) {
+		const answer = runtime_topLevelLoadIn(loader, frames);
+		if (answer !== undefined || !frames.truncated) return answer ?? null;
+		return runtime_topLevelLoadIn(loader, runtime_captureFrames(Infinity)) ?? null;
+	}
+	for (const frame of framesOf(frames)) {
 		if ((isFrameworkPath(frame.path) && !frame.evaluated) || StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated || isForeignScript(frame)) return null;
 		const mount = runtime_frameModuleTag(frame.line);
@@ -6809,6 +6823,102 @@ function runtime_loadingFileRunning(slothlet, importer = null) {
 		);
 	}
 	return null;
+}
+
+/**
+ * The load whose file's top level the code running now belongs to, over captured frames. A leaf's code keeps its
+ * `self`, so the walk stops at it. Code of no leaf's (a file slothlet has not mounted that was handed `self`, code
+ * compiled from a string by `eval` or `Function`) acts for the code that called it, further out: a loading file, or a
+ * leaf.
+ * @param {object} loader - The loader.
+ * @param {Iterable<object>} frames - The frames, innermost first.
+ * @returns {object|null|undefined} The load, null when a leaf or a foreign script is reached first, undefined when no
+ *   frame settles it.
+ * @private
+ */
+function runtime_topLevelLoadIn(loader, frames) {
+	for (const frame of framesOf(frames)) {
+		if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:")) continue;
+		if (frame.evaluated) continue;
+		if (isForeignScript(frame)) return null;
+		// The copy the frame runs in, told by its URL: a leaf of another copy or instance of the file is no top level.
+		const load = runtime_loadOfFrame(loader, frame, runtime_frameModuleTag(frame.line));
+		if (load) return load;
+		if (runtime_isLeafFile(frame.path)) return null;
+	}
+	return undefined;
+}
+
+/**
+ * The load of a file whose own copy a frame runs in: the load of the file that imports exactly the URL the frame names.
+ * Another copy of the file, or another instance's, runs a leaf's code while this one loads, and is no load of it.
+ * @param {object} loader - The loader.
+ * @param {{path: string, location?: string|null}} frame - The frame.
+ * @param {string|null} mount - The mount the frame's location names.
+ * @returns {object|null} The load, or null.
+ * @private
+ */
+function runtime_loadOfFrame(loader, frame, mount) {
+	const loads = loader.loadsOfFile(frame.path, mount);
+	for (let index = 0; index < loads.length; index++) {
+		// A CommonJS leaf has no URL of its own: it is evaluated in one go, so its load says when.
+		if (loads[index].evaluating) return loads[index];
+		const url = loads[index].url;
+		if (url === null) continue;
+		// The path is the load's already: the query tells the copy. vitest's runner names a module by its bare path and the
+		// query, Node by the URL.
+		const at = StringMethods.indexOf(url, "?");
+		const query = at === -1 ? null : StringMethods.slice(url, at);
+		if (query === null) {
+			if (frame.location === url) return loads[index];
+		} else if (
+			(typeof frame.location === "string" && StringMethods.endsWith(frame.location, query)) ||
+			StringMethods.includes(frame.line, `${query}:`)
+		)
+			return loads[index];
+	}
+	return null;
+}
+
+/**
+ * Whether the code running now is a file's own top level while the file loads (#1696): the innermost mounted code is
+ * the copy of a file some running instance is loading (see {@link runtime_loadingFileRunning}). That code runs before
+ * the file's leaves exist, on a reload as on the first load, so it has no `self`, even where a node from an earlier load
+ * already stands at the file's path. Every loader of the instance is asked: a reload started inside the host's `run()`
+ * loads the file with the run's tree's loader, which the file's top level, running in its load's store, does not read
+ * through the instance.
+ * @returns {boolean} True when it is.
+ * @internal
+ */
+function runtime_readAtLoadingTopLevel() {
+	// No file loads anywhere: nothing's top level runs, so skip the walk over the instances and their loaders.
+	if (loadsInFlight.count === 0) return false;
+	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
+		const slothlet = WeakRefMethods.deref(ofList[ofIndex]);
+		if (!slothlet || !runtime_instanceRuns(slothlet)) continue;
+		const loaders = slothlet._loaders();
+		for (let loaderIndex = 0; loaderIndex < loaders.length; loaderIndex++) {
+			const loader = loaders[loaderIndex];
+			if (loader?.isLoading?.() !== true) continue;
+			if (runtime_loadingFileRunning(slothlet, null, true, loader) !== null) return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * Whether a file holds a leaf of any running instance.
+ * @param {string} path - The file, in comparable form.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function runtime_isLeafFile(path) {
+	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
+		const slothlet = WeakRefMethods.deref(ofList[ofIndex]);
+		const files = slothlet ? WeakMapMethods.get(LEAF_FILES, slothlet) : undefined;
+		if (files !== undefined && MapMethods.has(files, path)) return true;
+	}
+	return false;
 }
 
 /**
@@ -8739,6 +8849,7 @@ export function internals(consumer) {
 		runtime_orphanDefiner,
 		runtime_loadingFileRunning,
 		runtime_loadingHelper,
+		runtime_readAtLoadingTopLevel,
 		setApiValueCheck,
 		setHandedOutCheck,
 		setHandedArguments,
