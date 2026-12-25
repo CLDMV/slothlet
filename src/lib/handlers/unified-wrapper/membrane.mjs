@@ -655,8 +655,9 @@ function readGatingOn(pm) {
  * @private
  */
 function resultDecision(record, key, how = {}) {
-	// The root's own path is the empty string, and a member of it is named by its key alone.
-	const joined = record.path === "" ? String(key) : `${record.path}.${key}`;
+	// The root's own path is the empty string, and a member of it is named by its key alone. A symbol key names its
+	// path as its string does, as the read gate names a member's path (see memberPathOf).
+	const joined = record.path === "" ? String(key) : `${record.path}.${String(key)}`;
 	const path = how.holder === true ? record.path : how.beneath === true ? `${joined}.${ANY_MEMBER_SEGMENT}` : joined;
 	return resultDecisionPath(record, path, how);
 }
@@ -699,7 +700,7 @@ function resultDecisionPath(record, path, how = {}) {
  * @private
  */
 function resultReadsNothingBeneath(record, key, ownPathAlone = false) {
-	const joined = record.path === "" ? String(key) : `${record.path}.${key}`;
+	const joined = record.path === "" ? String(key) : `${record.path}.${String(key)}`;
 	return resultReadsNothingBeneathPath(record, joined, ownPathAlone);
 }
 
@@ -796,7 +797,10 @@ function resultInheritedAllowed(record, key) {
 function resultRefuseCall(record, key) {
 	const decision = resultDecision(record, key, { operation: "call" });
 	if (decision.allowed) return;
-	throw new record.wrapper.____SlothletError("PERMISSION_DENIED", { caller: decision.caller, target: segmentsOf(`${record.path}.${key}`) });
+	throw new record.wrapper.____SlothletError("PERMISSION_DENIED", {
+		caller: decision.caller,
+		target: segmentsOf(`${record.path}.${String(key)}`)
+	});
 }
 
 /**
