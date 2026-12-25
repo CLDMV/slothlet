@@ -3136,13 +3136,14 @@ export class AsyncContextManager {
 	 * Gated first on the O(1) answers — no call in flight anywhere, or no instance with permissions
 	 * on this manager holds, means no kept mark can ever be read. Then it reads the executing flow's
 	 * call record and asks the frames who registered the reaction (see
-	 * {@link runtime_reactionRegistrar}): the first frame past the seam decides — a frame of
-	 * slothlet's own is the machinery's (the call's wrapping and derivations, not the call's own
-	 * code), a frame of the instance's names the registrar's code, and the host's or a package's is no
-	 * one's. Only the call's own code marks the record — code the call handed out reacting inside its
-	 * flow is its definer's, so a detached hand-off that registers no reaction of its own (`void
-	 * f()`) is not marked, and the IIFE's await that is the started call's code is not the started
-	 * call's.
+	 * {@link runtime_reactionRegistrar}): the first frame past the leading run of slothlet's own and
+	 * promise-hook frames decides — a frame of slothlet's own there is the machinery's (the call's
+	 * wrapping and derivations, not the call's own code), a frame of the instance's names the
+	 * registrar's code, and the host's or a package's is no one's. The mark is then the registrar's
+	 * file matching the record's: only the call's own code marks the record — code the call handed out
+	 * reacting inside its flow is its definer's, so a detached hand-off that registers no reaction of
+	 * its own (`void f()`) is not marked, and the IIFE's await that is the started call's code is not
+	 * the started call's.
 	 * @returns {Function} The observer.
 	 * @private
 	 */
@@ -4488,40 +4489,24 @@ export class AsyncContextManager {
 			}
 		}
 		if (!dropped) return ceiling;
-		// A load's record on the chain keeps the whole ceiling: the load is not a detached hand-off — its
-		// store is the canonical one a resumed flow is carried in on (#726), and the ceiling it carries is
-		// the chain that started it, the runner's included (#2043) — so the job a module's file waited on,
-		// and a listener a file registered while it loaded, are held to the loader chain still.
+		// One walk over the record's chain, for both answers: a load's record on the chain keeps the whole
+		// ceiling — the load is not a detached hand-off, its store is the canonical one a resumed flow is
+		// carried in on (#726), and the ceiling it carries is the chain that started it, the runner's
+		// included (#2043) — and a record marked kept by the reaction observer keeps its member (see the
+		// ceiling-travel rule in the method's comment).
+		const keptWrappers = new Set();
 		for (let node = record, depth = 0; node && depth < 64; node = node.parent, depth++) {
 			if (node.topLevel === true) return ceiling;
+			if (node.kept === true && node.wrapper) SetMethods.add(keptWrappers, node.wrapper);
 		}
 		const kept = [];
 		for (let index = 0; index < members.length; index++) {
 			const member = members[index];
-			if (callInFlight(member) || this.#chainRecordKept(record, member)) listPush(kept, member);
+			if (callInFlight(member) || SetMethods.has(keptWrappers, member)) listPush(kept, member);
 		}
 		if (kept.length === 0) return undefined;
 		if (kept.length === 1) return kept[0];
 		return Reflect.apply(combineCeilings, undefined, kept);
-	}
-
-	/**
-	 * Whether a ceiling member is a chain ancestor whose own code kept a promise during its call (see
-	 * {@link AsyncContextManager#liveCeiling}): the record on the executing flow's chain that names the
-	 * member's wrapper is marked kept by the reaction observer. The same wrapper can sit on the chain more
-	 * than once (a re-entered call): any of its records marked keeps the member. A member no record on the
-	 * chain names does not qualify — today's answer holds for it.
-	 * @param {object|null} record - The executing flow's call record.
-	 * @param {object} member - The ceiling member's wrapper.
-	 * @returns {boolean} Whether the member qualifies.
-	 * @private
-	 */
-	#chainRecordKept(record, member) {
-		if (!record) return false;
-		for (let node = record, depth = 0; node && depth < 64; node = node.parent, depth++) {
-			if (node.wrapper === member && node.kept === true) return true;
-		}
-		return false;
 	}
 
 	/**

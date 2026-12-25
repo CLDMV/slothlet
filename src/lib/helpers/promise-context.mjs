@@ -561,7 +561,6 @@ function runtime_observedReaction(promise) {
  */
 function runtime_sawReaction(promise) {
 	if (promise === null || (typeof promise !== "object" && typeof promise !== "function")) return;
-	runtime_observedReaction(promise);
 	try {
 		ForeignReaction.stamp(promise);
 		const state = PromiseClassMember.of(promise);
