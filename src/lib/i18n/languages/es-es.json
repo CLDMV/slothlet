@@ -496,7 +496,7 @@
 		"PERMISSION_RULE_REASON_FIELD_ACCESSOR": "los campos de una regla deben ser propiedades de datos simples, no descriptores de acceso",
 		"PERMISSION_RULE_REASON_EFFECT_INVALID": "rule.effect debe ser 'allow' o 'deny'",
 		"PERMISSION_RULE_UNKNOWN_TARGET": "El destino de regla '{target}' no nombra nada que slothlet tenga: ningún miembro del espacio de nombres de slothlet ni ninguna capacidad integrada ({capabilities}) coincide con él, así que la regla nunca podría aplicarse.",
-		"HINT_PERMISSION_RULE_UNKNOWN_TARGET": "Comprueba la ortografía del destino frente al espacio de nombres de slothlet, o nombre una capacidad como 'capability:<name>'.",
+		"HINT_PERMISSION_RULE_UNKNOWN_TARGET": "Comprueba la ortografía del destino frente al espacio de nombres de slothlet, o nombra una capacidad como 'capability:<name>'.",
 		"PERMISSION_EVENT_RULE_REASON_EVENT_REQUIRED": "rule.event debe ser una cadena no vacía",
 		"PERMISSION_EVENT_RULE_REASON_EFFECT_INVALID": "rule.effect debe ser 'deny', 'notify' o 'allow'",
 		"PERMISSION_RULE_REASON_CONDITION_INVALID": "rule.condition debe ser un objeto plano, una función o un arreglo donde cada entrada sea un objeto plano o una función",
