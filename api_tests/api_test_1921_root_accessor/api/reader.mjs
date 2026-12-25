@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
+ *	@Last modified time: 2026-12-25T14:49:08-08:00 (1798238948)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -135,6 +135,24 @@ export function assignThroughDiag() {
 	} catch (error) {
 		return error?.code ?? "threw";
 	}
+}
+
+/**
+ * Write `acc` through `self` in a run opened in a run of the same isolation.
+ * @param {"full"|"partial"} isolation - The isolation of both runs.
+ * @returns {Promise<string>} What the write did.
+ */
+export function assignInNestedRun(isolation) {
+	const write = () => {
+		try {
+			self.acc = 5;
+			return "ran";
+		} catch (error) {
+			return error?.code ?? error?.name ?? "threw";
+		}
+	};
+	const inner = () => self.slothlet.context.scope({ context: {}, isolation, fn: write });
+	return self.slothlet.context.scope({ context: {}, isolation, fn: inner });
 }
 
 /** Ask only for the descriptions and the listings that read no value. @returns {boolean} True. */

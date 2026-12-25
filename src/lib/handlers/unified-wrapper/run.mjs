@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
+ *	@Last modified time: 2026-12-25T14:49:08-08:00 (1798238948)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6020,7 +6020,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (recorded === undefined && given() === null && !closed() && WeakMapMethods.has(RUN_OF_VIEW, real)) {
 						const held = readThroughOuter(() => Reflect.getOwnPropertyDescriptor(real, prop));
 						if (held !== undefined && !("value" in held)) {
-							if (typeof held.set !== "function") return false;
+							if (typeof held.set !== "function") {
+								// The outer run describes a root accessor without its setter to a writer the write check refuses (#1793):
+								// the write is refused by that check, as outside the run, before a missing setter answers it.
+								if (atRoot) mayWriteSetter(prop, payload);
+								return false;
+							}
 							// A write at the node's real path, as the single run's branch makes it: a reference stored at another path
 							// reaches this setter, and the rules on its own path hold.
 							const heldHolder = nodeWrapperOf(instanceNodeOf(real));
@@ -6724,7 +6729,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			if ("value" in held)
 				return held.writable === true && asUserCode(slothlet, () => Reflect.set(NO_MEMBER_HOLDER, prop, value, receiver));
-			if (typeof held.set !== "function") return false;
+			if (typeof held.set !== "function") {
+				// A root accessor described without its setter to a writer the write check refuses is refused by that check
+				// (#1793), as the write outside the run is.
+				if (atRoot && entry === undefined && !forked()) mayWriteSetter(prop, value);
+				return false;
+			}
 			if (forked()) return asUserCode(slothlet, () => Reflect.set(current(), prop, value, receiver));
 			// An accessor the run defined is the run's own, which the node holds nothing of: its setter runs on the receiver.
 			if (entry !== undefined && entry.op === "define" && !("value" in entry.descriptor)) {
