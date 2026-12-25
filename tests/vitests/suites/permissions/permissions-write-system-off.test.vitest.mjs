@@ -107,7 +107,7 @@ describe.each(CONFIGS)("writes with the permission system off (#625) — $mode /
 			const on = api.other.x.writeAt("guest.x");
 			expect(on).toEqual(every(on, "done"));
 			const ungranted = withSuppressedSlothletErrorOutputSync(() => api.other.x.writeAt("victim.v"));
-			expect(ungranted).toEqual(every(ungranted, "LOOSE_SET_NOT_OWNED"));
+			expect(ungranted).toEqual({ ...every(ungranted, "LOOSE_SET_NOT_OWNED"), defineName: "done" });
 		});
 	});
 
@@ -140,7 +140,7 @@ describe.each(CONFIGS)("writes with the permission system off (#625) — $mode /
 			expect(ungranted).toEqual(every(ungranted, "done"));
 			api.slothlet.permissions.control.mode("on");
 			const refused = withSuppressedSlothletErrorOutputSync(() => api.other.x.writeAt("victim.v"));
-			expect(refused).toEqual(every(refused, "LOOSE_SET_NOT_OWNED"));
+			expect(refused).toEqual({ ...every(refused, "LOOSE_SET_NOT_OWNED"), defineName: "done" });
 			expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("PERMISSION_DENIED");
 			const granted = api.guest.x.writeAt("victim.v");
 			expect(granted).toEqual(every(granted, "done"));

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T23:58:33-08:00 (1797839913)
+ *	@Last modified time: 2026-12-26T00:58:38-08:00 (1798246718)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -55,7 +55,7 @@ import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
-const { resolveWrapper } = unifiedWrapperInternals("lib/handlers/ownership");
+const { resolveWrapper, runCreatedOwner } = unifiedWrapperInternals("lib/handlers/ownership");
 
 /**
  * `register()`'s `source` value for a post-hoc "confirm this moduleID still owns this subtree"
@@ -84,6 +84,14 @@ const { resolveWrapper } = unifiedWrapperInternals("lib/handlers/ownership");
 // Rule 12 (F07) (O15): userAssigned overrides survive replace/reload — api-manager.mjs ~L711
 
 const REGISTRATION_SOURCE_CONFIRM = "subtree-confirm";
+
+/**
+ * The `source` of an ownership entry the registry records for a member module code created at runtime (see
+ * `ApiManager#recordCreated`), and of the record a full-isolation run keeps for one its `self` created (see
+ * `#runKept`). The one spelling of the word: every reader of it reads this constant.
+ * @type {string}
+ */
+export const CREATED_SOURCE = "created";
 
 /**
  * `register()`'s `source` value for the one call site that genuinely evaluates a fresh,
@@ -773,7 +781,7 @@ export class OwnershipManager extends ComponentBase {
 		}
 
 		// Check for conflicts
-		const currentOwner = this.getCurrentOwner(apiPath);
+		const currentOwner = this.#storedOwner(apiPath);
 		if (currentOwner && currentOwner.moduleID !== moduleID) {
 			// Handle conflict based on collision mode
 			if (collisionMode === "merge" || collisionMode === "replace" || collisionMode === "merge-replace") {
@@ -815,7 +823,10 @@ export class OwnershipManager extends ComponentBase {
 		const existingEntry = ArrayMethods.find(stack, (entry) => entry.moduleID === moduleID);
 		if (existingEntry) {
 			// Update existing entry instead of creating duplicate
-			existingEntry.source = source;
+			// A node built for a value written over a member the module created registers the member again: it is
+			// still one the module created (replacing transfers nothing), so a delete, a reload and the tree a run
+			// gets answer it as such (#1736).
+			if (existingEntry.source !== CREATED_SOURCE || source !== "initial") existingEntry.source = source;
 			existingEntry.timestamp = this.clock.now();
 			// Do not downgrade a known value to `undefined`: the same path is registered more than
 			// once for a leaf (a namespace/marker registration omits the value while the leaf's own
@@ -1347,6 +1358,37 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	getCurrentOwner(apiPath) {
+		const kept = this.#runKept(apiPath);
+		if (kept !== undefined) return kept;
+		return this.#storedOwner(apiPath);
+	}
+
+	/**
+	 * The record a full-isolation run with no tree of its own keeps for a member its `self` created or deleted (#1736),
+	 * as an entry of this registry reads: the creating module's, or null for a member the run deleted; undefined when
+	 * no run keeps one and the registry answers (see `runCreatedOwner` in `handlers/unified-wrapper/run`).
+	 * @param {string} apiPath - API path to check.
+	 * @returns {Object|null|undefined} The entry, null, or undefined.
+	 * @private
+	 */
+	#runKept(apiPath) {
+		const kept = runCreatedOwner(this.slothlet, apiPath);
+		if (kept === undefined || kept === null) return kept;
+		const value = kept.value;
+		return {
+			moduleID: kept.moduleID,
+			value: value !== null && (typeof value === "object" || typeof value === "function") ? undefined : value,
+			source: CREATED_SOURCE
+		};
+	}
+
+	/**
+	 * The current owner the registry itself holds for an API path, whatever a run keeps (see {@link getCurrentOwner}).
+	 * @param {string} apiPath - API path to check.
+	 * @returns {Object|null} Current owner entry or null.
+	 * @private
+	 */
+	#storedOwner(apiPath) {
 		const stack = MapMethods.get(this.pathToModule, apiPath);
 		if (!stack || stack.length === 0) return null;
 		// No current entry when every entry is off the api under a cross-module replace (shadowSubtree()).
@@ -1393,7 +1435,42 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	getPathHistory(apiPath) {
+		const kept = this.#runKept(apiPath);
+		if (kept !== undefined) return kept === null ? [] : [kept];
 		return MapMethods.get(this.pathToModule, apiPath) || [];
+	}
+
+	/**
+	 * The ownership history the registry itself holds for a path, whatever a run keeps for it (see
+	 * {@link OwnershipManager#getPathHistory}): a delete a full-isolation run made is replayed into the tree the run
+	 * gets while the run still holds its record, and the replay asks what the tree records, as a delete outside a run
+	 * does (#1736).
+	 * @param {string} apiPath - API path to query.
+	 * @returns {Array<Object>} Ownership history stack.
+	 * @public
+	 */
+	getStoredHistory(apiPath) {
+		return MapMethods.get(this.pathToModule, apiPath) || [];
+	}
+
+	/**
+	 * The module the registry records as having created the member at `apiPath` (ApiManager#recordCreated writes the
+	 * record): the latest entry in the member's history that is a creation. A later registration of the member — the
+	 * node a write over it builds registers it again, a reload does too — and a replace, which transfers nothing,
+	 * stand above the creation without taking it away, so the answer is the creator's whatever was written over it. A
+	 * delete forgets the record (see `ApiManager#forgetCreated`), so a member created anew by someone else answers
+	 * them.
+	 * @param {string} apiPath - The api path.
+	 * @returns {string|null} The creating module's id, or null when nothing created the member there.
+	 * @public
+	 *
+	 * @example
+	 * ownership.creatorOf("p.store.made"); // "C"
+	 */
+	creatorOf(apiPath) {
+		const history = this.getPathHistory(apiPath);
+		for (let at = history.length - 1; at >= 0; at--) if (history[at].source === CREATED_SOURCE) return history[at].moduleID;
+		return null;
 	}
 
 	/**
@@ -1451,6 +1528,8 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	getPathOwnership(apiPath) {
+		const kept = this.#runKept(apiPath);
+		if (kept !== undefined) return kept === null ? null : setFrom([kept.moduleID]);
 		const stack = MapMethods.get(this.pathToModule, apiPath);
 		if (!stack || stack.length === 0) {
 			return null;

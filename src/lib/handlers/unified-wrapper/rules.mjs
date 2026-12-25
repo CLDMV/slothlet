@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:44:35-08:00 (1798040675)
+ *	@Last modified time: 2026-12-26T00:58:38-08:00 (1798246718)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -734,31 +734,29 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		// #1483), whoever deleted it — a module or the host — as a delete at the root does: nothing is left to own,
 		// so a module no longer reads what someone else puts where its creation was, and whoever creates the member
 		// anew creates it as their own.
+		// A full-isolation run's change is kept by the run, not made on the node (see takeRunWrite): so is the record.
+		const forRun = runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper && runShared.RUN_WRITE.prop === prop;
 		if (valueOf === null) {
+			if (forRun && apiManager.createdOnly(parts)) runShared.RUN_WRITE.created = null;
 			const removed = FunctionMethods.apply(trap, undefined, args);
-			if (removed) apiManager.forgetCreated(parts);
+			if (removed && !forRun) apiManager.forgetCreated(parts);
 			return removed;
 		}
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
 		if (writer === null) return FunctionMethods.apply(trap, undefined, args);
-		// An accessor defined on the node stores no value: it is read by running its getter, which no gate checks, and
-		// nothing is created for anyone to own.
 		const stored = valueOf(args);
-		if (stored === NO_STORED_VALUE) return FunctionMethods.apply(trap, undefined, args);
+		// A definition that names no value and no accessor (`{ enumerable: false }`) holds no member to own. An
+		// accessor defined on the node stores no value, but it is a member the writer creates, so it is the
+		// writer's (#1736).
+		if (stored === NO_STORED_VALUE && !("get" in args[2] || "set" in args[2])) return FunctionMethods.apply(trap, undefined, args);
 		// The node loads first, as the trap would load it, so what it already holds is known and adopted as its own.
 		if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
 		const placed = apiManager.writeOwnerOf(parts, writer);
 		if (placed === null) return FunctionMethods.apply(trap, undefined, args);
-		const priorOwner = internal.adoptOwner;
-		internal.adoptOwner = placed.owner;
-		let written;
-		try {
-			written = FunctionMethods.apply(trap, undefined, args);
-		} finally {
-			internal.adoptOwner = priorOwner;
-		}
-		if (written && placed.created) apiManager.recordCreated(parts, placed.owner, stored);
+		if (forRun && placed.created) runShared.RUN_WRITE.created = placed.owner;
+		const written = apiManager.placeAs(wrapper, placed.owner, () => FunctionMethods.apply(trap, undefined, args));
+		if (written && placed.created && !forRun) apiManager.recordCreated(parts, placed.owner, stored);
 		return written;
 	};
 }
