@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:25:53-08:00 (1798237553)
+ *	@Last modified time: 2026-12-25T14:38:56-08:00 (1798238336)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -111,17 +111,18 @@ async function readPath(api, dotted) {
 	const ownership = resolveWrapper(at(api, dotted.split(".")[0])).____slothlet.handlers.ownership;
 	const member = at(api, dotted);
 	const value = ownership.getCurrentValue(dotted);
-	const call = (candidate) => {
+	const call = async (candidate) => {
 		try {
-			return typeof candidate === "function" ? JSON.stringify(candidate()) : candidate === undefined ? "undefined" : String(candidate);
+			if (typeof candidate === "function") return JSON.stringify(await candidate());
+			return candidate === undefined ? "undefined" : String(candidate);
 		} catch (error) {
 			return `THROWS ${error?.code ?? error?.message ?? String(error)}`;
 		}
 	};
 	return {
 		owner: ownership.getCurrentOwner(dotted)?.moduleID ?? null,
-		leaf: call(member),
-		value: call(value)
+		leaf: await call(member),
+		value: await call(value)
 	};
 }
 
@@ -274,11 +275,12 @@ let flowCount = 0;
  *   files the edit writes.
  * @param {Array<{id?: string, path?: string}>} [plan.removes] - The removes after the reloads; by id, by path plus id
  *   or by path.
- * @param {{event: string, remove: string}} [plan.listener] - A listener that removes a module on the
- *   first event of the reload.
+ * @param {{event: string, remove: string, remaining: string}} [plan.listener] - A listener that removes
+ *   a module on the first event of the reload; the fresh reference composes only the remaining module.
  * @param {string[]} plan.read - The paths the readings answer.
  * @param {string[]} [plan.walk] - The paths whose whole subtree the readings answer.
- * @returns {Promise<{actual: object, fresh: object}>} The two instances' readings.
+ * @returns {Promise<{actual: object, fresh: object, eventSeen: boolean}>} The two instances' readings
+ *   and whether the listener's event came (always false on the fresh leg).
  */
 async function flow(config, plan) {
 	const run = async (fresh) => {
@@ -286,9 +288,11 @@ async function flow(config, plan) {
 		rmSync(root, { recursive: true, force: true });
 		mkdirSync(root, { recursive: true });
 		const reloadSteps = plan.reloads ?? [];
-		// A fresh instance composes with today's files: the last version a flow's reloads write.
+		// A fresh instance composes with today's files: the last version a flow's reloads write. The
+		// fresh reference for a listener cell is an instance that only ever had the remaining module.
 		const versionOf = (id) => 1 + reloadSteps.filter((step) => step.edit === id).length;
-		for (const mod of plan.mods) {
+		const freshMods = fresh && plan.listener ? plan.mods.filter((mod) => mod.id === plan.listener.remaining) : plan.mods;
+		for (const mod of freshMods) {
 			for (const [file, text] of Object.entries(mod.make(versionOf(mod.id)))) {
 				const file_ = path.join(root, mod.id, file);
 				mkdirSync(path.dirname(file_), { recursive: true });
@@ -302,15 +306,17 @@ async function flow(config, plan) {
 			api: { collision: { override: true } }
 		});
 		try {
-			for (const mod of plan.mods) {
+			for (const mod of freshMods) {
 				await api.slothlet.api.add(mod.mount, path.join(root, mod.id), {
 					id: mod.id,
 					...(mod.mode ? { collision: { mode: mod.mode } } : {})
 				});
 			}
 			let listenerRemove = null;
+			let eventSeen = false;
 			if (plan.listener && !fresh) {
 				api.slothlet.lifecycle.on(plan.listener.event, () => {
+					eventSeen = true;
 					listenerRemove ??= api.slothlet.api.remove(plan.listener.remove).then(
 						() => "removed",
 						(error) => `REFUSED ${error?.code ?? error?.message}`
@@ -329,7 +335,8 @@ async function flow(config, plan) {
 					await api.slothlet.api.reload(step.path ?? step.id);
 				}
 			}
-			const removes = fresh && plan.listener ? [...(plan.removes ?? []), { id: plan.listener.remove }] : (plan.removes ?? []);
+			// The fresh reference for a listener cell is an instance that only ever had the remaining module.
+			const removes = fresh && plan.listener ? [] : (plan.removes ?? []);
 			for (const step of removes) {
 				if (listenerRemove !== null) await listenerRemove;
 				if (step.path && step.id) await api.slothlet.api.remove(step.path, step.id);
@@ -353,7 +360,7 @@ async function flow(config, plan) {
 				walked.sort();
 				for (const dotted of walked) readings[dotted] = await readPath(api, dotted);
 			}
-			return readings;
+			return { ...readings, eventSeen };
 		} finally {
 			await api.shutdown();
 			rmSync(root, { recursive: true, force: true });
@@ -393,8 +400,11 @@ describe.each(CONFIGS)("$name flows", ({ config }) => {
 					read: ["plugins.x", "plugins.x.main"]
 				};
 				const { actual, fresh } = await flow(config, plan);
-				if (JSON.stringify(actual) !== JSON.stringify(fresh))
-					problems.push(`${what}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
+				if (JSON.stringify(actual) !== JSON.stringify(fresh)) {
+					// eslint-disable-next-line no-console
+					console.log(`MISMATCH ${what}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
+					problems.push(what);
+				}
 			}
 		}
 		expect(problems, `group 1, ${mode}`).toEqual([]);
@@ -432,6 +442,7 @@ describe.each(CONFIGS)("$name flows", ({ config }) => {
 
 	// 3. A reload by path over two modules sharing shared/who, the reload written into one of them.
 	it.each(FLOW_MODES)("group 3 — %s: reload(features) over two modules sharing shared/who", async (mode) => {
+		const problems = [];
 		const plan = {
 			mods: [
 				{ id: "extra", mount: "features", make: sharer("extra") },
@@ -441,32 +452,54 @@ describe.each(CONFIGS)("$name flows", ({ config }) => {
 			read: ["features", "features.shared.who", "features.extra", "features.core2"]
 		};
 		const { actual, fresh } = await flow(config, plan);
-		expect(actual, `reload by path, ${mode}`).toEqual(fresh);
+		if (JSON.stringify(actual) !== JSON.stringify(fresh)) {
+			// eslint-disable-next-line no-console
+			console.log(`MISMATCH reload by path, ${mode}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
+			problems.push("reload by path");
+		}
+		expect(problems, `group 3, ${mode}`).toEqual([]);
 	});
 
-	// 4. A remove called from a listener during a reload, against an instance that makes the same adds
-	//    and the same remove with no reload.
+	// 4. A remove called from a listener during a reload, against an instance that only ever had the
+	//    remaining module — the agreed reference for a removal. Both adds carry the collision mode, as
+	//    the probe the trial measured did. A cell whose event never came has nothing to compare — the
+	//    fresh instance would remove where the listener's instance removed nothing — so it is left out
+	//    by name, and the count of the compared cells is asserted so the group cannot go empty.
 	it.each(FLOW_MODES)("group 4 — %s: a listener removes a module during a reload", async (mode) => {
 		const problems = [];
+		const skipped = [];
+		let compared = 0;
 		for (const reload of ["a", "b"]) {
 			for (const remove of ["a", "b"]) {
 				for (const event of ["impl:created", "impl:changed"]) {
 					const what = `listener remove(${remove}) on ${event} during reload(${reload})`;
+					const remaining = remove === "a" ? "b" : "a";
 					const plan = {
 						mods: [
-							{ id: "a", mount: "plugins", make: pair("a") },
+							{ id: "a", mount: "plugins", mode, make: pair("a") },
 							{ id: "b", mount: "plugins", mode, make: pair("b") }
 						],
 						reloads: [{ id: reload, edit: reload }],
-						listener: { event, remove },
+						listener: { event, remove, remaining },
 						read: ["plugins.x", "plugins.onlya", "plugins.onlyb"]
 					};
-					const { actual, fresh } = await flow(config, plan);
-					if (JSON.stringify(actual) !== JSON.stringify(fresh))
-						problems.push(`${what}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
+					const { actual, fresh, eventSeen } = await flow(config, plan);
+					if (!eventSeen) {
+						skipped.push(what);
+						continue;
+					}
+					compared++;
+					if (JSON.stringify(actual) !== JSON.stringify(fresh)) {
+						// eslint-disable-next-line no-console
+						console.log(`MISMATCH ${what}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
+						problems.push(what);
+					}
 				}
 			}
 		}
+		// eslint-disable-next-line no-console
+		if (skipped.length > 0) console.log(`group 4, ${mode}: left out, no event — ${skipped.join("; ")}`);
+		expect(compared, `group 4, ${mode}: cells compared`).toBeGreaterThan(0);
 		expect(problems, `group 4, ${mode}`).toEqual([]);
 	});
 
@@ -498,7 +531,9 @@ describe.each(CONFIGS)("$name flows", ({ config }) => {
 					for (const key of Object.keys(actual))
 						if (JSON.stringify(actual[key]) !== JSON.stringify(fresh[key]))
 							diff.push(`${key}: actual ${JSON.stringify(actual[key])} fresh ${JSON.stringify(fresh[key])}`);
-					problems.push(`${what}: ${diff.join(" | ") || "absent keys"}`);
+					// eslint-disable-next-line no-console
+					console.log(`MISMATCH ${what}: ${diff.join(" | ") || "absent keys"}`);
+					problems.push(what);
 				}
 			}
 		}
@@ -521,8 +556,11 @@ describe.each(CONFIGS)("$name flows", ({ config }) => {
 					read: ["plugins.x", "plugins.x.main"]
 				};
 				const { actual, fresh } = await flow(config, plan);
-				if (JSON.stringify(actual) !== JSON.stringify(fresh))
-					problems.push(`${what}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
+				if (JSON.stringify(actual) !== JSON.stringify(fresh)) {
+					// eslint-disable-next-line no-console
+					console.log(`MISMATCH ${what}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
+					problems.push(what);
+				}
 			}
 		}
 		expect(problems, `group 6, ${mode}`).toEqual([]);
