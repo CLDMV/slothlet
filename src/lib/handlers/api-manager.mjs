@@ -3682,6 +3682,9 @@ export class ApiManager extends ComponentBase {
 			// the stack again for every member it describes.
 			const value = readApiMember(parent, key);
 			if (holdsHidden(value)) break;
+			// Nor is a node another module's function or value is put back on by this removal or a later one (#2196).
+			const path = ArrayMethods.join(copyList(parts, 0, i + 1), ".");
+			if (fromApiRoot && this.slothlet.handlers.ownership?.holdsCovered(path, resolveWrapper(value))) break;
 			// A callable node is a leaf value a module composed, not a container: a function another module's
 			// folder merged under holds those members until that module's removal takes them, and emptied of
 			// them it is still the creating module's function (#596) — pruning it as an "empty" ancestor would
@@ -3695,7 +3698,7 @@ export class ApiManager extends ComponentBase {
 				frameworkWrite(parent, () => Reflect.deleteProperty(parent, key));
 				// Pruned from the api, so nobody owns it any more: the owner of a path is whoever's value is live there.
 				if (root === this.slothlet.api) {
-					this.slothlet.handlers.ownership.forgetPath(ArrayMethods.join(copyList(parts, 0, i + 1), "."));
+					this.slothlet.handlers.ownership.forgetPath(path);
 				}
 			}
 		}
