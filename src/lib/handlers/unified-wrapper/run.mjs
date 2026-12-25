@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-25T04:11:28-08:00 (1798200688)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1669,6 +1669,28 @@ function noteHandedBuiltin(slothlet, value) {
 	if (record === null) return;
 	if (record.handedBuiltins === null || record.handedBuiltins === undefined) record.handedBuiltins = new Set();
 	SetMethods.add(record.handedBuiltins, value);
+}
+
+/**
+ * Note the objects a call made through the api hands in, for the runs open while it is made (see {@link noteHandedIn}):
+ * a module that keeps or returns one of them reads it back as itself, so a write made through it is the caller's own
+ * (#1368), as a call through a run's view already holds its arguments. The usual request shape: the host passes an
+ * object to one module, a second module reads it back through `self` and writes to it — the write reaches the host's
+ * object, as it does outside a run and as plain JavaScript does. A hand-in inside a run is the whole chain's: it is
+ * noted into every run open at the call, not only the innermost one, so an enclosing run reads the object back as
+ * itself too — a module's own object handed to a leaf from inside a nested run included. Module state is not
+ * run-snapshotted, so without the note such a write from an enclosing run was silently lost, the same class of loss
+ * the note fixes.
+ * @param {object} slothlet - The instance.
+ * @param {ArrayLike<*>} args - The call's arguments.
+ * @returns {void}
+ * @private
+ */
+function noteRunHandIn(slothlet, args) {
+	const record = runningRecord(slothlet);
+	if (record === null) return;
+	// noteHandedIn itself skips a closed or missing snapshot, so the walk needs no guard of its own.
+	for (let snap = record.snap; snap !== null; snap = snap.parent) noteHandedIn(snap, args);
 }
 
 /**
@@ -8197,6 +8219,7 @@ export function RunLayer(Base) {
 					inRunTree,
 					ownRunTreeArray,
 					markRunTreeHeld,
+					noteRunHandIn,
 					treeHides: runTreeHides,
 					asMaker: runAsMaker,
 					runningLeafOf,
