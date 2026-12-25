@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T09:00:00-08:00 (1798218000)
+ *	@Last modified time: 2026-12-25T14:49:08-08:00 (1798238948)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -138,6 +138,12 @@ describe.each(getMatrixConfigs({}))("a root accessor through the api of diag.api
 		expect(await api.reader.halvesOf("kept")).toEqual(await api.reader.halvesOf("self"));
 		expect(await api.reader.listingOf("kept")).toEqual(await api.reader.listingOf("self"));
 		expect(ran).toEqual({ get: 0, set: 0 });
+	});
+
+	it.each(["full", "partial"])("a refused write in a %s run nested in another answers the write check's code", async (isolation) => {
+		await load(readerRules("acc:write"));
+		expect(await api.reader.assignInNestedRun(isolation)).toBe("PERMISSION_DENIED");
+		expect(ran.set).toBe(0);
 	});
 
 	it.each(["full", "partial"])("in a %s run the api of diag.api() still refuses", async (isolation) => {
