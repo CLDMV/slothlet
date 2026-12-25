@@ -1510,6 +1510,35 @@ function enforceCodeMember(wrapper, value, kept = null) {
 }
 
 /**
+ * No options: an object that inherits nothing.
+ * @private
+ */
+const NO_OPTIONS = Objects.freeze({ __proto__: null });
+
+/**
+ * Refuse a reader a member's value it may not read: the one check of a value about to be handed out under a name. Data is
+ * decided as a read of the member's path, the module's code as a call of the node holding it; a value that is both (a
+ * `Map` holding functions) is decided as both, and one that is neither is handed out.
+ * @param {object} gate - The node's wrapper, or the api root's stand-in for the gate (see {@link rootGate}).
+ * @param {string|symbol} prop - The member's key.
+ * @param {*} value - The value about to be handed out.
+ * @param {object} [options] - What the caller knows of the member; an object without a prototype, so nothing module code
+ *   puts on `Object.prototype` switches a check off.
+ * @param {{wrapper: object, reader: object}|null} [options.kept=null] - The access a node a module kept is making (see
+ *   {@link resolveEnforcedCaller}).
+ * @param {boolean} [options.data=true] - Whether the holder holds the value as a member of its own, which data is
+ *   decided for: one it inherits is the language's.
+ * @param {boolean} [options.code=true] - Whether the holder is a function, whose members hold its code.
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED when the reader may not read the value.
+ * @private
+ */
+function enforceMemberRead(gate, prop, value, { kept = null, data = true, code = true } = NO_OPTIONS) {
+	if (data) enforceRead(gate, prop, value, undefined, kept);
+	if (code) enforceCodeMember(gate, behindPinnedCode(value), kept);
+}
+
+/**
  * What a frozen function node or function root holds fixed for a member holding the module's code (its `prototype`, a
  * static method): a stand-in for the value, every use of which is checked as a call of the node, for whoever makes it.
  * A frozen object must describe each member it holds as it holds it, to every reader, so `Object.keys`, `for…in` and
@@ -3249,6 +3278,7 @@ export function RulesLayer(Base) {
 					enforceNodeReportRead,
 					enforceRead,
 					enforceCodeMember,
+					enforceMemberRead,
 					pinnedCodeMember,
 					onImpl,
 					noteInstanceSource,
@@ -3676,10 +3706,9 @@ export function RulesLayer(Base) {
 				const wrapper = this;
 				const impl = wrapper.____slothletInternal.impl;
 				const isMember = Arrays.isArray(impl) ? isArrayMember(impl, prop) : hasOwnMember(wrapper, prop);
-				if (isMember) enforceRead(wrapper, prop, value, undefined, kept);
 				// A frozen function node holds its function's own members on its shell — a static method, its `prototype` — and
 				// hands them out from there: the module's code among them is checked as a call of the node, as when unfrozen (#632).
-				if (functionOf(impl) !== null) enforceCodeMember(wrapper, behindPinnedCode(value), kept);
+				enforceMemberRead(wrapper, prop, value, { __proto__: null, kept, data: isMember, code: functionOf(impl) !== null });
 			}
 
 			/**

@@ -80,6 +80,7 @@ import { internals as callerPinningInternals } from "#helpers/caller-pinning";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
 import { internals as asyncResourceInternals } from "#helpers/async-resource-context";
 import { absorbsFrameworkName, isFrameworkInternal } from "#handlers/framework-internals";
+import { refusedDescription } from "#helpers/described-member";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -4030,10 +4031,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			// A member the reader may not read is absent from an open view, as it is in a call. A closed view must
 			// describe every member it holds: one it may still change is described with its value withheld, as the
 			// node describes it in a call; only a fixed value, which must be reported as it is, is refused.
-			const held = Reflect.getOwnPropertyDescriptor(shadow, prop);
-			if (Reflect.isExtensible(shadow) && !(held && !held.configurable)) return undefined;
-			if (held && "value" in held && (held.writable || held.configurable)) return { __proto__: null, ...held, value: undefined };
-			throw error;
+			return refusedDescription(shadow, prop, error);
 		}
 	};
 

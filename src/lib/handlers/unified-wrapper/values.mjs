@@ -2933,12 +2933,10 @@ function answersWithModuleCode(value) {
  * @param {object|null} [access=null] - The access the read is part of (see {@link beginAccess}).
  * @param {boolean} [listing=false] - Whether the key is being listed (`ownKeys`): a getter is withheld from a listing
  *   too, while its description is still given.
- * @param {PropertyDescriptor|null} [held=null] - A description judged in place of the one the node holds: the value a
- *   reader is about to be handed under the key, where that is not the one held now.
  * @returns {boolean} True when the key must be withheld.
  * @private
  */
-function isReadRedacted(wrapper, prop, kept = null, access = null, listing = false, held = null) {
+function isReadRedacted(wrapper, prop, kept = null, access = null, listing = false) {
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
 	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return false;
 	// A function's own `name` and `length` are never withheld (see isBuiltinFunctionMember).
@@ -2949,7 +2947,6 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// and is gated at its parent instead — so the arm exists for a shape this path is not handed.
 	/* v8 ignore next 2 */
 	const desc =
-		held ??
 		(impl && (typeof impl === "object" || typeof impl === "function") ? Objects.getOwnPropertyDescriptor(impl, prop) : undefined) ??
 		Objects.getOwnPropertyDescriptor(wrapper, prop);
 	if (!desc) return false;

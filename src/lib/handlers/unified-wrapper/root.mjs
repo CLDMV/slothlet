@@ -93,7 +93,7 @@ let trustedRootOwn,
 	noteInstanceChange,
 	enforceRead,
 	isTerminalData,
-	enforceCodeMember,
+	enforceMemberRead,
 	isCodeMemberWithheld,
 	GIVEN_VIEWS,
 	PINNED_CODE_MEMBERS,
@@ -584,18 +584,20 @@ function rootInvoker(slothlet, prop, value) {
 
 /**
  * One of the root function's own answers, handed to whoever reads it, held by the root now or when a run started: its
- * `prototype` and `toString` hold its code and are checked as a call of the root, and the `prototype` is handed out as
- * a function node hands its own.
+ * `prototype` and `toString` hold its code and are checked as a call of the root, data put there is checked as a read of
+ * the member (#2438), and the `prototype` is handed out as a function node hands its own.
  * @param {object} slothlet - The instance.
  * @param {string} prop - The member's key.
  * @param {*} value - What the function holds under it.
+ * @param {PropertyDescriptor|undefined} held - The root's own descriptor of it, undefined for one it inherits.
  * @returns {*} What the read answers.
- * @throws {SlothletError} PERMISSION_DENIED when the reader may not call the root.
+ * @throws {SlothletError} PERMISSION_DENIED when the reader may not read it.
  * @internal
  */
-function rootFunctionAnswer(slothlet, prop, value) {
+function rootFunctionAnswer(slothlet, prop, value, held) {
 	const gate = rootGate(slothlet);
-	if (prop !== "name" && prop !== "length") enforceCodeMember(gate, value);
+	if (prop !== "name" && prop !== "length")
+		enforceMemberRead(gate, prop, value, { __proto__: null, data: held !== undefined && "value" in held });
 	return prop === "prototype" ? prototypeForReader(gate, value, "prototype") : value;
 }
 
@@ -632,7 +634,8 @@ function rootMemberRead(slothlet, prop, value) {
 	// The root function's own answers, where the root holds no member by the name: its `prototype` and `toString` hold
 	// its code and are checked as a call of the root, and its `name` and `length` are read without a check, as a
 	// function node answers each of them (see isBuiltinFunctionMember).
-	if (isRootFunctionAnswer(slothlet, prop)) return rootFunctionAnswer(slothlet, prop, value);
+	if (isRootFunctionAnswer(slothlet, prop))
+		return rootFunctionAnswer(slothlet, prop, value, Objects.getOwnPropertyDescriptor(slothlet.api, prop));
 	// The root function's `call`, `apply` and `bind` call the root through its check, as a function node's call the node.
 	if (typeof value === "function") {
 		const invoker = rootInvoker(slothlet, prop, value);
@@ -706,22 +709,6 @@ function rootMemberDescriptor(slothlet, prop, descriptor) {
 function rootWithheld(slothlet, prop) {
 	const held = slothlet.api ? Objects.getOwnPropertyDescriptor(slothlet.api, prop) : undefined;
 	return held !== undefined && rootMemberDescriptor(slothlet, prop, held) === undefined;
-}
-
-/**
- * The value a description of the root function's `prototype` hands the reader: the one its own read gave, less data the
- * reader may not read, which a description leaves out as the root's does (#1739). The value judged is the one going
- * out, which in a run is the one the run started on.
- * @param {object} slothlet - The instance.
- * @param {*} value - What the reader's read of the `prototype` answered.
- * @returns {*} The value, or `undefined` when it is withheld.
- * @internal
- */
-function rootPrototypeDescribed(slothlet, value) {
-	if (value === undefined) return value;
-	// Judged behind the view the reader is handed, as a read of the member judges it (see rootMemberRead).
-	const judged = { __proto__: null, value: unwrapSelfView(value) };
-	return isReadRedacted(rootGate(slothlet), "prototype", null, null, false, judged) ? undefined : value;
 }
 
 /**
@@ -1900,7 +1887,6 @@ export function RootLayer(Base) {
 					pinsAsCode,
 					gate: rootGate,
 					functionAnswer: rootFunctionAnswer,
-					prototypeDescribed: rootPrototypeDescribed,
 					fileOf: rootFileOf,
 					noteRootFile,
 					proxy: rootProxy,
@@ -1929,7 +1915,7 @@ export function RootLayer(Base) {
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					ROOT_PROXIES = methods.rules.ROOT_PROXIES;
 					assertRootChange = methods.rules.assertRootChange;
-					enforceCodeMember = methods.rules.enforceCodeMember;
+					enforceMemberRead = methods.rules.enforceMemberRead;
 					enforceRead = methods.rules.enforceRead;
 					memberHoldsCode = methods.rules.memberHoldsCode;
 					pinnedCodeMember = methods.rules.pinnedCodeMember;

@@ -193,7 +193,7 @@ const selfTraps = {
 		// instance, from the first description, and is described so (#1656). Its value is never read from the target. The
 		// form the host's code shares is never given one, and a class root's `prototype` is described as a class node's is.
 		if (prop === "prototype" && holdsSelfPrototypeFixed(target)) {
-			const described = describeFixedPrototype(target, desc, isFixedPrototype(desc));
+			const described = describeFixedPrototype(target, isFixedPrototype(desc), () => desc?.value);
 			if (described !== null) return described;
 		}
 		// If the property exists, return a descriptor that's always configurable
