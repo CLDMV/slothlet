@@ -92,6 +92,11 @@ export function descriptorHalf() {
 	return descriptorHalfOf(self);
 }
 
+/** Describe the accessor through `self`, once. @returns {boolean} Whether the root holds it. */
+export function hasOwnAcc() {
+	return Object.hasOwn(self, "acc");
+}
+
 /** The `api` this module was last handed by `diag.api()`, kept so it can be read after the root changes. */
 let keptApi = null;
 
