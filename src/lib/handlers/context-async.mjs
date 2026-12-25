@@ -112,7 +112,10 @@ const trustedRootOwn = trustedRootInternals("lib/handlers/context-async");
  * hand-off's, `void f()`) — must not hold the code resuming in it to that call: the write (or read) the resumed
  * code makes is asked of its own definer's rules and ownership alone, as the live runtime asks a ceiling writer
  * whose await the write resumed past (#2195, #1810). A call still in flight keeps its ceiling: the code resuming
- * in its store is carried in on it (#726).
+ * in its store is carried in on it (#726). A returned promise that never settles keeps its call counted, and a
+ * synchronous leaf that returns a promise it did not make keeps its count until that promise settles: a call is
+ * counted while what it handed back is unsettled, so one hung call keeps every later detached hand-off's ceiling
+ * for that wrapper — the conservative side of the question, the ceiling kept.
  * @type {WeakMap<object, number>}
  * @private
  */
@@ -149,6 +152,24 @@ function callLands(wrapper) {
  */
 function callInFlight(wrapper) {
 	return wrapper != null && (WeakMapMethods.get(CALLS_IN_FLIGHT, wrapper) ?? 0) !== 0;
+}
+
+/**
+ * The one-shot lander of a call's flight (see {@link CALLS_IN_FLIGHT}): the first run lands the call, the rest do
+ * nothing — the synchronous paths land at the return, the promise paths at the settle, and a throw lands through
+ * the catch after a synchronous return already has.
+ * @param {object|null} wrapper - The counted wrapper, or null for an entry that took no flight.
+ * @returns {function(): void} The lander.
+ * @private
+ */
+function landedOnce(wrapper) {
+	let left = false;
+	return () => {
+		if (!left) {
+			left = true;
+			callLands(wrapper);
+		}
+	};
 }
 
 /**
@@ -3289,9 +3310,10 @@ export class AsyncContextManager {
 		let receiver = null;
 		// The code a module caller handed this call, as it holds it: what of it comes back is its own value (#1026).
 		let held = null;
-		// The call counts as in flight from here (#2195): it leaves at its synchronous return or its returned
-		// promise's settle.
-		if (currentWrapper && !asHost) callTakesFlight(currentWrapper);
+		// The wrapper whose call counts as in flight (#2195), taken once: the entry lands exactly what it took
+		// flight. A store spread from the base carries the ambient call's wrapper on it, and landing that one
+		// would ground a live call's count — the entry took none.
+		const flight = currentWrapper && !asHost ? currentWrapper : null;
 		if (asHost) {
 			// Pinned to "no module caller": the flow runs as the host, not as whichever module is ambient.
 			executionStore.callerWrapper = null;
@@ -3356,14 +3378,10 @@ export class AsyncContextManager {
 		if (isActiveOurInstance) {
 			// Already in correct context - use a child ALS context so currentWrapper/callerWrapper propagate correctly
 			return this.als.run(executionStore, () => {
-				// The call leaves flight at its synchronous return or its returned promise's settle (#2195).
-				let leftFlight = false;
-				const land = () => {
-					if (!leftFlight) {
-						leftFlight = true;
-						callLands(executionStore.currentWrapper);
-					}
-				};
+				// The call is in flight from here (#2195) and leaves it at its synchronous return, its returned
+				// promise's settle, or the throw it makes.
+				const land = landedOnce(flight);
+				callTakesFlight(flight);
 				try {
 					const result =
 						currentWrapper && !asHost ? enterCall(currentWrapper, fn, thisArg, args) : FunctionMethods.apply(fn, thisArg, args);
@@ -3423,14 +3441,10 @@ export class AsyncContextManager {
 
 		// Not in context or switching instance - create new ALS context
 		return this.als.run(executionStore, () => {
-			// The call leaves flight at its synchronous return or its returned promise's settle (#2195).
-			let leftFlight = false;
-			const land = () => {
-				if (!leftFlight) {
-					leftFlight = true;
-					callLands(executionStore.currentWrapper);
-				}
-			};
+			// The call is in flight from here (#2195) and leaves it at its synchronous return, its returned
+			// promise's settle, or the throw it makes.
+			const land = landedOnce(flight);
+			callTakesFlight(flight);
 			try {
 				const result = currentWrapper && !asHost ? enterCall(currentWrapper, fn, thisArg, args) : FunctionMethods.apply(fn, thisArg, args);
 				// Wrap class instances to preserve context. For an async leaf the synchronous
@@ -4351,15 +4365,23 @@ export class AsyncContextManager {
 	 * parent: the continuation it started runs in the store that call left behind, but the call is not carrying
 	 * it any more, so the resumed code is asked of its own definer's rules and ownership alone (#2195, #1810).
 	 * A call still in flight keeps its ceiling member: the code resuming in its store is carried in on it (#726).
-	 * Only a run with the permission system on is decided here; with it off nothing is checked, and the identity
-	 * answers as it did.
+	 *
+	 * The filter reaches the supplier's answer — the identity a resumed flow is read through. The record's own
+	 * ceiling, a scope's seeded one and a snapshot replay's keep their point-in-time captures as they are (#597):
+	 * a replay holds what the flow it reproduces was held to, whoever has settled since. The permission system of
+	 * the instance the ceiling's calls belong to decides whether the question is asked at all — with it off
+	 * nothing is checked, and the identity answers as it did; the members carry their instance (#597).
 	 * @param {object|ReadonlyArray<object>|null|undefined} ceiling - The ceiling the supplier answer carries.
 	 * @returns {object|ReadonlyArray<object>|null|undefined} The ceiling with the finished calls taken out.
 	 * @private
 	 */
 	#liveCeiling(ceiling) {
-		if (ceiling == null || this.#permissionInstances === 0) return ceiling;
+		if (ceiling == null) return ceiling;
 		const members = ceilingMembers(ceiling);
+		// The instance's own permission system, read off the calls themselves — the manager runs several
+		// instances, and one's mode must not decide another's identity.
+		const slothlet = members[0]?.____slothlet;
+		if (slothlet?.handlers?.permissionManager?.isEnabled?.() !== true) return ceiling;
 		let dropped = false;
 		const kept = [];
 		for (let index = 0; index < members.length; index++) {
