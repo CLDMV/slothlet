@@ -120,6 +120,23 @@ describe.each(getMatrixConfigs({}))("a root accessor through the api of diag.api
 		expect(denied.filter((target) => target.startsWith("acc"))).toEqual(["acc:write"]);
 	});
 
+	it("one description on an open root decides each half once", async () => {
+		let asked = 0;
+		const condition = () => {
+			asked++;
+			return true;
+		};
+		await load([
+			{ caller: "reader.**", target: "**", effect: "allow" },
+			{ caller: "reader.**", target: "acc", effect: "deny", condition }
+		]);
+		asked = 0;
+		await api.reader.hasOwnAcc();
+		// Once for the getter, and once for the setter: `reader` is of the base module, which owns the root, so its write
+		// is held to the read of the member, and the rule that takes the read away refuses the write too.
+		expect(asked).toBe(2);
+	});
+
 	it("a reader refused the read lists the member of a sealed root without announcing anything", async () => {
 		await load(readerRules("acc"), (held) => Object.seal(held));
 		const denied = [];
