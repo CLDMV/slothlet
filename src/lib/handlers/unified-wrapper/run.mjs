@@ -29,7 +29,14 @@ import { ____noteJsonWalkRead } from "#helpers/json-walk-reads";
 import { handOn, markPromiseView, ownReaction, ownThen } from "#helpers/promise-context";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
-import { completeDefinition, isCompositionLayer, layerMethodOriginal, layerUnderlying, refusesMemberWrite } from "#helpers/composition";
+import {
+	completeDefinition,
+	isCompositionLayer,
+	layerMethodOriginal,
+	layerUnderlying,
+	refusesMemberWrite,
+	takesDefinition
+} from "#helpers/composition";
 import { isFrameworkMemberName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { absorbsFrameworkName, internals as frameworkInternalsInternals, isFrameworkInternal } from "#handlers/framework-internals";
 import { failureRecord, rememberFailure, rememberedFailure, unwrapThrown } from "#handlers/hook-manager";
@@ -1451,6 +1458,14 @@ function instanceNodeOf(real) {
  * @private
  */
 const VIEW_RECORDERS = new WeakMap();
+
+/**
+ * Each view → how a run opened in its run makes a change through it, `change(op, prop, payload)`, and whether its run holds a
+ * member fixed, `fixes(prop)`, which the view's own descriptor cannot say: a proxy reports a member fixed only when its target is.
+ * @type {WeakMap<object, {change: Function, fixes: Function}>}
+ * @private
+ */
+const VIEW_CHANGES = new WeakMap();
 
 treeBorrow.borrow = (view, keys) => WeakMapMethods.get(RUN_OF_VIEW, view).borrow(keys);
 treeBorrow.answers = borrowAnswersAsItself;
@@ -4270,14 +4285,6 @@ const RUN_PATH_SEPARATOR = "\u0001";
 const RUN_FRAMEWORK_ROOTS = setFrom(["slothlet", "shutdown", "destroy"]);
 
 /**
- * The fields of a property descriptor, in the order a definition through a run's view of the framework's namespace
- * applies them.
- * @type {string[]}
- * @private
- */
-const RUN_DESCRIPTOR_FIELDS = ["value", "writable", "get", "set", "enumerable", "configurable"];
-
-/**
  * The record of the run whose view of a node is passing a change on to the view it reads through (an outer run's view),
  * while it does: the change is kept by the inner run (see {@link makeRunSelf}).
  * @type {function(object): boolean|null}
@@ -5115,6 +5122,25 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			MapMethods.set(run.entries, key, members);
 		}
 		const entry = { __proto__: null, ...change, parts, prop, tick: ++RUN_CHANGE_TICK };
+		if (change.op === "set") {
+			// A write keeps the member the shape it held (#2057): a write changes a member's value, never its shape, so
+			// the record carries the shape a later definition completes from — the shape the view showed the write, when
+			// it shows one, else the shape the member's record held. A member the write made alone takes the shape a
+			// fresh one a write makes is, and one a deleted one comes back to as well.
+			if (change.enumerable === undefined || change.configurable === undefined) {
+				const previous = MapMethods.get(members, prop);
+				const held =
+					previous === undefined || previous.op === "delete"
+						? null
+						: previous.op === "set"
+							? previous
+							: previous.descriptor !== null && typeof previous.descriptor === "object"
+								? previous.descriptor
+								: null;
+				entry.enumerable = held === null ? true : held.enumerable === true;
+				entry.configurable = held === null ? true : held.configurable === true;
+			}
+		}
 		// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
 		if (snap !== null) beforeChange(snap, members, shallowCopy);
 		MapMethods.set(members, prop, entry);
@@ -6305,7 +6331,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (fixed === undefined) return;
 			if (!fixed.configurable) {
 				// The content holds the member fixed: its value moves with the change, its attributes stay the content's.
-				if ("value" in fixed) Reflect.defineProperty(shell, prop, { __proto__: null, ...fixed, value: readMember(prop, view) });
+				// One the run made read-only is read-only from then on, as on a closed object.
+				const held = own(prop);
+				const writable = fixed.writable === true && !(held !== undefined && held.op === "define" && held.descriptor.writable === false);
+				if ("value" in fixed) Reflect.defineProperty(shell, prop, { __proto__: null, ...fixed, value: readMember(prop, view), writable });
 				return;
 			}
 			const entry = own(prop);
@@ -6315,7 +6344,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					: entry.op === "define"
 						? { __proto__: null, ...entry.descriptor }
 						: entry.op === "set"
-							? { __proto__: null, value: entry.value, writable: true, enumerable: true, configurable: true }
+							? { __proto__: null, value: entry.value, writable: true, enumerable: entry.enumerable ?? true, configurable: true }
 							: undefined;
 			if (described === undefined) return;
 			if ("value" in described) described.value = readMember(prop, view);
@@ -6337,52 +6366,95 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 		};
 		/**
-		 * Hold a member the run just fixed (`configurable: false`) on the shell: the proxy's invariants are checked against it.
+		 * What the run holds of a member now, with its true attributes (the view reports a member configurable unless its own
+		 * target holds it fixed): the run's record, which every view of the path shares, else what this view's shell holds
+		 * fixed, else, for a run opened in another, what the outer view shows as of this run's start. On a tree of the run's
+		 * own, and on an object the run made, the node holds the member and answers for it itself.
 		 * @param {string|symbol} prop - The member.
-		 * @param {PropertyDescriptor} complete - What the definition left the member (see `completeDefinition`).
-		 * @returns {void}
+		 * @returns {object|null|undefined} The descriptor, null for a member the run deleted, undefined for one it holds nothing of.
 		 */
-		const fixOnShell = (prop, complete) => {
-			Reflect.defineProperty(shell, prop, complete);
+		const heldNow = (prop) => {
+			const shared = !forked();
+			const entry = shared ? own(prop) : undefined;
+			if (entry !== undefined) {
+				if (entry.op === "delete") return null;
+				return entry.op === "define"
+					? entry.descriptor
+					: {
+							__proto__: null,
+							value: entry.value,
+							writable: true,
+							enumerable: entry.enumerable === true,
+							configurable: entry.configurable === true
+						};
+			}
+			const fixed = Reflect.isExtensible(shell) ? Reflect.getOwnPropertyDescriptor(shell, prop) : undefined;
+			if (fixed !== undefined && !fixed.configurable) return fixed.writable === true ? (shownBefore(prop) ?? undefined) : fixed;
+			const outer = shared ? WeakMapMethods.get(VIEW_CHANGES, real) : undefined;
+			if (outer === undefined) return undefined;
+			const shown = shownBefore(prop);
+			if (shown === null) return undefined;
+			if (shown === undefined) return null;
+			return readThroughOuter(() => outer.fixes(prop)) ? { __proto__: null, ...shown, configurable: false } : shown;
 		};
 		/**
-		 * Whether a member the run fixed (see fixOnShell) takes a definition: the one an ordinary object holding it so takes.
-		 * Always true for a member the shell does not hold fixed.
+		 * A member the view shows, as the run's record keeps it: an accessor the node's value holds itself is described with
+		 * halves that act on the node, so the record takes the value's own ones, run as the node's module on what they are
+		 * called on.
 		 * @param {string|symbol} prop - The member.
-		 * @param {object} descriptor - The definition.
-		 * @returns {boolean} Whether it is taken.
+		 * @param {object|undefined|null} shown - What the view shows.
+		 * @returns {object|undefined|null} The descriptor to keep.
 		 */
-		const fixedTakes = (prop, descriptor) => {
-			const held = Reflect.getOwnPropertyDescriptor(shell, prop);
-			if (held === undefined || held.configurable || descriptor === null || typeof descriptor !== "object") return true;
-			const probe = {};
-			Reflect.defineProperty(probe, prop, held);
-			return Reflect.defineProperty(probe, prop, descriptor);
+		const withOwnHalves = (prop, shown) => {
+			const wrapper = shown === undefined || shown === null || "value" in shown || atInstanceRoot ? null : nodeWrapperOf(real);
+			if (wrapper === null || Reflect.getOwnPropertyDescriptor(wrapper, prop) !== undefined) return shown;
+			const impl = wrapper.____slothletInternal.impl;
+			if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return shown;
+			if (util.types.isProxy(impl) && !isCompositionLayer(impl)) return shown;
+			const value = layerUnderlying(impl);
+			const own = util.types.isProxy(value) ? undefined : Reflect.getOwnPropertyDescriptor(value, prop);
+			if (own === undefined || "value" in own) return shown;
+			return { __proto__: null, ...shown, ...adoptDefinedAccessor(wrapper, { get: own.get, set: own.set }) };
 		};
 		/**
-		 * Whether a member the run fixed takes an assignment: not one fixed read-only, nor an accessor with no setter.
-		 * @param {string|symbol} prop - The member.
+		 * Whether a member held so takes a change, as an ordinary object holding it does.
+		 * @param {object} held - The descriptor.
+		 * @param {"set"|"define"|"delete"} op - The change.
+		 * @param {*} payload - The value or descriptor.
 		 * @returns {boolean} Whether it does.
 		 */
-		const fixedTakesWrite = (prop) => {
-			const held = Reflect.getOwnPropertyDescriptor(shell, prop);
-			return held === undefined || held.configurable || !refusesMemberWrite(null, prop, held);
+		const takes = (held, op, payload) => {
+			if (op === "set") return !refusesMemberWrite(null, undefined, held);
+			return op === "delete" ? held.configurable === true : takesDefinition(held, payload);
 		};
 		/**
-		 * What the run holds itself at a member, for the check of a write to it (see {@link runWrite}).
+		 * Ask the rules for a change that is refused, so a caller they deny is answered by them and learns nothing of the
+		 * member: at the node's own path, or at the view's where no node stands.
 		 * @param {string|symbol} prop - The member.
-		 * @returns {PropertyDescriptor|null|undefined} Its descriptor, null when the run deleted it, undefined for none.
+		 * @returns {boolean} False, the change's answer.
+		 * @throws {SlothletError} When the running code may not write the member.
 		 */
-		const heldInRun = (prop) => {
-			const entry = own(prop);
-			if (entry === undefined) return undefined;
-			if (entry.op === "delete") return null;
-			if (entry.op !== "define") return { __proto__: null, value: entry.value, writable: true };
-			const { descriptor } = entry;
-			if (("value" in descriptor && "writable" in descriptor) || ("get" in descriptor && "set" in descriptor)) return descriptor;
-			return completeDefinition(
-				descriptor,
-				readThroughOuter(() => Reflect.getOwnPropertyDescriptor(real, prop))
+		const refused = (prop) => {
+			const node = parts.length === 0 ? undefined : forked() ? current() : real;
+			const holder = node === undefined || node === null ? null : nodeWrapperOf(instanceNodeOf(node));
+			if (holder !== null && holder !== undefined) assertOwnedWrite(holder, prop);
+			else assertOwnedWriteAt(rootGate(slothlet), typeof prop === "string" ? concatLists(parts, [prop]) : parts);
+			return false;
+		};
+		/**
+		 * Hold a member the run fixed (`configurable: false`) on the shell, which the proxy's invariants are checked against.
+		 * @param {string|symbol} prop - The member.
+		 * @param {object} full - Its complete descriptor, a value in it as the view hands it out.
+		 * @returns {void}
+		 */
+		const fixOnShell = (prop, full) => {
+			const { enumerable } = full;
+			Reflect.defineProperty(
+				shell,
+				prop,
+				"value" in full
+					? { __proto__: null, value: full.value, writable: full.writable, enumerable, configurable: false }
+					: { __proto__: null, get: full.get, set: full.set, enumerable, configurable: false }
 			);
 		};
 		/**
@@ -6476,6 +6548,32 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {boolean} Whether it was made.
 		 */
 		const makeChange = (op, prop, payload, instanceMade = false) => {
+			// What the run holds of the member decides first, whichever view of it is asked and whatever the node holds. A change
+			// a run opened in this one hands on was decided by that run's own view.
+			const held = delegatedRunSink === null ? heldNow(prop) : undefined;
+			if (held !== undefined && held !== null && !takes(held, op, payload)) return instanceMade ? false : refused(prop);
+			// For a run opened in another, what it holds is what its view shows: nothing is left to read below.
+			let before =
+				delegatedRunSink === null && !forked() && WeakMapMethods.has(VIEW_CHANGES, real) ? { member: held ?? undefined } : undefined;
+			/**
+			 * The member as the change finds it, read once: what the run holds of it, else what the view shows (what the run
+			 * reads, not what the instance holds now).
+			 * @returns {object|undefined} The descriptor.
+			 */
+			const found = () => (before ??= { member: (held === undefined ? withOwnHalves(prop, shownBefore(prop)) : held) ?? undefined }).member;
+			/**
+			 * Whether a write makes the member: neither the run nor the loaded node, now or as of the run's start, holds one,
+			 * so it takes the shape a written member has and the view is not read for it.
+			 * @returns {boolean} True for a new member; false also where only a read of the view can say.
+			 */
+			const madeNew = () => {
+				if (held !== undefined || before !== undefined || atInstanceRoot || arrayView || real === undefined || below(prop)) return false;
+				const internal = nodeWrapperOf(real)?.____slothletInternal;
+				if (internal === undefined || internal.state?.materialized === false || util.types.isProxy(internal.impl)) return false;
+				if (WeakMapMethods.has(RUN_OF_VIEW, real) || holdsOwnMember(real, prop)) return false;
+				const version = snapshotOf();
+				return version === null || !MapMethods.has(version.members, prop);
+			};
 			const apply = (target) =>
 				op === "set"
 					? Reflect.set(target, prop, payload)
@@ -6497,7 +6595,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const effective = instanceNodeOf(real);
 				// An accessor the run defined is the run's own, which the node holds nothing of: its setter runs on the view.
 				if (recorded !== undefined && recorded.op === "define" && !("value" in recorded.descriptor)) {
-					if (typeof recorded.descriptor.set !== "function") return false;
+					if (typeof recorded.descriptor.set !== "function") return refused(prop);
 					mayWriteSetter(prop, payload);
 					runSetter(recorded.descriptor.set, view, payload);
 					return true;
@@ -6513,9 +6611,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						if (held !== undefined && !("value" in held)) {
 							if (typeof held.set !== "function") {
 								// The outer run describes a root accessor without its setter to a writer the write check refuses (#1793):
-								// the write is refused by that check, as outside the run, before a missing setter answers it.
-								if (atRoot) mayWriteSetter(prop, payload);
-								return false;
+								// `refused` asks that check, as outside the run, before a missing setter answers the write.
+								return refused(prop);
 							}
 							// A write at the node's real path, as the single run's branch makes it: a reference stored at another path
 							// reaches this setter, and the rules on its own path hold.
@@ -6526,7 +6623,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							return true;
 						}
 						if (held !== undefined) {
-							if (!held.writable) return false;
+							if (!held.writable) return refused(prop);
 							// The write lands on the receiver: this run's own data to keep, below.
 							outerData = true;
 						}
@@ -6592,14 +6689,37 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					payload = { __proto__: null, ...payload, value: unwrapSelfView(payload.value) };
 				// So is an accessor's: the node holds each half as it adopts it, which is what it is handed.
 				if (op === "define") payload = adoptedFor(current(), payload);
-				return apply(current());
+				return apply(current()) || refused(prop);
 			}
-			// A node the run wrote is the run's own: the change is made on it, by its own checks.
-			if (local && real !== undefined) {
+			// A node the run wrote is the run's own: the change is made on it, by its own checks. One a run opened in this one
+			// makes is that run's to keep.
+			if (local && real !== undefined && delegatedRunSink === null) {
 				refuseRunProxyChange(real);
-				return apply(real);
+				return apply(real) || refused(prop);
 			}
-			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
+			// The run keeps the member whole (#2057): a definition that names only some fields is completed from the member it
+			// changes, and a write leaves the member the shape it had.
+			let sink =
+				delegatedRunSink ??
+				((made) => {
+					if (made.op === "define") {
+						// One that names every field of its kind completes itself, so the member is not read for it.
+						const { descriptor } = made;
+						const kind = "get" in descriptor && "set" in descriptor ? true : "value" in descriptor && "writable" in descriptor;
+						if (kind && "enumerable" in descriptor && "configurable" in descriptor) return keep(parts, prop, made);
+						return keep(parts, prop, { ...made, descriptor: completeDefinition(descriptor, found()) });
+					}
+					// A write through the root names its whole path: it is this member unless the name itself holds a path.
+					const here = made.parts === undefined || (made.parts.length === parts.length + 1 && made.parts[parts.length] === prop);
+					const member = made.op === "set" && here && !madeNew() ? found() : undefined;
+					return keep(
+						parts,
+						prop,
+						member === undefined
+							? made
+							: { __proto__: null, ...made, enumerable: member.enumerable === true, configurable: member.configurable === true }
+					);
+				});
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
 			if (arrayView && delegatedRunSink === null) {
 				const copy = takeArrayCopy();
@@ -6625,13 +6745,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				return sink(op === "set" ? { op, value: payload } : op === "define" ? { op, descriptor: { __proto__: null, ...payload } } : { op });
 			}
 			if (WeakMapMethods.has(RUN_OF_VIEW, real)) {
+				// The member is read before the outer view answers for this run.
+				if (delegatedRunSink === null) found();
 				const previous = delegatedRunSink;
 				const previousHeld = delegatedRunHeld;
-				if (previous === null) delegatedRunHeld = op === "set" ? heldInRun(prop) : undefined;
+				if (previous === null) delegatedRunHeld = held;
 				delegatedRunSink = sink;
 				try {
-					// The outer view's own copy-on-write access for this run, not a use of it by this run's code (see takeForward).
-					return forwardedTo(real, () => apply(real));
+					// Handed to the outer view's own change, not made on its proxy: that run's view holds nothing of it.
+					return asRunView(() => WeakMapMethods.get(VIEW_CHANGES, real).change(op, prop, payload));
 				} finally {
 					delegatedRunSink = previous;
 					delegatedRunHeld = previousHeld;
@@ -6663,7 +6785,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const version = atInstanceRoot ? null : snapshotOf();
 			if (version !== null && version.extensible === true && !nodeOpen(real)) {
 				const held = MapMethods.get(version.members, prop);
-				if (held !== undefined && !held.live && op === "set" && !held.writable) return false;
+				if (held !== undefined && !held.live && op === "set" && !held.writable) return refused(prop);
 				return runWriteSinceClosed(real, prop, op, payload, sink);
 			}
 			const node = atInstanceRoot ? slothlet.boundApi : nodeWrapperOf(real);
@@ -6684,7 +6806,19 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							: { op }
 				);
 			}
-			if (op === "define" && !atInstanceRoot && payload !== null && typeof payload === "object" && payload.configurable === false) {
+			// The value a run opened in this one changes on an object no node stands for: checked at its path, kept by that run.
+			if (local && node === null) {
+				refused(prop);
+				return sink(op === "set" ? { op, value: payload } : op === "define" ? { op, descriptor: { __proto__: null, ...payload } } : { op });
+			}
+			// What the node itself holds fixed decides how the definition is handed to it: the engine checks its answer against that.
+			const onNode =
+				op === "define" && (payload.configurable === false || payload.writable === false)
+					? Reflect.getOwnPropertyDescriptor(real, prop)
+					: undefined;
+			const nodeFixes = onNode !== undefined && !onNode.configurable;
+			// A definition that fixes the member is checked by the node, at the root of the run's tree as at its nodes (#2057).
+			if (op === "define" && payload.configurable === false && !nodeFixes) {
 				return runWrite(
 					node,
 					prop,
@@ -6696,34 +6830,27 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// A member the node holds writable and non-configurable, fixed read-only by the run: the run keeps the definition, and the
 			// node's shell (the host's) stays as it is, so the node is handed a definition its engine accepts (the member's other
 			// attributes as they are) and the run's record and the view's shell take the read-only form.
-			if (op === "define" && !atInstanceRoot && payload !== null && typeof payload === "object" && payload.writable === false) {
-				const heldNow = Reflect.getOwnPropertyDescriptor(real, prop);
-				if (heldNow !== undefined && !heldNow.configurable && "value" in heldNow && heldNow.writable === true) {
-					const asked = { __proto__: null, ...payload };
-					delete asked.writable;
-					const done = runWrite(
-						node,
-						prop,
-						(made) => sink(made.op === "define" ? { ...made, descriptor: { __proto__: null, ...made.descriptor, writable: false } } : made),
-						() => Reflect.defineProperty(real, prop, asked)
-					);
-					if (done) {
-						const have = Reflect.getOwnPropertyDescriptor(shell, prop);
-						if (have === undefined || have.configurable)
-							Reflect.defineProperty(shell, prop, {
-								__proto__: null,
-								value: readMember(prop, view),
-								writable: false,
-								enumerable: "enumerable" in payload ? payload.enumerable === true : heldNow.enumerable,
-								configurable: false
-							});
-						else if (have.writable === true && "value" in have)
-							Reflect.defineProperty(shell, prop, { __proto__: null, ...have, writable: false });
-					}
-					return done;
-				}
+			if (nodeFixes && payload.writable === false && "value" in onNode && onNode.writable === true) {
+				const asked = { __proto__: null, ...payload };
+				delete asked.writable;
+				const readOnly = (descriptor) => sink({ op, descriptor: { __proto__: null, ...descriptor, writable: false, configurable: false } });
+				let handed = false;
+				const taken = runWrite(
+					node,
+					prop,
+					(made) => {
+						handed = true;
+						return readOnly(made.descriptor);
+					},
+					() => Reflect.defineProperty(real, prop, asked)
+				);
+				if (!taken || handed) return taken;
+				// A closed node answers a definition that changes nothing on it without handing it on; what is left of this one
+				// changes the member, so the rules are asked for it here.
+				refused(prop);
+				return readOnly(payload);
 			}
-			return runWrite(node, prop, sink, () => apply(real), delegatedRunSink === null ? undefined : delegatedRunHeld);
+			return runWrite(node, prop, sink, () => apply(real), delegatedRunSink === null ? held : delegatedRunHeld);
 		};
 		/**
 		 * The accessor a node's value inherits for a member, from where the run reads the chain as of its start (see
@@ -7390,9 +7517,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								Reflect.apply(ObjectProtoSetter, view, [value]);
 								return true;
 							}
-							// A member the run fixed read-only takes no assignment, as on an object: the write is refused, not made and
-							// then reported against the shell (#936).
-							if (!closed() && !fixedTakesWrite(prop)) return false;
 							return change("set", prop, value);
 						},
 						defineProperty(_t, prop, descriptor) {
@@ -7420,28 +7544,33 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									}
 								}
 							}
-							// A member the run fixed (`configurable: false`, held on the shell) takes only a definition an object would take
-							// there: a refused one changes nothing, so the view and what it reports stay as they were (#936).
-							if (!closed() && !fixedTakes(prop, descriptor)) return false;
 							// A value the run holds as its own (the run's copy of a built-in) is defined as it is: the definition
 							// is the run's own, and nothing of it reaches the instance — a member the node holds fixed with a
 							// value that stands for what it holds is answered by the first block above.
-							// In the run's own tree a new member is fixed as well when the definition doesn't name `configurable`.
-							const fixing =
-								descriptor !== null &&
-								typeof descriptor === "object" &&
-								!closed() &&
-								(descriptor.configurable === false || (forked() && descriptor.configurable !== true));
-							const before = fixing ? shownBefore(prop) : null;
-							// A member that cannot be read is fixed only where the definition says so.
-							const complete =
-								fixing && (before !== null || descriptor.configurable === false)
-									? completeDefinition(descriptor, before ?? undefined)
-									: null;
+							// A definition that fixes the member (`configurable: false`), or changes a fixed one, is on the shell too: the
+							// view reports a fixed member only when its target holds it (#936), and holds it as the run does (#2057).
+							const open = !closed();
+							// On a tree of the run's own, and on an object the run made, the run keeps no record: the definition is
+							// completed from what the view showed before it.
+							const recorded = !forked() && !(local && real !== undefined && delegatedRunSink === null);
+							const fixes =
+								open &&
+								(descriptor.configurable === false ||
+									(!recorded && !("configurable" in descriptor)) ||
+									(!(arrayView && prop === "length") && Reflect.getOwnPropertyDescriptor(shell, prop)?.configurable === false));
+							const shown = fixes && !recorded ? shownBefore(prop) : undefined;
+							const unread = shown === null;
 							const made = change("define", prop, descriptor);
-							// A definition that fixes the member (`configurable: false`) is on the shell too, the target the proxy's
-							// invariants are checked against: the view reports a fixed member only when its target holds it (#936).
-							if (made && complete !== null && !complete.configurable) fixOnShell(prop, complete);
+							if (!made || !open) return made;
+							const entry = recorded ? own(prop) : undefined;
+							// Of a member that could not be read, only a definition naming its configurable says what it left fixed.
+							let full =
+								fixes && !recorded && (!unread || "configurable" in descriptor)
+									? completeDefinition(descriptor, shown ?? undefined)
+									: undefined;
+							if (entry !== undefined && entry.op === "define") full = entry.descriptor;
+							if (full !== undefined && !full.configurable)
+								fixOnShell(prop, "value" in full && !forked() ? { __proto__: null, ...full, value: readMember(prop, view) } : full);
 							return made;
 						},
 						deleteProperty(_t, prop) {
@@ -7556,10 +7685,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								return { __proto__: null, ...fixed, value: readMember(prop, view) };
 							if (fixed && !fixed.configurable) return fixed;
 							if (!forked()) {
+								// A member the run fixed through another view of the node is fixed on this one too (#2057).
+								const recorded = outerReadAt === null && own(prop) !== undefined ? heldNow(prop) : undefined;
+								if (recorded !== undefined && recorded !== null && !recorded.configurable) {
+									fixOnShell(prop, "value" in recorded ? { __proto__: null, ...recorded, value: readMember(prop, view) } : recorded);
+									return Reflect.getOwnPropertyDescriptor(shell, prop);
+								}
 								const copy = arrayCopy();
 								if (copyAnswers(copy, prop)) {
 									const held = Reflect.getOwnPropertyDescriptor(copy, prop);
 									if (held === undefined) return undefined;
+									if (!("value" in held)) return { __proto__: null, ...held, configurable: true };
 									return { __proto__: null, ...held, value: readMember(prop, view), configurable: true };
 								}
 								const entry = own(prop);
@@ -7575,7 +7711,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 										if ("value" in described) described.value = readMember(prop, view);
 										return described;
 									}
-									return { __proto__: null, value: readMember(prop, view), writable: true, enumerable: true, configurable: true };
+									// A write keeps the member's enumerable (#2057, #2146): the record carries the one the member held.
+									return {
+										__proto__: null,
+										value: readMember(prop, view),
+										writable: true,
+										enumerable: entry.enumerable ?? true,
+										configurable: true
+									};
 								}
 								if ((real === undefined || real === null) && below(prop))
 									return { __proto__: null, value: readMember(prop, view), writable: true, enumerable: true, configurable: true };
@@ -8087,6 +8230,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		WeakMapMethods.set(RUN_VIEW_NODE_CHANGES, view, (op, prototype, sink) => (forked() ? false : nodeChange(op, prototype, sink)));
 		registerRunView(view, real);
 		WeakMapMethods.set(VIEW_RECORDERS, view, (op, prop, payload) => makeChange(op, prop, payload, true));
+		WeakMapMethods.set(VIEW_CHANGES, view, {
+			__proto__: null,
+			change,
+			fixes: (prop) => {
+				const held = heldNow(prop);
+				return held !== undefined && held !== null && !held.configurable;
+			}
+		});
 		return view;
 	};
 
@@ -8326,53 +8477,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const define = (prop, descriptor) => {
 			const held = attributes(prop);
-			let made;
-			if (held === undefined) {
-				if (!Reflect.isExtensible(content())) return false;
-				const accessor = "get" in descriptor || "set" in descriptor;
-				made = accessor
-					? { __proto__: null, get: descriptor.get, set: descriptor.set }
-					: { __proto__: null, value: descriptor.value, writable: descriptor.writable === true };
-				made.enumerable = descriptor.enumerable === true;
-				made.configurable = descriptor.configurable === true;
-			} else {
-				const accessor = "get" in descriptor || "set" in descriptor;
-				const heldAccessor = !("value" in held);
-				if (!held.configurable) {
-					if (descriptor.configurable === true) return false;
-					if ("enumerable" in descriptor && descriptor.enumerable !== held.enumerable) return false;
-					if (accessor || heldAccessor) {
-						if (!accessor || !heldAccessor) return !accessor && !("value" in descriptor) && !("writable" in descriptor);
-						if (("get" in descriptor && descriptor.get !== held.get) || ("set" in descriptor && descriptor.set !== held.set)) return false;
-					} else if (!held.writable) {
-						if (descriptor.writable === true) return false;
-						if ("value" in descriptor && !Objects.is(descriptor.value, held.value)) return false;
-					}
-				}
-				if (accessor && !heldAccessor)
-					made = {
-						__proto__: null,
-						get: descriptor.get,
-						set: descriptor.set,
-						enumerable: held.enumerable,
-						configurable: held.configurable
-					};
-				else if (!accessor && heldAccessor && ("value" in descriptor || "writable" in descriptor))
-					made = {
-						__proto__: null,
-						value: descriptor.value,
-						writable: descriptor.writable === true,
-						enumerable: held.enumerable,
-						configurable: held.configurable
-					};
-				else made = { __proto__: null, ...held };
-				for (let index = 0; index < RUN_DESCRIPTOR_FIELDS.length; index++) {
-					const field = RUN_DESCRIPTOR_FIELDS[index];
-					if (field in descriptor) made[field] = descriptor[field];
-				}
-				if ("value" in made && !("value" in descriptor) && !heldAccessor && own(prop) === undefined)
-					made.value = handOutMember(prop, held.value);
-			}
+			if (held === undefined ? !Reflect.isExtensible(content()) : !takesDefinition(held, descriptor)) return false;
+			const made = completeDefinition(descriptor, held);
+			if ("value" in made && !("value" in descriptor) && held !== undefined && "value" in held && own(prop) === undefined)
+				made.value = handOutMember(prop, held.value);
 			const kept = keepChange(prop, { op: "define", descriptor: made });
 			// A member defined non-configurable, one the shell already holds so, and every member of a shell the value's
 			// closing closed, are held by the shell as the run holds them: a Proxy may not answer a non-configurable
