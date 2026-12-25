@@ -120,6 +120,7 @@ let runtime_unwrapClassInstance,
 	defineRootInspect,
 	readerDescriptor,
 	stoodInDescriptor,
+	originalHalves,
 	frameDefiner,
 	markFrameworkInternal,
 	versionDispatcherRecord,
@@ -2734,6 +2735,9 @@ function selfRootView(slothlet, reader) {
 				if (absorbed !== undefined) return absorbed;
 				if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
 				match();
+				// The root's target holds a fixed accessor with the definer's own halves, and the engine compares the definition
+				// with it: a description of this view given back names the halves its stand-ins stand for.
+				const named = originalHalves(slothlet, prop, descriptor);
 				// A definition the reader itself makes — a hook's handler defining at the top of the api it was handed while
 				// no module executes — is the reader's, as a set through the view records it (#1483): the root define the
 				// definition lands in reads the reader here, where one made outside any view records nothing.
@@ -2742,11 +2746,11 @@ function selfRootView(slothlet, reader) {
 					const previous = ROOT_VIEW_DEFINE_READER;
 					ROOT_VIEW_DEFINE_READER = reader;
 					try {
-						done = Reflect.defineProperty(root, prop, descriptor);
+						done = Reflect.defineProperty(root, prop, named);
 					} finally {
 						ROOT_VIEW_DEFINE_READER = previous;
 					}
-				} else done = Reflect.defineProperty(root, prop, descriptor);
+				} else done = Reflect.defineProperty(root, prop, named);
 				// A definition that fixes the member is checked against the view's target: it holds the member fixed too.
 				if (done && descriptor.configurable === false) {
 					const fixed = describe(prop);
@@ -4626,6 +4630,7 @@ export function ViewsLayer(Base) {
 					defineRootInspect = methods.root.defineInspect;
 					readerDescriptor = methods.root.readerDescriptor;
 					stoodInDescriptor = methods.root.stoodInDescriptor;
+					originalHalves = methods.root.originalHalves;
 					beginAccess = methods.rules.beginAccess;
 					describeWithAccess = methods.rules.describeWithAccess;
 					endAccess = methods.rules.endAccess;
