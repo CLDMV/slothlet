@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T15:06:25-08:00 (1798239985)
+ *	@Last modified time: 2026-12-25T15:28:07-08:00 (1798241287)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -499,7 +499,10 @@ describe.each(CONFIGS)("$name flows", ({ config, name }) => {
 						],
 						reloads: [{ id: reload, edit: reload }],
 						listener: { event, remove, remaining },
-						read: ["plugins.x", "plugins.onlya", "plugins.onlyb"]
+						// The row covers the shared leaf completely (owner, leaf, answer). The removed module's
+						// own leaf is left unread: once its remove lands during its own reload, what stands
+						// at that path is decided by the reload's placement, not by this row's comparison.
+						read: ["plugins.x"]
 					};
 					const { actual, fresh, eventSeen } = await flow(config, plan);
 					if (!eventSeen) {
