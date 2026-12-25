@@ -1170,26 +1170,20 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * Whether the api path a write targets is host-owned data: no module owns it, so the caller's rules do not
-	 * govern it — a host overwrite is the root module's. The nearest registered ancestor of the path answers, as
-	 * the ownership walks do (see {@link PermissionManager}'s climbs): an entry the root module (the base module)
-	 * holds, or no entry at all up to the api root — which no entry records and the root module's, as
-	 * {@link ApiManager#mayWrite}'s registry read answers for a member the host placed. A path a module created
-	 * or merged under its mount is that module's, and stays governed.
+	 * govern it — a host overwrite is the root module's. The climb is the permission system's own (see
+	 * {@link PermissionManager#ownerOfPath}): an entry the root module (the base module) holds, or no entry at
+	 * all up to the api root — which no entry records and the root module's, as {@link ApiManager#mayWrite}'s
+	 * registry read answers for a member the host placed. A path a module created or merged under its mount is
+	 * that module's, and stays governed; a node fronting a module's own Proxy is the contributor's (#1627), so
+	 * a write beneath it keeps the read gate.
 	 * @param {string[]} parts - Segments of the api path being written.
 	 * @returns {boolean} Whether the target is host-owned data.
 	 * @private
 	 */
 	#hostOwnedTarget(parts) {
-		const ownership = this.slothlet.handlers.ownership;
-		if (!ownership || parts.length === 0) return false;
-		// A framework-root path follows the same climb as any other: a root whose registered owner is a
-		// module keeps the write's read gate, as any module-owned target does.
-		let at = ArrayMethods.join(parts, ".");
-		let owner = ownership.getCurrentOwner?.(at)?.moduleID ?? null;
-		for (let cut = StringMethods.lastIndexOf(at, "."); owner === null && cut > 0; cut = StringMethods.lastIndexOf(at, ".")) {
-			at = StringMethods.slice(at, 0, cut);
-			owner = ownership.getCurrentOwner?.(at)?.moduleID ?? null;
-		}
+		const permissionManager = this.slothlet.handlers.permissionManager;
+		if (!permissionManager || parts.length === 0) return false;
+		const owner = permissionManager.ownerOfPath(ArrayMethods.join(parts, "."));
 		return owner === null || owner === this.slothlet.baseModuleID;
 	}
 

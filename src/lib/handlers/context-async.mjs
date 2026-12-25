@@ -125,8 +125,8 @@ const CALLS_IN_FLIGHT = new WeakMap();
 /**
  * How many calls are in flight across every wrapper (see {@link CALLS_IN_FLIGHT}): the O(1) gate the
  * reaction observer reads. The WeakMap cannot be counted cheaply, and the observer runs at every
- * external reaction, so it asks this first — no call in flight, no ancestor's ceiling can travel
- * through a kept promise, and the observer's frame walk never runs.
+ * reaction the seams see, so it asks this first — no call in flight, no ancestor's ceiling can
+ * travel through a kept promise, and the observer's frame walk never runs.
  * @type {number}
  * @private
  */
@@ -3128,8 +3128,8 @@ export class AsyncContextManager {
 
 	/**
 	 * The observer the promise seam (`helpers/promise-context`, `setReactionObserver`) calls on every
-	 * external reaction, which marks the executing call's record kept (see
-	 * {@link AsyncContextManager#liveCeiling}): a
+	 * reaction the seams see — before their own-reaction gates, so slothlet's own reach it too — which
+	 * marks the executing call's record kept (see {@link AsyncContextManager#liveCeiling}): a
 	 * call whose OWN code kept a promise during its call carries its ceiling past its return, because
 	 * the flow it started is carried in on the promise it kept, not on its store alone (#2195).
 	 *

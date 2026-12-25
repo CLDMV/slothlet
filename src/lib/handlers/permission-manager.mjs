@@ -4314,6 +4314,21 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
+	 * The module that currently owns `path`, or the nearest path above it that has an owner (see
+	 * {@link PermissionManager#registeredOwner}): the answer the write gate's host-owned question climbs to, so
+	 * the climb is written once. Null when nothing at or above the path is owned, or the instance has no
+	 * ownership registry.
+	 * @param {string} path - The api path.
+	 * @returns {string|null} The owner's moduleID, or null.
+	 * @internal
+	 */
+	ownerOfPath(path) {
+		const ownership = this.slothlet.handlers.ownership;
+		if (!ownership) return null;
+		return this.#registeredOwner(ownership, path);
+	}
+
+	/**
 	 * The module a private member about to be created and its creator both belong to, or null: the member is the holding
 	 * node's, so its owner is the registry's current owner of the nearest path above it that has one.
 	 *
