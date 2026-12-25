@@ -1683,7 +1683,14 @@ function answerNodesBelow(wrapper, found = new Set()) {
  */
 function isDataMemberAt(slothlet, apiPath) {
 	const node = nodeAtPath(slothlet, apiPath);
-	if (isDataMemberNode(node)) return true;
+	if (isDataMemberNode(node)) {
+		// A node standing for the module's own Proxy is the Proxy's own state, not data the holder covers (#1994
+		// own-path rule): an exact deny on its path covers the path alone, and what the Proxy answers beneath it is
+		// decided fresh, member by member. The Proxy is recognized past the wrapper the node's impl fronts (see
+		// {@link moduleProxyMember}).
+		if (moduleProxyMember(node.____slothletInternal.impl)) return false;
+		return true;
+	}
 	// An object a getter answers at the path is the data a node there would hold (#1469).
 	if (node === null && isAnswerDataMemberAt(slothlet, splitText(String(apiPath), "."))) return true;
 	if (node !== null) {
@@ -1695,6 +1702,11 @@ function isDataMemberAt(slothlet, apiPath) {
 	// covers: an exact deny on the Proxy's own path covers the path alone (#1994 own-path rule), and what the Proxy
 	// answers beneath it is decided fresh, member by member.
 	if (isModuleProxyMemberAt(slothlet, segments)) return false;
+	// A member of the module's own Proxy a node fronts is the Proxy's own data: an exact deny at its path covers what
+	// it holds, as any data member's does — the own-path rule holds at the Proxy's own path alone (#1994). The Proxy
+	// is recognized past the wrapper the node's impl fronts (see {@link moduleProxyMember}).
+	const holder = nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, segments.length - 1), "."));
+	if (holder !== null && moduleProxyMember(holder.____slothletInternal.impl)) return true;
 	for (let length = segments.length - 1; length >= 1; length--) {
 		const above = nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, length), "."));
 		if (above !== null && holdsAssignedData(above)) return true;
@@ -1704,15 +1716,18 @@ function isDataMemberAt(slothlet, apiPath) {
 
 /**
  * Whether the member of a module's data a path names is the module's own Proxy, found by descriptors with nothing of
- * the value run: the deepest node whose impl holds the member by descriptor, and that member a module's own Proxy
- * (see {@link isModuleProxy}).
+ * the value run: the node the member hangs on holds it by descriptor, and that member a module's own Proxy (see
+ * {@link isModuleProxy}). Only the member at the path itself is: a path beneath one names a member of the Proxy's
+ * own, decided fresh — the own-path rule holds at the Proxy's own path alone (#1994) — and is data, as the holder's
+ * arm in {@link isDataMemberAt} decides.
  * @param {object} slothlet - The instance.
  * @param {string[]} segments - The path's segments.
  * @returns {boolean} Whether the member there is a module's own Proxy.
  * @private
  */
 function isModuleProxyMemberAt(slothlet, segments) {
-	for (let length = segments.length - 1; length >= 1; length--) {
+	const last = segments.length - 1;
+	for (let length = last; length >= 1; length--) {
 		const above = nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, length), "."));
 		if (above === null) continue;
 		const held = above.____slothletInternal;
@@ -1720,7 +1735,9 @@ function isModuleProxyMemberAt(slothlet, segments) {
 		const described = Reflect.getOwnPropertyDescriptor(held.impl, segments[length]);
 		if (described === undefined || !("value" in described)) return false;
 		const member = described.value;
-		return member !== null && typeof member === "object" && moduleProxyMember(member);
+		// Only the member at the path itself is the module's own Proxy state the holder's deny leaves alone: a path
+		// beneath a member an ancestor holds is data, whatever that member is (#1994 own-path rule).
+		return length === last && member !== null && typeof member === "object" && moduleProxyMember(member);
 	}
 	return false;
 }
