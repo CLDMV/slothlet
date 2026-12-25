@@ -76,6 +76,7 @@ let trustedRootOwn,
 	selfFrameworkView,
 	selfReadAsDefiner,
 	selfView,
+	rootPrototypeDescribed,
 	unwrapSelfView,
 	RUNTIME_CALLABLE_SELVES,
 	RUNTIME_SELVES,
@@ -381,9 +382,10 @@ function runtimeTraps(contextManager, runtime) {
 		// described as a class node describes it.
 		if (prop === "prototype" && holdsSelfPrototypeFixed(target)) {
 			const own = slothlet?.boundApi;
+			const given = rootPrototypeDescribed(current(null)?.slothlet, value);
 			const described = describeFixedPrototype(
 				target,
-				desc && "value" in desc ? { __proto__: null, ...desc, value } : desc,
+				desc && "value" in desc ? { __proto__: null, ...desc, value: given } : desc,
 				holdsOwnPrototypeFixed(own)
 			);
 			if (described !== null) return described;
@@ -781,6 +783,7 @@ export function RuntimeBridgeLayer(Base) {
 					selfFrameworkView = methods.self.frameworkView;
 					selfReadAsDefiner = methods.self.readAsDefiner;
 					selfView = methods.self.view;
+					rootPrototypeDescribed = methods.root.prototypeDescribed;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					RUNTIME_CALLABLE_SELVES = methods.views.RUNTIME_CALLABLE_SELVES;
 					RUNTIME_SELVES = methods.views.RUNTIME_SELVES;

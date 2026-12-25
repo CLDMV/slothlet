@@ -776,6 +776,22 @@ function rootWithheld(slothlet, prop) {
 }
 
 /**
+ * The value a description of the root function's `prototype` hands the reader: the one its own read gave, less data the
+ * reader may not read, which a description leaves out as the root's does (#1739). The value judged is the one going
+ * out, which in a run is the one the run started on.
+ * @param {object} slothlet - The instance.
+ * @param {*} value - What the reader's read of the `prototype` answered.
+ * @returns {*} The value, or `undefined` when it is withheld.
+ * @internal
+ */
+function rootPrototypeDescribed(slothlet, value) {
+	if (value === undefined) return value;
+	// Judged behind the view the reader is handed, as a read of the member judges it (see rootMemberRead).
+	const judged = { __proto__: null, value: unwrapSelfView(value) };
+	return isReadRedacted(rootGate(slothlet), "prototype", null, null, false, judged) ? undefined : value;
+}
+
+/**
  * Record an instance's api root proxy, so a write the framework makes to it is its own (see {@link frameworkWrite}).
  * @param {object} root - The root proxy.
  * @returns {object} `root`.
@@ -2256,6 +2272,7 @@ export function RootLayer(Base) {
 					pinsAsCode,
 					gate: rootGate,
 					functionAnswer: rootFunctionAnswer,
+					prototypeDescribed: rootPrototypeDescribed,
 					fileOf: rootFileOf,
 					noteRootFile,
 					stoodInDescriptor: rootStoodInDescriptor,
