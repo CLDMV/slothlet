@@ -647,7 +647,9 @@ describe.each(COMBOS)(
 			["an un-awaited leaf after three awaits", (t, o) => t.wa.late3(o)],
 			["a timer the leaf set", (t, o) => t.wa.timerlate(o)]
 		];
-		// The place the trigger runs in, and where the write lands afterwards, read back through the api.
+		// The place the trigger runs in, and what the instance holds afterwards, read back through the api. In a
+		// full-isolation run the write is checked and kept in the run, and the instance is left as it was (#1271);
+		// only a write from the plain place lands on the instance.
 		const OWN_PLACES = [
 			["plain", (t, f) => f(t)],
 			["run", (t, f) => t.slothlet.context.run.self({}, (v) => f(v))],
@@ -658,16 +660,17 @@ describe.each(COMBOS)(
 
 		/**
 		 * The answer the late write is held to, for the setup and the act. The writer owns every path it writes but
-		 * the second module's, so with no rules the write lands; with the third module denied the writer's tree, the
-		 * write is held to it on live and its rule refuses. On async the started work runs in the writer's own flow
-		 * once it has awaited, so the denied module is not held there (nearest `#1810` and `#1809`).
+		 * the second module's, so with no rules the write is allowed; with the third module denied the writer's tree,
+		 * the write is held to it on live and its rule refuses. On async the started work runs in the writer's own
+		 * flow once it has awaited, so the denied module is not held there (nearest `#1810` and `#1809`).
 		 * @param {string} setup - The setup's name.
 		 * @param {string} act - The act.
-		 * @returns {string} `"ok"`, `"ERR:PERMISSION_DENIED"` or `"ERR:LOOSE_SET_NOT_OWNED"`.
+		 * @returns {string} `"ok"`, `"PERMISSION_DENIED"` or `"LOOSE_SET_NOT_OWNED"` — the code the writer's `tell`
+		 *   puts, bare (`e.code`), as the day-one authoring wrote `"ERR:"` over it.
 		 */
 		function expectedOwn(setup, act) {
-			if (act === "other") return "ERR:" + W;
-			if (setup.startsWith("three modules and the third") && runtime === "live") return "ERR:" + D;
+			if (act === "other") return W;
+			if (setup.startsWith("three modules and the third") && runtime === "live") return D;
 			return "ok";
 		}
 
@@ -709,15 +712,34 @@ describe.each(COMBOS)(
 								const slot = `own-${act}-${startName}-${placeName}-${attribution}-${mode}-${runtime}-${mods.length}`;
 								pending(slot);
 								if (act === "del") api.wa.obj.gone = 1;
+								// The instance's members as the place opens: earlier rows' landed writes hold what they
+								// landed, so the run places' unchanged assertion reads what was there, not a fresh instance.
+								const before = {
+									store: api.wa.obj.store,
+									gone: api.wa.obj.gone,
+									fresh: api.wa.obj.fresh,
+									boxN: api.wa.obj.box.n,
+									d: api.wa.obj.d
+								};
 								globalThis.__plan = { slot, op: act };
 								await place(api, (t) => start(t, act));
 								const seen = await slotOf(slot);
 								const wanted = expectedOwn(setupName, act);
 								expect(seen).toBe(wanted);
 								if (wanted === "ok" && act !== "other") {
-									const [member, value] = OWN_LANDS[act];
-									const node = act === "deep" ? api.wa.obj.box : api.wa.obj;
-									expect(node[member]).toBe(value);
+									if (placeName === "plain") {
+										const [member, value] = OWN_LANDS[act];
+										const node = act === "deep" ? api.wa.obj.box : api.wa.obj;
+										expect(node[member]).toBe(value);
+									} else {
+										// The run keeps the write and leaves the instance as it was (#1271): every member the
+										// acts touch holds what it held when the run opened.
+										expect(api.wa.obj.store).toBe(before.store);
+										expect(api.wa.obj.gone).toBe(before.gone);
+										expect(api.wa.obj.fresh).toBe(before.fresh);
+										expect(api.wa.obj.box.n).toBe(before.boxN);
+										expect(api.wa.obj.d).toBe(before.d);
+									}
 								}
 							});
 						}
