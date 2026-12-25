@@ -8267,7 +8267,13 @@ function runtime_foreignCodeRunning(record, capture = null) {
 		if (sawPlain) return REFUSED_SUPPLIER;
 	}
 	if (!sites) return runtime_ownFramePast(isOwn, null) ? null : REFUSED_SUPPLIER;
-	return runtime_ownFramePast(isOwn, hasFormatterHook() ? runtime_captureFrames(ALL_FRAMES) : far) ? null : REFUSED_SUPPLIER;
+	if (!hasFormatterHook()) return runtime_ownFramePast(isOwn, far) ? null : REFUSED_SUPPLIER;
+	const all = runtime_captureFrames(ALL_FRAMES);
+	// The window's pass read the stack's first frames already, and the whole stack holds the same frames innermost
+	// first: the pass's answer for them is this read's too, so the whole stack is scanned on from there, and its
+	// raw sites are not gone over twice.
+	all.other = far.other;
+	return runtime_ownFramePast(isOwn, all) ? null : REFUSED_SUPPLIER;
 }
 
 /**
@@ -8292,8 +8298,23 @@ function runtime_ownFramePast(isOwn, capture = null) {
 	// Code compiled under no name has no location, as a builtin has none, but it runs in a script: it is no one's.
 	const first = Arrays.isArray(all.callSites) ? all.callSites[0] : null;
 	if (first && runtime_loadedPath(first) === null && first.getScriptHash?.() && !first.isEval?.()) return null;
+	// Consecutive frames of one script share the script's facts: the frame's path and hash name the script, so
+	// whether it is a framework path and whether it is a verified script of Node's own are read once per script of
+	// this walk. Facts about the script, never about the caller; nothing of them lives past this walk.
+	let walkedKnown = false;
+	let walkedPath = null;
+	let walkedHash = null;
+	let walkedFramework = false;
+	let walkedNode = false;
 	for (const frame of framesOf(!Arrays.isArray(all) && typeof all.lean === "function" ? all.lean() : all)) {
-		if (isFrameworkPath(frame.path) && !frame.evaluated) {
+		if (!walkedKnown || frame.path !== walkedPath || frame.hash !== walkedHash) {
+			walkedKnown = true;
+			walkedPath = frame.path;
+			walkedHash = frame.hash;
+			walkedFramework = isFrameworkPath(frame.path);
+			walkedNode = StringMethods.startsWith(frame.path, "node:") && runtime_isNodeScript(frame);
+		}
+		if (walkedFramework && !frame.evaluated) {
 			if (frame.enter) return null;
 			continue;
 		}
@@ -8302,7 +8323,7 @@ function runtime_ownFramePast(isOwn, capture = null) {
 		// window read them (see decide): the access is not the suspended call's, and is refused.
 		if (frame.async || isRunnerFrame(frame)) return null;
 		if (frame.evaluated || isForeignScript(frame)) return null;
-		if (StringMethods.startsWith(frame.path, "node:") && runtime_isNodeScript(frame)) continue;
+		if (walkedNode) continue;
 		// The running code's own frame settles the access. Code of no one's that a runner took up is still refused,
 		// as is any frame that is not own.
 		if (isOwn(frame)) {
@@ -8345,9 +8366,25 @@ function runtime_windowHoldsOnlyOwn(capture, limit) {
  * @private
  */
 function runtime_firstOther(sites, limit) {
+	// Consecutive sites of one script share the script's facts: the hash names the script, and the loaded path and
+	// whether the script is Node's own are facts about the script, so this pass reads them once per script of its
+	// own. Facts about the script, never about the caller; nothing of them lives past this pass.
+	let scannedHash = null;
+	let scannedPath = null;
+	let scannedNodeHash = null;
+	let scannedNode = false;
 	for (let index = 0; index < limit; index++) {
 		const site = sites[index];
-		const path = runtime_loadedPath(site);
+		const hash = site.getScriptHash?.() ?? null;
+		let path;
+		if (hash !== null && hash === scannedHash) path = scannedPath;
+		else {
+			path = runtime_loadedPath(site);
+			if (hash !== null) {
+				scannedHash = hash;
+				scannedPath = path;
+			}
+		}
 		if (path !== null && isFrameworkPath(path)) {
 			// A frame of slothlet's that enters a call decides (see decide): the pass fails on it. A script compiled
 			// under the name of the file slothlet wraps a built-in member with is evaluated code (see
@@ -8355,16 +8392,25 @@ function runtime_firstOther(sites, limit) {
 			if (runtime_entryKind(site.getFunctionName?.()) !== null || runtime_compiledUnder(site, path)) return index;
 			// So is code compiled under the name of any other file of slothlet's (#1756).
 			const { key } = runtime_comparableLocation(site.getFileName());
-			if (runtime_frameworkScriptForeign({ path, hash: site.getScriptHash?.() ?? null, key })) return index;
+			if (runtime_frameworkScriptForeign({ path, hash, key })) return index;
 			continue;
 		}
 		// A frame that resumed across an `await`, or one of the job's runners, decides wherever it is from (see
 		// decide, and isRunnerFrame): the pass fails on it. The runner's shapes are isRunnerFrame's — one test,
 		// shared with the frame walks, so the two readers of one stack cannot treat a runner differently.
 		if (site.isAsync?.() === true) return index;
-		if (path !== null && isRunnerFrame({ path, head: site.getFunctionName?.() ?? "", hash: site.getScriptHash?.() ?? null })) return index;
+		if (path !== null && isRunnerFrame({ path, head: site.getFunctionName?.() ?? "", hash })) return index;
 		if (path !== null && StringMethods.startsWith(path, "node:")) {
-			if (runtime_isNodeScript({ path, hash: site.getScriptHash?.() ?? null })) continue;
+			let nodeScript;
+			if (hash !== null && hash === scannedNodeHash) nodeScript = scannedNode;
+			else {
+				nodeScript = runtime_isNodeScript({ path, hash });
+				if (hash !== null) {
+					scannedNodeHash = hash;
+					scannedNode = nodeScript;
+				}
+			}
+			if (nodeScript) continue;
 			return index;
 		}
 		if (path !== null) return index;
@@ -8372,7 +8418,7 @@ function runtime_firstOther(sites, limit) {
 		// say), which the reading passes over as it passes Node's own; evaluated code without one is no one's. Code
 		// compiled under no name runs in a script of its own: a script hash says so, and it is no one's, as the
 		// whole-stack read reads it.
-		if (runtime_isBuiltinSite(site) && !site.getScriptHash?.()) continue;
+		if (runtime_isBuiltinSite(site) && !hash) continue;
 		return index;
 	}
 	return limit;
