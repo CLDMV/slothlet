@@ -910,6 +910,16 @@ function takeRunWrite(node, prop) {
 }
 
 /**
+ * Forwards to the Run layer's `runCreatedOwner`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function runCreatedOwner(slothlet, apiPath) {
+	return M.run.runCreatedOwner(slothlet, apiPath);
+}
+
+/**
  * Forwards to the Run layer's `nodeVersion`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2340,6 +2350,7 @@ export function internals(consumer) {
 				selfModuleCeilings,
 				selfModuleReader,
 				takeRunWrite,
+				runCreatedOwner,
 				asFrameworkOp,
 				asRunView,
 				asInstance,
@@ -2378,7 +2389,8 @@ export function internals(consumer) {
 			};
 		case "lib/handlers/ownership":
 			return {
-				resolveWrapper
+				resolveWrapper,
+				runCreatedOwner
 			};
 		case "lib/handlers/permission-manager":
 			return {

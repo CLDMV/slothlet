@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:59:28-08:00 (1798084768)
+ *	@Last modified time: 2026-12-26T00:58:38-08:00 (1798246718)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4432,8 +4432,12 @@ class Slothlet {
 			if (now === undefined || seen === undefined || !Objects.is(now.value, seen.value) || now.get !== seen.get || now.set !== seen.set)
 				MapMethods.delete(runtimeWrites.nodes, key);
 		}
+		// A member a module created at runtime whose parent the reloaded tree lacks (the module that held the parent is
+		// gone) builds the parent, as an add builds one, so the write that keeps the member lands on it (#1736).
+		const keptWritePaths = this.#runtimeWritePaths(runtimeWrites);
+		this.handlers.apiManager?.buildCreatedParents?.(oldHandlers.ownership, this.api, keptWritePaths);
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
-		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
+		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, keptWritePaths);
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
 		//    reload ran come along.
