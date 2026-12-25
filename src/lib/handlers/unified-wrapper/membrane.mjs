@@ -682,20 +682,25 @@ function resultDecisionPath(record, path, how = {}) {
 	// between two reads of the same view and answer as another reader, and a rule added, removed or a mode, a gating or
 	// a principal changed answers differently the moment it is made. Reuse stays inside one trap call, where nothing of
 	// a module's runs between two uses.
-	return decideResultAt(record, path, operation);
+	// The probe beneath the path asks the read of a member of it, decided where a member there is (see
+	// {@link resultReadsNothingBeneathPath}).
+	return decideResultAt(record, how.beneath === true ? `${path}.${ANY_MEMBER_SEGMENT}` : path, operation);
 }
 
 /**
  * Whether the rules leave the reader nothing at the object member of a serialized value that has its own key: the
- * member's path is refused and nothing beneath it is allowed.
+ * member's path is refused and nothing beneath it is allowed. For a member that is the module's own Proxy
+ * (`ownPathAlone`), the deny on the member's own path covers the path alone (#1994 own-path rule), so the probe
+ * beneath it is asked of a member of it, decided where a member there is.
  * @param {object} record - The view's record.
  * @param {string} key - The member's key.
+ * @param {boolean} [ownPathAlone=false] - The member is the module's own Proxy: its own path's deny covers it alone.
  * @returns {boolean} Whether the reader may read nothing there.
  * @private
  */
-function resultReadsNothingBeneath(record, key) {
+function resultReadsNothingBeneath(record, key, ownPathAlone = false) {
 	const joined = record.path === "" ? String(key) : `${record.path}.${key}`;
-	return resultReadsNothingBeneathPath(record, joined);
+	return resultReadsNothingBeneathPath(record, joined, ownPathAlone);
 }
 
 /**
@@ -703,12 +708,13 @@ function resultReadsNothingBeneath(record, key) {
  * {@link resultReadsNothingBeneath}).
  * @param {object} record - The view's record.
  * @param {string} path - The member's api path.
+ * @param {boolean} [ownPathAlone=false] - See {@link resultReadsNothingBeneath}.
  * @returns {boolean} Whether the reader may read nothing there.
  * @private
  */
-function resultReadsNothingBeneathPath(record, path) {
+function resultReadsNothingBeneathPath(record, path, ownPathAlone = false) {
 	if (resultDecisionPath(record, path).allowed) return false;
-	const beneath = resultDecisionPath(record, path, { beneath: true });
+	const beneath = ownPathAlone ? resultDecisionPath(record, path, { beneath: true }) : resultDecisionPath(record, path);
 	if (beneath.allowed) return false;
 	return !record.wrapper.____slothlet.handlers.permissionManager.allowsBeneath(beneath.caller, path, `${path}.${ANY_MEMBER_SEGMENT}`);
 }
@@ -732,8 +738,9 @@ function resultCodeAllowed(record, key) {
  * stand-in or composition layer the build put over it on the way out: the module's own Proxy is what the member is,
  * and its traps are the module's code, so its members are decided by path like one (#1994). The plain
  * {@link isModuleProxy} answers for the bare form; a member the build handed out through its own machinery — a node
- * whose impl fronts one, a crossing or stand-in of one, a layer laid over either — is the same member handed out,
- * and stays excluded where it is slothlet's own value over anything else.
+ * whose impl fronts one, a crossing or stand-in of one, a layer laid over either, a view of a serialized value
+ * standing for one — is the same member handed out, and stays excluded where it is slothlet's own value over
+ * anything else.
  * @param {*} value - The member.
  * @returns {boolean} Whether the member is a module's own Proxy.
  * @private
@@ -745,6 +752,10 @@ function isModuleProxyMember(value) {
 	const standIn = WeakMapMethods.get(STAND_IN_RECORDS, value);
 	if (standIn !== undefined) return isModuleProxyMember(standIn.original);
 	if (isCompositionLayer(value)) return isModuleProxyMember(layerUnderlying(value));
+	// A view of a serialized value standing for one stands where the value it was handed out for stands: what it
+	// stands over decides. A walk inside a run meets a member of the data a run holds as the view the run was handed
+	// it as (#1994) — the same member, so it is decided as the Proxy is.
+	if (isResultView(value)) return isModuleProxyMember(behindResultView(value));
 	const wrapper = resolveWrapper(value);
 	const impl = wrapper === null || wrapper === undefined ? undefined : wrapper.____slothletInternal?.impl;
 	return impl !== null && impl !== undefined && isModuleProxy(impl);
@@ -838,7 +849,7 @@ function resultWithheld(record, key, inherited = false) {
 	// is handed it (see the view over it).
 	if (member !== null && typeof member === "object" && isModuleProxyMember(member)) {
 		if (!resultDecision(record, key, { holder: true, operation: "call" }).allowed) return true;
-		return resultReadsNothingBeneath(record, key);
+		return resultReadsNothingBeneath(record, key, true);
 	}
 	if (member !== null && typeof member === "object" && !isTerminalData(member) && resolveWrapper(member) === null)
 		return resultReadsNothingBeneath(record, key);
