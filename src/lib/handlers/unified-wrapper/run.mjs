@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T02:32:55-08:00 (1798108375)
+ *	@Last modified time: 2026-12-25T14:06:55-08:00 (1798236415)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1799,6 +1799,14 @@ function markCreatedChanges(slothlet, changes) {
 	if (ownership === null) return;
 	for (let index = 0; index < changes.length; index++) {
 		const change = changes[index];
+		// A delete notes whether the instance still records a creation at the member it deletes (#1741): when it does
+		// not — the create and the delete are both in this run, and the delete already dropped the record — the
+		// replay must forget the path it places the member at, or the placement would stand as the holder module's.
+		if (change.op === "delete" && typeof change.prop === "string" && change.created === undefined) {
+			const at = ArrayMethods.join(concatLists(mapList(change.parts, String), [change.prop]), ".");
+			if (ownership.getStoredHistory(at).length === 0) change.created = null;
+			continue;
+		}
 		if ((change.op !== "set" && change.op !== "define") || typeof change.prop !== "string" || change.created) continue;
 		// The instance's records answer, not the tree's: the changes are the instance's, carried in. The latest
 		// created entry answers, not the current one: a later registration or a replace leaves the creation standing.
@@ -8170,6 +8178,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		for (let index = 0; index < logs.length; index++) merged = mergeChanges(merged, logs[index]);
 		if (outerChanges !== null) for (let index = 0; index < outerChanges.length; index++) merged = mergeChanges(merged, outerChanges[index]);
 		if (instanceChanges !== null && instanceChanges.length !== 0) merged = mergeChanges(merged, instanceChanges);
+		// The merged list holds the run's own changes too, and a delete the run noted nothing recorded for — a create
+		// and its delete both the run's own — must be marked before the replay places the member it deletes, or the
+		// placement would stand as the holder module's (#1741). Marking here covers the run's own logs, which
+		// carryRunChanges never sees; a change it marked is marked once (a marked delete is left as it is).
+		markCreatedChanges(slothlet, merged);
 		const nsLogs = [];
 		for (let outer = run; outer !== null; outer = outer.parent) if (!outer.forked) listUnshift(nsLogs, outer.nsLog);
 		// What the run kept is the run's: written through the root as the run's views write, never as the host's.

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:13-08:00 (1795869013)
+ *	@Last modified time: 2026-12-25T14:05:51-08:00 (1798236351)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -159,6 +159,26 @@ export function create(where, kind, route = "assign") {
 }
 
 /**
+ * Create the member `made` at a nested path beneath the first module's node, creating each level that does not
+ * stand yet — the levels become creations of the second module's, beside the first module's own members there.
+ * @param {string} at - The levels between `p.store` and `made`, dotted (e.g. `"a.b"` creates `p.store.a.b.made`).
+ * @param {string} kind - `"value"`, `"fn"` or `"obj"`.
+ * @returns {string} Its outcome.
+ * @example
+ * createDeep("a.b", "value");
+ */
+export function createDeep(at, kind) {
+	return attempt(() => {
+		let node = holder("node");
+		for (const part of at.split(".")) {
+			if (node[part] === undefined) node[part] = {};
+			node = node[part];
+		}
+		node.made = KINDS[kind]();
+	});
+}
+
+/**
  * Read the member `made` back.
  * @param {string} where - Where it was created.
  * @returns {string} What it holds, or the error code the read was refused with.
@@ -197,5 +217,26 @@ export function replaceMade(where) {
 export function deleteMade(where) {
 	return attempt(() => {
 		if (!delete holder(where).made) throw new Error("NOT_DELETED");
+	});
+}
+
+/**
+ * One write over a member another module holds, by its kind: the writer's value replaces what stands, and records
+ * nothing new, so what the removal of the writer does to the member is the removed writer's own question (#1854).
+ * @param {string} at - Dotted path of the member written over.
+ * @param {"value"|"fn"|"obj"|"accessor"} kind - What the write places.
+ * @returns {string} `"done"`, or the error code it was refused with.
+ * @example
+ * writeOver("p.store.tag", "value");
+ */
+export function writeOver(at, kind) {
+	const parts = at.split(".");
+	const key = parts.pop();
+	const node = parts.reduce((value, part) => value[part], self);
+	return attempt(() => {
+		if (kind === "fn") node[key] = () => "c-fn";
+		else if (kind === "obj") node[key] = { v: 1 };
+		else if (kind === "accessor") Object.defineProperty(node, key, { get: () => "c-acc", configurable: true, enumerable: true });
+		else node[key] = "c-wrote";
 	});
 }
