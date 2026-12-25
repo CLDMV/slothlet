@@ -32,7 +32,13 @@
 // graph (#123); the exported patching entry points no-op when EventEmitter is null.
 import { EventEmitter, AsyncResource } from "#helpers/platform";
 import { anyAsyncInstance } from "#helpers/flow-stores";
-import { holdForCurrentFlow, pinToCurrentCaller, recordRegisteredOwner, recordRegistering } from "#helpers/caller-pinning";
+import {
+	holdForCurrentFlow,
+	namesRegistering,
+	pinToCurrentCaller,
+	recordRegisteredOwner,
+	recordRegistering
+} from "#helpers/caller-pinning";
 import { releaseWhenCollected } from "#helpers/flow-stores";
 import { openLayer, closeLayer, holdsValue, markLayer, matchShape } from "#helpers/boundary-patch-layers";
 import { internals as sharedValuesInternals } from "../handlers/shared-values.mjs";
@@ -125,9 +131,9 @@ function runtime_installPatch(name, layer, patch) {
 	markLayer(patch, layer);
 	// The patch is slothlet's own, made by no module: `EventEmitter` handed on by a module stays the class itself (#597).
 	recordSharedExports(patch);
-	// The patch registers a listener on the emitter it is called on, and so does the method below it; a registration
+	// A registering patch adds a listener to the emitter it is called on, and so does the method below it; a registration
 	// made through one of them belongs to the module that made the call, not to the emitter's own (see isRegisteringNode).
-	recordRegistering(patch, layer.below);
+	if (namesRegistering([name])) recordRegistering(patch, layer.below);
 	EventEmitter.prototype[name] = patch;
 	MapMethods.set(originalMethods, name, { layer, patch });
 }
