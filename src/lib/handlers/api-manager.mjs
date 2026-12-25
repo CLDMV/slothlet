@@ -39,6 +39,7 @@
 import { segmentsOf, UNSAFE_PATH_SEGMENTS } from "#helpers/segments";
 import { translate } from "#i18n";
 import { ComponentBase } from "#factories/component-base";
+import { CREATED_SOURCE } from "./ownership.mjs";
 import {
 	readApiMember,
 	holdsApiMembers,
@@ -128,6 +129,16 @@ const {
 	originalAccessor
 } = unifiedWrapperOwn;
 const { versionDispatcherRecord } = frameworkInternalsInternals("lib/handlers/api-manager");
+
+/**
+ * Whether a restore's donor value IS the live node's own proxy: the node is the donor's content, so the
+ * restore reconciles the content onto the node's own members and empties the impl after them, instead of
+ * setting the proxy — or the stale impl the overwriter's tenure left — as the impl (#2196, user decision).
+ * @param {*} value - The donor value.
+ * @param {object} live - The raw wrapper the donor value would be set on.
+ * @returns {boolean}
+ */
+const donorIsOwnProxy = (value, live) => live != null && resolveWrapper(value) === live;
 
 /**
  * Mount-path segment names that must never be written through to the object graph.
@@ -230,14 +241,6 @@ const LENGTH_AT_START = Symbol("lengthAtStart");
  * @private
  */
 const FRAMEWORK_ROOT_SEGMENTS = setFrom(["slothlet", "shutdown", "destroy"]);
-
-/**
- * The ownership source of a member module code created at runtime: the module that wrote it owns it, as a module owns
- * what it loads, until it is deleted, its module is removed, or the api is rebuilt.
- * @type {string}
- * @private
- */
-const CREATED_SOURCE = "created";
 
 /**
  * Member names the language reads off a value by itself, to serialize it or turn it into a primitive: a module that
@@ -5688,7 +5691,8 @@ export class ApiManager extends ComponentBase {
 	 */
 	#survivingContributions(apiPath, live) {
 		const contributions = [];
-		for (let ofIndex = 0, ofList = this.slothlet.handlers.ownership.getPathHistory(apiPath); ofIndex < ofList.length; ofIndex++) {
+		// In the order their content was placed, the owner live there now last: the restore takes the last one's.
+		for (let ofIndex = 0, ofList = this.slothlet.handlers.ownership.placementOrder(apiPath); ofIndex < ofList.length; ofIndex++) {
 			const entry = ofList[ofIndex];
 			const wrapper = resolveWrapper(entry.value);
 			if (wrapper && wrapper !== live && !ArrayMethods.includes(contributions, wrapper)) listPush(contributions, wrapper);
@@ -5706,7 +5710,7 @@ export class ApiManager extends ComponentBase {
 	 * @description
 	 * A module that created a namespace records the namespace's own wrapper as its ownership value, so its
 	 * contribution reads through to the wrapper's current impl. The restore replaces that impl with the
-	 * current owner's contribution — for a namespace, often a plain object from a module merged in later —
+	 * restored owner's contribution — for a namespace, often a plain object from a module merged in later —
 	 * so those entries are pinned to the function they hold now, for `#restoreNamespaceFunction` to read.
 	 */
 	#collectRolledBackNodes(rollbacks) {
@@ -5872,16 +5876,12 @@ export class ApiManager extends ComponentBase {
 	#restoreNamespaceFunction(live, apiPath) {
 		// Only a namespace: a rolled-back leaf already holds the value its current owner resolves to.
 		if (!ArrayMethods.some(Objects.keys(live), (key) => !isFrameworkReservedKey(key))) return;
-		const ownership = this.slothlet.handlers.ownership;
-		let fn = null;
-		for (let ofIndex = 0, ofList = ownership.getPathHistory(apiPath); ofIndex < ofList.length; ofIndex++) {
-			const entry = ofList[ofIndex];
-			if (entry.isMergeLoss) continue;
-			const raw = resolveWrapper(entry.value);
-			const impl = raw ? raw.____slothletInternal.impl : entry.value;
-			if (!unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(impl)) continue;
-			if (fn === null || ownership.getPlacementMode(entry.moduleID, apiPath) !== null) fn = impl;
-		}
+		// The slot is resolved again from the modules that remain (API-RULES Rule 17): the picker's own
+		// question and order — not the current owner's function, and not an order of this reader's own.
+		const entry = this.slothlet.handlers.ownership.namespaceFunctionEntry(apiPath);
+		const raw = resolveWrapper(entry?.value);
+		const impl = raw ? raw.____slothletInternal.impl : entry?.value;
+		const fn = unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(impl) ? impl : null;
 		if (fn !== null) live.___adoptCallableImpl(fn, true);
 	}
 
@@ -5928,19 +5928,42 @@ export class ApiManager extends ComponentBase {
 		// every plain or user-assigned value counts).
 		const customKeys = setFrom(Objects.keys(this._collectCustomProperties(live, {})));
 		const last = sources[sources.length - 1];
+		// The restored owner is the donor: the impl the node takes and the order its keys read in come
+		// from this one owner — the entry that was live at the path just before the removed entry's
+		// landing displaced it (#2139, user ruling on #2196's creator tension). A recursive child call
+		// passes no target: its own record's live owner stands last in the sources and is the donor.
+		const donorIndex = target
+			? ArrayMethods.findIndex(sources, (source) => source.____slothletInternal.moduleID === target.moduleID)
+			: sources.length - 1;
+		const donor = donorIndex !== -1 ? sources[donorIndex] : last;
 		const impl = target ? target.impl : last.____slothletInternal.impl;
 		const moduleID = target ? target.moduleID : last.____slothletInternal.moduleID;
-		// The node is the surviving module's again: the file and folder it was composed from too, which the folder
+		// The node is the donor's again: the file and folder it was composed from too, which the folder
 		// privacy rule and the self-call bypass compare (#815). Set before the impl, whose export path is read
 		// against the file.
-		live.____slothletInternal.filePath = last.____slothletInternal.filePath;
-		live.____slothletInternal.sourceFolder = last.____slothletInternal.sourceFolder;
-		if (impl !== undefined) live.___setImpl(impl, moduleID);
+		live.____slothletInternal.filePath = donor.____slothletInternal.filePath;
+		live.____slothletInternal.sourceFolder = donor.____slothletInternal.sourceFolder;
+		// A donor value that IS this node's own proxy is not set as the impl: the node is the donor's
+		// content, and its members are reconciled below onto the wrapper — the impl is emptied after them.
+		// The impl the overwriter's tenure left behind holds the removed module's stale object, whose keys
+		// would answer ahead of the reconciled layout (#2196, user decision: the reconciled content is the
+		// node's own member state, and the impl holds nothing of its own there).
+		const selfDonor = donorIsOwnProxy(impl, live);
+		if (impl !== undefined && !selfDonor) live.___setImpl(impl, moduleID);
 
 		const candidates = new Map();
 		// What the last source holds at each key by descriptor, so an accessor is carried as one and never read.
 		const candidateDescriptors = new Map();
-		for (let ofIndex = 0, ofList = sources; ofIndex < ofList.length; ofIndex++) {
+		// Key order is part of the restored node: the restored owner's keys first, then the other
+		// contributions in placement order — the one list, no order of this reader's own (#2139 review).
+		const orderedSources =
+			sources.length > 1
+				? concatLists(
+						filterList(sources, (source) => source === donor),
+						filterList(sources, (source) => source !== donor)
+					)
+				: sources;
+		for (let ofIndex = 0, ofList = orderedSources; ofIndex < ofList.length; ofIndex++) {
 			const source = ofList[ofIndex];
 			for (let ofIndex = 0, ofList = childKeys(source); ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
@@ -5970,6 +5993,9 @@ export class ApiManager extends ComponentBase {
 				const raw = resolveWrapper(values[i]);
 				if (raw && raw !== liveChildRaw && !ArrayMethods.includes(childSources, raw)) listPush(childSources, raw);
 			}
+			// The member's own record says which of them is live there, not the order the namespace's sources came in.
+			const placedLast = this.#survivingContributions(`${apiPath}.${key}`, liveChildRaw);
+			ArrayMethods.sort(childSources, (one, other) => ArrayMethods.indexOf(placedLast, one) - ArrayMethods.indexOf(placedLast, other));
 			if (childSources.length > 0 && !SetMethods.has(context.restored, liveChildRaw)) {
 				await this.#restoreInto(liveChildRaw, childSources, `${apiPath}.${key}`, context);
 			}
@@ -5999,6 +6025,10 @@ export class ApiManager extends ComponentBase {
 			for (let i = 0, entries = concatLists(layout, custom); i < entries.length; i++)
 				Objects.defineProperty(live, entries[i][0], entries[i][1]);
 		});
+		// The reconciled content is the node's own member state: a self donor's impl is emptied once the
+		// reconciliation has laid it out, so the wrapper's members are the content and list in the ruled
+		// order — no stale impl the overwriter's tenure left answers ahead of them (#2196, user decision).
+		if (selfDonor) live.___setImpl({}, moduleID);
 	}
 
 	/**
@@ -6245,9 +6275,11 @@ export class ApiManager extends ComponentBase {
 				if (scopedResult.action === "restore") {
 					// What this module's replace took off the api under the node comes back with the revert.
 					ownership.unshadowSubtree(target, scopedModuleIDKey);
-					// Shared node: revert the tree value to the owner it fell back to.
-					const revertValue = ownership.getCurrentValue?.(target);
-					const revertOwner = ownership.getCurrentOwner?.(target)?.moduleID;
+					// Shared node: revert the tree value to the restored owner — the entry that was live at the
+					// path just before this module's entry landed displaced it; the live owner when nothing had
+					// (#2139, user ruling on #2196's creator tension). Both the impl and the key order read it.
+					const revertValue = scopedResult.restoredOwner?.value ?? ownership.getCurrentValue?.(target);
+					const revertOwner = scopedResult.restoredOwner?.moduleID ?? ownership.getCurrentOwner?.(target)?.moduleID;
 					const sources = ownLive ? this.#survivingContributions(target, liveNodes[0]) : [];
 					if (sources.length > 0) {
 						// This module's node was the live one, so the earlier owner's node is detached with its members on it.
@@ -6441,13 +6473,12 @@ export class ApiManager extends ComponentBase {
 
 			// Deduplicate paths (ownership may track duplicates due to nested structures)
 			const uniquePaths = setToArray(setFrom(allPaths));
-			// The rolled-back paths where the removed module's value was the live one.
-			const takenOverPaths = setFrom(
-				mapList(
-					filterList(result.rolledBack, (r) => r.wasCurrent),
-					(r) => r.apiPath
-				)
-			);
+			// Each rolled-back path's removal record: the restored owner (the entry that was live at the path
+			// just before the removed entry's landing displaced it) and whether the removed module's value was
+			// the live one there. The restore gate and the donor both read this one record — restore only
+			// where the removed module was live (nothing needs undoing elsewhere), and take the impl and the
+			// key order from the restored owner (#2139, user ruling).
+			const rollbackRecords = mapFrom(mapList(result.rolledBack, (r) => [r.apiPath, r]));
 
 			// Filter paths: separate those with no owners (delete) vs those with owners (rollback)
 			const pathsToDelete = [];
@@ -6475,10 +6506,14 @@ export class ApiManager extends ComponentBase {
 
 				// Only rollback if there's an owner AND it's not the module being removed
 				if (currentOwner && currentOwner.moduleID !== moduleIDKey) {
-					// Has different owner → rollback to current owner
+					// Has different owner → rollback to current owner; the removal record, when the path is one
+					// removePath restored, carries the restored owner and the live-at-removal answer.
+					const record = MapMethods.get(rollbackRecords, path);
 					listPush(pathsToRollback, {
 						apiPath: path,
-						restoredTo: currentOwner.moduleID
+						restoredTo: currentOwner.moduleID,
+						restoredOwner: record?.restoredOwner ?? null,
+						wasCurrent: record?.wasCurrent ?? false
 					});
 				} else if (!hasChildrenWithOtherOwners) {
 					// No owner (or self-ownership) and no children with other owners → safe to delete
@@ -6502,22 +6537,32 @@ export class ApiManager extends ComponentBase {
 			// ancestor, which took the rolled-back namespace itself off the tree before it could be restored.
 			ArrayMethods.sort(pathsToRollback, (a, b) => splitText(a.apiPath, ".").length - splitText(b.apiPath, ".").length);
 			// A callable namespace's function is resolved separately from its children (#533): pin it first,
-			// since the restores below replace the live impl with the current owner's contribution.
+			// since the restores below replace the live impl with the restored owner's contribution.
 			const rolledBackNodes = this.#collectRolledBackNodes(pathsToRollback);
 			const restoredWrappers = new Set();
 			const restoreContext = { restored: restoredWrappers, removedPaths: setFrom(uniquePaths) };
 			const restoredRoots = [];
 			for (let ofIndex = 0, ofList = pathsToRollback; ofIndex < ofList.length; ofIndex++) {
 				const rollback = ofList[ofIndex];
+				// The gate: restore fires only where the removed module's value was the live one at removal
+				// time — that is the path whose read the removal changed, so it is the only path anything
+				// needs undoing at (#2139, user ruling). Where it was not (already displaced, a merge loser),
+				// the live content is another module's and stays as it is.
+				if (!rollback.wasCurrent) continue;
 				const { parts } = this.normalizeApiPath(rollback.apiPath);
-				const previousImpl = this.slothlet.handlers.ownership?.getCurrentValue?.(rollback.apiPath);
+				// The donor: the restored owner — the entry that was live at the path just before the removed
+				// entry's landing displaced it (#2139, user ruling). Nothing had landed before the removed
+				// entry: the live owner, whose content the path reads either way — the same value, so a
+				// restore here changes nothing.
+				const donorValue = rollback.restoredOwner?.value ?? this.slothlet.handlers.ownership?.getCurrentValue?.(rollback.apiPath);
+				const donorID = rollback.restoredOwner?.moduleID ?? rollback.restoredTo;
 				for (let ofIndex = 0, ofList = [this.slothlet.api, this.slothlet.boundApi]; ofIndex < ofList.length; ofIndex++) {
 					const tree = ofList[ofIndex];
 					const live = resolveWrapper(this.#memberAtPath(tree, parts));
 					if (!live || SetMethods.has(restoredWrappers, live)) continue;
 					const sources = this.#survivingContributions(rollback.apiPath, live);
 					if (sources.length === 0) continue;
-					await this.#restoreInto(live, sources, rollback.apiPath, restoreContext, { impl: previousImpl, moduleID: rollback.restoredTo });
+					await this.#restoreInto(live, sources, rollback.apiPath, restoreContext, { impl: donorValue, moduleID: donorID });
 					listPush(restoredRoots, `${rollback.apiPath}.`);
 				}
 			}
@@ -6612,13 +6657,19 @@ export class ApiManager extends ComponentBase {
 			// Rollback paths that still have owners
 			for (let ofIndex = 0, ofList = pathsToRollback; ofIndex < ofList.length; ofIndex++) {
 				const rollback = ofList[ofIndex];
+				// The gate, as the restore loop above: only a path whose read the removal changed is undone
+				// (#2139, user ruling).
+				if (!rollback.wasCurrent) continue;
 				// Get the previous ____impl from ownership and set it
 				const { parts } = this.normalizeApiPath(rollback.apiPath);
-				const previousImpl = this.slothlet.handlers.ownership?.getCurrentValue?.(rollback.apiPath);
+				// The donor: the restored owner, as the restore loop above takes it (#2139, user ruling).
+				const donorValue = rollback.restoredOwner?.value ?? this.slothlet.handlers.ownership?.getCurrentValue?.(rollback.apiPath);
+				const donorID = rollback.restoredOwner?.moduleID ?? rollback.restoredTo;
+				const donorFile = rollback.restoredOwner?.filePath ?? null;
 
-				if (previousImpl !== undefined) {
+				if (donorValue !== undefined) {
 					// The node is the restored owner's again, the file it was composed from included (#815).
-					const restoredFile = this.slothlet.handlers.ownership.getCurrentOwner(rollback.apiPath)?.filePath ?? null;
+					const restoredFile = donorFile ?? this.slothlet.handlers.ownership.getCurrentOwner(rollback.apiPath)?.filePath ?? null;
 					const restoreFile = (raw) => {
 						if (restoredFile !== null) raw.____slothletInternal.filePath = restoredFile;
 					};
@@ -6627,23 +6678,26 @@ export class ApiManager extends ComponentBase {
 					const existingWrapperRaw = resolveWrapper(existingWrapper);
 					if (existingWrapperRaw && !SetMethods.has(restoredWrappers, existingWrapperRaw)) {
 						restoreFile(existingWrapperRaw);
-						// Pass the restored moduleID for correct ownership tracking
-						existingWrapperRaw.___setImpl(previousImpl, rollback.restoredTo);
+						// Pass the restored owner for correct ownership tracking. A donor value that IS the node's
+						// own proxy empties the impl, as the restore loop holds (#2196, user decision): the node is
+						// the donor's content, held on its own members — no reconciliation runs here, so nothing
+						// further is owed.
+						if (donorIsOwnProxy(donorValue, existingWrapperRaw)) existingWrapperRaw.___setImpl({}, donorID);
+						else existingWrapperRaw.___setImpl(donorValue, donorID);
 					}
 					// Also update boundApi
 					const existingBoundWrapper = this.#memberAtPath(this.slothlet.boundApi, parts);
 					const existingBoundWrapperRaw = resolveWrapper(existingBoundWrapper);
 					if (existingBoundWrapperRaw && !SetMethods.has(restoredWrappers, existingBoundWrapperRaw)) {
 						restoreFile(existingBoundWrapperRaw);
-						existingBoundWrapperRaw.___setImpl(previousImpl, rollback.restoredTo);
+						if (donorIsOwnProxy(donorValue, existingBoundWrapperRaw)) existingBoundWrapperRaw.___setImpl({}, donorID);
+						else existingBoundWrapperRaw.___setImpl(donorValue, donorID);
 					}
 					// A primitive member the removed module set at runtime is a plain value on its namespace, not a
-					// node, so there is no wrapper to restore into: put the surviving owner's value back in its place.
-					// Only where the removed module's value was the live one — otherwise the removal changed nothing.
-					if (SetMethods.has(takenOverPaths, rollback.apiPath)) {
-						this.#restorePrimitiveMember(this.slothlet.api, parts, existingWrapper, previousImpl);
-						this.#restorePrimitiveMember(this.slothlet.boundApi, parts, existingBoundWrapper, previousImpl);
-					}
+					// node, so there is no wrapper to restore into: put the restored owner's value back in its
+					// place. The gate above already holds this to the paths the removal changed.
+					this.#restorePrimitiveMember(this.slothlet.api, parts, existingWrapper, donorValue);
+					this.#restorePrimitiveMember(this.slothlet.boundApi, parts, existingBoundWrapper, donorValue);
 				}
 			}
 

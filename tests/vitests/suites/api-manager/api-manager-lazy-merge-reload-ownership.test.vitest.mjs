@@ -436,10 +436,16 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m" });
 		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
 		await api.slothlet.api.remove("e");
-		// m was mounted before x, so its member was there first: loading its still-lazy node now puts its
-		// registration below x's, and x's merge registration loses to it — in both placement modes, where
-		// a replace takes the path over for the module being placed. Lazy: the read awaits the path, so
-		// the chain materializes and the registrations land before the assert.
+		// Merge: m was mounted before x, so its member was there first — loading its still-lazy node now
+		// puts its registration below x's, and x's merge registration loses to it. Lazy: the read awaits
+		// the path, so the chain materializes and the registrations land before the assert.
+		// Replace: x's replace took h's content off the api and e was never live, so nothing is restored
+		// for either — m's member is off the api while x is mounted (CONFIGURATION.md: replace replaces
+		// the value completely). Removing x hands the path back to the rollback chain's answer: m's member.
+		if (collision === "replace") {
+			expect(api.h.deep).toBeUndefined();
+			await api.slothlet.api.remove("x");
+		}
 		const box = await api.h.deep.deeper.box;
 		expect(box.plain).toBe("m");
 	});
@@ -456,7 +462,13 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m" });
 		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
 		await api.slothlet.api.remove("e");
+		// Merge: the replayed merge loses to m's member the same way. Replace: even a reload of x keeps
+		// h's content replaced — m's member comes back only when x is removed.
 		await api.slothlet.api.reload("x");
+		if (collision === "replace") {
+			expect(api.h.deep).toBeUndefined();
+			await api.slothlet.api.remove("x");
+		}
 		const box = await api.h.deep.deeper.box;
 		expect(box.plain).toBe("m");
 	});
@@ -473,8 +485,13 @@ describe.each(rankMatrix)("the mount rank never shifts when an earlier module is
 		await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m" });
 		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
 		await api.slothlet.api.remove("e");
+		// Merge: the replay re-mounts in history order, so the ranks come back in that order — m still
+		// below x. Replace: the replayed replace leaves h's content replaced; removing x brings m's back.
 		await api.slothlet.reload();
-		// The replay re-mounts in history order, so the ranks come back in that order: m still below x.
+		if (collision === "replace") {
+			expect(api.h.deep).toBeUndefined();
+			await api.slothlet.api.remove("x");
+		}
 		const box = await api.h.deep.deeper.box;
 		expect(box.plain).toBe("m");
 	});
@@ -839,9 +856,9 @@ describe.each(["eager", "lazy"])("concurrent adds take their rank in the order t
 				"b"
 			);
 			expect(api.h.box.plain).toBe("b");
-			// The rank numbers after the reload are not asserted here: the reload's rebuild re-numbers
-			// the entries at the shared paths, and what this row pins is what a user sees — the value
-			// and its owner — before and after.
+			// The rank numbers after the reload are not asserted here: the rebuild keeps the entries'
+			// numbers (the recorded stacks show no re-numbering), and what this row pins is what a user
+			// sees — the value and its owner — before and after.
 		}
 	});
 });

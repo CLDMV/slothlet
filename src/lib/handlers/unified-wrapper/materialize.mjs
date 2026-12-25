@@ -1174,6 +1174,40 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
+			 * The impl a registered node's proxy stands for, when one arrives where an impl is adopted by
+			 * child reuse (#2196): a node's proxy must never become the impl itself — storing it puts the
+			 * node's own proxy in the impl slot, and every prototype walk then recurses through the node's
+			 * own traps. The node's current impl is taken, or the full impl is reconstructed from the wrapper
+			 * when the stored one is depleted (___adoptImplChildren moved the members onto the wrapper). Any
+			 * other value is held as it is.
+			 * @param {*} value - The value handed over as an impl.
+			 * @returns {*} The impl the value stands for, or the value itself when it is not a node's proxy.
+			 * @static
+			 * @private
+			 */
+			static _implBehindProxy(value) {
+				const holder = resolveWrapper(value);
+				if (!holder) return value;
+				const rawImpl = holder.____slothletInternal.impl;
+				// The stored impl may be depleted: ___adoptImplChildren moves children from it onto the wrapper
+				// and deletes them there. An empty impl under a wrapper with own members is rebuilt from them.
+				if (
+					rawImpl &&
+					typeof rawImpl === "object" &&
+					!Arrays.isArray(rawImpl) &&
+					typeof rawImpl !== "function" &&
+					filterList(Objects.keys(rawImpl), (key) => !isFrameworkReservedKey(key)).length === 0
+				) {
+					const wrapperOwnKeys = filterList(Objects.keys(holder), (key) => !isFrameworkReservedKey(key));
+					// A node over an empty object has no own keys either, and its impl is used as it is. The suite reuses no
+					// child over such a node.
+					/* v8 ignore else */
+					if (wrapperOwnKeys.length > 0) return UnifiedWrapper._extractFullImpl(holder);
+				}
+				return rawImpl;
+			}
+
+			/**
 			 * Reconstruct a full implementation object from a wrapper whose ____impl may have
 			 * been depleted by ___adoptImplChildren.
 			 *
@@ -3114,31 +3148,10 @@ export function MaterializeLayer(Base) {
 						// Reuse existing wrapper - update its implementation to maintain live binding
 						// CRITICAL: If value is one of our wrapper proxies, extract its raw ____impl instead
 						// of passing the proxy to ___setImpl - doing so causes infinite recursion in getTrap.
+						// _implBehindProxy answers it (#2196): a depleted impl is rebuilt from the wrapper there.
 						if (resolveWrapper(value) !== null) {
-							// Extract the raw impl from the new wrapper proxy or raw wrapper instance.
 							const newWrapper = resolveWrapper(value);
-							// Unreachable null arm: the outer guard already resolved `value` to a wrapper. Kept as a guard.
-							let rawImpl = newWrapper ? newWrapper.____slothletInternal.impl : /* v8 ignore next */ null;
-
-							// CRITICAL: ____impl may be depleted - ___adoptImplChildren moves children from
-							// ____impl onto the wrapper as own properties and deletes them from ____impl.
-							// When ____impl is an empty object but the wrapper has own enumerable keys,
-							// use _extractFullImpl to reconstruct the complete impl from the wrapper tree.
-							if (
-								rawImpl &&
-								typeof rawImpl === "object" &&
-								!Arrays.isArray(rawImpl) &&
-								typeof rawImpl !== "function" &&
-								filterList(Objects.keys(rawImpl), (k) => !isFrameworkReservedKey(k)).length === 0
-							) {
-								const wrapperOwnKeys = filterList(Objects.keys(newWrapper), (k) => !isFrameworkReservedKey(k));
-								// A node over an empty object has no own keys either, and its impl is used as it is. The suite reuses no
-								// child over such a node.
-								/* v8 ignore else */
-								if (wrapperOwnKeys.length > 0) {
-									rawImpl = UnifiedWrapper._extractFullImpl(newWrapper);
-								}
-							}
+							const rawImpl = UnifiedWrapper._implBehindProxy(value);
 
 							if (rawImpl !== null && rawImpl !== undefined) {
 								// Same stale-signature fix as the sibling call below: pass the child's real owner

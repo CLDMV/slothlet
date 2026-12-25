@@ -329,8 +329,8 @@ describe.each(matrix)("overlapping adds: removing the live one ($mode, $runtime)
 		// Landing order b, a, c: b placed first and is live; a and c lost the merge to it.
 		const box = await api.h.box;
 		expect(box.plain, `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.box")}`).toBe("b");
-		// The owner assert is last on purpose: on the base it is the one that is red, and the rows
-		// above it say what the leaf and its stack answer first.
+		// The owner assert is last on purpose: the rows above it say what the leaf and its stack answer
+		// first, so a red owner assert reads against answers already on record.
 		expect(currentOwnerOf(api, "h.box"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.box")}`).toBe("b");
 		// Removing the live one: c landed last of the two that remain, so c's member is what the leaf
 		// answers with — not a's, whose start number is the lower one.
