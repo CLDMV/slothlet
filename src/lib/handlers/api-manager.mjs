@@ -1151,6 +1151,11 @@ export class ApiManager extends ComponentBase {
 			if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight);
 			return;
 		}
+		// A write needs the read, whoever owns the path: the writer's read gate is consulted before the ownership
+		// refusal (see #assertWriteAccess — "a deny that takes the read away refuses the write too"). A rule that
+		// refuses the writer the read refuses the write with PERMISSION_DENIED; the ownership answer,
+		// LOOSE_SET_NOT_OWNED, is what a write no write rule decides gets when the read is allowed.
+		if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight);
 		// The caller has a recorded mount point (or it would own the whole tree), so it has a module; its
 		// apiPath is always set alongside, and the `??` guards an inconsistent caller object.
 		const callerApiPath = /* v8 ignore next */ callerWrapper?.____slothletInternal?.apiPath ?? this.#ownedRoot(callerWrapper);
@@ -1220,12 +1225,15 @@ export class ApiManager extends ComponentBase {
 				const ancestorAt = this.#memberAt(ancestorParts);
 				const ancestorNode = resolveWrapper(ancestorAt.value);
 				const ancestor = ArrayMethods.join(ancestorParts, ".");
+				// The one test a read beneath the path is held to answers every member the value's own shape cannot
+				// decide: a node's path, an accessor's own, one the value inherits — a class prototype's accessor, what
+				// its getter last answered (#1469), decided without running the getter — and a path the registry
+				// records but the walk did not reach (a getter's answer node is one). The shape decides only for a
+				// plain own value member the walk reached and no node stands for (a write that is making it).
 				const ancestorHoldsData =
-					ancestorNode !== null
+					ancestorNode !== null || ancestorAt.accessor || ancestorAt.inherited || !ancestorAt.held
 						? dataReadOptions(this.slothlet).dataMember(ancestor)
-						: ancestorAt.exists &&
-							!ancestorAt.accessor &&
-							ancestorAt.value !== null &&
+						: ancestorAt.value !== null &&
 							typeof ancestorAt.value === "object" &&
 							(Arrays.isArray(ancestorAt.value) || this.#isPlainObject(ancestorAt.value));
 				if (!ancestorHoldsData) continue;
