@@ -1417,9 +1417,10 @@ export function MaterializeLayer(Base) {
 			 * @param {*} newImpl - The new implementation value.
 			 * @param {boolean} [forceReuseChildren=false] - When true, always reuse existing child
 			 *   wrappers regardless of mode (used by ___setImpl to preserve live references).
+			 * @param {boolean} [rebuilt=false] - Whether a reload is placing its module's rebuild (see ___setImpl).
 			 * @private
 			 */
-			___applyNewImpl(newImpl, forceReuseChildren = false) {
+			___applyNewImpl(newImpl, forceReuseChildren = false, rebuilt = false) {
 				// What the node holds at its path changes: the host's fronts cache what they stand for by the tree and the
 				// structure version (see `pathPlace` in handlers/unified-wrapper/run).
 				this.____slothlet._bumpFrontEpoch();
@@ -1499,7 +1500,7 @@ export function MaterializeLayer(Base) {
 
 				// A node's file path is set by the loader when the node is built, never taken from its impl: what a module
 				// exports must not choose which file the node is attributed to.
-				this.___adoptImplChildren(forceReuseChildren);
+				this.___adoptImplChildren(forceReuseChildren, rebuilt);
 			}
 
 			/**
@@ -1788,9 +1789,11 @@ export function MaterializeLayer(Base) {
 			 *   reused ones, all the way down) belong to `moduleID` rather than to this wrapper's own module. A
 			 *   reload passes it when it rebuilds one module's contribution to a namespace that another module
 			 *   created, so the rebuilt leaves stay attributed to the module that exports them (#525).
+			 * @param {boolean} [rebuilt=attributeChildren] - Whether this call places a reload's rebuild; handed down to every
+			 *   reused child's own call, never kept on the node, so nothing else running meanwhile reads it (#2196).
 			 * @private
 			 */
-			___setImpl(newImpl, moduleID = null, forceReuseChildren = false, attributeChildren = false) {
+			___setImpl(newImpl, moduleID = null, forceReuseChildren = false, attributeChildren = false, rebuilt = attributeChildren) {
 				// A run that started before this change reads the node as it was (see helpers/run-snapshot).
 				snapshotBarrier(this);
 				if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
@@ -1812,10 +1815,21 @@ export function MaterializeLayer(Base) {
 					this.____slothletInternal.runPrototype = undefined;
 				}
 
+				// An entry recording this node stands for what the node holds, so before another module's content takes the
+				// node over, the other modules' entries are pinned to theirs: a later restore reads it there (#2196).
+				const heldImpl = this.____slothletInternal.impl;
+				if (moduleID && heldImpl !== null && heldImpl !== undefined && heldImpl !== newImpl)
+					this.____slothlet.handlers?.ownership?.pinLiveEntries?.(
+						this.____slothletInternal.apiPath,
+						this,
+						heldImpl,
+						resolveWrapper,
+						moduleID
+					);
 				const priorAdoptOwner = this.____slothletInternal.adoptOwner;
 				if (attributeChildren && moduleID) this.____slothletInternal.adoptOwner = moduleID;
 				try {
-					this.___applyNewImpl(newImpl, forceReuseChildren);
+					this.___applyNewImpl(newImpl, forceReuseChildren, rebuilt);
 				} finally {
 					this.____slothletInternal.adoptOwner = priorAdoptOwner;
 				}
@@ -1837,6 +1851,7 @@ export function MaterializeLayer(Base) {
 						wrapper: Objects.freeze({ ____impl: this.____slothletInternal.impl }),
 						____wrapperRef: this,
 						source: "hot-reload",
+						rebuilt,
 						// The root's placement announces this member itself (see ApiManager#setOwnedProperty): the public
 						// re-emit of this change is left to it.
 						announced: this.____slothletInternal.announcedByPlacement === true,
@@ -2727,7 +2742,7 @@ export function MaterializeLayer(Base) {
 			 * @example
 			 * wrapper.___adoptImplChildren();
 			 */
-			___adoptImplChildren(forceReuseChildren = false) {
+			___adoptImplChildren(forceReuseChildren = false, rebuilt = false) {
 				const preExistingKeys = filterList(Objects.keys(this), (k) => !isFrameworkReservedKey(k));
 				this.____slothlet.debug("wrapper", {
 					key: "DEBUG_MODE_ADOPT_START",
@@ -3162,7 +3177,8 @@ export function MaterializeLayer(Base) {
 									rawImpl,
 									this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
 									true,
-									this.____slothletInternal.adoptOwner != null
+									this.____slothletInternal.adoptOwner != null,
+									rebuilt
 								);
 								// The reused node fronts the module's object the new node did (#746), registered as such (#1041):
 								// what ___setImpl registered it under was the extracted impl's object, which a reconstructed impl
@@ -3198,7 +3214,7 @@ export function MaterializeLayer(Base) {
 							// waits for no permission state: nothing the keep-gone rule answers (a removed node's code,
 							// #726) is lost, and the index stops carrying one duplicate of the live node per reload.
 							dropLeafFileRefsSubtree(newWrapper);
-							wrapped = existingChild;
+							wrapped = resolveWrapper(existingChild).____slothletInternal.proxy ?? existingChild;
 						} else {
 							// ___setImpl's signature is (newImpl, moduleID, forceReuseChildren) — this call was
 							// written against an older shape and passed `this.____slothlet` (the instance) as the
@@ -3210,11 +3226,12 @@ export function MaterializeLayer(Base) {
 								value,
 								this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
 								true,
-								this.____slothletInternal.adoptOwner != null
+								this.____slothletInternal.adoptOwner != null,
+								rebuilt
 							);
 							// The reused node fronts the module's object its new value is, or was copied from (#746).
 							resolveWrapper(existingChild).____slothletInternal.moduleObject = moduleObjectFor(resolveWrapper(existingChild), value, true);
-							wrapped = existingChild;
+							wrapped = resolveWrapper(existingChild).____slothletInternal.proxy ?? existingChild;
 						}
 						// A symbol key has no text for the log line. No test reuses a child under a symbol key.
 						/* v8 ignore else */
