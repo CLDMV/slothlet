@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T16:56:24-08:00 (1798160184)
+ *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -63,6 +63,7 @@ describe("a closed self's own target follows the root's closings", () => {
 			const half = await api.probe.accHalf();
 			expect(half).not.toBeNull();
 			expect(half).not.toBe(String(hostGet));
+			expect(await api.probe.accCall()).toEqual({ value: 1 });
 		} finally {
 			await api.slothlet.shutdown();
 		}
@@ -84,6 +85,7 @@ describe("a closed self's own target follows the root's closings", () => {
 			const half = await denied.probe.accHalf();
 			expect(half).not.toBeNull();
 			expect(half).not.toBe(String(hostGet));
+			expect(await denied.probe.accCall()).toEqual({ threw: "PERMISSION_DENIED" });
 		} finally {
 			await denied.slothlet.shutdown();
 		}

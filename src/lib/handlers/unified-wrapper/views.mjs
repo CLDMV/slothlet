@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T19:29:49-08:00 (1797996589)
+ *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -117,6 +117,9 @@ let runtime_unwrapClassInstance,
 	isRestartStale,
 	runtime_classInstanceCreator,
 	trustedRootOwn,
+	defineRootInspect,
+	readerDescriptor,
+	stoodInDescriptor,
 	frameDefiner,
 	markFrameworkInternal,
 	versionDispatcherRecord,
@@ -2637,66 +2640,153 @@ function selfRootView(slothlet, reader) {
 		if (SetMethods.has(SELF_FRAMEWORK_ROOTS, prop)) slothlet.handlers.apiManager.normalizeApiPath([prop]);
 		return writer;
 	};
+	// The view has a target of its own. The engine checks what a proxy reports against its target, and the root's holds
+	// an accessor fixed with the host's own halves: the view answers one as `self` does instead (#1921).
+	const own = typeof root === "function" ? FunctionMethods.bind(root, null) : {};
+	// `util.inspect` shows a proxy's target: this one shows the root as the root's own does.
+	defineRootInspect(slothlet, own);
+	// Once the root is closed the view's target is closed with it: it holds every key the root lists and the root's
+	// prototype, and takes no more.
+	const match = () => {
+		if (!Reflect.isExtensible(own) || Reflect.isExtensible(root)) return;
+		const keys = Reflect.ownKeys(root);
+		for (let index = 0; index < keys.length; index++) {
+			if (Reflect.getOwnPropertyDescriptor(own, keys[index])) continue;
+			Reflect.defineProperty(own, keys[index], { __proto__: null, value: undefined, writable: true, configurable: true });
+		}
+		prune(keys);
+		Reflect.setPrototypeOf(own, Reflect.getPrototypeOf(root));
+		Reflect.preventExtensions(own);
+	};
+	// Take from the view's target what the root no longer lists. A member held fixed is one the root cannot lose.
+	const prune = (keys) => {
+		const listed = setFrom(keys);
+		for (let index = 0, held = Reflect.ownKeys(own); index < held.length; index++) {
+			if (!SetMethods.has(listed, held[index])) Reflect.deleteProperty(own, held[index]);
+		}
+	};
+	// How the view describes a member: as the root does, a node as the reader's view of it, and an accessor the root
+	// holds fixed as `self` describes it (see rootReaderDescriptor) — on an open root reported configurable, as `self`
+	// reports it, and on a closed one held fixed with the halves the closed `self` holds.
+	const describe = (prop) => {
+		const descriptor = Reflect.getOwnPropertyDescriptor(root, prop);
+		if (!descriptor) return undefined;
+		// A data member is described with the value a read answers, held fixed or not: the view's target holds it, so a
+		// read of a fixed one answers what its description holds, as on the closed `self`.
+		if ("value" in descriptor) return { __proto__: null, ...descriptor, value: member(prop, descriptor.value) };
+		if (descriptor.configurable) return descriptor;
+		if (!Reflect.isExtensible(root)) return stoodInDescriptor(slothlet, prop, descriptor);
+		return { __proto__: null, ...readerDescriptor(slothlet, prop, descriptor, true), configurable: true };
+	};
 	// A brand call on the view goes to the root's own record: the root never holds a built-in data object.
 	const view = delegateFront(
-		root,
+		own,
 		{
-			get(target, prop, receiver) {
+			get(_, prop, receiver) {
 				// A read made on an object that inherits from the root view runs a getter with that object as `this` (#1278).
 				if (receiver !== view) {
-					const value = Reflect.get(target, prop, receiver);
+					const value = Reflect.get(root, prop, receiver);
 					return value === receiver ? value : member(prop, value);
 				}
-				return member(prop, Reflect.get(target, prop));
+				return member(prop, Reflect.get(root, prop));
 			},
-			getOwnPropertyDescriptor(target, prop) {
-				const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
-				if (!descriptor || !("value" in descriptor) || !descriptor.configurable) return descriptor;
-				return { __proto__: null, ...descriptor, value: member(prop, descriptor.value) };
+			getOwnPropertyDescriptor(_, prop) {
+				match();
+				// An accessor the view's target holds fixed is reported as it holds it (proxy invariant).
+				const held = Reflect.getOwnPropertyDescriptor(own, prop);
+				if (held && !held.configurable && !("value" in held)) return held;
+				const descriptor = describe(prop);
+				if (!descriptor) {
+					if (!Reflect.isExtensible(own)) Reflect.deleteProperty(own, prop);
+					return undefined;
+				}
+				// A member reported fixed is one the view's target has to hold fixed.
+				if (!descriptor.configurable) Reflect.defineProperty(own, prop, descriptor);
+				return descriptor;
 			},
-			set(target, prop, value, receiver) {
+			has(_, prop) {
+				match();
+				const found = Reflect.has(root, prop);
+				if (!found && !Reflect.isExtensible(own)) Reflect.deleteProperty(own, prop);
+				return found;
+			},
+			ownKeys() {
+				match();
+				const keys = Reflect.ownKeys(root);
+				if (!Reflect.isExtensible(own)) prune(keys);
+				return keys;
+			},
+			set(_, prop, value, receiver) {
 				// A write reaching the root view from an object that inherits from it lands on that object (#1278): the
 				// root is not what is written.
-				if (receiver !== view) return Reflect.set(target, prop, value, receiver);
+				if (receiver !== view) return Reflect.set(root, prop, value, receiver);
 				value = unwrapSelfView(value);
 				if (typeof prop === "symbol") {
 					assertChange(prop);
-					return Reflect.set(target, prop, value, receiver);
+					return Reflect.set(root, prop, value, receiver);
 				}
 				return slothlet.handlers.apiManager.setOwnedProperty(prop, value, selfRootWriter(slothlet, reader, [prop]));
 			},
-			defineProperty(target, prop, descriptor) {
+			defineProperty(_, prop, descriptor) {
 				const writer = assertChange(prop);
 				// A name with the framework's prefix is absorbed as the node's own definition absorbs it (see absorbsFrameworkName).
-				const absorbed = absorbsFrameworkName(target, prop, descriptor);
+				const absorbed = absorbsFrameworkName(root, prop, descriptor);
 				if (absorbed !== undefined) return absorbed;
 				if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
+				match();
 				// A definition the reader itself makes — a hook's handler defining at the top of the api it was handed while
 				// no module executes — is the reader's, as a set through the view records it (#1483): the root define the
 				// definition lands in reads the reader here, where one made outside any view records nothing.
+				let done;
 				if (writer === reader) {
 					const previous = ROOT_VIEW_DEFINE_READER;
 					ROOT_VIEW_DEFINE_READER = reader;
 					try {
-						return Reflect.defineProperty(target, prop, descriptor);
+						done = Reflect.defineProperty(root, prop, descriptor);
 					} finally {
 						ROOT_VIEW_DEFINE_READER = previous;
 					}
+				} else done = Reflect.defineProperty(root, prop, descriptor);
+				// A definition that fixes the member is checked against the view's target: it holds the member fixed too.
+				if (done && descriptor.configurable === false) {
+					const fixed = describe(prop);
+					if (fixed) {
+						Reflect.defineProperty(
+							own,
+							prop,
+							fixed.configurable ? stoodInDescriptor(slothlet, prop, Reflect.getOwnPropertyDescriptor(root, prop)) : fixed
+						);
+					}
 				}
-				return Reflect.defineProperty(target, prop, descriptor);
+				return done;
 			},
-			deleteProperty(target, prop) {
+			deleteProperty(_, prop) {
 				assertChange(prop);
-				return Reflect.deleteProperty(target, prop);
+				const done = Reflect.deleteProperty(root, prop);
+				if (done) Reflect.deleteProperty(own, prop);
+				return done;
 			},
-			setPrototypeOf(target, proto) {
-				assertChange(null);
-				return Reflect.setPrototypeOf(target, proto);
+			getPrototypeOf() {
+				match();
+				return Reflect.getPrototypeOf(root);
 			},
-			preventExtensions(target) {
+			setPrototypeOf(_, proto) {
 				assertChange(null);
-				return Reflect.preventExtensions(target);
-			}
+				match();
+				return Reflect.setPrototypeOf(root, proto);
+			},
+			isExtensible() {
+				match();
+				return Reflect.isExtensible(own);
+			},
+			preventExtensions() {
+				assertChange(null);
+				if (!Reflect.preventExtensions(root)) return false;
+				match();
+				return true;
+			},
+			apply: (_, thisArg, args) => Reflect.apply(root, thisArg, args),
+			construct: (_, args, newTarget) => Reflect.construct(root, args, newTarget === view ? root : newTarget)
 		},
 		() => root
 	);
@@ -4530,6 +4620,9 @@ export function ViewsLayer(Base) {
 					FRAMEWORK_MEMBER_NAMES = methods.rules.FRAMEWORK_MEMBER_NAMES;
 					accessIdentity = methods.access.identity;
 					assertReaderWrite = methods.rules.assertReaderWrite;
+					defineRootInspect = methods.root.defineInspect;
+					readerDescriptor = methods.root.readerDescriptor;
+					stoodInDescriptor = methods.root.stoodInDescriptor;
 					beginAccess = methods.rules.beginAccess;
 					describeWithAccess = methods.rules.describeWithAccess;
 					endAccess = methods.rules.endAccess;
