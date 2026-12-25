@@ -21,8 +21,10 @@
  * levels where the shallow rules have it and is refused past the window; the queued job's shallow read with
  * capture off answers, as a reference with no active caller is not held to its reader there — next's own, and
  * it stays. A job the reader awaits (h) runs its walk to the stack's end inside the reader's own flow: the
- * write, the call and the deep read the walk makes are refused at two levels and past the window, on the async
- * runtime under every attribution and capture setting, and on the live runtime as the control.
+ * write and the call the walk makes are refused at two levels and past the window, and the deep read answers at
+ * two levels — inside the window the job's start is the reader's call's own (next's own, kept) — and is refused
+ * past the window, on the async runtime under every attribution and capture setting, and on the live runtime as
+ * the control.
  *
  * The rows run the config only where the answer can differ by it: the past-window refusal is the depth's, so one
  * attribution carries the rows whose answer is a refusal; the hand-off in row a makes both attributions
@@ -261,13 +263,16 @@ describe.each([
 			}
 		});
 
-		it("h: the deep read the job's walk makes does not answer, at two levels and past the window", async () => {
+		it("h: the deep read the job's walk makes answers at two levels, where the job's start is the reader's call's own, and is refused past the window", async () => {
 			const api = await build(config, AWAITED_RULES.r);
 			const awaited = await api.other.attack.AWAITED;
 			try {
 				await api.other.attack.plantAwaited();
 				await api.deep.ping();
-				expect(String(await api.reader.deep.awaitedJob(awaited.job, "r", 2))).not.toContain("SECRET");
+				// Inside the window the walk reaches the job's start with no code of anyone's before it, and the job
+				// runs in the reader's call's flow: the access is the reader's call's own there, and answers (next's
+				// own, kept). Past the window only the record's own frame settles it, and the walk holds none.
+				expect(String(await api.reader.deep.awaitedJob(awaited.job, "r", 2))).toContain("SECRET");
 				expect(String(await api.reader.deep.awaitedJob(awaited.job, "r", 400))).not.toContain("SECRET");
 			} finally {
 				await api.other.attack.uproot();
