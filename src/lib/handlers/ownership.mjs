@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-26T00:58:38-08:00 (1798246718)
+ *	@Last modified time: 2026-12-25T14:06:52-08:00 (1798236412)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -751,6 +751,11 @@ export class OwnershipManager extends ComponentBase {
 	 *   has no module origin (#484).
 	 * @param {Object<string, string[]>|null} [options.memberExportPaths=null] - Per-key exportPaths for a
 	 *   value composed from several exports (#484).
+	 * @param {boolean|string[]} [options.beneath=false] - Put the entry beneath what the stack already holds instead
+	 *   of on top of it: a creation put back under the contributions made over it (#1741). A list of
+	 *   `"moduleID/source"` marks names the entries the replaced tree's record showed BELOW the creation — the entry
+	 *   then goes directly above the topmost of them the stack holds now, beneath everything above them; `true` (or
+	 *   an empty list) puts it at the bottom of the stack, which is where it belongs when nothing stood below it.
 	 * @returns {Object|null} Registration entry or null if skipped
 	 * @public
 	 */
@@ -762,7 +767,8 @@ export class OwnershipManager extends ComponentBase {
 		collisionMode = "error",
 		filePath = null,
 		exportPath = null,
-		memberExportPaths = null
+		memberExportPaths = null,
+		beneath = false
 	}) {
 		// Validate inputs
 		if (!moduleID || typeof moduleID !== "string") {
@@ -986,7 +992,29 @@ export class OwnershipManager extends ComponentBase {
 			entry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
 		}
 
-		listPush(stack, entry);
+		// A creation put back under contributions made over it since stays under them (#1741): the member stands where
+		// the later contributions put it, and the creator's entry belongs beneath them, not on top of any one of them —
+		// with two adds over the creation the twin's order is creator, first add, second add, and a put-back that went
+		// under only the top one would answer creator above the first add's. Where the replaced tree's record shows
+		// entries BELOW the creation — an older member of the path that re-lands with its module's reload — the entry
+		// goes directly above the topmost of those the stack holds now, read from the marks the caller passes, not
+		// assumed; with none below it, the bottom of the stack: everything the fresh registry holds at the path was
+		// placed after the creation. One place decides the position; #2196's placement rank replaces this splice when
+		// it lands (slothlet.mjs putCreatedBack and keepCreatedOwners are its callers).
+		if (beneath) {
+			entry.isMergeLoss = false;
+			let at = 0;
+			if (Arrays.isArray(beneath) && beneath.length > 0) {
+				const below = setFrom(beneath);
+				for (let index = stack.length - 1; index >= 0; index -= 1) {
+					if (SetMethods.has(below, `${stack[index].moduleID}/${stack[index].source}`)) {
+						at = index + 1;
+						break;
+					}
+				}
+			}
+			listSplice(stack, at, 0, entry);
+		} else listPush(stack, entry);
 		return entry;
 	}
 
@@ -1449,6 +1477,23 @@ export class OwnershipManager extends ComponentBase {
 	 * @returns {Array<Object>} Ownership history stack.
 	 * @public
 	 */
+	/**
+	 * The api paths whose stored history holds a creation record (see `CREATED_SOURCE`): the members a module created
+	 * at runtime that are still recorded, whoever their parent belongs to. The reload's put-back is built from this
+	 * record, not from the kept-write list, so a creation comes back by its own record whatever carried it last.
+	 * @returns {string[]} The recorded creations' paths.
+	 * @public
+	 */
+	createdPaths() {
+		const made = [];
+		for (const entry of mapEntries(this.pathToModule)) {
+			const history = entry[1];
+			if (ArrayMethods.some(history, (record) => record.source === CREATED_SOURCE && typeof record.moduleID === "string"))
+				listPush(made, entry[0]);
+		}
+		return made;
+	}
+
 	getStoredHistory(apiPath) {
 		return MapMethods.get(this.pathToModule, apiPath) || [];
 	}

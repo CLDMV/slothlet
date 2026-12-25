@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:34-08:00 (1795869154)
+ *	@Last modified time: 2026-12-25T14:11:34-08:00 (1798236694)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -138,6 +138,24 @@ describe.each(CONFIGS)("aliases a module stores (#625) — $mode / $runtime", ({
 		it("does not remove the aliased node's members through the alias", async () => {
 			await load();
 			expect(await withSuppressedSlothletErrorOutput(() => api.guest.x.removeAt("guest.x.ref.secret"))).toBe(false);
+			await victimIntact();
+		});
+
+		it("removes a getter alias as the member alone, however it is removed (#2448)", async () => {
+			// Each way the alias goes, the host's removal and a plain `delete` in the guest's code, takes the alias
+			// and never the node it stands for.
+			await load();
+			expect(await api.guest.x.defineGetterAlias("guest.x", "g", "victim.v")).toBe("done");
+			const before = api.victim.v;
+			await api.slothlet.api.remove("guest.x.g");
+			expect("g" in api.guest.x).toBe(false);
+			expect(api.victim.v).toBe(before);
+			await victimIntact();
+
+			await load();
+			expect(await api.guest.x.defineGetterAlias("guest.x", "g", "victim.v")).toBe("done");
+			expect(await api.guest.x.deleteAccessor("guest.x", "g")).toBe("done");
+			expect("g" in api.guest.x).toBe(false);
 			await victimIntact();
 		});
 
