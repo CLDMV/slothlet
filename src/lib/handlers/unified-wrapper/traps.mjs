@@ -1140,44 +1140,51 @@ function frontsOwnMembers(internal, impl) {
  * @private
  */
 function runTreeFixedRefused(wrapper, prop, descriptor) {
-	const internal = wrapper.____slothletInternal;
-	let value = internal.impl;
-	if (!frontsOwnMembers(internal, value)) return false;
-	if (isCompositionLayer(value) && !util.types.isProxy(layerUnderlying(value)) && hasOwn(layerUnderlying(value), prop))
-		value = layerUnderlying(value);
-	else if (util.types.isProxy(value) && !isCompositionLayer(value)) return false;
-	if (Reflect.getOwnPropertyDescriptor(value, prop)?.configurable !== false) return false;
-	return descriptor === undefined || !canDefine(value, prop, descriptor);
+	const value = fixedValueOf(wrapper, prop);
+	return value !== null && (descriptor === undefined || !canDefine(value, prop, descriptor));
 }
 
 /**
- * Whether plain JS refuses a write to a member of the value a node of a run's own tree fronts: a class instance, a
- * function, or an object the run took over. Read off the descriptors of the value and its prototype chain, so no getter
- * runs: a property that is not writable, or an accessor with no setter, refuses it, as a value that takes no new member
- * refuses one it does not have. What the run wrote or defined itself counts first, what it deleted is not the value's own
- * any more, and a module's own Proxy is asked nothing.
- * @param {UnifiedWrapper} wrapper - The node written to.
+ * The value holding a member of a node of a run's own tree non-configurable, or null when none does (see
+ * {@link runTreeFixedRefused}). A plain object keeps such a member itself when its others move to the node.
+ * @param {UnifiedWrapper} wrapper - The node.
  * @param {string|symbol} prop - The member's key.
+ * @returns {object|Function|null} The value.
+ * @private
+ */
+function fixedValueOf(wrapper, prop) {
+	let value = wrapper.____slothletInternal.impl;
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
+	if (isCompositionLayer(value)) {
+		if (!util.types.isProxy(layerUnderlying(value)) && hasOwn(layerUnderlying(value), prop)) value = layerUnderlying(value);
+	} else if (Arrays.isArray(value) || util.types.isProxy(value)) return null;
+	return Reflect.getOwnPropertyDescriptor(value, prop)?.configurable === false ? value : null;
+}
+
+/**
+ * Whether plain JS refuses a write to a member of a node of a run's own tree. What decides, in order: what a run opened
+ * in this one holds at the member itself (its record, see `runWrite` in run), what the run wrote or defined on the node,
+ * and the value the node fronts. A plain object's members are kept on the node's own store, whose `writable` is no
+ * measure (see {@link reportsWritable}). An array answers for itself.
+ * @param {UnifiedWrapper} wrapper - The node written to.
+ * @param {object} target - The proxy target.
+ * @param {string|symbol} prop - The member's key.
+ * @param {PropertyDescriptor|null|undefined} recorded - What the inner run holds there; undefined for none.
  * @returns {boolean} True when the write is refused.
  * @private
  */
-function runTreeWriteRefused(wrapper, prop) {
+function runTreeWriteRefused(wrapper, target, prop, recorded) {
 	const internal = wrapper.____slothletInternal;
 	const impl = internal.impl;
-	const layered = isCompositionLayer(impl);
-	if (!frontsOwnMembers(internal, impl)) return false;
-	if (runTreeHolds(wrapper, prop)) return false;
-	const hidden = runTreeHides(wrapper, prop);
-	// A composition layer is the framework's own Proxy, and answers for what it composes and the value under it.
-	for (let link = impl; link !== null; link = Reflect.getPrototypeOf(link)) {
-		if (link !== impl || !layered) {
-			if (util.types.isProxy(link)) return false;
-		}
-		if (link === impl && hidden) continue;
-		const described = Reflect.getOwnPropertyDescriptor(link, prop);
-		if (described !== undefined) return "value" in described ? !described.writable : described.set === undefined;
+	if (Arrays.isArray(impl) && !isCompositionLayer(impl)) return false;
+	const own = Reflect.getOwnPropertyDescriptor(wrapper, prop);
+	const onNode = own !== undefined && "value" in own ? { __proto__: null, ...own, writable: reportsWritable(wrapper, prop) } : own;
+	if (frontsOwnMembers(internal, impl)) {
+		const written = runTreeHides(wrapper, prop) ? null : runTreeHolds(wrapper, prop) ? onNode : undefined;
+		return refusesMemberWrite(impl, prop, recorded !== undefined ? recorded : written);
 	}
-	return !Reflect.isExtensible(layered ? layerUnderlying(impl) : impl);
+	const chain = impl !== null && typeof impl === "object" ? impl : null;
+	return refusesMemberWrite(chain, prop, recorded !== undefined ? recorded : (onNode ?? null), Reflect.isExtensible(target));
 }
 
 /**
@@ -5284,6 +5291,7 @@ export function TrapsLayer(Base) {
 								return true;
 							}
 						}
+
 						if (runSink !== null) {
 							if (
 								!runTreeNode &&
@@ -5844,9 +5852,6 @@ export function TrapsLayer(Base) {
 						if (prop === util.inspect.custom) wrapper.____slothletInternal.inspectHookDeleted = true;
 						return true;
 					}
-					// A node of a run's tree removes from itself or its copy, neither of which holds the member fixed as the value does.
-					if (!isInternal && inRunTree(wrapper) && !MapMethods.has(FRAMEWORK_WRITES, wrapper) && runTreeFixedRefused(wrapper, prop))
-						return false;
 					const deleteFrom = Arrays.isArray(backing) ? arrayKeyHolder(backing, prop) : backing;
 					if (Arrays.isArray(backing) && isPosition(prop)) wrapper.____slothlet.handlers.apiManager.noteOverwritten(wrapper, prop);
 					if (

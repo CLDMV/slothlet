@@ -1959,6 +1959,19 @@ function adoptedFor(node, given) {
 }
 
 /**
+ * A definition as the node it is made on takes it: an accessor's halves as the node adopts them (see
+ * `adoptDefinedAccessor` in traps), so the engine finds on the node what it was handed. Any other is as it is.
+ * @param {*} node - The node.
+ * @param {PropertyDescriptor} given - The definition.
+ * @returns {PropertyDescriptor} The definition to make on the node.
+ * @private
+ */
+function adoptedFor(node, given) {
+	const wrapper = given !== null && typeof given === "object" && ("get" in given || "set" in given) ? resolveWrapper(node) : null;
+	return wrapper === null ? given : adoptDefinedAccessor(wrapper, given);
+}
+
+/**
  * How deep in a read or change made through a partial run's view the code running is (see {@link sharedRunView}).
  * @type {number}
  * @private
