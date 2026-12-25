@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T14:00:24-08:00 (1797631224)
+ *	@Last modified time: 2026-12-25T14:57:29-08:00 (1798239449)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -178,7 +178,7 @@ describe.each(matrix)(
 			await build([]);
 			const described = await api.reader.descriptorOf("gatedAcc");
 			expect(described.hasGet).toBe(true);
-			// The open root's answer (#1793, the review's H2): a reader the write check refuses is described with no
+			// The open root's answer (#1793): a reader the write check refuses is described with no
 			// set, as a member it cannot assign describes — and the setter the member holds is never run.
 			expect(described.hasSet).toBe(false);
 			expect(await api.reader.callSetter("gatedAcc", "V")).toBe("no-set");
