@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T05:29:12-08:00 (1797600552)
+ *	@Last modified time: 2026-12-25T03:21:54-08:00 (1798197714)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -59,6 +59,37 @@ describe.each(CONFIGS)("a module's write to an object the host passed in through
 			await api.user.change();
 		});
 		expect(req.n).toBe(5);
+	});
+
+	it("a hand-in inside a nested run shows on the instance after both runs", async () => {
+		const api = await load();
+		const req = { n: 1 };
+		await api.slothlet.context.run({}, async () => {
+			await api.slothlet.context.run({}, async () => {
+				await api.data.keep(req);
+			});
+			await api.user.change();
+		});
+		expect(req.n).toBe(5);
+	});
+
+	it("the module reads the handed object back as itself", async () => {
+		const api = await load();
+		const req = { n: 1 };
+		await api.slothlet.context.run({}, async () => {
+			await api.data.keep(req);
+			expect(await api.user.same(req)).toBe(true);
+		});
+	});
+
+	it("an object kept before the run is the run's to write, not the host's", async () => {
+		const api = await load();
+		const req = { n: 1 };
+		await api.data.keep(req);
+		await api.slothlet.context.run({}, async () => {
+			await api.user.change();
+		});
+		expect(req.n).toBe(1);
 	});
 
 	it("a plain call outside a run writes through (control)", async () => {

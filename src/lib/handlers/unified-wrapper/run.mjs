@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-25T03:17:49-08:00 (1798197469)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1676,7 +1676,9 @@ function noteHandedBuiltin(slothlet, value) {
  * a module that keeps or returns one of them reads it back as itself, so a write made through it is the host's own
  * (#1368), as a call through a run's view already holds its arguments. The usual request shape: the host passes an
  * object to one module, a second module reads it back through `self` and writes to it — the write reaches the host's
- * object, as it does outside a run and as plain JavaScript does.
+ * object, as it does outside a run and as plain JavaScript does. The hand-in is noted into every run open at the
+ * call, not only the innermost one: a run the call was made inside a nested run of reads the object back as itself
+ * once the nested run closes, since the host handed it in while that run was open.
  * @param {object} slothlet - The instance.
  * @param {ArrayLike<*>} args - The call's arguments.
  * @returns {void}
@@ -1685,9 +1687,10 @@ function noteHandedBuiltin(slothlet, value) {
 function noteHandedArgs(slothlet, args) {
 	const record = runningRecord(slothlet);
 	if (record === null) return;
-	const snap = record.snap;
-	if (snap === null || snap === undefined || snap.closed) return;
-	noteHandedIn(snap, args);
+	for (let snap = record.snap; snap !== null && snap !== undefined; snap = snap.parent) {
+		if (snap.closed) continue;
+		noteHandedIn(snap, args);
+	}
 }
 
 /**
