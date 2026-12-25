@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T07:07:18-08:00 (1798124838)
+ *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -168,4 +168,67 @@ export function descriptorHalfOf(view) {
 	const second = Object.getOwnPropertyDescriptor(view, "acc");
 	const secondHalf = second && typeof second.get === "function" ? second.get : null;
 	return { moduleHalf: firstHalf, sameAsBefore: firstHalf !== null && firstHalf === secondHalf };
+}
+
+/**
+ * Describe one accessor of a view and run the halves the description holds.
+ * @param {object} view - The `self`, or the `api` handed to the module.
+ * @param {string|symbol} key - The accessor's key.
+ * @returns {{get: string, set: string}} What each half did: `"none"` when the description holds none, the error code
+ *   or name it was refused with otherwise, `"ran"` when it ran; `"absent"` when there is no description.
+ */
+export function describedHalvesOf(view, key) {
+	const out = { get: "none", set: "none" };
+	let descriptor;
+	try {
+		descriptor = Object.getOwnPropertyDescriptor(view, key);
+	} catch (error) {
+		return { get: "lookup:" + (error?.code ?? error?.name), set: "lookup:" + (error?.code ?? error?.name) };
+	}
+	if (descriptor === undefined) return { get: "absent", set: "absent" };
+	if (typeof descriptor.get === "function") {
+		try {
+			descriptor.get.call(view);
+			out.get = "ran";
+		} catch (error) {
+			out.get = error?.code ?? error?.name;
+		}
+	}
+	if (typeof descriptor.set === "function") {
+		try {
+			descriptor.set.call(view, 5);
+			out.set = "ran";
+		} catch (error) {
+			out.set = error?.code ?? error?.name;
+		}
+	}
+	return out;
+}
+
+/**
+ * List a view the ways a listing lists it, and ask how closed it is.
+ * @param {object} view - The `self`, or the `api` handed to the module.
+ * @returns {object} What each answered, `"ok"` or the error code or name.
+ */
+export function listingsOf(view) {
+	const answer = (ask) => {
+		try {
+			return String(ask());
+		} catch (error) {
+			return error?.code ?? error?.name;
+		}
+	};
+	return {
+		keys: answer(() => Object.keys(view).includes("acc")),
+		spread: answer(() => "acc" in { ...view }),
+		forIn: answer(() => {
+			const names = [];
+			for (const name in view) names.push(name);
+			return names.includes("acc");
+		}),
+		hasOwn: answer(() => Object.hasOwn(view, "acc")),
+		frozen: answer(() => Object.isFrozen(view)),
+		sealed: answer(() => Object.isSealed(view)),
+		extensible: answer(() => Object.isExtensible(view))
+	};
 }

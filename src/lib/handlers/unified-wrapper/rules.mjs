@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T07:14:14-08:00 (1798125254)
+ *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2800,14 +2800,12 @@ function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 }
 
 /**
- * Refuse, while the permission system is on, a definition that names a set and fixes a root accessor non-configurable
- * (no `configurable` in the definition is `false` for a member that does not exist yet, and the held one for one that
- * does): the host may not fix an accessor it holds a setter of in one step (#1793, the user's approval of
- * 2026-12-21). Everything is defined as asked while the system is off or disabled, during a build, and for the
- * framework's own writes; so is an accessor with no setter (a getter-only one describes nothing the reader cannot
- * already read), a seal or a freeze (which names no half), the two-step fix that names `configurable: false` alone
- * (what it leaves is answered where the description is), and a member the invariants already bind, whose redefinition
- * is the engine's to judge.
+ * Refuse, while the permission system is on, a definition that names a getter or a setter and fixes a root accessor
+ * non-configurable (no `configurable` in the definition is `false` for a member that does not exist yet, and the held
+ * one for one that does): the host may not fix an accessor in one step (#1793). Everything is defined as asked while the
+ * system is off or disabled, during a build, and for the framework's own writes; so is a seal or a freeze (which names
+ * no half), a definition that names `configurable: false` alone (what it leaves is answered where the description is),
+ * and a member the invariants already bind, whose redefinition is the engine's to judge.
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The member defined at the root.
  * @returns {void}
@@ -2816,8 +2814,9 @@ function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
  *
  * @example
  * Object.defineProperty(api, "acc", { get, set, configurable: false }); // refused
- * Object.defineProperty(api, "acc", { get, set });                      // defined, configurable
- * Object.defineProperty(api, "acc", { configurable: false });           // fixed, described with stand-ins
+ * Object.defineProperty(api, "acc", { get });                            // refused: configurable omitted is false
+ * Object.defineProperty(api, "acc", { get, set, configurable: true });   // defined
+ * Object.defineProperty(api, "acc", { configurable: false });            // an existing accessor: fixed
  */
 function refuseFixedAccessorDefinition(slothlet, prop) {
 	if (!slothlet.handlers?.permissionManager?.isEnabled()) return;

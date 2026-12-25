@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T16:47:28-08:00 (1798159648)
+ *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -56,4 +56,16 @@ export const accRead = () => {
 export const drop = (prop) => {
 	const done = Reflect.deleteProperty(self, prop);
 	return { done, keys: Reflect.ownKeys(self).map(String).sort(), has: prop in self };
+};
+
+/**
+ * Call the getter the closed self's description of the accessor holds.
+ * @returns {{value: *}|{threw: string}} The outcome.
+ */
+export const accCall = () => {
+	try {
+		return { value: Object.getOwnPropertyDescriptor(self, "acc").get.call(self) };
+	} catch (error) {
+		return { threw: error?.code ?? error?.name };
+	}
 };

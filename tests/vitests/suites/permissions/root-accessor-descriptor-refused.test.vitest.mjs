@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T07:17:53-08:00 (1798125473)
+ *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -421,7 +421,7 @@ describe.each(getMatrixConfigs({}))("a root accessor's halves refuse the reader 
 		const list = await probeListings("non-configurable", true, "reader");
 		// A member the target holds non-configurable is listed whatever the reader may read (a listing's own
 		// invariant arm), so Object.keys answers and names it; the lookups it needs no value for answer too.
-		// A spread reads the value, so it is refused, as on next.
+		// A spread reads the value, so it is refused.
 		expect(list.keys.startsWith("ok:")).toBe(true);
 		expect(list.keys.includes("acc")).toBe(true);
 		expect(list.spread).toBe("PERMISSION_DENIED");

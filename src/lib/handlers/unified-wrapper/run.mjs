@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T07:14:15-08:00 (1798125255)
+ *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -192,7 +192,7 @@ let trustedRootOwn,
 	isModuleStandIn,
 	rootGate,
 	readerDescriptor,
-	accessorHalf,
+	stoodInDescriptor,
 	sameLookup,
 	FRAMEWORK_MEMBERS,
 	registerFrameworkMember,
@@ -7131,15 +7131,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									// and the stand-ins decide for the halves they stand for by who calls them, so every
 									// reader of the view is answered the same halves and a call of one runs under its check
 									// (#1921).
-									const fixedAccessor =
-										"value" in desc
-											? null
-											: {
-													__proto__: null,
-													...desc,
-													get: typeof desc.get === "function" ? accessorHalf(slothlet, prop, desc.get, "get") : undefined,
-													set: typeof desc.set === "function" ? accessorHalf(slothlet, prop, desc.set, "set") : undefined
-												};
+									const fixedAccessor = "value" in desc ? null : stoodInDescriptor(slothlet, prop, desc);
 									Reflect.defineProperty(
 										shell,
 										prop,
@@ -8353,7 +8345,7 @@ export function RunLayer(Base) {
 					isModuleStandIn = methods.is.moduleStandIn;
 					rootGate = methods.root.gate;
 					readerDescriptor = methods.root.readerDescriptor;
-					accessorHalf = methods.root.accessorHalf;
+					stoodInDescriptor = methods.root.stoodInDescriptor;
 					sameLookup = methods.nodes.sameLookup;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
 					registerFrameworkMember = methods.rules.registerFrameworkMember;

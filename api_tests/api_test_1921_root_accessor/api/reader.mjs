@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T07:07:18-08:00 (1798124838)
+ *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,7 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 
-import { descriptorHalfOf, probeDescriptorsOf, probeListOf, probeOf, probeWholeOf } from "../lib/probes.mjs";
+import { describedHalvesOf, descriptorHalfOf, listingsOf, probeDescriptorsOf, probeListOf, probeOf, probeWholeOf } from "../lib/probes.mjs";
 
 /**
  * The `reader` module of the root-accessor fixture: the shared probes run with this module's `self`, plus the
@@ -90,4 +90,57 @@ let kept = null;
 /** Read the accessor's getter from its description twice. @returns {{moduleHalf: function|null, sameAsBefore: boolean}} The half, and whether both reads named it. */
 export function descriptorHalf() {
 	return descriptorHalfOf(self);
+}
+
+/** The `api` this module was last handed by `diag.api()`, kept so it can be read after the root changes. */
+let keptApi = null;
+
+/** Keep the `api` `diag.api()` hands this module. @returns {boolean} True. */
+export function keepDiagApi() {
+	keptApi = self.slothlet.diag.api();
+	return true;
+}
+
+/**
+ * Describe an accessor through `self`, through the `api` `diag.api()` hands this module, or through the one it kept,
+ * and run the halves the description holds.
+ * @param {"self"|"diag"|"kept"} from - Which of the three is described.
+ * @param {string} [symbol] - The registered symbol's name, for a symbol-keyed accessor.
+ * @returns {{get: string, set: string}} What each half did.
+ */
+export function halvesOf(from, symbol) {
+	const view = from === "self" ? self : from === "kept" ? keptApi : self.slothlet.diag.api();
+	return describedHalvesOf(view, symbol === undefined ? "acc" : Symbol.for(symbol));
+}
+
+/**
+ * List the root the ways a listing lists it, through `self` or through the `api` of `diag.api()`.
+ * @param {"self"|"diag"|"kept"} from - Which is listed.
+ * @returns {{keys: string, spread: string, forIn: string, hasOwn: string, frozen: string, sealed: string, extensible: string}}
+ *   What each answered.
+ */
+export function listingOf(from) {
+	const view = from === "self" ? self : from === "kept" ? keptApi : self.slothlet.diag.api();
+	return listingsOf(view);
+}
+
+/**
+ * Write `acc` through the `api` `diag.api()` hands this module.
+ * @returns {string} What the write did.
+ */
+export function assignThroughDiag() {
+	try {
+		self.slothlet.diag.api().acc = 5;
+		return "ran";
+	} catch (error) {
+		return error?.code ?? "threw";
+	}
+}
+
+/** Ask only for the descriptions and the listings that read no value. @returns {boolean} True. */
+export function describeOnly() {
+	Object.keys(self);
+	Object.hasOwn(self, "acc");
+	Object.getOwnPropertyDescriptor(self, "acc");
+	return true;
 }
