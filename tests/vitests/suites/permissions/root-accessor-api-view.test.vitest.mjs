@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:50:43-08:00 (1798239043)
+ *	@Last modified time: 2026-12-25T15:51:26-08:00 (1798242686)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -110,6 +110,17 @@ describe.each(getMatrixConfigs({}))("a root accessor through the api of diag.api
 			await api.reader.listingOf("diag");
 			expect(denied.filter((target) => target.startsWith("acc"))).toEqual([]);
 		});
+	});
+
+	it.each([
+		["sealed", (held) => Object.seal(held)],
+		["frozen", (held) => Object.freeze(held)]
+	])("the description of a %s root's accessor given back is taken, as in plain JavaScript", async (state, hold) => {
+		await load([...readerRules(), { caller: "reader.**", target: "acc:write", effect: "allow" }], hold);
+		const held = Object.getOwnPropertyDescriptor(api, "acc");
+		expect(await api.reader.defineAsDescribed("self")).toBe("ok");
+		expect(await api.reader.defineAsDescribed("diag")).toBe("ok");
+		expect(Object.getOwnPropertyDescriptor(api, "acc")).toEqual(held);
 	});
 
 	it("the call of a refused half announces the denial", async () => {
