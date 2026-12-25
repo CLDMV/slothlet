@@ -713,8 +713,11 @@ function resultReadsNothingBeneath(record, key, ownPathAlone = false) {
  * @private
  */
 function resultReadsNothingBeneathPath(record, path, ownPathAlone = false) {
-	if (resultDecisionPath(record, path).allowed) return false;
-	const beneath = ownPathAlone ? resultDecisionPath(record, path, { beneath: true }) : resultDecisionPath(record, path);
+	const decided = resultDecisionPath(record, path);
+	if (decided.allowed) return false;
+	// For the module's own Proxy's own path the probe beneath it is asked as its own decision; for any other member
+	// the read of the path itself is the answer, and only the permission manager's own probe beneath it decides.
+	const beneath = ownPathAlone ? resultDecisionPath(record, path, { beneath: true }) : decided;
 	if (beneath.allowed) return false;
 	return !record.wrapper.____slothlet.handlers.permissionManager.allowsBeneath(beneath.caller, path, `${path}.${ANY_MEMBER_SEGMENT}`);
 }
@@ -893,7 +896,7 @@ function resultEntry(record, key, entry) {
 		// before any trap of it runs.
 		if (typeof entry === "object" && isModuleProxyMember(entry)) {
 			if (!resultDecision(record, key, { holder: true, operation: "call" }).allowed) return undefined;
-			return resultReadsNothingBeneath(record, key) ? undefined : resultMember(record, key, entry);
+			return resultReadsNothingBeneath(record, key, true) ? undefined : resultMember(record, key, entry);
 		}
 		if (typeof entry === "object" && !isTerminalData(entry) && resultReadsNothingBeneath(record, key)) return undefined;
 		if (isTerminalData(entry) && !resultDecision(record, key).allowed) return undefined;
