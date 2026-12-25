@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T13:23:12-08:00 (1798233792)
+ *	@Last modified time: 2026-12-25T13:50:20-08:00 (1798235420)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -101,7 +101,8 @@ function at(api, dotted) {
 
 /**
  * The answer at a path: the current owner's moduleID, the live leaf's call, and the owner's recorded
- * value's call — the three readings the replay rule compares.
+ * value's call — the three readings the replay rule compares. A member that cannot be called answers
+ * the code it throws with.
  * @param {object} api - Slothlet API proxy.
  * @param {string} dotted - Path from the api root.
  * @returns {Promise<{owner: (string|null), leaf: string, value: string}>} The three readings.
@@ -110,8 +111,13 @@ async function readPath(api, dotted) {
 	const ownership = resolveWrapper(at(api, dotted.split(".")[0])).____slothlet.handlers.ownership;
 	const member = at(api, dotted);
 	const value = ownership.getCurrentValue(dotted);
-	const call = (candidate) =>
-		typeof candidate === "function" ? JSON.stringify(candidate()) : candidate === undefined ? "undefined" : String(candidate);
+	const call = (candidate) => {
+		try {
+			return typeof candidate === "function" ? JSON.stringify(candidate()) : candidate === undefined ? "undefined" : String(candidate);
+		} catch (error) {
+			return `THROWS ${error?.code ?? error?.message ?? String(error)}`;
+		}
+	};
 	return {
 		owner: ownership.getCurrentOwner(dotted)?.moduleID ?? null,
 		leaf: call(member),
@@ -189,6 +195,312 @@ describe.each(CONFIGS)("$name", ({ config }) => {
 			const expected = AFTER_REMOVE[mode][removeID];
 			expect(reloaded.owner, `owner of plugins.x after remove("${removeID}") under ${mode}`).toBe(expected.owner);
 			expect(reloaded.leaf, `leaf at plugins.x after remove("${removeID}") under ${mode}`).toBe(JSON.stringify(expected.leaf));
+		}
+	});
+});
+
+/**
+ * The files a module contributes. `v` is 1 before a reload edits the module and 2 after it; a fresh
+ * instance composes with `v` 2 — today's files.
+ * @param {string} m - The module's id, for the leaves only it has.
+ * @returns {(v: number) => Object<string, string>} The files, by path under the module's folder.
+ */
+const sharer = (m) => (v) => ({
+	"shared/who.mjs": `export const who = () => "${m}-who${v}";`,
+	[`${m}.mjs`]: `export const ${m} = () => "${m}${v}";`
+});
+
+/**
+ * The files a module contributes: a leaf at the mount and a leaf only it has.
+ * @param {string} m - The module's id.
+ * @returns {(v: number) => Object<string, string>} The files.
+ */
+const pair = (m) => (v) => ({
+	"x.mjs": `export const x = () => "${m}-x${v}";`,
+	[`only${m}.mjs`]: `export const only${m} = () => "${m}${v}";`
+});
+
+/**
+ * The files a module contributes: one leaf named `x.mjs`.
+ * @param {string} m - The module's id.
+ * @returns {(v: number) => Object<string, string>} The files.
+ */
+const leafX = (m) => (v) => ({ "x.mjs": `export const x = () => "${m}-x${v}";` });
+
+/**
+ * The files a module contributes: one leaf named `main.mjs`, a namespace when the module is mounted
+ * under a path another module's function fills.
+ * @param {string} m - The module's id.
+ * @returns {(v: number) => Object<string, string>} The files.
+ */
+const leafMain = (m) => (v) => ({ "main.mjs": `export const main = () => "${m}-main${v}";` });
+
+/**
+ * The files a module contributes: a namespace of one leaf.
+ * @param {string} m - The module's id.
+ * @returns {(v: number) => Object<string, string>} The files.
+ */
+const leafOne = (m) => (v) => ({ "one.mjs": `export const one = () => "${m}-one${v}";` });
+
+/**
+ * The files a module contributes: a default function with one named export.
+ * @param {string} m - The module's id.
+ * @returns {(v: number) => Object<string, string>} The files.
+ */
+const leafFn = (m) => (v) => ({ "main.mjs": `export default () => "${m}-fn${v}";\nexport const two = () => "${m}-two${v}";` });
+
+/**
+ * The files a module contributes: a default function with named exports.
+ * @param {string} m - The module's id.
+ * @returns {(v: number) => Object<string, string>} The files.
+ */
+const rooted = (m) => (v) => ({
+	"root-function.mjs": `export default function greet() { return "${m}${v}"; }\nexport const shout = () => "${m}${v}";\nexport const only${m} = () => "${m}${v}";`
+});
+
+let flowCount = 0;
+
+/**
+ * One flow of adds, optional reloads and removes, run twice and compared: the instance under test
+ * performs the reloads (writing the edited files first) and any listener's remove lands during a
+ * reload; the fresh instance composes the same adds with today's files and applies only the removes.
+ * Both answer the readings at the paths the plan names. Key order is not asserted — the readings are
+ * the owner, the leaf and the recorded value, compared as content.
+ * @param {object} config - Matrix config.
+ * @param {object} plan - The flow.
+ * @param {Array<{id: string, mount: string, mode?: string, make: (v: number) => Object<string, string>}>} plan.mods - The
+ *   adds, in landing order.
+ * @param {Array<{id?: string, path?: string, edit?: string}>} [plan.reloads] - The reloads, each with the module whose
+ *   files the edit writes.
+ * @param {Array<{id?: string, path?: string}>} [plan.removes] - The removes after the reloads; by id, by path plus id
+ *   or by path.
+ * @param {{event: string, remove: string}} [plan.listener] - A listener that removes a module on the
+ *   first event of the reload.
+ * @param {string[]} plan.read - The paths the readings answer.
+ * @param {string[]} [plan.walk] - The paths whose whole subtree the readings answer.
+ * @returns {Promise<{actual: object, fresh: object}>} The two instances' readings.
+ */
+async function flow(config, plan) {
+	const run = async (fresh) => {
+		const root = path.join(tempBase, `flow-${flowCount++}-${fresh ? "fresh" : "actual"}`);
+		rmSync(root, { recursive: true, force: true });
+		mkdirSync(root, { recursive: true });
+		const reloadSteps = plan.reloads ?? [];
+		// A fresh instance composes with today's files: the last version a flow's reloads write.
+		const versionOf = (id) => 1 + reloadSteps.filter((step) => step.edit === id).length;
+		for (const mod of plan.mods) {
+			for (const [file, text] of Object.entries(mod.make(versionOf(mod.id)))) {
+				const file_ = path.join(root, mod.id, file);
+				mkdirSync(path.dirname(file_), { recursive: true });
+				writeFileSync(file_, text);
+			}
+		}
+		const api = await slothlet({
+			...config,
+			base: path.join(tempBase, "base"),
+			silent: true,
+			api: { collision: { override: true } }
+		});
+		try {
+			for (const mod of plan.mods) {
+				await api.slothlet.api.add(mod.mount, path.join(root, mod.id), {
+					id: mod.id,
+					...(mod.mode ? { collision: { mode: mod.mode } } : {})
+				});
+			}
+			let listenerRemove = null;
+			if (plan.listener && !fresh) {
+				api.slothlet.lifecycle.on(plan.listener.event, () => {
+					listenerRemove ??= api.slothlet.api.remove(plan.listener.remove).then(
+						() => "removed",
+						(error) => `REFUSED ${error?.code ?? error?.message}`
+					);
+				});
+			}
+			if (!fresh) {
+				const edits = new Map();
+				for (const step of reloadSteps) {
+					if (step.edit) {
+						const next = (edits.get(step.edit) ?? 1) + 1;
+						edits.set(step.edit, next);
+						const mod = plan.mods.find((of_) => of_.id === step.edit);
+						for (const [file, text] of Object.entries(mod.make(next))) writeFileSync(path.join(root, mod.id, file), text);
+					}
+					await api.slothlet.api.reload(step.path ?? step.id);
+				}
+			}
+			const removes = fresh && plan.listener ? [...(plan.removes ?? []), { id: plan.listener.remove }] : (plan.removes ?? []);
+			for (const step of removes) {
+				if (listenerRemove !== null) await listenerRemove;
+				if (step.path && step.id) await api.slothlet.api.remove(step.path, step.id);
+				else if (step.path) await api.slothlet.api.remove(step.path);
+				else await api.slothlet.api.remove(step.id);
+			}
+			if (listenerRemove !== null && removes.length === 0) await listenerRemove;
+			const readings = {};
+			for (const dotted of plan.read) readings[dotted] = await readPath(api, dotted);
+			for (const root_ of plan.walk ?? []) {
+				const paths = [root_];
+				const walked = [];
+				while (paths.length > 0 && walked.length < 60) {
+					const dotted = paths.shift();
+					walked.push(dotted);
+					// A lazy node holds no members until it is materialized; both legs read it the same way.
+					const raw = resolveWrapper(at(api, dotted));
+					if (raw?.____slothletInternal?.mode === "lazy" && !raw.____slothletInternal.state.materialized) await raw.___materialize();
+					for (const key of Object.keys(at(api, dotted) ?? {})) paths.push(`${dotted}.${key}`);
+				}
+				walked.sort();
+				for (const dotted of walked) readings[dotted] = await readPath(api, dotted);
+			}
+			return readings;
+		} finally {
+			await api.shutdown();
+			rmSync(root, { recursive: true, force: true });
+		}
+	};
+	return { actual: await run(false), fresh: await run(true) };
+}
+
+const FLOW_MODES = ["merge", "merge-replace", "replace"];
+
+/**
+ * The module that a reload of `id` or a remove of the other one leaves standing, per collision mode:
+ * the later add wins the path under `replace` and `merge-replace`, the first stands under `merge`.
+ * @param {string} mode - The collision mode.
+ * @param {string[]} ids - The adds, in landing order.
+ * @returns {{winner: string, loser: string}} Who owns the path and who lies beneath.
+ */
+function winnerOf(mode, ids) {
+	return mode === "merge" ? { winner: ids[0], loser: ids[ids.length - 1] } : { winner: ids[ids.length - 1], loser: ids[0] };
+}
+
+describe.each(CONFIGS)("$name flows", ({ config }) => {
+	// 1. b at plugins, a at plugins.x: remove each, with and without a reload of each. Covers the node
+	//    that is not callable after a remove, stale code, and the emptied namespace whose record fell.
+	it.each(FLOW_MODES)("group 1 — b %s: removes and reloads of each module", async (mode) => {
+		for (const reload of [null, "a", "b"]) {
+			for (const remove of ["a", "b"]) {
+				const plan = {
+					mods: [
+						{ id: "b", mount: "plugins", make: leafX("b") },
+						{ id: "a", mount: "plugins.x", mode, make: leafMain("a") }
+					],
+					reloads: reload ? [{ id: reload, edit: reload }] : [],
+					removes: [{ id: remove }],
+					read: ["plugins.x", "plugins.x.main"]
+				};
+				const { actual, fresh } = await flow(config, plan);
+				expect(actual, `reload ${reload ? reload : "none"}, remove ${remove}, ${mode}`).toEqual(fresh);
+			}
+		}
+	});
+
+	// 2. A namespace and a callable folder at one path, both orders: reload each, remove each.
+	it.each(FLOW_MODES)("group 2 — %s: a namespace and a callable folder at one path, both orders", async (mode) => {
+		for (const order of [
+			["ns", "fn"],
+			["fn", "ns"]
+		]) {
+			for (const reload of [null, "ns", "fn"]) {
+				for (const remove of ["ns", "fn"]) {
+					const plan = {
+						mods: order.map((id, i) => ({
+							id,
+							mount: "p",
+							mode: i > 0 ? mode : undefined,
+							make: id === "ns" ? leafOne("ns") : leafFn("fn")
+						})),
+						reloads: reload ? [{ id: reload, edit: reload }] : [],
+						removes: [{ id: remove }],
+						read: ["p", "p.one", "p.two"]
+					};
+					const { actual, fresh } = await flow(config, plan);
+					expect(actual, `order ${order.join(" then ")}, reload ${reload ? reload : "none"}, remove ${remove}, ${mode}`).toEqual(fresh);
+				}
+			}
+		}
+	});
+
+	// 3. A reload by path over two modules sharing shared/who, the reload written into one of them.
+	it.each(FLOW_MODES)("group 3 — %s: reload(features) over two modules sharing shared/who", async (mode) => {
+		const plan = {
+			mods: [
+				{ id: "extra", mount: "features", make: sharer("extra") },
+				{ id: "core2", mount: "features", mode, make: sharer("core2") }
+			],
+			reloads: [{ edit: "core2", path: "features" }],
+			read: ["features", "features.shared.who", "features.extra", "features.core2"]
+		};
+		const { actual, fresh } = await flow(config, plan);
+		expect(actual, `reload by path, ${mode}`).toEqual(fresh);
+	});
+
+	// 4. A remove called from a listener during a reload, against an instance that makes the same adds
+	//    and the same remove with no reload.
+	it.each(FLOW_MODES)("group 4 — %s: a listener removes a module during a reload", async (mode) => {
+		for (const reload of ["a", "b"]) {
+			for (const remove of ["a", "b"]) {
+				for (const event of ["impl:created", "impl:changed"]) {
+					const plan = {
+						mods: [
+							{ id: "a", mount: "plugins", make: pair("a") },
+							{ id: "b", mount: "plugins", mode, make: pair("b") }
+						],
+						reloads: [{ id: reload, edit: reload }],
+						listener: { event, remove },
+						read: ["plugins.x", "plugins.onlya", "plugins.onlyb"]
+					};
+					const { actual, fresh } = await flow(config, plan);
+					expect(actual, `listener remove(${remove}) on ${event} during reload(${reload}), ${mode}`).toEqual(fresh);
+				}
+			}
+		}
+	});
+
+	// 5. A default function with named exports, two and three modules: reload the loser (once, twice)
+	//    or the winner, remove one, then another.
+	it.each(FLOW_MODES)("group 5 — %s: default functions with named exports, two and three modules", async (mode) => {
+		for (const mods of [
+			["a", "b"],
+			["a", "b", "c"]
+		]) {
+			const { winner, loser } = winnerOf(mode, mods);
+			const steps = [];
+			for (const reloads of [[loser], [loser, loser], [winner]])
+				steps.push({ reloads: reloads.map((id) => ({ id, edit: id })), removes: [] });
+			for (const remove of [winner, loser]) steps.push({ reloads: [], removes: [{ id: remove }] });
+			if (mods.length === 2) steps.push({ reloads: [], removes: [{ id: winner }, { id: loser }] });
+			for (const step of steps) {
+				const plan = {
+					mods: mods.map((id, i) => ({ id, mount: "st", mode: i > 0 ? mode : undefined, make: rooted(id) })),
+					reloads: step.reloads,
+					removes: step.removes,
+					walk: ["st"]
+				};
+				const { actual, fresh } = await flow(config, plan);
+				const what = `mods ${mods.join(",")}, reloads ${step.reloads.map((r) => r.id).join(",") || "none"}, removes ${step.removes.map((r) => r.id).join(",") || "none"}, ${mode}`;
+				expect(actual, what).toEqual(fresh);
+			}
+		}
+	});
+
+	// 6. A function and a namespace sharing one path, removed by id, by path plus id and by path.
+	it.each(FLOW_MODES)("group 6 — %s: remove by id, by path plus id and by path", async (mode) => {
+		for (const reload of [null, "a", "b"]) {
+			for (const how of ["id", "path+id", "path"]) {
+				const plan = {
+					mods: [
+						{ id: "b", mount: "plugins", make: leafX("b") },
+						{ id: "a", mount: "plugins.x", mode, make: leafMain("a") }
+					],
+					reloads: reload ? [{ id: reload, edit: reload }] : [],
+					removes: [how === "id" ? { id: "a" } : how === "path+id" ? { path: "plugins.x", id: "a" } : { path: "plugins.x" }],
+					read: ["plugins.x", "plugins.x.main"]
+				};
+				const { actual, fresh } = await flow(config, plan);
+				expect(actual, `reload ${reload ? reload : "none"}, remove by ${how}, ${mode}`).toEqual(fresh);
+			}
 		}
 	});
 });
