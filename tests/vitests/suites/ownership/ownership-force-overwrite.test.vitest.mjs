@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T07:30:21-08:00 (1798212621)
+ *	@Last modified time: 2026-12-25T07:46:42-08:00 (1798213602)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -328,5 +328,21 @@ describe("OwnershipManager placement modes (#524)", () => {
 		ownership.restoreStacks(snapshot, new Set(["y"]));
 		const history = ownership.getPathHistory("w.leaf");
 		expect(history[history.length - 1].placed).toBe(0);
+	});
+
+	it("a re-landed base-load container is a competitor a later container merge loses to (#2196)", () => {
+		const ownership = new OwnershipManager(makeMock());
+		const aNs = { leaf: function () {} };
+		// a's container is base-loaded: no mount places it, so b's container merge onto the base takes
+		// the path over (the base is the fallback, never a competitor). a's content is then re-landed by
+		// a claim — a re-land is itself a live placement claim, so the base-load exemption stops
+		// applying and c's container merge loses to it, as b's lost to the mount-placed one.
+		ownership.register({ moduleID: "a", apiPath: "ns", value: aNs, collisionMode: "merge" });
+		ownership.register({ moduleID: "b", apiPath: "ns", value: { leaf: function () {} }, collisionMode: "merge" });
+		expect(ownership.getCurrentOwner("ns").moduleID).toBe("b");
+
+		ownership.registerSubtree(aNs, "a", "ns", { collisionMode: "replace" });
+		ownership.register({ moduleID: "c", apiPath: "ns", value: { leaf: function () {} }, collisionMode: "merge" });
+		expect(ownership.getCurrentOwner("ns").moduleID).toBe("a");
 	});
 });
