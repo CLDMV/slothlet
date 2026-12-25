@@ -530,7 +530,7 @@
 		"FILES_FOLDER_UNREADABLE": "files.generate(): no se puede leer el directorio \"{folder}\": {reason}",
 		"FILES_NOT_A_FOLDER": "files.generate(): \"{folder}\" no es un directorio",
 		"FILES_BASE_INVALID": "files.assets(): options.base debe ser una cadena (la ruta desde la que se sirve @cldmv/slothlet en el navegador), se recibió {received}",
-		"FILES_REQUIRES_NODE": "{operation} necesita Node.js: lee el sistema de archivos, que un navegador no tiene. Llámalo en tu paso de compilación y pasa su resultado a la página.",
+		"FILES_REQUIRES_NODE": "{operation} necesita Node.js: lee el sistema de archivos, que un navegador no tiene. Llámalo en tu paso de compilación y pasa el resultado a la página.",
 		"MODULE_MANIFEST_UNKNOWN_FIELD": "El manifiesto del módulo para el paquete '{package}' en '{manifest}' contiene un campo de nivel superior no reconocido '{field}'. Los campos desconocidos son rechazados; usa el bloque 'metadata' dedicado para extras definidos por el desarrollador.",
 		"HINT_MODULE_MANIFEST_UNKNOWN_FIELD": "Si '{field}' es un error tipográfico, corrígelo. Si son metadatos intencionales del desarrollador, muévelos dentro del objeto 'metadata'.",
 		"MODULE_MANIFEST_NAME_MISMATCH": "El manifiesto del módulo para el paquete '{package}' declara el nombre '{received}' que no coincide con el nombre en package.json '{expected}'.",
