@@ -27,3 +27,7 @@ export function keep(v) {
 export function getKept() {
 	return kept;
 }
+
+export function readN() {
+	return kept.n;
+}

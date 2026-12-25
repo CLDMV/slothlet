@@ -29,3 +29,8 @@ export async function same(v) {
 	const k = await self.data.getKept();
 	return k === v;
 }
+
+export async function hand() {
+	const made = { n: 1 };
+	await self.data.keep(made);
+}
