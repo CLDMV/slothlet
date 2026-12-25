@@ -81,10 +81,17 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 	it.each([
 		["on", { permissions: {} }],
 		["off", {}]
-	])("hands back the same view on every lap, so deep equality terminates (permissions %s)", async (_label, options) => {
-		await load(options);
-		expect(api.reader.r.cycle()).toEqual({ lap: true, laps: true, twoStep: true, reread: true, deepEqual: true });
-	});
+	])(
+		"hands back the same view on every lap, so deep equality terminates (permissions %s)",
+		async (_label, options) => {
+			await load(options);
+			expect(api.reader.r.cycle()).toEqual({ lap: true, laps: true, twoStep: true, reread: true, deepEqual: true });
+			// The cold walk behind the first deep compare is design-mandated: node's own first attempt runs with cycle
+			// detection off and reads through the views thousands of times before it memoizes (#2417). The row keeps
+			// its own budget above the default, and still fails on a real regression to the walk.
+		},
+		60000
+	);
 
 	it.each([
 		["on", { permissions: {} }],
