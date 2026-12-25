@@ -78,7 +78,7 @@
 		"PERMISSION_MEMBER_FIXED_OBJECT": "'{path}' kann bei aktivierten Berechtigungen nicht in einem Schritt schreibgeschützt und nicht konfigurierbar mit einem Objekt oder einer Funktion definiert werden: Der Wert müsste ungeprüft herausgegeben werden.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Weisen Sie das Mitglied zuerst zu und sperren Sie es dann: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
 		"PERMISSION_MEMBER_FIXED_ACCESSOR": "'{path}' kann bei aktivierten Berechtigungen nicht nicht konfigurierbar mit einem Setter definiert werden: Es müsste jedem Leser genau so beschrieben werden, wie es gehalten wird, Setter eingeschlossen.",
-		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "Definieren Sie den Accessor konfigurierbar (die Voreinstellung): Die Beschreibung entscheidet dann seinen Setter nach den Regeln, und ein Leser, der nicht schreiben darf, erhält keinen.",
+		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "Definieren Sie den Accessor mit configurable: true — geben Sie es ausdrücklich an, denn ein ausgelassenes configurable ist false für ein Mitglied, das es noch nicht gibt: Die Beschreibung entscheidet dann seinen Setter nach den Regeln, und ein Leser, der nicht schreiben darf, erhält keinen.",
 		"MODULE_RESERVED_EXPORT": "Der Modulexport '{name}' verwendet einen reservierten Namen und kann nicht geladen werden.",
 		"HINT_MODULE_RESERVED_EXPORT": "Reservierte Exportnamen sind die eigenen Wrapper-Handles des Frameworks (___materialize, ____impl, ...), von denen ein solcher Export stets verdeckt würde. Benennen Sie den Export um.",
 		"MODULE_THENABLE_EXPORT": "'{location}' hat ein aufrufbares 'then', das seinen API-Knoten awaitbar machen würde, und kann nicht geladen werden.",
