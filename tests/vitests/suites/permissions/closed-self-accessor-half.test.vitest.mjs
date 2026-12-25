@@ -25,14 +25,6 @@
  * member of its own: the delete answers true and the member is gone from the closed self's keys and descriptions as it
  * is from the api. And the closed self lists, describes and closes as the closed api does — for an arrow root, whose
  * copy (a bound function) holds no `prototype` of its own, and whose `length` and `name` answer as the root's do.
- * @description
- * The host freezes an api whose root holds an accessor member, and a module reads the member through its closed `self`:
- * what the description holds is a stand-in the copy stood in (never the host's own half — compared by source, which a
- * mirror regression copying the raw halves would fail), and calling it is decided by the caller — a denied module is
- * refused, an allowed one reads. The host closes the root with `Object.preventExtensions` alone and a module deletes a
- * member of its own: the delete answers true and the member is gone from the closed self's keys and descriptions as it
- * is from the api. A closed arrow root, with a symbol-keyed accessor the host defined before the close, is then listed,
- * described and compared member by member against the closed api.
  *
  * Fixture: `api_tests/api_test_closed_self_accessor/api` (`root.mjs` + `probe.mjs`) for the closings; the arrow root of
  * `api_tests/api_test_closed_self_parity/api` for the parity row.
