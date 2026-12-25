@@ -1622,15 +1622,28 @@ function isAnswerDataMemberAt(slothlet, segments) {
 		// when read) is decided by what the object holds there, by its description: no code of the module's runs.
 		if (!passed || described !== undefined || index !== segments.length - 1) return false;
 		const impl = current.____slothletInternal.impl;
-		if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || util.types.isProxy(impl)) return false;
+		if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return false;
+		// A member of the module's own Proxy the answer fronts is the Proxy's own data, as a member of a node that
+		// fronts it is (the holder arm in isDataMemberAt): the exact deny on the member's path covers what it holds.
+		// A Proxy that is not the module's own is not looked into: what it holds is not known without running its
+		// traps, so the member there is not known to be data (#1994 own-path rule holds at the Proxy's own path alone).
+		if (util.types.isProxy(impl)) return moduleProxyMember(impl);
 		const held = Reflect.getOwnPropertyDescriptor(impl, prop);
 		return held !== undefined && "value" in held && held.value !== null && typeof held.value === "object" && !isTerminalData(held.value);
 	}
 	if (!passed || current === null) return false;
 	// Below a getter's answer every object is a member of an object the module answered, as a data member's are of the
-	// object it exports: what the node holds decides it, as it does for a data member's node.
+	// object it exports: what the node holds decides it, as it does for a data member's node. The answer that is the
+	// module's own Proxy is not: its path is the Proxy's own, and an exact deny on it covers the path alone, as one on
+	// a data member holding the Proxy does (#1994 own-path rule).
 	const internal = current.____slothletInternal;
-	return !internal.isCallable && internal.impl !== null && typeof internal.impl === "object" && !isTerminalData(internal.impl);
+	return (
+		!internal.isCallable &&
+		internal.impl !== null &&
+		typeof internal.impl === "object" &&
+		!isTerminalData(internal.impl) &&
+		!moduleProxyMember(internal.impl)
+	);
 }
 
 /** The empty table {@link isAnswerDataMemberAt} reads for a node no getter of which answered a node. @type {Map<string, object>} @private */
