@@ -1624,11 +1624,15 @@ function isAnswerDataMemberAt(slothlet, segments) {
 			continue;
 		}
 		// The last member, below a getter's answer, that its node has made no node for yet (an instance's members are made
-		// when read) is decided by what the object holds there, by its description: no code of the module's runs.
+		// when read) is decided by what the object holds there, by its description: no code of the module's runs. A module's
+		// own Proxy the answer stands for holds the member through its own traps: the ask runs as the module's, as
+		// `heldAsPlainData`'s ask of one does — a plain descriptor read runs no getter of the member's.
 		if (!passed || described !== undefined || index !== segments.length - 1) return false;
 		const impl = current.____slothletInternal.impl;
-		if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || util.types.isProxy(impl)) return false;
-		const held = Reflect.getOwnPropertyDescriptor(impl, prop);
+		if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return false;
+		const held = isModuleProxy(impl)
+			? asBookRead(() => Reflect.getOwnPropertyDescriptor(impl, prop))
+			: Reflect.getOwnPropertyDescriptor(impl, prop);
 		return held !== undefined && "value" in held && held.value !== null && typeof held.value === "object" && !isTerminalData(held.value);
 	}
 	if (!passed || current === null) return false;
