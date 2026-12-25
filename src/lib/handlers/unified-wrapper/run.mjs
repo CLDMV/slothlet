@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T03:44:15-08:00 (1798199055)
+ *	@Last modified time: 2026-12-25T04:11:28-08:00 (1798200688)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1672,7 +1672,7 @@ function noteHandedBuiltin(slothlet, value) {
 }
 
 /**
- * Note the objects a call made through the api hands in, for the run open while it is made (see {@link noteHandedIn}):
+ * Note the objects a call made through the api hands in, for the runs open while it is made (see {@link noteHandedIn}):
  * a module that keeps or returns one of them reads it back as itself, so a write made through it is the caller's own
  * (#1368), as a call through a run's view already holds its arguments. The usual request shape: the host passes an
  * object to one module, a second module reads it back through `self` and writes to it — the write reaches the host's
