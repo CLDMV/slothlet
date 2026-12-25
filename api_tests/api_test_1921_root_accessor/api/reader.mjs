@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:49:08-08:00 (1798238948)
+ *	@Last modified time: 2026-12-25T14:50:43-08:00 (1798239043)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -161,4 +161,25 @@ export function describeOnly() {
 	Object.hasOwn(self, "acc");
 	Object.getOwnPropertyDescriptor(self, "acc");
 	return true;
+}
+
+/**
+ * Define a fixed accessor at the root through the `api` `diag.api()` hands this module, and list that api after it.
+ * @param {PropertyDescriptor} descriptor - The accessor's halves, held non-configurable.
+ * @returns {{defined: string, listed: boolean, own: boolean}} What the definition did, whether the member is listed,
+ *   and whether the description holds the getter it named.
+ */
+export function defineFixedThroughDiag(descriptor) {
+	const view = self.slothlet.diag.api();
+	let defined = "ok";
+	try {
+		Object.defineProperty(view, "pinned", { ...descriptor, enumerable: true, configurable: false });
+	} catch (error) {
+		defined = error?.name ?? "threw";
+	}
+	return {
+		defined,
+		listed: Object.keys(view).includes("pinned"),
+		own: Object.getOwnPropertyDescriptor(view, "pinned")?.get === descriptor.get
+	};
 }

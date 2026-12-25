@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:49:08-08:00 (1798238948)
+ *	@Last modified time: 2026-12-25T14:50:43-08:00 (1798239043)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -162,6 +162,17 @@ describe.each(getMatrixConfigs({}))("a root accessor through the api of diag.api
 		expect(halves.get).toBe("PERMISSION_DENIED");
 		expect(ran).toEqual({ get: 0, set: 2 });
 	});
+
+	it.each(["off", "disabled"])(
+		"with permissions %s a module defines a fixed accessor through that api, as in plain JavaScript",
+		async (mode) => {
+			api = await slothlet({ base: BASE, silent: true, diagnostics: true, ...config, permissions: { mode } });
+			await api.slothlet.api.add("reader", resolve(BASE, "reader.mjs"), { id: "R" });
+			const answer = { defined: "ok", listed: true, own: true };
+			expect(await api.reader.defineFixedThroughDiag({ get: () => "G", set: () => {} })).toEqual(answer);
+			expect(Object.getOwnPropertyDescriptor(api, "pinned").configurable).toBe(false);
+		}
+	);
 
 	describe("a definition that fixes a root accessor is refused with permissions on", () => {
 		const getter = () => "G";
