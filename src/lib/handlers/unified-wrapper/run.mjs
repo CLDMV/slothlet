@@ -3863,7 +3863,7 @@ const RUN_WALKS = new WeakMap();
 /**
  * The member read of a run's view, per view (see `readMember`'s `extract`): what a walk inside a run opened in another
  * takes a member of the outer view through, instead of reading through it as a read does.
- * @type {WeakMap<object, function(string|symbol): *>}
+ * @type {WeakMap<object, function((string|symbol)): *>}
  * @private
  */
 const RUN_MEMBERS = new WeakMap();

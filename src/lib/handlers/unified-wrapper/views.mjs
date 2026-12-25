@@ -3286,7 +3286,7 @@ const WALK_CODE = Symbol("slothlet walk code");
  * The member read of each node's proxy that takes the node's data without the read gate and without running module
  * code (see {@link UnifiedWrapper.___createProxy}): what a walk inside a run reads a node's members through. Keyed by
  * the wrapper, like {@link SERIALIZERS}.
- * @type {WeakMap<object, function(string|symbol): *>}
+ * @type {WeakMap<object, function((string|symbol)): *>}
  * @private
  */
 const EXTRACT_MEMBERS = new WeakMap();
