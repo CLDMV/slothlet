@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:57:29-08:00 (1798239449)
+ *	@Last modified time: 2026-12-25T15:00:36-08:00 (1798239636)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -251,10 +251,11 @@ describe.each(matrix)(
 						return SECRET;
 					},
 					enumerable: true,
-					configurable: shape !== "fixed"
+					configurable: true
 				});
 			}
 			for (const target of [api, twin]) {
+				if (shape === "fixed") Object.defineProperty(target, "fixedAcc", { configurable: false });
 				if (shape === "sealed") Object.seal(target);
 				if (shape === "frozen") Object.freeze(target);
 				if (shape === "closed") Object.preventExtensions(target);

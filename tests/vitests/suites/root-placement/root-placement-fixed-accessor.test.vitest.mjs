@@ -7,17 +7,16 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T04:54:12-08:00 (1798030452)
+ *	@Last modified time: 2026-12-25T15:00:37-08:00 (1798239637)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview A non-configurable accessor defined on the api root, with permissions on, is defined today as in plain
- * JavaScript; whether permissions on refuse it stands open in #1717. The rows below record the refusal as
- * `it.fails` until that ruling lands. A configurable accessor still works, and with permissions off a fixed one is
- * defined as in plain JavaScript. Eager and lazy, async and live.
+ * @fileoverview A definition of a non-configurable accessor on the api root is refused with permissions on (#1793). A
+ * configurable accessor still works, and with permissions off a fixed one is defined as in plain JavaScript. Eager and
+ * lazy, async and live.
  *
  * Fixture: `api_tests/api_test_root_placement`.
  */
@@ -50,24 +49,21 @@ describe.each(MATRIX)("a fixed accessor on the api root — $mode / $runtime", (
 	}
 
 	for (const route of Object.keys(DEFINE)) {
-		it.fails(`refuses it by ${route} with permissions on, and nothing lands (the ruling stands open in #1717)`, async () => {
+		it(`refuses it by ${route} with permissions on, and nothing lands`, async () => {
 			await load({ mode: "on", policy: "allow" });
 			expect(() => DEFINE[route](api, "fixedAcc", FIXED)).toThrow(TypeError);
 			expect("fixedAcc" in api).toBe(false);
 		});
 	}
 
-	it.fails(
-		"refuses it in Object.defineProperties alongside a configurable one, and neither lands (the ruling stands open in #1717)",
-		async () => {
-			await load({ mode: "on", policy: "allow" });
-			expect(() =>
-				Object.defineProperties(api, { fixedAcc: FIXED, plain: { value: 1, writable: true, enumerable: true, configurable: true } })
-			).toThrow(TypeError);
-			expect("fixedAcc" in api).toBe(false);
-			expect("plain" in api).toBe(false);
-		}
-	);
+	it("refuses it in Object.defineProperties alongside a configurable one, and neither lands", async () => {
+		await load({ mode: "on", policy: "allow" });
+		expect(() =>
+			Object.defineProperties(api, { fixedAcc: FIXED, plain: { value: 1, writable: true, enumerable: true, configurable: true } })
+		).toThrow(TypeError);
+		expect("fixedAcc" in api).toBe(false);
+		expect("plain" in api).toBe(false);
+	});
 
 	it("refuses module code defining one through self, and nothing lands", async () => {
 		await load({ mode: "on", policy: "allow" });
