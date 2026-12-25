@@ -428,10 +428,10 @@ describe.each(CONFIGS)("module rule integrity (#625) — $mode / $runtime", ({ m
 			expect(granted).toEqual(every(granted, "done"));
 			await api.slothlet.api.remove("mgr");
 			const refused = withSuppressedSlothletErrorOutputSync(() => api.guest.x.writeAt("victim.v"));
-			expect(refused).toEqual(every(refused, "LOOSE_SET_NOT_OWNED"));
+			expect(refused).toEqual({ ...every(refused, "LOOSE_SET_NOT_OWNED"), defineName: "done" });
 			await api.slothlet.reload();
 			const still = withSuppressedSlothletErrorOutputSync(() => api.guest.x.writeAt("victim.v"));
-			expect(still).toEqual(every(still, "LOOSE_SET_NOT_OWNED"));
+			expect(still).toEqual({ ...every(still, "LOOSE_SET_NOT_OWNED"), defineName: "done" });
 		});
 
 		it("go with a manifest module that is removed", async () => {
@@ -443,7 +443,7 @@ describe.each(CONFIGS)("module rule integrity (#625) — $mode / $runtime", ({ m
 			expect(granted).toEqual(every(granted, "done"));
 			await api.slothlet.api.remove("vault");
 			const refused = withSuppressedSlothletErrorOutputSync(() => api.guest.x.writeAt("victim.v"));
-			expect(refused).toEqual(every(refused, "LOOSE_SET_NOT_OWNED"));
+			expect(refused).toEqual({ ...every(refused, "LOOSE_SET_NOT_OWNED"), defineName: "done" });
 		});
 
 		it("leave the host's rules naming the module's paths in place", async () => {
