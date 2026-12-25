@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T12:39:43-08:00 (1798058383)
+ *	@Last modified time: 2026-12-25T03:09:30-08:00 (1798196970)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -133,7 +133,8 @@ function callTakesFlight(wrapper) {
 }
 
 /**
- * Count a call of `wrapper` as having left flight: its synchronous return, or its returned promise's settle.
+ * Count a call of `wrapper` as having left flight: its synchronous return, or its returned promise's settle. The
+ * count never falls below zero.
  * @param {object} wrapper - The call's wrapper.
  * @returns {void}
  * @private
@@ -3388,9 +3389,10 @@ export class AsyncContextManager {
 					// Wrap class instances to preserve context. For an async leaf the synchronous
 					// return is a pending Promise (Promise is excluded from class-instance detection),
 					// so wrap the RESOLVED value instead — otherwise an async leaf that returns a class
-					// instance never gets context-preserving method wrapping (#328). No rejection
-					// handler: async rejections already propagate untouched here, matching the leaf
-					// error contract pinned by sync-leaf-error-propagation (#252).
+					// instance never gets context-preserving method wrapping (#328). The rejection
+					// handler lands the call's flight and rethrows the reason, so async rejections
+					// propagate untouched here, matching the leaf error contract pinned by
+					// sync-leaf-error-propagation (#252).
 					if (inheritsFrom(result, Promise) || IS_PROMISE(result)) {
 						return ownDerive(
 							result,
@@ -3450,9 +3452,10 @@ export class AsyncContextManager {
 				// Wrap class instances to preserve context. For an async leaf the synchronous
 				// return is a pending Promise (Promise is excluded from class-instance detection),
 				// so wrap the RESOLVED value instead — otherwise an async leaf that returns a class
-				// instance never gets context-preserving method wrapping (#328). No rejection
-				// handler: async rejections already propagate untouched here, matching the leaf
-				// error contract pinned by sync-leaf-error-propagation (#252).
+				// instance never gets context-preserving method wrapping (#328). The rejection
+				// handler lands the call's flight and rethrows the reason, so async rejections
+				// propagate untouched here, matching the leaf error contract pinned by
+				// sync-leaf-error-propagation (#252).
 				if (inheritsFrom(result, Promise) || IS_PROMISE(result)) {
 					return ownDerive(
 						result,
@@ -3803,11 +3806,34 @@ export class AsyncContextManager {
 		Objects.defineProperty(loading, LOAD_STORE, { __proto__: null, value: store, configurable: true });
 		SetMethods.add(this.#loads, loading);
 		this.#loadsChanged();
-		const done = () => SetMethods.delete(this.#loads, loading);
+		// The load's evaluation is a call in flight (#2195): the ceiling memberships it carries hold while its
+		// evaluation runs, and stop when it settles. A load is not a detached hand-off — its store is the
+		// canonical one a resumed flow is carried in on (#726) — and a load whose evaluation has settled carries
+		// nothing any more, so its code's later work is asked of its frames and makers alone.
+		let flight = null;
+		const land = () => {
+			if (flight === null) return;
+			callLands(flight);
+			flight = null;
+		};
+		const load = () => {
+			// The module's node does not exist while the file loads; the wrapper the load names does, and it is
+			// the one the load's record puts above the calls its code makes.
+			const own = loading.wrapper();
+			if (own != null && flight === null) {
+				flight = own;
+				callTakesFlight(own);
+			}
+			return fn();
+		};
+		const done = () => {
+			land();
+			SetMethods.delete(this.#loads, loading);
+		};
 		const outside = this.als.getStore();
 		let result;
 		try {
-			result = this.als.run(store, fn);
+			result = this.als.run(store, load);
 		} catch (error) {
 			done();
 			throw error;
@@ -4370,7 +4396,8 @@ export class AsyncContextManager {
 	 * ceiling, a scope's seeded one and a snapshot replay's keep their point-in-time captures as they are (#597):
 	 * a replay holds what the flow it reproduces was held to, whoever has settled since. The permission system of
 	 * the instance the ceiling's calls belong to decides whether the question is asked at all — with it off
-	 * nothing is checked, and the identity answers as it did; the members carry their instance (#597).
+	 * nothing is checked, and the identity answers as it did; the chain is one instance's calls, and its first
+	 * member carries the instance (#597).
 	 * @param {object|ReadonlyArray<object>|null|undefined} ceiling - The ceiling the supplier answer carries.
 	 * @returns {object|ReadonlyArray<object>|null|undefined} The ceiling with the finished calls taken out.
 	 * @private
@@ -4383,13 +4410,18 @@ export class AsyncContextManager {
 		const slothlet = members[0]?.____slothlet;
 		if (slothlet?.handlers?.permissionManager?.isEnabled?.() !== true) return ceiling;
 		let dropped = false;
+		for (let index = 0; index < members.length; index++) {
+			if (!callInFlight(members[index])) {
+				dropped = true;
+				break;
+			}
+		}
+		if (!dropped) return ceiling;
 		const kept = [];
 		for (let index = 0; index < members.length; index++) {
 			const member = members[index];
 			if (callInFlight(member)) listPush(kept, member);
-			else dropped = true;
 		}
-		if (!dropped) return ceiling;
 		if (kept.length === 0) return undefined;
 		if (kept.length === 1) return kept[0];
 		return Reflect.apply(combineCeilings, undefined, kept);
