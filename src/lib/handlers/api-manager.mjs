@@ -1181,12 +1181,13 @@ export class ApiManager extends ComponentBase {
 	 *   being checked (see {@link ApiManager#ownsPath}).
 	 * @param {object|null} [on=null] - The node the write is made on, when it answers for the paths around it: an object a run
 	 *   stored holds members the instance's api holds no node for (see `dataReadOptions`).
+	 * @param {boolean} [wayRound=false] - Whether `parts` leads back to the member, whose owner its own path tells.
 	 * @returns {void}
 	 * @throws {SlothletError} `PERMISSION_DENIED` when a write rule denies the write or the module would be refused a read
 	 *   of the member it changes, and `LOOSE_SET_NOT_OWNED` when the path is outside the caller's mount point.
 	 * @public
 	 */
-	assertOwnedWrite(parts, callerWrapper, inFlight = null, on = null) {
+	assertOwnedWrite(parts, callerWrapper, inFlight = null, on = null, wayRound = false) {
 		if (!this.frameworkProtected()) return;
 		if (callerWrapper) {
 			const callerPath = String(callerWrapper.____slothletInternal?.apiPath ?? "");
@@ -1199,7 +1200,7 @@ export class ApiManager extends ComponentBase {
 			// An allowing write rule grants the write, whatever the module owns — to a module that is still there.
 			if (decision === "grant" && !this.isRemovedCaller(callerWrapper)) return this.#assertWriteAccess(parts, callerWrapper, inFlight, on);
 		}
-		if (!this.ownershipEnforced() || this.ownsPath(parts, callerWrapper, inFlight)) {
+		if (wayRound || !this.ownershipEnforced() || this.ownsPath(parts, callerWrapper, inFlight)) {
 			if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight, on);
 			return;
 		}

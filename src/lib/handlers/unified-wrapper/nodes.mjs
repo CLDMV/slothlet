@@ -1254,27 +1254,42 @@ function makerInstanceID(slothlet) {
  * @param {string} apiPath - The path.
  * @param {boolean} intoData - Whether to walk on past the last node, through an accessor and through the data of a node
  *   that has made no node for a member yet. Without it the walk ends at the first of them.
+ * @param {boolean} [cycles=false] - Whether to go on through a member that leads back to the node holding it, or to one
+ *   above it (see {@link nodeInCycle}), where no node stands at the path itself.
  * @returns {object|null|undefined} The node's wrapper; null when a member stands at the path with no node to offer;
  *   undefined when the instance holds nothing there.
  * @private
  */
-function walkApiPath(slothlet, apiPath, intoData) {
+function walkApiPath(slothlet, apiPath, intoData, cycles = false) {
 	let current = slothlet?.api;
 	// Whether the walk read through the root as a Proxy: the api is one when a root file's default function makes it
 	// callable. The root is the instance's own, so it alone is read through a Proxy, and the node found that way has
 	// to record the path asked for.
 	let throughRoot = false;
+	// Whether a member leading back was followed: the node reached then records another path than the one asked for.
+	let led = false;
 	let inData = false;
 	try {
 		for (let ofIndex = 0, ofList = splitText(String(apiPath), "."); ofIndex < ofList.length; ofIndex++) {
 			const segment = ofList[ofIndex];
-			const holder = resolveWrapper(current) ?? current;
+			const node = resolveWrapper(current);
+			const holder = node ?? current;
 			if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return undefined;
 			if (util.types.isProxy(holder)) {
 				if (current !== slothlet.api) return null;
 				throughRoot = true;
 			}
 			let descriptor = Reflect.getOwnPropertyDescriptor(holder, segment);
+			const own = descriptor && "value" in descriptor ? descriptor.value : undefined;
+			const back = cycles && ofIndex > 0 && node !== null && resolveWrapper(own) === null ? heldInCycle(node, segment) : null;
+			if (back !== null) {
+				// The step through the root is held to its path before the walk leaves it.
+				if (throughRoot && !led && String(node.____slothletInternal.apiPath ?? "") !== ArrayMethods.join(copyList(ofList, 0, ofIndex), "."))
+					return null;
+				led = true;
+				current = back;
+				continue;
+			}
 			if (descriptor === undefined) {
 				if (!intoData) return undefined;
 				// A member of the node's own data stands below it before the node has made a wrapper for it.
@@ -1294,7 +1309,7 @@ function walkApiPath(slothlet, apiPath, intoData) {
 	}
 	if (inData) return null;
 	const node = resolveWrapper(current);
-	if (throughRoot && node !== null && String(node.____slothletInternal.apiPath ?? "") !== String(apiPath)) return null;
+	if (throughRoot && !led && node !== null && String(node.____slothletInternal.apiPath ?? "") !== String(apiPath)) return null;
 	return node;
 }
 
@@ -1303,11 +1318,12 @@ function walkApiPath(slothlet, apiPath, intoData) {
  * with no file of its own, is found (#726).
  * @param {object} slothlet - The instance.
  * @param {string} apiPath - The path.
+ * @param {boolean} [cycles=false] - Whether to follow members that lead back.
  * @returns {object|null} The node's wrapper, or null when no node is there.
  * @private
  */
-function nodeAtPath(slothlet, apiPath) {
-	return walkApiPath(slothlet, apiPath, false) ?? null;
+function nodeAtPath(slothlet, apiPath, cycles = false) {
+	return walkApiPath(slothlet, apiPath, false, cycles) ?? null;
 }
 
 /**
@@ -1320,6 +1336,21 @@ function nodeAtPath(slothlet, apiPath) {
  */
 function holdsMemberAt(slothlet, apiPath) {
 	return walkApiPath(slothlet, apiPath, true) !== undefined;
+}
+
+/**
+ * The node a member of what a node holds leads back to, when it is the node's own object or function, or an ancestor's.
+ * Read by its description, so no code of the module's runs.
+ * @param {object} node - The node's wrapper.
+ * @param {string} member - The member.
+ * @returns {object|null} The node's wrapper, or null.
+ * @private
+ */
+function heldInCycle(node, member) {
+	const impl = node.____slothletInternal.impl;
+	if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || util.types.isProxy(impl)) return null;
+	const held = Reflect.getOwnPropertyDescriptor(impl, member);
+	return held !== undefined && "value" in held ? nodeInCycle(node, held.value) : null;
 }
 
 const FUNCTION_NODES = new WeakMap();

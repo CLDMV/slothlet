@@ -825,6 +825,9 @@ export class PermissionManager extends ComponentBase {
 	 */
 	#exactDenyPrefixes = new Map();
 
+	/** Per path, the rules that could refuse something there (see `#wayRoundRules`): rule facts, no caller. @type {Map<string, object>} @private */
+	#wayRoundCache = new Map();
+
 	/**
 	 * Whether who calls a target can matter to a rule, by target path (see {@link PermissionManager#callerMatters}). Cleared with the
 	 * other caches whenever the rules or the mode change.
@@ -2975,6 +2978,58 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
+	 * The rules that decide whether a read or a write at `path` or beneath it could be refused, told from the rule set
+	 * alone: the denies and conditional rules that reach it, and, under a deny `policy`, the allows that cover all of it.
+	 * No caller takes part, so it is kept per path until the rules change.
+	 *
+	 * @param {string} path - The member's api path.
+	 * @returns {{refusing: object[], covering: object[]|null}} The rules; `covering` is null where the policy refuses nothing.
+	 * @private
+	 */
+	#wayRoundRules(path) {
+		const known = MapMethods.get(this.#wayRoundCache, path);
+		if (known !== undefined) return known;
+		const target = filterList(splitText(path, "."), Boolean);
+		const gated = this.isReadGatingEnabled();
+		const found = { refusing: [], covering: gated && this.#defaultPolicy !== "allow" ? [] : null };
+		if (gated)
+			for (const entry of mapValues(this.#callRules)) {
+				if (!entry.read || entry.hookType != null || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
+				if (entry.effect === "deny" || entry.condition != null || entry.requires != null) {
+					if (runtime_patternReaches(entry.pathPattern, target)) listPush(found.refusing, entry);
+				} else if (
+					found.covering !== null &&
+					runtime_patternCovers(entry.pathPattern, target, (pattern) => this.#getCompiledPattern(pattern))
+				)
+					listPush(found.covering, entry);
+			}
+		for (const entry of mapValues(this.#writeRules)) {
+			if (entry.effect !== "deny" || SetMethods.has(this.#nodeKeyRuleIds, entry.id)) continue;
+			if (runtime_patternReaches(entry.writePathPattern, target)) listPush(found.refusing, entry);
+		}
+		if (MapMethods.size(this.#wayRoundCache) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#wayRoundCache);
+		MapMethods.set(this.#wayRoundCache, path, found);
+		return found;
+	}
+
+	/**
+	 * Whether the rules could refuse `callerPath`, or any caller when none is given, a read or a write at `path` or beneath
+	 * it. Decided anew for every caller: nothing a caller was told is kept.
+	 *
+	 * @param {string} path - The member's api path.
+	 * @param {string|null} [callerPath=null] - Api path of the module reading, or null for any.
+	 * @returns {boolean} True when something could be refused.
+	 */
+	wayRoundRefuses(path, callerPath = null) {
+		if (!this.#enabled) return false;
+		const { refusing, covering } = this.#wayRoundRules(path);
+		if (callerPath === null) return refusing.length !== 0 || covering !== null;
+		const names = (entry) => this.#getCompiledPattern(entry.caller)(callerPath);
+		if (ArrayMethods.some(refusing, names)) return true;
+		return covering !== null && !ArrayMethods.some(covering, names);
+	}
+
+	/**
 	 * Whether any rule, for any caller, could refuse an unread getter's answer (#1606), read from the rule set alone:
 	 * a deny `policy`, or a deny or conditional rule whose target pattern reaches some path. The cheap first question
 	 * of a resolution: no rule of the kind means no getter of any module is ever run for one, and the caller is never
@@ -4977,6 +5032,7 @@ export class PermissionManager extends ComponentBase {
 		MapMethods.clear(this.#resolvedCache);
 		this.#exactDenyTargets = null;
 		MapMethods.clear(this.#exactDenyPrefixes);
+		MapMethods.clear(this.#wayRoundCache);
 		MapMethods.clear(this.#callerMatters);
 		MapMethods.clear(this.#allowsBeneath);
 		MapMethods.clear(this.#writeCache);
