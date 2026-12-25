@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
+ *	@Last modified time: 2026-12-25T14:53:14-08:00 (1798239194)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -862,17 +862,19 @@ function enforceUnloadedCall(wrapper, targetPath, args) {
  *
  * @param {object} wrapper - A wrapper of the instance the change is made in.
  * @param {string[]} parts - Segments of the api path changed.
+ * @param {{store: object|null|undefined, identity: object}|null} [by=null] - The module making the change, when the
+ *   same synchronous call has resolved it already; `null` to resolve it here.
  * @returns {void}
  * @throws {SlothletError} `LOOSE_SET_NOT_OWNED`, `LOOSE_SET_UNATTRIBUTED`, or `PERMISSION_DENIED`, as
  *   {@link assertOwnedWrite}.
  * @private
  */
-function assertOwnedWriteAt(wrapper, parts) {
+function assertOwnedWriteAt(wrapper, parts, by = null) {
 	const slothlet = wrapper.____slothlet;
 	if (!slothlet.handlers.apiManager.writeChecked(parts)) return;
 	// The executing call's identity, never the store's own caller field: under the live runtime that field
 	// names whichever call entered last, which is not who is running once calls overlap.
-	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	const identity = by !== null ? by.identity : slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 	// Code the live runtime cannot attribute to one of several suspended calls is module code with no
 	// owner to check against: refused, rather than handed the host's standing.
 	if (identity?.unresolved) {
