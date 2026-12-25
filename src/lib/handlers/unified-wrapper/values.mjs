@@ -1704,7 +1704,9 @@ function isDataMemberAt(slothlet, apiPath) {
 	if (isModuleProxyMemberAt(slothlet, segments)) return false;
 	// A member of the module's own Proxy a node fronts is the Proxy's own data: an exact deny at its path covers what
 	// it holds, as any data member's does — the own-path rule holds at the Proxy's own path alone (#1994). The Proxy
-	// is recognized past the wrapper the node's impl fronts (see {@link moduleProxyMember}).
+	// is recognized past the wrapper the node's impl fronts (see {@link moduleProxyMember}). The arm answers a member
+	// directly under a node that fronts the Proxy; a path deeper below one is left to the checks beside it, and a
+	// member the holder only inherits stays data like any inherited member is.
 	const holder = nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, segments.length - 1), "."));
 	if (holder !== null && moduleProxyMember(holder.____slothletInternal.impl)) return true;
 	for (let length = segments.length - 1; length >= 1; length--) {
@@ -1719,7 +1721,8 @@ function isDataMemberAt(slothlet, apiPath) {
  * the value run: the node the member hangs on holds it by descriptor, and that member a module's own Proxy (see
  * {@link isModuleProxy}). Only the member at the path itself is: a path beneath one names a member of the Proxy's
  * own, decided fresh — the own-path rule holds at the Proxy's own path alone (#1994) — and is data, as the holder's
- * arm in {@link isDataMemberAt} decides.
+ * arm in {@link isDataMemberAt} decides. The descriptor is asked of the node's own impl alone: a member the impl
+ * only inherits from its prototype chain is data, whatever it is.
  * @param {object} slothlet - The instance.
  * @param {string[]} segments - The path's segments.
  * @returns {boolean} Whether the member there is a module's own Proxy.
@@ -1732,6 +1735,11 @@ function isModuleProxyMemberAt(slothlet, segments) {
 		if (above === null) continue;
 		const held = above.____slothletInternal;
 		if (held.impl === null || typeof held.impl !== "object" || isTerminalData(held.impl)) return false;
+		// A node whose impl is the module's own Proxy itself: the member there is the Proxy's own, and reading its
+		// descriptor would run the Proxy's trap — module code — inside a gate consult. Its members are decided fresh
+		// once the reader is handed them, so the answer is no: the member is data, as the holder arm in
+		// {@link isDataMemberAt} decides it (#1994).
+		if (moduleProxyMember(held.impl)) return false;
 		const described = Reflect.getOwnPropertyDescriptor(held.impl, segments[length]);
 		if (described === undefined || !("value" in described)) return false;
 		const member = described.value;
