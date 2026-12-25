@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-25T03:44:15-08:00 (1798199055)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -275,7 +275,7 @@ let reservedKeysOwn,
 	hostFront,
 	ownRunTreeArray,
 	markRunTreeHeld,
-	noteHandedArgs,
+	noteRunHandIn,
 	runTreeHides,
 	ownsPrototype,
 	moduleObjectOf,
@@ -1863,7 +1863,7 @@ export function TrapsLayer(Base) {
 					inRunTree = methods.run.inRunTree;
 					hostFront = methods.run.hostFront;
 					markRunTreeHeld = methods.run.markRunTreeHeld;
-					noteHandedArgs = methods.run.noteHandedArgs;
+					noteRunHandIn = methods.run.noteRunHandIn;
 					ownRunTreeArray = methods.run.ownRunTreeArray;
 					runTreeHides = methods.run.treeHides;
 					snapshotBarrier = methods.run.snapshotBarrier;
@@ -5810,7 +5810,7 @@ export function TrapsLayer(Base) {
 						// What the caller hands the call it holds as itself, as a call through a run's view holds its
 						// arguments: a module that keeps or returns an object the caller handed in reads it back as itself,
 						// and a write made through it is the caller's own (#1368).
-						noteHandedArgs(wrapper.____slothlet, args);
+						noteRunHandIn(wrapper.____slothlet, args);
 						// While a run is open, the file's exports are saved before its code runs outside every run, and what the
 						// call hands back as itself is saved before the caller has it (see helpers/run-snapshot).
 						wrapper.___checkpointFile();
