@@ -384,6 +384,34 @@ export const virtual = { virt };
 /** An object holding the module's own Proxy, as a node holds a member. */
 export const pxnode = { a: 1, p: px };
 
+/** A module's own Proxy whose target holds a getter its `get` trap passes through, beside data. */
+export const pxgetter = {
+	p: new Proxy(
+		{
+			get g() {
+				return "G";
+			},
+			b: 2
+		},
+		{
+			/**
+			 * Answers the target's own member, the getter included.
+			 * @param {object} t - The target.
+			 * @param {string|symbol} k - The key.
+			 * @param {object} r - The receiver.
+			 * @returns {*} What the key answers.
+			 */
+			get: (t, k, r) => Reflect.get(t, k, r)
+		}
+	)
+};
+
+/** A plain object holding the module's own Proxy as a member of its own. */
+export const pxwrap = { inner: px };
+
+/** An array holding the module's own Proxy as an element. */
+export const pxarr = [px];
+
 /** A class whose `toJSON` gives an object holding the module's own Proxy. */
 class ProxyResult {
 	/**
@@ -470,6 +498,16 @@ class ProtoAccessor {
 /** The instance reading its member through the class's prototype getter. */
 export const accInh = new ProtoAccessor();
 
+/**
+ * A plain array of data objects: an index and a member inside an element are the refusals a reader may be held to
+ * when the array is handed out as its node.
+ */
+export const list = [
+	{ pub: 1, secret: "S" },
+	{ pub: 2, secret: "T" },
+	{ pub: 3, secret: "U" }
+];
+
 /** A module's own Proxy a node stores, with members of its own the rules may leave out. */
 export const stored = {
 	px: new Proxy(
@@ -486,3 +524,27 @@ export const stored = {
 		}
 	)
 };
+
+/**
+ * What each write beneath a leaf answers, as the module that owns the data: a member of what the node's leaf fronts,
+ * a new member on the node that holds the leaf, the leaf replaced, and a member on a function node.
+ * @returns {object} What each write answered.
+ */
+export function writeBeneath() {
+	return {
+		leaf: answer(() => (self.owner.pxnode.p.b = 3)),
+		holder: answer(() => (self.owner.pxnode.nx = 1)),
+		fn: answer(() => (self.owner.writeBack.tagged = "t"))
+	};
+}
+
+/**
+ * Replaces the node's leaf.
+ * @returns {object} What the write answered.
+ */
+export function replaceLeaf() {
+	return answer(() => (self.owner.pxnode.p = { replaced: true }));
+}
+
+/** The plain array held twice by a holder of its own. */
+export const twice = { one: list, two: list };
