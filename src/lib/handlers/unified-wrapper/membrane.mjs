@@ -858,8 +858,14 @@ function resultWithheld(record, key, inherited = false) {
 		if (!resultDecision(record, key, { holder: true, operation: "call" }).allowed) return true;
 		return resultReadsNothingBeneath(record, key, true);
 	}
-	if (member !== null && typeof member === "object" && !isTerminalData(member) && resolveWrapper(member) === null)
+	if (member !== null && typeof member === "object" && !isTerminalData(member) && resolveWrapper(member) === null) {
+		// The self form's snapshot is the maker's own traversal: a node's read is traversal, so what the snapshot
+		// lists is present whatever the reader may read beneath it, and the view over the member decides each
+		// member of it for whoever reads it now (#803). Another record's member the reader may read nothing
+		// beneath is left out, as a listing leaves it out.
+		if (record.self) return false;
 		return resultReadsNothingBeneath(record, key);
+	}
 	if (typeof member === "function") return false;
 	return !resultDecision(record, key).allowed;
 }
@@ -1241,7 +1247,7 @@ function ownsAlone(slothlet, apiManager, parts, reader, ceilings) {
  * @returns {*} The value, or its view.
  * @private
  */
-function resultViews(wrapper, data, path, readers, kept) {
+function resultViews(wrapper, data, path, readers, kept, self = false) {
 	const slothlet = wrapper.____slothlet;
 	const pm = slothlet.handlers?.permissionManager;
 	if (!readGatingOn(pm)) return data;
@@ -1275,6 +1281,7 @@ function resultViews(wrapper, data, path, readers, kept) {
 		const made = { currentWrapper: reader.currentWrapper, ceiling: reader.ceiling };
 		previous = made;
 		viewed = resultView(wrapper, viewed, path, made, kept);
+		if (self) WeakMapMethods.get(RESULT_VIEWS, viewed).self = true;
 		// The top object stands for the node's own object, so a member holding that object closes on it.
 		let origin = wrapper.____slothletInternal.impl;
 		const sources = slothlet.handlers?.ownership?.cloneSources;
