@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T20:38:22-08:00 (1798000702)
+ *	@Last modified time: 2026-12-25T08:22:43-08:00 (1798215763)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1242,37 +1242,68 @@ function makerInstanceID(slothlet) {
  * The node at an api path of an instance, walked from its root through the nodes' own members, so no trap of a node
  * runs and nothing loads (#726): how the file's module node of a lazy tree, built with no file of its own, is found.
  * The api root alone is read through a Proxy, which it is when a root file's default function makes the api callable.
+ * With `cycles`, the walk also goes on through a member that leads back to the node holding it, or to one above it
+ * (see {@link nodeInCycle}), where no node stands at the path itself.
  * @param {object} slothlet - The instance.
  * @param {string} apiPath - The path.
+ * @param {boolean} [cycles=false] - Whether to follow members that lead back.
  * @returns {object|null} The node's wrapper, or null when no node is there.
  * @private
  */
-function nodeAtPath(slothlet, apiPath) {
+function nodeAtPath(slothlet, apiPath, cycles = false) {
 	let current = slothlet?.api;
 	// Whether the walk read through the root as a Proxy: the api is one when a root file's default function makes it
 	// callable. The root is the instance's own, so it alone is read through a Proxy, and the node found that way has
 	// to record the path asked for.
 	let throughRoot = false;
+	// Whether a member leading back was followed: the node reached then records another path than the one asked for.
+	let led = false;
 	try {
 		for (let ofIndex = 0, ofList = splitText(String(apiPath), "."); ofIndex < ofList.length; ofIndex++) {
 			const segment = ofList[ofIndex];
-			const holder = resolveWrapper(current) ?? current;
+			const node = resolveWrapper(current);
+			const holder = node ?? current;
 			if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return null;
 			if (util.types.isProxy(holder)) {
 				if (current !== slothlet.api) return null;
 				throughRoot = true;
 			}
 			const descriptor = Reflect.getOwnPropertyDescriptor(holder, segment);
+			const value = descriptor && "value" in descriptor ? descriptor.value : undefined;
+			const back = cycles && ofIndex > 0 && node !== null && resolveWrapper(value) === null ? heldInCycle(node, segment) : null;
+			if (back !== null) {
+				// The step through the root is held to its path before the walk leaves it.
+				if (throughRoot && !led && String(node.____slothletInternal.apiPath ?? "") !== ArrayMethods.join(copyList(ofList, 0, ofIndex), "."))
+					return null;
+				led = true;
+				current = back;
+				continue;
+			}
 			if (!descriptor || !("value" in descriptor)) return null;
-			current = descriptor.value;
+			current = value;
 		}
 	} catch {
 		// A tree that refuses to be read has no node to offer.
 		return null;
 	}
 	const node = resolveWrapper(current);
-	if (throughRoot && node !== null && String(node.____slothletInternal.apiPath ?? "") !== String(apiPath)) return null;
+	if (throughRoot && !led && node !== null && String(node.____slothletInternal.apiPath ?? "") !== String(apiPath)) return null;
 	return node;
+}
+
+/**
+ * The node a member of what a node holds leads back to, when it is the node's own object or function, or an ancestor's.
+ * Read by its description, so no code of the module's runs.
+ * @param {object} node - The node's wrapper.
+ * @param {string} member - The member.
+ * @returns {object|null} The node's wrapper, or null.
+ * @private
+ */
+function heldInCycle(node, member) {
+	const impl = node.____slothletInternal.impl;
+	if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || util.types.isProxy(impl)) return null;
+	const held = Reflect.getOwnPropertyDescriptor(impl, member);
+	return held !== undefined && "value" in held ? nodeInCycle(node, held.value) : null;
 }
 
 const FUNCTION_NODES = new WeakMap();

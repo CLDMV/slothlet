@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T03:51:39-08:00 (1797940299)
+ *	@Last modified time: 2026-12-25T08:22:43-08:00 (1798215763)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -102,7 +102,10 @@ let trustedRootOwn,
 	viewsShared,
 	takeCapturedAccess,
 	withKeptAccessorRead,
-	enforceRead,
+	wayRoundMember,
+	wayRoundNode,
+	wayRoundOf,
+	enforceReadBoth,
 	isTerminalData,
 	readOnBehalf,
 	enforceCodeMember,
@@ -763,7 +766,10 @@ export function WaitingLayer(Base) {
 					canDefine = methods.rules.canDefine;
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceUnloadedCall = methods.rules.enforceUnloadedCall;
-					enforceRead = methods.rules.enforceRead;
+					wayRoundMember = methods.wayRound.member;
+					wayRoundNode = methods.wayRound.node;
+					wayRoundOf = methods.wayRound.of;
+					enforceReadBoth = methods.wayRound.enforceReadBoth;
 					hostRunDefiner = methods.rules.hostRunDefiner;
 					onImpl = methods.rules.onImpl;
 					readOnBehalf = methods.read.onBehalf;
@@ -1434,6 +1440,23 @@ export function WaitingLayer(Base) {
 									// post-loop return of that wrapper's impl can be read-gated correctly.
 									let __gateParent = null;
 									let __gateProp = null;
+									// The way round the chain is walking, once a hop led back to a node it came through; and the one the
+									// last hop was read through.
+									let __way = null;
+									let __gateWay = null;
+									const __hop = (holder, prop, node) => {
+										__gateParent = holder;
+										__gateProp = prop;
+										__gateWay = __way;
+										if (!__readGateCaller?.currentWrapper) return node;
+										if (__way !== null) __way = wayRoundOf(wayRoundNode(holder, __way, prop, node));
+										else {
+											const held = holder.___describeAsHeld(holder.____slothletInternal.proxy, prop);
+											const fixed = held !== undefined && !held.configurable && !held.writable;
+											__way = wayRoundOf(wayRoundMember(holder, prop, node, null, __readGateCaller, null, null, fixed));
+										}
+										return node;
+									};
 									// Resolve the remaining chain below a value that has no wrapper to route through — an
 									// adopted non-wrapper child, or an impl member that was never adopted. Plain property
 									// access hop by hop; segments beyond a nullish hop resolve to undefined, exactly as raw
@@ -1471,7 +1494,7 @@ export function WaitingLayer(Base) {
 											// read gate eager applies to the same read (a view's handOut) applies here: a member the
 											// rules deny is refused once the folder the read loads has loaded (#1494). The chain's
 											// remaining hops run as plain reads of what the Proxy handed back, as eager's do.
-											enforceRead(current, chainProp, result, __readGateCaller);
+											enforceReadBoth(current, __way, chainProp, result, __readGateCaller);
 											for (let i = __chainIndex + 1; i < propChain.length; i++) {
 												if (result === null || result === undefined) return undefined;
 												result = result[propChain[i]];
@@ -1486,9 +1509,7 @@ export function WaitingLayer(Base) {
 											const child = readOnBehalf(__readGateCaller ?? null, () => current[chainProp]);
 											const _childW = resolveWrapper(child);
 											if (_childW) {
-												__gateParent = current;
-												__gateProp = chainProp;
-												current = _childW;
+												current = __hop(current, chainProp, _childW);
 												// Ensure child is materialized too
 												if (current.____slothletInternal.mode === "lazy" && !current.____slothletInternal.state.materialized) {
 													await ___awaitLoad(current.___materialize());
@@ -1501,13 +1522,19 @@ export function WaitingLayer(Base) {
 											if (__chainIndex < propChain.length - 1) {
 												const descendedChild = __descendRest(child, __chainIndex + 1);
 												if (descendedChild !== undefined) {
-													enforceRead(current, ArrayMethods.join(copyList(propChain, __chainIndex), "."), descendedChild, __readGateCaller);
+													enforceReadBoth(
+														current,
+														__way,
+														ArrayMethods.join(copyList(propChain, __chainIndex), "."),
+														descendedChild,
+														__readGateCaller
+													);
 												}
 												return descendedChild;
 											}
 											/* v8 ignore stop */
 											// Lazy read-level permission gating — parity with getTrap.
-											enforceRead(current, chainProp, child, __readGateCaller);
+											enforceReadBoth(current, __way, chainProp, child, __readGateCaller);
 											return child;
 										}
 
@@ -1519,9 +1546,7 @@ export function WaitingLayer(Base) {
 										// trap reads it: the chain goes on from there.
 										const __cycleNode = nodeInCycle(current, implValue);
 										if (__cycleNode !== null) {
-											__gateParent = current;
-											__gateProp = chainProp;
-											current = __cycleNode;
+											current = __hop(current, chainProp, __cycleNode);
 											continue;
 										}
 										if (implValue !== undefined) {
@@ -1535,13 +1560,19 @@ export function WaitingLayer(Base) {
 											if (__chainIndex < propChain.length - 1) {
 												const descendedImpl = __descendRest(implValue, __chainIndex + 1);
 												if (descendedImpl !== undefined) {
-													enforceRead(current, ArrayMethods.join(copyList(propChain, __chainIndex), "."), descendedImpl, __readGateCaller);
+													enforceReadBoth(
+														current,
+														__way,
+														ArrayMethods.join(copyList(propChain, __chainIndex), "."),
+														descendedImpl,
+														__readGateCaller
+													);
 												}
 												return descendedImpl;
 											}
 											// Lazy read-level permission gating — this path reads impl directly,
 											// bypassing getTrap, so the gate must be applied explicitly here.
-											enforceRead(current, chainProp, implValue, __readGateCaller);
+											enforceReadBoth(current, __way, chainProp, implValue, __readGateCaller);
 											return implValue;
 										}
 
@@ -1570,7 +1601,7 @@ export function WaitingLayer(Base) {
 									// structurally-unreachable empty-propChain case.
 									/* v8 ignore else */
 									if (__gateParent) {
-										enforceRead(__gateParent, __gateProp, current.____slothletInternal.impl, __readGateCaller);
+										enforceReadBoth(__gateParent, __gateWay, __gateProp, current.____slothletInternal.impl, __readGateCaller);
 									}
 									const finalImpl = current.____slothletInternal.impl;
 									// A chain ending on a namespace or plain-object node must NOT resolve to the impl:
@@ -1612,7 +1643,7 @@ export function WaitingLayer(Base) {
 										isCompositionLayer(finalImpl) ||
 										(finalImpl !== null && typeof finalImpl === "object" && !Arrays.isArray(finalImpl) && !isTerminalData(finalImpl))
 									) {
-										const resolvedProxy = current.____slothletInternal.proxy;
+										const resolvedProxy = __way !== null ? __way.view : current.____slothletInternal.proxy;
 										// A module's captured floor has to survive the resolution: the snapshot taken when the
 										// chain was read is the only record of who is holding this reference, and without the
 										// per-reader view a later read through it would arrive caller-less and be treated as

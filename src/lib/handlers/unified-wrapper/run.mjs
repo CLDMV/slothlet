@@ -187,6 +187,9 @@ let trustedRootOwn,
 	holdsOwnMember,
 	hasInternalSlots,
 	enforceRead,
+	wayRoundOf,
+	enforceReadBoth,
+	enforceWayWrite,
 	registerRunView,
 	isLazyStandIn,
 	isModuleProxy,
@@ -4683,7 +4686,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const key = keyOf(parts);
 		const readingNow = () => slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID)?.currentWrapper ?? NO_READER;
 		// A node the run closed reads as the view that closed it holds it (#1133).
-		const shut = closedAt(key, real);
+		const shut = real !== undefined && wayRoundOf(real) !== null ? undefined : closedAt(key, real);
 		if (shut !== undefined) return shut;
 		const views = host ? run.hostViews : run.views;
 		const synthetic = host ? run.hostSynthetic : run.synthetic;
@@ -4699,7 +4702,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// The reader's own view: each reader reads through nodes of its own, so a view is never shared between readers.
 			// A node of a tree the run built of its own holds what the run did to it: it is never the view of another node.
 			const ownWrapper = nodeWrapperOf(real);
-			const source = ownWrapper !== null && ownWrapper !== undefined && inRunTree(ownWrapper) ? undefined : nodeSource(real);
+			const source =
+				(ownWrapper !== null && ownWrapper !== undefined && inRunTree(ownWrapper)) || wayRoundOf(real) !== null
+					? undefined
+					: nodeSource(real);
 			const known = source === undefined ? undefined : WeakMapMethods.get(sourceViewsAt(views, key, source), readingNow());
 			if (known !== undefined) return known;
 		}
@@ -4714,7 +4720,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			WeakMapMethods.set(byReal, real, view);
 			// A node of the run's own tree is not stored under its source either: another node never reads it back.
 			const ownWrapper = nodeWrapperOf(real);
-			const source = ownWrapper !== null && ownWrapper !== undefined && inRunTree(ownWrapper) ? undefined : nodeSource(real);
+			const source =
+				(ownWrapper !== null && ownWrapper !== undefined && inRunTree(ownWrapper)) || wayRoundOf(real) !== null
+					? undefined
+					: nodeSource(real);
 			if (source !== undefined) WeakMapMethods.set(sourceViewsAt(views, key, source), readingNow(), view);
 		}
 		return view;
@@ -4730,6 +4739,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * @param {boolean} host - Whether the host reads through the views (see {@link viewAt}).
 	 * @returns {object|Function|undefined} The view.
 	 */
+	const nodeParts = (node) => filterList(splitText(String(node.____slothletInternal.apiPath ?? ""), "."), Boolean);
+	const viewRound = (value, local, host) => {
+		const back = wayRoundOf(value);
+		return back === null ? undefined : viewAt(nodeParts(back.node), value, local, host);
+	};
 	const viewOnPath = (parts, node, host) => {
 		const views = host ? run.hostViews : run.views;
 		const keys = [""];
@@ -4752,6 +4766,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 */
 	const makeView = (parts, real, local, host = false) => {
 		const key = keyOf(parts);
+		// The view of a node read at a path that leads back to it is held to that path's rules as well as to the node's.
+		const wayRound = real === undefined || real === null ? null : wayRoundOf(real);
 		// A view under a key the run borrows (#936) reads as a view of a run with no tree of its own does.
 		const borrowedHere = () => parts.length !== 0 && keyBorrowed(slothlet, run, parts[0]);
 		const viewForked = () => run.forked && !borrowedHere();
@@ -5295,7 +5311,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				(snap !== null && !childLocal && isLazyStandIn(unwrapSelfView(value)))
 			) {
 				// A member that is the node itself, or a node above it, answers the view the reader came through (#1304).
-				const onPath = viewOnPath(parts, value, host);
+				const onPath = viewRound(value, childLocal, host) ?? viewOnPath(parts, value, host);
 				if (onPath !== undefined) return onPath;
 				return viewAt(concatLists(parts, [prop]), value, childLocal || WeakSetMethods.has(run.local, value), host);
 			}
@@ -5454,7 +5470,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (real === undefined || real === null || typeof prop !== "string") return;
 			Reflect.get(real, prop);
 			const gate = atInstanceRoot ? rootGate(slothlet) : nodeWrapperOf(real);
-			if (gate) enforceRead(gate, prop, unwrapSelfView(value));
+			if (gate) enforceReadBoth(gate, wayRound, prop, unwrapSelfView(value));
 		};
 		// Whether the view reads the node's prototypes as of the run's start (see inheritedAtStart): what it reads
 		// of the instance, as snapshotOf() does.
@@ -5480,7 +5496,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const got = from === null ? undefined : Reflect.get(from, prop, thisArg);
 			const value = got === thisArg ? receiver : got;
 			const gate = typeof prop === "string" ? nodeWrapperOf(real) : null;
-			if (gate) enforceRead(gate, prop, value);
+			if (gate) enforceReadBoth(gate, wayRound, prop, value);
 			// What an accessor up the chain answered is handed out as a getter's answer is (#1469).
 			if (gate && value !== null && (typeof value === "object" || typeof value === "function") && got !== thisArg) {
 				const node = answerNodeView(gate, prop, value);
@@ -5516,7 +5532,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// What the module's code answered reaches the run through the membrane, as the object it hands out: it is read as
 			// the object behind it.
 			const behind = madeOriginal(unwrapSelfView(answer));
-			if (gate) enforceRead(gate, prop, behind);
+			if (gate) enforceReadBoth(gate, wayRound, prop, behind);
 			// An answer no node stands for leaves no node deciding the path below the getter.
 			if (gate && (behind === null || (typeof behind !== "object" && typeof behind !== "function") || isTerminalData(behind)))
 				forgetAnswerNode(gate, prop);
@@ -5641,7 +5657,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								: atInstanceRoot
 									? rootGate(slothlet)
 									: nodeWrapperOf(real);
-						if (gate) enforceRead(gate, prop, undefined);
+						if (gate) enforceReadBoth(gate, wayRound, prop, undefined);
 						const getter = entry.descriptor.get;
 						if (typeof getter !== "function") return undefined;
 						return gate
@@ -5706,7 +5722,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (accessor !== null) {
 				const gate = nodeWrapperOf(real);
 				if (typeof accessor.get !== "function") {
-					if (gate) enforceRead(gate, prop, undefined);
+					if (gate) enforceReadBoth(gate, wayRound, prop, undefined);
 					return undefined;
 				}
 				// A getter that answers its own receiver hands back the receiver, as plain JS does (see inheritedRead):
@@ -5753,7 +5769,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					const gate = nodeWrapperOf(real);
 					const getter = held.accessor.get;
 					if (typeof getter !== "function") {
-						if (gate) enforceRead(gate, prop, undefined);
+						if (gate) enforceReadBoth(gate, wayRound, prop, undefined);
 						return undefined;
 					}
 					return getterAnswer(
@@ -5769,7 +5785,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					const live = throughRunView(() => Reflect.get(real, prop));
 					if (sameSnapshotMember(live, held.value)) return handOut(prop, live, local);
 					const gate = nodeWrapperOf(real);
-					if (gate) enforceRead(gate, prop, unwrapSelfView(held.value));
+					if (gate) enforceReadBoth(gate, wayRound, prop, unwrapSelfView(held.value));
 					const handed = snapshotValue(held.value);
 					return handOut(prop, savedMember(prop, handed), local);
 				}
@@ -5918,6 +5934,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {boolean} Whether it was made.
 		 */
 		const change = (op, prop, payload) => {
+			if (wayRound !== null) enforceWayWrite(wayRound, prop);
 			const apply = (target) => {
 				if (op === "set") return Reflect.set(target, prop, payload);
 				if (op !== "define") return Reflect.deleteProperty(target, prop);
@@ -5929,6 +5946,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// The shell takes a root accessor defined on a closed view with its halves stood in, as it takes one it is filled with.
 				return Reflect.defineProperty(target, prop, shellHeld(prop, payload));
 			};
+
 			// The host's change through a view of a key the run borrows (#936) reaches the instance, as the host's change
 			// through api does, and is kept by the run too, as hostChange mirrors it into a tree the run owns. A refusal by
 			// the instance is the run's too.
@@ -6410,7 +6428,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (typeof prop === "string" && value !== null && (typeof value === "function" || typeof value === "object")) {
 				if (!(atRoot && SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) && isApiNode(value) && !frontsSharedLive(value)) {
 					// A member that is the node itself, or a node above it, answers the view the reader came through (#1304).
-					const onPath = viewOnPath(parts, value, host);
+					const onPath = viewRound(value, local, host) ?? viewOnPath(parts, value, host);
 					if (onPath !== undefined) return onPath;
 					return viewAt(concatLists(parts, [prop]), value, local || WeakSetMethods.has(run.local, value), host);
 				}
@@ -6805,7 +6823,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									// the view's read of it, and what it answers is handed out as the reader's read of it is
 									// (#1192) — the shell's own accessor would run for whoever read it, ungated.
 									const gate = nodeWrapperOf(real);
-									if (gate) enforceRead(gate, prop, undefined);
+									if (gate) enforceReadBoth(gate, wayRound, prop, undefined);
 									return handOut(prop, getterCopy(prop, runViewAccessor({ wrapper: gate }, held.get, receiver, [])), local);
 								}
 								return Reflect.get(shell, prop, receiver);
@@ -7398,7 +7416,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						// reads the same whether the instance changed it since or not, so the live read the view's own
 						// trap makes is skipped.
 						____noteJsonWalkRead();
-						if (gate) enforceRead(gate, name, unwrapSelfView(held.value));
+						if (gate) enforceReadBoth(gate, wayRound, name, unwrapSelfView(held.value));
 						putMember(shape, name, handOut(name, held.value, local));
 						continue;
 					}
@@ -8382,6 +8400,9 @@ export function RunLayer(Base) {
 					holdsOwnMember = methods.holds.ownMember;
 					hasInternalSlots = methods.has.internalSlots;
 					enforceRead = methods.rules.enforceRead;
+					wayRoundOf = methods.wayRound.of;
+					enforceReadBoth = methods.wayRound.enforceReadBoth;
+					enforceWayWrite = methods.wayRound.enforceWrite;
 					registerRunView = methods.rules.registerRunView;
 					isLazyStandIn = methods.is.lazyStandIn;
 					isModuleProxy = methods.is.moduleProxy;

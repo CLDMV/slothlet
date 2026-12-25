@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T22:34:23-08:00 (1798007663)
+ *	@Last modified time: 2026-12-25T08:22:43-08:00 (1798215763)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1672,6 +1672,34 @@ function answerNodesBelow(wrapper, found = new Set()) {
 }
 
 /**
+ * Whether a node stands above a path: its own path is one the path lies beneath. A member that holds such a node, at
+ * such a path, leads back to it.
+ * @param {object} node - The node's wrapper.
+ * @param {string} path - The path.
+ * @returns {boolean} Whether it does.
+ * @private
+ */
+function standsAbove(node, path) {
+	const own = String(node.____slothletInternal.apiPath ?? "");
+	return own === "" || StringMethods.startsWith(path, `${own}.`);
+}
+
+/**
+ * Whether the path is a member that leads back to an object or array holding it: an object member there, whatever that
+ * object is at its own path (a file's default export).
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The path.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function leadsBackToObject(slothlet, apiPath) {
+	const back = nodeAtPath(slothlet, apiPath, true);
+	if (back === null || !standsAbove(back, String(apiPath))) return false;
+	const { isCallable, impl } = back.____slothletInternal;
+	return !isCallable && impl !== null && typeof impl === "object" && !isTerminalData(impl);
+}
+
+/**
  * Whether the path is an object member of a module's data: the node standing there is one (see {@link isDataMemberNode}),
  * or it lies beneath an object the host assigned to the api after it was built, whatever flags its own construction
  * left on it, or no node stands there yet (a member of assigned data is built when it is first read).
@@ -1683,6 +1711,7 @@ function answerNodesBelow(wrapper, found = new Set()) {
 function isDataMemberAt(slothlet, apiPath) {
 	const node = nodeAtPath(slothlet, apiPath);
 	if (isDataMemberNode(node)) return true;
+	if (leadsBackToObject(slothlet, apiPath)) return true;
 	// An object a getter answers at the path is the data a node there would hold (#1469).
 	if (node === null && isAnswerDataMemberAt(slothlet, splitText(String(apiPath), "."))) return true;
 	if (node !== null) {
@@ -2936,7 +2965,7 @@ function answersWithModuleCode(value) {
  * @returns {boolean} True when the key must be withheld.
  * @private
  */
-function isReadRedacted(wrapper, prop, kept = null, access = null, listing = false) {
+function isReadRedacted(wrapper, prop, kept = null, access = null, listing = false, targetPath = memberPathOf(wrapper, prop)) {
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
 	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return false;
 	// A function's own `name` and `length` are never withheld (see isBuiltinFunctionMember).
@@ -2957,7 +2986,6 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// A lazy folder that has not loaded holds nothing yet, and is no data: it is listed and described as the folder it
 	// is once loaded, whatever the rules on its path say. What it holds is gated when it is read.
 	if ("value" in desc && isUnloadedLazyNode(desc.value)) return false;
-	const targetPath = memberPathOf(wrapper, prop);
 	// An object member the rules leave the reader nothing of is listed no more than a value it may not read is.
 	if (listing && "value" in desc && typeof prop === "string") {
 		const member = unwrapLeafValue(desc.value);
@@ -4288,6 +4316,8 @@ export function ValuesLayer(Base) {
 					registerInspectHook
 				});
 				Base.define("is", {
+					leadsBackToObject,
+					standsAbove,
 					registeredProxy: isRegisteredProxy,
 					unchangingDefinition: isUnchangingDefinition,
 					prototypeHandle: isPrototypeHandle,

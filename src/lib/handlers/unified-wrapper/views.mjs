@@ -156,7 +156,9 @@ let runtime_unwrapClassInstance,
 	accessIdentity,
 	readWithAccess,
 	describeWithAccess,
-	enforceRead,
+	wayRoundOf,
+	wayRoundMember,
+	enforceReadBoth,
 	isTerminalData,
 	readOnBehalf,
 	enforceCodeMember,
@@ -367,6 +369,17 @@ const RUN_VIEWS = new WeakMap();
 const HOST_FRONTS = new WeakMap();
 
 /**
+ * The node's own proxy for a way-round node, which is stored as the node; any other value as it is.
+ * @param {*} value - The value.
+ * @returns {*} What is stored for it.
+ * @private
+ */
+function nodeForWayRound(value) {
+	const way = wayRoundOf(value);
+	return way?.view === value ? way.proxy : value;
+}
+
+/**
  * The node behind a value: a view `self` handed out ({@link selfView}), or a member it handed out as the node
  * holds it fixed, stands for its node, which is what is stored when the view is written into the api. The host's
  * front over a run's copy of a built-in ({@link HOST_FRONTS}) stands for what it stands for now: the run's copy in its own run,
@@ -405,7 +418,7 @@ function unwrapSelfView(value) {
 		if (captured === undefined) break;
 		unwrapped = captured;
 	}
-	return unwrapped;
+	return nodeForWayRound(unwrapped);
 }
 
 /**
@@ -429,7 +442,7 @@ function unwrapStoredView(value) {
 		if (captured === undefined) break;
 		unwrapped = captured;
 	}
-	return unwrapped;
+	return nodeForWayRound(unwrapped);
 }
 
 /**
@@ -2245,6 +2258,8 @@ function selfView(node, reader, from = null, access = null) {
 	// it waits for and the chain read below it (`data.obj2` for `self.data.obj2` read in lazy mode before `data` loaded),
 	// so the access is answered at the member the stand-in stands for, not at the folder it waits on.
 	const servedParts = () => {
+		const way = wayRoundOf(node);
+		if (way !== null) return splitText(way.path, ".");
 		const chain = WeakMapMethods.get(WAITING_CHAINS, WeakMapMethods.get(capturedViewTargets, node) ?? node);
 		return chain && chain.length > 0 ? concatLists(apiPathParts(inner), mapList(chain, String)) : apiPathParts(inner);
 	};
@@ -3898,7 +3913,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	});
 	// What the view hands out for a member it read: terminal data read-gated against the reader, a child node as its
 	// view, anything else as it is.
-	const handOut = (prop, resolved) => {
+	const handOut = (prop, resolved, fixed = false) => {
 		// A view that gates nothing hands out what the child does, a node as a view of the same kind: a member handed
 		// out fixed reaches module code with no view of `self` over it, and so does every node read through that member.
 		if (!gated) return resolveWrapper(resolved) === null ? resolved : capturedView(resolved, capturedCaller, false, ceiling);
@@ -3941,7 +3956,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			// Terminal data read off a captured namespace: gate it against the module that captured
 			// it, using the same override the lazy waiting-proxy resolver uses for its own snapshot.
 			const context = inner.____slothlet.contextManager?.tryGetContext?.()?.context ?? null;
-			enforceRead(inner, prop, value, { currentWrapper: capturedCaller, ceiling, context });
+			enforceReadBoth(inner, wayRoundOf(child), prop, value, { currentWrapper: capturedCaller, ceiling, context });
 			if (value === resolved) return resolved;
 		}
 		// An object or function a getter answered is held to the rules as the same value stored at the getter's path is
@@ -3974,7 +3989,20 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 					args
 				);
 		}
-		if (resolveWrapper(answered) === null) return resolved;
+		const answeredNode = resolveWrapper(answered);
+		if (answeredNode === null) return resolved;
+		// A member leading back is held to the view's reader too, who the node was not asked for.
+		if (inner !== null && wayRoundOf(answered) === null && wayRoundOf(child) === null)
+			answered = wayRoundMember(
+				inner,
+				prop,
+				answeredNode,
+				answered,
+				{ currentWrapper: capturedCaller, ceiling, context: null },
+				null,
+				null,
+				fixed
+			);
 		return capturedView(answered, capturedCaller, gated, ceiling);
 	};
 	// A prototype of the child's that is itself a built-in data object the module owns (a `Map` a holder inherits from)
@@ -4015,6 +4043,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		return value;
 	};
 	// An array's `length` is its shape, not a member it holds: mirrored as it is, never refused.
+	const isFixedMember = (descriptor) => !descriptor.configurable && !descriptor.writable;
 	const isMemberRead = (key, descriptor) => descriptor && "value" in descriptor && !(key === "length" && Arrays.isArray(child));
 	// Whether the child's value is a module's own Proxy, which answers every description and integrity question through its
 	// traps (#1469).
@@ -4030,7 +4059,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	const readable = (key) => {
 		try {
 			const descriptor = asKept(() => Reflect.getOwnPropertyDescriptor(child, key));
-			if (isMemberRead(key, descriptor)) handOut(key, descriptor.value);
+			if (isMemberRead(key, descriptor)) handOut(key, descriptor.value, isFixedMember(descriptor));
 			return true;
 		} catch (error) {
 			if (error?.code === "PERMISSION_DENIED") return false;
@@ -4045,7 +4074,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		// against the shadow, and the child's hook would describe the child unchecked.
 		if (prop === util.inspect.custom && !Reflect.isExtensible(shadow)) return Reflect.getOwnPropertyDescriptor(shadow, prop);
 		const descriptor = asRead ? asKept(() => describeWithAccess(access, inner, child, prop)) : rawDescriptor(prop, access);
-		if (asRead && isMemberRead(prop, descriptor)) handOut(prop, descriptor.value);
+		if (asRead && isMemberRead(prop, descriptor)) handOut(prop, descriptor.value, isFixedMember(descriptor));
 		if (!descriptor) {
 			const stale = prop === util.inspect.custom ? undefined : Reflect.getOwnPropertyDescriptor(shadow, prop);
 			if (stale && stale.configurable) Reflect.deleteProperty(shadow, prop);
@@ -4234,7 +4263,8 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 						// is what the shadow holds, as the engine requires.
 						handOut(
 							prop,
-							asKept(() => readWithAccess(access, inner, child, prop, child))
+							asKept(() => readWithAccess(access, inner, child, prop, child)),
+							true
 						);
 						return mirror(prop, true, access).value;
 					}
@@ -4257,7 +4287,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 					// view. A description that answers no value (an accessor) is handed out as it is, as the node view
 					// reports its accessor functions.
 					if (!descriptor || !("value" in descriptor)) return descriptor;
-					return { __proto__: null, ...descriptor, value: handOut(prop, descriptor.value) };
+					return isFixedMember(descriptor) ? descriptor : { __proto__: null, ...descriptor, value: handOut(prop, descriptor.value) };
 				} finally {
 					if (handed === null) endAccess(access);
 				}
@@ -4631,7 +4661,9 @@ export function ViewsLayer(Base) {
 					describeWithAccess = methods.rules.describeWithAccess;
 					endAccess = methods.rules.endAccess;
 					enforceCodeMember = methods.rules.enforceCodeMember;
-					enforceRead = methods.rules.enforceRead;
+					wayRoundOf = methods.wayRound.of;
+					wayRoundMember = methods.wayRound.member;
+					enforceReadBoth = methods.wayRound.enforceReadBoth;
 					readGateDecision = methods.read.gateDecision;
 					answerNode = methods.values.answerNode;
 					ownObjectSite = methods.values.ownObjectSite;
