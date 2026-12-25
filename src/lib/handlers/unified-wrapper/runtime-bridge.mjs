@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T08:43:31-08:00 (1798217011)
+ *	@Last modified time: 2026-12-25T10:01:03-08:00 (1798221663)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -75,6 +75,7 @@ let trustedRootOwn,
 	selfFrameworkView,
 	selfReadAsDefiner,
 	selfView,
+	rootPrototypeDescribed,
 	unwrapSelfView,
 	RUNTIME_CALLABLE_SELVES,
 	RUNTIME_SELVES,
@@ -379,9 +380,10 @@ function runtimeTraps(contextManager, runtime) {
 		// and other code share is never given one, and a class root's `prototype`, which is one value for no two readers, is
 		// described as a class node describes it.
 		if (prop === "prototype" && holdsSelfPrototypeFixed(target)) {
+			const given = rootPrototypeDescribed(current(null)?.slothlet, value);
 			const described = describeFixedPrototype(
 				target,
-				desc && "value" in desc ? { __proto__: null, ...desc, value } : desc,
+				desc && "value" in desc ? { __proto__: null, ...desc, value: given } : desc,
 				holdsOwnPrototypeFixed(own)
 			);
 			if (described !== null) return described;
@@ -773,6 +775,7 @@ export function RuntimeBridgeLayer(Base) {
 					selfFrameworkView = methods.self.frameworkView;
 					selfReadAsDefiner = methods.self.readAsDefiner;
 					selfView = methods.self.view;
+					rootPrototypeDescribed = methods.root.prototypeDescribed;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					RUNTIME_CALLABLE_SELVES = methods.views.RUNTIME_CALLABLE_SELVES;
 					RUNTIME_SELVES = methods.views.RUNTIME_SELVES;

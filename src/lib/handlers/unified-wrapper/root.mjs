@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T08:43:31-08:00 (1798217011)
+ *	@Last modified time: 2026-12-25T10:19:13-08:00 (1798222753)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -706,6 +706,22 @@ function rootMemberDescriptor(slothlet, prop, descriptor) {
 function rootWithheld(slothlet, prop) {
 	const held = slothlet.api ? Objects.getOwnPropertyDescriptor(slothlet.api, prop) : undefined;
 	return held !== undefined && rootMemberDescriptor(slothlet, prop, held) === undefined;
+}
+
+/**
+ * The value a description of the root function's `prototype` hands the reader: the one its own read gave, less data the
+ * reader may not read, which a description leaves out as the root's does (#1739). The value judged is the one going
+ * out, which in a run is the one the run started on.
+ * @param {object} slothlet - The instance.
+ * @param {*} value - What the reader's read of the `prototype` answered.
+ * @returns {*} The value, or `undefined` when it is withheld.
+ * @internal
+ */
+function rootPrototypeDescribed(slothlet, value) {
+	if (value === undefined) return value;
+	// Judged behind the view the reader is handed, as a read of the member judges it (see rootMemberRead).
+	const judged = { __proto__: null, value: unwrapSelfView(value) };
+	return isReadRedacted(rootGate(slothlet), "prototype", null, null, false, judged) ? undefined : value;
 }
 
 /**
@@ -1884,6 +1900,7 @@ export function RootLayer(Base) {
 					pinsAsCode,
 					gate: rootGate,
 					functionAnswer: rootFunctionAnswer,
+					prototypeDescribed: rootPrototypeDescribed,
 					fileOf: rootFileOf,
 					noteRootFile,
 					proxy: rootProxy,
