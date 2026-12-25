@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:53:13-08:00 (1798239193)
+ *	@Last modified time: 2026-12-25T15:51:25-08:00 (1798242685)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1304,15 +1304,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	} else {
 		// A definition naming a half the root's descriptions stood in names the half it stands for: a description
 		// given back defines the accessor it stood for, as the same descriptor does in plain JS (#1921).
-		if (!("value" in descriptor)) {
-			const get = typeof descriptor.get === "function" ? rootOriginalHalf(slothlet, prop, descriptor.get) : null;
-			const set = typeof descriptor.set === "function" ? rootOriginalHalf(slothlet, prop, descriptor.set) : null;
-			if (get !== null || set !== null) {
-				descriptor = { __proto__: null, ...descriptor };
-				if (get !== null) descriptor.get = get;
-				if (set !== null) descriptor.set = set;
-			}
-		}
+		descriptor = rootOriginalHalves(slothlet, prop, descriptor);
 		if (!Reflect.defineProperty(api, prop, descriptor)) return false;
 		held = Reflect.getOwnPropertyDescriptor(api, prop);
 		if (fixedPrototype) {
@@ -1704,6 +1696,24 @@ function rootOriginalHalf(slothlet, prop, half) {
 	if (made === undefined) return null;
 	const original = WeakMapMethods.get(made.originals, half);
 	return original === undefined ? null : original;
+}
+
+/**
+ * A definition with each half that is a stand-in named as the half it stands for (see {@link rootOriginalHalf}).
+ * @param {object} slothlet - The instance.
+ * @param {string|symbol} prop - The accessor's key.
+ * @param {PropertyDescriptor} descriptor - The definition.
+ * @returns {PropertyDescriptor} The definition, itself where it names no stand-in.
+ * @private
+ */
+function rootOriginalHalves(slothlet, prop, descriptor) {
+	const get = typeof descriptor.get === "function" ? rootOriginalHalf(slothlet, prop, descriptor.get) : null;
+	const set = typeof descriptor.set === "function" ? rootOriginalHalf(slothlet, prop, descriptor.set) : null;
+	if (get === null && set === null) return descriptor;
+	const named = { __proto__: null, ...descriptor };
+	if (get !== null) named.get = get;
+	if (set !== null) named.set = set;
+	return named;
 }
 
 /**
@@ -2185,6 +2195,7 @@ export function RootLayer(Base) {
 					defineInspect: defineRootInspect,
 					proxy: rootProxy,
 					readerDescriptor: rootReaderDescriptor,
+					originalHalves: rootOriginalHalves,
 					treeWrites,
 					keepTreeWrites
 				});

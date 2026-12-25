@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:50:43-08:00 (1798239043)
+ *	@Last modified time: 2026-12-25T15:51:24-08:00 (1798242684)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -187,4 +187,19 @@ export function defineFixedThroughDiag(descriptor) {
 		listed: Object.keys(view).includes("pinned"),
 		own: Object.getOwnPropertyDescriptor(view, "pinned")?.get === descriptor.get
 	};
+}
+
+/**
+ * Give an accessor its own description back, through `self` or through the `api` `diag.api()` hands this module.
+ * @param {"self"|"diag"} from - Which of the two describes the accessor and takes the definition.
+ * @returns {string} `"ok"`, or the name of the error the definition threw.
+ */
+export function defineAsDescribed(from) {
+	const view = from === "self" ? self : self.slothlet.diag.api();
+	try {
+		Object.defineProperty(view, "acc", Object.getOwnPropertyDescriptor(view, "acc"));
+		return "ok";
+	} catch (error) {
+		return error?.name ?? "threw";
+	}
 }
