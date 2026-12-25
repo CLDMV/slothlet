@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T02:32:09-08:00 (1798021929)
+ *	@Last modified time: 2026-12-25T09:11:43-08:00 (1798218703)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -8226,8 +8226,7 @@ function runtime_foreignCodeRunning(record, capture = null) {
 	// capture finds it at a fraction of the cost of a full one, which is read only when the short one settles nothing.
 	// Both are read at this same point, so the short one's frames are the full one's first frames, and what they decide
 	// is what the full capture would decide.
-	// Past the far window only the record's own frame settles the access (see runtime_ownFramePast), never a call it runs
-	// under. Inside a leaf with no file, code of no module's is the leaf's own (#717).
+	// Inside a leaf with no file, code of no module's is the leaf's own (#717).
 	const isOwn = (frame) => {
 		const placement = cached.place(frame);
 		if (!placement) return fileless && (isNode ? runtime_packageAnswer(record, frame, fileless) === null : true);
@@ -8256,24 +8255,27 @@ function runtime_foreignCodeRunning(record, capture = null) {
 	// slothlet's own (entering nothing) or a verified script of Node's own, the window's own reading decides nothing,
 	// so the whole-stack read is taken without converting the window at all. The first frame that fails — the record's
 	// own among them, a package's, a fake `node:` name's — is decided by the window's own reading, as before.
-	// Both read one capture, and its raw call sites are gone over once.
-	const all = runtime_captureFrames(hasFormatterHook() ? ALL_FRAMES : FAR_FRAMES);
-	const sites = Arrays.isArray(all.callSites) ? all.callSites : null;
-	if (sites) all.other = runtime_firstOther(sites, sites.length);
-	const farFrames = sites ? runtime_captureBudget(all, FAR_FRAMES) : all;
-	if (!farFrames.truncated || !sites || all.other < FAR_FRAMES) {
-		const far = decide(farFrames, true);
-		if (far !== undefined) return far;
+	// The window is read first, and the whole stack only when the window was cut off holding nothing that decides:
+	// a stack that runs out inside the window, or one whose window holds a frame of someone's or of no one's, is
+	// answered from the window alone, and never pays the read past it.
+	const far = runtime_captureFrames(FAR_FRAMES);
+	const sites = Arrays.isArray(far.callSites) ? far.callSites : null;
+	if (sites) far.other = runtime_firstOther(sites, sites.length);
+	if (!far.truncated || !sites || far.other < FAR_FRAMES) {
+		const farAnswer = decide(far, true);
+		if (farAnswer !== undefined) return farAnswer;
 		if (sawPlain) return REFUSED_SUPPLIER;
 	}
-	return runtime_ownFramePast(isOwn, sites ? all : null) ? null : REFUSED_SUPPLIER;
+	if (!sites) return runtime_ownFramePast(isOwn, null) ? null : REFUSED_SUPPLIER;
+	return runtime_ownFramePast(isOwn, hasFormatterHook() ? runtime_captureFrames(ALL_FRAMES) : far) ? null : REFUSED_SUPPLIER;
 }
 
 /**
- * The stack read past the far window, when the code a reader asks about began it (#2051): the first frame that is
- * neither slothlet's own nor a verified script of Node's own has to be that code's. Anything else met first (another
- * module's code, a package's, the host's, evaluated code, a call entered, the job's start) answers for no one, and so
- * does a stack with no such frame. Every read past the window asks this one question; nothing is kept between reads.
+ * The stack read past the far window, when the code a reader asks about began it (#2051): past the far window only
+ * the record's own frame settles the access, never a call it runs under. The first frame that is neither slothlet's
+ * own nor a verified script of Node's own has to be that code's. Anything else met first (another module's code, a
+ * package's, the host's, evaluated code, a call entered, the job's start) answers for no one, and so does a stack
+ * with no such frame. Every read past the window asks this one question; nothing is kept between reads.
  * @param {function(object): boolean} isOwn - Whether a frame is of the code asked about.
  * @param {object|null} [capture=null] - The whole stack, when this answered for it already at this same point.
  * @returns {object|null} The capture to read on from, marked `past`, or null when the access is refused.
@@ -8287,16 +8289,22 @@ function runtime_ownFramePast(isOwn, capture = null) {
 			copyList(all.callSites, all.other ?? runtime_firstOther(all.callSites, all.callSites.length)),
 			ALL_FRAMES
 		);
+	// Code compiled under no name has no location, as a builtin has none, but it runs in a script: it is no one's.
+	const first = Arrays.isArray(all.callSites) ? all.callSites[0] : null;
+	if (first && runtime_loadedPath(first) === null && first.getScriptHash?.() && !first.isEval?.()) return null;
 	for (const frame of framesOf(!Arrays.isArray(all) && typeof all.lean === "function" ? all.lean() : all)) {
 		if (isFrameworkPath(frame.path) && !frame.evaluated) {
 			if (frame.enter) return null;
 			continue;
 		}
+		// A frame that only waits — one that resumed across an `await` is an ordinary frame, so this is a frame
+		// suspended inside the read — and one of the job's runners, decide nothing here, as the walks inside the
+		// window read them (see decide): the access is not the suspended call's, and is refused.
+		if (frame.async || isRunnerFrame(frame)) return null;
 		if (frame.evaluated || isForeignScript(frame)) return null;
 		if (StringMethods.startsWith(frame.path, "node:") && runtime_isNodeScript(frame)) continue;
-		// The running code's own frame settles even when it resumed across an `await` or a runner took it up: the walks
-		// inside the window settle such a frame as the running code's own, and the answer past the window is the same
-		// one question. Code of no one's that a runner took up is still refused, as is any frame that is not own.
+		// The running code's own frame settles the access. Code of no one's that a runner took up is still refused,
+		// as is any frame that is not own.
 		if (isOwn(frame)) {
 			all.past = true;
 			return all;
@@ -8351,32 +8359,20 @@ function runtime_firstOther(sites, limit) {
 			continue;
 		}
 		// A frame that resumed across an `await`, or one of the job's runners, decides wherever it is from (see
-		// decide, and isRunnerFrame): the pass fails on it.
+		// decide, and isRunnerFrame): the pass fails on it. The runner's shapes are isRunnerFrame's — one test,
+		// shared with the frame walks, so the two readers of one stack cannot treat a runner differently.
 		if (site.isAsync?.() === true) return index;
-		const name = site.getFunctionName?.() ?? "";
-		if (
-			path !== null &&
-			(StringMethods.startsWith(path, "node:internal/process/task_queues") ||
-				path === "node:internal/timers" ||
-				RegExpMethods.exec(/\b(?:processTicksAndRejections|runMicrotasks)\b/, name) !== null)
-		)
-			return index;
-		// The runner's last shape (isRunnerFrame's fourth arm): a verified Node script under `node:internal/async_hooks`
-		// trampolining a callback is a runner of the job's, wherever it sits.
-		if (
-			path === "node:internal/async_hooks" &&
-			RegExpMethods.exec(/\bcallbackTrampoline\b/, name) !== null &&
-			runtime_isNodeScript({ path, hash: site.getScriptHash?.() ?? null })
-		)
-			return index;
+		if (path !== null && isRunnerFrame({ path, head: site.getFunctionName?.() ?? "", hash: site.getScriptHash?.() ?? null })) return index;
 		if (path !== null && StringMethods.startsWith(path, "node:")) {
 			if (runtime_isNodeScript({ path, hash: site.getScriptHash?.() ?? null })) continue;
 			return index;
 		}
 		if (path !== null) return index;
 		// A frame with no location of its own is the engine's own (a builtin's frame: `Object.keys` walking a node,
-		// say), which the reading passes over as it passes Node's own; evaluated code without one is no one's.
-		if (runtime_isBuiltinSite(site)) continue;
+		// say), which the reading passes over as it passes Node's own; evaluated code without one is no one's. Code
+		// compiled under no name runs in a script of its own: a script hash says so, and it is no one's, as the
+		// whole-stack read reads it.
+		if (runtime_isBuiltinSite(site) && !site.getScriptHash?.()) continue;
 		return index;
 	}
 	return limit;
