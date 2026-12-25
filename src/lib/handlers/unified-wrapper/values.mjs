@@ -3000,7 +3000,6 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// The non-object/function arm guards a wrapper whose impl is a primitive. Every wrapper the read
 	// gate is consulted for is built over an object or a function — a primitive becomes a terminal value
 	// and is gated at its parent instead — so the arm exists for a shape this path is not handed.
-	/* v8 ignore next 2 */
 	// A module's own Proxy the impl is: its descriptor trap is module code, and the gate decides the Proxy's members by
 	// path — the wrapper's own descriptor answers, so the consult asks no descriptor of the Proxy itself (see
 	// isModuleProxyMemberAt).
