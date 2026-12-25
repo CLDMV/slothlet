@@ -2339,6 +2339,22 @@ function moduleProxyRoute(impl, prop, depth = 0) {
 }
 
 /**
+ * The record a walk's shape carries in `WALK_SHAPES`: the api path of the node the shape stands for, the keys the
+ * walk read as code, and what the shape stands for — a node whose impl is the module's own Proxy is answered by
+ * path, as the node handed out is (#1994), never as code the holder's call covers (#2418). The ONE construction of
+ * the entry: every place a walk marks a shape asks the same question of the same function, so no third maker can
+ * forget what the shape stands for.
+ * @param {string} path - The api path of the node the shape stands for.
+ * @param {Set<string>} code - The keys the walk read as code.
+ * @param {*} impl - The impl of the node the shape stands for.
+ * @returns {{path: string, code: Set<string>, proxy: boolean}} The entry.
+ * @private
+ */
+function moduleProxyShapeEntry(path, code, impl) {
+	return { path, code, proxy: moduleProxyRoute(impl, null) !== null };
+}
+
+/**
  * The language's `%ThrowTypeError%`: the getter and setter of a strict arguments object's `callee`, taken at load.
  * @type {Function}
  * @private
@@ -3058,14 +3074,11 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	)
 		return false;
 	if (!readGateDecision(wrapper, targetPath, undefined, kept, access).allowed) return true;
-	// Reading a getter runs it, which is a call of the module's code: it is listed only to a caller that may also call
-	// the object that holds it — decided at the holder's own path, as the read of the getter's node and a result view
-	// decide the member (see codeReadAllowed and resultDecision's holder call). Running it is refused otherwise (a rule
-	// level with the read and not the call, such as `:write`).
-	return (
-		isAccessor &&
-		!readGateDecision(wrapper, String(wrapper.____slothletInternal?.apiPath ?? ""), undefined, kept, access, null, "call").allowed
-	);
+	// A `:call` deny decides running code, never the listing: a getter whose call is refused at the holder's own path
+	// is listed and left unrun by the listing (#1400), and a deny on the getter's own path covers the call of it
+	// alone — the member stays listed, and the walk decides its answer for the read of its path and the call of the
+	// object that holds it (#1994). The read decision above is what leaves an accessor out of a listing.
+	return false;
 }
 
 /**
@@ -4370,6 +4383,7 @@ export function ValuesLayer(Base) {
 					moduleStandIn: isModuleStandIn,
 					moduleProxy: isModuleProxy,
 					moduleProxyRoute,
+					moduleProxyShapeEntry,
 					builtinFunction: isBuiltinFunction,
 					slotObject: isSlotObject,
 					nativeIterator: isNativeIterator,

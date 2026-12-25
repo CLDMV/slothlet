@@ -397,6 +397,7 @@ let reservedKeysOwn,
 	ADOPTED_ACCESSORS,
 	isModuleStandIn,
 	moduleProxyRoute,
+	moduleProxyShapeEntry,
 	definesOnInstance,
 	frontsLiveValue,
 	ordinaryKeyOrder,
@@ -1742,6 +1743,7 @@ export function TrapsLayer(Base) {
 					frontsLiveValue = methods.rules.frontsLiveValue;
 					isModuleStandIn = methods.is.moduleStandIn;
 					moduleProxyRoute = methods.is.moduleProxyRoute;
+					moduleProxyShapeEntry = methods.is.moduleProxyShapeEntry;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					realClass = registered;
 					UnifiedWrapper = registered;
@@ -2191,9 +2193,26 @@ export function TrapsLayer(Base) {
 											// and JSON reads the elements through the node, throwing on one such a reader is refused,
 											// as it always has. The scan is the module reader's alone.
 											if (record.made.currentWrapper === null) return undefined;
+											// No rule of the reader's reaches this subtree, and the view was made with no ceiling:
+											// no index can be withheld, and JSON reads the elements through the node as it does
+											// with no scan. The one rule-set question, cached, instead of one decision per
+											// element — a long array serialized to a module reader costs no per-index walk
+											// (the long-array guard row).
+											if (
+												record.made.ceiling == null &&
+												!permissionManager.readMayRefuseBeneath(
+													String(record.made.currentWrapper.____slothletInternal?.apiPath ?? ""),
+													String(wrapper.____slothletInternal?.apiPath ?? "")
+												)
+											)
+												return undefined;
 											const length = arrImpl.length;
 											for (let index = 0; index < length; index++) {
-												if (withheldOf(record, String(index))) return () => arrayView;
+												// An index the array only inherits is decided as the view decides it: found by
+												// `has` and held to the read of its path, so a refused one is withheld here
+												// and the view answers `null` for it, as JSON does for a member `has` finds
+												// nothing of.
+												if (withheldOf(record, String(index), true)) return () => arrayView;
 											}
 										}
 									}
@@ -2690,7 +2709,11 @@ export function TrapsLayer(Base) {
 								// The keys the getters ran for are the view's to decide for read and call, for whoever reads the
 								// data it stands over.
 								if (codeKeys.length !== 0)
-									WeakMapMethods.set(WALK_SHAPES, data, { path: String(wrapperInternal.apiPath ?? ""), code: setFrom(codeKeys) });
+									WeakMapMethods.set(
+										WALK_SHAPES,
+										data,
+										moduleProxyShapeEntry(String(wrapperInternal.apiPath ?? ""), setFrom(codeKeys), wrapperInternal.impl)
+									);
 							}
 							// The snapshot is rebuilt straight from the impl tree, so it bypasses the read
 							// gate on getTrap. Strip leaves this caller may not read before handing it over.

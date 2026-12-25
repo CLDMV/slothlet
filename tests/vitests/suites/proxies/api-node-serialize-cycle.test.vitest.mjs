@@ -1061,5 +1061,186 @@ describe.each(matrix)(
 			expect("secret" in made.px).toBe(true);
 			expect(JSON.stringify(made.px)).toBe('{"pub":1,"secret":"S","hidden":"H"}');
 		});
+
+		it("shows a member that is the node fronting the module's own Proxy an exact deny on its own path leaves alone", async () => {
+			await build([deny("modb.**", "owner.pxnode.p")]);
+			const made = await api.slothlet.context.run.self({ tag: "w" }, (view) => {
+				view.owner.hosted.nodeP = api.owner.pxnode.p;
+				return api.moda.make("hosted");
+			});
+			// The node-fronting form answers as the raw Proxy's does (#1994): the member is shown, and what the node
+			// answers is decided fresh once the reader is handed it — the node rule for ordinary nodes does not apply
+			// to a node whose impl is the module's own Proxy.
+			expect(await api.modb.look(made)).toEqual(
+				lookOf({ a: 1, hidden: "H" }, ["a", "hidden", "nodeP"], '{"a":1,"hidden":"H","nodeP":{"secret":"SECRET","b":2}}')
+			);
+		});
+
+		it("covers the leaf alone a :write deny at a proxy-fronting node's own path names: writes beneath it land", async () => {
+			await build([deny("owner.**", "owner.pxnode.p:write")]);
+			// A member of what the leaf fronts, a new member on the node that holds the leaf, and a member of a
+			// function node beside it: the deny at the leaf's own path covers the leaf alone — writes beneath it
+			// land, as a function's members' writes do.
+			expect(await api.owner.writeBeneath()).toEqual({ leaf: 3, holder: 1, fn: "t" });
+			// The leaf itself the deny still takes: replacing it is refused.
+			expect(await api.owner.replaceLeaf()).toEqual({ threw: "PERMISSION_DENIED" });
+		});
+
+		it("refuses the writes beneath a deny at the holder's own path the same leaf sits under", async () => {
+			await build([deny("owner.**", "owner.pxnode:write")]);
+			// The holder is a plain object the tree holds as data, so its own :write deny reaches what it holds —
+			// the carve-out is the proxy-fronting leaf's alone.
+			expect(await api.owner.writeBeneath()).toEqual({
+				leaf: { threw: "PERMISSION_DENIED" },
+				holder: { threw: "PERMISSION_DENIED" },
+				fn: "t"
+			});
+		});
+
+		it("leaves a function's members' writes alone a :write deny at the function's own path names", async () => {
+			await build([deny("owner.**", "owner.writeBack:write")]);
+			// The node the ruling treats the Proxy like: a member created on the function lands, the deny at the
+			// function's own path covers the function alone.
+			expect(await api.owner.writeBeneath()).toEqual({ leaf: 3, holder: 1, fn: "t" });
+		});
+
+		it("hands an array member out as the node it is, and the node keeps the refusals, held under a second key too", async () => {
+			await build([deny("modb.**", "owner.**.1"), deny("modb.**", "owner.**.0.secret")]);
+			// The array member is the node for it, not a view over the raw array: the node's own serialization
+			// decides each element, so the refused index answers null and the refused member inside element 0 is
+			// absent.
+			expect(await api.modb.json("owner.list")).toBe('[{"pub":1},null,{"pub":3,"secret":"U"}]');
+			// The same array held by a second key of a holder of its own: the node met there keeps the refusals
+			// its own path's rules name — the same result the first key answers.
+			expect(await api.modb.json("owner.twice")).toBe(
+				'{"one":[{"pub":1},null,{"pub":3,"secret":"U"}],"two":[{"pub":1},null,{"pub":3,"secret":"U"}]}'
+			);
+		});
+
+		it("holds a deny the run adds for the run's own serializations, and only for them", async () => {
+			await build();
+			const made = await api.slothlet.context.run.self({ tag: "w" }, async (view) => {
+				view.owner.hosted.first = api.owner.list;
+				const made2 = api.moda.make("hosted");
+				api.slothlet.permissions.rules.add({ caller: "modb.**", target: "owner.list.1", effect: "deny" });
+				// The run's own serialization holds the deny at once.
+				expect(await api.modb.json("owner.list")).toBe('[{"pub":1,"secret":"S"},null,{"pub":3,"secret":"U"}]');
+				return made2;
+			});
+			// Closed, the rule the run added is gone: the array answers whole again, and the view the run made
+			// before the add answers as it started.
+			expect(await api.modb.json("owner.list")).toBe('[{"pub":1,"secret":"S"},{"pub":2,"secret":"T"},{"pub":3,"secret":"U"}]');
+			expect(await api.modb.look(made)).toEqual(
+				lookOf(
+					{ a: 1, hidden: "H" },
+					["a", "hidden", "first"],
+					'{"a":1,"hidden":"H","first":[{"pub":1,"secret":"S"},{"pub":2,"secret":"T"},{"pub":3,"secret":"U"}]}'
+				)
+			);
+		});
+
+		it("holds an allow for some indexes under a deny policy, and leaves the rest null", async () => {
+			api = await slothlet({
+				base: join(FIXTURE, "host"),
+				mode,
+				runtime,
+				silent: true,
+				permissions: {
+					policy: "deny",
+					caller: { attribution },
+					rules: [
+						{ caller: "modb.**", target: "owner.list", effect: "allow" },
+						{ caller: "modb.**", target: "owner.list.length", effect: "allow" },
+						{ caller: "modb.**", target: "owner.list.toJSON", effect: "allow" },
+						{ caller: "modb.**", target: "owner.list.0", effect: "allow" },
+						{ caller: "modb.**", target: "owner.list.0.**", effect: "allow" },
+						{ caller: "modb.**", target: "owner.list.2", effect: "allow" },
+						{ caller: "modb.**", target: "owner.list.2.**", effect: "allow" }
+					]
+				}
+			});
+			for (const name of ["owner", "moda", "modb"]) await api.slothlet.api.add(name, join(FIXTURE, name), { id: name });
+			for (const name of ["owner", "moda", "modb"]) await api[name];
+			for (const name of ["hosted", "list"]) await api.owner[name];
+			// The deny policy refuses what no allow names: index 1 answers null, the allowed indexes answer whole.
+			expect(await api.modb.json("owner.list")).toBe('[{"pub":1,"secret":"S"},null,{"pub":3,"secret":"U"}]');
+		});
+	}
+);
+
+describe.each(matrix)(
+	"the members of a module's own Proxy decide each by its own path (B1) > $mode / $runtime / $attribution",
+	({ mode, runtime, attribution }) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.shutdown?.();
+			api = null;
+		});
+
+		const deny = (caller, target) => ({ caller, target, effect: "deny" });
+
+		const build = async (rules) => {
+			api = await slothlet({
+				base: join(FIXTURE, "host"),
+				mode,
+				runtime,
+				silent: true,
+				permissions: { policy: "allow", caller: { attribution }, rules }
+			});
+			for (const name of ["owner", "moda", "modb"]) await api.slothlet.api.add(name, join(FIXTURE, name), { id: name });
+			for (const name of ["owner", "moda", "modb"]) await api[name];
+			for (const name of ["pxnode", "pxgetter", "pxwrap", "pxarr"]) await api.owner[name];
+			return api;
+		};
+
+		it("shows a method member an exact deny on the Proxy's own path leaves alone", async () => {
+			await build([deny("modb.**", "owner.pxnode.p")]);
+			// The holder's serialization hands the Proxy's shape as the Proxy it stands for: the method's
+			// answer and the data member are decided each at the member's own path, and both are shown.
+			// The host, denied nothing, sees the same members.
+			expect(await api.modb.json("owner.pxnode")).toBe('{"a":1,"p":{"secret":"SECRET","b":2}}');
+			expect(JSON.stringify(api.owner.pxnode)).toBe('{"a":1,"p":{"secret":"SECRET","b":2}}');
+		});
+
+		it("shows a getter behind the Proxy's trap an exact deny on the Proxy's own path leaves alone", async () => {
+			await build([deny("modb.**", "owner.pxgetter.p")]);
+			// The getter the target holds is passed through by the trap: its answer is the walk's read of
+			// the member, shown to the reader by the member's own path like the data beside it.
+			expect(await api.modb.json("owner.pxgetter")).toBe('{"p":{"g":"G","b":2}}');
+			expect(JSON.stringify(api.owner.pxgetter)).toBe('{"p":{"g":"G","b":2}}');
+		});
+
+		it("refuses a getter an exact deny on its own path names, and leaves the others", async () => {
+			await build([deny("modb.**", "owner.pxgetter.p.g")]);
+			// The deny names the getter's own path: it is absent, the data beside it is shown — the
+			// getter is decided at its own path, never by the holder's call.
+			expect(await api.modb.json("owner.pxgetter")).toBe('{"p":{"b":2}}');
+			expect(JSON.stringify(api.owner.pxgetter)).toBe('{"p":{"g":"G","b":2}}');
+		});
+
+		it("leaves a denied member out and lists the others, each decided at its own path", async () => {
+			await build([deny("modb.**", "owner.pxnode.p.secret")]);
+			// The deny names the member's own path: that member is absent, the one beside it is shown —
+			// the Proxy's own path is untouched, and the host sees both members.
+			expect(await api.modb.json("owner.pxnode")).toBe('{"a":1,"p":{"b":2}}');
+			expect(JSON.stringify(api.owner.pxnode)).toBe('{"a":1,"p":{"secret":"SECRET","b":2}}');
+		});
+
+		it("decides the members of a Proxy nested in a plain object each at its own path", async () => {
+			await build([deny("modb.**", "owner.pxwrap.inner")]);
+			// The Proxy is a member of a plain object: the walk's shape for it stands where it stands, and
+			// an exact deny on its own path covers the path alone — the members are shown, to the host too.
+			expect(await api.modb.json("owner.pxwrap")).toBe('{"inner":{"secret":"SECRET","b":2}}');
+			expect(JSON.stringify(api.owner.pxwrap)).toBe('{"inner":{"secret":"SECRET","b":2}}');
+		});
+
+		it("decides the members of a Proxy nested in an array each at its own path", async () => {
+			await build([deny("modb.**", "owner.pxarr.0")]);
+			// The element is handed as the node it is (as an array's members are), so the deny on the
+			// element's own path covers the path alone and its members are shown, to the host as well.
+			expect(await api.modb.json("owner.pxarr")).toBe('[{"secret":"SECRET","b":2}]');
+			expect(JSON.stringify(api.owner.pxarr)).toBe('[{"secret":"SECRET","b":2}]');
+		});
 	}
 );
