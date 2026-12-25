@@ -77,7 +77,7 @@
 		"HINT_RUN_LIFECYCLE_REFUSED": "该调用会重建、重启或拆除实例的副本，而快照不会这样做。请在任何 run() / scope() 之外运行的代码中发起；run 留下的后续工作（定时器、promise 链、监听器）仍算作其内部。",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "权限开启时，无法一步将 '{path}' 定义为持有对象或函数的只读且不可配置成员：该值将不得不原样交出，无法检查。",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "请先赋值该成员，再将其锁定：{path} = value; Object.defineProperty(node, key, { writable: false, configurable: false })。",
-		"PERMISSION_MEMBER_FIXED_ACCESSOR": "权限开启时，无法将 '{path}' 定义为持有设置器的不可配置成员：对每个读取者都必须连同设置器、按它被持有的原样精确描述它。",
+		"PERMISSION_MEMBER_FIXED_ACCESSOR": "权限开启时，无法将 '{path}' 定义为持有取值函数或设置器的不可配置成员：对每个读取者都必须连同取值函数和设置器、按它被持有的原样精确描述它。",
 		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "将访问器定义为 configurable: true — 请显式传入，因为对尚不存在的成员，省略 configurable 即为 false：这样描述会按规则决定它的设置器，不允许写入的读取者不会拿到它。",
 		"MODULE_RESERVED_EXPORT": "模块导出 '{name}' 使用了保留名称，无法加载。",
 		"HINT_MODULE_RESERVED_EXPORT": "保留的导出名称是框架自己的包装器句柄（___materialize、____impl 等），这样的导出总会被它们遮蔽。请重命名该导出。",

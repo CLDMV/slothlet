@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T23:58:34-08:00 (1797839914)
+ *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -703,6 +703,13 @@ export class PermissionManager extends ComponentBase {
 	 * @private
 	 */
 	#audit = "default";
+
+	/**
+	 * Whether the decision being made now announces nothing (see {@link PermissionManager#silently}).
+	 * @type {boolean}
+	 * @private
+	 */
+	#silent = false;
 
 	/**
 	 * Whether terminal data-value property reads are permission-gated.
@@ -2161,11 +2168,41 @@ export class PermissionManager extends ComponentBase {
 
 		const ctx = runtimeContext ?? {};
 
-		if (Arrays.isArray(condition)) {
-			return ArrayMethods.some(condition, (entry) => this.#singleConditionMatches(entry, ctx, callMeta));
-		}
+		// A condition is the host's own code: what it does inside is announced as it would be anywhere, whether or not
+		// the decision it serves is silent.
+		const silent = this.#silent;
+		this.#silent = false;
+		try {
+			if (Arrays.isArray(condition)) {
+				return ArrayMethods.some(condition, (entry) => this.#singleConditionMatches(entry, ctx, callMeta));
+			}
 
-		return this.#singleConditionMatches(condition, ctx, callMeta);
+			return this.#singleConditionMatches(condition, ctx, callMeta);
+		} finally {
+			this.#silent = silent;
+		}
+	}
+
+	/**
+	 * Make a decision without announcing it: no audit event and no debug record for what it refuses or allows. For a
+	 * decision that only shapes what a description holds: nothing was asked to run, so the access it decides is
+	 * announced when it is made, by the call that makes it.
+	 *
+	 * @template T
+	 * @param {function(): T} decide - Makes the decision. It runs synchronously.
+	 * @returns {T} What it returned.
+	 *
+	 * @example
+	 * const decision = pm.silently(() => pm.decideWrite("reader", "acc"));
+	 */
+	silently(decide) {
+		const silent = this.#silent;
+		this.#silent = true;
+		try {
+			return decide();
+		} finally {
+			this.#silent = silent;
+		}
 	}
 
 	/**
@@ -5054,6 +5091,7 @@ export class PermissionManager extends ComponentBase {
 	 * @private
 	 */
 	#emitAuditEvent(event, payload) {
+		if (this.#silent) return;
 		// Debug logging always fires
 		this.debug("permissions", {
 			key:
