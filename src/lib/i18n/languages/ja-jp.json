@@ -78,7 +78,7 @@
 		"PERMISSION_MEMBER_FIXED_OBJECT": "権限が有効な間は、'{path}' をオブジェクトまたは関数を保持する読み取り専用かつ構成不可のメンバーとして一度に定義できません。値をそのまま、検査なしで渡すことになるためです。",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "まずメンバーを代入してからロックしてください: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
 		"PERMISSION_MEMBER_FIXED_ACCESSOR": "権限が有効な間は、'{path}' をセッターを保持した構成不可のメンバーとして定義できません。すべての読み取り側に対して、セッターを含め、保持されている通りに正確に記述しなければならないためです。",
-		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "アクセサは構成可能（既定）で定義してください: 記述はその際セッターを規則に従って決め、書き込めない読み取り側には何も渡しません。",
+		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "アクセサは configurable: true を付けて定義してください — まだ存在しないメンバーでは省略した configurable は false になるため、必ず明示してください: 記述はその際セッターを規則に従って決め、書き込めない読み取り側には何も渡しません。",
 		"MODULE_RESERVED_EXPORT": "モジュールのエクスポート '{name}' は予約名を使用しているため読み込めません。",
 		"HINT_MODULE_RESERVED_EXPORT": "予約されたエクスポート名は、フレームワーク自身のラッパーハンドル (___materialize、____impl など) で、そのエクスポートは常にそれらに隠されてしまいます。エクスポート名を変更してください。",
 		"MODULE_THENABLE_EXPORT": "'{location}' に呼び出し可能な 'then' があり、その API ノードが await 可能になってしまうため読み込めません。",
