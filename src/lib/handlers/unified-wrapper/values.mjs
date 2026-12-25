@@ -3002,7 +3002,7 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// and is gated at its parent instead — so the arm exists for a shape this path is not handed.
 	/* v8 ignore next 2 */
 	// A module's own Proxy the impl is: its descriptor trap is module code, and the gate decides the Proxy's members by
-	// path — the wrapper's own descriptor answers, so the consult runs none of the Proxy's traps (see
+	// path — the wrapper's own descriptor answers, so the consult asks no descriptor of the Proxy itself (see
 	// isModuleProxyMemberAt).
 	const desc =
 		(impl && (typeof impl === "object" || typeof impl === "function") && !moduleProxyMember(impl)
@@ -3047,8 +3047,13 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 		return false;
 	if (!readGateDecision(wrapper, targetPath, undefined, kept, access).allowed) return true;
 	// Reading a getter runs it, which is a call of the module's code: it is listed only to a caller that may also call
-	// its path, as running it is refused otherwise (a rule level with the read and not the call, such as `:write`).
-	return isAccessor && !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
+	// the object that holds it — decided at the holder's own path, as the read of the getter's node and a result view
+	// decide the member (see codeReadAllowed and resultDecision's holder call). Running it is refused otherwise (a rule
+	// level with the read and not the call, such as `:write`).
+	return (
+		isAccessor &&
+		!readGateDecision(wrapper, String(wrapper.____slothletInternal?.apiPath ?? ""), undefined, kept, access, null, "call").allowed
+	);
 }
 
 /**

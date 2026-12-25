@@ -944,6 +944,23 @@ describe.each(matrix)(
 			expect(await run(async () => api.moda.keys("owner.pxnode"))).toEqual(["a"]);
 		});
 
+		it("decides a member that is the module's own Proxy for the call of the object that holds it in a listing too", async () => {
+			await build([deny("moda.**", "owner.pxnode:call")]);
+			// The listing decides the member as a result view does (the holder's call is refused, so the member is left
+			// out), and what the Proxy answers is decided fresh once the reader is handed it (#1994).
+			expect(await api.moda.keys("owner.pxnode")).toEqual(["a"]);
+			expect(await run(async () => api.moda.keys("owner.pxnode"))).toEqual(["a"]);
+		});
+
+		it("runs none of the module's own Proxy's traps to decide a listing", async () => {
+			await build([deny("moda.**", "owner.pxnode.p.**")]);
+			// The consult decides the member by path alone: no descriptor of the Proxy itself is asked and none of its
+			// traps runs, so what it answers stays unknown until the reader is handed it (#1994).
+			const before = await api.owner.pxRunsOf();
+			expect(await api.moda.keys("owner.pxnode")).toEqual(["a"]);
+			expect(await api.owner.pxRunsOf()).toBe(before);
+		});
+
 		it("hides everything under a Proxy a path.** deny names", async () => {
 			await build([deny("moda.**", "owner.pxnode.p.**")]);
 			// Nothing beneath the Proxy may be read, so the member that holds it is left out (PERMISSIONS.md 1494).
