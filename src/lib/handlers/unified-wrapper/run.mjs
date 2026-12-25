@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-25T08:43:31-08:00 (1798217011)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,7 +30,7 @@ import { handOn, markPromiseView, ownReaction, ownThen } from "#helpers/promise-
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
-import { describeFixedPrototype, holdsOwnPrototypeFixed } from "#helpers/fixed-prototype";
+import { describeFixedPrototype, holdsOwnPrototypeFixed, refusesPrototypeDefinition } from "#helpers/fixed-prototype";
 import { isFrameworkMemberName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { absorbsFrameworkName, internals as frameworkInternalsInternals, isFrameworkInternal } from "#handlers/framework-internals";
 import { failureRecord, rememberFailure, rememberedFailure, unwrapThrown } from "#handlers/hook-manager";
@@ -192,6 +192,8 @@ let trustedRootOwn,
 	isModuleProxy,
 	isModuleStandIn,
 	rootGate,
+	rootFunctionAnswer,
+	isRootFunctionAnswer,
 	sameLookup,
 	FRAMEWORK_MEMBERS,
 	registerFrameworkMember,
@@ -5639,6 +5641,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						return handOut(prop, value, local);
 					}
 				} else if ("value" in held && held.value !== Reflect.getOwnPropertyDescriptor(slothlet.api, prop)?.value) {
+					// The function's own `prototype`, held when the run started, is checked and handed out as the root does it.
+					if (isRootFunctionAnswer(slothlet, prop, held)) return handOut(prop, rootFunctionAnswer(slothlet, prop, held.value), local);
 					enforceRead(rootGate(slothlet), prop, unwrapSelfView(held.value));
 					const saved = savedMember(prop, held.value);
 					return handOut(prop, saved !== held.value ? saved : selfView(held.value), local);
@@ -5777,6 +5781,24 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (error?.code === "PERMISSION_DENIED") return undefined;
 				throw error;
 			}
+		};
+		/**
+		 * The description of a member as of the run's start, its value the one the run reads: a member the reader may not read
+		 * is not described, as the node and the root do not describe it.
+		 * @param {string|symbol} prop - The member.
+		 * @param {boolean} writable - Whether it was writable.
+		 * @param {boolean} enumerable - Whether it was enumerable.
+		 * @returns {PropertyDescriptor|undefined} The description.
+		 */
+		const describeRead = (prop, writable, enumerable) => {
+			let value;
+			try {
+				value = readMember(prop, view);
+			} catch (error) {
+				if (error?.code === "PERMISSION_DENIED") return undefined;
+				throw error;
+			}
+			return { __proto__: null, value, writable, enumerable, configurable: true };
 		};
 		/**
 		 * Bring a change the run made through a view the content's closing closed onto the shell, whose members the view
@@ -6891,6 +6913,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// A member the run fixed (`configurable: false`, held on the shell) takes only a definition an object would take
 							// there: a refused one changes nothing, so the view and what it reports stay as they were (#936).
 							if (!closed() && !fixedTakes(prop, descriptor)) return false;
+							// The root's `prototype`, fixed on the shell, also refuses what that fixed form can't stand for, as the other
+							// forms of `self` do (#1739).
+							if (!closed() && atRoot && refusesPrototypeDefinition(shell, prop, descriptor)) return false;
 							// A value the run holds as its own (the run's copy of a built-in) is defined as it is: the definition
 							// is the run's own, and nothing of it reaches the instance — a member the node holds fixed with a
 							// value that stands for what it holds is answered by the first block above.
@@ -7013,6 +7038,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							if (fixed && !fixed.configurable && fixed.writable === true && "value" in fixed && !arrayView)
 								return { __proto__: null, ...fixed, value: readDescribed(prop) };
 							if (fixed && !fixed.configurable) return fixed;
+							// The function root's own `prototype` is described as the plain function's, through the run's `self` as through the
+							// api: fixed on the shell, its value the one the run reads, withheld from a reader refused it (#1739). One the run
+							// made read-only before anything described it is described as the run holds it.
+							if (
+								atRoot &&
+								prop === "prototype" &&
+								holdsOwnPrototypeFixed(slothlet.boundApi) &&
+								own(prop)?.descriptor?.writable !== false
+							) {
+								const began = rootVersion();
+								if (began === null || Objects.hasOwn(began, prop)) {
+									const described = describeFixedPrototype(shell, { __proto__: null, value: readDescribed(prop) }, true);
+									if (described !== null) return described;
+								}
+							}
 							if (!forked()) {
 								const copy = arrayCopy();
 								if (copyAnswers(copy, prop)) {
@@ -7038,23 +7078,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									if (held === undefined) {
 										if (Objects.hasOwn(slothlet.api, prop)) return undefined;
 									} else if ("value" in held) {
-										const value = readDescribed(prop);
-										// A function root's own `prototype` is described as the plain function's through a run
-										// too (#1739): the one describer answers it, its form with the value the read gave -
-										// withheld when the read was refused, which for the `prototype` is the only way the
-										// value is absent. A kind whose own `prototype` is not the fixed one is described as
-										// the member is, and not described at all when the read is refused.
-										if (prop === "prototype") {
-											if (holdsOwnPrototypeFixed(slothlet.boundApi)) return describeFixedPrototype(shell, { __proto__: null, value }, true);
-											if (value === undefined) return undefined;
-										}
-										return {
-											__proto__: null,
-											value,
-											writable: held.writable !== false,
-											enumerable: held.enumerable === true,
-											configurable: true
-										};
+										return describeRead(prop, held.writable !== false, held.enumerable === true);
 									} else return { __proto__: null, ...held, configurable: true };
 								}
 								const version = snapshotOf();
@@ -7066,21 +7090,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 										const { get, set, enumerable } = held.accessor;
 										return { __proto__: null, get, set, enumerable, configurable: true };
 									} else if (!held.live) {
-										// A member the reader may not read is not described, as the node does not describe it.
-										let read;
-										try {
-											read = readMember(prop, view);
-										} catch (error) {
-											if (error?.code === "PERMISSION_DENIED") return undefined;
-											throw error;
-										}
-										return {
-											__proto__: null,
-											value: read,
-											writable: held.writable,
-											enumerable: held.enumerable,
-											configurable: true
-										};
+										return describeRead(prop, held.writable, held.enumerable);
 									}
 								}
 							}
@@ -8312,6 +8322,8 @@ export function RunLayer(Base) {
 					isModuleProxy = methods.is.moduleProxy;
 					isModuleStandIn = methods.is.moduleStandIn;
 					rootGate = methods.root.gate;
+					rootFunctionAnswer = methods.root.functionAnswer;
+					isRootFunctionAnswer = methods.is.rootFunctionAnswer;
 					sameLookup = methods.nodes.sameLookup;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
 					registerFrameworkMember = methods.rules.registerFrameworkMember;

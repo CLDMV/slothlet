@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T22:52:03-08:00 (1798095123)
+ *	@Last modified time: 2026-12-25T08:43:31-08:00 (1798217011)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -60,7 +60,14 @@ import { internals as instanceImportsInternals } from "#helpers/instance-imports
 // only inside the functions below, so the import order between them and this file does not matter.
 import * as asyncRuntimeModule from "#runtime/async";
 import * as liveRuntimeModule from "#runtime/live";
-import { describeFixedPrototype, holdsSelfPrototypeFixed, refusesPrototypeDefinition, selfFormTarget } from "#helpers/fixed-prototype";
+import {
+	describeFixedPrototype,
+	holdsPrototypeFixed,
+	holdsSelfPrototypeFixed,
+	isFixedPrototype,
+	refusesPrototypeDefinition,
+	selfFormTarget
+} from "#helpers/fixed-prototype";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -172,8 +179,7 @@ const selfTraps = {
 		const runtime = getCurrentRuntime();
 		const keys = Reflect.ownKeys(selfFor(target, runtime));
 		// A `prototype` the target holds fixed is listed whatever the root is now (proxy invariant).
-		if (Reflect.getOwnPropertyDescriptor(target, "prototype")?.configurable === false && !ArrayMethods.includes(keys, "prototype"))
-			listPush(keys, "prototype");
+		if (holdsPrototypeFixed(target) && !ArrayMethods.includes(keys, "prototype")) listPush(keys, "prototype");
 		return keys;
 	},
 	has(target, prop) {
@@ -187,7 +193,7 @@ const selfTraps = {
 		// instance, from the first description, and is described so (#1656). Its value is never read from the target. The
 		// form the host's code shares is never given one, and a class root's `prototype` is described as a class node's is.
 		if (prop === "prototype" && holdsSelfPrototypeFixed(target)) {
-			const described = describeFixedPrototype(target, desc, desc?.configurable === false && desc.writable === true);
+			const described = describeFixedPrototype(target, desc, isFixedPrototype(desc));
 			if (described !== null) return described;
 		}
 		// If the property exists, return a descriptor that's always configurable
@@ -203,8 +209,9 @@ const selfTraps = {
 		return Reflect.deleteProperty(selfFor(target, getCurrentRuntime()), prop);
 	},
 	defineProperty(target, prop, descriptor) {
-		if (refusesPrototypeDefinition(target, prop, descriptor)) return false;
-		return Reflect.defineProperty(selfFor(target, getCurrentRuntime()), prop, descriptor);
+		// The runtime's `self` decides, its write check first; what this form's own target can't stand for stays refused.
+		const made = Reflect.defineProperty(selfFor(target, getCurrentRuntime()), prop, descriptor);
+		return made && !refusesPrototypeDefinition(target, prop, descriptor);
 	},
 	setPrototypeOf(target, proto) {
 		return Reflect.setPrototypeOf(selfFor(target, getCurrentRuntime()), proto);

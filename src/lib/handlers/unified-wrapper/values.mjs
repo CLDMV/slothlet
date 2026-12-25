@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T22:34:23-08:00 (1798007663)
+ *	@Last modified time: 2026-12-25T08:43:31-08:00 (1798217011)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3005,12 +3005,13 @@ const ROOT_FUNCTION_ANSWERS = setFrom(["prototype", "toString", "name", "length"
  * function, and holds no api member by that name (a member the root's file exports under it is an ordinary member).
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The key.
+ * @param {PropertyDescriptor} [held] - What the root held there when a run started; what it holds now when left out.
  * @returns {boolean} True when it is.
  * @private
  */
-function isRootFunctionAnswer(slothlet, prop) {
+function isRootFunctionAnswer(slothlet, prop, held) {
 	if (typeof slothlet.api !== "function" || !SetMethods.has(ROOT_FUNCTION_ANSWERS, prop)) return false;
-	const held = Objects.getOwnPropertyDescriptor(slothlet.api, prop);
+	if (held === undefined) held = Objects.getOwnPropertyDescriptor(slothlet.api, prop);
 	// An object the host put there is held as an api node, which is a member, though the key stays non-enumerable: a
 	// description must not record it as the function's own `prototype` (#1739).
 	return !held?.enumerable && resolveWrapper(held?.value) === null;

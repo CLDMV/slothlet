@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T09:08:40-08:00 (1798045720)
+ *	@Last modified time: 2026-12-25T08:43:31-08:00 (1798217011)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -583,6 +583,23 @@ function rootInvoker(slothlet, prop, value) {
 }
 
 /**
+ * One of the root function's own answers, handed to whoever reads it, held by the root now or when a run started: its
+ * `prototype` and `toString` hold its code and are checked as a call of the root, and the `prototype` is handed out as
+ * a function node hands its own.
+ * @param {object} slothlet - The instance.
+ * @param {string} prop - The member's key.
+ * @param {*} value - What the function holds under it.
+ * @returns {*} What the read answers.
+ * @throws {SlothletError} PERMISSION_DENIED when the reader may not call the root.
+ * @internal
+ */
+function rootFunctionAnswer(slothlet, prop, value) {
+	const gate = rootGate(slothlet);
+	if (prop !== "name" && prop !== "length") enforceCodeMember(gate, value);
+	return prop === "prototype" ? prototypeForReader(gate, value, "prototype") : value;
+}
+
+/**
  * A read of a member of the api root, answered as a node answers a read of its member: a file's primitive default
  * export is its value, and a value the reader may not read is refused, by the same gate at the member's name.
  * @param {object} slothlet - The instance.
@@ -615,13 +632,7 @@ function rootMemberRead(slothlet, prop, value) {
 	// The root function's own answers, where the root holds no member by the name: its `prototype` and `toString` hold
 	// its code and are checked as a call of the root, and its `name` and `length` are read without a check, as a
 	// function node answers each of them (see isBuiltinFunctionMember).
-	if (isRootFunctionAnswer(slothlet, prop)) {
-		const gate = rootGate(slothlet);
-		if (prop !== "name" && prop !== "length") enforceCodeMember(gate, value);
-		// The `prototype` is handed out as a function node hands its own: its `constructor` is the root.
-		if (prop === "prototype") return prototypeForReader(gate, value, "prototype");
-		return value;
-	}
+	if (isRootFunctionAnswer(slothlet, prop)) return rootFunctionAnswer(slothlet, prop, value);
 	// The root function's `call`, `apply` and `bind` call the root through its check, as a function node's call the node.
 	if (typeof value === "function") {
 		const invoker = rootInvoker(slothlet, prop, value);
@@ -1872,6 +1883,7 @@ export function RootLayer(Base) {
 					behindPinnedCode,
 					pinsAsCode,
 					gate: rootGate,
+					functionAnswer: rootFunctionAnswer,
 					fileOf: rootFileOf,
 					noteRootFile,
 					proxy: rootProxy,
