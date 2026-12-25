@@ -53,6 +53,15 @@ export function json(path) {
 }
 
 /**
+ * The names the node at a path lists to this module, read here.
+ * @param {string} path - The path.
+ * @returns {string[]|{threw: string}} The names, or the code of what it threw.
+ */
+export function keys(path) {
+	return answer(() => Object.keys(at(path)));
+}
+
+/**
  * What the node's `toJSON` gives, made here.
  * @param {string} [name="split"] - The export's name.
  * @returns {object} The value (a view, while the permission system is on).

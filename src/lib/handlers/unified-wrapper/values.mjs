@@ -1722,7 +1722,8 @@ function isDataMemberAt(slothlet, apiPath) {
  * {@link isModuleProxy}). Only the member at the path itself is: a path beneath one names a member of the Proxy's
  * own, decided fresh — the own-path rule holds at the Proxy's own path alone (#1994) — and is data, as the holder's
  * arm in {@link isDataMemberAt} decides. The descriptor is asked of the node's own impl alone: a member the impl
- * only inherits from its prototype chain is data, whatever it is.
+ * only inherits from its prototype chain is data, whatever it is. An answer a getter gave is not reached either:
+ * what it holds is not known without running the getter, so the own-path rule does not reach into one (#1469).
  * @param {object} slothlet - The instance.
  * @param {string[]} segments - The path's segments.
  * @returns {boolean} Whether the member there is a module's own Proxy.
@@ -3000,9 +3001,13 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// gate is consulted for is built over an object or a function — a primitive becomes a terminal value
 	// and is gated at its parent instead — so the arm exists for a shape this path is not handed.
 	/* v8 ignore next 2 */
+	// A module's own Proxy the impl is: its descriptor trap is module code, and the gate decides the Proxy's members by
+	// path — the wrapper's own descriptor answers, so the consult runs none of the Proxy's traps (see
+	// isModuleProxyMemberAt).
 	const desc =
-		(impl && (typeof impl === "object" || typeof impl === "function") ? Objects.getOwnPropertyDescriptor(impl, prop) : undefined) ??
-		Objects.getOwnPropertyDescriptor(wrapper, prop);
+		(impl && (typeof impl === "object" || typeof impl === "function") && !moduleProxyMember(impl)
+			? Objects.getOwnPropertyDescriptor(impl, prop)
+			: undefined) ?? Objects.getOwnPropertyDescriptor(wrapper, prop);
 	if (!desc) return false;
 	// A getter is listed only to a caller that may read its path (#747): what it answers is not known without running
 	// it, and a read of it is refused to a caller the rules deny, so `Object.keys` and a spread leave it out as
@@ -3016,11 +3021,23 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	if (listing && "value" in desc && typeof prop === "string") {
 		const member = unwrapLeafValue(desc.value);
 		if (member !== null && typeof member === "object" && !isTerminalData(member)) {
-			if (readsNothingBeneath(wrapper, targetPath, undefined, kept, access, member)) return true;
-			// A module's own Proxy answers with the module's traps, so reading through it is a call of its node (#632): it
-			// is listed only to a caller that may call its path, as a getter is (a rule level with the read and not the
-			// call, such as `:write`, lists neither).
-			return answersWithModuleCode(member) && !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
+			// A module's own Proxy answers with the module's traps, so reading through it is a call of its node (#632):
+			// its key is decided for the call of the object that holds it — at the holder's own path, as a result view
+			// decides the member — and the probe beneath the member's own path decides the rest: an exact deny on the
+			// Proxy's own path covers the path alone (#1994), so what the Proxy answers is decided fresh once the reader
+			// is handed it.
+			const proxyMember = moduleProxyMember(member);
+			if (
+				proxyMember &&
+				!readGateDecision(wrapper, String(wrapper.____slothletInternal?.apiPath ?? ""), undefined, kept, access, null, "call").allowed
+			)
+				return true;
+			if (readsNothingBeneath(wrapper, targetPath, undefined, kept, access, member, proxyMember)) return true;
+			return (
+				!proxyMember &&
+				answersWithModuleCode(member) &&
+				!readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed
+			);
 		}
 	}
 	if (
