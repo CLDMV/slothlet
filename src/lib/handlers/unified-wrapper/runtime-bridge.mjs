@@ -73,6 +73,7 @@ let trustedRootOwn,
 	RUNTIME_SELVES,
 	SELF_FRAMEWORK_ROOTS,
 	frameDefiner,
+	hostRunDefiner,
 	makerInstanceID,
 	readOnBehalf,
 	CROSSINGS,
@@ -93,7 +94,7 @@ let realClass;
  * @property {function(): (object|null)} store - The store `context` reads, or null.
  * @property {function(): (string|null)} loadingInstance - The instance whose file is loading in a store of its own
  *   with no call running, whose code then reads `self` as its definer; null when the runtime has none.
- * @property {function(PropertyKey): void} refuseUnknown - Refuse a read of `self` no call accounts for, before the
+ * @property {function(PropertyKey, Function): void} refuseUnknown - Refuse a read of `self` no call accounts for, before the
  *   read is refused for having no context (the live runtime's permission check); a no-op where there is none.
  * @property {function(object, object): boolean} hostFlow - Whether the store is one the host opened (`run()` /
  *   `scope()`) with no module call running.
@@ -419,7 +420,7 @@ function runtimeTraps(contextManager, runtime) {
 			const { ctx, resolved, read } = asDefiner(prop);
 			if (read) return read.value;
 			if (!ctx) {
-				refuseUnknown(prop);
+				refuseUnknown(prop, hostRunDefiner);
 				throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			}
 			const value = ctx.self[prop];
@@ -549,7 +550,7 @@ function runtimeTraps(contextManager, runtime) {
 		if (!ctx) {
 			const read = selfReadAsDefiner(objectSelf, "", loadingInstance(), null, use);
 			if (read) return read.value;
-			refuseUnknown("");
+			refuseUnknown("", hostRunDefiner);
 			throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 		}
 		if (hostFlow(ctx, resolved)) {
@@ -694,6 +695,7 @@ export function RuntimeBridgeLayer(Base) {
 					RUNTIME_SELVES = methods.views.RUNTIME_SELVES;
 					SELF_FRAMEWORK_ROOTS = methods.views.SELF_FRAMEWORK_ROOTS;
 					frameDefiner = methods.uw.frameDefiner;
+					hostRunDefiner = methods.rules.hostRunDefiner;
 					makerInstanceID = methods.nodes.makerInstanceID;
 					readOnBehalf = methods.read.onBehalf;
 					CROSSINGS = methods.membrane.CROSSINGS;

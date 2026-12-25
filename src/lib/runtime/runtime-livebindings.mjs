@@ -150,15 +150,19 @@ function runtime_resolveExecutingContext(resolved = null) {
  * which the fileless code of a leaf the host added can be) is reported as the marked baseline, and the read is refused
  * the same way rather than handed the host's exemption. Code no call accounts for is left to the caller of this
  * function, which reports no module running.
+ * In a flow pinned to the host, code that is not the host's own and that nothing can be told for is refused the same
+ * way (see `hostRunDefiner` in `handlers/unified-wrapper/rules`).
  * @param {string|symbol} prop - The member read.
+ * @param {function(object): *} refusePinned - `hostRunDefiner`, which throws for such code.
  * @returns {void}
  * @throws {SlothletError} `PERMISSION_DENIED` when the caller cannot be determined and permissions are on.
  * @private
  */
-function runtime_refuseUnknownCaller(prop) {
+function runtime_refuseUnknownCaller(prop, refusePinned) {
 	const store = activeContext();
 	if (!store?.slothlet?.handlers?.permissionManager?.isEnabled?.()) return;
 	const identity = liveRuntime.getCallerIdentity?.();
+	if (identity?.pinnedToHost) refusePinned(store.slothlet);
 	if (!identity?.unresolved && !identity?.callsInFlight) return;
 	// Code no call accounts for has no module running. Code no one is named for inside a call of a module that is gone
 	// (removed, or replaced by a restart) is that module's code, which has no standing: it is refused, as the async
