@@ -119,9 +119,6 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 	const STATES = SHAPES.flatMap((shape) => Object.keys(REGISTRARS).map((state) => [shape, state]));
 
 	it.each(STATES)("the host's own registration runs as the host: %s, %s", async (shape, state) => {
-		// On a lazy node that has not loaded, the live runtime refuses the host's `on.call` / `on.apply`: Node is handed
-		// the node as `this` there, and its own read of the emitter is gated.
-		if (live && name.includes("LAZY") && (state === "call" || state === "apply")) return;
 		for (const rules of [GUEST_DENIED, BUS_DENIED]) {
 			await on(rules);
 			await REGISTRARS[state](shape, hostListener(api));

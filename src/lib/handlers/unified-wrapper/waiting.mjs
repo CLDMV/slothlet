@@ -113,6 +113,7 @@ let trustedRootOwn,
 	onImpl,
 	makerOf,
 	hostRunDefiner,
+	liveReceiver,
 	nodeInCycle,
 	capturedView,
 	createNamedProxyTarget,
@@ -767,6 +768,7 @@ export function WaitingLayer(Base) {
 					enforceUnloadedCall = methods.rules.enforceUnloadedCall;
 					enforceRead = methods.rules.enforceRead;
 					hostRunDefiner = methods.rules.hostRunDefiner;
+					liveReceiver = methods.traps.liveReceiver;
 					onImpl = methods.rules.onImpl;
 					readOnBehalf = methods.read.onBehalf;
 					takeCapturedAccess = methods.rules.takeCapturedAccess;
@@ -2497,6 +2499,9 @@ export function WaitingLayer(Base) {
 								const ___viewGate = wrapper.___enforceCapturedPair(___viewCall.reader, ___viewCall.ceiling, ___viewPath, args, true);
 								if (___viewGate) await ___viewGate;
 							}
+							// A registering method run through `call` / `apply` / `bind` is handed its receiver as an argument: a node there
+							// stands for its value, as it does for the method called on the node (see `liveReceiver` in `traps`).
+							if (args.length !== 0 && isRegisteringMethod(lastObject)) args[0] = liveReceiver(args[0], lastWrapper);
 							if (typeof current === "function") {
 								// A function the walk reached as a member of a node rather than as a node of its own — a static method, a
 								// method of a function's `prototype` — carries no gate of its own: running it is a call of the last node
