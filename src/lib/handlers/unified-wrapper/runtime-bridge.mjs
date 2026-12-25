@@ -243,7 +243,7 @@ function selfToJSON(key) {
 			marked = ofEntry[1];
 		WeakMapMethods.set(WALK_SHAPES, node, { path: marked.path, code: setFrom(marked.keys) });
 	}
-	return resultViews(rootGate(slothlet), data, "", [undefined], null);
+	return resultViews(rootGate(slothlet), data, "", [undefined], null, true);
 }
 
 /**
