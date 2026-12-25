@@ -78,7 +78,7 @@
 		"PERMISSION_MEMBER_FIXED_OBJECT": "Cannot define '{path}' read-only and non-configurable holding an object or function in one step while permissions are on: it would have to be handed out as it is, unchecked.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Assign the member first, then lock it: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
 		"PERMISSION_MEMBER_FIXED_ACCESSOR": "Cannot define '{path}' non-configurable holding a setter while permissions are on: it would have to be described exactly as it is held, setter included, to every reader.",
-		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "Define the accessor configurable (its default): the description then decides its setter by the rules, and a reader that may not write is handed none.",
+		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "Define the accessor with configurable: true — pass it explicitly, as an omitted configurable is false for a member that does not exist yet: the description then decides its setter by the rules, and a reader that may not write is handed none.",
 		"MODULE_RESERVED_EXPORT": "Module export '{name}' uses a reserved name and cannot be loaded.",
 		"HINT_MODULE_RESERVED_EXPORT": "Reserved export names are the framework's own wrapper handles (___materialize, ____impl, ...), which such an export could only ever be shadowed by. Rename the export.",
 		"MODULE_THENABLE_EXPORT": "'{location}' has a callable 'then', which would make its api node awaitable, and cannot be loaded.",
