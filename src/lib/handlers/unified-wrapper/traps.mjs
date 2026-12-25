@@ -26,6 +26,7 @@ import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import {
+	completeDefinition,
 	isCompositionLayer,
 	layerForwards,
 	layerHeldKeys,
@@ -33,7 +34,6 @@ import {
 	layerUnderlying,
 	holdMember,
 	VALUE_REVOKED,
-	completeDefinition,
 	refusesMemberWrite
 } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
@@ -5550,7 +5550,12 @@ export function TrapsLayer(Base) {
 					if (!member) return undefined;
 					// The value a run's node fronts holds the member fixed where the node describes it as changeable.
 					const configurable = member.configurable && !(inRunTree(wrapper) && fixedValueOf(wrapper, prop) !== null);
-					if (!("value" in member)) return { __proto__: null, ...member, configurable };
+					if (!("value" in member)) {
+						// The halves the node holds, which a definition is compared with; the described ones may be made for the reader.
+						const held = Reflect.getOwnPropertyDescriptor(hasOwn(target, prop) ? target : wrapper, prop);
+						const halves = held !== undefined && !("value" in held) ? { get: held.get, set: held.set } : null;
+						return { __proto__: null, ...member, ...halves, configurable };
+					}
 					return { __proto__: null, ...member, value: shellValue(wrapper, prop), writable: member.writable !== false, configurable };
 				};
 				// A class's own `prototype` is read-only and not configurable, and a definition of a node that would make it

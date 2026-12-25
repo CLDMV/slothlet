@@ -33,7 +33,7 @@ import { segmentsOf } from "#helpers/segments";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isNode, util, EventEmitter } from "#helpers/platform";
-import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } from "#helpers/composition";
+import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying, takesDefinition } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
@@ -2747,18 +2747,7 @@ function canDefine(object, prop, descriptor) {
 			}
 		}
 	}
-	if (current.configurable) return true;
-	if (descriptor.configurable === true) return false;
-	if ("enumerable" in descriptor && descriptor.enumerable !== current.enumerable) return false;
-	const isAccessor = "get" in descriptor || "set" in descriptor;
-	const isData = "value" in descriptor || "writable" in descriptor;
-	if (!isAccessor && !isData) return true;
-	if (isAccessor !== !("value" in current)) return false;
-	if (isAccessor) {
-		return (!("get" in descriptor) || descriptor.get === current.get) && (!("set" in descriptor) || descriptor.set === current.set);
-	}
-	if (current.writable) return true;
-	return descriptor.writable !== true && (!("value" in descriptor) || Objects.is(descriptor.value, current.value));
+	return takesDefinition(current, descriptor);
 }
 
 /**
