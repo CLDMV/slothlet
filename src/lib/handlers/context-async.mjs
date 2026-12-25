@@ -36,7 +36,7 @@ import { SlothletError } from "#errors";
 import { DEFAULT_CLOCK } from "#helpers/clock";
 import { runtime_isClassInstance, internals as classInstanceWrapperInternals } from "#helpers/class-instance-wrapper";
 import { internals as eventemitterContextInternals } from "#helpers/eventemitter-context";
-import { internals as trustedRootInternals } from "#handlers/trusted-root";
+import { ceilingMembers, combineCeilings, internals as trustedRootInternals } from "#handlers/trusted-root";
 import {
 	countAsyncInstance,
 	forgetInstanceWeakly,
@@ -104,6 +104,52 @@ const { runtime_unwrapClassInstance, runtime_wrapClassInstance } = classInstance
 const { setApiContextChecker, setListenerFlow } = eventemitterContextInternals("lib/handlers/context-async");
 const { resourceBehind, setScopeEntryRunner } = asyncResourceInternals("lib/handlers/context-async");
 const trustedRootOwn = trustedRootInternals("lib/handlers/context-async");
+
+/**
+ * The calls each wrapper has in flight on the async runtime, by the call's wrapper: entered when the context
+ * manager runs a call of its, left when the call returns or the promise it returned settles. A store a finished
+ * call left behind — the context an async continuation it started carries past the call's return (a detached
+ * hand-off's, `void f()`) — must not hold the code resuming in it to that call: the write (or read) the resumed
+ * code makes is asked of its own definer's rules and ownership alone, as the live runtime asks a ceiling writer
+ * whose await the write resumed past (#2195, #1810). A call still in flight keeps its ceiling: the code resuming
+ * in its store is carried in on it (#726).
+ * @type {WeakMap<object, number>}
+ * @private
+ */
+const CALLS_IN_FLIGHT = new WeakMap();
+
+/**
+ * Count a call of `wrapper` as in flight (see {@link CALLS_IN_FLIGHT}).
+ * @param {object} wrapper - The call's wrapper.
+ * @returns {void}
+ * @private
+ */
+function callTakesFlight(wrapper) {
+	if (!wrapper) return;
+	WeakMapMethods.set(CALLS_IN_FLIGHT, wrapper, (WeakMapMethods.get(CALLS_IN_FLIGHT, wrapper) ?? 0) + 1);
+}
+
+/**
+ * Count a call of `wrapper` as having left flight: its synchronous return, or its returned promise's settle.
+ * @param {object} wrapper - The call's wrapper.
+ * @returns {void}
+ * @private
+ */
+function callLands(wrapper) {
+	if (!wrapper) return;
+	const count = WeakMapMethods.get(CALLS_IN_FLIGHT, wrapper) ?? 0;
+	WeakMapMethods.set(CALLS_IN_FLIGHT, wrapper, count > 0 ? count - 1 : 0);
+}
+
+/**
+ * Whether `wrapper` has a call in flight (see {@link CALLS_IN_FLIGHT}).
+ * @param {object} wrapper - The call's wrapper.
+ * @returns {boolean} True while it does.
+ * @private
+ */
+function callInFlight(wrapper) {
+	return wrapper != null && (WeakMapMethods.get(CALLS_IN_FLIGHT, wrapper) ?? 0) !== 0;
+}
 
 /**
  * The modules a job runs for (see `ACTING_FOR` in `handlers/trusted-root`): what a function another module handed over
@@ -3243,6 +3289,9 @@ export class AsyncContextManager {
 		let receiver = null;
 		// The code a module caller handed this call, as it holds it: what of it comes back is its own value (#1026).
 		let held = null;
+		// The call counts as in flight from here (#2195): it leaves at its synchronous return or its returned
+		// promise's settle.
+		if (currentWrapper && !asHost) callTakesFlight(currentWrapper);
 		if (asHost) {
 			// Pinned to "no module caller": the flow runs as the host, not as whichever module is ambient.
 			executionStore.callerWrapper = null;
@@ -3307,6 +3356,14 @@ export class AsyncContextManager {
 		if (isActiveOurInstance) {
 			// Already in correct context - use a child ALS context so currentWrapper/callerWrapper propagate correctly
 			return this.als.run(executionStore, () => {
+				// The call leaves flight at its synchronous return or its returned promise's settle (#2195).
+				let leftFlight = false;
+				const land = () => {
+					if (!leftFlight) {
+						leftFlight = true;
+						callLands(executionStore.currentWrapper);
+					}
+				};
 				try {
 					const result =
 						currentWrapper && !asHost ? enterCall(currentWrapper, fn, thisArg, args) : FunctionMethods.apply(fn, thisArg, args);
@@ -3317,18 +3374,27 @@ export class AsyncContextManager {
 					// handler: async rejections already propagate untouched here, matching the leaf
 					// error contract pinned by sync-leaf-error-propagation (#252).
 					if (inheritsFrom(result, Promise) || IS_PROMISE(result)) {
-						return ownDerive(result, (value) =>
-							this.#wrapClassInstanceResult(
-								attributed(value),
-								instanceID,
-								executionStore.currentWrapper,
-								callerIsHost,
-								held,
-								args,
-								attribute
-							)
+						return ownDerive(
+							result,
+							(value) => {
+								land();
+								return this.#wrapClassInstanceResult(
+									attributed(value),
+									instanceID,
+									executionStore.currentWrapper,
+									callerIsHost,
+									held,
+									args,
+									attribute
+								);
+							},
+							(reason) => {
+								land();
+								throw reason;
+							}
 						);
 					}
+					land();
 					return this.#wrapClassInstanceResult(
 						attributed(result),
 						instanceID,
@@ -3339,6 +3405,7 @@ export class AsyncContextManager {
 						attribute
 					);
 				} catch (error) {
+					land();
 					// Rethrow framework errors directly so they propagate with their original code.
 					// rawErrors also opts out non-SlothletError throws so framework callbacks keep
 					// their original error type/code/status.
@@ -3356,6 +3423,14 @@ export class AsyncContextManager {
 
 		// Not in context or switching instance - create new ALS context
 		return this.als.run(executionStore, () => {
+			// The call leaves flight at its synchronous return or its returned promise's settle (#2195).
+			let leftFlight = false;
+			const land = () => {
+				if (!leftFlight) {
+					leftFlight = true;
+					callLands(executionStore.currentWrapper);
+				}
+			};
 			try {
 				const result = currentWrapper && !asHost ? enterCall(currentWrapper, fn, thisArg, args) : FunctionMethods.apply(fn, thisArg, args);
 				// Wrap class instances to preserve context. For an async leaf the synchronous
@@ -3365,10 +3440,27 @@ export class AsyncContextManager {
 				// handler: async rejections already propagate untouched here, matching the leaf
 				// error contract pinned by sync-leaf-error-propagation (#252).
 				if (inheritsFrom(result, Promise) || IS_PROMISE(result)) {
-					return ownDerive(result, (value) =>
-						this.#wrapClassInstanceResult(attributed(value), instanceID, executionStore.currentWrapper, callerIsHost, held, args, attribute)
+					return ownDerive(
+						result,
+						(value) => {
+							land();
+							return this.#wrapClassInstanceResult(
+								attributed(value),
+								instanceID,
+								executionStore.currentWrapper,
+								callerIsHost,
+								held,
+								args,
+								attribute
+							);
+						},
+						(reason) => {
+							land();
+							throw reason;
+						}
 					);
 				}
+				land();
 				return this.#wrapClassInstanceResult(
 					attributed(result),
 					instanceID,
@@ -3379,6 +3471,7 @@ export class AsyncContextManager {
 					attribute
 				);
 			} catch (error) {
+				land();
 				// Rethrow framework errors directly so they propagate with their original code.
 				// rawErrors also opts out non-SlothletError throws so framework callbacks keep
 				// their original error type/code/status.
@@ -4248,8 +4341,36 @@ export class AsyncContextManager {
 		// Code that is accounted for and refused (a leaf's own function entered by a caller that may not call it).
 		if (supplier?.refused) return { currentWrapper: null, unresolved: true };
 		if (supplier?.unaccounted) return { currentWrapper: null, unresolved: true, unaccounted: true };
-		if (supplier) return { currentWrapper: supplier.wrapper, ceiling: supplier.ceiling };
+		if (supplier) return { currentWrapper: supplier.wrapper, ceiling: this.#liveCeiling(supplier.ceiling) };
 		return { currentWrapper: record.wrapper, ceiling: record.ceiling ?? undefined };
+	}
+
+	/**
+	 * The ceiling a resumed flow is held to: the calls of it that are still in flight. A ceiling member whose
+	 * call has left flight (its synchronous return, or its returned promise's settle) is a detached hand-off's
+	 * parent: the continuation it started runs in the store that call left behind, but the call is not carrying
+	 * it any more, so the resumed code is asked of its own definer's rules and ownership alone (#2195, #1810).
+	 * A call still in flight keeps its ceiling member: the code resuming in its store is carried in on it (#726).
+	 * Only a run with the permission system on is decided here; with it off nothing is checked, and the identity
+	 * answers as it did.
+	 * @param {object|ReadonlyArray<object>|null|undefined} ceiling - The ceiling the supplier answer carries.
+	 * @returns {object|ReadonlyArray<object>|null|undefined} The ceiling with the finished calls taken out.
+	 * @private
+	 */
+	#liveCeiling(ceiling) {
+		if (ceiling == null || this.#permissionInstances === 0) return ceiling;
+		const members = ceilingMembers(ceiling);
+		let dropped = false;
+		const kept = [];
+		for (let index = 0; index < members.length; index++) {
+			const member = members[index];
+			if (callInFlight(member)) listPush(kept, member);
+			else dropped = true;
+		}
+		if (!dropped) return ceiling;
+		if (kept.length === 0) return undefined;
+		if (kept.length === 1) return kept[0];
+		return Reflect.apply(combineCeilings, undefined, kept);
 	}
 
 	/**
