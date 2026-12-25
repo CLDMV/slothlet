@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T21:34:56-08:00 (1798090496)
+ *	@Last modified time: 2026-12-25T13:19:58-08:00 (1798233598)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,6 +21,11 @@
  * first. Each module's own leaf reads the shared leaf's private member (`_secret`), so the rows
  * also pin the module-private answer under permissions: the module whose content is live at the
  * member's path reads it, the other is refused (docs/PERMISSIONS.md, "Module-private exports").
+ *
+ * The owner is asked at the leaf and at the folder that holds it, and the two can differ. Only a leaf has one winner: a
+ * "container/namespace instead merges children (no single winner)" (docs/API-RULES/API-COLLISION-CONDITIONS.md, O08), so
+ * the module whose value stands owns the leaf, while the folder belongs to the last module whose content landed in it, the
+ * last on its stack (docs/API-RULES.md, "Ownership Stack").
  * @module tests/vitests/suites/api-manager/api-manager-overlap-placement-ownership
  */
 
@@ -158,7 +163,8 @@ describe.each(matrix)("overlapping adds: ownership follows who lands ($mode, $ru
 		expect(await plainOf(), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("b");
 		expect(await api.h.sub.rb.read(), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("secret-b");
 		expect(await api.h.sub.ra.read(), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("DENIED:PERMISSION_DENIED");
-		expect(currentOwnerOf(api, "h.sub.box"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("b");
+		expect(currentOwnerOf(api, "h.sub.box.plain"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box.plain")}`).toBe("b");
+		expect(currentOwnerOf(api, "h.sub.box"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("a");
 		if (mode === "eager") {
 			// A reload of one id changes nothing: a's re-placed content loses the merge to what was
 			// live again, so the leaf, its owner, and the private member all stay b's — a private
@@ -170,7 +176,11 @@ describe.each(matrix)("overlapping adds: ownership follows who lands ($mode, $ru
 				"DENIED:PERMISSION_DENIED"
 			);
 			expect(await api.h.sub.rb.read(), `mode ${mode} runtime ${runtime} after reload: ${stackDump(api, "h.sub.box")}`).toBe("secret-b");
-			expect(currentOwnerOf(api, "h.sub.box"), `mode ${mode} runtime ${runtime} after reload: ${stackDump(api, "h.sub.box")}`).toBe("b");
+			expect(
+				currentOwnerOf(api, "h.sub.box.plain"),
+				`mode ${mode} runtime ${runtime} after reload: ${stackDump(api, "h.sub.box.plain")}`
+			).toBe("b");
+			expect(currentOwnerOf(api, "h.sub.box"), `mode ${mode} runtime ${runtime} after reload: ${stackDump(api, "h.sub.box")}`).toBe("a");
 		}
 	});
 
@@ -195,6 +205,7 @@ describe.each(matrix)("overlapping adds: ownership follows who lands ($mode, $ru
 			// gone, and it comes back only when a is removed; merge-replace keeps b's file, so b reads
 			// the leaf and is refused a's private member.
 			expect(await plainOf(), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("a");
+			expect(currentOwnerOf(api, "h.sub.box.plain"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box.plain")}`).toBe("a");
 			expect(currentOwnerOf(api, "h.sub.box"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("a");
 			expect(await api.h.sub.ra.read(), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("secret-a");
 			if (collision === "replace") {
@@ -226,6 +237,7 @@ describe.each(matrix)("overlapping adds: ownership follows who lands ($mode, $ru
 			// refuses the add outright — either way nothing of a's is mounted, and b's leaf is untouched.
 			expect(await outcomeOf(aAdd)).toBe(collision === "error" ? "rejected" : "resolved");
 			expect(await plainOf(), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("b");
+			expect(currentOwnerOf(api, "h.sub.box.plain"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box.plain")}`).toBe("b");
 			expect(currentOwnerOf(api, "h.sub.box"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("b");
 			expect(await api.h.sub.rb.read(), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("secret-b");
 		}
@@ -254,15 +266,20 @@ describe.each(matrix)("overlapping adds: the leaf below an unloaded folder ($mod
 		const { aAdd, releaseA } = await overlapAB(api, dir, "h");
 		releaseA();
 		await aAdd;
-		// b placed first, so b's value is the live one and b is who the path answers as.
+		// b placed first, so b's value is the live one and b owns it; a landed last in the folder that holds it.
 		const box = await api.h.sub.box;
 		expect(box.plain, `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("b");
-		expect(currentOwnerOf(api, "h.sub.box"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("b");
+		expect(currentOwnerOf(api, "h.sub.box.plain"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box.plain")}`).toBe("b");
+		expect(currentOwnerOf(api, "h.sub.box"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("a");
 		// The reload of one id changes nothing: the value and its owner stay b's.
 		await api.slothlet.api.reload("a");
 		const reloaded = await api.h.sub.box;
 		expect(reloaded.plain, `mode ${mode} runtime ${runtime} after reload: ${stackDump(api, "h.sub.box")}`).toBe("b");
-		expect(currentOwnerOf(api, "h.sub.box"), `mode ${mode} runtime ${runtime} after reload: ${stackDump(api, "h.sub.box")}`).toBe("b");
+		expect(
+			currentOwnerOf(api, "h.sub.box.plain"),
+			`mode ${mode} runtime ${runtime} after reload: ${stackDump(api, "h.sub.box.plain")}`
+		).toBe("b");
+		expect(currentOwnerOf(api, "h.sub.box"), `mode ${mode} runtime ${runtime} after reload: ${stackDump(api, "h.sub.box")}`).toBe("a");
 	});
 
 	it("(b) merge-replace: the claim that landed last is live, and a reload changes nothing", async () => {
@@ -285,10 +302,15 @@ describe.each(matrix)("overlapping adds: the leaf below an unloaded folder ($mod
 		// a's claim landed last, so a's value is live and a is who the path answers as.
 		const box = await api.h.sub.box;
 		expect(box.plain, `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("a");
+		expect(currentOwnerOf(api, "h.sub.box.plain"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box.plain")}`).toBe("a");
 		expect(currentOwnerOf(api, "h.sub.box"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.sub.box")}`).toBe("a");
 		await api.slothlet.api.reload("a");
 		const reloaded = await api.h.sub.box;
 		expect(reloaded.plain, `mode ${mode} runtime ${runtime} after reload: ${stackDump(api, "h.sub.box")}`).toBe("a");
+		expect(
+			currentOwnerOf(api, "h.sub.box.plain"),
+			`mode ${mode} runtime ${runtime} after reload: ${stackDump(api, "h.sub.box.plain")}`
+		).toBe("a");
 		expect(currentOwnerOf(api, "h.sub.box"), `mode ${mode} runtime ${runtime} after reload: ${stackDump(api, "h.sub.box")}`).toBe("a");
 	});
 });
@@ -331,12 +353,14 @@ describe.each(matrix)("overlapping adds: removing the live one ($mode, $runtime)
 		expect(box.plain, `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.box")}`).toBe("b");
 		// The owner assert is last on purpose: the rows above it say what the leaf and its stack answer
 		// first, so a red owner assert reads against answers already on record.
-		expect(currentOwnerOf(api, "h.box"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.box")}`).toBe("b");
+		expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.box.plain")}`).toBe("b");
+		expect(currentOwnerOf(api, "h.box"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.box")}`).toBe("c");
 		// Removing the live one: c landed last of the two that remain, so c's member is what the leaf
 		// answers with — not a's, whose start number is the lower one.
 		await api.slothlet.api.remove("b");
 		const after = await api.h.box;
 		expect(after.plain, `mode ${mode} runtime ${runtime} after remove: ${stackDump(api, "h.box")}`).toBe("c");
+		expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} runtime ${runtime} after remove: ${stackDump(api, "h.box.plain")}`).toBe("c");
 		expect(currentOwnerOf(api, "h.box"), `mode ${mode} runtime ${runtime} after remove: ${stackDump(api, "h.box")}`).toBe("c");
 	});
 });
@@ -379,6 +403,7 @@ describe.each(matrix)("one id at two mounts: the re-add takes its own landing nu
 		await api.slothlet.api.add("h", path.join(dir, "a"), { id: "a" });
 		const after = await api.h.box;
 		expect(after.plain, `mode ${mode} runtime ${runtime} after re-add: ${stackDump(api, "h.box")}`).toBe("a");
+		expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} runtime ${runtime} after re-add: ${stackDump(api, "h.box.plain")}`).toBe("a");
 		expect(currentOwnerOf(api, "h.box"), `mode ${mode} runtime ${runtime} after re-add: ${stackDump(api, "h.box")}`).toBe("a");
 		// The g mount never went away: a's member there is untouched.
 		const atG = await api.g.box;

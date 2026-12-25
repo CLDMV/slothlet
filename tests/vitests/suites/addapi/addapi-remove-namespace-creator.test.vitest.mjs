@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:07-08:00 (1795869067)
+ *	@Last modified time: 2026-12-25T13:19:49-08:00 (1798233589)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -186,6 +186,33 @@ for (const { config, name } of getMatrixConfigs()) {
 				} else {
 					expect(typeof api.plugins).toBe("object");
 				}
+			});
+
+			// A self-fronting node (#657 Option 1): the restored owner recorded the node itself as its value,
+			// so the removal's restore is a self donor — the content is reconciled onto the node's own members
+			// and the impl holds nothing of its own. What the node reports as its prototype is the one that
+			// content implies — `Object.prototype`, as a namespace object composed in plain JavaScript has —
+			// never the node itself, and reading it is stable: an impl that holds no node's own proxy is what
+			// makes the prototype, get and keys recursions impossible by construction.
+			it.each([
+				["a plain namespace", ["other", "ext"]],
+				["a plain namespace", ["ext", "other"]],
+				["a callable namespace", ["callable", "other"]]
+			])("a self-fronting node reports the prototype its content implies, never itself (%s, %j)", async (_label, [creator, survivor]) => {
+				api = await createInstance();
+				await api.slothlet.api.add("plugins", MODULES[creator].dir, { id: creator });
+				await api.slothlet.api.add("plugins", MODULES[survivor].dir, { id: survivor });
+				await api.slothlet.api.remove(creator);
+
+				const node = api.plugins;
+				expect(Object.getPrototypeOf(node)).toBe(Object.prototype);
+				expect(Object.getPrototypeOf(node)).not.toBe(node);
+				// A second read answers the same prototype: no recursion, no self handout.
+				expect(Object.getPrototypeOf(node)).toBe(Object.getPrototypeOf(node));
+				// The content sits on the node's own members, and the node still reads as it.
+				const [firstLeaf, firstValue] = Object.entries(MODULES[survivor].leaves)[0];
+				expect(typeof at(api.plugins, firstLeaf)).toBe("function");
+				expect(await at(api.plugins, firstLeaf)()).toBe(firstValue);
 			});
 		});
 	}
