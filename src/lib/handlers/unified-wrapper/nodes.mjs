@@ -1159,6 +1159,8 @@ function followModuleObject(wrapper, target, prop, integrity = true) {
  */
 function reportsWritable(wrapper, prop) {
 	if (wrapper.____slothletInternal.readOnlyKeys && SetMethods.has(wrapper.____slothletInternal.readOnlyKeys, prop)) return false;
+	// A member a run wrote on a node of its own tree is the node's: the value it stands over is not asked.
+	if (wrapper.____slothletInternal.runHeldKeys !== undefined && SetMethods.has(wrapper.____slothletInternal.runHeldKeys, prop)) return true;
 	const impl = wrapper.____slothletInternal.impl;
 	const live = impl !== null && (typeof impl === "object" || typeof impl === "function") && !util.types.isProxy(impl) ? impl : null;
 	const holder = moduleObjectOf(wrapper) ?? live;

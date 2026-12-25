@@ -7829,6 +7829,40 @@ export class ApiManager extends ComponentBase {
 						SetMethods.add((toWrapper.____slothletInternal.runtimeKeys ??= new Set()), key);
 				}
 			}
+			// A member the run that owns the copied tree had removed goes from the copy, which takes it from the module's
+			// object again: that object keeps it (the removal is the owning run's alone).
+			const fromEpoch = fromInternal?.epoch;
+			if (outer !== null && typeof fromEpoch === "number" && fromEpoch < 0 && fromInternal.state?.materialized !== false) {
+				const holds = (wrapper, key) => {
+					if (Objects.hasOwn(wrapper, key)) return true;
+					const impl = wrapper.____slothletInternal.impl;
+					if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return false;
+					if (wrapper.____slothletInternal.runHiddenKeys !== undefined && SetMethods.has(wrapper.____slothletInternal.runHiddenKeys, key))
+						return false;
+					return Objects.hasOwn(impl, key);
+				};
+				const impl = toWrapper.____slothletInternal.impl;
+				const isValue = impl !== null && (typeof impl === "object" || typeof impl === "function");
+				const asked = isValue && !Arrays.isArray(impl) && (!util.types.isProxy(impl) || isCompositionLayer(impl));
+				const keys = asked ? concatLists(Reflect.ownKeys(toWrapper), Reflect.ownKeys(impl)) : [];
+				for (let index = 0; index < keys.length; index++) {
+					const key = keys[index];
+					if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key) || isFrameworkReservedKey(key)) continue;
+					if (atStart === null ? holds(fromWrapper, key) : MapMethods.has(atStart, key) || holds(fromWrapper, key)) continue;
+					if (!holds(toWrapper, key)) continue;
+					const own = Reflect.getOwnPropertyDescriptor(toWrapper, key);
+					if (own !== undefined && "value" in own && isTreeNode(own.value) && !writtenNode(own.value)) continue;
+					try {
+						frameworkWrite(toProxy, () => {
+							delete toProxy[key];
+						});
+					} catch {
+						// A member the copy holds fixed stays.
+						continue;
+					}
+					SetMethods.add((toWrapper.____slothletInternal.runtimeKeys ??= new Set()), key);
+				}
+			}
 			for (
 				let ofIndex = 0, keys = atStart === null ? Reflect.ownKeys(fromWrapper) : mapKeysToArray(atStart);
 				ofIndex < keys.length;
