@@ -100,6 +100,7 @@ let trustedRootOwn,
 	hostStartedByNames,
 	readNearStack,
 	runtime_codeWritersOnStack,
+	runtime_writerOnStack,
 	leafOfCopy,
 	hasOwn,
 	HOST_READER,
@@ -899,10 +900,24 @@ function assertOwnedWriteAt(wrapper, parts) {
 	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597). Code no
 	// call of its own is running (above) is held to its makers and starter beside its writer as well: their rules have
 	// to allow the write, and the path is its writer's own to own, not theirs (#1979) — no rule of another module's
-	// makes a path that module's to write.
+	// makes a path that module's to write. A ceiling writer is asked its ownership only while its call is the one
+	// running — its frames on the stack: on the live runtime, a ceiling writer whose await the write resumed past has
+	// no frame there, and is held to its rules alone, as a maker is (#1810); a leaf whose call is still running keeps
+	// its frames, and its ownership answer with them.
+	const live = slothlet.config?.runtime === "live";
+	const awaited = live ? new Map() : null;
 	for (let ofIndex = 0, ofList = concatLists([caller], identityCeilings(identity)); ofIndex < ofList.length; ofIndex++) {
 		const writer = ofList[ofIndex];
-		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, heldWrite && writer !== caller);
+		let rulesOnly = heldWrite && writer !== caller;
+		if (!rulesOnly && awaited !== null && writer !== caller) {
+			let isAwaited = MapMethods.get(awaited, writer);
+			if (isAwaited === undefined) {
+				isAwaited = !runtime_writerOnStack(slothlet, writer);
+				MapMethods.set(awaited, writer, isAwaited);
+			}
+			rulesOnly = isAwaited;
+		}
+		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, rulesOnly);
 	}
 	// A function another module handed over to run, which runs none of that module's code (a bound built-in), makes the
 	// write for that module too, which has to be allowed it.
@@ -3387,6 +3402,7 @@ export function RulesLayer(Base) {
 					leafOfCopy = methods.uw.leafOfCopy;
 					resolveWrapper = methods.uw.resolveWrapper;
 					runtime_codeWritersOnStack = methods.uw.runtime_codeWritersOnStack;
+					runtime_writerOnStack = methods.uw.runtime_writerOnStack;
 					SlothletTypeError = methods.uw.SlothletTypeError;
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					releaseReplacedImplRecords = methods.module.releaseReplacedImplRecords;

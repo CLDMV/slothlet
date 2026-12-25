@@ -8392,12 +8392,51 @@ function runtime_codeWritersOnStack(slothlet) {
 }
 
 /**
+ * Whether a writer's own code is on the synchronous stack: a ceiling writer a write is held beside is asked its
+ * ownership only while its call is the one running — its frames on the stack. A relay's leaf whose await the write
+ * resumed past has no frame there, and is held to its rules alone, as a maker is (#1810); a leaf whose call is
+ * still running keeps its frames, and its ownership answer with them.
+ *
+ * The frames are compared by file alone, the way a leaf's code is placed by its file (see {@link frameDefiner}): a
+ * file several modules share answers for each of them, which holds a writer to its ownership whenever any code of
+ * the file's runs — the cheap answer for a question the writer's own frames decide. Nothing runs: the capture is
+ * the one {@link runtime_codeWritersOnStack} reads, at the same depth, and a frame's path is only compared.
+ * @param {object} slothlet - The instance.
+ * @param {object} writer - The ceiling writer's wrapper.
+ * @returns {boolean} Whether a frame of the writer's file is on the stack.
+ * @internal
+ */
+function runtime_writerOnStack(slothlet, writer) {
+	const file = writer?.____slothletInternal?.filePath;
+	if (!file) return false;
+	const path = toComparablePath(file);
+	const family = splitText(String(slothlet.instanceID), "_reload_")[0];
+	for (const frame of framesOf(runtime_captureFrames(WRITER_FRAMES))) {
+		if (frame.path !== path) continue;
+		// A frame of the file another instance loaded is not this writer's code running: the frame's instance stamp
+		// names whose copy it is, as it does for the writer read beside a write (see runtime_codeWritersOnStack).
+		const tag = runtime_frameInstanceTag(frame.line);
+		if (tag && StringMethods.startsWith(tag, family)) return true;
+	}
+	return false;
+}
+
+/**
  * The frames {@link runtime_foreignCodeRunning} reads first: enough to pass slothlet's own frames above an access made
  * through a view of `self` (up to 25 of them, for a data read in the live runtime) and reach the code making it.
  * @type {number}
  * @private
  */
 const NEAR_FRAMES = 28;
+
+/**
+ * The frames {@link runtime_writerOnStack} reads: as deep as {@link runtime_codeWritersOnStack} reads, so a write
+ * made through a view of `self` (whose trap chain alone runs to some twenty-five frames) still has the writer's own
+ * frame inside the capture when its call is the one running.
+ * @type {number}
+ * @private
+ */
+const WRITER_FRAMES = 48;
 
 /**
  * The frames {@link runtime_promiseMaker} reads for the walk that names the maker: the depth a promise is usually
@@ -8879,6 +8918,7 @@ export function internals(consumer) {
 		scopeEnteredByCode,
 		sampleStoreScripts,
 		runtime_codeWritersOnStack,
+		runtime_writerOnStack,
 		runtime_frameInstanceTag,
 		runtime_frameModuleTag,
 		runtime_orphanDefiner,
