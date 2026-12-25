@@ -622,22 +622,46 @@ export class OwnershipManager extends ComponentBase {
 	 * @param {object} wrapper - The raw wrapper whose impl is about to change.
 	 * @param {*} impl - The wrapper's impl before the change.
 	 * @param {Function} resolve - Maps a recorded value to its raw wrapper (or null).
+	 * @param {string|null} [incoming=null] - The module whose content the wrapper is about to hold: its own
+	 *   entry keeps recording the wrapper, which then stands on that module's content (#2196).
 	 * @returns {void}
 	 * @public
 	 *
 	 * @example
 	 * ownership.pinLiveEntries("plugins", wrapper, previousImpl, resolveWrapper);
 	 */
-	pinLiveEntries(apiPath, wrapper, impl, resolve) {
+	pinLiveEntries(apiPath, wrapper, impl, resolve, incoming = null) {
 		for (let ofIndex = 0, ofList = MapMethods.get(this.pathToModule, apiPath) ?? []; ofIndex < ofList.length; ofIndex++) {
 			const entry = ofList[ofIndex];
-			if (resolve(entry.value) === wrapper) {
-				entry.value = impl;
-				// The recorded value is the impl the wrapper held, so the Proxy mark follows it (#1627), as it follows
-				// every value overwrite in register() and restoreEntry().
-				entry.frontsUserProxy = impl !== null && typeof impl === "object" && frontsUserProxy(impl);
-			}
+			if (entry.moduleID !== incoming && resolve(entry.value) === wrapper) this.#recordValue(entry, impl);
 		}
+	}
+
+	/**
+	 * Set what an entry records. The Proxy mark follows the value (#1627), as it follows every value overwrite in
+	 * register() and restoreEntry().
+	 * @param {Object} entry - The entry.
+	 * @param {*} value - The value.
+	 * @returns {void}
+	 * @private
+	 */
+	#recordValue(entry, value) {
+		entry.value = value;
+		entry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
+	}
+
+	/**
+	 * Record what a module contributes at a path once its rebuild is applied (#2196): the node itself where the node stands
+	 * on it, its own value where another module's stands there, so a later remove finds this reload's code.
+	 * @param {string} moduleID - The reloaded module.
+	 * @param {string} apiPath - The api path.
+	 * @param {*} value - Its contribution.
+	 * @returns {void}
+	 * @public
+	 */
+	recordContribution(moduleID, apiPath, value) {
+		const entry = ArrayMethods.find(this.getPathHistory(apiPath), (held) => held.moduleID === moduleID);
+		if (entry) this.#recordValue(entry, value);
 	}
 
 	/**
@@ -661,15 +685,36 @@ export class OwnershipManager extends ComponentBase {
 	 * live tree was composed from, whoever started first.
 	 * @param {string} moduleID - The module the mount places.
 	 * @param {string} endpoint - The path the mount places at.
+	 * @param {number} [placed] - The number the placement takes, when the caller re-runs a placement
+	 *   that already took one: a reload re-runs its module's mount placement at the number that mount
+	 *   took when it landed — the replay re-runs the adds, and the module's add sits where it sat
+	 *   (#2196). An add omits it and takes a fresh number here.
 	 * @returns {number|undefined} The placement number, or undefined for a malformed id.
 	 * @public
 	 */
-	beginMountPlacement(moduleID, endpoint) {
+	beginMountPlacement(moduleID, endpoint, placed) {
 		// The guard mirrors armMountRecord's: callers pass a real string moduleID.
 		if (typeof moduleID !== "string" || !moduleID) return undefined;
-		const placed = this.#nextPlacementRank++;
-		MapMethods.set(this.#activePlacements, moduleID, { endpoint, placed });
-		return placed;
+		const taken = placed ?? this.#nextPlacementRank++;
+		MapMethods.set(this.#activePlacements, moduleID, { endpoint, placed: taken });
+		return taken;
+	}
+
+	/**
+	 * The placement number the module's mount at `endpoint` took when it landed (#2139): the number a
+	 * reload re-runs that mount's placement on, so its rebuild settles where the add sat.
+	 * @param {string} moduleID - The module.
+	 * @param {string} endpoint - The mount endpoint (`"."` or `""` for a base or root mount).
+	 * @returns {number|undefined} The recorded placement number, or undefined when the module holds no
+	 *   recorded placement there.
+	 * @public
+	 */
+	placementOf(moduleID, endpoint) {
+		if (typeof moduleID !== "string" || !moduleID) return undefined;
+		const record = MapMethods.get(this.moduleMounts, moduleID);
+		if (!record) return undefined;
+		if (endpoint === "." || endpoint === "") return record.basePlaced;
+		return MapMethods.get(record.placements, endpoint);
 	}
 
 	/**
@@ -687,6 +732,18 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	endMountPlacement(moduleID) {
+		this.settleMountPlacement(moduleID);
+		MapMethods.delete(this.#activePlacements, moduleID);
+	}
+
+	/**
+	 * Settle the open placement's entries on the number it took and decide their losses, leaving it open: a reload
+	 * asks this before it places the rebuilt tree, so the placing reads who is live from the record (#2196).
+	 * @param {string} moduleID - The module whose placement is open.
+	 * @returns {void}
+	 * @public
+	 */
+	settleMountPlacement(moduleID) {
 		if (typeof moduleID !== "string" || !moduleID) return;
 		const active = MapMethods.get(this.#activePlacements, moduleID);
 		if (active) {
@@ -717,7 +774,6 @@ export class OwnershipManager extends ComponentBase {
 				}
 			}
 		}
-		MapMethods.delete(this.#activePlacements, moduleID);
 	}
 
 	/**
@@ -810,8 +866,7 @@ export class OwnershipManager extends ComponentBase {
 		if (!stack || stack.length === 0) return undefined;
 		let live;
 		let fallback;
-		const placed = filterList(stack, (held) => !held.shadowedBy);
-		ArrayMethods.sort(placed, (one, other) => (one.placed ?? -1) - (other.placed ?? -1));
+		const placed = this.#byPlacement(filterList(stack, (held) => !held.shadowedBy));
 		for (let i = 0; i < placed.length; i++) {
 			const held = placed[i];
 			if (held.isMergeLoss && (fallback === undefined || (held.placed ?? -1) > (fallback.placed ?? -1))) fallback = held;
@@ -835,11 +890,29 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	placementOrder(apiPath) {
-		const stack = this.getPathHistory(apiPath);
+		return this.#orderOf(this.getPathHistory(apiPath));
+	}
+
+	/**
+	 * A new list of `entries` in the order their content was placed, earliest first.
+	 * @param {Array<Object>} entries - Ownership entries.
+	 * @returns {Array<Object>} The sorted list.
+	 * @private
+	 */
+	#byPlacement(entries) {
+		return ArrayMethods.sort(copyList(entries), (one, other) => (one.placed ?? -1) - (other.placed ?? -1));
+	}
+
+	/**
+	 * A stack's entries in the order their content was placed, the live one last.
+	 * @param {Array<Object>} stack - The stack.
+	 * @returns {Array<Object>} The entries.
+	 * @private
+	 */
+	#orderOf(stack) {
 		if (stack.length === 0) return [];
 		const live = this.#liveEntry(stack);
-		const others = filterList(stack, (entry) => entry !== live);
-		ArrayMethods.sort(others, (one, other) => (one.placed ?? -1) - (other.placed ?? -1));
+		const others = this.#byPlacement(filterList(stack, (entry) => entry !== live));
 		return live ? concatLists(others, [live]) : others;
 	}
 
@@ -855,18 +928,64 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	namespaceFunctionEntry(apiPath) {
-		const order = this.placementOrder(apiPath);
-		const suppliers = filterList(order, (entry) => !entry.shadowedBy && isCallableValue(entry.value));
+		return this.#functionEntry(this.placementOrder(apiPath));
+	}
+
+	/**
+	 * {@link OwnershipManager#namespaceFunctionEntry} over entries already in placement order, the live one last.
+	 * @param {Array<Object>} order - The entries.
+	 * @returns {Object|undefined} The entry supplying the function.
+	 * @private
+	 */
+	#functionEntry(order) {
+		const live = this.#liveEntry(order);
+		if (live === undefined || isCallableValue(live.value)) return live;
+		// A function is merged into a namespace only: a value takes none, and what a replace placed stands alone.
+		if (live.collisionMode === "replace" || !isPlainContainer(live.value)) return undefined;
+		// Read on the placement number itself: the earliest placed is Rule 17's "the first", the latest "the incoming one".
+		const suppliers = this.#byPlacement(filterList(order, (entry) => !entry.shadowedBy && isCallableValue(entry.value)));
 		if (suppliers.length === 0) return undefined;
-		// The suppliers read in placement order: the list's live entry stands last, so the suppliers are
-		// re-sorted on the number itself — the earliest placed first (Rule 17's "the first"), the latest
-		// last ("the incoming one").
-		ArrayMethods.sort(suppliers, (one, other) => (one.placed ?? -1) - (other.placed ?? -1));
-		const live = order[order.length - 1];
-		// The mode the namespace lives under: the live entry's, with `merge` the default a plain namespace
-		// was composed under (Rule 17).
-		const mode = live?.collisionMode === "merge-replace" ? "merge-replace" : "merge";
-		return mode === "merge-replace" ? suppliers[suppliers.length - 1] : suppliers[0];
+		return live.collisionMode === "merge-replace" ? suppliers[suppliers.length - 1] : suppliers[0];
+	}
+
+	/**
+	 * What the node at `apiPath` stands on now (#2196): the content of the entry the picker names, and the
+	 * function the node answers a call with. The one answer every remove, revert and reload applies.
+	 * @param {string} apiPath - The api path.
+	 * @param {{moduleID: string, value: *}} [incoming] - Content a rebuild of that module is about to place here, read in
+	 *   place of what its entry records.
+	 * @returns {{moduleID: string, filePath: (string|null), node: (object|null), content: *, call: *, callFrom: (string|null), placed: Array<Object>}|null} The live
+	 *   entry's module and file, the raw node it records (null for a plain value), its content, and the function that
+	 *   fills the slot (undefined when none does) with the module it comes from, and every entry in the order it was placed, which is the order the
+	 *   node lists its members in; null when nothing owns the path.
+	 * @public
+	 *
+	 * @description
+	 * An entry that records the live node itself stands for what the node holds: a node about to take another module's
+	 * content pins such entries to theirs first ({@link OwnershipManager#pinLiveEntries}).
+	 */
+	standingAt(apiPath, incoming) {
+		const held = this.getPathHistory(apiPath);
+		const order = this.#orderOf(
+			incoming === undefined
+				? held
+				: mapList(held, (entry) => (entry.moduleID === incoming.moduleID ? { __proto__: null, ...entry, value: incoming.value } : entry))
+		);
+		// Nothing stands where every entry is held off the api by a replace.
+		const entry = this.#liveEntry(order);
+		if (entry === undefined) return null;
+		const node = resolveWrapper(entry.value);
+		const supplier = this.#functionEntry(order);
+		const supplierNode = resolveWrapper(supplier?.value);
+		return {
+			moduleID: entry.moduleID,
+			filePath: entry.filePath ?? null,
+			node,
+			content: node ? node.____impl : entry.value,
+			call: supplierNode ? supplierNode.____impl : supplier?.value,
+			callFrom: supplier?.moduleID ?? null,
+			placed: this.#byPlacement(order)
+		};
 	}
 
 	/**
@@ -1273,9 +1392,25 @@ export class OwnershipManager extends ComponentBase {
 					// actual live winner even with an object entry sitting in the stack. Treating that
 					// object entry as "the non-loser to defer to" wrongly re-flagged the function a
 					// loser (#372 review, suppressed finding).
-					existingEntry.isMergeLoss = ArrayMethods.some(
-						stack,
-						(entry) => entry !== existingEntry && !entry.isMergeLoss && typeof entry.value === "function"
+					//
+					// The decision itself is the fresh registration's own — #losesMerge, the function a
+					// fresh add answers "does this entry take the place of what stands at the path, or
+					// go beneath it" with — asked here against what stands: the live entry among the
+					// others. A callable re-land over a kept namespace takes the place (O09), a leaf
+					// re-land over a held leaf or primitive goes beneath, and an A-wins/B-loses stack's
+					// own re-registration stays non-loss because the live scan skips B's loss flag
+					// (#372 review, #2196).
+					existingEntry.isMergeLoss = this.#losesMerge(
+						this.#liveEntry(
+							existingEntry.placed === undefined
+								? filterList(stack, (entry) => entry !== existingEntry)
+								: this.#landedBefore(stack, MapMethods.get(this.#activePlacements, moduleID)?.placed ?? existingEntry.placed, existingEntry)
+						),
+						moduleID,
+						existingEntry.value,
+						source,
+						collisionMode,
+						apiPath
 					);
 				}
 				// skip/warn/error duplicates are defensive/rejected re-touches, not a fresh
@@ -1612,9 +1747,7 @@ export class OwnershipManager extends ComponentBase {
 			} else if (result.action === "restore") {
 				listPush(rolledBack, {
 					apiPath,
-					restoredTo: result.restoreModuleId,
-					restoredOwner: result.restoredOwner,
-					wasCurrent: result.wasCurrent
+					restoredTo: result.restoreModuleId
 				});
 			}
 		}
@@ -1753,31 +1886,21 @@ export class OwnershipManager extends ComponentBase {
 		// If stack empty, delete path entirely
 		if (stack.length === 0) {
 			MapMethods.delete(this.pathToModule, apiPath);
-			return { action: "delete", removedModuleId, restoreModuleId: null, restoredOwner: null, wasCurrent };
+			return { action: "delete", removedModuleId, restoreModuleId: null };
 		}
 
-		// The restored owner — the donor of the restore's impl and its key order: the entry that was live
-		// at the path just before the removed entry's landing displaced it, the live one among what had
-		// landed at or below the removed entry's placement number (#2139). Nothing had landed
-		// before it — the removed entry was the first content there: the live owner among the entries that
-		// remain, which is whose content the path reads either way. Whether the path is restored at all is
-		// the gate's question, not this one's: that is `wasCurrent` above, the answer to "was the removed
-		// module's value the live one here at removal time", read by the api-manager's restore gate.
-		const restoredOwner = this.#liveEntry(this.#landedBefore(stack, removed.placed)) ?? null;
 		// Otherwise, restore to previous owner — skip a stale merge-loss entry so a module that
 		// lost a collision earlier doesn't accidentally resurface as "current" just because
 		// whichever module beat it is the one being removed now (#372).
 		const previous = this.#liveEntry(stack);
 		// Every remaining entry is off the api under a cross-module replace: nothing is live to restore to.
-		if (!previous) return { action: "none", removedModuleId, restoreModuleId: null, restoredOwner: null, wasCurrent };
+		if (!previous) return { action: "none", removedModuleId, restoreModuleId: null };
 		// What comes back is live now, so it holds no loss: the next merge there loses to it.
 		if (wasCurrent) previous.isMergeLoss = false;
 		return {
 			action: "restore",
 			removedModuleId,
-			restoreModuleId: previous.moduleID,
-			restoredOwner: restoredOwner ?? { moduleID: previous.moduleID, value: previous.value, filePath: previous.filePath },
-			wasCurrent
+			restoreModuleId: previous.moduleID
 		};
 	}
 
@@ -1816,6 +1939,25 @@ export class OwnershipManager extends ComponentBase {
 			}
 			MapMethods.delete(this.pathToModule, path);
 		}
+	}
+
+	/**
+	 * Whether a module's record at `apiPath` holds a function or another value the node there does not stand on now
+	 * (#2196): it is put back when what covers it is removed, so the node is not an emptied namespace.
+	 * @param {string} apiPath - The node's path.
+	 * @param {object|null} live - The raw node there.
+	 * @returns {boolean} Whether such a record waits.
+	 * @public
+	 *
+	 * @example
+	 * ownership.holdsCovered("plugins.x", node);
+	 */
+	holdsCovered(apiPath, live) {
+		return ArrayMethods.some(this.getPathHistory(apiPath), (entry) => {
+			const node = resolveWrapper(entry.value);
+			const content = node ? node.____slothletInternal.impl : entry.value;
+			return node !== live && content !== null && content !== undefined && !isPlainContainer(entry.value);
+		});
 	}
 
 	/**
@@ -2073,6 +2215,12 @@ export class OwnershipManager extends ComponentBase {
 		// on the mount's number by endMountPlacement: bumping here would leak a too-high number into the
 		// decisions the open window takes and be erased by the settle anyway (#2196).
 		if (MapMethods.has(this.#activePlacements, entry.moduleID)) return;
+		// The same leak when another module's window is open: the re-landed entry is a bystander being
+		// re-touched while that module lands, not content the window displaced — its re-registration
+		// must not take a counter number above the window's, or the incoming module's own (lower)
+		// number loses to a re-touch that made nothing live (a co-owned leaf re-registered by its
+		// owner's materialization during a merge-replace add) (#2196).
+		if (this.#activePlacements.size > 0) return;
 		if (entry.placed !== undefined) {
 			entry.placed = this.#nextPlacementRank++;
 			// The content stays what a mount placed: the classification survives the re-land (#2196).
@@ -2451,7 +2599,8 @@ export class OwnershipManager extends ComponentBase {
 	 * On a path another module owned, that module stays the owner: the entries that were on the stack
 	 * return to their prior order and merge-loss flags (keeping any value a rebuild refreshed, so a later
 	 * remove of the owner reverts to the reloaded module's current code), and an entry the rebuild added
-	 * goes beneath them. Paths the reloaded modules owned are left as the rebuild registered them.
+	 * goes beneath them in the raw stack the restore writes (#2196). Paths the reloaded modules owned are
+	 * left as the rebuild registered them.
 	 */
 	restoreStacks(snapshot, moduleIDs) {
 		for (const ofEntry of mapEntries(snapshot)) {
@@ -2478,6 +2627,11 @@ export class OwnershipManager extends ComponentBase {
 				if (relanded) entry.relanded = true;
 				else delete entry.relanded;
 			}
+			// Whether an entry the rebuild added takes the place of what stands at the path or goes beneath
+			// it is not this restore's question: the landing decided it, by the same function a fresh add
+			// answers it with (#losesMerge — a taking mode takes the place; a merge takes it where a callable
+			// takes the slot over a kept namespace, O09). A loss-flagged entry is skipped by the live scan
+			// whatever number it carries, and a claim keeps the fresh number its re-land took (#2196).
 			Reflect.apply(
 				ArrayMethods.splice,
 				undefined,
