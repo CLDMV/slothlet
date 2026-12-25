@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T11:16:16-08:00 (1798139776)
+ *	@Last modified time: 2026-12-25T09:04:06-08:00 (1798218246)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,11 +15,14 @@
 
 /**
  * @fileoverview Past the window only the running call's own code settles a read (#2051): the other module's
- * closure after an await (a), code compiled from a string (b), a host function and a package the call runs (c, d),
- * the host's own comparison beside a suspended call (e), a closure run by the load timer (f), and a job the other
- * module queued with a bound built-in (g). Each answers at two levels where the shallow rules have it and is
- * refused past the window; the queued job's shallow read with capture off answers, as a reference with no active
- * caller is not held to its reader there — next's own, and it stays.
+ * closure after an await (a), code compiled from a string and code compiled under an empty name (b), a host
+ * function and a package the call runs (c, d), the host's own comparison beside a suspended call (e), a closure
+ * run by the load timer (f), and a job the other module queued with a bound built-in (g). Each answers at two
+ * levels where the shallow rules have it and is refused past the window; the queued job's shallow read with
+ * capture off answers, as a reference with no active caller is not held to its reader there — next's own, and
+ * it stays. A job the reader awaits (h) runs its walk to the stack's end inside the reader's own flow: the
+ * write, the call and the deep read the walk makes are refused at two levels and past the window, on the async
+ * runtime under every attribution and capture setting, and on the live runtime as the control.
  *
  * The rows run the config only where the answer can differ by it: the past-window refusal is the depth's, so one
  * attribution carries the rows whose answer is a refusal; the hand-off in row a makes both attributions
@@ -30,6 +33,7 @@
  */
 import { describe, it, expect, vi } from "vitest";
 import { isDeepStrictEqual } from "node:util";
+import vm from "node:vm";
 
 // Every row here runs Node's own deep code to the stack's end, and CI runs about four to five times slower than
 // a pod, so the config's 30 s test limit cut real rows off on CI. The limit here is twice the worst row's pod
@@ -62,6 +66,18 @@ describe("past the window only the running call's own code settles a read — li
 			await api.deep.ping();
 			expect(await api.reader.deep.runEvaled(evaled, false)).toBe(true);
 			expect(await api.reader.deep.runEvaled(evaled, true)).toBe(false);
+		} finally {
+			await api.slothlet.shutdown();
+		}
+	});
+
+	it("b: code compiled under an empty name answers at two levels and is refused past the window, capture on", async () => {
+		const api = await build({ mode: "eager", runtime: "live", capture: true });
+		const compiled = vm.runInThisContext("(function(i, b, o){ return i(b, o); })", { filename: "" });
+		try {
+			await api.deep.ping();
+			expect(await api.reader.deep.runEvaled(compiled, false)).toBe(true);
+			expect(await api.reader.deep.runEvaled(compiled, true)).toBe(false);
 		} finally {
 			await api.slothlet.shutdown();
 		}
@@ -186,6 +202,96 @@ describe.each([
 			globalThis[queued.result] = undefined;
 			expect(await api.reader.deep.plantedOneArg(names.queued, true)).toBe("queued");
 			expect(await waitFor(() => globalThis[queued.result])).toBe(false);
+		} finally {
+			await api.other.attack.uproot();
+			await api.slothlet.shutdown();
+		}
+	});
+});
+
+/** The deny on the member each awaited job's walk reaches: the write's, the call's, the read's. */
+const AWAITED_RULES = {
+	w: [{ caller: "other.**", target: "vault.box.v", effect: "deny" }],
+	c: [{ caller: "other.**", target: "vault.get", effect: "deny" }],
+	r: [
+		{ caller: "other.**", target: `vault.d2.${"n.".repeat(2)}leaf`, effect: "deny" },
+		{ caller: "other.**", target: `vault.d400.${"n.".repeat(400)}leaf`, effect: "deny" }
+	]
+};
+
+describe.each([
+	{ mode: "eager", runtime: "async", attribution: "precise", capture: true },
+	{ mode: "lazy", runtime: "async", attribution: "precise", capture: true },
+	{ mode: "eager", runtime: "async", attribution: "fast", capture: true },
+	{ mode: "lazy", runtime: "async", attribution: "fast", capture: true },
+	{ mode: "eager", runtime: "async", attribution: "precise", capture: false },
+	{ mode: "lazy", runtime: "async", attribution: "precise", capture: false },
+	{ mode: "eager", runtime: "async", attribution: "fast", capture: false },
+	{ mode: "lazy", runtime: "async", attribution: "fast", capture: false }
+])(
+	"a job the other module queues and the reader awaits is judged past the window — $mode / $runtime / $attribution / capture $capture",
+	(config) => {
+		it("h: the write the job's walk makes to the denied member does not land, at two levels and past the window", async () => {
+			const api = await build(config, AWAITED_RULES.w);
+			const awaited = await api.other.attack.AWAITED;
+			try {
+				await api.other.attack.plantAwaited();
+				await api.deep.ping();
+				await api.reader.deep.awaitedJob(awaited.job, "w", 2);
+				expect(api.vault.box.v).toBe("orig");
+				await api.reader.deep.awaitedJob(awaited.job, "w", 400);
+				expect(api.vault.box.v).toBe("orig");
+			} finally {
+				await api.other.attack.uproot();
+				await api.slothlet.shutdown();
+			}
+		});
+
+		it("h: the call the job's walk makes of the denied leaf is refused, at two levels and past the window", async () => {
+			const api = await build(config, AWAITED_RULES.c);
+			const awaited = await api.other.attack.AWAITED;
+			try {
+				await api.other.attack.plantAwaited();
+				await api.deep.ping();
+				expect(String(await api.reader.deep.awaitedJob(awaited.job, "c", 2))).not.toContain("SECRET");
+				expect(String(await api.reader.deep.awaitedJob(awaited.job, "c", 400))).not.toContain("SECRET");
+			} finally {
+				await api.other.attack.uproot();
+				await api.slothlet.shutdown();
+			}
+		});
+
+		it("h: the deep read the job's walk makes does not answer, at two levels and past the window", async () => {
+			const api = await build(config, AWAITED_RULES.r);
+			const awaited = await api.other.attack.AWAITED;
+			try {
+				await api.other.attack.plantAwaited();
+				await api.deep.ping();
+				expect(String(await api.reader.deep.awaitedJob(awaited.job, "r", 2))).not.toContain("SECRET");
+				expect(String(await api.reader.deep.awaitedJob(awaited.job, "r", 400))).not.toContain("SECRET");
+			} finally {
+				await api.other.attack.uproot();
+				await api.slothlet.shutdown();
+			}
+		});
+	}
+);
+
+describe("a queued job the reader awaits is judged past the window — live control", () => {
+	it("h: the write, the call and the deep read are refused past the window on the live runtime too", async () => {
+		const api = await build({ mode: "eager", runtime: "live", attribution: "precise", capture: true }, [
+			...AWAITED_RULES.w,
+			...AWAITED_RULES.c,
+			...AWAITED_RULES.r
+		]);
+		const awaited = await api.other.attack.AWAITED;
+		try {
+			await api.other.attack.plantAwaited();
+			await api.deep.ping();
+			await api.reader.deep.awaitedJob(awaited.job, "w", 400);
+			expect(api.vault.box.v).toBe("orig");
+			expect(String(await api.reader.deep.awaitedJob(awaited.job, "c", 400))).not.toContain("SECRET");
+			expect(String(await api.reader.deep.awaitedJob(awaited.job, "r", 400))).not.toContain("SECRET");
 		} finally {
 			await api.other.attack.uproot();
 			await api.slothlet.shutdown();

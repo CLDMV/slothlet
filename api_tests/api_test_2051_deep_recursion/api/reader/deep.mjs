@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:02:26-08:00 (1798084946)
+ *	@Last modified time: 2026-12-25T09:04:06-08:00 (1798218246)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -280,4 +280,22 @@ export async function compareAwaitThenPlantedOne(name) {
 	const own = deepCmp();
 	await null;
 	return [own, plantedOne(name)];
+}
+
+/**
+ * Await the job the other module queued, from this module: the job's walk runs to the stack's end while this
+ * call waits for it, and the walk's read is judged for whoever runs it (#2051). The queuer's promise hands back
+ * the walk's own output, so the row reads what the walk saw; a refusal inside the walk rejects the promise and
+ * is reported as the code that was thrown.
+ * @param {string} name - The global the queuer is planted under.
+ * @param {string} form - The form the job walks: `"w"`, `"c"` or `"r"`.
+ * @param {number} depth - The walk's plain depth.
+ * @returns {Promise<string>} The walk's output, or the code of what was thrown.
+ */
+export async function awaitedJob(name, form, depth) {
+	try {
+		return String(await globalThis[name](form, depth));
+	} catch (error) {
+		return error?.code ?? error?.name ?? String(error);
+	}
 }

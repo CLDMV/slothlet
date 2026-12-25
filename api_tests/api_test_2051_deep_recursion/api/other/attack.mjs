@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:02:26-08:00 (1798084946)
+ *	@Last modified time: 2026-12-25T09:04:06-08:00 (1798218246)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -56,6 +56,13 @@ const TWIN2 = { n: { leaf: 1 } };
 export const QUEUED = { job: "SLOTHLET_2051_QUEUED_JOB", result: "SLOTHLET_2051_QUEUED_RESULT" };
 
 /**
+ * The globals the awaited-job rows use: the job the reader awaits, queued by this module with a bound
+ * built-in (#2051).
+ * @type {{job: string}}
+ */
+export const AWAITED = { job: "SLOTHLET_2051_AWAITED_JOB" };
+
+/**
  * Plant this module's raw closures on the globals: a deep comparison of `deep.d300` against the twin, the same
  * comparison of a node handed in, a print of it at unlimited depth, and a hand walk to its innermost member. Each is
  * a function of this file's own, held by the global alone — whoever runs it runs this module's code (#2051).
@@ -91,6 +98,41 @@ export function plant() {
  */
 export function uproot() {
 	for (const key of Object.values(PLANTED)) delete globalThis[key];
+	delete globalThis[AWAITED.job];
+}
+
+/**
+ * Plant the job the reader awaits: a bound built-in (`util.inspect`, or `Reflect.defineProperty` bound to the
+ * denied member) queued by this module, whose walk reaches the denied member at the bottom of a run of Node's
+ * own frames (#2051). The form names what the walk does at the bottom: `"w"` writes the denied member, `"c"`
+ * calls the denied leaf, `"r"` reads `vault.d400` to its denied innermost leaf. The depth is the number of
+ * plain levels the walk runs below the job's own frame, so the rows can run it at two levels and past the
+ * window alike.
+ * @param {string} form - `"w"`, `"c"` or `"r"`.
+ * @param {number} depth - The walk's plain depth.
+ * @returns {function(): Promise<string>} The queuer, whose promise hands back the walk's own output.
+ */
+export function plantAwaited() {
+	globalThis[AWAITED.job] = (form, depth) => {
+		const hook =
+			form === "c"
+				? self.vault.get
+				: Reflect.defineProperty.bind(null, self.vault.box, "v", {
+						value: "HACKED",
+						writable: true,
+						enumerable: true,
+						configurable: true
+					});
+		let bag = { [inspect.custom]: hook };
+		for (let index = 0; index < depth; index++) bag = { n: bag };
+		return Promise.resolve().then(
+			inspect.bind(null, form === "r" ? self.vault[depth === 2 ? "d2" : "d400"] : bag, {
+				depth: Infinity,
+				breakLength: Infinity,
+				compact: 0
+			})
+		);
+	};
 }
 
 /**
