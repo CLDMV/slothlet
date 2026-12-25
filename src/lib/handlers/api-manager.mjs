@@ -37,6 +37,7 @@
  * });
  */
 import { segmentsOf, UNSAFE_PATH_SEGMENTS } from "#helpers/segments";
+import { frontingContributor, liveFrontingEntries } from "#helpers/fronting-ownership";
 import { translate } from "#i18n";
 import { ComponentBase } from "#factories/component-base";
 import {
@@ -2020,9 +2021,9 @@ export class ApiManager extends ComponentBase {
 				(entry) => inFlight === null || String(entry.moduleID) !== inFlight.moduleID || MapMethods.has(inFlight.prior, at)
 			);
 			if (length < parts.length) {
-				const fronting = filterList(stack, (entry) => entry.frontsUserProxy === true && !entry.isMergeLoss && !entry.shadowedBy);
+				const fronting = liveFrontingEntries(stack);
 				if (fronting.length > 0 && (nearer === false || length === parts.length - 1))
-					return String(fronting[fronting.length - 1].moduleID) === moduleID;
+					return frontingContributor(fronting, this.slothlet.baseModuleID) === moduleID;
 			}
 			// The nearest registered ancestor's answer, recorded and kept.
 			if (stack.length === 0) continue;

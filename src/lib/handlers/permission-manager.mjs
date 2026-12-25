@@ -25,6 +25,7 @@
 import { fileParts, util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { compilePattern, expandBraces } from "#helpers/pattern-matcher";
+import { frontingContributor, liveFrontingEntries } from "#helpers/fronting-ownership";
 import { namesSlothletMember } from "#helpers/slothlet-tree";
 import { translate } from "#i18n";
 import { MODULE_ID_SEPARATOR } from "#handlers/metadata";
@@ -4433,17 +4434,15 @@ export class PermissionManager extends ComponentBase {
 	#liveFronting(ownership, at) {
 		// An entry a merge flagged a loss or a replace shadowed holds a Proxy that is not live at the path, so it
 		// governs nothing, as #currentEntry skips it.
-		return filterList(
-			ownership.getPathHistory?.(at) ?? [],
-			(entry) => entry.frontsUserProxy === true && !entry.isMergeLoss && !entry.shadowedBy
-		);
+		return liveFrontingEntries(ownership.getPathHistory?.(at) ?? []);
 	}
 
 	/**
 	 * The module that contributed the Proxy a node at `at` fronts, or null when no live entry there fronts one (#1627).
-	 * A registration whose definer is a module answers over the base's own, newest first, determinately — the answer
-	 * does not depend on the order the node's registrations landed in (#2195). Where every live fronting
-	 * registration's definer is the base's, the base answers; where no live entry fronts one, null.
+	 * A registration whose definer is a module answers over the base's own, newest first, determinately — the
+	 * module-over-base answer does not depend on the order the node's registrations landed in (#2195); with two
+	 * module definers the newest answers, whose Proxy is the live value. Where every live fronting registration's
+	 * definer is the base's, the base answers; where no live entry fronts one, null.
 	 *
 	 * @param {object} ownership - The ownership registry.
 	 * @param {string} at - The node's api path.
@@ -4451,12 +4450,7 @@ export class PermissionManager extends ComponentBase {
 	 * @private
 	 */
 	#frontingOwner(ownership, at) {
-		const fronting = this.#liveFronting(ownership, at);
-		for (let index = fronting.length - 1; index >= 0; index--) {
-			const moduleID = String(fronting[index].moduleID);
-			if (moduleID !== this.slothlet.baseModuleID) return moduleID;
-		}
-		return fronting.length > 0 ? String(fronting[fronting.length - 1].moduleID) : null;
+		return frontingContributor(this.#liveFronting(ownership, at), this.slothlet.baseModuleID);
 	}
 
 	/**
