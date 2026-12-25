@@ -27,7 +27,9 @@
  * copy (a bound function) holds no `prototype` of its own, and whose `length` and `name` answer as the root's do.
  *
  * Fixture: `api_tests/api_test_closed_self_accessor/api` (`root.mjs` + `probe.mjs`) for the closings; the arrow root of
- * `api_tests/api_test_closed_self_parity/api` for the parity row.
+ * `api_tests/api_test_closed_self_parity/api` for the parity row, where a closed arrow root, with a symbol-keyed
+ * accessor the host defined before the close, is listed, described and compared member by member against the closed
+ * api.
  *
  * @module tests/vitests/suites/permissions/closed-self-accessor-half
  */
