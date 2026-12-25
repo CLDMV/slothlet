@@ -48,11 +48,13 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { segmentsOf } from "#helpers/segments";
 import { identityCeilings } from "#handlers/trusted-root";
 import { isBoxedPrimitive } from "#helpers/clone-context";
+import { tryRead } from "#helpers/described-member";
 import {
 	describeFixedPrototype,
 	holdsOwnPrototypeFixed,
 	holdsPrototypeFixed,
 	holdsSelfPrototypeFixed,
+	isFixedPrototype,
 	refusesPrototypeDefinition,
 	selfFormTarget
 } from "#helpers/fixed-prototype";
@@ -76,7 +78,6 @@ let trustedRootOwn,
 	selfFrameworkView,
 	selfReadAsDefiner,
 	selfView,
-	rootPrototypeDescribed,
 	unwrapSelfView,
 	RUNTIME_CALLABLE_SELVES,
 	RUNTIME_SELVES,
@@ -368,26 +369,30 @@ function runtimeTraps(contextManager, runtime) {
 	 * @param {*} root - The api root the reader reads, or nothing.
 	 * @param {object} target - The target of the trap.
 	 * @param {PropertyKey} prop - The member.
+	 * @param {{value: *, refusal: Error|null}|null} [taken=null] - The reader's read of the `prototype`, where this `self`
+	 *   describes it from that read.
+	 * @param {*} [own] - The reader's own root, which says whether it holds the `prototype` fixed.
 	 * @param {object} [slothlet] - The instance the reader runs in.
-	 * @param {*} [value] - What the reader's `get` of a fixed `prototype` read, which its description holds.
 	 * @returns {PropertyDescriptor|undefined} The description.
 	 */
-	const describeOwn = (root, target, prop, slothlet, value) => {
+	const describeOwn = (root, target, prop, taken = null, own = undefined, slothlet = undefined) => {
 		if (!root) return undefined;
+		const answer = () => {
+			if (taken.refusal !== null) throw taken.refusal;
+			return taken.value;
+		};
+		// Once the target holds the `prototype` fixed, the root is not asked how it holds it: only the reader's read counts.
+		if (taken !== null && holdsPrototypeFixed(target)) return describeFixedPrototype(target, true, answer);
 		let desc = Reflect.getOwnPropertyDescriptor(root, prop);
 		// A function root's `prototype` (writable, not configurable) is described so through a `self` made for one instance:
 		// its target holds it fixed from the first description, as the root's own does (#1656). The value is never read from
-		// the target: it is the one the reader's `get` of the member reads, from the same read (`value`). The `self` the host
+		// the target: it is the one the reader's `get` of the member reads, from the same read (`taken`). The `self` the host
 		// and other code share is never given one, and a class root's `prototype`, which is one value for no two readers, is
 		// described as a class node describes it.
-		if (prop === "prototype" && holdsSelfPrototypeFixed(target)) {
-			const own = slothlet?.boundApi;
-			const given = rootPrototypeDescribed(current(null)?.slothlet, value);
-			const described = describeFixedPrototype(
-				target,
-				desc && "value" in desc ? { __proto__: null, ...desc, value: given } : desc,
-				holdsOwnPrototypeFixed(own)
-			);
+		if (taken !== null) {
+			// Code a file started while it loaded has no instance on its store: the root it reads is the instance's own.
+			const fixed = own === undefined || own === root ? isFixedPrototype(desc) : holdsOwnPrototypeFixed(own);
+			const described = describeFixedPrototype(target, fixed, answer);
 			if (described !== null) return described;
 		}
 		// An accessor is decided for the reader it is handed to (see rootReaderDescriptor): the root's own
@@ -423,56 +428,28 @@ function runtimeTraps(contextManager, runtime) {
 	 * two reads. A read that needs no description builds none: only the caller that answers with one asks for it.
 	 * @param {object} target - The target of the trap.
 	 * @param {boolean} describe - Whether the description is built from the read.
-	 * @returns {{value: *, described: *, denied: SlothletError|null, ctx: object}|null} The value and the description
-	 *   the one read made, and the read's refusal when the reader may not read the member. Null when no reader stands
-	 *   for the read.
+	 * @returns {{value: *, refusal: Error|null, described: *}|null} What the one read answered, or its refusal, and the
+	 *   description. Null when no reader stands for the read.
 	 */
 	const prototypeMember = (target, describe) => {
-		let taken;
-		let denied = null;
+		let taken = null;
 		// A read made as the definer's (a module running as its definer in a flow, or outside any): the value is read
 		// here, in that execution, and the description is built from it in the same one.
 		const { ctx, resolved, read } = asDefiner(
 			"prototype",
 			describe
 				? (definerSelf) => {
-						// The definer's read of the member is that one read: its refusal is the description's answer,
-						// the withheld form, never a throw - as the reader's own read below answers it (#1739).
-						try {
-							taken = definerSelf["prototype"];
-						} catch (error) {
-							if (error?.code !== "PERMISSION_DENIED") throw error;
-							taken = undefined;
-							denied = error;
-						}
-						return describeOwn(current(null)?.self, target, "prototype", current(null)?.slothlet, taken);
+						taken = tryRead(() => definerSelf["prototype"]);
+						return describeOwn(current(null)?.self, target, "prototype", taken, current(null)?.slothlet?.boundApi, current(null)?.slothlet);
 					}
 				: null
 		);
-		if (read)
-			return {
-				// The definer's read answers both: the value is what it read (the callback's own `taken` when it ran —
-				// the description is `described`), and `read.value` when no callback was given, which is the member value.
-				value: describe ? taken : read.value,
-				described: read.value,
-				denied,
-				ctx
-			};
+		if (read) return describe ? { ...taken, described: read.value } : { value: read.value, refusal: null, described: undefined };
 		if (!ctx) return null;
-		try {
-			taken = selfMember("prototype", ctx.self["prototype"], resolved);
-		} catch (error) {
-			// The read is the reader's own: its refusal is thrown for the `get` trap and answered as the withheld form
-			// for the description.
-			if (error?.code !== "PERMISSION_DENIED") throw error;
-			denied = error;
-			taken = undefined;
-		}
+		taken = tryRead(() => selfMember("prototype", ctx.self["prototype"], resolved));
 		return {
-			value: taken,
-			described: describe ? describeOwn(ctx?.self, target, "prototype", ctx?.slothlet, taken) : undefined,
-			denied,
-			ctx
+			...taken,
+			described: describe ? describeOwn(ctx.self, target, "prototype", taken, ctx.slothlet?.boundApi, ctx.slothlet) : undefined
 		};
 	};
 
@@ -488,7 +465,7 @@ function runtimeTraps(contextManager, runtime) {
 					refuseUnknown(prop);
 					throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 				}
-				if (held.denied) throw held.denied;
+				if (held.refusal !== null) throw held.refusal;
 				return held.value;
 			}
 			const got = memberRead(prop);
@@ -523,9 +500,9 @@ function runtimeTraps(contextManager, runtime) {
 				const held = prototypeMember(target, true);
 				return held === null ? undefined : held.described;
 			}
-			const { ctx, read } = asDefiner(prop, () => describeOwn(current(null)?.self, target, prop, current(null)?.slothlet));
+			const { ctx, read } = asDefiner(prop, () => describeOwn(current(null)?.self, target, prop, null, undefined, current(null)?.slothlet));
 			if (read) return read.value;
-			return describeOwn(ctx?.self, target, prop, ctx?.slothlet);
+			return describeOwn(ctx?.self, target, prop, null, undefined, ctx?.slothlet);
 		},
 		// A change to `self` itself follows the rule a top-level `self.X = …` does and lands on the running
 		// instance's api, never on the object behind `self`, which every module of every instance shares (#625).
@@ -783,7 +760,6 @@ export function RuntimeBridgeLayer(Base) {
 					selfFrameworkView = methods.self.frameworkView;
 					selfReadAsDefiner = methods.self.readAsDefiner;
 					selfView = methods.self.view;
-					rootPrototypeDescribed = methods.root.prototypeDescribed;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					RUNTIME_CALLABLE_SELVES = methods.views.RUNTIME_CALLABLE_SELVES;
 					RUNTIME_SELVES = methods.views.RUNTIME_SELVES;

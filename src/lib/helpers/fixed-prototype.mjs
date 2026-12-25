@@ -18,7 +18,8 @@
  * @module @cldmv/slothlet/helpers/fixed-prototype
  * @internal
  */
-import { Reflect, WeakSet, WeakSetMethods } from "#helpers/intrinsics";
+import { Objects, Reflect, WeakSet, WeakSetMethods } from "#helpers/intrinsics";
+import { describeForReader } from "#helpers/described-member";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 checkFrameworkScript();
 
@@ -65,25 +66,23 @@ export function holdsSelfPrototypeFixed(target) {
 }
 
 /**
- * Describe the root's `prototype` fixed, the target taking it first. The target only says that it is fixed: value from `desc`.
+ * A function root's `prototype`, as a function holds it: writable, and neither enumerable nor configurable.
+ * @type {PropertyDescriptor}
+ * @private
+ */
+const FIXED_PROTOTYPE = Objects.freeze({ __proto__: null, writable: true, enumerable: false, configurable: false });
+
+/**
+ * Describe the root's `prototype` fixed, the target taking it first (see {@link describeForReader}).
  * @param {object} target - The form's own target.
- * @param {object|undefined} desc - What the root the reader reads reports, its value as the reader's `get` gives it.
  * @param {boolean} fixed - Whether the instance's own root holds it fixed.
+ * @param {function(): *} read - The reader's read of it, as its `get` gives it.
  * @returns {object|null} The description, or null when the member is described as any other.
  * @internal
  */
-export function describeFixedPrototype(target, desc, fixed) {
-	if (!holdsPrototypeFixed(target)) {
-		if (!fixed || !desc || !Reflect.isExtensible(target)) return null;
-		Reflect.defineProperty(target, "prototype", {
-			__proto__: null,
-			value: undefined,
-			writable: true,
-			enumerable: false,
-			configurable: false
-		});
-	}
-	return { __proto__: null, value: desc?.value, writable: true, enumerable: false, configurable: false };
+export function describeFixedPrototype(target, fixed, read) {
+	if (!holdsPrototypeFixed(target) && !(fixed && Reflect.isExtensible(target))) return null;
+	return describeForReader(target, "prototype", FIXED_PROTOTYPE, read);
 }
 
 /**
