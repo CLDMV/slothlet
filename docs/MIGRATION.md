@@ -359,7 +359,7 @@ A `run()` / `scope()` open across a `restart()` that fails is refused as after `
 ### A member a module creates at runtime is owned by that module
 
 - v3: a member module code created at runtime had no owner of its own; an object or function it created was recorded for the module owning the node it was written on.
-- v4: the module that creates a member (a new key by assignment, `defineProperty`, `Reflect.set`, through a held node, or at the top of `self`) owns it, with what a created object holds. Removing that module removes the member, a scoped removal removes just that member, and a full reload keeps neither. A member placed through a write grant stays part of the subtree it was written into.
+- v4: the module that creates a member (a new key by assignment, `defineProperty`, `Reflect.set`, through a held node, or at the top of `self`) owns it, with what a created object holds. Removing that module removes the member, a scoped removal removes just that member, and a reload keeps both the member and its owner. A member a module creates on another module's node, through a write grant or with the permission system off, is the creating module's as well: its code runs as that module, while the permission system is on the node's module replaces or deletes it only where a rule lets it, and removing the creating module removes it. A key added inside a value another module holds (an array element, a key of a data object) stays part of that value. Modules mounted at the same point share what is under it.
 
 ### Metadata with a cycle through an array is refused
 
