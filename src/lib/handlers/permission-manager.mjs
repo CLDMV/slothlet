@@ -4416,7 +4416,21 @@ export class PermissionManager extends ComponentBase {
 	 * answers the Proxy's contributor at the node as well as its current owner.
 	 */
 	#climbedOwner(ownership, at) {
-		return this.#frontingOwner(ownership, at) ?? ownership.getCurrentOwner(at)?.moduleID ?? null;
+		const fronting = filterList(
+			ownership.getPathHistory?.(at) ?? [],
+			(entry) => entry.frontsUserProxy === true && !entry.isMergeLoss && !entry.shadowedBy
+		);
+		// The #1627 contributor answers the climb, determinately: a fronting registration whose definer is a
+		// module answers over the base's own, whichever landed first, so the answer does not depend on the
+		// order the registrations landed in (#2195). The base's registration answers only where no
+		// contributor stands — where every fronting registration's definer is the base's, the node's
+		// registrations are the base's own, and the base answers.
+		for (let index = fronting.length - 1; index >= 0; index--) {
+			const moduleID = String(fronting[index].moduleID);
+			if (moduleID !== this.slothlet.baseModuleID) return moduleID;
+		}
+		if (fronting.length > 0) return String(fronting[fronting.length - 1].moduleID);
+		return ownership.getCurrentOwner(at)?.moduleID ?? null;
 	}
 
 	/**
