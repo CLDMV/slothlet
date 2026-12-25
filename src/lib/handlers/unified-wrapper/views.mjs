@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T19:29:49-08:00 (1797996589)
+ *	@Last modified time: 2026-12-23T22:51:47-08:00 (1798095107)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -80,6 +80,7 @@ import { internals as callerPinningInternals } from "#helpers/caller-pinning";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
 import { internals as asyncResourceInternals } from "#helpers/async-resource-context";
 import { absorbsFrameworkName, isFrameworkInternal } from "#handlers/framework-internals";
+import { refusedDescription } from "#helpers/described-member";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -3033,23 +3034,25 @@ function selfReadAsDefiner(selfProxy, prop, loadingInstanceID = null, hostFlowIn
 			: (MapMethods.get(RUNTIME_CALLABLE_SELVES, contextManager) ?? selfProxy);
 	// The leaves whose code is further out on the stack ran this code: they have to be allowed as well.
 	const ceiling = checks && definer.callers?.length ? Reflect.apply(combineCeilings, undefined, definer.callers) : null;
-	return {
-		value: readOnBehalf(undefined, () =>
-			contextManager.runInContext(
-				instanceID,
-				() => (use === null ? read[prop] : use(read)),
-				undefined,
-				[],
-				leaf,
-				true,
-				false,
-				ceiling,
-				null,
-				false,
-				true
-			)
+	let made;
+	const given = readOnBehalf(undefined, () =>
+		contextManager.runInContext(
+			instanceID,
+			() => (made = use === null ? read[prop] : use(read)),
+			undefined,
+			[],
+			leaf,
+			true,
+			false,
+			ceiling,
+			null,
+			false,
+			true
 		)
-	};
+	);
+	// The module's code gets what it read, not the host: a call's result that is a prototype is handed the host as the
+	// object itself (#667), which would take the run's view, or a restricted reader's handle, off it here (#1739).
+	return { value: made !== given && knownPrototype(leaf.____slothlet, behindMemberView(made)) !== undefined ? made : given };
 }
 
 /**
@@ -4028,10 +4031,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			// A member the reader may not read is absent from an open view, as it is in a call. A closed view must
 			// describe every member it holds: one it may still change is described with its value withheld, as the
 			// node describes it in a call; only a fixed value, which must be reported as it is, is refused.
-			const held = Reflect.getOwnPropertyDescriptor(shadow, prop);
-			if (Reflect.isExtensible(shadow) && !(held && !held.configurable)) return undefined;
-			if (held && "value" in held && (held.writable || held.configurable)) return { __proto__: null, ...held, value: undefined };
-			throw error;
+			return refusedDescription(shadow, prop, error);
 		}
 	};
 

@@ -122,6 +122,7 @@ import {
 } from "#helpers/intrinsics";
 import { readStack, stackText, unreadError } from "#helpers/stack-read";
 import { fromQueryTag, queryTag } from "#helpers/query-tag";
+import { describeForReader } from "#helpers/described-member";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -1284,13 +1285,20 @@ function closedSelfForm(form, target) {
 	// target's; one it holds writable is the one read through `self`, as the language lets a closed object answer.
 	const describe = (prop, described) => {
 		const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
-		if (!fixed) return described === undefined ? undefined : { __proto__: null, ...described, configurable: true };
-		if (fixed.configurable)
-			return described === undefined
-				? { ...fixed, ...("value" in fixed ? { value: undefined } : {}) }
-				: { __proto__: null, ...described, configurable: true };
-		if (!("value" in fixed) || !fixed.writable) return fixed;
-		return { __proto__: null, ...fixed, value: described && "value" in described ? described.value : undefined };
+		if (!fixed || (fixed.configurable && described !== undefined))
+			return described === undefined ? undefined : { __proto__: null, ...described, configurable: true };
+		return describeForReader(target, prop, fixed, () => {
+			// A description that gives no value does not say whether the reader was refused: for a value the target must report
+			// as it is, the reader's own read of the member does.
+			if (described?.value !== undefined || fixed.writable || fixed.configurable) return described?.value;
+			try {
+				return Reflect.get(form, prop);
+			} catch (error) {
+				// With no call running there is no reader to refuse, and `self` is described as it stands.
+				if (error?.code !== "CONTEXT_NOT_ACTIVE_SELF") throw error;
+				return undefined;
+			}
+		});
 	};
 	return new NativeProxy(target, {
 		get(t, prop) {
