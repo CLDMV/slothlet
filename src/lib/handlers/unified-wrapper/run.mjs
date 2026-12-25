@@ -1672,6 +1672,25 @@ function noteHandedBuiltin(slothlet, value) {
 }
 
 /**
+ * Note the objects a call made through the api hands in, for the run open while it is made (see {@link noteHandedIn}):
+ * a module that keeps or returns one of them reads it back as itself, so a write made through it is the host's own
+ * (#1368), as a call through a run's view already holds its arguments. The usual request shape: the host passes an
+ * object to one module, a second module reads it back through `self` and writes to it — the write reaches the host's
+ * object, as it does outside a run and as plain JavaScript does.
+ * @param {object} slothlet - The instance.
+ * @param {ArrayLike<*>} args - The call's arguments.
+ * @returns {void}
+ * @private
+ */
+function noteHandedArgs(slothlet, args) {
+	const record = runningRecord(slothlet);
+	if (record === null) return;
+	const snap = record.snap;
+	if (snap === null || snap === undefined || snap.closed) return;
+	noteHandedIn(snap, args);
+}
+
+/**
  * Before a run's tree is copied as of the run's start: each built-in object the instance handed out as itself to the
  * run's code (see {@link noteHandedBuiltin}) is taken into the run as it is now, so the run's tree holds what that code
  * changed on it. A built-in the run already has a copy of its own of (one its full-isolation `self` read) keeps that
@@ -8197,6 +8216,7 @@ export function RunLayer(Base) {
 					inRunTree,
 					ownRunTreeArray,
 					markRunTreeHeld,
+					noteHandedArgs,
 					treeHides: runTreeHides,
 					asMaker: runAsMaker,
 					runningLeafOf,
