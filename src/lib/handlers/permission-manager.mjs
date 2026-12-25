@@ -4377,7 +4377,8 @@ export class PermissionManager extends ComponentBase {
 		if (callerOwner === null) return null;
 		const ownership = this.slothlet.handlers.ownership;
 		let owner = ownership.getCurrentOwner(targetPath)?.moduleID ?? null;
-		// A node fronting a module's own Proxy holds the contributor's value whichever module merged onto it last: the
+		// A node fronting a module's own Proxy holds the contributor's value, the contributor's registration
+		// answering over the base's own determinately (#2195): the
 		// contributor reads it as its own, as a write creating a member inside it needs (#1627).
 		if (
 			owner !== null &&
@@ -4411,30 +4412,38 @@ export class PermissionManager extends ComponentBase {
 	 * Unlike {@link ApiManager}#ownsAt's write gate, these climbs keep nearest-ancestor semantics on purpose: when a
 	 * merge of the node placed entries nearer than the fronting node, the climbs below answer that merge's module, so
 	 * the reads and calls the owner grant and the private-member checks decide behave as they did before #1627. Only
-	 * a climb that reaches the fronting node itself is answered with its contributor. The exact-path read in
+	 * a climb that reaches the fronting node itself is answered with its contributor, whose registration answers over
+	 * the base's own determinately (#2195). The exact-path read in
 	 * #registeredOwner skips the fronting check the same way — the node itself keeps its whole stack — and #sharedOwner's
 	 * answers the Proxy's contributor at the node as well as its current owner.
 	 */
 	#climbedOwner(ownership, at) {
-		const fronting = filterList(
+		return this.#frontingOwner(ownership, at) ?? ownership.getCurrentOwner(at)?.moduleID ?? null;
+	}
+
+	/**
+	 * The live fronting registrations at `at`, newest last: entries that front a module's own Proxy, that no replace
+	 * took off the api, and no shadowing holds down. A registry without path history — the unit doubles in
+	 * permission-manager-direct-edges carry `getCurrentOwner` only — has none to answer.
+	 * @param {object} ownership - The ownership registry.
+	 * @param {string} at - The node's api path.
+	 * @returns {ReadonlyArray<object>} The live fronting entries, newest last.
+	 * @private
+	 */
+	#liveFronting(ownership, at) {
+		// An entry a merge flagged a loss or a replace shadowed holds a Proxy that is not live at the path, so it
+		// governs nothing, as #currentEntry skips it.
+		return filterList(
 			ownership.getPathHistory?.(at) ?? [],
 			(entry) => entry.frontsUserProxy === true && !entry.isMergeLoss && !entry.shadowedBy
 		);
-		// The #1627 contributor answers the climb, determinately: a fronting registration whose definer is a
-		// module answers over the base's own, whichever landed first, so the answer does not depend on the
-		// order the registrations landed in (#2195). The base's registration answers only where no
-		// contributor stands — where every fronting registration's definer is the base's, the node's
-		// registrations are the base's own, and the base answers.
-		for (let index = fronting.length - 1; index >= 0; index--) {
-			const moduleID = String(fronting[index].moduleID);
-			if (moduleID !== this.slothlet.baseModuleID) return moduleID;
-		}
-		if (fronting.length > 0) return String(fronting[fronting.length - 1].moduleID);
-		return ownership.getCurrentOwner(at)?.moduleID ?? null;
 	}
 
 	/**
 	 * The module that contributed the Proxy a node at `at` fronts, or null when no live entry there fronts one (#1627).
+	 * A registration whose definer is a module answers over the base's own, newest first, determinately — the answer
+	 * does not depend on the order the node's registrations landed in (#2195). Where every live fronting
+	 * registration's definer is the base's, the base answers; where no live entry fronts one, null.
 	 *
 	 * @param {object} ownership - The ownership registry.
 	 * @param {string} at - The node's api path.
@@ -4442,14 +4451,11 @@ export class PermissionManager extends ComponentBase {
 	 * @private
 	 */
 	#frontingOwner(ownership, at) {
-		// An entry a merge flagged a loss or a replace shadowed holds a Proxy that is not live at the path, so it
-		// governs nothing, as #currentEntry skips it. A registry without path history — the unit doubles in
-		// permission-manager-direct-edges carry `getCurrentOwner` only — has no fronting entries to answer, so it
-		// falls through to the current owner as the climbs did before #1627.
-		const fronting = filterList(
-			ownership.getPathHistory?.(at) ?? [],
-			(entry) => entry.frontsUserProxy === true && !entry.isMergeLoss && !entry.shadowedBy
-		);
+		const fronting = this.#liveFronting(ownership, at);
+		for (let index = fronting.length - 1; index >= 0; index--) {
+			const moduleID = String(fronting[index].moduleID);
+			if (moduleID !== this.slothlet.baseModuleID) return moduleID;
+		}
 		return fronting.length > 0 ? String(fronting[fronting.length - 1].moduleID) : null;
 	}
 
