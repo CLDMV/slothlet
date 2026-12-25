@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T07:14:14-08:00 (1798125254)
+ *	@Last modified time: 2026-12-24T16:53:39-08:00 (1798160019)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1519,8 +1519,9 @@ const ROOT_CLOSED_TARGETS = new WeakMap();
 /**
  * The target a closed `self` holds: the root target's members, each accessor's halves replaced by the descriptions'
  * stand-ins (see {@link rootAccessorHalf}), so the closed form reports the halves every reader is given, and each
- * stand-in decides for the half it stands for by who calls it. One copy per target, taken at the close: the root is
- * closed, so nothing it holds changes after (#827, #1921).
+ * stand-in decides for the half it stands for by who calls it. One copy per target, taken at the close; the closings
+ * the language makes after it — `Object.seal` and `Object.freeze` define every member non-configurable, and a delete
+ * on a closed target — are mirrored onto it (see {@link mirrorClosedSelfTarget}) (#827, #1921).
  * @param {object} slothlet - The instance.
  * @param {object|Function} target - The root proxy's target.
  * @returns {object|Function} The closed self's own target.
