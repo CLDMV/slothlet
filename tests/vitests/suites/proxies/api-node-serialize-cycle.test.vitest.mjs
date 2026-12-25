@@ -858,6 +858,16 @@ describe.each(matrix)(
 			expect(await api.moda.count()).toBe(before);
 		});
 
+		it("lists a getter a deny on its own path's call leaves alone, and runs it for a walk that reads it", async () => {
+			await build([deny("moda.**", "owner.counted.g:call")]);
+			// The call is decided at the holder's own path, so a deny on the getter's own path covers the getter alone:
+			// the member is listed, and what it answers is decided fresh when the walk runs it (#1994).
+			const before = await api.moda.count();
+			expect(await api.moda.keys("owner.counted")).toEqual(["pub", "hidden", "g"]);
+			expect(await api.moda.json("owner.counted")).toBe('{"pub":1,"hidden":"H","g":"G"}');
+			expect(await api.moda.count()).toBe(before + 1);
+		});
+
 		it("leaves a getter of a class's prototype out for a reader the rules refuse the call of its holder", async () => {
 			await build([deny("modb.**", "owner.accInh:call")]);
 			const made = await api.moda.make("accInh");
