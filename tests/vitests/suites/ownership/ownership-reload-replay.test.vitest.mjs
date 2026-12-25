@@ -412,7 +412,6 @@ describe.each(CONFIGS)("$name flows", ({ config, name }) => {
 				};
 				const { actual, fresh } = await flow(config, plan);
 				if (JSON.stringify(actual) !== JSON.stringify(fresh)) {
-					// eslint-disable-next-line no-console
 					console.log(`MISMATCH ${what}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
 					problems.push(what);
 				}
@@ -471,7 +470,6 @@ describe.each(CONFIGS)("$name flows", ({ config, name }) => {
 				? Object.fromEntries(Object.entries(readings).map(([dotted, reading]) => [dotted, `${reading.owner} ${reading.leaf}`]))
 				: readings;
 		if (JSON.stringify(seen(actual)) !== JSON.stringify(seen(fresh))) {
-			// eslint-disable-next-line no-console
 			console.log(`MISMATCH reload by path, ${mode}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
 			problems.push("reload by path");
 		}
@@ -511,14 +509,12 @@ describe.each(CONFIGS)("$name flows", ({ config, name }) => {
 					}
 					compared++;
 					if (JSON.stringify(actual) !== JSON.stringify(fresh)) {
-						// eslint-disable-next-line no-console
 						console.log(`MISMATCH ${what}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
 						problems.push(what);
 					}
 				}
 			}
 		}
-		// eslint-disable-next-line no-console
 		if (skipped.length > 0) console.log(`group 4, ${mode}: left out, no event — ${skipped.join("; ")}`);
 		expect(compared, `group 4, ${mode}: cells compared`).toBeGreaterThan(0);
 		expect(problems, `group 4, ${mode}`).toEqual([]);
@@ -552,7 +548,6 @@ describe.each(CONFIGS)("$name flows", ({ config, name }) => {
 					for (const key of Object.keys(actual))
 						if (JSON.stringify(actual[key]) !== JSON.stringify(fresh[key]))
 							diff.push(`${key}: actual ${JSON.stringify(actual[key])} fresh ${JSON.stringify(fresh[key])}`);
-					// eslint-disable-next-line no-console
 					console.log(`MISMATCH ${what}: ${diff.join(" | ") || "absent keys"}`);
 					problems.push(what);
 				}
@@ -578,7 +573,6 @@ describe.each(CONFIGS)("$name flows", ({ config, name }) => {
 				};
 				const { actual, fresh } = await flow(config, plan);
 				if (JSON.stringify(actual) !== JSON.stringify(fresh)) {
-					// eslint-disable-next-line no-console
 					console.log(`MISMATCH ${what}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
 					problems.push(what);
 				}
