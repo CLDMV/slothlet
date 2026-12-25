@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
+ *	@Last modified time: 2026-12-25T14:50:43-08:00 (1798239043)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2751,11 +2751,14 @@ function selfRootView(slothlet, reader) {
 				if (done && descriptor.configurable === false) {
 					const fixed = describe(prop);
 					if (fixed) {
-						Reflect.defineProperty(
-							own,
-							prop,
-							fixed.configurable ? stoodInDescriptor(slothlet, prop, Reflect.getOwnPropertyDescriptor(root, prop)) : fixed
-						);
+						const held = fixed.configurable ? stoodInDescriptor(slothlet, prop, Reflect.getOwnPropertyDescriptor(root, prop)) : fixed;
+						// The engine checks the definition against what the target holds: the halves it named are the definer's own
+						// and are held as named, and one it did not name stays stood in.
+						if (!("value" in held)) {
+							if ("get" in descriptor) held.get = descriptor.get;
+							if ("set" in descriptor) held.set = descriptor.set;
+						}
+						Reflect.defineProperty(own, prop, held);
 					}
 				}
 				return done;
