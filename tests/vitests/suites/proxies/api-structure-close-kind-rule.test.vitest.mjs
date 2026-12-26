@@ -138,6 +138,17 @@ describe.each(CONFIGS)("the kind of a path is the one its writers recorded ($mod
 			expect(() => Object.freeze(api.cfg)).toThrow(REFUSED);
 		});
 
+		it("a function both of two merged modules supplied is still structure after the first one is removed", async () => {
+			await load();
+			await api.slothlet.api.add("m", resolve(BASE, "ns"), { id: "first" });
+			await api.slothlet.api.add("m", resolve(BASE, "ns"), { id: "second", collision: { mode: "merge" } });
+			expect(await api.slothlet.api.remove("first")).toBe(true);
+			expect(await api.m.one.first()).toBe("first");
+			expect(() => Object.freeze(api.m.one.first)).toThrow(REFUSED);
+			expect(Object.isExtensible(api.m.one.first)).toBe(true);
+			expect(() => Object.freeze(api.m.one)).toThrow(REFUSED);
+		});
+
 		it("the remove of a merged module leaves the kind of the entries that remain", async () => {
 			await load();
 			await api.slothlet.api.add("cfg", resolve(BASE, "ns"), { id: "m" });
