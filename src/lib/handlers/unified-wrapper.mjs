@@ -921,6 +921,16 @@ function pendingRunWriteRecord(node, prop) {
 }
 
 /**
+ * Forwards to the Run layer's `pendingRunOpeningDescriptor`: this file hands it out (see {@link internals}) before
+ * the chain may exist.
+ * @returns {object|null|undefined} What it returns.
+ * @internal
+ */
+function pendingRunOpeningDescriptor(node, prop, member) {
+	return M.run.pendingRunOpeningDescriptor(node, prop, member);
+}
+
+/**
  * Forwards to the Run layer's `nodeVersion`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2361,6 +2371,7 @@ export function internals(consumer) {
 				selfModuleReader,
 				takeRunWrite,
 				pendingRunWriteRecord,
+				pendingRunOpeningDescriptor,
 				asFrameworkOp,
 				asRunView,
 				asInstance,

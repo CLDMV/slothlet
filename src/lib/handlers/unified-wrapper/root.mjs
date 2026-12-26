@@ -88,6 +88,7 @@ let trustedRootOwn,
 	rootViewWriter,
 	takeRunWrite,
 	pendingRunWriteRecord,
+	pendingRunOpeningDescriptor,
 	hostOnInstance,
 	hostChange,
 	hostFront,
@@ -1297,16 +1298,26 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// what the member can take, not by its writability, as a definition on a plain object is — the checks above
 	// answer it, and the record keeps what they let through.
 	const recordWritable = op === "set" ? pendingRunWriteRecord(slothlet.boundApi, prop) : undefined;
+	// Read before takeRunWrite clears the pending (see the record's decision above).
+	const runOpening = op === "set" ? pendingRunOpeningDescriptor(slothlet.boundApi, prop, prop) : undefined;
 	const runSink = takeRunWrite(slothlet.boundApi, prop);
 	if (runSink !== null) {
 		if (op === "set") {
 			if (recordWritable === false) return false;
 			if (recordWritable !== true) {
 				const apiObject = slothlet.api;
-				const held = apiObject == null ? undefined : Reflect.getOwnPropertyDescriptor(apiObject, prop);
+				// What the run started on decides before what the instance holds now: a change made outside after the run
+				// opened refuses no write of the run's the record has nothing for (#1601).
+				const held =
+					runOpening !== undefined ? runOpening : apiObject == null ? undefined : Reflect.getOwnPropertyDescriptor(apiObject, prop);
+				// Null is a member the run's opening held nothing of (#1601): no descriptor refuses the write, and a new
+				// key takes only where the root takes one, as the opening left it.
 				const refused =
-					(held !== undefined && ("value" in held ? !held.writable : held.set === undefined)) ||
-					(held === undefined && apiObject != null && !Reflect.isExtensible(apiObject) && !Objects.hasOwn(apiObject, prop));
+					(held !== undefined && held !== null && ("value" in held ? !held.writable : held.set === undefined)) ||
+					((held === undefined || held === null) &&
+						apiObject != null &&
+						!Reflect.isExtensible(apiObject) &&
+						!Objects.hasOwn(apiObject, prop));
 				if (refused) return false;
 			}
 		}
@@ -2306,6 +2317,7 @@ export function RootLayer(Base) {
 					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
 					takeRunWrite = methods.run.takeRunWrite;
 					pendingRunWriteRecord = methods.run.pendingRunWriteRecord;
+					pendingRunOpeningDescriptor = methods.run.pendingRunOpeningDescriptor;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
 					hostFront = methods.run.hostFront;
