@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T22:44:27-08:00 (1795934667)
+ *	@Last modified time: 2026-12-23T20:54:33-08:00 (1798088073)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -289,12 +289,14 @@ export class ModuleManager extends ComponentBase {
 	 *
 	 * @param {string|DiscoverResult} nameOrResult
 	 * @param {AddModuleOptions} [options]
+	 * @param {number} [mountRank] - The mount rank the mount's caller took at its own entry, before its
+	 *   first await; taken at the add itself when none was handed in (#2139).
 	 * @returns {Promise<MountResult>}
 	 * @throws {SlothletError} `MODULE_PACKAGE_NOT_FOUND` when a name cannot be resolved.
 	 * @throws {SlothletError} `INVALID_ARGUMENT` when `nameOrResult` is an object this instance's discover() did not return.
 	 * @throws {SlothletError} `MODULE_MOUNT_COLLISION` when the exact mountPath is already occupied and `collisionMode` is `"error"`.
 	 */
-	async addModule(nameOrResult, options = {}, writer = selfModuleReader(this.slothlet)) {
+	async addModule(nameOrResult, options = {}, writer = selfModuleReader(this.slothlet), mountRank) {
 		assertOptionKeys(options, "slothlet.api.modules.add.one", "slothlet.api.modules.add");
 		const collisionMode = collisionModeOf(options);
 		const discoverResult = await this.#resolveToDiscoverResult(nameOrResult, options);
@@ -303,7 +305,7 @@ export class ModuleManager extends ComponentBase {
 		// (a single DiscoverResult cannot be "multiple versions of itself").
 		// Callers that want multi-version mounting use addModules with the
 		// resolved DiscoverResult[] of every version.
-		const mountResult = await this.#mountSingle(discoverResult, collisionMode, null, writer);
+		const mountResult = await this.#mountSingle(discoverResult, collisionMode, null, writer, mountRank);
 		// Reinstall routine stacks for the just-mounted module (#362) — see the fuller rationale on the
 		// identical call in addModules(). addModule() has its own single-item mount path (not routed
 		// through addModules()), so it needs its own rebuildStacks() call; without it a module mounted
@@ -342,6 +344,11 @@ export class ModuleManager extends ComponentBase {
 			});
 		}
 
+		// The mount ranks are taken here, in list order, before the first await: each module of the
+		// batch holds the number its position gives it, whoever's build lands first (#2139). Taken
+		// after the awaits instead, a later item could arm before an earlier one and take the smaller
+		// number.
+		const mountRanks = mapList(items, () => this.slothlet.handlers.ownership?.takeMountRank?.());
 		// Resolve all items to DiscoverResults up front so name lookups happen
 		// once. Cache misses surface as MODULE_PACKAGE_NOT_FOUND now, before
 		// any mount runs — easier to roll back nothing than something.
@@ -361,9 +368,9 @@ export class ModuleManager extends ComponentBase {
 		await this.#emit("modules:mount-start", { items, options });
 		let outcome;
 		if (concurrency === 1) {
-			outcome = await this.#mountSerial(resolved, collisionMode, onFailure, versionConfigs, writer);
+			outcome = await this.#mountSerial(resolved, collisionMode, onFailure, versionConfigs, writer, mountRanks);
 		} else {
-			outcome = await this.#mountParallel(resolved, collisionMode, onFailure, concurrency, versionConfigs, writer);
+			outcome = await this.#mountParallel(resolved, collisionMode, onFailure, concurrency, versionConfigs, writer, mountRanks);
 		}
 		// Reinstall routine stacks for whatever just mounted (#362). Every other post-load mount path
 		// that composes a component onto the live tree — `api.slothlet.api.add()` (see api_builder's
@@ -483,10 +490,11 @@ export class ModuleManager extends ComponentBase {
 	 * @param {DiscoverResult} discoverResult
 	 * @param {string} collisionMode
 	 * @param {{version: string, default: boolean}|null} versionConfig - When non-null, mount under the versioned prefix per G7 multi-version handling.
+	 * @param {number} [mountRank] - The mount rank the mount's caller took at its own entry; taken at the add when none was handed in (#2139).
 	 * @returns {Promise<MountResult>}
 	 * @private
 	 */
-	async #mountSingle(discoverResult, collisionMode, versionConfig, writer) {
+	async #mountSingle(discoverResult, collisionMode, versionConfig, writer, mountRank) {
 		const mountPathDotted = ArrayMethods.join(discoverResult.mount, ".");
 		const effectiveMountPath = versionConfig?.version ? `${versionConfig.version}.${mountPathDotted}` : mountPathDotted;
 
@@ -546,7 +554,8 @@ export class ModuleManager extends ComponentBase {
 				[MODULE_MANIFEST]: discoverResult.manifest
 			},
 			versionConfig: versionConfig ?? null,
-			writer
+			writer,
+			mountRank
 		});
 
 		// #407: register the module's own manifest-declared rules at the "manifest" precedence layer,
@@ -689,16 +698,24 @@ export class ModuleManager extends ComponentBase {
 	 * @param {DiscoverResult[]} resolved
 	 * @param {string} collisionMode
 	 * @param {"throw"|"rollback"|"best-effort"} onFailure
+	 * @param {number[]} [mountRanks] - One mount rank per item, taken in list order at the batch's
+	 *   entry (#2139); handed to each mount so its number is the position it was listed at.
 	 * @returns {Promise<MountResult[] | {mounted: MountResult[], failed: FailureEntry[]}>}
 	 * @private
 	 */
-	async #mountSerial(resolved, collisionMode, onFailure, versionConfigs, writer) {
+	async #mountSerial(resolved, collisionMode, onFailure, versionConfigs, writer, mountRanks) {
 		const mounted = [];
 		const failed = [];
 		for (let i = 0; i < resolved.length; i++) {
 			const item = resolved[i];
 			try {
-				const mountResult = await this.#mountSingle(item, collisionMode, MapMethods.get(versionConfigs, i) ?? null, writer);
+				const mountResult = await this.#mountSingle(
+					item,
+					collisionMode,
+					MapMethods.get(versionConfigs, i) ?? null,
+					writer,
+					mountRanks?.[i]
+				);
 				listPush(mounted, mountResult);
 			} catch (err) {
 				if (onFailure === "throw") {
@@ -726,10 +743,12 @@ export class ModuleManager extends ComponentBase {
 	 * @param {string} collisionMode
 	 * @param {"throw"|"rollback"|"best-effort"} onFailure
 	 * @param {number} concurrency
+	 * @param {number[]} [mountRanks] - One mount rank per item, taken in list order at the batch's
+	 *   entry (#2139); handed to each mount so its number is the position it was listed at.
 	 * @returns {Promise<MountResult[] | {mounted: MountResult[], failed: FailureEntry[]}>}
 	 * @private
 	 */
-	async #mountParallel(resolved, collisionMode, onFailure, concurrency, versionConfigs, writer) {
+	async #mountParallel(resolved, collisionMode, onFailure, concurrency, versionConfigs, writer, mountRanks) {
 		const mounted = [];
 		const failed = [];
 		let firstError = null;
@@ -742,7 +761,13 @@ export class ModuleManager extends ComponentBase {
 				if (i >= resolved.length) return;
 				const item = resolved[i];
 				try {
-					const mountResult = await this.#mountSingle(item, collisionMode, MapMethods.get(versionConfigs, i) ?? null, writer);
+					const mountResult = await this.#mountSingle(
+						item,
+						collisionMode,
+						MapMethods.get(versionConfigs, i) ?? null,
+						writer,
+						mountRanks?.[i]
+					);
 					listPush(mounted, mountResult);
 				} catch (err) {
 					if (onFailure === "best-effort") {
