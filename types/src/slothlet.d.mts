@@ -143,8 +143,8 @@ export type SlothletOptions = {
      */
     override?: boolean | undefined;
     /**
-     * - Enable or disable runtime mutation surfaces.
-     * Object with boolean keys: `add`, `remove`, `reload` (`api.slothlet.api.*`), `permissions` (`api.slothlet.permissions.*` rule changes) and `events` (`api.slothlet.event.rules.*`), all default `true`.
+     * - Enable or disable runtime mutation surfaces. `freeze: true` (experimental, off by default, read once when the instance is created) allows freezing, sealing and closing the api itself.
+     * Object with boolean keys: `add`, `remove`, `reload` (`api.slothlet.api.*`), `permissions` (`api.slothlet.permissions.*` rule changes), `events` (`api.slothlet.event.rules.*`) and `freeze` (the api's own structure), all default `true` except `freeze`.
      */
     mutations?: object | undefined;
     /**
