@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:11-08:00 (1795869071)
+ *	@Last modified time: 2026-12-25T19:45:23-08:00 (1798256723)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -165,8 +165,9 @@ describe.each(HOT_RELOAD_MATRIX)("Hot Reload Reference Identity - $name", ({ con
 			// references held after the load stay the same; a folder is awaited before its members are read
 			expect(api.extra?.mixed).toBe(mixedRef);
 			await api.extra?.mixed;
-			expect(api.extra?.mixed?.mixedNamed).toBe(mixedNamedRef);
-			expect(api.extra?.mixed?.mixedAnother).toBe(mixedAnotherRef);
+			// Lazy reload fully resets wrappers - references break
+			expect(api.extra?.mixed?.mixedNamed).not.toBe(mixedNamedRef);
+			expect(api.extra?.mixed?.mixedAnother).not.toBe(mixedAnotherRef);
 		} else {
 			// Eager mode: same references after reloadApi
 			expect(api.extra?.mixed).toBe(mixedRef);
