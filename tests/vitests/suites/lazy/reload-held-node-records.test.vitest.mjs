@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T00:00:00-08:00 (1797840000)
+ *	@Last modified time: 2026-12-25T19:48:26-08:00 (1798256906)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -156,3 +156,30 @@ process.exit(0);
 		expect(run.stdout).toBe("settled");
 	});
 });
+
+describe.each(RUNTIMES)(
+	"a removal keeps what a held member answers and a self-named folder keeps its own module's exports (#1446) - lazy %s",
+	(runtime) => {
+		let api = null;
+		let root = null;
+
+		afterEach(async () => {
+			if (api) await api.shutdown();
+			api = null;
+			if (root) rmSync(root, { recursive: true, force: true });
+			root = null;
+		});
+
+		it("a reference held to a loaded folder's file is the node a read gives after a reload of the folder, without awaiting the held one first", async () => {
+			root = makeTestTmpDirSync("reload-held-node-records");
+			writeLayout(root, LAYOUTS.multi, "v1", false);
+			api = await slothlet({ base: root, mode: "lazy", runtime, silent: true });
+			const held = await reach(api, LAYOUTS.multi.segments);
+			expect(await held.f()).toBe("v1");
+			await api.slothlet.api.reload(LAYOUTS.multi.folder);
+			const read = api.ns.a;
+			await read;
+			expect(await api.ns.a).toBe(held);
+		});
+	}
+);
