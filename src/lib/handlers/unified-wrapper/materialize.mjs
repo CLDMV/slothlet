@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,7 +33,7 @@ import {
 	holdMember
 } from "#helpers/composition";
 import { ownThen } from "#helpers/promise-context";
-import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
+import { dropMember, isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import {
 	ArrayMethods,
 	Arrays,
@@ -841,6 +841,9 @@ function replayWrites(node, ops) {
  */
 function repointTree(top, topValue = top, afterLoad = false, carry = true, from = 0) {
 	if (keepsItsObject(topValue, top)) return false;
+	// The removals made from here on are the ones that can take the node (see ApiManager#tookPath). Noted before the node
+	// is left to finish a load, and kept by a later re-point.
+	top.____slothletInternal.repointedSeq ??= top.____slothlet._removalSeq;
 	// A node still loading is left alone while it does (#1486): the changes queued on it replay on it when its load ends, and
 	// the re-point follows then, so the refusals they leave stand and a reference held to the node follows the successor.
 	if (!afterLoad && top.____slothletInternal.state?.inFlight === true) {
@@ -875,6 +878,7 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 			SetMethods.add(seen, child);
 			// A node that keeps its object keeps what hangs below it too: nothing of that subtree is re-pointed.
 			if (keepsItsObject(descriptor.value, child)) continue;
+			child.____slothletInternal.repointedSeq ??= child.____slothlet._removalSeq;
 			// A node below that is still loading is re-pointed once its own load ends, as the top would be (#1486).
 			if (child.____slothletInternal.state?.inFlight === true) {
 				child.____slothletInternal.repointAfterLoad = repointWhenLoaded(child, descriptor.value);
@@ -2379,13 +2383,7 @@ export function MaterializeLayer(Base) {
 					if (isFrameworkReservedKey(key)) {
 						continue;
 					}
-					const descriptor = Objects.getOwnPropertyDescriptor(this, key);
-					// Adoption defines every child configurable. One that isn't is left in place rather than throwing; the suite
-					// invalidates no node holding one.
-					/* v8 ignore else */
-					if (descriptor?.configurable) {
-						delete this[key];
-					}
+					dropMember(this, key);
 				}
 			}
 
