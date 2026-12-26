@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T03:51:39-08:00 (1797940299)
+ *	@Last modified time: 2026-12-25T22:13:24-08:00 (1798265604)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2307,6 +2307,11 @@ export function WaitingLayer(Base) {
 									constructorName: current?.constructor?.name
 								});
 								if (!current) {
+									// A member read off a removed node's absent member throws the way plain JavaScript
+									// reads a member off undefined (#1452), instead of the race-condition answers below.
+									if (lastWrapper?.____slothletInternal?.removed === true) {
+										throw new TypeError(`Cannot read properties of undefined (reading '${String(prop)}')`);
+									}
 									// PRIORITY 1: If the chain involves ANY symbol access (like util.inspect.custom), silently return undefined
 									// Check the entire propChain, not just what we've iterated so far
 									// This prevents errors during Node.js inspection operations, regardless of wrapper state
@@ -2382,6 +2387,15 @@ export function WaitingLayer(Base) {
 								/* v8 ignore else */
 								if (currentWrapper) {
 									lastWrapper = currentWrapper; // Track the wrapper we're accessing
+									// A removed node's members are absent, as eager's removed node's are (#1452): the
+									// member read answers undefined, and a member read off that undefined throws the
+									// way plain JavaScript reads off undefined.
+									if (currentWrapper.____slothletInternal.removed === true) {
+										lastObject = current;
+										lastImplNode = null;
+										current = undefined;
+										continue;
+									}
 									const isInternal = isFrameworkReservedKey(prop);
 									// Own members only — see the type-walk note: `in` would reach the wrapper prototype's
 									// private methods, which the exact reserved set deliberately does not name.
