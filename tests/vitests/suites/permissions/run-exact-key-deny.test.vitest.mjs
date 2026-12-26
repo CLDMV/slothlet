@@ -538,6 +538,136 @@ describe.each([
 		});
 	});
 
+	/** How the function the host stored gets its holder taken off the api. */
+	const FUNCTION_HOLDERS = {
+		"a folder of an added module, deleted": (root) => delete root.ex,
+		"a file of an added module, deleted": (root) => delete root.ex.ext2,
+		"the function itself, deleted": (root) => delete root.ex.ext2.f,
+		"a folder of an added module, removed by path": (_root, api) => api.slothlet.api.remove("ex")
+	};
+
+	/**
+	 * What `other` makes of the object a function it kept holds: reads, the listing, a write, a new member and a delete.
+	 * @param {object} reader - The api, or a run's view, whose `other` is asked.
+	 * @returns {Promise<object>} The answers by name.
+	 */
+	async function observeKept(reader) {
+		return {
+			read: await reader.other.keptRead("k"),
+			list: await reader.other.keptList(),
+			write: await reader.other.keptWrite("k", 2),
+			newMember: await reader.other.keptWrite("n", 9),
+			remove: await reader.other.keptRemove("deep.x"),
+			after: await reader.other.keptRead("k")
+		};
+	}
+
+	/**
+	 * Store a function with an object on it, have `other` keep the object, take the holder off the api and ask about the
+	 * kept object, before the take as after it.
+	 * @param {string|null} target - The target the deny is for, or null for no rule.
+	 * @param {Function} take - How the holder is taken off, given the api root and the api.
+	 * @param {string} place - One of {@link PLACES}.
+	 * @returns {Promise<object>} The answers before the take and after it.
+	 */
+	async function functionScenario(target, take, place) {
+		await load(target);
+		const act = async (root) => {
+			const f = function () {
+				return 1;
+			};
+			f.box = KEPT_VALUE();
+			root.ex.ext2.f = f;
+			await root.other.keep("ex.ext2.f.box");
+			return { before: await observeKept(root) };
+		};
+		const run = async (body) => {
+			if (place === "wholly in a run") {
+				return api.slothlet.context.run.self({}, async (view) => {
+					const kept = await body(view);
+					await take(view, api);
+					return { ...kept, after: await observeKept(view) };
+				});
+			}
+			const kept = await body(api);
+			await take(api, api);
+			if (place === "read in a run")
+				return api.slothlet.context.run.self({}, async (view) => ({ ...kept, after: await observeKept(view) }));
+			return { ...kept, after: await observeKept(api) };
+		};
+		return run(act);
+	}
+
+	describe.each(Object.keys(FUNCTION_HOLDERS))("a kept object a function holds, %s", (name) => {
+		it.each(PLACES)("an exact deny on the function's path answers as with no rule, %s", async (place) => {
+			const denied = await functionScenario("ex.ext2.f", FUNCTION_HOLDERS[name], place);
+			expect(denied).toEqual(await functionScenario(null, FUNCTION_HOLDERS[name], place));
+		});
+	});
+
+	/**
+	 * Store a plain object with an object on it where the function stood, have `other` keep the object and ask about the
+	 * kept object, before the take as after it. An exact deny on the object's own path covers what is kept from inside it
+	 * before and after, where the deny on a function's path covers neither.
+	 * @param {Function} take - How the holder is taken off, given the api root and the api.
+	 * @param {string} place - One of {@link PLACES}.
+	 * @returns {Promise<object>} The answers before the take and after it.
+	 */
+	async function objectScenario(take, place) {
+		await load("ex.ext2.o");
+		const act = async (root) => {
+			const o = {};
+			o.box = KEPT_VALUE();
+			root.ex.ext2.o = o;
+			await root.other.keep("ex.ext2.o.box");
+			return { before: await observeKept(root) };
+		};
+		const run = async (body) => {
+			if (place === "wholly in a run") {
+				return api.slothlet.context.run.self({}, async (view) => {
+					const kept = await body(view);
+					await take(view, api);
+					return { ...kept, after: await observeKept(view) };
+				});
+			}
+			const kept = await body(api);
+			await take(api, api);
+			if (place === "read in a run")
+				return api.slothlet.context.run.self({}, async (view) => ({ ...kept, after: await observeKept(view) }));
+			return { ...kept, after: await observeKept(api) };
+		};
+		return run(act);
+	}
+
+	const REFUSED = {
+		read: "PERMISSION_DENIED",
+		list: [],
+		write: "PERMISSION_DENIED",
+		newMember: "PERMISSION_DENIED",
+		remove: "PERMISSION_DENIED",
+		after: "PERMISSION_DENIED"
+	};
+
+	it.each(["outside a run", "read in a run"])(
+		"a plain object where the function stood keeps the deny covering what is kept from inside it, %s",
+		async (place) => {
+			const seen = await objectScenario((root) => delete root.ex.ext2.o, place);
+			expect(seen.before).toEqual(REFUSED);
+			expect(seen.after).toEqual(REFUSED);
+		}
+	);
+
+	it("an exact deny on a file whose export has the file's own name does not cover what was stored in the export", async () => {
+		const run = async (target) => {
+			await load(target);
+			api.same.config.extra = KEPT_VALUE();
+			await api.other.keep("same.config.extra");
+			delete api.same;
+			return askKept(api);
+		};
+		expect(await run("same")).toEqual(await run(null));
+	});
+
 	it("the kept object of a deleted folder is read, listed and written", async () => {
 		expect(await scenario("ex", "a folder of an added module, deleted", "outside a run")).toEqual({
 			read: 1,

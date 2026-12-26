@@ -178,3 +178,20 @@ export function keptWrite(dotted, value) {
 		return error?.code ?? error?.name ?? String(error);
 	}
 }
+
+/**
+ * Delete the member at a dotted path below the kept object, and answer "ok" or the code of the error the deletion threw.
+ * @param {string} dotted - The path below the object.
+ * @returns {string} "ok", or the code of the error.
+ */
+export function keptRemove(dotted) {
+	try {
+		const names = dotted.split(".");
+		const last = names.pop();
+		let at = kept;
+		for (const key of names) at = at[key];
+		return delete at[last] ? "ok" : "refused";
+	} catch (error) {
+		return error?.code ?? error?.name ?? String(error);
+	}
+}
