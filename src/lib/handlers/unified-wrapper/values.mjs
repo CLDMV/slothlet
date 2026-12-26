@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:35:53-08:00 (1798248953)
+ *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3155,7 +3155,7 @@ function isRestartStale(wrapper) {
 	// A node a reload re-pointed forwards to the node at its path in whatever tree reads it (#1302): its epoch reads
 	// below every live one, and no tree copy answers for it — the flag is what the copy-epoch checks read, since a
 	// run's first tree copy is epoch -1 as well.
-	if (internal.repointed === true) return internal.removed !== true;
+	if (internal.repointed === true) return true;
 	// While copies hold trees of their own (#876), a node answers for the tree of the code reading it: the reading
 	// code's tree is the one whose epoch it reads, so a node of any other tree forwards to the node at its path there.
 	if (slothlet._treeCopies !== 0) {

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:15:23-08:00 (1798049723)
+ *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -222,6 +222,18 @@ export function dataMemberOf(owner, key) {
 	const descriptor = Objects.getOwnPropertyDescriptor(owner, key);
 	if (!descriptor) return owner[key];
 	return Objects.hasOwn(descriptor, "value") ? descriptor.value : undefined;
+}
+
+/**
+ * Take a member off a node that is going away. A member defined non-configurable can't be deleted and stays where it is,
+ * so the removal or invalidation under way carries on.
+ * @param {object} owner - The node's wrapper.
+ * @param {string|symbol} key - The member's key.
+ * @returns {void}
+ * @internal
+ */
+export function dropMember(owner, key) {
+	if (Objects.getOwnPropertyDescriptor(owner, key)?.configurable === true) delete owner[key];
 }
 
 /**

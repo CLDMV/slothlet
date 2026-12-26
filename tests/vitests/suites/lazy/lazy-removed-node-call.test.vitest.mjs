@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:35:53-08:00 (1798248953)
+ *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,7 +23,8 @@
  * write held by reference dies with what was removed, as a function or a node taken before the removal does: calling a
  * member throws a `TypeError` and its data reads `undefined`, in eager and in lazy mode, with or without a reload in
  * between, and also after something is added and written at the same path again (#625). A node stored under the removed
- * folder from another place is not part of it and stays whole.
+ * folder from another place is not part of it and stays whole. A held node whose path another module is laid over is not
+ * removed, and a removal made inside a run is the run's own: the instance's held nodes keep answering.
  * @module tests/vitests/suites/lazy/lazy-removed-node-call
  */
 
@@ -35,6 +36,7 @@ import slothlet from "@cldmv/slothlet";
 const ROOT = path.join(process.cwd(), "tmp", "lazy-removed-node-call");
 const BASE = path.join(ROOT, "base");
 const ADD = path.join(ROOT, "add");
+const OVER = path.join(ROOT, "over");
 
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
@@ -43,6 +45,8 @@ beforeAll(() => {
 	writeFileSync(path.join(BASE, "d1", "d2", "leaf.mjs"), `export function f() {\n\treturn "leaf";\n}\n`);
 	writeFileSync(path.join(BASE, "d1", "d2", "d3", "deep.mjs"), `export function deep() {\n\treturn "deep";\n}\n`);
 	writeFileSync(path.join(ADD, "sub", "x.mjs"), `export function x() {\n\treturn "x";\n}\n`);
+	mkdirSync(OVER, { recursive: true });
+	writeFileSync(path.join(OVER, "leaf.mjs"), `export function f() {\n\treturn "over";\n}\n`);
 });
 
 afterAll(() => {
@@ -82,17 +86,18 @@ async function heldAnswers(held, fn) {
 
 /**
  * Boot an instance for a case, run it, and shut the instance down.
- * @param {{mode: string, runtime: string, perms: boolean}} options - The configuration.
+ * @param {{mode: string, runtime: string, perms: boolean, override?: boolean}} options - The configuration; `override`
+ * lets `api.add` choose its own collision mode.
  * @param {function(object): Promise<void>} run - The case.
  * @returns {Promise<void>}
  */
-async function withApi({ mode, runtime, perms }, run) {
+async function withApi({ mode, runtime, perms, override = false }, run) {
 	const api = await slothlet({
 		base: BASE,
 		mode,
 		runtime,
 		silent: true,
-		api: { mutations: { add: true, remove: true, reload: true } },
+		api: { mutations: { add: true, remove: true, reload: true }, ...(override ? { collision: { override: true } } : {}) },
 		...(perms ? { permissions: { mode: "on" } } : {})
 	});
 	try {
@@ -208,4 +213,90 @@ describe.each(configs)("a node stored under a removed folder from another place 
 			});
 		});
 	}
+});
+
+describe.each(configs)("a held node another module covers is not removed (#1528) $name", ({ mode, runtime }) => {
+	for (const collision of ["force", "replace", "merge-replace"]) {
+		for (const reload of ["d1.d2", "d1", null]) {
+			it(`keeps answering while covered and after the cover is removed (${collision}, reload ${reload})`, async () => {
+				await withApi({ mode, runtime, perms: false, override: true }, async (api) => {
+					await api.d1.d2.leaf.f();
+					const held = api.d1.d2.leaf;
+					if (reload) await api.slothlet.api.reload(reload);
+					const options = { collision: collision === "force" ? { force: true } : { mode: collision } };
+					await api.slothlet.api.add("d1.d2", OVER, { id: "over", ...options });
+					expect(await answered(() => held.f())).not.toBe("ERR:TypeError");
+					await api.slothlet.api.remove("over");
+					expect(await answered(() => held.f())).toBe("leaf");
+				});
+			});
+		}
+	}
+});
+
+describe.each(configs)("a removal made inside a run is the run's own (#1528) $name", ({ mode, runtime }) => {
+	for (const reload of [null, "d1.d2", "d1"]) {
+		it(`leaves the instance's held node answering (reload ${reload})`, async () => {
+			await withApi({ mode, runtime, perms: false }, async (api) => {
+				await api.d1.d2.leaf.f();
+				const held = api.d1.d2.leaf;
+				if (reload) await api.slothlet.api.reload(reload);
+				await api.slothlet.context.run.self({}, async (view) => {
+					await view.slothlet.api.remove("d1");
+					await answered(() => held.f());
+				});
+				expect(await answered(() => held.f())).toBe("leaf");
+			});
+		});
+
+		it(`leaves the instance's held write whole when the run removes its folder and adds it again (reload ${reload})`, async () => {
+			await withApi({ mode, runtime, perms: false }, async (api) => {
+				await api.d1.d2.leaf.f();
+				await api.d1.d2.d3.deep();
+				api.d1.d2.d3.w3 = written();
+				const w3 = api.d1.d2.d3.w3;
+				const fn = w3.q;
+				if (reload) await api.slothlet.api.reload(reload);
+				await api.slothlet.context.run.self({}, async (view) => {
+					await view.slothlet.api.remove("d1");
+					await view.slothlet.api.add("d1", path.join(BASE, "d1"));
+				});
+				expect(await heldAnswers(w3, fn)).toEqual({ call: "q", data: 7, taken: "q" });
+				expect(await answered(() => api.d1.d2.d3.w3.q())).toBe("q");
+			});
+		});
+
+		it(`answers a held write as removed inside the run only (reload ${reload})`, async () => {
+			await withApi({ mode, runtime, perms: false }, async (api) => {
+				await api.d1.d2.leaf.f();
+				await api.d1.d2.d3.deep();
+				api.d1.d2.d3.w3 = written();
+				const w3 = api.d1.d2.d3.w3;
+				const fn = w3.q;
+				if (reload) await api.slothlet.api.reload(reload);
+				await api.slothlet.context.run.self({}, async (view) => {
+					await view.slothlet.api.remove("d1");
+					expect(await heldAnswers(w3, fn)).toEqual(GONE);
+				});
+				expect(await heldAnswers(w3, fn)).toEqual({ call: "q", data: 7, taken: "q" });
+				expect(await answered(() => api.d1.d2.d3.w3.q())).toBe("q");
+			});
+		});
+	}
+});
+
+describe.each(configs)("a removal of a node holding a member that can't be deleted (#1528) $name", ({ mode, runtime }) => {
+	it("removes the folder above it", async () => {
+		await withApi({ mode, runtime, perms: false }, async (api) => {
+			await api.d1.d2.leaf.f();
+			Object.defineProperty(api.d1.d2.leaf, "fixed", {
+				value: { a: () => 1 },
+				enumerable: true,
+				configurable: false,
+				writable: false
+			});
+			expect(await answered(() => api.slothlet.api.remove("d1"))).toBe(true);
+			expect(api.d1).toBe(undefined);
+		});
+	});
 });

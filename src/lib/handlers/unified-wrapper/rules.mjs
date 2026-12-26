@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3071,32 +3071,24 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 						trap === "ownKeys" ||
 						trap === "apply" ||
 						trap === "construct");
-				const internal = wrapper.____slothletInternal;
 				let live;
-				let gone;
 				try {
 					live = wrapper.___resolveRestartTarget(propChain, reads);
-					// A module removed and added again at the path is another mount: its node is no stand-in for this one (#625).
-					gone =
-						internal.repointed === true &&
-						propChain.length === 0 &&
-						(resolveWrapper(live)?.____slothletInternal.incarnation ?? internal.incarnation) !== internal.incarnation;
 				} catch (error) {
-					// A re-pointed node whose path an api.remove() took off the tree (no restart since the reload) is a removed
-					// node, as eager's kept node is after the same remove: invalidated, answering as the node it was left (#1302).
+					// A node whose path the reader's tree no longer holds after a removal (no restart since) is a removed node: a
+					// call on it throws the engine's TypeError and its data reads undefined (#1302). That is a node a reload
+					// re-pointed, or one a run removed from its own tree. The answer is this reader's alone, taken from an empty
+					// stand-in: nothing is stored on the node, which other readers may still find at its path.
+					const internal = wrapper.____slothletInternal;
+					const epoch = wrapper.____slothlet._liveEpoch ?? 0;
 					if (
 						error?.code !== "RESTART_REFERENCE_UNRESOLVED" ||
-						internal.repointed !== true ||
-						internal.repointedAt !== (wrapper.____slothlet._liveEpoch ?? 0)
+						!(internal.repointed === true
+							? internal.repointedAt === epoch
+							: internal.epoch === epoch && wrapper.____slothlet.handlers?.apiManager?.removedSince(internal.apiPath, 0) === true)
 					)
 						throw error;
-					gone = true;
-				}
-				if (gone) {
-					if (internal.invalid !== true) wrapper.___invalidate();
-					// Removed for good: a later add at its path is another module's node, which this one never forwards to.
-					internal.removed = true;
-					return FunctionMethods.call(original, handler, a, b, c, d);
+					return forward({}, a, b, c, nameOf ?? d);
 				}
 				if (reads && live === undefined) live = restartMissingChain(wrapper, propChain);
 				// A re-pointed node the reader's tree holds at its own path is that tree's node: the walk landing back on
@@ -3952,6 +3944,8 @@ export function RulesLayer(Base) {
 						path: segmentsOf(ArrayMethods.join(mapList(segments, String), "."))
 					});
 				};
+				// A node a removal took stays removed, whatever stands at its path since (#625, #1528).
+				if (wrapper.____slothlet.handlers?.apiManager?.tookPath(wrapper) === true) fail();
 				// The tree of the code reading the node: the instance's, or the run's own (#876).
 				const slothlet = wrapper.____slothlet;
 				let node = slothlet.api;
