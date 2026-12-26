@@ -833,6 +833,12 @@ export class OwnershipManager extends ComponentBase {
 			if (value !== undefined || accessor !== null) {
 				existingEntry.value = value;
 				existingEntry.accessor = accessor;
+				// The impl the entry stands for follows what the registration carries, too: a reload's
+				// re-registration of the member the file holds now leaves an impl recorded from the member's
+				// earlier build, and a removal restores that impl — the old getter — over the member the file
+				// holds, and records its accessor back with it (#2186). A wrapper value stands for a node,
+				// whose own impl the node's events keep current.
+				if (value !== undefined && resolveWrapper(value) === null) existingEntry.impl = value;
 			}
 			// The origin (#484) is a (filePath, exportPath) pair: a registration from a DIFFERENT file
 			// replaces both together (a stale exportPath must never pair with a new file), while a
