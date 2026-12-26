@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T16:10:37-08:00 (1798243837)
+ *	@Last modified time: 2026-12-25T17:54:19-08:00 (1798250059)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,8 +21,9 @@
  * are held while the file is edited and reloaded 1, 16, 17 and 40 times. A rule denying the first function refuses its
  * closures and lets the second's answer at every count, in CommonJS and ES modules, both attributions, with the
  * permission system on and off. A CommonJS module's own override of `runInAsyncScope` is passed over for the host's own
- * call at every count: each version's text is kept, so the override is recognized however many versions came before.
- * It is held as module code only when the member's name is built at run time, where no text names it.
+ * call at every count: each version's text is kept, so the override is recognized however many versions came before,
+ * even when the member's name is built at run time — the override's own text is recorded when a resource is made and
+ * looked up in the kept source.
  * @module tests/vitests/suites/core/reload-held-code-cjs-past-newest
  */
 
@@ -242,7 +243,7 @@ describe("a CommonJS module's runInAsyncScope override, held across edits", () =
 			}
 		});
 
-		it("refuses it after one edit when the member's name is put together as the file runs", async () => {
+		it("answers through it after one edit even when the member's name is put together as the file runs", async () => {
 			const name = '["runIn" + "AsyncScope"]';
 			const { base, file } = fixture(`assembled-${attribution}`, "m.cjs", resourceText(0, name));
 			const api = await slothlet(options(base, "on", attribution, ["m", "m.**"]));
@@ -251,7 +252,10 @@ describe("a CommonJS module's runInAsyncScope override, held across edits", () =
 				const resource = api.m.make();
 				expect(await through(api, resource)).toBe(1);
 				await editTo(state, 1);
-				expect(await through(api, resource)).toBe("PERMISSION_DENIED");
+				// The override's own text is recorded when a resource is made and looked up in the kept
+				// source, so an override whose name is assembled at run time is recognized too; the
+				// refusal was the dropped text's artifact.
+				expect(await through(api, resource)).toBe(1);
 			} finally {
 				await api.slothlet.shutdown();
 			}
