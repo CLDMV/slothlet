@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:46:17-08:00 (1798238777)
+ *	@Last modified time: 2026-12-25T14:50:44-08:00 (1798239044)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -119,9 +119,13 @@ async function readPath(api, dotted) {
 			return `THROWS ${error?.code ?? error?.message ?? String(error)}`;
 		}
 	};
+	// The leaf is called first: a lazy leaf answers as eager once loaded, and the owner and the
+	// recorded value exist only after that load. Reading them before the call would read a fresh lazy
+	// instance's node before its record exists.
+	const leaf = await call(member);
 	return {
 		owner: ownership.getCurrentOwner(dotted)?.moduleID ?? null,
-		leaf: await call(member),
+		leaf,
 		value: await call(value)
 	};
 }
