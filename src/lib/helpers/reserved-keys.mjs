@@ -30,8 +30,10 @@
 import {
 	ArrayMethods,
 	concatLists,
+	filterList,
 	listPush,
 	Objects,
+	Reflect,
 	RegExpMethods,
 	setFrom,
 	SetMethods,
@@ -107,6 +109,22 @@ const IMPL_METADATA_KEYS = setFrom(["____childFilePaths", "____filePath", "____c
 export function isFrameworkReservedKey(key) {
 	if (typeof key !== "string") return false;
 	return SetMethods.has(WRAPPER_INTERNAL_KEYS, key) || SetMethods.has(IMPL_METADATA_KEYS, key);
+}
+
+/**
+ * The keys of a node, or of the value a reload puts on one, that are members: every own key but the framework's, the
+ * non-enumerable and symbol-keyed ones among them. Every list a reload makes of a node's members is this one, so what it
+ * sets aside, carries and drops cannot differ by the shape of a key.
+ *
+ * @param {object|Function} node - The node or value.
+ * @returns {Array<string|symbol>} The member keys, in own-key order.
+ * @package
+ *
+ * @example
+ * memberKeys({ a: 1, [Symbol.for("b")]: 2 }); // ["a", Symbol(b)]
+ */
+export function memberKeys(node) {
+	return filterList(Reflect.ownKeys(node), (key) => !isFrameworkReservedKey(key));
 }
 
 /**
