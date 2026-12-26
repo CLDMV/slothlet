@@ -101,6 +101,7 @@ let trustedRootOwn,
 	isReadRedacted,
 	SELF_VIEW_NODES,
 	capturedViewTargets,
+	capturedViewOver,
 	releaseReplacedImplRecords,
 	handedLeafFunctions,
 	frameDefiner,
@@ -1123,7 +1124,7 @@ function describeWithAccess(access, key, target, prop) {
 
 /**
  * Whether the first code a read or a description of `target` runs is a trap that takes a handed access: a view that
- * keeps its reader (keyed by itself), or the current proxy of the node `key` is the wrapper of.
+ * keeps its reader (keyed by itself), the current proxy of the node `key` is the wrapper of, or a way round to it.
  * @param {object} key - The view, or the node's wrapper.
  * @param {object} target - What is read.
  * @returns {boolean} True when it is.
@@ -1131,7 +1132,7 @@ function describeWithAccess(access, key, target, prop) {
  */
 function takesAccess(key, target) {
 	if (key === target) return WeakMapMethods.has(capturedViewShadows, target);
-	return key.____slothletInternal?.proxy === target;
+	return key.____slothletInternal?.proxy === target || (anyWayRound && WeakMapMethods.get(WAY_ROUNDS, target)?.node === key);
 }
 
 /**
@@ -1408,9 +1409,9 @@ function readGateDecision(
 }
 
 /**
- * What each way-round node stands for: the node a member leads back to, read at the path the member was reached at
- * ({@link wayRoundNode}).
- * @type {WeakMap<object, {node: object, proxy: object, path: string, through: object|null, members: Map<string|symbol, object>, view: object|null}>}
+ * What each way-round node stands for: the node a member leads back to, with every way it was reached
+ * ({@link wayRoundNode}), and the path that was walked, from which a run's `self` reaches the same ways again.
+ * @type {WeakMap<object, {node: object, proxy: object, ways: object[], walked: string, view: object|null}>}
  * @private
  */
 const WAY_ROUNDS = new WeakMap();
@@ -1442,25 +1443,49 @@ function wayRoundOf(value) {
 }
 
 /**
- * Hold a read made through a way-round node to the rules of the path it was reached at: the node decides it at its
+ * What a run's view of a way-round node answers for {@link wayRoundPlain}: the run's view of the node at its own path.
+ * @type {WeakMap<object, function(): object>}
+ * @private
+ */
+const wayRoundRunViews = new WeakMap();
+
+/**
+ * The node a way-round node stands for, as whoever holds the way-round node would hold it: kept for the same reader, and
+ * through the same run.
+ * @param {*} value - A way-round node, or a view over one.
+ * @returns {object|Function} The node, or the same view over it.
+ * @private
+ */
+function wayRoundPlain(value) {
+	const record = WeakMapMethods.get(WAY_ROUNDS, value);
+	if (record !== undefined) return record.proxy;
+	const inRun = WeakMapMethods.get(wayRoundRunViews, value);
+	if (inRun !== undefined) return inRun();
+	const over = WeakMapMethods.get(capturedViewOver, value);
+	if (over !== undefined) return over(wayRoundPlain(WeakMapMethods.get(capturedViewTargets, value)));
+	return wayRoundPlain(WeakMapMethods.get(SELF_VIEW_NODES, value));
+}
+
+/**
+ * Hold a read made through a way-round node to the rules of every path it was reached at: the node decides it at its
  * own path as well.
  * @param {object} record - The way round.
  * @param {string|symbol} prop - The member.
  * @param {*} value - What the node answered.
  * @param {object|null} [callerOverride] - The reader, when it is not the one reading now.
  * @param {object|null} [kept] - The access a node a module kept is making.
+ * @param {object|null} [access] - The access the read is part of: who is reading is told once for it, each path is decided.
  * @returns {void}
- * @throws {SlothletError} PERMISSION_DENIED when the rules deny the reader the path.
+ * @throws {SlothletError} PERMISSION_DENIED when the rules deny the reader a path.
  * @private
  */
-function enforceWayRead(record, prop, value, callerOverride, kept = null) {
-	const { node } = record;
+function enforceWayRead(record, prop, value, callerOverride, kept = null, access = null) {
+	const { node, ways } = record;
 	if (value === undefined && !hasOwn(node, prop)) return;
-	// Data only: a function is decided by the call rules at its own path.
-	if (!isTerminalData(value)) return;
 	if (typeof prop === "symbol" ? !node.___hasOwnSymbolMember(prop) : prop === "length" && Arrays.isArray(node.____slothletInternal.impl))
 		return;
-	enforceRead(node, prop, value, callerOverride, kept, null, false, `${record.path}.${String(prop)}`);
+	for (let i = 0; i < ways.length; i++)
+		enforceRead(node, prop, value, callerOverride, kept, access, false, `${ways[i].path}.${String(prop)}`);
 }
 
 /**
@@ -1481,7 +1506,7 @@ function enforceReadBoth(wrapper, way, prop, value, callerOverride) {
 }
 
 /**
- * Refuse a change made through a way-round node that the rules refuse at the path it was reached at, as they refuse one
+ * Refuse a change made through a way-round node that the rules refuse at a path it was reached at, as they refuse one
  * of a member at any path: who may change the object is decided by the node, at its own path.
  * @param {object} record - The way round.
  * @param {string|symbol|null} prop - The member, or null for the node itself.
@@ -1490,15 +1515,18 @@ function enforceReadBoth(wrapper, way, prop, value, callerOverride) {
  * @private
  */
 function enforceWayWrite(record, prop) {
-	const parts = splitText(record.path, ".");
-	if (typeof prop === "string") listPush(parts, prop);
-	assertOwnedWriteAt(record.node, parts, true);
+	for (let i = 0; i < record.ways.length; i++) {
+		const parts = splitText(record.ways[i].path, ".");
+		if (typeof prop === "string") listPush(parts, prop);
+		assertOwnedWriteAt(record.node, parts, true);
+	}
 }
 
 /**
  * What a read of a member that leads back to the node holding it, or to a node above it, hands out: the node, or, for
- * a reader the rules could refuse something at or beneath the member's path, the node standing at that path
- * ({@link wayRoundNode}). A member the object holds fixed can answer nothing but the node: it is refused instead.
+ * a reader the rules could refuse something there that they allow at the node's own path, the node standing at the
+ * member's path ({@link wayRoundNode}). A member the object holds fixed can answer nothing but the node: it is refused
+ * where a rule refuses the reader something beneath it now, and handed out otherwise.
  * @param {object} holder - The node holding the member.
  * @param {string|symbol} prop - The member.
  * @param {object} node - The node the member leads to.
@@ -1508,34 +1536,116 @@ function enforceWayWrite(record, prop) {
  * @param {object|null} [access] - The access the read is part of.
  * @param {boolean} [fixed=false] - Whether the object holds the member fixed.
  * @returns {*} What the reader is handed.
- * @throws {SlothletError} PERMISSION_DENIED for a fixed member the rules could refuse something beneath.
+ * @throws {SlothletError} PERMISSION_DENIED for a fixed member a rule refuses the reader something beneath.
  * @private
  */
 function wayRoundMember(holder, prop, node, plain, callerOverride, kept = null, access = null, fixed = false) {
-	if (node !== holder) {
-		const from = holder.____slothletInternal.apiPath;
-		if (!from || node.____slothlet !== holder.____slothlet || !standsAbove(node, from)) return plain;
-	}
-	// A stand-in for a node not loaded yet is held by the wrapper it waits for, not by the node it stands for.
-	if (plain !== null && WeakSetMethods.has(STAND_INS, WeakMapMethods.get(capturedViewTargets, plain) ?? plain)) return plain;
-	const pm = holder.____slothlet.handlers?.permissionManager;
-	if (typeof prop !== "string" || !pm || !pm.isEnabled() || node.___holdsValue()) return plain;
+	if (!isWayRoundTold(holder, prop, node, plain)) return plain;
+	const pm = holder.____slothlet.handlers.permissionManager;
+	const own = String(node.____slothletInternal.apiPath ?? "");
 	const path = memberPathOf(holder, prop);
-	if (!pm.wayRoundRefuses(path)) return plain;
 	const decision = resolveEnforcedCaller(holder, callerOverride, kept, callerOverride === undefined ? accessEntry(access, holder) : null);
 	if (decision.verdict !== "enforce") return plain;
-	const file = holder.____slothletInternal.filePath ?? null;
+	const file = node.____slothletInternal.filePath ?? null;
+	const { dataMember } = dataReadOptions(node.____slothlet);
+	const read = { dataMember, context: decision.ctx?.context ?? null, fixed };
 	const callers = concatLists([decision.callerWrapper], decision.ceilings);
 	for (let i = 0; i < callers.length; i++) {
 		const internal = callers[i].____slothletInternal;
-		// An object's own file reads it as it is, as it reads every member of its own.
-		if (file !== null && internal.filePath === file) continue;
-		const caller = String(internal.apiPath ?? "");
-		if (!pm.wayRoundRefuses(path, caller)) continue;
-		if (fixed) throw new holder.____SlothletError("PERMISSION_DENIED", { caller, target: segmentsOf(path) });
-		return wayRoundNode(holder, null, prop, node);
+		const caller = { path: String(internal.apiPath ?? ""), file: internal.filePath ?? null };
+		if (!pm.wayRoundRefuses(caller, file, own, path, read)) continue;
+		if (fixed) throw new holder.____SlothletError("PERMISSION_DENIED", { caller: caller.path, target: segmentsOf(path) });
+		return wayRoundNode([wayFrom(holder, prop, node)], path);
 	}
 	return plain;
+}
+
+/**
+ * Whether a member leads back to an object the rules can tell apart from it, for anyone: asked before who is reading is.
+ * @param {object} holder - The node holding the member.
+ * @param {string|symbol} prop - The member.
+ * @param {object} node - The node the member leads to.
+ * @param {*} plain - What the read hands out otherwise.
+ * @returns {boolean} Whether it does.
+ * @private
+ */
+function isWayRoundTold(holder, prop, node, plain) {
+	if (node !== holder) {
+		const from = holder.____slothletInternal.apiPath;
+		if (!from || node.____slothlet !== holder.____slothlet || !standsAbove(node, from)) return false;
+	}
+	// A stand-in for a node not loaded yet is held by the wrapper it waits for, not by the node it stands for.
+	if (plain !== null && WeakSetMethods.has(STAND_INS, WeakMapMethods.get(capturedViewTargets, plain) ?? plain)) return false;
+	const pm = holder.____slothlet.handlers?.permissionManager;
+	if (typeof prop !== "string" || !pm || !pm.isEnabled() || node.___holdsValue()) return false;
+	return pm.tellsWayRound(String(node.____slothletInternal.apiPath ?? ""), memberPathOf(holder, prop));
+}
+
+/**
+ * How many ways were walked: each is numbered, so a set of them is told by its numbers.
+ * @type {number}
+ * @private
+ */
+let lastWay = 0;
+
+/**
+ * The way that begins at a member leading back: kept on the node holding it, one for each member.
+ * @param {object} holder - The node holding the member.
+ * @param {string|symbol} prop - The member.
+ * @param {object} node - The node the member holds.
+ * @returns {{id: number, node: object, path: string, through: object|null, steps: Map<string|symbol, object>, nodes: Map<string, object>}} The way.
+ * @private
+ */
+function wayFrom(holder, prop, node) {
+	return wayStep((holder.____slothletInternal.wayRounds ??= new Map()), prop, node, memberPathOf(holder, prop), null);
+}
+
+/**
+ * One step of a way, made once.
+ * @param {Map<string|symbol, object>} steps - The steps made from the same place.
+ * @param {string|symbol} prop - The member.
+ * @param {object} node - The node it holds.
+ * @param {string} path - The path walked.
+ * @param {object|null} through - The way before it.
+ * @returns {object} The way.
+ * @private
+ */
+function wayStep(steps, prop, node, path, through) {
+	const known = MapMethods.get(steps, prop);
+	if (known !== undefined && known.node === node) return known;
+	const way = { id: ++lastWay, node, path, through, steps: new Map(), nodes: new Map() };
+	MapMethods.set(steps, prop, way);
+	return way;
+}
+
+/**
+ * Where a member read through a way-round node is reached: each way goes on by the member, or is back at the node it
+ * passed before, and the way the node holding the member led back by itself is one more. No way is ever dropped for
+ * another, so a rule on one of them holds whatever the others say.
+ * @param {object} record - The way round the member is read through.
+ * @param {string|symbol} prop - The member.
+ * @param {object} node - The node the member holds.
+ * @param {object|null} [back=null] - The way round the node holding the member hands out for it.
+ * @returns {object|Function} The way round.
+ * @private
+ */
+function wayRoundOnward(record, prop, node, back = null) {
+	const ways = mapList(record.ways, (way) => stepAt(way, node) ?? wayStep(way.steps, prop, node, `${way.path}.${String(prop)}`, way));
+	return wayRoundNode(back === null ? ways : concatLists(ways, back.ways), `${record.walked}.${String(prop)}`);
+}
+
+/**
+ * A way round held to the ways of another one to the same node as well.
+ * @param {*} value - The way round, or a view over one.
+ * @param {object} back - The other's record.
+ * @returns {*} The value, when it is held to them already, or the way round held to both.
+ * @private
+ */
+function wayRoundJoined(value, back) {
+	const { ways, walked } = wayRoundOf(value);
+	return ArrayMethods.every(back.ways, (way) => ArrayMethods.includes(ways, way))
+		? value
+		: wayRoundNode(concatLists(ways, back.ways), walked);
 }
 
 /**
@@ -1552,32 +1662,26 @@ function stepAt(way, node) {
 
 /**
  * A node standing at a path that leads back to it (`conn.self` for `conn.self = conn`): the node itself for a call, a
- * write, and every rule of its own path, with each value read through it held to the rules of the path walked as well.
- * What lies beneath it stands at its path beneath that one, and a walk that comes back to an object it already passed
- * is at the path it first had there, so going round again answers as the first time round. The same for every reader:
- * it holds no one's identity, and each read through it is decided for whoever makes it.
- * @param {object} holder - The node holding the member.
- * @param {object|null} through - The way round the member is read through, or null for the first.
- * @param {string|symbol} prop - The member.
- * @param {object} node - The node the member holds.
+ * write, and every rule of its own path, with each value read through it held to the rules of each path it was reached at
+ * as well. What lies beneath it stands at its paths beneath those, and a walk that comes back to an object it already
+ * passed is at the path it first had there, so going round again answers as the first time round. The same for every
+ * reader: it holds no one's identity, and each read through it is decided for whoever makes it.
+ * @param {object[]} reached - The ways it was reached.
+ * @param {string} walked - The path walked, for the first reader that comes this way.
  * @returns {object|Function} The way round.
  * @private
  */
-function wayRoundNode(holder, through, prop, node) {
-	const passed = stepAt(through, node);
-	if (passed !== null) return passed.view;
-	const members = through === null ? (holder.____slothletInternal.wayRounds ??= new Map()) : through.members;
-	const known = MapMethods.get(members, prop);
-	if (known !== undefined && known.node === node) return known.view;
+function wayRoundNode(reached, walked) {
+	const ways = ArrayMethods.sort(setToArray(setFrom(reached)), (a, b) => a.id - b.id);
+	const { node, nodes } = ways[0];
+	const key = ArrayMethods.join(
+		mapList(ways, (way) => way.id),
+		","
+	);
+	const known = MapMethods.get(nodes, key);
+	if (known !== undefined) return known.view;
 	const proxy = node.___createProxy();
-	const record = {
-		node,
-		proxy,
-		path: through === null ? memberPathOf(holder, prop) : `${through.path}.${String(prop)}`,
-		through,
-		members: new Map(),
-		view: null
-	};
+	const record = { node, proxy, ways, walked, view: null };
 	const callable = typeof proxy === "function";
 	const shadow = callable ? FunctionMethods.bind(function () {}, null) : Arrays.isArray(proxy) ? [] : {};
 	if (callable) {
@@ -1591,17 +1695,27 @@ function wayRoundNode(holder, through, prop, node) {
 		value !== null && (typeof value === "object" || typeof value === "function")
 			? resolveWrapper(WeakMapMethods.get(capturedViewTargets, value) ?? value)
 			: null;
-	const member = (key, value) => {
+	// What is held fixed on the shadow is one value for every reader, so it carries none: the view over this one does.
+	const member = (key, value, fixed = false) => {
 		const at = nodeOf(value);
-		return at === null || at.___holdsValue() ? value : bindCapturedIdentity(node, key, wayRoundNode(node, record, key, at));
+		if (at === null || at.___holdsValue()) return value;
+		const onward = wayRoundOnward(record, key, at, wayRoundOf(value));
+		return fixed ? onward : bindCapturedIdentity(node, key, onward);
 	};
-	const pathOf = (key, value) => {
+	const redacted = (key, value, kept, listing, access = null) => {
 		const at = nodeOf(value);
-		return (at === null ? null : stepAt(record, at))?.path ?? `${record.path}.${String(key)}`;
+		return ArrayMethods.some(ways, (way) =>
+			isReadRedacted(node, key, kept, access, {
+				__proto__: null,
+				listing,
+				path: (at === null ? null : stepAt(way, at))?.path ?? `${way.path}.${String(key)}`
+			})
+		);
 	};
+	const isFixed = (descriptor) => descriptor !== undefined && "value" in descriptor && !descriptor.configurable && !descriptor.writable;
 	const shown = (descriptor, key) =>
 		"value" in descriptor
-			? { __proto__: null, ...descriptor, value: member(key, descriptor.value) }
+			? { __proto__: null, ...descriptor, value: member(key, descriptor.value, isFixed(descriptor)) }
 			: {
 					__proto__: null,
 					...descriptor,
@@ -1618,7 +1732,9 @@ function wayRoundNode(holder, through, prop, node) {
 		const held = Reflect.getOwnPropertyDescriptor(shadow, key);
 		if (held !== undefined && !held.configurable && !held.writable) return held;
 		const given = shown(descriptor, key);
-		Reflect.defineProperty(shadow, key, given);
+		// The shadow is every reader's: what it holds read-only is bound to none, and a value that can change isn't kept.
+		const value = "value" in given && isFixed(given) ? member(key, descriptor.value, true) : held?.value;
+		Reflect.defineProperty(shadow, key, "value" in given ? { __proto__: null, ...given, value } : given);
 		return given;
 	};
 	const sync = () => {
@@ -1643,14 +1759,19 @@ function wayRoundNode(holder, through, prop, node) {
 	const serializer = (own) => {
 		const framework = WeakSetMethods.has(FRAMEWORK_SERIALIZERS, own);
 		const serialize = (readers, through, kept = null, args = []) => {
-			// What a `toJSON` of the module's gives is held to the rules at both paths.
+			// What a `toJSON` of the module's gives is held to the rules at every path.
 			if (!framework)
-				return node.___redactToJSONResult(WeakMapMethods.get(SERIALIZERS, own)(readers, through, kept, args), record.path, readers, kept);
+				return ArrayMethods.reduce(
+					ways,
+					(given, way) => node.___redactToJSONResult(given, way.path, readers, kept),
+					WeakMapMethods.get(SERIALIZERS, own)(readers, through, kept, args)
+				);
 			const from = through ?? record.view;
 			const out = Arrays.isArray(from) ? [] : {};
-			for (let i = 0, keys = Objects.keys(from); i < keys.length; i++) {
+			for (let i = 0, keys = Reflect.ownKeys(from); i < keys.length; i++) {
 				let value;
 				try {
+					if (typeof keys[i] !== "string" || !Reflect.getOwnPropertyDescriptor(from, keys[i])?.enumerable) continue;
 					value = from[keys[i]];
 				} catch (error) {
 					if (error?.code === "PERMISSION_DENIED") continue;
@@ -1670,14 +1791,22 @@ function wayRoundNode(holder, through, prop, node) {
 	const view = new NativeProxy(shadow, {
 		__proto__: null,
 		get(_, key, receiver) {
-			const kept = takeCapturedAccess(node);
-			sync();
-			const value = asked(kept, () => Reflect.get(proxy, key, receiver === view ? proxy : receiver));
-			// The node serializes from its own path: this one reads each member by both.
-			if (key === "toJSON" && typeof value === "function" && WeakMapMethods.has(SERIALIZERS, value)) return serializer(value);
-			const given = member(key, value);
-			if (given === value) enforceWayRead(record, key, value, undefined, kept);
-			return given;
+			// The access a view over this one is making, or one of its own: who is reading is told once, for the node and for
+			// each path.
+			const handed = takeAccess(node);
+			const access = handed ?? beginAccess();
+			try {
+				const kept = takeCapturedAccess(node);
+				sync();
+				const value = asked(kept, () => readWithAccess(access, node, proxy, key, receiver === view ? proxy : receiver));
+				// The node serializes from its own path: this one reads each member by all of them.
+				if (key === "toJSON" && typeof value === "function" && WeakMapMethods.has(SERIALIZERS, value)) return serializer(value);
+				const given = member(key, value, isFixed(Reflect.getOwnPropertyDescriptor(shadow, key)));
+				enforceWayRead(record, key, value, undefined, kept, access);
+				return given;
+			} finally {
+				if (handed === null) endAccess(access);
+			}
 		},
 		has: (_, key) => Reflect.has(proxy, key),
 		ownKeys() {
@@ -1688,21 +1817,22 @@ function wayRoundNode(holder, through, prop, node) {
 			return filterList(keys, (key) => {
 				if (Reflect.getOwnPropertyDescriptor(shadow, key)?.configurable === false) return true;
 				const held = node.___describeAsHeld(proxy, key);
-				return !isReadRedacted(node, key, kept, null, true, pathOf(key, held?.value));
+				return !redacted(key, held?.value, kept, true);
 			});
 		},
 		getOwnPropertyDescriptor(_, key) {
 			const asHeld = rulesShared.describingAsHeld?.wrapper === node && rulesShared.describingAsHeld.prop === key;
+			const access = takeAccess(node);
 			const kept = takeCapturedAccess(node);
 			if (!asHeld) sync();
-			const descriptor = asked(kept, () => Reflect.getOwnPropertyDescriptor(proxy, key));
+			const descriptor = asked(kept, () => describeWithAccess(access, node, proxy, key));
 			if (descriptor === undefined) return undefined;
 			const pinned = !descriptor.configurable || !Reflect.isExtensible(shadow);
-			if (!asHeld && isReadRedacted(node, key, kept, null, false, pathOf(key, descriptor.value))) {
+			if (!asHeld && redacted(key, descriptor.value, kept, false, access)) {
 				if (!pinned) return undefined;
 				if ("value" in descriptor && (descriptor.writable || descriptor.configurable))
 					return { __proto__: null, ...descriptor, value: undefined };
-				enforceWayRead(record, key, descriptor.value, undefined, kept);
+				enforceWayRead(record, key, descriptor.value, undefined, kept, access);
 			}
 			return pinned ? pin(key, descriptor) : shown(descriptor, key);
 		},
@@ -1746,7 +1876,7 @@ function wayRoundNode(holder, through, prop, node) {
 	WeakMapMethods.set(WAY_ROUNDS, view, record);
 	registerProxy(view, node);
 	anyWayRound = true;
-	MapMethods.set(members, prop, record);
+	MapMethods.set(nodes, key, record);
 	return view;
 }
 
@@ -3681,9 +3811,14 @@ export function RulesLayer(Base) {
 				Base.define("impl", { default: implDefault });
 				Base.define("wayRound", {
 					of: wayRoundOf,
+					plain: wayRoundPlain,
+					runViews: wayRoundRunViews,
+					enforceRead: enforceWayRead,
 					enforceWrite: enforceWayWrite,
 					member: wayRoundMember,
-					node: wayRoundNode,
+					told: isWayRoundTold,
+					onward: wayRoundOnward,
+					joined: wayRoundJoined,
 					enforceReadBoth
 				});
 				Base.define("has", { ownMember: hasOwnMember });
@@ -3782,6 +3917,7 @@ export function RulesLayer(Base) {
 					SERIALIZERS = methods.views.SERIALIZERS;
 					FRAMEWORK_SERIALIZERS = methods.views.FRAMEWORK_SERIALIZERS;
 					capturedViewTargets = methods.captured.viewTargets;
+					capturedViewOver = methods.captured.viewOver;
 				});
 			}
 

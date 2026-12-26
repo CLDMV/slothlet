@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T08:21:40-08:00 (1798215700)
+ *	@Last modified time: 2026-12-25T19:22:34-08:00 (1798255354)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,6 +24,8 @@ export default {
 	back: (o) => o,
 	who: (o) => o.who(),
 	run: (f) => f(),
+	round: (o) => o.self.secret,
+	beside: (o) => o.other.secret,
 	isConn: (o) => o === self.things.x.conn,
 	async later(o) {
 		await null;
