@@ -1804,15 +1804,24 @@ function holdsAssignedData(wrapper) {
  * How many objects of data stand one below another down to a node, itself included, so how far above its members a path
  * is still inside data: kept on each node of assigned data as it is made, for when those paths hold nothing any more.
  * @param {object} wrapper - The node's wrapper.
- * @returns {number} The count; 0 for a folder's, a file's or a function's own node that holds no assigned data.
+ * @returns {number} The count; 0 for a folder's, a file's or a function's own node — a function is no level of data,
+ *   assigned or not, so the member of a function the host assigned lies under no level of data and an exact deny on the
+ *   function's path covers it no more after the function is gone than while it stands (#1807).
  * @private
  */
 function dataLevels(wrapper) {
 	const internal = wrapper.____slothletInternal;
-	if (holdsAssignedData(wrapper)) return (internal.dataDepth ?? 0) + 1;
 	if (!isDataMemberNode(wrapper)) return 0;
-	// An exported object's own member: each name of its export path, past a default export's, is an object of the data.
-	return internal.exportPath.length - (internal.exportPath[0] === "default" ? 1 : 0);
+	if (holdsAssignedData(wrapper)) return (internal.dataDepth ?? 0) + 1;
+	// An exported object's own member: each name of its export path is an object of the data, past the export that
+	// stands at the file's own path. A default export's node is the file's own node, and so is a file's module — a
+	// file named like its folder whose single object export takes the folder's path (#583): the name such an export
+	// sits under is the file's path itself, no level of data beneath it, so what the export holds counts from below
+	// the file's path, while the file stands as after it is gone (#1807). The export chain names the whole api path
+	// when the export's node is the file's own node.
+	const atFile =
+		internal.exportPath[0] === "default" || internal.exportPath.length === splitText(String(internal.apiPath ?? ""), ".").length ? 1 : 0;
+	return internal.exportPath.length - atFile;
 }
 
 /**
