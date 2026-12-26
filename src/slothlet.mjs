@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:59:28-08:00 (1798084768)
+ *	@Last modified time: 2026-12-25T18:26:43-08:00 (1798252003)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4572,18 +4572,25 @@ class Slothlet {
 	 */
 	async #replayOperation(operation) {
 		if (operation.type === "add") {
-			await this.handlers.apiManager.addApiComponent({
-				apiPath: operation.apiPath,
-				folderPath: operation.folderPath,
-				// operation.options carries the ORIGINAL moduleID recorded at add time; addApiComponent
-				// reuses it (there is no top-level moduleID param), so a module keeps the same id across a
-				// reload — for user-supplied ids and auto-generated `<path>_<hash>` ids alike. That stable
-				// id is what lets a scoped remove op below resolve on replay.
-				// operation.options is always provided during api.add() replay; {} fallback is dead code.
-				/* v8 ignore next */
-				options: { ...(operation.options || {}), recordHistory: false },
-				versionConfig: operation.versionConfig || null
-			});
+			// The replayed add stands over the paths where it took a member code had written or deleted
+			// (see the api manager's replayEmptyAt) (#1733).
+			this.handlers.apiManager.replayEmptyAt = operation.emptyAt ? setFrom(operation.emptyAt) : null;
+			try {
+				await this.handlers.apiManager.addApiComponent({
+					apiPath: operation.apiPath,
+					folderPath: operation.folderPath,
+					// operation.options carries the ORIGINAL moduleID recorded at add time; addApiComponent
+					// reuses it (there is no top-level moduleID param), so a module keeps the same id across a
+					// reload — for user-supplied ids and auto-generated `<path>_<hash>` ids alike. That stable
+					// id is what lets a scoped remove op below resolve on replay.
+					// operation.options is always provided during api.add() replay; {} fallback is dead code.
+					/* v8 ignore next */
+					options: { ...(operation.options || {}), recordHistory: false },
+					versionConfig: operation.versionConfig || null
+				});
+			} finally {
+				this.handlers.apiManager.replayEmptyAt = null;
+			}
 		} else if (operation.type === "remove") {
 			// Route the replayed remove through the full removeApiComponent path so
 			// it performs the SAME cleanup a live remove does — api + boundApi tree,

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:03:52-08:00 (1798049032)
+ *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -418,6 +418,13 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	#heldByArray = new WeakMap();
+
+	/**
+	 * The paths a replayed add takes outright: the ones where, when the add ran, it took a member code had written or
+	 * deleted (see {@link ApiManager#addApiComponent}). Non-null only while a replay runs that add (#1733).
+	 * @type {Set<string>|null}
+	 */
+	replayEmptyAt = null;
 
 	/**
 	 * The ids of the modules built under the current instance ID.
@@ -2326,6 +2333,50 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Record, for a reload's replay, that the add takes a member code had written or deleted (#1733). Only there does
+	 * the replayed add stand over what the rebuild puts back: a member nobody touched, or one that was never there, is
+	 * merged by the collision mode, so what the files gain since the add is treated as the add's mode treats it.
+	 * @param {Set<string>|null} emptyAt - The add's record, or null when the add keeps none.
+	 * @param {object} holder - The node holding the member, or the api root.
+	 * @param {string} key - The member.
+	 * @param {string} path - The member's api path.
+	 * @returns {void}
+	 * @private
+	 *
+	 * @example
+	 * this.#recordTaken(emptyAt, existingWrapper, "second", "pair.second");
+	 */
+	#recordTaken(emptyAt, holder, key, path) {
+		if (emptyAt === null) return;
+		const node = resolveWrapper(holder);
+		const changed =
+			node !== null
+				? node.___changedByCode(key)
+				: ArrayMethods.some(unifiedWrapperOwn.treeWrites(holder, true).root, (write) => write[0] === key);
+		if (changed) SetMethods.add(emptyAt, path);
+	}
+
+	/**
+	 * Whether a replayed add takes a path outright (see {@link ApiManager#replayEmptyAt}), letting go of what the
+	 * rebuild put there when it does: its records are released and nothing of it stays counted as waiting to load,
+	 * since nothing can load it once it is off the api (#1733).
+	 * @param {string} path - The member's api path.
+	 * @param {unknown} held - What the rebuilt tree holds there.
+	 * @param {unknown} incoming - What the add brings there.
+	 * @returns {boolean} True when the caller places the add's member over what is held.
+	 * @private
+	 *
+	 * @example
+	 * if (this.#replayTakes("pair.second", existing, value)) parent.second = value;
+	 */
+	#replayTakes(path, held, incoming) {
+		if (this.replayEmptyAt === null || held === incoming || !SetMethods.has(this.replayEmptyAt, path)) return false;
+		releaseReplacedSubtree(held);
+		this._setShadowParked(held, true);
+		return true;
+	}
+
+	/**
 	 * Retire the node a delete by code took off the tree, as `remove()` retires the node it takes off: its records are
 	 * released, it is marked removed with the nodes under it and then invalidated, so a reference held to it reads as
 	 * after a removal and storing it back is refused. Called once the delete has succeeded, for a delete that is neither
@@ -2623,7 +2674,7 @@ export class ApiManager extends ComponentBase {
 	 * @example
 	 * await this.syncWrapper(existingProxy, nextProxy, this.____config);
 	 */
-	async syncWrapper(existingProxy, nextProxy, config, collisionMode = "replace", moduleID = null, emitCollisions = false) {
+	async syncWrapper(existingProxy, nextProxy, config, collisionMode = "replace", moduleID = null, emitCollisions = false, emptyAt = null) {
 		// A node reached again through a member that refers back to it, or to a node above it, is being merged already:
 		// the member closes the cycle, as it does in plain JS, and has nothing more to merge.
 		const syncing = resolveWrapper(existingProxy);
@@ -2631,11 +2682,11 @@ export class ApiManager extends ComponentBase {
 		// none left to copy back. A version dispatcher mounted over a node writes the same member twice, once on each
 		// of the api's two views, and the second write reaches the node the first one put there (#1188).
 		if (syncing !== null && syncing === resolveWrapper(nextProxy)) return false;
-		if (syncing === null) return this.#syncWrapperOnce(existingProxy, nextProxy, config, collisionMode, moduleID, emitCollisions);
+		if (syncing === null) return this.#syncWrapperOnce(existingProxy, nextProxy, config, collisionMode, moduleID, emitCollisions, emptyAt);
 		if (WeakSetMethods.has(this.#syncing, syncing)) return false;
 		WeakSetMethods.add(this.#syncing, syncing);
 		try {
-			return await this.#syncWrapperOnce(existingProxy, nextProxy, config, collisionMode, moduleID, emitCollisions);
+			return await this.#syncWrapperOnce(existingProxy, nextProxy, config, collisionMode, moduleID, emitCollisions, emptyAt);
 		} finally {
 			WeakSetMethods.delete(this.#syncing, syncing);
 		}
@@ -2649,10 +2700,19 @@ export class ApiManager extends ComponentBase {
 	 * @param {string} [collisionMode="replace"] - Collision mode.
 	 * @param {string|null} [moduleID=null] - Module the new wrapper belongs to.
 	 * @param {boolean} [emitCollisions=false] - Announce collisions.
+	 * @param {Set<string>|null} [emptyAt=null] - Where the add records what it takes over code's writes and deletes (#1733).
 	 * @returns {Promise<boolean>} True when a wrapper update occurred.
 	 * @private
 	 */
-	async #syncWrapperOnce(existingProxy, nextProxy, config, collisionMode = "replace", moduleID = null, emitCollisions = false) {
+	async #syncWrapperOnce(
+		existingProxy,
+		nextProxy,
+		config,
+		collisionMode = "replace",
+		moduleID = null,
+		emitCollisions = false,
+		emptyAt = null
+	) {
 		if (config?.debug?.api) {
 			this.slothlet.debug("api", {
 				key: "DEBUG_MODE_SYNC_WRAPPER_ENTRY_EXISTING",
@@ -2873,6 +2933,7 @@ export class ApiManager extends ComponentBase {
 			// A plain namespace takes the function the incoming module supplies (#533); one that already
 			// has a function keeps it.
 			existingWrapper.___adoptCallableImpl(nextWrapper.____slothletInternal.impl);
+			const nodePath = String(existingWrapper.____slothletInternal.apiPath ?? "");
 			// Keep existing, only add new keys
 			// CRITICAL: Use hasOwnProperty instead of 'in' to avoid matching ComponentBase
 			// prototype getters (e.g., 'config', 'debug') which would prevent child adoption
@@ -2880,12 +2941,20 @@ export class ApiManager extends ComponentBase {
 				const key = ofList[ofIndex];
 				const isInternal = isFrameworkReservedKey(key);
 				if (!isInternal && !Objects.hasOwn(existingWrapper, key)) {
+					this.#recordTaken(emptyAt, existingWrapper, key, nodePath === "" ? key : `${nodePath}.${key}`);
 					carryMember(existingWrapper, nextWrapper, key);
 				} else if (!isInternal) {
 					// Both existing and next have this key - recursively merge if both are wrappers
 					// Only recurse if the next child has children to merge (skip leaf wrappers)
 					const existingChild = heldMember(existingWrapper, key);
 					const nextChild = heldMember(nextWrapper, key);
+					// A replayed add stands over what the rebuild put back where the add took a member code had
+					// deleted (#1733).
+					if (this.#replayTakes(nodePath === "" ? key : `${nodePath}.${key}`, existingChild, nextChild)) {
+						delete existingWrapper[key];
+						carryMember(existingWrapper, nextWrapper, key);
+						continue;
+					}
 					if (this.isWrapperProxy(existingChild) && this.isWrapperProxy(nextChild)) {
 						// resolveWrapper always returns a wrapper for isWrapperProxy-validated proxies; ?? fallback is unreachable.
 						const syncWrapper_nextChildWrapper = /* v8 ignore next */ resolveWrapper(nextChild) ?? nextChild;
@@ -2918,7 +2987,7 @@ export class ApiManager extends ComponentBase {
 									collisionMode: "merge"
 								});
 							}
-							await this.syncWrapper(existingChild, nextChild, config, collisionMode, moduleID, emitCollisions);
+							await this.syncWrapper(existingChild, nextChild, config, collisionMode, moduleID, emitCollisions, emptyAt);
 						} else if (syncWrapper_nextIsDeferredNamespace && existingChild !== nextChild) {
 							// A namespace both modules contribute, but the incoming side is a still-lazy folder:
 							// the nodes merge (both retained).
@@ -2937,7 +3006,7 @@ export class ApiManager extends ComponentBase {
 							// dropped every child it contributes (#525). The recursive call materializes both sides
 							// before comparing their keys. (The same wrapper on both sides — the boundApi pass over a
 							// child the api pass already copied across — has nothing to merge and stays lazy.)
-							await this.syncWrapper(existingChild, nextChild, config, collisionMode, moduleID, emitCollisions);
+							await this.syncWrapper(existingChild, nextChild, config, collisionMode, moduleID, emitCollisions, emptyAt);
 						} else if (
 							existingChild !== nextChild &&
 							unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(syncWrapper_nextChildWrapper.____slothletInternal.impl) &&
@@ -2950,7 +3019,7 @@ export class ApiManager extends ComponentBase {
 							// once both sides are materialized (a lazy namespace must load first: an impl adopted
 							// before its materialization makes the loader discard the folder's content, #1159). The
 							// recursion then adds the incoming node's own members on top, as for any merged namespace.
-							await this.syncWrapper(existingChild, nextChild, config, collisionMode, moduleID, emitCollisions);
+							await this.syncWrapper(existingChild, nextChild, config, collisionMode, moduleID, emitCollisions, emptyAt);
 						} else if (emitCollisions) {
 							// A terminal leaf both modules define — under `merge` the FIRST writer wins, so the
 							// incoming leaf is silently dropped. impl:created fired only for the winner, so
@@ -2974,13 +3043,22 @@ export class ApiManager extends ComponentBase {
 			// per-key internal guard is needed. Add new keys and replace existing.
 			// The incoming module's function fills the namespace's function slot, replacing an existing one (#533).
 			existingWrapper.___adoptCallableImpl(nextWrapper.____slothletInternal.impl, true);
+			const nodePath = String(existingWrapper.____slothletInternal.apiPath ?? "");
 			for (let ofIndex = 0, ofList = nextChildKeys; ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
 				const childValue = heldMember(nextWrapper, key);
+				const memberPath = nodePath === "" ? key : `${nodePath}.${key}`;
 				// Use hasOwnProperty to avoid matching ComponentBase prototype getters
 				if (Objects.hasOwn(existingWrapper, key)) {
 					// Both exist - recursively sync if both are wrappers (preserves wrapper identity)
 					const existingChild = heldMember(existingWrapper, key);
+					// A replayed add stands over what the rebuild put back where the add took a member code had
+					// written or deleted (#1733).
+					if (this.#replayTakes(memberPath, existingChild, childValue)) {
+						delete existingWrapper[key];
+						carryMember(existingWrapper, nextWrapper, key);
+						continue;
+					}
 					if (this.isWrapperProxy(existingChild) && this.isWrapperProxy(childValue)) {
 						// A namespace both modules contribute to merges RECURSIVELY (children coexist, deeper conflicts
 						// resolve the same way); a terminal leaf is replaced by the second module's wrapper. Replacing
@@ -2997,7 +3075,7 @@ export class ApiManager extends ComponentBase {
 							!!nextChildWrapper.____slothletInternal.materializeFunc &&
 							!nextChildWrapper.____slothletInternal.state?.materialized;
 						if (hasGrandChildren || nextIsDeferredNamespace) {
-							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID);
+							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID, false, emptyAt);
 						} else if (
 							existingChild !== childValue &&
 							unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(nextChildWrapper.____slothletInternal.impl) &&
@@ -3012,19 +3090,22 @@ export class ApiManager extends ComponentBase {
 							// already gave the function (the boundApi mirror re-runs it, and the adoption is
 							// recognizable by the raw impl it took) merges again as a no-op rather than being
 							// swapped out, which would drop the children it kept.
-							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID);
+							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID, false, emptyAt);
 						} else {
+							this.#recordTaken(emptyAt, existingWrapper, key, memberPath);
 							delete existingWrapper[key];
 							carryMember(existingWrapper, nextWrapper, key);
 						}
 					} else {
 						// A child that is not a wrapper on either side (a primitive a host write stored as it is) is
 						// overwritten outright.
+						this.#recordTaken(emptyAt, existingWrapper, key, memberPath);
 						delete existingWrapper[key];
 						carryMember(existingWrapper, nextWrapper, key);
 					}
 				} else {
 					// New key - add it
+					this.#recordTaken(emptyAt, existingWrapper, key, memberPath);
 					carryMember(existingWrapper, nextWrapper, key);
 				}
 			}
@@ -3272,7 +3353,15 @@ export class ApiManager extends ComponentBase {
 					key: "DEBUG_MODE_MUTATE_API_VALUE_SYNC_WRAPPERS"
 				});
 			}
-			await this.syncWrapper(existingValue, nextValue, config, options.collisionMode, options.moduleID, options.emitCollisions);
+			await this.syncWrapper(
+				existingValue,
+				nextValue,
+				config,
+				options.collisionMode,
+				options.moduleID,
+				options.emitCollisions,
+				options.emptyAt ?? null
+			);
 			return;
 		}
 
@@ -3465,6 +3554,15 @@ export class ApiManager extends ComponentBase {
 			if (existing === value) {
 				return true;
 			}
+			// A replayed add stands over what the rebuild put back where the add took a member code had deleted: no
+			// collision of the replay stands against it (#1733).
+			if (this.#replayTakes(ArrayMethods.join(parts, "."), existing, value)) {
+				this.#beforeRootChange(parent);
+				frameworkWrite(parent, () => {
+					parent[finalKey] = value;
+				});
+				return true;
+			}
 			if (collisionMode === "error") {
 				throw new this.SlothletError("API_PATH_INVALID", {
 					path: segmentsOf(ArrayMethods.join(parts, ".")),
@@ -3569,7 +3667,14 @@ export class ApiManager extends ComponentBase {
 					const mutated = await this.mutateApiValue(
 						existing,
 						value,
-						{ removeMissing: false, allowOverwrite: true, collisionMode, moduleID, emitCollisions },
+						{
+							removeMissing: false,
+							allowOverwrite: true,
+							collisionMode,
+							moduleID,
+							emitCollisions,
+							emptyAt: options.emptyAt ?? null
+						},
 						this.____config
 					);
 					if (mutated !== undefined) {
@@ -3604,6 +3709,7 @@ export class ApiManager extends ComponentBase {
 			key: "DEBUG_MODE_SET_VALUE_AT_PATH_ASSIGN",
 			finalKey
 		});
+		this.#recordTaken(options.emptyAt ?? null, parent, finalKey, ArrayMethods.join(parts, "."));
 		this.#beforeRootChange(parent);
 		frameworkWrite(parent, () => {
 			parent[finalKey] = value;
@@ -4809,6 +4915,12 @@ export class ApiManager extends ComponentBase {
 
 		const mutateExisting = !!(restOptions.mutateExisting || collisionMode === "merge");
 
+		// The paths where this add takes a member code had written or deleted, recorded as its merge runs and kept on
+		// its history entry for a reload's replay (#1733). Only a merge / merge-replace add records them; a replayed add
+		// (recordHistory false) reads them from its history entry instead.
+		const emptyAt =
+			restOptions.recordHistory !== false && (collisionMode === "merge-replace" || collisionMode === "merge") ? new Set() : null;
+
 		const moduleID = restOptions.moduleID ? String(restOptions.moduleID) : this.buildDefaultModuleId(normalizedPath, resolvedFolderPath);
 		// No moduleID was supplied, so the id is derived from the apiPath; if that apiPath carries the reserved
 		// separator the auto-generated id inherits it, breaking the "no moduleID contains the separator"
@@ -5168,6 +5280,7 @@ export class ApiManager extends ComponentBase {
 						mutateExisting,
 						collisionMode,
 						moduleID,
+						emptyAt,
 						sourceFolder: resolvedFolderPath
 					});
 
@@ -5175,6 +5288,7 @@ export class ApiManager extends ComponentBase {
 						mutateExisting,
 						collisionMode,
 						moduleID,
+						emptyAt,
 						sourceFolder: resolvedFolderPath
 					});
 
@@ -5231,6 +5345,7 @@ export class ApiManager extends ComponentBase {
 					mutateExisting,
 					collisionMode,
 					moduleID, // Pass moduleID for lifecycle events
+					emptyAt, // The paths this add takes outright, for a reload's replay to decide as it did (#1733)
 					sourceFolder: resolvedFolderPath // Pass sourceFolder for wrapper creation
 				});
 
@@ -5238,6 +5353,7 @@ export class ApiManager extends ComponentBase {
 					mutateExisting,
 					collisionMode,
 					moduleID, // Pass moduleID for lifecycle events (boundApi container needs it too)
+					emptyAt,
 					sourceFolder: resolvedFolderPath // Pass sourceFolder for wrapper creation
 				});
 
@@ -5456,6 +5572,8 @@ export class ApiManager extends ComponentBase {
 				// The history of the api manager the instance has now, which is not this one when a full reload swapped
 				// in its new copy while this add loaded: recorded here, the add would be lost at the next reload.
 				const history = this._historyState();
+				// Where the add took a member code had written or deleted, for a reload's replay (#1733); null for none.
+				const emptyAtRecorded = emptyAt !== null && emptyAt.size > 0 ? setToArray(emptyAt) : null;
 				recordedAdd = {
 					apiPath: historyPath,
 					folderPath: historyFolderPath,
@@ -5474,7 +5592,9 @@ export class ApiManager extends ComponentBase {
 					folderPath: historyFolderPath,
 					options: { ...restOptions, metadata, moduleID, [PERMISSION_RULE_LAYERS]: ruleLayers, [MOUNTED_BY]: mountedBy },
 					moduleID,
-					versionConfig: versionConfig || null
+					versionConfig: versionConfig || null,
+					// Where the replayed add stands over what the rebuild puts back (#1733).
+					emptyAt: emptyAtRecorded
 				};
 				listPush(history.operationHistory, recordedOperation);
 			}
