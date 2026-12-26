@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:35:53-08:00 (1798248953)
+ *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -49,7 +49,7 @@ import {
 	internals as unifiedWrapperInternals
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
-import { dataMemberOf, isFrameworkName } from "#helpers/reserved-keys";
+import { dataMemberOf, dropMember, isFrameworkName } from "#helpers/reserved-keys";
 import { builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
@@ -101,7 +101,7 @@ import {
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
-import { GENERATION_EPOCH, GENERATION_REPLACED } from "#helpers/flow-stores";
+import { GENERATION_EPOCH, GENERATION_REPLACED, IN_BUILD } from "#helpers/flow-stores";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -2271,41 +2271,78 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Mark a removed node and every node under it as removed (#625; see {@link ApiManager#isRemovedCaller}). Members are
-	 * read by descriptor, so no module's getter runs.
-	 * @param {object} wrapper - The removed node's wrapper.
-	 * @param {WeakSet<object>} [visited] - Cycle guard.
-	 * @param {string} [root] - The removed node's api path; nodes stored under it from elsewhere (aliases) are left alone.
+	 * Record that a path was removed from the tree the calling code reads: the instance's, or a run's own. A node a reload
+	 * re-pointed is off that tree, where no removal can walk to it, so it asks this record (see {@link ApiManager#tookPath}).
+	 * @param {string} apiPath - The removed path.
 	 * @returns {void}
 	 * @private
 	 */
-	#markRemovedSubtree(wrapper, visited = new WeakSet(), root = String(wrapper?.____slothletInternal?.apiPath ?? "")) {
-		if (!wrapper || WeakSetMethods.has(visited, wrapper)) return;
-		WeakSetMethods.add(visited, wrapper);
-		this.noteCallerGone();
-		wrapper.____slothletInternal.removed = true;
-		for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
-			const key = ofList[ofIndex];
-			if (isFrameworkReservedKey(key)) continue;
-			const child = resolveWrapper(dataMemberOf(wrapper, key));
-			// Only nodes under the removed path: an alias stored there is another node, which stays (#625).
-			const childPath = String(child?.____slothletInternal?.apiPath ?? "");
-			if (child && StringMethods.startsWith(childPath, root + ".")) this.#markRemovedSubtree(child, visited, root);
+	#noteRemovedPath(apiPath) {
+		const removals = this.slothlet._removals;
+		const seqs = MapMethods.get(removals, apiPath) ?? [];
+		listPush(seqs, ++this.slothlet._removalSeq);
+		MapMethods.set(removals, apiPath, seqs);
+	}
+
+	/**
+	 * Whether a removal took the path of a node a reload re-pointed: its own path, or one above it, removed since the node
+	 * was re-pointed, in what the calling code reads. A run reads the instance's removals made before it started, and those
+	 * made on its own tree. Such a node stays removed whatever is added at the path later (#625). A node still on a tree is
+	 * retired by the removal itself, and is never asked about here.
+	 * @param {object} wrapper - The node's wrapper.
+	 * @returns {boolean} Whether a removal took it.
+	 * @public
+	 *
+	 * @example
+	 * if (apiManager.tookPath(wrapper)) refuse();
+	 */
+	tookPath(wrapper) {
+		const internal = wrapper.____slothletInternal;
+		return internal.repointed === true && this.removedSince(internal.apiPath, internal.repointedSeq);
+	}
+
+	/**
+	 * Whether a path, or one above it, was removed after the removal numbered `since`, in what the calling code reads.
+	 * @param {string} apiPath - The path.
+	 * @param {number} since - The last removal not asked about; 0 asks about every one.
+	 * @returns {boolean} Whether it was.
+	 * @public
+	 *
+	 * @example
+	 * apiManager.removedSince("plugins.tools", 0);
+	 */
+	removedSince(apiPath, since) {
+		const removals = this.slothlet._removals;
+		if (MapMethods.size(removals) === 0) return false;
+		const horizon = this.slothlet._removalHorizon();
+		const taken = (seq) => seq > since && seq <= horizon;
+		const segments = splitText(String(apiPath ?? ""), ".");
+		for (let length = 1; length <= segments.length; length++) {
+			const seqs = MapMethods.get(removals, ArrayMethods.join(copyList(segments, 0, length), "."));
+			if (seqs !== undefined && ArrayMethods.some(seqs, taken)) return true;
 		}
+		return false;
 	}
 
 	/**
 	 * Retire a node a removal took off the tree, and every node under it: each is invalid for good, counts as removed (see
 	 * {@link ApiManager#isRemovedCaller}), drops its value and members and counts as unloaded, so a reference held to any
-	 * of them answers alike whether the removal was by path or by module id. A node stored under it from another place (an
-	 * alias, whose own api path is another) is left whole (#625). Members are read by descriptor: no getter runs.
+	 * of them answers alike whether the removal was by path or by module id. Left whole: a node stored under it from another
+	 * place (an alias, whose own api path is another, #625), and a node of another tree stored under it (what a run's tree
+	 * holds of the instance's), which a removal from this tree does not take. Members are read by descriptor: no getter runs.
 	 * @param {object} wrapper - The node's wrapper.
+	 * @param {WeakSet<object>} [visited] - Cycle guard: a member that can't be deleted may lead back up.
 	 * @returns {void}
 	 * @private
 	 */
-	#retireNode(wrapper) {
+	#retireNode(wrapper, visited = new WeakSet()) {
+		if (WeakSetMethods.has(visited, wrapper)) return;
+		WeakSetMethods.add(visited, wrapper);
+		this.noteCallerGone();
+		wrapper.____slothletInternal.removed = true;
 		wrapper.____slothletInternal.invalid = true;
-		this.#markRemovedSubtree(wrapper);
+		// The tree removed from: the instance's holds everything on it, a run's holds only the nodes built for it.
+		const treeEpoch = this.slothlet._treeEpoch;
 		const root = `${wrapper.____slothletInternal.apiPath ?? ""}.`;
 		if (wrapper.____slothletInternal.impl !== undefined) {
 			wrapper.____slothletInternal.impl = null;
@@ -2314,9 +2351,10 @@ export class ApiManager extends ComponentBase {
 		const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
 		for (let ofIndex = 0; ofIndex < childKeys.length; ofIndex++) {
 			const child = resolveWrapper(dataMemberOf(wrapper, childKeys[ofIndex]));
-			// Taken off its parent first, so a member that leads back up is not walked again.
-			delete wrapper[childKeys[ofIndex]];
-			if (child && StringMethods.startsWith(String(child.____slothletInternal.apiPath ?? ""), root)) this.#retireNode(child);
+			dropMember(wrapper, childKeys[ofIndex]);
+			const internal = child?.____slothletInternal;
+			if (!internal || !StringMethods.startsWith(String(internal.apiPath ?? ""), root)) continue;
+			if (treeEpoch >= 0 || (internal.epoch === treeEpoch && internal.repointed !== true)) this.#retireNode(child, visited);
 		}
 		if (wrapper.____slothletInternal.state) {
 			wrapper.____slothletInternal.state.materialized = false;
@@ -2362,7 +2400,9 @@ export class ApiManager extends ComponentBase {
 	 */
 	isRemovedCaller(callerWrapper) {
 		// A node removed from the tree, its module still mounted elsewhere (a node of the base tree), is gone all the same.
-		if (callerWrapper?.____slothletInternal?.removed === true && callerWrapper.____slothlet === this.slothlet) return true;
+		if (callerWrapper?.____slothlet === this.slothlet) {
+			if (callerWrapper.____slothletInternal?.removed === true || this.tookPath(callerWrapper)) return true;
+		}
 		if (callerWrapper?.____slothlet === this.slothlet && this.isRestartReplaced(callerWrapper)) return true;
 		if (!callerWrapper?.____slothletInternal?.moduleID) return false;
 		// Code of another instance is not this instance's to judge: this instance holds no record of its module.
@@ -3545,6 +3585,9 @@ export class ApiManager extends ComponentBase {
 				folder: metadata?.sourceFolder
 			});
 		}
+
+		// A build replays removals already recorded on the tree it copies or rebuilds, so it records none.
+		if (root === this.slothlet.api && !removesAlias && this.slothlet[IN_BUILD]() !== true) this.#noteRemovedPath(apiPath);
 
 		// The records the removed node filled go with it (#1375): they are keyed by the objects and functions the
 		// ESM loader keeps for as long as the process runs, so leaving them holds the node — and the tree it still
