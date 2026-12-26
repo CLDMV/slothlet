@@ -126,7 +126,7 @@ describe.each(CONFIGS)("a reload of eager and lazy nodes answers the fresh value
 			expect(node.length).toBe(twin.length);
 		});
 
-		it("an exported name member of a namespace that code deleted stays deleted while the file still has it, and comes back once the file drops and re-adds it", async () => {
+		it("an exported name member of a namespace that code deleted stays deleted while the file still has it", async () => {
 			const dir = await boot({ "m.mjs": 'export const name = "N";\nexport const length = 3;\nexport const other = 1;\n' });
 			await api.ns.m;
 			delete api.ns.m.name;
@@ -141,7 +141,7 @@ describe.each(CONFIGS)("a reload of eager and lazy nodes answers the fresh value
 			expect(Object.hasOwn(node, "length")).toBe(false);
 		});
 
-		it("a static of a function that code deleted stays deleted while the file still has it, and comes back once the file drops and re-adds it", async () => {
+		it("a static of a function that code deleted stays deleted while the file still has it", async () => {
 			await boot({ "f.mjs": "export function f() {\n\treturn 1;\n}\nf.x = 5;\n" });
 			await api.ns.f;
 			expect(api.ns.f.x).toBe(5);
@@ -184,6 +184,86 @@ describe.each(CONFIGS)("a reload of eager and lazy nodes answers the fresh value
 			rmSync(path.join(dir, "m.mjs"));
 			await reload(api, "m");
 			expect(answer(keptAgain)).toBe(removed);
+		});
+	});
+
+	describe("a mount whose self-named file is hoisted onto it", () => {
+		/**
+		 * Load the instance on a fresh root that holds one file, so every mount below is an addition.
+		 * @returns {Promise<void>} Nothing.
+		 */
+		async function start() {
+			root = makeTestTmpDirSync("reload-eager-member-set");
+			mkdirSync(path.join(root, "base"), { recursive: true });
+			writeFileSync(path.join(root, "base", "b.mjs"), "export const b = 1;\n");
+			api = await slothlet({ base: root, mode, runtime, silent: true });
+		}
+
+		/**
+		 * Write a mount folder at the instance's base, add it and return the added module's id.
+		 * @param {string} name - The mount path.
+		 * @param {Record<string, string>} files - File name under the mount to source.
+		 * @returns {Promise<string>} The added module's id.
+		 */
+		async function mount(name, files) {
+			const dir = path.join(root, name);
+			mkdirSync(dir, { recursive: true });
+			for (const [fileName, source] of Object.entries(files)) writeFileSync(path.join(dir, fileName), source);
+			return api.slothlet.api.add(name, dir);
+		}
+
+		it("the self-named function still answers after a reload by path and by id", async () => {
+			await start();
+			const id = await mount("thing", { "thing.mjs": "export function thing(x) {\n\treturn `base:${x}`;\n}\n" });
+			expect(await api.thing("x")).toBe("base:x");
+			await api.slothlet.api.reload("thing");
+			expect(await api.thing("x")).toBe("base:x");
+			await api.slothlet.api.reload(id);
+			expect(await api.thing("x")).toBe("base:x");
+			expect(api.thing.thing).toBeUndefined();
+		});
+
+		it("the self-named array, Map and instance keep their members after a reload by path and by id", async () => {
+			await start();
+			const listId = await mount("list", { "list.mjs": "export default [1, 2];\n" });
+			const boxId = await mount("box", { "box.mjs": 'export default new Map([[1, "a"]]);\n' });
+			const keeperId = await mount("keeper", {
+				"keeper.mjs": 'export default new (class Keeper {\n\twho() {\n\t\treturn "k";\n\t}\n})();\n'
+			});
+			const reads = () => [api.list[0], api.list.length, api.box.get(1), api.keeper.who()];
+			expect(reads()).toEqual([1, 2, "a", "k"]);
+			await api.slothlet.api.reload("list");
+			await api.slothlet.api.reload("box");
+			await api.slothlet.api.reload("keeper");
+			expect(reads()).toEqual([1, 2, "a", "k"]);
+			await api.slothlet.api.reload(listId);
+			await api.slothlet.api.reload(boxId);
+			await api.slothlet.api.reload(keeperId);
+			expect(reads()).toEqual([1, 2, "a", "k"]);
+		});
+
+		it("a self-named array whose file changes answers the fresh array after a reload", async () => {
+			await start();
+			const id = await mount("list", { "list.mjs": "export default [1, 2];\n" });
+			writeFileSync(path.join(root, "list", "list.mjs"), "export default [3, 4];\n");
+			await api.slothlet.api.reload("list");
+			expect([...api.list]).toEqual([3, 4]);
+			await api.slothlet.api.reload(id);
+			expect([...api.list]).toEqual([3, 4]);
+		});
+
+		it("a callable folder inside a hoisted mount keeps the file beside the callable after a reload", async () => {
+			await start();
+			await mount("mnt", {
+				"mnt.mjs": "export const a = 1;\n",
+				"cf/cf.mjs": "export default function cf() {\n\treturn 1;\n}\n",
+				"cf/side.mjs": "export const side = 1;\n"
+			});
+			await api.mnt;
+			await api.mnt.cf;
+			expect(api.mnt.cf.side).toBe(1);
+			await api.slothlet.api.reload("mnt");
+			expect(api.mnt.cf.side).toBe(1);
 		});
 	});
 });
