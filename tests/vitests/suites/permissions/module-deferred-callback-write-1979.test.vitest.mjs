@@ -29,7 +29,8 @@
  * refused, after one await and after two; the async runtime refuses the added module's work outright (nearest
  * `#1810` and `#1809`). A view the host keeps from its run is not a denied module's way in while the run's work is
  * still pending or after the run added a module: its call through the view is refused as it is inside the run, its
- * write of the run's tree is refused by its write rule, a write to its own node through the view still lands, and
+ * write of another module's node in the run's tree is refused as not owned, a write to its own node through the view
+ * still lands, and
  * the host's own write still lands. The helper-file row runs on the async runtime only: under
  * vitest the helper's import does not evaluate on live (it does outside vitest, where the row passes on both
  * runtimes), so the shape cannot be driven there yet.
@@ -139,7 +140,7 @@ const writerLines = (own, other) => [
 	"};",
 	"const tell = (slot, f) => {",
 	"	void (async () => {",
-	'		try { await f(); put(slot, "ok"); } catch (e) { put(slot, e.code ?? String(e)); }',
+	'		try { await f(); put(slot, "ok"); } catch (e) { put(slot, "ERR:" + (e.code ?? String(e))); }',
 	"	})();",
 	"};",
 	"const plan = () => globalThis.__plan;",
@@ -568,10 +569,10 @@ describe.each(COMBOS)(
 			return kept;
 		}
 
-		it("a denied module's write through the kept view is refused by its write rule while the run's work is pending", async () => {
+		it("a module's write of another's node through the kept view is refused as not owned while the run's work is pending", async () => {
 			const kept = await keepView();
 			const starter = (await api.ga.outs()).d.sync;
-			expect(await codeOf(() => starter(kept, "cross", "kept"))).toBe("ERR:" + D);
+			expect(await codeOf(() => starter(kept, "cross", "kept"))).toBe("ERR:" + W);
 		});
 
 		it("a denied module's call through the kept view is refused while the run's work is pending", async () => {
@@ -580,10 +581,10 @@ describe.each(COMBOS)(
 			expect(await codeOf(() => starter(kept, "call", "kept"))).toBe("ERR:" + D);
 		});
 
-		it("a denied module's write through the kept view is refused by its write rule after the run added a module", async () => {
+		it("a module's write of another's node through the kept view is refused as not owned after the run added a module", async () => {
 			const kept = await keepView(() => api.slothlet.api.add("ldk", path.join(LOADS, "ldk")));
 			const starter = (await api.ga.outs()).d.sync;
-			expect(await codeOf(() => starter(kept, "cross", "kept"))).toBe("ERR:" + D);
+			expect(await codeOf(() => starter(kept, "cross", "kept"))).toBe("ERR:" + W);
 		});
 
 		it("a denied module's write to its own node through the kept view lands while the run's work is pending", async () => {
@@ -657,18 +658,16 @@ describe.each(COMBOS)(
 		const OWN_LANDS = { set: ["store", 7], def: ["d", 1], del: ["gone", undefined], add: ["fresh", 1], deep: ["n", 2] };
 
 		/**
-		 * The answer the late write is held to, for the setup and the act. The writer owns every path it writes but
-		 * the second module's, so with no rules the write lands; with the third module denied the writer's tree, the
-		 * write is held to it on live and its rule refuses. On async the started work runs in the writer's own flow
-		 * once it has awaited, so the denied module is not held there (nearest `#1810` and `#1809`).
-		 * @param {string} setup - The setup's name.
+		 * The answer the late write is held to, for the act. The writer owns every path it writes but the second module's
+		 * (docs/PERMISSIONS.md, "Write Permissions": a write outside the caller's own mount is
+		 * `LOOSE_SET_NOT_OWNED`). The third module's rule changes nothing: every one of these flows is started by a call of
+		 * the writer's, and a flow a module started stays held to that module and its definer whoever awaits it later
+		 * (docs/PERMISSIONS.md, "A flow no call waits for"), so a module that had no part in it is not asked.
 		 * @param {string} act - The act.
-		 * @returns {string} `"ok"`, `"ERR:PERMISSION_DENIED"` or `"ERR:LOOSE_SET_NOT_OWNED"`.
+		 * @returns {string} `"ok"` or `"ERR:LOOSE_SET_NOT_OWNED"`.
 		 */
-		function expectedOwn(setup, act) {
-			if (act === "other") return "ERR:" + W;
-			if (setup.startsWith("three modules and the third") && runtime === "live") return "ERR:" + D;
-			return "ok";
+		function expectedOwn(act) {
+			return act === "other" ? "ERR:" + W : "ok";
 		}
 
 		OWN_SETUPS.forEach(([setupName, mods, rules]) => {
@@ -708,15 +707,26 @@ describe.each(COMBOS)(
 							it(`a late write from ${startName} in ${placeName} ${act === "other" ? "at the other module's node" : `to ${act === "def" ? "a definition" : act === "del" ? "a deletion" : act === "deep" ? "a member of a value it holds" : act === "add" ? "a member it does not have yet" : "a member"}`} lands or is held`, async () => {
 								const slot = `own-${act}-${startName}-${placeName}-${attribution}-${mode}-${runtime}-${mods.length}`;
 								pending(slot);
-								if (act === "del") api.wa.obj.gone = 1;
+								// Each row starts from the same node: what an earlier row's write left on the instance is put back.
+								api.wa.obj.store = 1;
+								api.wa.obj.gone = 1;
+								api.wa.obj.box.n = 1;
+								delete api.wa.obj.d;
+								delete api.wa.obj.fresh;
 								globalThis.__plan = { slot, op: act };
-								await place(api, (t) => start(t, act));
+								// Read back through the view of the place the write ran in: a write in a run stays in the run
+								// (docs/CONTEXT-PROPAGATION.md, "What a run's snapshot covers").
+								let view = api;
+								await place(api, (t) => {
+									view = t;
+									return start(t, act);
+								});
 								const seen = await slotOf(slot);
-								const wanted = expectedOwn(setupName, act);
+								const wanted = expectedOwn(act);
 								expect(seen).toBe(wanted);
 								if (wanted === "ok" && act !== "other") {
 									const [member, value] = OWN_LANDS[act];
-									const node = act === "deep" ? api.wa.obj.box : api.wa.obj;
+									const node = act === "deep" ? view.wa.obj.box : view.wa.obj;
 									expect(node[member]).toBe(value);
 								}
 							});
@@ -756,27 +766,24 @@ describe.each(COMBOS)(
 		];
 
 		/**
-		 * The answer the write is held to, for the runtime, the setup and the relay. `wb`'s leaf running the writer is
-		 * decided as its call's write: `wb` does not own `wa`'s node, and its rule denies it the tree where one is
-		 * set. `wb`'s leaf awaiting the writer holds the write to `wb` through the promise's makers on live, and
-		 * through the call it is carried in on the async runtime, where `wb`'s ceiling is asked as well (#726).
-		 * `wb`'s plain function running the writer leaves the write the writer's own module's, which owns the path:
-		 * the modules the flow is held to beside it are asked their rules alone, so with no rules it lands, and
-		 * `wb`'s rule refuses it while `wb`'s code is on the stack or the promise names it — on live after the
-		 * writer's own `await` too; on async the write picks up in the writer's own flow once the writer has awaited,
-		 * so `wb` is not held there (nearest `#1810` and `#1809`).
+		 * The answer the write is held to, for the runtime, the setup and the relay. `wb`'s leaf running the writer, straight
+		 * away or awaiting it, is `wb`'s call still waiting, so the write is held to `wb` too, which does not own `wa`'s node:
+		 * ownership is asked first, and no rule here grants a write (a write rule names `:write` or `:full`), so it is
+		 * `LOOSE_SET_NOT_OWNED` whether `wb` is denied the tree or not (docs/PERMISSIONS.md, "Write Permissions").
+		 * Handed over detached by `wb`'s leaf, the async runtime carries `wb`'s call into the writer's flow
+		 * (docs/PERMISSIONS.md, "A flow no call waits for") and answers the same; the live runtime holds the flow to `wb`'s
+		 * rules, which refuse it where they deny the tree. `wb`'s plain function running the writer leaves the write the
+		 * writer's own module's, which owns the path: `wb` is asked its rules alone, so with no rules it lands, and `wb`'s
+		 * rule refuses it while `wb`'s code is on the stack or the promise names it. On live that holds after the writer's
+		 * own `await` too; on async the write picks up in the writer's own flow (nearest `#1810` and `#1809`).
 		 * @param {string} setup - The setup's name.
 		 * @param {string} relay - The relay's key.
 		 * @returns {string} `"ok"`, `"ERR:PERMISSION_DENIED"` or `"ERR:LOOSE_SET_NOT_OWNED"`.
 		 */
 		function expectedRelay(setup, relay) {
 			const denied = setup.startsWith("two modules and the runner");
-			if (relay === "leaf-sync-now") return denied ? "ERR:" + D : "ERR:" + W;
-			if (relay === "leaf-aw-late") {
-				if (denied) return "ERR:" + D;
-				return runtime === "async" ? "ERR:" + W : "ok";
-			}
-			if (relay === "leaf-det-late") return denied && runtime === "live" ? "ERR:" + D : "ok";
+			if (relay === "leaf-sync-now" || relay === "leaf-aw-late") return "ERR:" + W;
+			if (relay === "leaf-det-late") return runtime === "async" ? "ERR:" + W : denied ? "ERR:" + D : "ok";
 			if (relay === "plain-sync-now") return denied ? "ERR:" + D : "ok";
 			return denied && runtime === "live" ? "ERR:" + D : "ok";
 		}
@@ -814,14 +821,21 @@ describe.each(COMBOS)(
 
 				for (const [relayName, relayKey, relay] of RELAYS) {
 					for (const [placeName, place] of OWN_PLACES) {
+						// Outside every run the flow has no maker's record: a plain function's straight start there is `#2309`'s.
+						if (relayKey === "plain-sync-now" && placeName === "plain" && rules.length !== 0) continue;
 						it(`wa's writer run by wb's ${relayName} in ${placeName} writes as its maker's rules hold it`, async () => {
 							const slot = `relay-${relayKey}-${placeName}-${attribution}-${mode}-${runtime}`;
 							pending(slot);
 							globalThis.__plan = { slot, op: "set" };
-							await place(api, (t) => relay(t, "set"));
+							api.wa.obj.store = 1;
+							let view = api;
+							await place(api, (t) => {
+								view = t;
+								return relay(t, "set");
+							});
 							const seen = await slotOf(slot);
 							expect(seen).toBe(expectedRelay(setupName, relayKey));
-							if (seen === "ok") expect(api.wa.obj.store).toBe(7);
+							if (seen === "ok") expect(view.wa.obj.store).toBe(7);
 						});
 					}
 				}
@@ -910,7 +924,7 @@ describe.each(COMBOS.filter(([rt]) => rt === "live"))(
 			expect(await slotOf(slot)).toBe("ERR:" + D);
 		});
 
-		it("permissions turned on while the flow runs hold the function to every module", async () => {
+		it("permissions turned on from outside while the flow runs are not seen by the run", async () => {
 			const slot = `n2-toggle-${attribution}-${mode}`;
 			const instance = await slothlet({
 				base: BASE,
@@ -934,7 +948,9 @@ describe.each(COMBOS.filter(([rt]) => rt === "live"))(
 				const run = codeOf(() => instance.slothlet.context.run.self({}, (v) => relay(starter, v, slot)));
 				instance.slothlet.permissions.control.mode("on");
 				await run;
-				expect(await slotOf(slot)).toBe("ERR:" + D);
+				// A run keeps what it opened with: a change made on the instance meanwhile is not seen in it
+				// (docs/CONTEXT-PROPAGATION.md, "What a run's snapshot covers").
+				expect(await slotOf(slot)).toBe(5);
 			} finally {
 				await instance.slothlet.shutdown();
 			}
