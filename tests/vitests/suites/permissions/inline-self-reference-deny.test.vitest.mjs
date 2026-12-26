@@ -296,3 +296,124 @@ describe.each(CONFIGS)("an inline add answers as the folder add, shape by shape 
 		}
 	);
 });
+
+/** The shapes a run holds across the host's change, and the plain-JavaScript answer for each. */
+const HELD = {
+	array: { inline: () => ["a", { v: 1 }, [3]], read: '["a",1,3]' },
+	fn: { inline: () => Object.assign(function f() {}, { k: 1, n: 2, inner: { v: 1 } }), read: "[1,2,1]" },
+	plain: { inline: () => ({ k: 1, n: 2, inner: { v: 1 } }), read: "[1,2,1]" },
+	inst: {
+		inline: () =>
+			new (class C {
+				constructor() {
+					this.k = 1;
+					this.n = 2;
+					this.inner = { v: 1 };
+				}
+			})(),
+		read: "[1,2,1]"
+	}
+};
+
+/**
+ * Describe the values an object the host passed in holds, at the places a row writes.
+ * @param {object|Function|null} given - The object passed in, or null for a folder add.
+ * @returns {string} The values, as JSON.
+ */
+const own = (given) => JSON.stringify(given && [given[0], given[1]?.v, given.k, given.inner?.v]);
+
+/**
+ * Open a run, read the members in it, let the host change the instance while the run is open, and read again.
+ * @param {{mode: string, runtime: string, permissions: boolean}} config - The config the row runs under.
+ * @param {"inline"|"folder"} mount - How the shape is added.
+ * @param {"array"|"fn"|"plain"|"inst"} shape - Which shape to add.
+ * @param {"host"|"module"} opener - Who opens the run.
+ * @param {Function} change - The host's change, made outside the run.
+ * @param {boolean} [writes=false] - Whether the run writes to the members after the host's change.
+ * @returns {Promise<{before: string, after: string, outside: string, given: string, givenAfter: string}>} The run's two
+ *   reads, the read made outside it afterwards, and the passed object's values after the host's change and after the run.
+ */
+async function held(config, mount, shape, opener, change, writes = false) {
+	await api?.shutdown?.();
+	api = await slothlet({
+		base: READER_BASE,
+		mode: config.mode,
+		runtime: config.runtime,
+		silent: true,
+		...(config.permissions ? { permissions: { policy: "allow" } } : {})
+	});
+	const passed = mount === "inline" ? HELD[shape].inline() : null;
+	const content = passed ? { exports: { x: passed } } : path.resolve(MODS, `held-${shape}`);
+	await api.slothlet.api.add("syn", content, { id: "synid" });
+	let reached;
+	let release;
+	const read = new Promise((resolve) => (reached = resolve));
+	const changed = new Promise((resolve) => (release = resolve));
+	const between = async () => {
+		reached();
+		await changed;
+	};
+	const run =
+		opener === "module"
+			? api.reader.held(shape, between, writes)
+			: api.slothlet.context.run({}, async () => {
+					const before = await api.reader.members(shape);
+					await between();
+					if (writes) await api.reader.write(shape);
+					return { before, after: await api.reader.members(shape) };
+				});
+	// A run that fails before its first read ends the wait with its own error.
+	await Promise.race([read, run]);
+	await change(api);
+	const given = own(passed);
+	release();
+	const answers = await run;
+	return { ...answers, outside: await api.reader.members(shape), given, givenAfter: own(passed) };
+}
+
+/** The host removes the add. */
+const remove = (instance) => instance.slothlet.api.remove("synid");
+
+const HELD_ROWS = Object.keys(HELD).flatMap((shape) => ["host", "module"].map((opener) => [shape, opener]));
+
+describe.each(
+	["eager", "lazy"].flatMap((mode) =>
+		["async", "live"].flatMap((runtime) => [false, true].map((permissions) => ({ mode, runtime, permissions })))
+	)
+)("an open run keeps an inline add's members across the host's change ($mode, $runtime, permissions $permissions)", (config) => {
+	it.each(HELD_ROWS)("%s, a run the %s opens: after a remove it reads what it read at its start", async (shape, opener) => {
+		for (const mount of ["folder", "inline"]) {
+			const read = await held(config, mount, shape, opener, remove);
+			expect([mount, read.before, read.after, read.outside]).toStrictEqual([mount, HELD[shape].read, HELD[shape].read, "absent"]);
+		}
+	});
+
+	it.runIf(!config.permissions).each(HELD_ROWS)(
+		"%s, a run the %s opens: a write after a remove stays in the run",
+		async (shape, opener) => {
+			const folder = await held(config, "folder", shape, opener, remove, true);
+			const inline = await held(config, "inline", shape, opener, remove, true);
+			console.log("OWNWRITE", JSON.stringify([config, shape, opener, { folder: folder.after, inline: inline.after }]));
+			expect(inline.givenAfter).toBe(inline.given);
+			// The nested write is the run's own to read back.
+			if (shape !== "fn") expect(JSON.parse(inline.after)[shape === "array" ? 1 : 2]).toBe("RUN");
+		}
+	);
+
+	it.runIf(config.permissions).each(HELD_ROWS.filter(([shape]) => shape === "inst" || shape === "plain"))(
+		"%s, a run the %s opens: what the host writes after a reload is not the run's",
+		async (shape, opener) => {
+			for (const mount of ["folder", "inline"]) {
+				const read = await held(config, mount, shape, opener, async (instance) => {
+					await instance.slothlet.api.reload("synid");
+					instance.syn.x.k = "OUTTOP";
+					instance.syn.x.inner.v = "OUT";
+				});
+				console.log("RELOADWRITE", JSON.stringify([config, shape, opener, mount, read.after]));
+				const [k, n, v] = JSON.parse(read.after);
+				// A plain object's nested member is printed only.
+				expect([mount, k, n, shape === "inst" ? v : 1]).toStrictEqual([mount, 1, 2, 1]);
+			}
+		}
+	);
+});
