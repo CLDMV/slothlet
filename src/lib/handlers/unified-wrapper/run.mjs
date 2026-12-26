@@ -6708,17 +6708,45 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 				// A member the run defined as data, or one the instance holds itself, stays a data write, below.
 			}
+			// Where the change is kept: a write an inner run's view passes on goes to the sink of the run that made it
+			// (see `delegatedRunSink`), and this run's own change is kept by this run's record. A change to an array is
+			// made on the run's own copy of it, once the node has let it through. Built where it is used, so an array no
+			// change reaches is not copied.
+			let sinkMemo = null;
+			const sinkOf = () => {
+				if (sinkMemo !== null) return sinkMemo;
+				const kept = delegatedRunSink ?? ((made) => keep(parts, prop, made, (at) => standsFor(at)));
+				if (arrayView && delegatedRunSink === null) {
+					const copy = takeArrayCopy();
+					sinkMemo = (made) => {
+						// A run opened in this one reads the copy as it was when it opened.
+						if (snap !== null) beforeChange(snap, copy, shallowCopy);
+						const done =
+							made.op === "set"
+								? Reflect.set(copy, prop, made.value)
+								: made.op === "define"
+									? Reflect.defineProperty(copy, prop, made.descriptor)
+									: Reflect.deleteProperty(copy, prop);
+						if (done) kept(made);
+						return done;
+					};
+				} else {
+					sinkMemo = kept;
+				}
+				return sinkMemo;
+			};
 			// A member that stands fixed (`configurable: false` — the run's, or one beneath it) takes a definition or a
 			// deletion as an ordinary object decides it, and nothing beneath it is asked: the resolver answers, and the
 			// run keeps what it left (see `keep`). The node is not asked, so a definition or a deletion its own member
 			// cannot take is the run's answer, not its error. A write on a node the run wrote or owns a tree of, one a
-			// host change already made, and one a closing closed are decided where they were.
+			// host change already made, and one a closing closed are decided where they were. A definition an inner run
+			// passes on goes to the sink of the run that made it, as every change of that run does (#1601).
 			if (!closed() && !instanceMade && !forked() && !(local && real !== undefined) && (op === "define" || op === "delete")) {
 				const stands = standsFor(prop);
 				if (stands !== null && stands.configurable === false) {
 					mayWriteSetter(prop, payload);
 					if (op === "delete") return false;
-					return keep(parts, prop, { op, descriptor: { __proto__: null, ...payload } }, (at) => standsFor(at));
+					return sinkOf()({ op, descriptor: { __proto__: null, ...payload } });
 				}
 			}
 			if (forked()) {
@@ -6730,24 +6758,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				refuseRunProxyChange(real);
 				return apply(real);
 			}
-			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made, (at) => standsFor(at)));
-			// A change to an array is made on the run's own copy of it, once the node has let it through.
-			if (arrayView && delegatedRunSink === null) {
-				const copy = takeArrayCopy();
-				const kept = sink;
-				sink = (made) => {
-					// A run opened in this one reads the copy as it was when it opened.
-					if (snap !== null) beforeChange(snap, copy, shallowCopy);
-					const done =
-						made.op === "set"
-							? Reflect.set(copy, prop, made.value)
-							: made.op === "define"
-								? Reflect.defineProperty(copy, prop, made.descriptor)
-								: Reflect.deleteProperty(copy, prop);
-					if (done) kept(made);
-					return done;
-				};
-			}
+			const sink = sinkOf();
 			// An outer run's view: the change goes through it, kept by this run. A change the host made on the instance already
 			// (#936) is only kept: the outer view would make it a second time, running a setter again.
 			if (instanceMade && WeakMapMethods.has(RUN_OF_VIEW, real)) {
