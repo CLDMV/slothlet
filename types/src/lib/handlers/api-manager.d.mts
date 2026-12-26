@@ -951,6 +951,10 @@ export class ApiManager extends ComponentBase {
      * that should survive a selective reload.
      * @param {Object} existingProxy - The existing proxy/wrapper to collect from
      * @param {Object} freshApi - The fresh API from rebuild (keys to exclude)
+     * @param {?*} [previousHolder=null] - The reloading module's previous build at this node, the exact
+     *   record of what it contributed last time (see `#accessorWasOurs`). Null when unknown.
+     * @param {boolean} [carryAccessors=true] - Whether accessor members are stashed for the restore.
+     *   False when only the collected keys are read (#restoreInto).
      * @returns {Object} Map of custom property names to their values
      * @private
      */
@@ -983,7 +987,9 @@ export class ApiManager extends ComponentBase {
      * @param {*} implForReload - The module's rebuilt contribution at this level.
      * @param {string} moduleID - The module being restored.
      * @param {object} scope - Reload scope.
-     * @param {*} scope.previousApi - The module's contribution at this level before the reload.
+     * @param {*} scope.previousApi - The module's contribution at this level before the reload. Its
+     *   descriptors are the exact record of what the module contributed here, which the accessor
+     *   carry reads to skip members the module's own new file dropped (#2138).
      * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} scope.ownershipBefore - Ownership
      *   stacks from before the rebuild (null when ownership tracking is off).
      * @param {{ held: Set<string>, mounts: string[] }} [scope.placement] - Other modules' mounts, and the ones that replaced what was there
@@ -1100,7 +1106,9 @@ export class ApiManager extends ComponentBase {
      * @param {string} collisionMode - Collision handling mode
      * @param {object} [scope] - What else shares the namespace (#525).
      * @param {*} [scope.previousApi=null] - This module's build from before the reload, used to tell
-     *   whether a callable namespace's function came from this module or from a co-mounted one.
+     *   whether a callable namespace's function came from this module or from a co-mounted one. Its
+     *   descriptors are also the exact record of what the module contributed at each node, which the
+     *   accessor carry reads to skip members the module's own new file dropped (#2138).
      * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} [scope.ownershipBefore=null] -
      *   Ownership stacks from before the rebuild, which decide what the reload keeps.
      * @param {{ held: Set<string>, mounts: string[] }} [scope.placement=null] - Other modules' mounts, and the ones that replaced what was
