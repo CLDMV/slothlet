@@ -17,8 +17,7 @@
  * @fileoverview A function, a plain object, a class instance and an array under a deny on their own path. A function is
  * not data, so the deny covers only its path; data is covered beneath it, as docs/PERMISSIONS.md holds an exact deny on
  * data: the member and everything it holds, as a `path.**` rule would. Asked outside a run, in a run with a tree of its
- * own and in one without. A run without a tree of its own does not apply the deny beneath data it stored (#1807), so
- * those rows are `it.fails`.
+ * own and in one without.
  *
  * Fixture: `api_tests/api_test_run_exact_key_deny_values`.
  */
@@ -51,8 +50,8 @@ const REFUSED_BELOW = { read: DENIED, list: [], write: DENIED, define: DENIED };
  * The members the rules are asked about, by the value the deny names. `target` is the path the deny names and `at` the
  * path below it the answers are taken at; `make` makes the value that is stored, in the run or on the instance. `outside`
  * is the answer outside a run; `inside` is the answer inside a run, with and without a tree of its own, the same the
- * docs hold outside one. `data` marks the shapes a run without a tree of its own answers wrong (#1807).
- * @type {Object<string, {target: string, at: string, make: Function, data?: boolean, outside: object, inside: () => object}>}
+ * docs hold outside one.
+ * @type {Object<string, {target: string, at: string, make: Function, outside: object, inside: () => object}>}
  */
 const SHAPES = {
 	"a function, denied on the function's path": {
@@ -65,7 +64,6 @@ const SHAPES = {
 	"a plain object, denied on its own path": {
 		target: "mod.box.p",
 		at: "mod.box.p.obj",
-		data: true,
 		make: () => ({ p: { obj: { k: 1 } } }),
 		outside: REFUSED_BELOW,
 		inside: () => REFUSED_BELOW
@@ -73,7 +71,6 @@ const SHAPES = {
 	"a class instance, denied on its own path": {
 		target: "mod.box.p",
 		at: "mod.box.p.obj",
-		data: true,
 		make: () => ({
 			p: new (class {
 				constructor() {
@@ -87,7 +84,6 @@ const SHAPES = {
 	"an array, denied on its own path": {
 		target: "mod.box.p",
 		at: "mod.box.p.0",
-		data: true,
 		make: () => ({ p: [{ k: 1 }] }),
 		outside: REFUSED_BELOW,
 		inside: () => REFUSED_BELOW
@@ -186,9 +182,7 @@ describe.each(CONFIGS)("a deny below a stored value — $mode / $runtime / tree 
 			expect(readSelf).not.toBe(DENIED);
 		});
 
-		// A run without a tree of its own does not apply the deny beneath data it stored (#1807).
-		const runIt = !tree && shape.data ? it.fails : it;
-		runIt("answers the deny in a run, with and without a tree of its own, as outside a run", async () => {
+		it("answers the deny in a run, with and without a tree of its own, as outside a run", async () => {
 			const [nested, inside, changed] = await inRun(shape.target, async (view) => {
 				store(view, shape);
 				// A run opened inside the run holds the member the run stored, and answers as the run does; both asks
