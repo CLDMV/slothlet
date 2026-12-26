@@ -6882,18 +6882,10 @@ export class ApiManager extends ComponentBase {
 	/**
 	 * Reload by moduleID - rebuild cache and restore all paths
 	 * @param {string} moduleID - Module identifier
-	 * @param {Object} [options] - Reload options
-	 * @param {boolean} [options.forceReplace=true] - Force replace mode on existing wrappers.
-	 *   When true, temporarily overrides collision mode to "replace" so the fresh impl
-	 *   fully replaces the old one. When false, the wrapper's original collision mode is
-	 *   preserved, allowing merge behavior for multi-cache rebuilds.
-	 * @param {?Set<string>} [options.reloadGroup=null] - Every moduleID rebuilt at this endpoint in
-	 *   the same reload cycle. A forced replace keeps children owned by any other module (#525).
-	 *   Omitted for a single-module reload, where only this moduleID is rebuilt.
 	 * @returns {Promise<void>}
 	 * @private
 	 */
-	async _reloadByModuleID(moduleID, { forceReplace = true, reloadGroup = null } = {}) {
+	async _reloadByModuleID(moduleID) {
 		// The reload starts a new generation for this module's loads: they are told apart from the loads this build
 		// makes, by the count this bump starts (#1041).
 		this.slothlet[GENERATION_EPOCH] = (this.slothlet[GENERATION_EPOCH] ?? 0) + 1;
@@ -6935,11 +6927,18 @@ export class ApiManager extends ComponentBase {
 		// The rebuild re-registers this module's ownership under the instance's collision mode, which can
 		// move it back over paths another module has since overridden. Decide what to keep from the
 		// ownership as it stood before the rebuild, and put those paths' order back afterwards (#525).
-		const cycle = reloadGroup ?? setFrom([moduleID]);
 		const ownership = this.slothlet.handlers.ownership;
 		const ownershipBefore = ownership?.snapshotStacks(oldEntry.endpoint) ?? null;
 		// Where other modules are mounted, and which of those mounts replaced what was there (#530).
-		const placement = this._foreignPlacement(cycle, ownershipBefore);
+		const placement = this._foreignPlacement(moduleID, ownershipBefore);
+
+		// The reload re-runs the module's mount placement at the number that mount took when it landed:
+		// the replay re-runs the adds, and the module's add sits where it sat — the rebuild's
+		// registrations read it (a registration inside the placement takes the mount's number), the live
+		// scan reads the add-order truth while the tree is placed, and the settle at the close re-decides
+		// the entries' losses the way the mount's own landing decided them (#2196). A module with no
+		// recorded placement takes a fresh number, as its add would.
+		ownership?.beginMountPlacement?.(moduleID, oldEntry.endpoint, ownership?.placementOf?.(moduleID, oldEntry.endpoint));
 
 		const freshApi = await cacheManager.rebuildCache(moduleID);
 
@@ -6969,8 +6968,10 @@ export class ApiManager extends ComponentBase {
 		const freshMounted = mounted(freshApi);
 
 		// Traverse fresh API and update/create wrappers
-		await this._restoreApiTree(freshMounted, oldEntry.endpoint, moduleID, oldEntry.collisionMode, forceReplace, {
-			reloadGroup: cycle,
+		// Settled before the tree is placed, so the placing asks ownership what each node stands on now (#2196).
+		if (ownershipBefore) ownership.restoreStacks(ownershipBefore, setFrom([moduleID]));
+		ownership?.settleMountPlacement?.(moduleID);
+		await this._restoreApiTree(freshMounted, oldEntry.endpoint, moduleID, oldEntry.collisionMode, {
 			previousApi: mounted(oldEntry.api),
 			ownershipBefore,
 			placement
@@ -6991,7 +6992,10 @@ export class ApiManager extends ComponentBase {
 			moduleID
 		});
 
-		if (ownershipBefore) ownership.restoreStacks(ownershipBefore, cycle);
+		if (ownershipBefore) ownership.restoreStacks(ownershipBefore, setFrom([moduleID]));
+		// The placement closes: the settle puts the module's entries on the number its mount took and
+		// re-decides their losses as the mount's own landing did (#2196).
+		ownership?.endMountPlacement?.(moduleID);
 		// A later remove of a module that replaced part of this one re-attaches this module's members it
 		// shadowed: give them this reload's code, not the code from before it (#530).
 		await this._refreshReplaceShadows(moduleID, oldEntry.endpoint, freshMounted);
@@ -7052,8 +7056,6 @@ export class ApiManager extends ComponentBase {
 		}
 
 		// Sort: base module first, then by add-history order (chronological)
-		// This ensures the first contributor lays a clean slate (replace mode)
-		// and subsequent contributors merge onto it with their original collision mode.
 		const cacheManager = this.slothlet.handlers.apiCacheManager;
 		ArrayMethods.sort(moduleIDsToReload, (a, b) => {
 			const entryA = cacheManager.get(a);
@@ -7068,10 +7070,7 @@ export class ApiManager extends ComponentBase {
 			return indexA - indexB;
 		});
 
-		// Group modules by endpoint so each endpoint gets its own clean slate.
-		// Within each endpoint group: first module gets forceReplace=true (clean slate),
-		// subsequent modules use their original collision mode (e.g., merge) to layer on top.
-		// This ensures child caches at different endpoints each start fresh.
+		// Group modules by endpoint: an endpoint's modules are reloaded together, in the order they were added.
 		const endpointOrder = new Map();
 		for (let ofIndex = 0, ofList = moduleIDsToReload; ofIndex < ofList.length; ofIndex++) {
 			const moduleID = ofList[ofIndex];
@@ -7084,16 +7083,10 @@ export class ApiManager extends ComponentBase {
 
 		for (const ofEntry of mapEntries(endpointOrder)) {
 			const moduleIDs = ofEntry[1];
-			// Rebuilding the modules as one clean slate and layering each later one on top decides their collisions
-			// again, and only a later "merge-replace" add comes out as it did: there the later module wins every
-			// collision, as layering it gives. A "replace" add swapped the endpoint's surface for its own, so the clean
-			// slate would put back what the earlier modules lost (#879); a "merge" add kept what was there, and layering
-			// it lets it win (#904). Otherwise each module is reloaded on its own, exactly as reloading it by its moduleID
-			// does, which keeps every collision's outcome as the adds left it.
-			const layered = ArrayMethods.some(moduleIDs, (id, i) => i > 0 && cacheManager.get(id)?.collisionMode !== "merge-replace");
-			const reloadGroup = setFrom(moduleIDs);
+			// Each module is reloaded on its own, exactly as reloading it by its moduleID does: who wins a collision is
+			// ownership's answer, not the order the rebuilds are laid in (#879, #904, #2196).
 			for (let i = 0; i < moduleIDs.length; i++) {
-				await this._reloadByModuleID(moduleIDs[i], layered ? undefined : { forceReplace: i === 0, reloadGroup });
+				await this._reloadByModuleID(moduleIDs[i]);
 			}
 		}
 
@@ -7829,27 +7822,25 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * Apply one module's rebuilt contribution to a namespace wrapper during a reload, rebuilding only
-	 * the modules in the reload cycle (#525).
+	 * that module's (#525).
 	 *
 	 * @description
 	 * A namespace can be shared: modules added at the same apiPath (and the module that already owned
 	 * it) each contribute children to it. A forced replace would clear all of them, so first the
 	 * children are split by contributor (see `_partitionNamespaceChildren`):
-	 * - a child only modules outside the cycle contribute is set aside and put back untouched (same
+	 * - a child only other modules contribute is set aside and put back untouched (same
 	 *   wrapper reference);
 	 * - a subfolder both sides contribute to is set aside too, then rebuilt the same way one level
-	 *   down, so the cycle's changes inside it apply and the other modules' children there stay;
-	 * - everything else is the cycle's own and is rebuilt by the replace.
+	 *   down, so the module's changes inside it apply and the other modules' children there stay;
+	 * - everything else is the module's own and is rebuilt by the replace.
 	 * The rebuilt children are attributed to `moduleID`, whichever module created the namespace.
-	 * A callable namespace keeps its function when that function is another module's — whichever module
-	 * supplied it, the one that created the namespace or a later add that merged it in (#533).
+	 * A callable namespace answers with the function ownership names, another module's included — whichever
+	 * module supplied it, the one that created the namespace or a later add that merged it in (#533, #2196).
 	 * @param {object} wrapper - The raw namespace wrapper receiving the rebuilt contribution.
 	 * @param {string} apiPath - The namespace's api path.
 	 * @param {*} implForReload - The module's rebuilt contribution at this level.
 	 * @param {string} moduleID - The module being restored.
 	 * @param {object} scope - Reload scope.
-	 * @param {boolean} scope.forceReplace - Whether this level is replaced (else merged).
-	 * @param {Set<string>} scope.reloadGroup - Every moduleID rebuilt at this endpoint in this cycle.
 	 * @param {*} scope.previousApi - The module's contribution at this level before the reload.
 	 * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} scope.ownershipBefore - Ownership
 	 *   stacks from before the rebuild (null when ownership tracking is off).
@@ -7858,17 +7849,13 @@ export class ApiManager extends ComponentBase {
 	 * @returns {Promise<void>}
 	 * @private
 	 */
-	async _applyScopedImpl(
-		wrapper,
-		apiPath,
-		implForReload,
-		moduleID,
-		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement }
-	) {
+	async _applyScopedImpl(wrapper, apiPath, implForReload, moduleID, { previousApi, ownershipBefore, placement }) {
 		// Another module replaced this whole namespace (forceOverwrite / a "replace" add) and still holds it:
 		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
-		if (placement == null ? undefined : SetMethods.has(placement.held, apiPath)) return;
-		const split = forceReplace ? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) : null;
+		const ownership = this.slothlet.handlers.ownership;
+		const own = ArrayMethods.find(ownership?.getPathHistory(apiPath) ?? [], (entry) => entry.moduleID === moduleID);
+		const hidden = own?.shadowedBy || (placement == null ? undefined : SetMethods.has(placement.held, apiPath));
+		const split = hidden ? null : this._partitionNamespaceChildren(wrapper, apiPath, moduleID, ownershipBefore, placement);
 		const freshContribution = implForReload;
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
 		// keys set aside (implForReload is never null here — the caller checked the build).
@@ -7927,17 +7914,37 @@ export class ApiManager extends ComponentBase {
 			}
 		}
 
+		if (hidden) {
+			// Removing the replacing module brings this reload's code back (#2196): the node the module's record holds takes
+			// it, or the record does where it holds the function itself. Members the replace parked are refreshed apart.
+			const parked = resolveWrapper(own?.value);
+			if (parked && parked !== wrapper) this.#refreshHidden(parked, implForReload, moduleID);
+			else if (typeof implForReload === "function") ownership?.recordContribution(moduleID, apiPath, implForReload);
+			return;
+		}
 		const previousImpl = wrapper.____slothletInternal.impl;
+		// Which function the node answers a call with is ownership's answer (#2196): another module's may stand here.
+		const standing = ownership?.standingAt(apiPath, { moduleID, value: freshContribution }) ?? null;
+		const answeredByOther = standing !== null && standing.callFrom !== null && standing.callFrom !== moduleID;
+		// Without a record, a function this module did not supply before is another module's and is put back below. An
+		// adoption the marker records stands for that function, so it is captured before the reload's set drops it (#1159).
 		const keepForeignCallable =
-			typeof previousImpl === "function" && typeof implForReload !== "function" && typeof previousApi !== "function";
-		// An adoption the marker records stands for the impl being put back below, so it is captured before the
-		// reload's set drops it and restored with the impl (the set's own clear drops what the node held, #1159).
+			standing === null && typeof previousImpl === "function" && typeof implForReload !== "function" && typeof previousApi !== "function";
 		const adoptedCallableBefore = wrapper.____slothletInternal.adoptedCallableFrom;
 
+		// The module's own contribution first, so its members are recorded from its own code (#2196).
 		wrapper.___setImpl(implForReload, moduleID, false, true);
 
 		if (split) this._reattachSetAsideChildren(wrapper, split);
-		if (keepForeignCallable) {
+		if (answeredByOther) {
+			// What the module contributes here, read before the other module's function goes on the node (#2196).
+			ownership.recordContribution(
+				moduleID,
+				apiPath,
+				typeof freshContribution === "function" ? freshContribution : wrapper.____slothletInternal.impl
+			);
+			this.#answerWith(wrapper, apiPath, standing);
+		} else if (keepForeignCallable) {
 			wrapper.____slothletInternal.impl = previousImpl;
 			wrapper.____slothletInternal.adoptedCallableFrom = adoptedCallableBefore;
 		}
@@ -7954,8 +7961,6 @@ export class ApiManager extends ComponentBase {
 			child.____slothletInternal.state.collisionMode = "replace";
 			try {
 				await this._applyScopedImpl(child, `${apiPath}.${key}`, freshChild, moduleID, {
-					forceReplace: true,
-					reloadGroup,
 					previousApi: previousChild,
 					ownershipBefore,
 					placement
@@ -7992,9 +7997,9 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Where modules outside a reload cycle are mounted, and which of those mounts replaced what was
+	 * Where the modules a reload does not rebuild are mounted, and which of those mounts replaced what was
 	 * there and still hold it (#530).
-	 * @param {Set<string>} reloadGroup - moduleIDs rebuilt in this reload cycle.
+	 * @param {string} moduleID - The reloaded module.
 	 * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} ownershipBefore - Ownership stacks
 	 *   from before the rebuild (null when ownership tracking is off).
 	 * @returns {{ held: Set<string>, mounts: string[] }} `mounts`: every other module's endpoint.
@@ -8007,10 +8012,10 @@ export class ApiManager extends ComponentBase {
 	 * live there and the overwritten module's members under it are shadowed off the surface. A reload
 	 * of the overwritten module must leave that outcome alone. Whether the overwriting module still
 	 * holds its endpoint is read from the ownership record's owner there (as it stood before the
-	 * rebuild); with ownership tracking off, from add order — no later "replace" add from the cycle
-	 * covering it.
+	 * rebuild); with ownership tracking off, from add order — no later "replace" add of the
+	 * reloaded module covering it.
 	 */
-	_foreignPlacement(reloadGroup, ownershipBefore) {
+	_foreignPlacement(moduleID, ownershipBefore) {
 		const ownership = this.slothlet.handlers.ownership;
 		const cacheManager = this.slothlet.handlers.apiCacheManager;
 		const addOrder = (id) => ArrayMethods.findIndex(this.state.addHistory, (entry) => entry.moduleID === id);
@@ -8019,7 +8024,7 @@ export class ApiManager extends ComponentBase {
 		const mounts = [];
 		for (let ofIndex = 0, ofList = cacheManager.getAllModuleIDs(); ofIndex < ofList.length; ofIndex++) {
 			const id = ofList[ofIndex];
-			if (SetMethods.has(reloadGroup, id)) continue;
+			if (id === moduleID) continue;
 			const entry = cacheManager.get(id);
 			listPush(mounts, entry.endpoint);
 			if (entry.collisionMode !== "replace") continue;
@@ -8029,13 +8034,27 @@ export class ApiManager extends ComponentBase {
 				if (owner === id) SetMethods.add(held, entry.endpoint);
 				continue;
 			}
-			const retaken = ArrayMethods.some(setToArray(reloadGroup), (groupID) => {
-				const groupEntry = cacheManager.get(groupID);
-				return groupEntry?.collisionMode === "replace" && covers(groupEntry.endpoint, entry.endpoint) && addOrder(groupID) > addOrder(id);
-			});
-			if (!retaken) SetMethods.add(held, entry.endpoint);
+			const own = cacheManager.get(moduleID);
+			if (!(own?.collisionMode === "replace" && covers(own.endpoint, entry.endpoint) && addOrder(moduleID) > addOrder(id)))
+				SetMethods.add(held, entry.endpoint);
 		}
 		return { held, mounts };
+	}
+
+	/**
+	 * Give a node a replace holds off the api its module's rebuilt content.
+	 * @param {object} node - The hidden (raw) wrapper.
+	 * @param {*} impl - The rebuilt content.
+	 * @param {string} moduleID - The module it belongs to.
+	 * @returns {void}
+	 * @private
+	 */
+	#refreshHidden(node, impl, moduleID) {
+		const state = node.____slothletInternal.state;
+		const originalCollisionMode = state.collisionMode;
+		state.collisionMode = "replace";
+		node.___setImpl(impl, moduleID, false, true);
+		state.collisionMode = originalCollisionMode;
 	}
 
 	/**
@@ -8059,7 +8078,8 @@ export class ApiManager extends ComponentBase {
 				const shadowPath = `${containerPath}.${shadow.key}`;
 				// The base (".") and an add at the api root ("") are mounted over the whole api.
 				const wholeApi = endpoint === "." || endpoint === "";
-				const inMount = wholeApi || StringMethods.startsWith(shadowPath, `${endpoint}.`);
+				const isMount = shadowPath === endpoint;
+				const inMount = wholeApi || isMount || StringMethods.startsWith(shadowPath, `${endpoint}.`);
 				if (shadow.ownerModuleID !== moduleID || !inMount) {
 					listPush(kept, shadow);
 					continue;
@@ -8067,7 +8087,8 @@ export class ApiManager extends ComponentBase {
 				// Find the rebuilt value at the shadowed member's path, relative to the mount.
 				let fresh = freshApi;
 				for (
-					let ofIndex = 0, ofList = splitText(wholeApi ? shadowPath : StringMethods.slice(shadowPath, endpoint.length + 1), ".");
+					let ofIndex = 0,
+						ofList = isMount ? [] : splitText(wholeApi ? shadowPath : StringMethods.slice(shadowPath, endpoint.length + 1), ".");
 					ofIndex < ofList.length;
 					ofIndex++
 				) {
@@ -8092,12 +8113,9 @@ export class ApiManager extends ComponentBase {
 					// materialization total, and a load it already started never applies (#588).
 					freshWrapper.___invalidate();
 				} else {
-					const originalCollisionMode = child.____slothletInternal.state.collisionMode;
-					child.____slothletInternal.state.collisionMode = "replace";
-					child.___setImpl(freshWrapper ? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper) : fresh, moduleID, false, true);
+					this.#refreshHidden(child, freshWrapper ? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper) : fresh, moduleID);
 					// The rebuilt wrapper the extraction took the impl from is off the tree from here on (#1236).
 					if (freshWrapper) dropLeafFileRefsSubtree(freshWrapper);
-					child.____slothletInternal.state.collisionMode = originalCollisionMode;
 				}
 				// Still hidden: the wrappers the refresh gave it count no more than the ones it replaced.
 				this._setShadowParked(shadow.child, true);
@@ -8109,14 +8127,14 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * Split a namespace's children by who contributes them, for a forced replace that rebuilds only
-	 * the modules in `reloadGroup`, and set aside every child the replace must not rebuild (#525).
+	 * the reloaded module, and set aside every child the replace must not rebuild (#525).
 	 * Contributors come from the ownership stack at `<apiPath>.<key>` as it stood before the rebuild (the
 	 * live stack for a path that had none), or the child wrapper's own moduleID when ownership tracking
 	 * is off. User-assigned overrides and plain values are left in
 	 * place: `_collectCustomProperties` already carries those across the reload.
 	 * @param {object} wrapper - The raw namespace wrapper about to receive the rebuilt impl.
 	 * @param {string} apiPath - The namespace's api path.
-	 * @param {Set<string>} reloadGroup - moduleIDs being rebuilt at this endpoint in this cycle.
+	 * @param {string} moduleID - The reloaded module.
 	 * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} ownershipBefore - Ownership stacks
 	 *   from before the rebuild.
 	 * @param {{ held: Set<string>, mounts: string[] }} [placement] - Other modules' mounts, and the ones that replaced what was there. A
@@ -8127,7 +8145,7 @@ export class ApiManager extends ComponentBase {
 	 *   (`shared`), and the namespace's key order before they were set aside.
 	 * @private
 	 */
-	_partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) {
+	_partitionNamespaceChildren(wrapper, apiPath, moduleID, ownershipBefore, placement) {
 		const foreign = new Map();
 		const shared = new Map();
 		const ownership = this.slothlet.handlers.ownership;
@@ -8148,9 +8166,11 @@ export class ApiManager extends ComponentBase {
 			}
 			const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, childPath);
 			const history = prior ? mapList(prior, ({ entry }) => entry) : (ownership?.getPathHistory(childPath) ?? []);
+			// The rebuild may contribute at a path it did not before: its entry is on the record already.
+			const placed = ownership?.getPathHistory(childPath) ?? [];
 			const contributors =
 				history.length > 0
-					? mapList(history, (entry) => entry.moduleID)
+					? mapList(concatLists(history, placed), (entry) => entry.moduleID)
 					: ownership
 						? [child.____slothletInternal.moduleID]
 						: this._subtreeModuleIDs(child);
@@ -8160,10 +8180,10 @@ export class ApiManager extends ComponentBase {
 				(placement == null
 					? undefined
 					: ArrayMethods.some(placement.mounts, (mount) => StringMethods.startsWith(mount, `${childPath}.`))) ?? false;
-			if (!hostsForeignMount && ArrayMethods.every(contributors, (id) => SetMethods.has(reloadGroup, id))) continue;
-			if (hostsForeignMount || ArrayMethods.some(contributors, (id) => SetMethods.has(reloadGroup, id))) {
+			if (!hostsForeignMount && ArrayMethods.every(contributors, (id) => id === moduleID)) continue;
+			if (hostsForeignMount || ArrayMethods.some(contributors, (id) => id === moduleID)) {
 				// Both sides contribute here. A namespace holds children from each, so it is rebuilt level by
-				// level; a leaf has one live value, which the cycle rebuilds only when it currently owns it.
+				// level; a leaf has one live value, which the reload rebuilds only when its module owns it now.
 				const internal = child.____slothletInternal;
 				const isNamespace = Objects.keys(child).length > 0 || (internal.mode === "lazy" && !internal.state.materialized);
 				if (isNamespace) {
@@ -8171,8 +8191,7 @@ export class ApiManager extends ComponentBase {
 					Reflect.deleteProperty(wrapper, key);
 					continue;
 				}
-				const owner = prior ? ownership.snapshotOwner(prior) : ownership.getCurrentOwner(childPath)?.moduleID;
-				if (SetMethods.has(reloadGroup, owner)) continue;
+				if (ownership?.getCurrentOwner(childPath)?.moduleID === moduleID) continue;
 			}
 			MapMethods.set(foreign, key, descriptor);
 			// Adopted children are configurable, so this removes them. Were one not, the replace could
@@ -8183,13 +8202,13 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * How a namespace at the api root takes a reload of the modules in `reloadGroup`, judged as
+	 * How a namespace at the api root takes a reload of `moduleID`, judged as
 	 * {@link ApiManager#_partitionNamespaceChildren} judges a child of a namespace, without setting it aside: `"held"` when
 	 * another module replaced it and still holds it, `"shared"` when another module contributes to it or is mounted inside
 	 * it, and `"own"` when only the reloaded modules contribute.
 	 * @param {object} wrapper - The raw wrapper at the root key.
 	 * @param {string} key - The root key.
-	 * @param {Set<string>} reloadGroup - moduleIDs being rebuilt in this cycle.
+	 * @param {string} moduleID - The reloaded module.
 	 * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} ownershipBefore - Ownership stacks from before
 	 *   the rebuild.
 	 * @param {{ held: Set<string>, mounts: string[] }} [placement] - Other modules' mounts, and the ones that replaced
@@ -8197,7 +8216,7 @@ export class ApiManager extends ComponentBase {
 	 * @returns {"held"|"shared"|"own"} The answer.
 	 * @private
 	 */
-	_rootKeyContribution(wrapper, key, reloadGroup, ownershipBefore, placement) {
+	_rootKeyContribution(wrapper, key, moduleID, ownershipBefore, placement) {
 		if (wrapper.____slothletInternal.userAssigned) return "own";
 		if (placement == null ? undefined : SetMethods.has(placement.held, key)) return "held";
 		const hostsForeignMount =
@@ -8219,7 +8238,7 @@ export class ApiManager extends ComponentBase {
 				node = unpacked1[1];
 			if (SetMethods.has(seen, node)) continue;
 			SetMethods.add(seen, node);
-			if (!ArrayMethods.every(contributorsOf(path, node), (id) => SetMethods.has(reloadGroup, id))) return "shared";
+			if (!ArrayMethods.every(contributorsOf(path, node), (id) => id === moduleID)) return "shared";
 			for (let ofIndex = 0, ofList = Objects.keys(node); ofIndex < ofList.length; ofIndex++) {
 				const child = ofList[ofIndex];
 				const childNode = resolveWrapper(Objects.getOwnPropertyDescriptor(node, child).value);
@@ -8300,13 +8319,7 @@ export class ApiManager extends ComponentBase {
 	 * @param {string} endpoint - Original endpoint path
 	 * @param {string} moduleID - Module identifier
 	 * @param {string} collisionMode - Collision handling mode
-	 * @param {boolean} [forceReplace=true] - When true, temporarily overrides wrapper collision
-	 *   mode to "replace" so fresh impl fully replaces old. When false, preserves original
-	 *   collision mode for proper merge behavior in multi-cache rebuilds.
 	 * @param {object} [scope] - What else shares the namespace (#525).
-	 * @param {Set<string>} [scope.reloadGroup] - Every moduleID rebuilt at this endpoint in the same
-	 *   reload cycle (defaults to just `moduleID`). A forced replace keeps the children owned by any
-	 *   module outside this group, so a co-mounted module's leaves survive a scoped reload.
 	 * @param {*} [scope.previousApi=null] - This module's build from before the reload, used to tell
 	 *   whether a callable namespace's function came from this module or from a co-mounted one.
 	 * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} [scope.ownershipBefore=null] -
@@ -8321,8 +8334,7 @@ export class ApiManager extends ComponentBase {
 		endpoint,
 		moduleID,
 		collisionMode,
-		forceReplace = true,
-		{ reloadGroup = setFrom([moduleID]), previousApi = null, ownershipBefore = null, placement = null } = {}
+		{ previousApi = null, ownershipBefore = null, placement = null } = {}
 	) {
 		// A null or primitive fresh api (a build that produced nothing to restore) leaves the tree as it is.
 		if (!freshApi || (typeof freshApi !== "object" && typeof freshApi !== "function")) {
@@ -8355,8 +8367,8 @@ export class ApiManager extends ComponentBase {
 				// level by level as a shared namespace one level down is, so the other modules' members stay (#525, #530);
 				// one another module replaced whole keeps that module's content.
 				const contribution =
-					forceReplace && existingAtKey && resolveWrapper(existingAtKey) !== null
-						? this._rootKeyContribution(resolveWrapper(existingAtKey), key, reloadGroup, ownershipBefore, placement)
+					existingAtKey && resolveWrapper(existingAtKey) !== null
+						? this._rootKeyContribution(resolveWrapper(existingAtKey), key, moduleID, ownershipBefore, placement)
 						: "own";
 				if (contribution === "held") continue;
 				if (contribution === "shared") {
@@ -8367,8 +8379,6 @@ export class ApiManager extends ComponentBase {
 					wrapper.____slothletInternal.state.collisionMode = "replace";
 					try {
 						await this._applyScopedImpl(wrapper, key, freshChild, moduleID, {
-							forceReplace: true,
-							reloadGroup,
 							previousApi: typeof wrapper.____slothletInternal.impl === "function" ? previousApi?.[key] : undefined,
 							ownershipBefore,
 							placement
@@ -8523,14 +8533,12 @@ export class ApiManager extends ComponentBase {
 				// Collect custom properties from existing wrapper before reload
 				const customProps = this._collectCustomProperties(existing, freshApi);
 
-				// Conditionally force "replace" mode for reload
-				// forceReplace=true (single-module or first in multi-cache): clear old keys
-				// forceReplace=false (subsequent in multi-cache): preserve collision mode for merge
+				// "replace" for the reload: what the module held before is cleared, what others hold is set aside
 				const wrapper = resolveWrapper(existing);
 				// wrapper is always truthy — resolveWrapper(existing) just returned non-null in the if-guard above.
 				const originalCollisionMode = wrapper ? wrapper.____slothletInternal.state.collisionMode : /* v8 ignore next */ null;
 
-				if (forceReplace && wrapper) {
+				if (wrapper) {
 					wrapper.____slothletInternal.state.collisionMode = "replace";
 					this.slothlet.debug("reload", {
 						key: "DEBUG_MODE_RESTORE_FORCING_REPLACE",
@@ -8615,11 +8623,9 @@ export class ApiManager extends ComponentBase {
 					}
 				}
 
-				// Apply the rebuilt contribution, rebuilding only the modules in this reload cycle: every other
+				// Apply the rebuilt contribution, rebuilding only this module's: every other
 				// module's children here — and inside any subfolder both contribute to — are kept as they are.
 				await this._applyScopedImpl(wrapper, endpoint, implForReload, moduleID, {
-					forceReplace,
-					reloadGroup,
 					previousApi,
 					ownershipBefore,
 					placement
