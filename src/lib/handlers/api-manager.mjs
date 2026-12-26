@@ -2330,7 +2330,9 @@ export class ApiManager extends ComponentBase {
 	 * @returns {void}
 	 * @private
 	 */
-	#retireNode(wrapper) {
+	#retireNode(wrapper, visited = new WeakSet()) {
+		if (WeakSetMethods.has(visited, wrapper)) return;
+		WeakSetMethods.add(visited, wrapper);
 		// Permanently invalidate — checked by ___materialize()'s own `invalid` guard (both
 		// before starting and again after its async work resolves) so a still-in-flight
 		// loader.materialize: true materialization on this now-removed wrapper can't apply
@@ -2349,13 +2351,22 @@ export class ApiManager extends ComponentBase {
 			// What the node held is dropped: an adopted function's provenance goes with it (#1159).
 			wrapper.____slothletInternal.adoptedCallableFrom = null;
 		}
-		// Clear children from wrapper to release references. Reflect.deleteProperty, not delete: a member the node
-		// holds that is not configurable (its own integrity, not the node's) must not throw the retirement away —
-		// the node is gone from the tree either way, as plain JavaScript's delete answers (#1795).
+		// The tree removed from: the instance's holds everything on it, a run's holds only the nodes built for it.
+		const treeEpoch = this.slothlet._treeEpoch;
+		const root = String(wrapper.____slothletInternal.apiPath ?? "");
+		// Clear children from wrapper to release references, retiring each with the subtree. Reflect.deleteProperty,
+		// not delete: a member the node holds that is not configurable (its own integrity, not the node's) must not
+		// throw the retirement away — the node is gone from the tree either way, as plain JavaScript's delete answers
+		// (#1795). Taken off its parent first, so a member that leads back up is not walked again.
 		const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
 		for (let ofIndex = 0, ofList = childKeys; ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
+			const child = resolveWrapper(dataMemberOf(wrapper, key));
 			Reflect.deleteProperty(wrapper, key);
+			const internal = child?.____slothletInternal;
+			// Only nodes under the removed path: an alias stored there is another node, which stays (#625).
+			if (!internal || !subtreeChildUnder(child, root)) continue;
+			if (treeEpoch >= 0 || (internal.epoch === treeEpoch && internal.repointed !== true)) this.#retireNode(child, visited);
 		}
 		// Mark as un-materialized so it won't try to access null impl
 		// wrapper.____slothletInternal.state is always populated; the FALSE branch is unreachable.
