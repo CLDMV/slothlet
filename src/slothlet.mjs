@@ -3841,7 +3841,7 @@ class Slothlet {
 		}
 		for (let ofIndex = 0; ofIndex < history.length; ofIndex++) {
 			const operation = history[ofIndex];
-			if (operation.type === "add" || operation.type === "remove") {
+			if (operation.type === "add" || operation.type === "remove" || operation.type === "delete") {
 				countTreeCopy(this, 1);
 				await this.#replayOperation(operation);
 			}
@@ -4382,7 +4382,7 @@ class Slothlet {
 			operationHistory = carried.history;
 			for (let ofIndex = 0, ofList = operationHistory; ofIndex < ofList.length; ofIndex++) {
 				const operation = ofList[ofIndex];
-				if (operation.type === "add" || operation.type === "remove") await this.#replayOperation(operation);
+				if (operation.type === "add" || operation.type === "remove" || operation.type === "delete") await this.#replayOperation(operation);
 			}
 		}
 
@@ -4572,18 +4572,34 @@ class Slothlet {
 	 */
 	async #replayOperation(operation) {
 		if (operation.type === "add") {
-			await this.handlers.apiManager.addApiComponent({
-				apiPath: operation.apiPath,
-				folderPath: operation.folderPath,
-				// operation.options carries the ORIGINAL moduleID recorded at add time; addApiComponent
-				// reuses it (there is no top-level moduleID param), so a module keeps the same id across a
-				// reload — for user-supplied ids and auto-generated `<path>_<hash>` ids alike. That stable
-				// id is what lets a scoped remove op below resolve on replay.
-				// operation.options is always provided during api.add() replay; {} fallback is dead code.
-				/* v8 ignore next */
-				options: { ...(operation.options || {}), recordHistory: false },
-				versionConfig: operation.versionConfig || null
-			});
+			// The replayed add stands over the paths that were empty, or held no module's member, when it ran
+			// (see the api manager's replayEmptyAt) (#1733). A delete that took a module's member off stands in
+			// the history before it (see the api manager's `retireDeleted`), and its own replay has already taken
+			// the rebuilt member off, so the add mounts where the delete left the spot empty and stands on its
+			// own, as the same steps give without the reload (#1711, #1851).
+			this.handlers.apiManager.replayEmptyAt = operation.emptyAt ? setFrom(operation.emptyAt) : null;
+			try {
+				await this.handlers.apiManager.addApiComponent({
+					apiPath: operation.apiPath,
+					folderPath: operation.folderPath,
+					// operation.options carries the ORIGINAL moduleID recorded at add time; addApiComponent
+					// reuses it (there is no top-level moduleID param), so a module keeps the same id across a
+					// reload — for user-supplied ids and auto-generated `<path>_<hash>` ids alike. That stable
+					// id is what lets a scoped remove op below resolve on replay.
+					// operation.options is always provided during api.add() replay; {} fallback is dead code.
+					/* v8 ignore next */
+					options: { ...(operation.options || {}), recordHistory: false },
+					versionConfig: operation.versionConfig || null
+				});
+			} finally {
+				this.handlers.apiManager.replayEmptyAt = null;
+			}
+		} else if (operation.type === "delete") {
+			// The replayed delete takes the member off the way the host's own delete left it — the node retired,
+			// the path's ownership entries kept, the delete noted (#1711, #1851). A delete of an ancestor takes
+			// the whole rebuilt subtree under it with it, so nothing beside a mount that went in later comes
+			// back either.
+			await this.handlers.apiManager.deletePathForReplay(operation.apiPath);
 		} else if (operation.type === "remove") {
 			// Route the replayed remove through the full removeApiComponent path so
 			// it performs the SAME cleanup a live remove does — api + boundApi tree,

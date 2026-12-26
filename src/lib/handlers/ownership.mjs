@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T23:58:33-08:00 (1797839913)
+ *	@Last modified time: 2026-12-25T20:39:37-08:00 (1798259977)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1863,19 +1863,30 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * The entry that owned a path in a {@link OwnershipManager#snapshotStacks} snapshot.
+	 * @param {Array<{entry: Object, isMergeLoss: boolean}>|undefined} prior - One path's snapshotted stack.
+	 * @returns {Object|undefined} The owning entry, or undefined when the path had no stack.
+	 * @public
+	 */
+	snapshotOwnerEntry(prior) {
+		if (!prior || prior.length === 0) return undefined;
+		for (let i = prior.length - 1; i >= 0; i--) {
+			if (!prior[i].isMergeLoss) return prior[i].entry;
+		}
+		// Defensive floor, as in #currentEntry: register() never leaves a stack all merge-losses.
+		/* v8 ignore next */
+		return prior[prior.length - 1].entry;
+	}
+
+	/**
 	 * The module that owned a path in a {@link OwnershipManager#snapshotStacks} snapshot.
 	 * @param {Array<{entry: Object, isMergeLoss: boolean}>|undefined} prior - One path's snapshotted stack.
 	 * @returns {string|undefined} The owning moduleID, or undefined when the path had no stack.
 	 * @public
 	 */
 	snapshotOwner(prior) {
-		if (!prior || prior.length === 0) return undefined;
-		for (let i = prior.length - 1; i >= 0; i--) {
-			if (!prior[i].isMergeLoss) return prior[i].entry.moduleID;
-		}
-		// Defensive floor, as in #currentEntry: register() never leaves a stack all merge-losses.
-		/* v8 ignore next */
-		return prior[prior.length - 1].entry.moduleID;
+		const owner = this.snapshotOwnerEntry(prior);
+		return owner === undefined ? undefined : owner.moduleID;
 	}
 
 	/**

@@ -450,6 +450,24 @@ function noteRootKey(records, api, prop) {
 }
 
 /**
+ * Note a member deleted from an api root the way code's own delete is noted (see {@link noteRootWrite}), for a
+ * reload's replay to leave the tree as the delete it replays for left it (#1711): the record a reload keeps reads
+ * the member as deleted whatever the build state the note is made in, so the take-off is made unconditionally.
+ * @param {object|Function} api - The api object.
+ * @param {string|symbol} prop - The member.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * noteRootRuntimeDelete(api, "second");
+ */
+function noteRootRuntimeDelete(api, prop) {
+	const keys = WeakMapMethods.get(ROOT_WRITES, api);
+	if (keys !== undefined) SetMethods.delete(keys, prop);
+	noteRootKey(ROOT_DELETES, api, prop);
+}
+
+/**
  * Put members a reload kept (see {@link rootWrites}) onto the reloaded api object, over what its modules put there,
  * and note them as written, so the next reload keeps them too (#707). A member deleted at runtime (a null descriptor)
  * is taken off it again and noted as deleted (#1132). A member the reloaded api holds fixed stays as it is.
@@ -1890,7 +1908,8 @@ export function RootLayer(Base) {
 					noteRootFile,
 					proxy: rootProxy,
 					treeWrites,
-					keepTreeWrites
+					keepTreeWrites,
+					noteRootRuntimeDelete
 				});
 				Base.linkLayer(this, (methods, registered) => {
 					realClass = registered;
