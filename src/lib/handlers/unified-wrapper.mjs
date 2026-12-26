@@ -1462,7 +1462,7 @@ class UnifiedWrapper extends TrapsLayer(
 	 * @param {{after: number}|null} [options.handed=null] - Internal: the node holds a value the api was handed; `after` is the
 	 *   last placement number given when it was written. One object is shared by the node and every node made below it (#1464).
 	 * @param {boolean} [options.holdsMounts=false] - Internal: slothlet made the node to hold a mount (#1464).
-	 * @param {boolean} [options.belowInline=false] - Internal: the node lies below an export of an inline add (#1464).
+	 * @param {boolean} [options.belowData=false] - Internal: the node is a member of a value that is data (see `holdsData`) (#1464).
 	 * @param {boolean} [options.__unindexed=false] - Internal: the node stands for what a getter answered, or lies below
 	 *   one, so it is not indexed at its file nor recorded as its function's node.
 	 *
@@ -1520,7 +1520,7 @@ class UnifiedWrapper extends TrapsLayer(
 			// A node slothlet made to hold a mount: a parent made on the way to one, or the node an inline add mounts (#1464).
 			holdsMounts = false,
 			// A node below an export of an inline add, whose own file is the add's `synthetic:` sentinel (#1464).
-			belowInline = false
+			belowData = false
 		}
 	) {
 		super(slothlet);
@@ -1699,7 +1699,7 @@ class UnifiedWrapper extends TrapsLayer(
 
 		internal.materializeFunc = materializeFunc;
 		internal.holdsMounts = holdsMounts === true;
-		internal.belowInline = belowInline === true;
+		internal.belowData = belowData === true;
 
 		// Emit the INTERNAL impl:created contribution event (#398). This is the framework's own
 		// construction/contribution stream — delivered via emitInternal() to metadata/routine/ownership
