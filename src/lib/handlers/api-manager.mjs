@@ -2967,8 +2967,12 @@ export class ApiManager extends ComponentBase {
 			}
 		} else if (collisionMode === "merge") {
 			// A plain namespace takes the function the incoming module supplies (#533); one that already
-			// has a function keeps it.
-			existingWrapper.___adoptCallableImpl(nextWrapper.____slothletInternal.impl);
+			// has a function keeps it. A value the node holds — a primitive, or a file's null or undefined
+			// — is never replaced by a merge (#1772): the incoming value stays on its own entry as a
+			// dormant loss, and the leaf keeps answering what it held.
+			if (!existingWrapper.___holdsValue()) {
+				existingWrapper.___adoptCallableImpl(nextWrapper.____slothletInternal.impl);
+			}
 			// Keep existing, only add new keys
 			// CRITICAL: Use hasOwnProperty instead of 'in' to avoid matching ComponentBase
 			// prototype getters (e.g., 'config', 'debug') which would prevent child adoption
@@ -3669,10 +3673,21 @@ export class ApiManager extends ComponentBase {
 						this.____config
 					);
 					if (mutated !== undefined) {
-						this.#beforeRootChange(parent);
-						frameworkWrite(parent, () => {
-							parent[finalKey] = mutated;
-						});
+						// A value the node at this path holds — a primitive, or a file's null or undefined — is
+						// never replaced by a merge (#1772): the incoming value stays on its own entry as a
+						// dormant loss, and the leaf keeps answering what it held. The boundApi mirror answers
+						// a held value through its read, so the check asks the registry for the node that is
+						// live at the path, not the value this pass read.
+						const standingNode =
+							collisionMode === "merge"
+								? (this.slothlet.handlers.ownership?.standingAt(ArrayMethods.join(parts, "."))?.node ?? null)
+								: null;
+						if (standingNode === null || !standingNode.___holdsValue()) {
+							this.#beforeRootChange(parent);
+							frameworkWrite(parent, () => {
+								parent[finalKey] = mutated;
+							});
+						}
 					}
 					return true;
 				} else {
