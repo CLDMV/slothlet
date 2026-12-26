@@ -945,8 +945,13 @@ export class OwnershipManager extends ComponentBase {
 		if (live === undefined || isCallableValue(live.value)) return live;
 		// A function is merged into a namespace only: a value takes none, and what a replace placed stands alone.
 		if (live.collisionMode === "replace" || !isPlainContainer(live.value)) return undefined;
+		// What a replace replaced stays replaced until that replace is removed: a function placed before it supplies nothing.
+		const replaces = this.#byPlacement(filterList(order, (entry) => !entry.shadowedBy && entry.collisionMode === "replace"));
+		const since = replaces.length > 0 ? (replaces[replaces.length - 1].placed ?? -1) : -1;
 		// Read on the placement number itself: the earliest placed is Rule 17's "the first", the latest "the incoming one".
-		const suppliers = this.#byPlacement(filterList(order, (entry) => !entry.shadowedBy && isCallableValue(entry.value)));
+		const suppliers = this.#byPlacement(
+			filterList(order, (entry) => !entry.shadowedBy && isCallableValue(entry.value) && (entry.placed ?? -1) >= since)
+		);
 		if (suppliers.length === 0) return undefined;
 		return live.collisionMode === "merge-replace" ? suppliers[suppliers.length - 1] : suppliers[0];
 	}
