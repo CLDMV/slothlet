@@ -2544,6 +2544,36 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Retire a node a removal took off the tree, and every node under it: each is invalid for good, counts as removed (see
+	 * {@link ApiManager#isRemovedCaller}), drops its value and members and counts as unloaded, so a reference held to any
+	 * of them answers alike whether the removal was by path or by module id. A node stored under it from another place (an
+	 * alias, whose own api path is another) is left whole (#625). Members are read by descriptor: no getter runs.
+	 * @param {object} wrapper - The node's wrapper.
+	 * @returns {void}
+	 * @private
+	 */
+	#retireNode(wrapper) {
+		wrapper.____slothletInternal.invalid = true;
+		this.#markRemovedSubtree(wrapper);
+		const root = `${wrapper.____slothletInternal.apiPath ?? ""}.`;
+		if (wrapper.____slothletInternal.impl !== undefined) {
+			wrapper.____slothletInternal.impl = null;
+			wrapper.____slothletInternal.adoptedCallableFrom = null;
+		}
+		const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
+		for (let ofIndex = 0; ofIndex < childKeys.length; ofIndex++) {
+			const child = resolveWrapper(dataMemberOf(wrapper, childKeys[ofIndex]));
+			// Taken off its parent first, so a member that leads back up is not walked again.
+			delete wrapper[childKeys[ofIndex]];
+			if (child && StringMethods.startsWith(String(child.____slothletInternal.apiPath ?? ""), root)) this.#retireNode(child);
+		}
+		if (wrapper.____slothletInternal.state) {
+			wrapper.____slothletInternal.state.materialized = false;
+			wrapper.____slothletInternal.state.inFlight = false;
+		}
+	}
+
+	/**
 	 * Record that a module has been removed from the instance: from now on code of a module that is gone may be calling, and
 	 * is refused whatever the rules say (see {@link ApiManager#isRemovedCaller}). Never lowered.
 	 * @returns {void}
