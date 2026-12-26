@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:27:39-08:00 (1798252059)
+ *	@Last modified time: 2026-12-25T18:51:38-08:00 (1798253498)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1974,14 +1974,17 @@ export class ApiManager extends ComponentBase {
 			// The member's holder on the old tree, and the member by its descriptor: nobody runs a getter (#1741).
 			let holder = fromRoot;
 			for (let step = 0; step < parts.length - 1 && holder !== null && holder !== undefined; step++) holder = holder[parts[step]];
-			if (holder === null || holder === undefined) {
+			// Only an object or a function holds members: a plain value written over a created object leaves the records
+			// of that object's members behind, with nothing of theirs on the value to read.
+			if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) {
 				continue;
 			}
 			const key = parts[parts.length - 1];
 			let descriptor = Reflect.getOwnPropertyDescriptor(holder, key);
 			if (descriptor === undefined) {
 				const impl = resolveWrapper(holder)?.____slothletInternal?.impl;
-				if (impl !== null && impl !== undefined) descriptor = Reflect.getOwnPropertyDescriptor(impl, key);
+				if (impl !== null && (typeof impl === "object" || typeof impl === "function"))
+					descriptor = Reflect.getOwnPropertyDescriptor(impl, key);
 			}
 			if (descriptor === undefined) {
 				continue;
