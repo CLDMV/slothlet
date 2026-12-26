@@ -408,55 +408,6 @@ export class ApiManager extends ComponentBase {
      */
     public incarnationOf(moduleID: string | null | undefined): object | undefined;
     /**
-     * Retire the node a delete by code took off the tree, as `remove()` retires the node it takes off: its records are
-     * released, it is marked removed with the nodes under it and then invalidated, so a reference held to it reads as
-     * after a removal and storing it back is refused. Called once the delete has succeeded, for a delete that is neither
-     * the framework's nor a build's nor a run's own. A node stored at the path from another one (an alias, whose own api
-     * path is another) is left whole: the delete took only the member that held it.
-     * Does not emit `impl:removed`, clear user metadata or prune parents: those are the removal's own.
-     *
-     * @param {object} wrapper - The deleted node's wrapper.
-     * @param {string} atPath - The api path the member was deleted from.
-     * @returns {boolean} Whether the node was retired (false for an alias).
-     * @internal
-     *
-     * @example
-     * apiManager.retireDeleted(resolveWrapper(removedMember), "a.x");
-     */
-    retireDeleted(wrapper: object, atPath: string): boolean;
-    /**
-     * Refuse storing a node a delete or a removal took off the tree: it stands for nothing, so no member of the api may
-     * hold it as its own. A fresh value at the key is stored as any value is, and a node a reload replaced is not a
-     * removed one. Anything stored inside a new container is not looked into: it reads as the removed node reads. A
-     * node an array of the api already held is let through: its own methods move their members, which is not a
-     * put-back (#1795).
-     *
-     * @param {*} value - The value about to be stored, a view `self` handed out already unwrapped to its node.
-     * @param {object|null} [holder] - The node the value is stored on, which may hold itself.
-     * @returns {void}
-     * @throws {SlothletError} RETIRED_NODE_PUT_BACK when the value is a removed node.
-     * @internal
-     *
-     * @example
-     * apiManager.refuseRetiredPutBack(value, wrapper);
-     */
-    refuseRetiredPutBack(value: any, holder?: object | null): void;
-    /**
-     * Note a retired node standing at an array position about to be overwritten or taken off: the array's own
-     * methods (`reverse`, `sort`, a swap) may have put it there by a move this write follows, and what the array
-     * held it may keep moving once the write lands (#1795). Asked with the position still standing, so the read is
-     * the descriptor's own and no getter runs.
-     *
-     * @param {object} holder - The array node of the api the position stands on.
-     * @param {string|symbol} prop - The position about to be written or deleted.
-     * @returns {void}
-     * @internal
-     *
-     * @example
-     * apiManager.noteOverwritten(wrapper, prop);
-     */
-    noteOverwritten(holder: object, prop: string | symbol): void;
-    /**
      * Record that a module has been removed from the instance: from now on code of a module that is gone may be calling, and
      * is refused whatever the rules say (see {@link ApiManager#isRemovedCaller}). Never lowered.
      * @returns {void}
@@ -911,14 +862,6 @@ export class ApiManager extends ComponentBase {
     /**
      * Reload by moduleID - rebuild cache and restore all paths
      * @param {string} moduleID - Module identifier
-     * @param {Object} [options] - Reload options
-     * @param {boolean} [options.forceReplace=true] - Force replace mode on existing wrappers.
-     *   When true, temporarily overrides collision mode to "replace" so the fresh impl
-     *   fully replaces the old one. When false, the wrapper's original collision mode is
-     *   preserved, allowing merge behavior for multi-cache rebuilds.
-     * @param {?Set<string>} [options.reloadGroup=null] - Every moduleID rebuilt at this endpoint in
-     *   the same reload cycle. A forced replace keeps children owned by any other module (#525).
-     *   Omitted for a single-module reload, where only this moduleID is rebuilt.
      * @returns {Promise<void>}
      * @private
      */
@@ -1008,10 +951,6 @@ export class ApiManager extends ComponentBase {
      * that should survive a selective reload.
      * @param {Object} existingProxy - The existing proxy/wrapper to collect from
      * @param {Object} freshApi - The fresh API from rebuild (keys to exclude)
-     * @param {?*} [previousHolder=null] - The reloading module's previous build at this node, the exact
-     *   record of what it contributed last time (see `#accessorWasOurs`). Null when unknown.
-     * @param {boolean} [carryAccessors=true] - Whether accessor members are stashed for the restore.
-     *   False when only the collected keys are read (#restoreInto).
      * @returns {Object} Map of custom property names to their values
      * @private
      */
@@ -1025,30 +964,26 @@ export class ApiManager extends ComponentBase {
     private _restoreCustomProperties;
     /**
      * Apply one module's rebuilt contribution to a namespace wrapper during a reload, rebuilding only
-     * the modules in the reload cycle (#525).
+     * that module's (#525).
      *
      * @description
      * A namespace can be shared: modules added at the same apiPath (and the module that already owned
      * it) each contribute children to it. A forced replace would clear all of them, so first the
      * children are split by contributor (see `_partitionNamespaceChildren`):
-     * - a child only modules outside the cycle contribute is set aside and put back untouched (same
+     * - a child only other modules contribute is set aside and put back untouched (same
      *   wrapper reference);
      * - a subfolder both sides contribute to is set aside too, then rebuilt the same way one level
-     *   down, so the cycle's changes inside it apply and the other modules' children there stay;
-     * - everything else is the cycle's own and is rebuilt by the replace.
+     *   down, so the module's changes inside it apply and the other modules' children there stay;
+     * - everything else is the module's own and is rebuilt by the replace.
      * The rebuilt children are attributed to `moduleID`, whichever module created the namespace.
-     * A callable namespace keeps its function when that function is another module's — whichever module
-     * supplied it, the one that created the namespace or a later add that merged it in (#533).
+     * A callable namespace answers with the function ownership names, another module's included — whichever
+     * module supplied it, the one that created the namespace or a later add that merged it in (#533, #2196).
      * @param {object} wrapper - The raw namespace wrapper receiving the rebuilt contribution.
      * @param {string} apiPath - The namespace's api path.
      * @param {*} implForReload - The module's rebuilt contribution at this level.
      * @param {string} moduleID - The module being restored.
      * @param {object} scope - Reload scope.
-     * @param {boolean} scope.forceReplace - Whether this level is replaced (else merged).
-     * @param {Set<string>} scope.reloadGroup - Every moduleID rebuilt at this endpoint in this cycle.
-     * @param {*} scope.previousApi - The module's contribution at this level before the reload. Its
-     *   descriptors are the exact record of what the module contributed here, which the accessor
-     *   carry reads to skip members the module's own new file dropped (#2138).
+     * @param {*} scope.previousApi - The module's contribution at this level before the reload.
      * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} scope.ownershipBefore - Ownership
      *   stacks from before the rebuild (null when ownership tracking is off).
      * @param {{ held: Set<string>, mounts: string[] }} [scope.placement] - Other modules' mounts, and the ones that replaced what was there
@@ -1067,9 +1002,9 @@ export class ApiManager extends ComponentBase {
      */
     private _namespaceImplOf;
     /**
-     * Where modules outside a reload cycle are mounted, and which of those mounts replaced what was
+     * Where the modules a reload does not rebuild are mounted, and which of those mounts replaced what was
      * there and still hold it (#530).
-     * @param {Set<string>} reloadGroup - moduleIDs rebuilt in this reload cycle.
+     * @param {string} moduleID - The reloaded module.
      * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} ownershipBefore - Ownership stacks
      *   from before the rebuild (null when ownership tracking is off).
      * @returns {{ held: Set<string>, mounts: string[] }} `mounts`: every other module's endpoint.
@@ -1082,8 +1017,8 @@ export class ApiManager extends ComponentBase {
      * live there and the overwritten module's members under it are shadowed off the surface. A reload
      * of the overwritten module must leave that outcome alone. Whether the overwriting module still
      * holds its endpoint is read from the ownership record's owner there (as it stood before the
-     * rebuild); with ownership tracking off, from add order — no later "replace" add from the cycle
-     * covering it.
+     * rebuild); with ownership tracking off, from add order — no later "replace" add of the
+     * reloaded module covering it.
      */
     private _foreignPlacement;
     /**
@@ -1099,14 +1034,14 @@ export class ApiManager extends ComponentBase {
     private _refreshReplaceShadows;
     /**
      * Split a namespace's children by who contributes them, for a forced replace that rebuilds only
-     * the modules in `reloadGroup`, and set aside every child the replace must not rebuild (#525).
+     * the reloaded module, and set aside every child the replace must not rebuild (#525).
      * Contributors come from the ownership stack at `<apiPath>.<key>` as it stood before the rebuild (the
      * live stack for a path that had none), or the child wrapper's own moduleID when ownership tracking
      * is off. User-assigned overrides and plain values are left in
-     * place: the runtime-write record carries those across the reload.
+     * place: `_collectCustomProperties` already carries those across the reload.
      * @param {object} wrapper - The raw namespace wrapper about to receive the rebuilt impl.
      * @param {string} apiPath - The namespace's api path.
-     * @param {Set<string>} reloadGroup - moduleIDs being rebuilt at this endpoint in this cycle.
+     * @param {string} moduleID - The reloaded module.
      * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} ownershipBefore - Ownership stacks
      *   from before the rebuild.
      * @param {{ held: Set<string>, mounts: string[] }} [placement] - Other modules' mounts, and the ones that replaced what was there. A
@@ -1119,13 +1054,13 @@ export class ApiManager extends ComponentBase {
      */
     private _partitionNamespaceChildren;
     /**
-     * How a namespace at the api root takes a reload of the modules in `reloadGroup`, judged as
+     * How a namespace at the api root takes a reload of `moduleID`, judged as
      * {@link ApiManager#_partitionNamespaceChildren} judges a child of a namespace, without setting it aside: `"held"` when
      * another module replaced it and still holds it, `"shared"` when another module contributes to it or is mounted inside
      * it, and `"own"` when only the reloaded modules contribute.
      * @param {object} wrapper - The raw wrapper at the root key.
      * @param {string} key - The root key.
-     * @param {Set<string>} reloadGroup - moduleIDs being rebuilt in this cycle.
+     * @param {string} moduleID - The reloaded module.
      * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} ownershipBefore - Ownership stacks from before
      *   the rebuild.
      * @param {{ held: Set<string>, mounts: string[] }} [placement] - Other modules' mounts, and the ones that replaced
@@ -1163,19 +1098,9 @@ export class ApiManager extends ComponentBase {
      * @param {string} endpoint - Original endpoint path
      * @param {string} moduleID - Module identifier
      * @param {string} collisionMode - Collision handling mode
-     * @param {boolean} [forceReplace=true] - When true, temporarily overrides wrapper collision
-     *   mode to "replace" so fresh impl fully replaces old. When false, preserves original
-     *   collision mode for proper merge behavior in multi-cache rebuilds.
      * @param {object} [scope] - What else shares the namespace (#525).
-     * @param {Set<string>} [scope.reloadGroup] - Every moduleID rebuilt at this endpoint in the same
-     *   reload cycle (defaults to just `moduleID`). A forced replace keeps the children owned by any
-     *   module outside this group, so a co-mounted module's leaves survive a scoped reload.
      * @param {*} [scope.previousApi=null] - This module's build from before the reload, used to tell
-     *   whether a callable namespace's function came from this module or from a co-mounted one. Its
-     *   descriptors are also the exact record of what the module contributed at each node, which the
-     *   accessor carry reads to skip members the module's own new file dropped (#2138).
-     * @param {?string[]} [scope.previousKeys=null] - The root keys the module's previous build made, where `previousApi`
-     *   is the live root and so does not say.
+     *   whether a callable namespace's function came from this module or from a co-mounted one.
      * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} [scope.ownershipBefore=null] -
      *   Ownership stacks from before the rebuild, which decide what the reload keeps.
      * @param {{ held: Set<string>, mounts: string[] }} [scope.placement=null] - Other modules' mounts, and the ones that replaced what was

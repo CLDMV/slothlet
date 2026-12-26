@@ -1339,6 +1339,40 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
+			 * The impl a registered node's proxy stands for, when one arrives where an impl is adopted by
+			 * child reuse (#2196): a node's proxy must never become the impl itself — storing it puts the
+			 * node's own proxy in the impl slot, and every prototype walk then recurses through the node's
+			 * own traps. The node's current impl is taken, or the full impl is reconstructed from the wrapper
+			 * when the stored one is depleted (___adoptImplChildren moved the members onto the wrapper). Any
+			 * other value is held as it is.
+			 * @param {*} value - The value handed over as an impl.
+			 * @returns {*} The impl the value stands for, or the value itself when it is not a node's proxy.
+			 * @static
+			 * @private
+			 */
+			static _implBehindProxy(value) {
+				const holder = resolveWrapper(value);
+				if (!holder) return value;
+				const rawImpl = holder.____slothletInternal.impl;
+				// The stored impl may be depleted: ___adoptImplChildren moves children from it onto the wrapper
+				// and deletes them there. An empty impl under a wrapper with own members is rebuilt from them.
+				if (
+					rawImpl &&
+					typeof rawImpl === "object" &&
+					!Arrays.isArray(rawImpl) &&
+					typeof rawImpl !== "function" &&
+					filterList(Objects.keys(rawImpl), (key) => !isFrameworkReservedKey(key)).length === 0
+				) {
+					const wrapperOwnKeys = filterList(Objects.keys(holder), (key) => !isFrameworkReservedKey(key));
+					// A node over an empty object has no own keys either, and its impl is used as it is. The suite reuses no
+					// child over such a node.
+					/* v8 ignore else */
+					if (wrapperOwnKeys.length > 0) return UnifiedWrapper._extractFullImpl(holder);
+				}
+				return rawImpl;
+			}
+
+			/**
 			 * Reconstruct a full implementation object from a wrapper whose ____impl may have
 			 * been depleted by ___adoptImplChildren.
 			 *
@@ -1615,9 +1649,10 @@ export function MaterializeLayer(Base) {
 			 * @param {*} newImpl - The new implementation value.
 			 * @param {boolean} [forceReuseChildren=false] - When true, always reuse existing child
 			 *   wrappers regardless of mode (used by ___setImpl to preserve live references).
+			 * @param {boolean} [rebuilt=false] - Whether a reload is placing its module's rebuild (see ___setImpl).
 			 * @private
 			 */
-			___applyNewImpl(newImpl, forceReuseChildren = false, reload = false) {
+			___applyNewImpl(newImpl, forceReuseChildren = false, rebuilt = false) {
 				// What the node holds at its path changes: the host's fronts cache what they stand for by the tree and the
 				// structure version (see `pathPlace` in handlers/unified-wrapper/run).
 				this.____slothlet._bumpFrontEpoch();
@@ -1644,7 +1679,7 @@ export function MaterializeLayer(Base) {
 				// A value arriving replaces a file's null or undefined (#792); null itself also passes through here for a node
 				// being cleared, which keeps what it was built from.
 				if (newImpl !== null && newImpl !== undefined) this.____slothletInternal.nullish = null;
-				else if (reload && this.____slothletInternal.nullish) this.____slothletInternal.nullish = { value: newImpl };
+				else if (rebuilt && this.____slothletInternal.nullish) this.____slothletInternal.nullish = { value: newImpl };
 				// The module's own object behind the new value, when its file exports it (#746); a member's is set by the
 				// node that hands it its value (see ___adoptImplChildren).
 				this.____slothletInternal.moduleObject = moduleObjectFor(this, newImpl, false, sourceFile ?? this.____slothletInternal.filePath);
@@ -1698,7 +1733,7 @@ export function MaterializeLayer(Base) {
 
 				// A node's file path is set by the loader when the node is built, never taken from its impl: what a module
 				// exports must not choose which file the node is attributed to.
-				this.___adoptImplChildren(forceReuseChildren, reload);
+				this.___adoptImplChildren(forceReuseChildren, rebuilt);
 			}
 
 			/**
@@ -1987,9 +2022,11 @@ export function MaterializeLayer(Base) {
 			 *   reused ones, all the way down) belong to `moduleID` rather than to this wrapper's own module. A
 			 *   reload passes it when it rebuilds one module's contribution to a namespace that another module
 			 *   created, so the rebuilt leaves stay attributed to the module that exports them (#525).
+			 * @param {boolean} [rebuilt=attributeChildren] - Whether this call places a reload's rebuild; handed down to every
+			 *   reused child's own call, never kept on the node, so nothing else running meanwhile reads it (#2196).
 			 * @private
 			 */
-			___setImpl(newImpl, moduleID = null, forceReuseChildren = false, attributeChildren = false, reload = false) {
+			___setImpl(newImpl, moduleID = null, forceReuseChildren = false, attributeChildren = false, rebuilt = attributeChildren) {
 				// A run that started before this change reads the node as it was (see helpers/run-snapshot).
 				snapshotBarrier(this);
 				if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
@@ -2011,10 +2048,21 @@ export function MaterializeLayer(Base) {
 					this.____slothletInternal.runPrototype = undefined;
 				}
 
+				// An entry recording this node stands for what the node holds, so before another module's content takes the
+				// node over, the other modules' entries are pinned to theirs: a later restore reads it there (#2196).
+				const heldImpl = this.____slothletInternal.impl;
+				if (moduleID && heldImpl !== null && heldImpl !== undefined && heldImpl !== newImpl)
+					this.____slothlet.handlers?.ownership?.pinLiveEntries?.(
+						this.____slothletInternal.apiPath,
+						this,
+						heldImpl,
+						resolveWrapper,
+						moduleID
+					);
 				const priorAdoptOwner = this.____slothletInternal.adoptOwner;
 				if (attributeChildren && moduleID) this.____slothletInternal.adoptOwner = moduleID;
 				try {
-					this.___applyNewImpl(newImpl, forceReuseChildren, reload);
+					this.___applyNewImpl(newImpl, forceReuseChildren, rebuilt);
 				} finally {
 					this.____slothletInternal.adoptOwner = priorAdoptOwner;
 				}
@@ -2036,6 +2084,7 @@ export function MaterializeLayer(Base) {
 						wrapper: Objects.freeze({ ____impl: this.____slothletInternal.impl }),
 						____wrapperRef: this,
 						source: "hot-reload",
+						rebuilt,
 						// The root's placement announces this member itself (see ApiManager#setOwnedProperty): the public
 						// re-emit of this change is left to it.
 						announced: this.____slothletInternal.announcedByPlacement === true,
@@ -3088,7 +3137,7 @@ export function MaterializeLayer(Base) {
 			 * @example
 			 * wrapper.___adoptImplChildren();
 			 */
-			___adoptImplChildren(forceReuseChildren = false, reload = false) {
+			___adoptImplChildren(forceReuseChildren = false, rebuilt = false) {
 				const preExistingKeys = filterList(Objects.keys(this), (k) => !isFrameworkReservedKey(k));
 				this.____slothlet.debug("wrapper", {
 					key: "DEBUG_MODE_ADOPT_START",
@@ -3201,7 +3250,7 @@ export function MaterializeLayer(Base) {
 				// - For "merge" or "merge-replace": Keep existing properties and merge
 				const existingKeys = filterList(Objects.keys(this), (k) => !isFrameworkReservedKey(k));
 				const storedCollisionMode = this.____slothletInternal.state.collisionMode; // Set during collision in api-assignment.mjs
-				const isMergeScenario = !reload && storedCollisionMode !== "replace" && existingKeys.length > 0;
+				const isMergeScenario = !rebuilt && storedCollisionMode !== "replace" && existingKeys.length > 0;
 
 				this.____slothlet.debug("wrapper", {
 					key: "DEBUG_MODE_ADOPT",
@@ -3219,7 +3268,7 @@ export function MaterializeLayer(Base) {
 				// Children this adopt displaces with a fresh node (a frozen or lazy-replace child, #609/#707): the
 				// module-object records they filled go with them (#1041).
 				const displacedChildren = [];
-				if (reload) {
+				if (rebuilt) {
 					// A reload compares the members with the fresh value's: the loop below keeps or replaces each one the value has, in
 					// place, and the sweep after it drops the rest. Nothing is taken off first.
 				} else if (storedCollisionMode === "replace" && existingKeys.length > 0) {
@@ -3342,12 +3391,12 @@ export function MaterializeLayer(Base) {
 								? SetMethods.has(this.____slothletInternal.collisionMergedKeys, key)
 								: false) &&
 							!forceReuseChildren &&
-							!reload
+							!rebuilt
 						) {
 							delete this.____slothletInternal.impl[key];
 							continue;
 						}
-						if (reload) {
+						if (rebuilt) {
 							if (this.____slothletInternal.userAssignedKeys != null && SetMethods.has(this.____slothletInternal.userAssignedKeys, key)) {
 								delete this.____slothletInternal.impl[key];
 								continue;
@@ -3396,7 +3445,7 @@ export function MaterializeLayer(Base) {
 						const isCollisionMerged =
 							this.____slothletInternal.collisionMergedKeys && SetMethods.has(this.____slothletInternal.collisionMergedKeys, key);
 
-						if (isCollisionMerged && !forceReuseChildren && !reload) {
+						if (isCollisionMerged && !forceReuseChildren && !rebuilt) {
 							// Collision-merged means this key came from file exports that won during merge.
 							// The file's version takes precedence - do NOT update with the folder's version.
 							// Exception: when forceReuseChildren=true (explicit ___setImpl call), the caller
@@ -3422,7 +3471,7 @@ export function MaterializeLayer(Base) {
 						// A member defined as an accessor is read off its descriptor, never through the node: a read runs the getter.
 						const heldHere = Objects.getOwnPropertyDescriptor(this, key);
 						if (
-							(reload
+							(rebuilt
 								? this.____slothletInternal.userAssignedKeys != null && SetMethods.has(this.____slothletInternal.userAssignedKeys, key)
 								: this.___isUserAssignedKey(key)) &&
 							((heldHere !== undefined && !("value" in heldHere)) || resolveWrapper(this[key]) === null)
@@ -3484,7 +3533,9 @@ export function MaterializeLayer(Base) {
 					// own properties, prototype getters (e.g. ComponentBase's '____config', 'debug')
 					// shadow the lookup - this[key] returns the prototype getter result (truthy
 					// but not a wrapper), preventing the || fallback from reaching savedChildren.
-					const existingChild = reload ? heldChild(this, key)?.____slothletInternal.proxy : MapMethods.get(savedChildren, key) || this[key];
+					const existingChild = rebuilt
+						? heldChild(this, key)?.____slothletInternal.proxy
+						: MapMethods.get(savedChildren, key) || this[key];
 					let wrapped;
 
 					// LAZY REFERENCE CONTRACT: In lazy+replace mode (reload), do NOT reuse
@@ -3493,8 +3544,8 @@ export function MaterializeLayer(Base) {
 					// In merge mode (multi-cache subsequent modules), reuse children from
 					// the current reload cycle so keys from prior modules aren't lost.
 					const skipChildReuse =
-						(reload && existingChild !== undefined && !resolveWrapper(existingChild).___takesInPlace(value)) ||
-						(!forceReuseChildren && this.____slothletInternal.mode === "lazy" && (reload || storedCollisionMode === "replace")) ||
+						(rebuilt && existingChild !== undefined && !resolveWrapper(existingChild).___takesInPlace(value)) ||
+						(!forceReuseChildren && this.____slothletInternal.mode === "lazy" && (rebuilt || storedCollisionMode === "replace")) ||
 						// A sealed or frozen child cannot take the reloaded value under its fixed shell; the api gets a new node,
 						// and a reference still held to the old one keeps the object it was, as it would in plain JS.
 						(existingChild !== undefined && resolveWrapper(existingChild) !== null && !Reflect.isExtensible(existingChild));
@@ -3548,30 +3599,10 @@ export function MaterializeLayer(Base) {
 						resolveWrapper(existingChild).____slothletInternal.adoptVisited = adoptVisited;
 						try {
 							if (resolveWrapper(value) !== null) {
-								// Extract the raw impl from the new wrapper proxy or raw wrapper instance.
+								// _implBehindProxy answers it (#2196): a depleted impl is rebuilt from the wrapper there.
 								const newWrapper = resolveWrapper(value);
 								// Unreachable null arm: the outer guard already resolved `value` to a wrapper. Kept as a guard.
-								let rawImpl = newWrapper ? newWrapper.____slothletInternal.impl : /* v8 ignore next */ null;
-
-								// CRITICAL: ____impl may be depleted - ___adoptImplChildren moves children from
-								// ____impl onto the wrapper as own properties and deletes them from ____impl.
-								// When ____impl is an empty object but the wrapper has own enumerable keys,
-								// use _extractFullImpl to reconstruct the complete impl from the wrapper tree.
-								if (
-									rawImpl &&
-									typeof rawImpl === "object" &&
-									!Arrays.isArray(rawImpl) &&
-									typeof rawImpl !== "function" &&
-									filterList(Objects.keys(rawImpl), (k) => !isFrameworkReservedKey(k)).length === 0
-								) {
-									const wrapperOwnKeys = filterList(Objects.keys(newWrapper), (k) => !isFrameworkReservedKey(k));
-									// A node over an empty object has no own keys either, and its impl is used as it is. The suite reuses no
-									// child over such a node.
-									/* v8 ignore else */
-									if (wrapperOwnKeys.length > 0) {
-										rawImpl = UnifiedWrapper._extractFullImpl(newWrapper);
-									}
-								}
+								const rawImpl = UnifiedWrapper._implBehindProxy(value);
 
 								if (rawImpl !== null && rawImpl !== undefined) {
 									// Same stale-signature fix as the sibling call below: pass the child's real owner
@@ -3583,7 +3614,7 @@ export function MaterializeLayer(Base) {
 										this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
 										true,
 										this.____slothletInternal.adoptOwner != null,
-										reload
+										rebuilt
 									);
 									// The reused node fronts the module's object the new node did (#746), registered as such (#1041):
 									// what ___setImpl registered it under was the extracted impl's object, which a reconstructed impl
@@ -3633,7 +3664,7 @@ export function MaterializeLayer(Base) {
 									this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
 									true,
 									this.____slothletInternal.adoptOwner != null,
-									reload
+									rebuilt
 								);
 								// The reused node fronts the module's object its new value is, or was copied from (#746).
 								resolveWrapper(existingChild).____slothletInternal.moduleObject = moduleObjectFor(
@@ -3673,7 +3704,7 @@ export function MaterializeLayer(Base) {
 							listPush(displacedChildren, displaced);
 							// A module's reload replaces its nodes whole (a mount's, here), so a kept reference to one follows the node at
 							// its path as a reload of a base module's does (#1302). A sealed or frozen node keeps the object it was.
-							if (!reload && this.____slothletInternal.adoptOwner != null) repointTree(displaced, existingChild);
+							if (!rebuilt && this.____slothletInternal.adoptOwner != null) repointTree(displaced, existingChild);
 						}
 						wrapped = this.___createChildWrapper(key, value, adoptVisited, this.____slothletInternal.deferChildAdopt);
 						// What was written onto the node it replaces at runtime goes onto it, as an eager reload keeps it (#707).
@@ -3694,7 +3725,7 @@ export function MaterializeLayer(Base) {
 						// Store wrapper as property on wrapper itself (where proxy handlers can see it)
 						// Only define if property doesn't exist or is different wrapper
 						const existingDescriptor = Objects.getOwnPropertyDescriptor(this, key);
-						const existing = reload ? existingDescriptor?.value : this[key];
+						const existing = rebuilt ? existingDescriptor?.value : this[key];
 
 						// Skip if property exists with same wrapper, or if it's non-configurable (like 'slothlet' from ComponentBase)
 						if (existing === wrapped || (existingDescriptor && !existingDescriptor.configurable)) {
@@ -3861,7 +3892,7 @@ export function MaterializeLayer(Base) {
 				// value under it, so a named export beside a Proxy default stays off the module's Proxy before
 				// and after the node loaded), and a later merge reads the hold to compose over it (#1394).
 
-				if (reload) {
+				if (rebuilt) {
 					// Dropped: a member the fresh value does not have and nothing wrote at runtime.
 					const written = [];
 					for (let ofIndex = 0, ofList = memberKeys(this); ofIndex < ofList.length; ofIndex++) {
@@ -3943,13 +3974,13 @@ export function MaterializeLayer(Base) {
 						if (stillHeld) continue;
 						releaseReplacedSubtree(displaced, kept);
 						// A reference held to it follows what stands at its path now (#1427); a frozen or sealed node keeps its object.
-						if (reload && !SetMethods.has(kept, resolveWrapper(displaced))) resolveWrapper(displaced).___leaveTree(kept);
+						if (rebuilt && !SetMethods.has(kept, resolveWrapper(displaced))) resolveWrapper(displaced).___leaveTree(kept);
 					}
 				}
 
 				// Only clean up unobserved keys if this is NOT a merge scenario
 				// In merge mode (isMergeScenario=true), we want to keep ALL existing entries
-				if (!isMergeScenario && !reload) {
+				if (!isMergeScenario && !rebuilt) {
 					const currentKeys = filterList(Objects.keys(this), (k) => !isFrameworkReservedKey(k));
 					for (let ofIndex = 0, ofList = currentKeys; ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
