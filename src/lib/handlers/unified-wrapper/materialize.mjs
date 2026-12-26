@@ -2478,19 +2478,13 @@ export function MaterializeLayer(Base) {
 						if (MapMethods.has(own, keys[index])) SetMethods.add(after, keys[index]);
 				}
 				const runtimeKeys = this.____slothletInternal.runtimeKeys;
-				const runtimeBuilt = this.____slothletInternal.runtimeBuilt;
 				for (let index = 0, keys = runtimeKeys ? setToArray(runtimeKeys) : []; index < keys.length; index++) {
 					const key = keys[index];
 					if (MapMethods.has(own, key)) continue;
 					const member = this.___runtimeMember(key);
 					// A member back at the state the node was built with is no change to keep (#1132): the file's new value
 					// wins. A write that bypassed the noting (the framework's own, a run's) can leave one behind.
-					if (
-						member !== undefined &&
-						runtimeBuilt != null &&
-						MapMethods.has(runtimeBuilt, key) &&
-						(member === null ? MapMethods.get(runtimeBuilt, key) === undefined : memberUnchanged(MapMethods.get(runtimeBuilt, key), member))
-					) {
+					if (member !== undefined && this.___backAsBuilt(key, member)) {
 						unnoteRuntimeChange(this, key);
 						MapMethods.delete(changed, key);
 						continue;
@@ -2499,6 +2493,32 @@ export function MaterializeLayer(Base) {
 					else MapMethods.set(changed, key, member);
 				}
 				return own.size === 0 && changed.size === 0 && children.size === 0 ? null : { own, changed, children, after };
+			}
+
+			/**
+			 * Whether a noted member is again in the state the node was built with.
+			 * @param {string|symbol} key - The member.
+			 * @param {PropertyDescriptor|null} member - What the node keeps for it (see `___runtimeMember`).
+			 * @returns {boolean} True when nothing of the change is left.
+			 * @private
+			 */
+			___backAsBuilt(key, member) {
+				const built = this.____slothletInternal.runtimeBuilt;
+				if (built == null || !MapMethods.has(built, key)) return false;
+				return member === null ? MapMethods.get(built, key) === undefined : memberUnchanged(MapMethods.get(built, key), member);
+			}
+
+			/**
+			 * Whether code's write or delete of a member stands on this node now, as a reload would keep it.
+			 * @param {string|symbol} key - The member.
+			 * @returns {boolean} True for a member code wrote or deleted that is not back as it was built.
+			 * @private
+			 */
+			___changedByCode(key) {
+				const noted = this.____slothletInternal.runtimeKeys;
+				if (noted == null || !SetMethods.has(noted, key)) return false;
+				const member = this.___runtimeMember(key);
+				return member !== undefined && !this.___backAsBuilt(key, member);
 			}
 
 			/**

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:03:52-08:00 (1798049032)
+ *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -420,9 +420,8 @@ export class ApiManager extends ComponentBase {
 	#heldByArray = new WeakMap();
 
 	/**
-	 * The paths a replayed add takes outright (see {@link ApiManager#addApiComponent}): its mount path when it stood
-	 * empty, and the members it created over nothing or took from a member no module held. Non-null only while a
-	 * replay runs that add, so it is also the replay marker the merge paths read (#1733).
+	 * The paths a replayed add takes outright: the ones where, when the add ran, it took a member code had written or
+	 * deleted (see {@link ApiManager#addApiComponent}). Non-null only while a replay runs that add (#1733).
 	 * @type {Set<string>|null}
 	 */
 	replayEmptyAt = null;
@@ -2334,6 +2333,50 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Record, for a reload's replay, that the add takes a member code had written or deleted (#1733). Only there does
+	 * the replayed add stand over what the rebuild puts back: a member nobody touched, or one that was never there, is
+	 * merged by the collision mode, so what the files gain since the add is treated as the add's mode treats it.
+	 * @param {Set<string>|null} emptyAt - The add's record, or null when the add keeps none.
+	 * @param {object} holder - The node holding the member, or the api root.
+	 * @param {string} key - The member.
+	 * @param {string} path - The member's api path.
+	 * @returns {void}
+	 * @private
+	 *
+	 * @example
+	 * this.#recordTaken(emptyAt, existingWrapper, "second", "pair.second");
+	 */
+	#recordTaken(emptyAt, holder, key, path) {
+		if (emptyAt === null) return;
+		const node = resolveWrapper(holder);
+		const changed =
+			node !== null
+				? node.___changedByCode(key)
+				: ArrayMethods.some(unifiedWrapperOwn.treeWrites(holder, true).root, (write) => write[0] === key);
+		if (changed) SetMethods.add(emptyAt, path);
+	}
+
+	/**
+	 * Whether a replayed add takes a path outright (see {@link ApiManager#replayEmptyAt}), letting go of what the
+	 * rebuild put there when it does: its records are released and nothing of it stays counted as waiting to load,
+	 * since nothing can load it once it is off the api (#1733).
+	 * @param {string} path - The member's api path.
+	 * @param {unknown} held - What the rebuilt tree holds there.
+	 * @param {unknown} incoming - What the add brings there.
+	 * @returns {boolean} True when the caller places the add's member over what is held.
+	 * @private
+	 *
+	 * @example
+	 * if (this.#replayTakes("pair.second", existing, value)) parent.second = value;
+	 */
+	#replayTakes(path, held, incoming) {
+		if (this.replayEmptyAt === null || held === incoming || !SetMethods.has(this.replayEmptyAt, path)) return false;
+		releaseReplacedSubtree(held);
+		this._setShadowParked(held, true);
+		return true;
+	}
+
+	/**
 	 * Retire the node a delete by code took off the tree, as `remove()` retires the node it takes off: its records are
 	 * released, it is marked removed with the nodes under it and then invalidated, so a reference held to it reads as
 	 * after a removal and storing it back is refused. Called once the delete has succeeded, for a delete that is neither
@@ -2657,7 +2700,7 @@ export class ApiManager extends ComponentBase {
 	 * @param {string} [collisionMode="replace"] - Collision mode.
 	 * @param {string|null} [moduleID=null] - Module the new wrapper belongs to.
 	 * @param {boolean} [emitCollisions=false] - Announce collisions.
-	 * @param {Set<string>|null} [emptyAt=null] - The paths the add takes outright, recorded as its merge runs (#1733).
+	 * @param {Set<string>|null} [emptyAt=null] - Where the add records what it takes over code's writes and deletes (#1733).
 	 * @returns {Promise<boolean>} True when a wrapper update occurred.
 	 * @private
 	 */
@@ -2890,7 +2933,6 @@ export class ApiManager extends ComponentBase {
 			// A plain namespace takes the function the incoming module supplies (#533); one that already
 			// has a function keeps it.
 			existingWrapper.___adoptCallableImpl(nextWrapper.____slothletInternal.impl);
-			// The members this add creates over nothing, for a reload's replay to decide as the add did (#1733).
 			const nodePath = String(existingWrapper.____slothletInternal.apiPath ?? "");
 			// Keep existing, only add new keys
 			// CRITICAL: Use hasOwnProperty instead of 'in' to avoid matching ComponentBase
@@ -2899,21 +2941,16 @@ export class ApiManager extends ComponentBase {
 				const key = ofList[ofIndex];
 				const isInternal = isFrameworkReservedKey(key);
 				if (!isInternal && !Objects.hasOwn(existingWrapper, key)) {
-					// The add found nothing at this member, which a replay decides as the add did (#1733): the
-					// path it records here says the member was absent when it ran, so the replay displaces the
-					// module's node the rebuild put back instead of merging into it or keeping it over the add's.
-					if (emptyAt !== null) SetMethods.add(emptyAt, nodePath === "" ? key : `${nodePath}.${key}`);
+					this.#recordTaken(emptyAt, existingWrapper, key, nodePath === "" ? key : `${nodePath}.${key}`);
 					carryMember(existingWrapper, nextWrapper, key);
 				} else if (!isInternal) {
 					// Both existing and next have this key - recursively merge if both are wrappers
 					// Only recurse if the next child has children to merge (skip leaf wrappers)
 					const existingChild = heldMember(existingWrapper, key);
 					const nextChild = heldMember(nextWrapper, key);
-					// A replay decides as the add did (#1733): the add found no member here — the host had deleted
-					// it, or the member was new — so the member the rebuild put back is displaced, not merged into
-					// and not kept over the add's. The replay then leaves the tree as the add left it, and a later
-					// remove of the add's module decides as it would have then.
-					if (this.replayEmptyAt !== null && SetMethods.has(this.replayEmptyAt, nodePath === "" ? key : `${nodePath}.${key}`)) {
+					// A replayed add stands over what the rebuild put back where the add took a member code had
+					// deleted (#1733).
+					if (this.#replayTakes(nodePath === "" ? key : `${nodePath}.${key}`, existingChild, nextChild)) {
 						delete existingWrapper[key];
 						carryMember(existingWrapper, nextWrapper, key);
 						continue;
@@ -3006,8 +3043,6 @@ export class ApiManager extends ComponentBase {
 			// per-key internal guard is needed. Add new keys and replace existing.
 			// The incoming module's function fills the namespace's function slot, replacing an existing one (#533).
 			existingWrapper.___adoptCallableImpl(nextWrapper.____slothletInternal.impl, true);
-			// The members this add takes outright — ones it created over nothing, or ones no module held — for a
-			// reload's replay to decide as the add did (#1733).
 			const nodePath = String(existingWrapper.____slothletInternal.apiPath ?? "");
 			for (let ofIndex = 0, ofList = nextChildKeys; ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
@@ -3017,11 +3052,9 @@ export class ApiManager extends ComponentBase {
 				if (Objects.hasOwn(existingWrapper, key)) {
 					// Both exist - recursively sync if both are wrappers (preserves wrapper identity)
 					const existingChild = heldMember(existingWrapper, key);
-					// A replay decides as the add did (#1733): the add met no module's node at this member — a host
-					// write it replaced, or a member it mounted over one the host had deleted — so the module's node
-					// the rebuild put here is displaced, not merged into. The replay then leaves the tree as the add
-					// left it, and a later remove of the add's module decides as it would have then.
-					if (this.replayEmptyAt !== null && existingChild !== childValue && SetMethods.has(this.replayEmptyAt, memberPath)) {
+					// A replayed add stands over what the rebuild put back where the add took a member code had
+					// written or deleted (#1733).
+					if (this.#replayTakes(memberPath, existingChild, childValue)) {
 						delete existingWrapper[key];
 						carryMember(existingWrapper, nextWrapper, key);
 						continue;
@@ -3059,21 +3092,20 @@ export class ApiManager extends ComponentBase {
 							// swapped out, which would drop the children it kept.
 							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID, false, emptyAt);
 						} else {
+							this.#recordTaken(emptyAt, existingWrapper, key, memberPath);
 							delete existingWrapper[key];
 							carryMember(existingWrapper, nextWrapper, key);
 						}
 					} else {
 						// A child that is not a wrapper on either side (a primitive a host write stored as it is) is
-						// overwritten outright. The add found no module's node here, which a replay decides as the add
-						// did (#1733): the path it records says the add's member takes the place outright.
-						if (emptyAt !== null) SetMethods.add(emptyAt, memberPath);
+						// overwritten outright.
+						this.#recordTaken(emptyAt, existingWrapper, key, memberPath);
 						delete existingWrapper[key];
 						carryMember(existingWrapper, nextWrapper, key);
 					}
 				} else {
-					// New key - add it. The add found nothing at this member, which a replay decides as the add did
-					// (#1733): the path it records says the member was absent when it ran.
-					if (emptyAt !== null) SetMethods.add(emptyAt, memberPath);
+					// New key - add it
+					this.#recordTaken(emptyAt, existingWrapper, key, memberPath);
 					carryMember(existingWrapper, nextWrapper, key);
 				}
 			}
@@ -3522,12 +3554,9 @@ export class ApiManager extends ComponentBase {
 			if (existing === value) {
 				return true;
 			}
-			// A replay decides as the add did (#1733): the add found no member at its mount path — the host had
-			// written over or deleted the module's member there, or the path was new — so the module's node the
-			// rebuild put here is displaced, not merged into, and no collision of the replay stands against it.
-			// The paths the add recorded as empty when it ran are what say it found nothing.
-			const mountPath = ArrayMethods.join(parts, ".");
-			if (this.replayEmptyAt !== null && SetMethods.has(this.replayEmptyAt, mountPath)) {
+			// A replayed add stands over what the rebuild put back where the add took a member code had deleted: no
+			// collision of the replay stands against it (#1733).
+			if (this.#replayTakes(ArrayMethods.join(parts, "."), existing, value)) {
 				this.#beforeRootChange(parent);
 				frameworkWrite(parent, () => {
 					parent[finalKey] = value;
@@ -3680,10 +3709,7 @@ export class ApiManager extends ComponentBase {
 			key: "DEBUG_MODE_SET_VALUE_AT_PATH_ASSIGN",
 			finalKey
 		});
-		// The add found nothing at its mount path, which a reload's replay must decide as the add did (#1733):
-		// the path it records here says the path was empty when it ran, so the replay displaces whatever member
-		// the rebuilt tree holds there instead of merging into it.
-		if (options.emptyAt != null) SetMethods.add(options.emptyAt, ArrayMethods.join(parts, "."));
+		this.#recordTaken(options.emptyAt ?? null, parent, finalKey, ArrayMethods.join(parts, "."));
 		this.#beforeRootChange(parent);
 		frameworkWrite(parent, () => {
 			parent[finalKey] = value;
@@ -4889,10 +4915,9 @@ export class ApiManager extends ComponentBase {
 
 		const mutateExisting = !!(restOptions.mutateExisting || collisionMode === "merge");
 
-		// The paths this add takes outright — its mount path when it stood empty, and the members it created over
-		// nothing or took from a member no module held — recorded as its merge runs, and kept on its history entry
-		// for a reload's replay to decide as the add did (#1733). Only a merge / merge-replace add takes members
-		// outright; a recorded replay (recordHistory false) re-decides from its history entry instead.
+		// The paths where this add takes a member code had written or deleted, recorded as its merge runs and kept on
+		// its history entry for a reload's replay (#1733). Only a merge / merge-replace add records them; a replayed add
+		// (recordHistory false) reads them from its history entry instead.
 		const emptyAt =
 			restOptions.recordHistory !== false && (collisionMode === "merge-replace" || collisionMode === "merge") ? new Set() : null;
 
@@ -5547,8 +5572,7 @@ export class ApiManager extends ComponentBase {
 				// The history of the api manager the instance has now, which is not this one when a full reload swapped
 				// in its new copy while this add loaded: recorded here, the add would be lost at the next reload.
 				const history = this._historyState();
-				// The paths that stood empty or held no module's member when the add ran, for a reload's replay to
-				// decide as the add did (#1733). Null when it found a module's member everywhere it took one.
+				// Where the add took a member code had written or deleted, for a reload's replay (#1733); null for none.
 				const emptyAtRecorded = emptyAt !== null && emptyAt.size > 0 ? setToArray(emptyAt) : null;
 				recordedAdd = {
 					apiPath: historyPath,
@@ -5569,9 +5593,7 @@ export class ApiManager extends ComponentBase {
 					options: { ...restOptions, metadata, moduleID, [PERMISSION_RULE_LAYERS]: ruleLayers, [MOUNTED_BY]: mountedBy },
 					moduleID,
 					versionConfig: versionConfig || null,
-					// The paths the add takes outright — its mount path when it stood empty, and the members it
-					// created over nothing or took from a member no module held — for a reload's replay to displace
-					// what the rebuild put back there (#1733).
+					// Where the replayed add stands over what the rebuild puts back (#1733).
 					emptyAt: emptyAtRecorded
 				};
 				listPush(history.operationHistory, recordedOperation);

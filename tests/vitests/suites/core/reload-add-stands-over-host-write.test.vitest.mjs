@@ -23,6 +23,10 @@
  * against what stood there when it ran, so the answer after the reload is the answer before it, in eager and lazy
  * mode, with the add placed under `merge` (a per-call mode the instance locks) and under `merge-replace`.
  *
+ * The add stands over the rebuilt member only where it took one code had written or deleted. A member that was never
+ * there, or that nobody touched, is merged by the collision mode, so a file the base gains after the add is treated as
+ * that mode treats it.
+ *
  * The shapes are the issue's: a member written over and a member deleted, each followed by a `merge-replace` add at
  * the namespace that holds the member, and a deleted member followed by a `merge` add at the member's own path.
  *
@@ -72,6 +76,33 @@ async function shapeOf(api, path) {
 }
 
 /**
+ * A base folder of its own for a row that edits files or needs members the shared fixture doesn't have.
+ * @param {Record<string, string>} files - Source by path relative to the folder.
+ * @returns {string} The folder.
+ */
+function freshBase(files) {
+	const dir = path.join(root, `own-${++freshCount}`);
+	for (const [file, source] of Object.entries(files)) writeFile(dir, file, source);
+	return dir;
+}
+
+/**
+ * Write one file below a folder.
+ * @param {string} dir - The folder.
+ * @param {string} file - Path relative to it.
+ * @param {string} source - The file's source.
+ */
+function writeFile(dir, file, source) {
+	mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+	writeFileSync(path.join(dir, file), source);
+}
+
+let freshCount = 0;
+
+/** A function returning a fixed string, as source. */
+const answering = (name, answer) => `export function ${name}() {\n\treturn "${answer}";\n}\n`;
+
+/**
  * The per-call collision options the issue's adds pass. Under an instance whose api collision mode is `merge` the
  * instance locks it, so the add runs as a `merge` add; under `merge-replace` it is honored.
  * @type {object}
@@ -90,12 +121,15 @@ for (const apiMode of ["merge", "merge-replace"]) {
 
 			/**
 			 * Create an instance whose api collision mode is `apiMode`, with the mutations the rows make enabled.
+			 * @param {string} [dir] - The base folder.
+			 * @param {object} [more] - Further options.
 			 * @returns {Promise<object>} Slothlet API proxy.
 			 */
-			function createInstance() {
+			function createInstance(dir = base, more = {}) {
 				return slothlet({
 					...config,
-					base,
+					...more,
+					base: dir,
 					silent: true,
 					api: {
 						...config.api,
@@ -145,6 +179,107 @@ for (const apiMode of ["merge", "merge-replace"]) {
 				// The add's own member is what stands there, not the module's original member.
 				expect(await api.pair.second.v()).toBe("added");
 				expect(api.pair.second.second).toBeUndefined();
+			});
+
+			it.runIf(apiMode === "merge")("a file the base gains is kept over a member a merge add brought, after a reload", async () => {
+				const dir = freshBase({ "tree/first/deep.mjs": answering("y", "y") });
+				api = await createInstance(dir);
+				await api.slothlet.api.add("tree", { exports: { extra: () => "add" } }, { id: "m1" });
+				writeFile(dir, "tree/extra.mjs", 'export default function extra() {\n\treturn "base";\n}\n');
+
+				await api.slothlet.reload();
+
+				expect(await api.tree.extra()).toBe("base");
+			});
+
+			it("a folder the base gains where an add is mounted shows beside the add, after a reload and a remove", async () => {
+				const dir = freshBase({ "tree/first/deep.mjs": answering("y", "y") });
+				api = await createInstance(dir);
+				await api.slothlet.api.add("plug", { mine: () => "add" }, { id: "m1" });
+				writeFile(dir, "plug/other.mjs", 'export default function other() {\n\treturn "base";\n}\n');
+
+				await api.slothlet.reload();
+
+				expect(await api.plug()).toBe("base");
+				expect(await api.plug.mine()).toBe("add");
+				await api.slothlet.api.remove("m1");
+				expect(await api.plug()).toBe("base");
+			});
+
+			it.runIf(config.mode === "lazy")("a folder the base gains under an add's member loads, and materialize.wait() settles", async () => {
+				const dir = freshBase({ "tree/first/deep.mjs": answering("y", "y") });
+				api = await createInstance(dir, { loader: { materialize: false } });
+				await api.slothlet.api.add("tree", { exports: { sub: { v: () => "v" } } }, { id: "m1" });
+				writeFile(dir, "tree/sub/b.mjs", answering("g", "g"));
+
+				await api.slothlet.reload();
+
+				expect(await api.tree.first.deep.y()).toBe("y");
+				expect(await api.tree.sub.v()).toBe("v");
+				expect(await api.tree.sub.b.g()).toBe("g");
+				expect(api.slothlet.materialize.get().remaining).toBe(0);
+				await api.slothlet.materialize.wait();
+			});
+
+			it("materialize.wait() settles after a reload replays an add over a deleted folder that never loaded", async () => {
+				const dir = freshBase({
+					"tree/first/deep.mjs": answering("y", "y"),
+					"tree/first/sub/a/a1.mjs": answering("f", "f"),
+					"tree/first/sub/b.mjs": answering("g", "g")
+				});
+				api = await createInstance(dir, { loader: { materialize: false } });
+				await api.tree.first;
+				await api.tree.first.deep.y();
+				delete api.tree.first.sub;
+				await api.slothlet.api.add("tree.first", { exports: { sub: { v: () => "v" } } }, { id: "m1" });
+
+				await api.slothlet.reload();
+
+				expect(await api.tree.first.deep.y()).toBe("y");
+				expect(await api.tree.first.sub.v()).toBe("v");
+				expect(api.slothlet.materialize.get().remaining).toBe(0);
+				await api.slothlet.materialize.wait();
+			});
+
+			// Under merge-replace the add overwrites the module's function, which is another matter than the one here.
+			it.runIf(apiMode === "merge")("a root module's own function still answers after a reload and the add's remove", async () => {
+				const dir = freshBase({ "tool.mjs": answering("y", "ty") + answering("z", "tz") });
+				api = await createInstance(dir);
+				await api.tool.y();
+				api.tool = { w: 2 };
+				await api.slothlet.api.add("tool", { y: () => "addY" }, { id: "m1" });
+
+				await api.slothlet.reload();
+				await api.slothlet.api.remove("m1");
+
+				expect(await api.tool.y()).toBe("ty");
+			});
+
+			it("a function the host wrote over a member keeps the module's members out, after a merge-replace add and a reload", async () => {
+				api = await createInstance();
+				await api.tree.first;
+				await api.tree.first.deep;
+				api.tree.first.deep = () => "host";
+				await api.slothlet.api.add("tree.first", { exports: { deep: () => "fn" } }, MERGE_REPLACE_CALL);
+				const before = await shapeOf(api, ["tree", "first", "deep"]);
+
+				await api.slothlet.reload();
+
+				expect(await shapeOf(api, ["tree", "first", "deep"])).toEqual(before);
+				expect(api.tree.first.deep.y).toBeUndefined();
+			});
+
+			it("a root member the host deleted stays deleted through a merge add at its own path and a reload", async () => {
+				const dir = freshBase({ "tool.mjs": answering("y", "ty") + answering("z", "tz") });
+				api = await createInstance(dir);
+				await api.tool.y();
+				delete api.tool;
+				await api.slothlet.api.add("tool", { v: () => "added" }, { id: "m1" });
+
+				await api.slothlet.reload();
+
+				expect(await api.tool.v()).toBe("added");
+				expect(api.tool.y).toBeUndefined();
 			});
 		});
 	}

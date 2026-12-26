@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:59:28-08:00 (1798084768)
+ *	@Last modified time: 2026-12-25T18:26:43-08:00 (1798252003)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4572,7 +4572,7 @@ class Slothlet {
 	 */
 	async #replayOperation(operation) {
 		if (operation.type === "add") {
-			// The replayed add stands over the paths that were empty, or held no module's member, when it ran
+			// The replayed add stands over the paths where it took a member code had written or deleted
 			// (see the api manager's replayEmptyAt) (#1733).
 			this.handlers.apiManager.replayEmptyAt = operation.emptyAt ? setFrom(operation.emptyAt) : null;
 			try {
