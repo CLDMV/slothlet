@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T09:48:41-08:00 (1798048121)
+ *	@Last modified time: 2026-12-25T21:14:04-08:00 (1798262044)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,17 +28,24 @@
  *
  * Fixtures: `api_tests/api_test_structure_close/api` (the base: `math` and `ns` folders, `cfg` a plain object, `named` a
  * function with a named export) and `api_tests/api_test_1464_function_leaf` (the replacers: `fn.mjs` a function,
- * `arr.mjs` an array, `data.mjs` a plain object).
+ * `arr.mjs` an array, `data.mjs` a plain object). The rows on who may close use
+ * `api_tests/api_test_structure_close_option/api` (`leaves.closer` closes nodes of `self` from inside a call), and the rows
+ * on a changed file write their own module folder to a temporary directory. The rows on a reload keeping what was written
+ * mount `api_tests/api_test_1464_reload_written` (`writer.put` writes below its own mount).
  * @module tests/vitests/suites/proxies/api-structure-close-kind-rule
  */
 
 import { describe, it, expect, afterEach } from "vitest";
-import { resolve } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
 
 const BASE = resolve("api_tests/api_test_structure_close/api");
 const SOURCES = resolve("api_tests/api_test_1464_function_leaf");
 const SUB = resolve(BASE, "ns/sub");
+const CALLERS = resolve("api_tests/api_test_structure_close_option/api");
+const WRITER = resolve("api_tests/api_test_1464_reload_written");
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
 const REFUSED = expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" });
 const OVERRIDE = { api: { collision: { override: true } } };
@@ -258,5 +265,321 @@ describe.each(["eager", "lazy"])("a refused close of an unloaded leaf (%s)", (mo
 		api = await slothlet({ base: BASE, mode, silent: true });
 		expect(() => Object.freeze(api.ns)).toThrow(REFUSED);
 		expect(Object.isExtensible(await api.ns)).toBe(true);
+	});
+});
+
+describe.each(CONFIGS)("what a module places is judged by the value it placed ($mode, $runtime)", ({ mode, runtime }) => {
+	let api;
+	let folder;
+
+	const load = async (base = BASE, options = {}) => (api = await slothlet({ base, mode, runtime, silent: true, ...options }));
+	const refused = (node) => {
+		expect(() => Object.freeze(node)).toThrow(REFUSED);
+		expect(Object.isExtensible(node)).toBe(true);
+	};
+	const closes = (node) => {
+		Object.freeze(node);
+		expect(Object.isFrozen(node)).toBe(true);
+	};
+	const write = (file, source) => {
+		mkdirSync(dirname(join(folder, file)), { recursive: true });
+		writeFileSync(join(folder, file), source);
+	};
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+		if (folder) rmSync(folder, { recursive: true, force: true });
+		folder = null;
+	});
+
+	describe.each([
+		["a function", () => () => 1],
+		["a class", () => class Held {}],
+		["an export map of one default method", () => ({ default() {} })]
+	])("an inline add of %s", (_label, make) => {
+		it.each(["sf", "sg.sf"])("is api structure at %s", async (path) => {
+			await load();
+			await api.slothlet.api.add(path, make(), { id: "inline" });
+			refused(path.split(".").reduce((node, key) => node[key], api));
+		});
+
+		it.each(["its id", "a full reload"])("is still structure after a reload by %s", async (how) => {
+			await load();
+			await api.slothlet.api.add("sf", make(), { id: "inline" });
+			await (how === "its id" ? api.slothlet.api.reload("inline") : api.slothlet.reload());
+			refused(api.sf);
+		});
+	});
+
+	it("a function written at runtime still closes", async () => {
+		await load();
+		api.written = () => 1;
+		api.ns.written = () => 1;
+		closes(api.written);
+		closes(api.ns.written);
+	});
+
+	const NAMED_CJS = "a .cjs named export";
+	const FORMS = [
+		["an .mjs default export", "mjs", "t", "export default { o: { p: 1 } };\n", "export default function t() {\n\treturn 1;\n}\n"],
+		[
+			"an .mjs named export",
+			"mjs",
+			"t.t2",
+			"export const t2 = { o: { p: 1 } };\nexport const kept = 2;\n",
+			"export function t2() {\n\treturn 1;\n}\nexport const kept = 2;\n"
+		],
+		["a .cjs module.exports", "cjs", "t", "module.exports = { o: { p: 1 } };\n", "module.exports = function t() {\n\treturn 1;\n};\n"],
+		[
+			NAMED_CJS,
+			"cjs",
+			"t.t2",
+			"exports.t2 = { o: { p: 1 } };\nexports.kept = 2;\n",
+			"exports.t2 = function t2() {\n\treturn 1;\n};\nexports.kept = 2;\n"
+		]
+	];
+	// A file holding a lone function, placed at the root of a folder, makes the folder itself callable: the default
+	// exports are tested a folder down, and the named ones at the root too.
+	const PLACES = ["mounted", "the base"].flatMap((where) => [
+		...FORMS.map((form) => [where, "d/", ...form]),
+		[where, "d/e/", ...FORMS[0]],
+		...[FORMS[1], FORMS[3]].map((form) => [where, "", ...form])
+	]);
+
+	describe.each(PLACES)("a reload that changed the kind of a file (%s %s: %s)", (where, below, form, ext, leaf, OBJECT, FUNCTION) => {
+		const inBase = where === "the base";
+		const file = `${below}t.${ext}`;
+		const parts = below.split("/").filter(Boolean);
+		const path = [...(inBase ? [] : ["c"]), ...parts, ...leaf.split(".")];
+		const at = (held, keys) => keys.reduce((node, key) => node[key], held);
+		const node = () => at(api, path);
+		const sibling = () => at(api, [...path.slice(0, inBase ? parts.length : parts.length + 1), "other", "other"]);
+		const mount = async (source) => {
+			folder = mkdtempSync(join(tmpdir(), "slothlet-1464-kind-"));
+			write(file, source);
+			write(`${below}other.mjs`, "export default { other: 1 };\n");
+			if (inBase) await load(folder);
+			else {
+				await load();
+				await api.slothlet.api.add("c", folder, { id: "changing" });
+			}
+		};
+		// The changed file, and the file beside it, whose new value shows the reload ran.
+		const change = async (source, how) => {
+			write(file, source);
+			write(`${below}other.mjs`, "export default { other: 2 };\n");
+			if (how === "a full reload") await api.slothlet.reload();
+			else if (how === "the whole base") await api.slothlet.api.reload(".");
+			else if (how === "its id") await api.slothlet.api.reload("changing");
+			else await api.slothlet.api.reload(inBase ? (parts[0] ?? "t") : "c");
+			expect(await sibling()).toBe(2);
+		};
+		// The base is no added module, so it has no id to reload by.
+		const HOWS = inBase ? ["its path", "the whole base", "a full reload"] : ["its id", "its path", "a full reload"];
+		const closeAnswer = (value) => {
+			try {
+				Object.freeze(value);
+				return "closed";
+			} catch (error) {
+				return error.code;
+			}
+		};
+
+		// A member of a CommonJS `module.exports` object is a member of that value: it answers as a fresh load answers.
+		it.each(HOWS)("from an object to a function, by %s: the answer of a fresh load", async (how) => {
+			await mount(OBJECT);
+			expect(await node().o.p).toBe(1);
+			await change(FUNCTION, how);
+			const fresh = await slothlet({ base: inBase ? folder : BASE, mode, runtime, silent: true });
+			if (!inBase) await fresh.slothlet.api.add("c", folder, { id: "changing" });
+			expect(await at(fresh, path)()).toBe(1);
+			const expected = closeAnswer(at(fresh, path));
+			await fresh.slothlet.shutdown();
+			if (form !== NAMED_CJS) expect(expected).toBe("API_STRUCTURE_CLOSE_REFUSED");
+			expect(closeAnswer(node())).toBe(expected);
+		});
+
+		it.each(HOWS)("from a function to an object, by %s: data", async (how) => {
+			await mount(FUNCTION);
+			expect(await node()()).toBe(1);
+			await change(OBJECT, how);
+			expect(await node().o.p).toBe(1);
+			closes(node().o);
+			closes(node());
+		});
+	});
+});
+
+describe.each(CONFIGS)("merged adds of one path are judged by what answers there ($mode, $runtime)", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+	});
+
+	it.each([
+		["an object, a function and a second function, the first function removed", ["data", "fn", "asyncfn"], false],
+		["a function, a second function and an object, the first removed", ["fn", "asyncfn", "data"], false],
+		["a function, a second function and an object, the first removed and the others reloaded", ["fn", "asyncfn", "data"], true]
+	])("%s: the function that answers is structure", async (_label, files, reloads) => {
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		for (const file of files) await api.slothlet.api.add("m", resolve(SOURCES, `${file}.mjs`), { id: file, collision: { mode: "merge" } });
+		expect(await api.slothlet.api.remove("fn")).toBe(true);
+		if (reloads) for (const file of files.filter((name) => name !== "fn")) await api.slothlet.api.reload(file);
+		expect(await api.m()).toBe("asyncfn");
+		expect(() => Object.freeze(api.m)).toThrow(REFUSED);
+		expect(Object.isExtensible(api.m)).toBe(true);
+	});
+});
+
+describe.each(CONFIGS)(
+	"a refused caller meets its own refusal only where the structure one stands ($mode, $runtime)",
+	({ mode, runtime }) => {
+		let api;
+
+		const load = async (denied) =>
+			(api = await slothlet({
+				base: CALLERS,
+				mode,
+				runtime,
+				silent: true,
+				permissions: {
+					mode: "on",
+					policy: "allow",
+					audit: "verbose",
+					gating: { read: false },
+					rules: [
+						...denied.map((target) => ({ caller: "leaves.**", target, effect: "deny" })),
+						{ caller: "leaves.**", target: "**:write", effect: "allow" }
+					]
+				}
+			}));
+
+		afterEach(async () => {
+			await api?.slothlet?.shutdown?.();
+			api = null;
+		});
+
+		it.each(["freeze", "seal", "preventExtensions"])("plain data a module may not call still takes %s from it", async (kind) => {
+			await load(["cfg.inner"]);
+			expect(await api.cfg.inner.b).toBe(2);
+			expect(await api.leaves.closer.close("cfg.inner", kind)).toBe("ok");
+			expect(Object.isExtensible(api.cfg.inner)).toBe(false);
+		});
+
+		it("plain data a module may not call still takes a fixed definition from it", async () => {
+			// The call alone is denied: a deny that takes the read away takes the write of a new member with it.
+			await load(["cfg.inner:call"]);
+			expect(await api.cfg.inner.b).toBe(2);
+			expect(await api.leaves.closer.define("cfg.inner", "fx", { value: 1 })).toBe("ok");
+			expect(Object.getOwnPropertyDescriptor(api.cfg.inner, "fx")).toMatchObject({ value: 1, configurable: false });
+		});
+
+		it("a freeze of data asks no call permission of the node", async () => {
+			await load([]);
+			expect(await api.cfg.inner.b).toBe(2);
+			await api.leaves.closer.keep("cfg.inner");
+			const asked = [];
+			for (const event of ["permission:allowed", "permission:denied", "permission:default"])
+				api.slothlet.lifecycle.on(event, (data) => asked.push(data.target?.join(".")));
+			expect(await api.leaves.closer.closeKept("freeze")).toBe("ok");
+			await new Promise((settled) => setImmediate(settled));
+			expect(asked.filter((target) => target === "cfg.inner")).toEqual([]);
+			// The events do reach this listener: a refusal of structure asks the call permission of its node.
+			await api.ns;
+			expect(await api.leaves.closer.close("ns", "freeze")).toBe("API_STRUCTURE_CLOSE_REFUSED");
+			await new Promise((settled) => setImmediate(settled));
+			expect(asked).toContain("ns");
+		});
+
+		describe.each([
+			["a module that may not call the folder", ["ns", "ns.**"], "PERMISSION_DENIED"],
+			["a module that may", [], "API_STRUCTURE_CLOSE_REFUSED"]
+		])("through an alias of a folder, %s", (_label, denied, code) => {
+			const alias = async () => {
+				await load(denied);
+				await api.ns;
+				api.al = api.ns;
+			};
+
+			it("a fixed definition answers with that code", async () => {
+				await alias();
+				expect(await api.leaves.closer.define("al", "fx", { value: 1 })).toBe(code);
+				expect(Reflect.has(api.al, "fx")).toBe(false);
+			});
+
+			it("a freeze answers with that code", async () => {
+				await alias();
+				expect(await api.leaves.closer.close("al", "freeze")).toBe(code);
+				expect(Object.isExtensible(api.al)).toBe(true);
+			});
+		});
+	}
+);
+
+describe.each(CONFIGS)("a value written at runtime is still data after a reload ($mode, $runtime)", ({ mode, runtime }) => {
+	let api;
+
+	const closes = (node) => {
+		Object.freeze(node);
+		expect(Object.isFrozen(node)).toBe(true);
+	};
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+	});
+
+	describe.each([
+		["the whole base", (w) => w.slothlet.api.reload(".")],
+		["a path", (w, writer) => w.slothlet.api.reload(writer === "host" ? "ns" : "w")],
+		["the added module's id", (w) => w.slothlet.api.reload("writing")]
+	])("reloaded by %s", (_label, reload) => {
+		describe.each([
+			["the host", "host"],
+			["a module", "module"]
+		])("written by %s", (_name, writer) => {
+			const places = writer === "host" ? ["hw", "hwf", "ns.hw", "ns.hwf"] : ["w.mw", "w.mwf", "w.inner.mw", "w.inner.mwf"];
+			const node = (path) => path.split(".").reduce((held, key) => held[key], api);
+			const mountAndWrite = async () => {
+				api = await slothlet({ base: BASE, mode, runtime, silent: true });
+				await api.slothlet.api.add("w", WRITER, { id: "writing" });
+				for (const path of places) {
+					const fn = path.endsWith("f");
+					if (writer === "module") await api.w.writer.put(path.slice(2), fn);
+					else {
+						const parts = path.split(".");
+						const key = parts.pop();
+						(parts.length === 0 ? api : node(parts.join(".")))[key] = fn ? () => 1 : { z: { y: 1 } };
+					}
+				}
+			};
+
+			it.each([
+				["once", 1],
+				["three times in a row", 3]
+			])("%s: closes before its folder loads", async (_times, count) => {
+				await mountAndWrite();
+				for (let index = 0; index < count; index++) await reload(api, writer);
+				for (const path of places) closes(node(path));
+			});
+
+			it.each([
+				["once", 1],
+				["three times in a row", 3]
+			])("%s: closes after its folder loads", async (_times, count) => {
+				await mountAndWrite();
+				for (let index = 0; index < count; index++) await reload(api, writer);
+				expect(await api.ns.one.first()).toBe("first");
+				expect(await api.w.inner.a.first()).toBe("a");
+				for (const path of places) {
+					if (path.endsWith("f")) expect(await node(path)()).toBe(1);
+					else expect(await node(path).z.y).toBe(1);
+					closes(node(path));
+				}
+			});
+		});
 	});
 });
