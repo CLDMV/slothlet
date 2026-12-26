@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:51:38-08:00 (1798253498)
+ *	@Last modified time: 2026-12-25T20:58:53-08:00 (1798261133)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1138,5 +1138,91 @@ describe.each(CONFIGS)("what stands beside and after a created member — $mode 
 			await api.slothlet.reload();
 			expect(api.p.store.made).toBe(value);
 		}
+	});
+});
+
+/**
+ * Permissions for the rows where a module replaces an object: `C` is granted the create at `p.store.made` and nothing
+ * beneath it, so who may set a member of the object is ownership's answer.
+ */
+const REPLACED = [
+	{ label: "permissions off", off: true, permissions: { mode: "off" } },
+	{
+		label: "policy allow",
+		permissions: { policy: "allow", rules: [{ caller: "q.**", target: "p.store.made:write", effect: "allow" }] }
+	},
+	{
+		label: "policy deny, owner granted",
+		permissions: { policy: "deny", owner: true, rules: [{ caller: "q.**", target: "p.store.made:write", effect: "allow" }] }
+	}
+];
+
+/** The loads a replacing module goes through before it writes. */
+const AFTER_ADD = [
+	{ label: "as added", load: async () => {} },
+	{ label: "after a reload of K", load: (api) => api.slothlet.api.reload("K") },
+	{ label: "after a full reload", load: (api) => api.slothlet.reload() }
+];
+
+describe.each(CONFIGS)("a module that replaced an object owns its members — $mode / $runtime", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		api = null;
+	});
+
+	describe.each(REPLACED)("$label", ({ off, permissions }) => {
+		const refused = off ? "done" : "LOOSE_SET_NOT_OWNED";
+		const ownersOfV = () => [...(api.slothlet.owner.get("p.store.made.v") ?? [])];
+
+		it.each(AFTER_ADD)("lets K set a member the object C created held, and refuses C — $label", async ({ load }) => {
+			// A per-call collision mode is honoured only where the instance lets a call override its own.
+			api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions, api: { collision: { override: true } } });
+			await api.slothlet.api.add("p", path.join(FIXTURE, "a"), { id: "A" });
+			await api.slothlet.api.add("q", path.join(FIXTURE, "c"), { id: "C" });
+			expect(api.q.maker.create("obj")).toBe("done");
+			await api.slothlet.api.add("p.store.made", path.join(FIXTURE, "k", "own.mjs"), { id: "K", collision: { mode: "replace" } });
+			await load(api);
+			expect(await api.p.store.made.setV()).toBe("done");
+			expect(api.p.store.made.v).toBe("K-set");
+			expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.setMadeV())).toBe(refused);
+			expect(api.p.store.made.v).toBe(off ? 3 : "K-set");
+			const held = api.p.store.made.setV;
+			await api.slothlet.api.remove("K");
+			// The object C created is not on record, so nothing comes back; what K set goes with K.
+			expect(api.p.store.made?.v).toBeUndefined();
+			expect(ownersOfV()).not.toContain("K");
+			expect(api.q.maker.create("obj")).toBe("done");
+			expect(api.p.store.made.v).toBe(1);
+			expect(api.q.maker.setMadeV()).toBe("done");
+			expect(api.p.store.made.v).toBe(3);
+			if (!off) {
+				await withSuppressedSlothletErrorOutputSync(async () => {
+					try {
+						await held();
+					} catch {
+						// A removed module's call may be refused outright.
+					}
+				});
+				expect(api.p.store.made.v).toBe(3);
+			}
+		});
+
+		it.each(AFTER_ADD)("lets K set a member the object Z loaded held, and refuses Z — $label", async ({ load }) => {
+			// A per-call collision mode is honoured only where the instance lets a call override its own.
+			api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions, api: { collision: { override: true } } });
+			await api.slothlet.api.add("z", path.join(FIXTURE, "z"), { id: "Z" });
+			await api.slothlet.api.add("z.box.data", path.join(FIXTURE, "k", "own.mjs"), { id: "K", collision: { mode: "replace" } });
+			await load(api);
+			expect(await api.z.box.data.setBoxV()).toBe("done");
+			expect(api.z.box.data.v).toBe("K-set");
+			expect(withSuppressedSlothletErrorOutputSync(() => api.z.poke.setV())).toBe(refused);
+			expect(api.z.box.data.v).toBe(off ? 3 : "K-set");
+			await api.slothlet.api.remove("K");
+			expect(api.z.box.data.v).toBe(1);
+			expect(api.z.poke.setV()).toBe("done");
+			expect(api.z.box.data.v).toBe(3);
+		});
 	});
 });
