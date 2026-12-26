@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T21:14:04-08:00 (1798262044)
+ *	@Last modified time: 2026-12-26T00:56:30-08:00 (1798275390)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -143,11 +143,13 @@ export function closeKindOfInternal(internal, wrapper) {
 	if (holdsHanded(internal)) return "data";
 	// A node slothlet made to hold a mount (a parent made on the way to one, the node an inline add mounts) is structure.
 	if (internal.holdsMounts === true) return "structure";
+	// A member of a value that is data is data of that value, at any depth, unless the file exports it under a name of its
+	// own, which the export rules below judge.
+	if (internal.belowData === true && !internal.exportPath) return "data";
 	// What an inline add holds has no file to read an export path from: a function or class that is itself an export is
 	// structure, as a module's own leaf is, and anything else, a plain object in it with everything below, is data. A
 	// node the add has made and put nothing on yet has no kind until it does.
 	if (typeof internal.filePath === "string" && StringMethods.startsWith(internal.filePath, "synthetic:")) {
-		if (internal.belowInline === true) return "data";
 		const held = internal.impl;
 		if (typeof held === "function" || (internal.mode === "lazy" && !internal.state?.materialized)) return "structure";
 		return held === null || held === undefined ? null : "data";
@@ -227,6 +229,23 @@ export function closeKindOfInternal(internal, wrapper) {
 }
 
 /**
+ * Whether what is made below a node is a member of data: the node is data, or it holds an export of an inline add,
+ * which has no file of its own to read an export path from.
+ * @param {object} internal - The holding node's `____slothletInternal`.
+ * @param {object} wrapper - The holding node's wrapper.
+ * @returns {boolean} Whether it is.
+ * @package
+ *
+ * @example
+ * holdsData(arrayNode.____slothletInternal, arrayNode); // true: its elements are data
+ */
+export function holdsData(internal, wrapper) {
+	if (typeof internal.filePath === "string" && StringMethods.startsWith(internal.filePath, "synthetic:"))
+		return internal.holdsMounts !== true;
+	return closeKindOfInternal(internal, wrapper) === "data";
+}
+
+/**
  * The kind a value registered at a path has, for a registration that carries the value itself rather than a node:
  * a node is judged by its own record, and a raw value by what it is — a function or class a module exported as its
  * own leaf is structure, everything else the api was handed is data.
@@ -300,23 +319,38 @@ export function frontedNodeOf(impl) {
 }
 
 /**
- * The node a closing made on a node is judged by: the node itself, or for an alias the node it stands for, however many
- * aliases lie between.
+ * The nodes a node stands for: itself, then for an alias the node it was stored from, and so on to the node that holds a
+ * value of its own.
  * @param {object} wrapper - The node's wrapper.
- * @returns {object} The wrapper of the node stood for.
+ * @returns {object[]} The wrappers, the node given first.
  * @package
  *
  * @example
- * nodeStoodFor(aliasWrapper) === mathWrapper; // api.ns = api.math
+ * aliasChain(a2Wrapper); // [a2, al, math]: api.al = api.math; api.a2 = api.al
  */
-export function nodeStoodFor(wrapper) {
-	let node = wrapper;
+export function aliasChain(wrapper) {
+	const chain = [wrapper];
 	for (let hops = 0; hops < 64; hops++) {
+		const node = chain[chain.length - 1];
 		const fronted = frontedNodeOf(node.____slothletInternal?.impl);
 		if (fronted === null || fronted === node) break;
-		node = fronted;
+		chain[chain.length] = fronted;
 	}
-	return node;
+	return chain;
+}
+
+/**
+ * The node a node stands for: itself unless it is an alias (see {@link aliasChain}).
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {object} The last wrapper of its chain.
+ * @package
+ *
+ * @example
+ * nodeStoodFor(a2Wrapper) === mathWrapper; // api.al = api.math; api.a2 = api.al
+ */
+export function nodeStoodFor(wrapper) {
+	const chain = aliasChain(wrapper);
+	return chain[chain.length - 1];
 }
 
 /**
@@ -374,13 +408,15 @@ export function inlineAddHoldsExports(exports) {
  * close its structure is never asked.
  * @param {object} slothlet - The instance the node belongs to.
  * @param {object} wrapper - The node's wrapper.
+ * @param {(function(object): (object|null))|null} [readAs=null] - For a reader that holds nodes as they were (a run): the
+ *   saved content of a node, or null to read the node as it is.
  * @returns {boolean} Whether the node is api structure.
  * @package
  */
-export function closeKindIsStructure(slothlet, wrapper) {
+export function closeKindIsStructure(slothlet, wrapper, readAs = null) {
 	if (!refusesStructureClose(slothlet)) return false;
 	const ownership = slothlet?.handlers?.ownership;
 	/* v8 ignore next -- handlers.ownership is set up with every instance; the guard only keeps a tree without one fail-closed. */
 	if (ownership === undefined || ownership === null) return true;
-	return ownership.nodeIsStructure(wrapper);
+	return ownership.nodeIsStructure(wrapper, readAs);
 }

@@ -6007,7 +6007,8 @@ export function TrapsLayer(Base) {
 							if (absorbed !== undefined) return absorbed;
 							// Absorbed before the structure check: a name that never becomes a member closes nothing. The kind
 							// is the one on the path's ownership entries (#1464).
-							if (fixes)
+							// A definition a full-isolation run's view takes is judged by the view, on what the run reads.
+							if (fixes && !(runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper && runShared.RUN_WRITE.prop === prop))
 								refuseNodeStructureClose(
 									wrapper,
 									"STRUCTURE_CLOSE_WHERE_DEFINE_NODE",
