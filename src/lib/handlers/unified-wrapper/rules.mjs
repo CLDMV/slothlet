@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:44:35-08:00 (1798040675)
+ *	@Last modified time: 2026-12-25T17:35:53-08:00 (1798248953)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3033,20 +3033,31 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 						trap === "ownKeys" ||
 						trap === "apply" ||
 						trap === "construct");
+				const internal = wrapper.____slothletInternal;
 				let live;
+				let gone;
 				try {
 					live = wrapper.___resolveRestartTarget(propChain, reads);
+					// A module removed and added again at the path is another mount: its node is no stand-in for this one (#625).
+					gone =
+						internal.repointed === true &&
+						propChain.length === 0 &&
+						(resolveWrapper(live)?.____slothletInternal.incarnation ?? internal.incarnation) !== internal.incarnation;
 				} catch (error) {
 					// A re-pointed node whose path an api.remove() took off the tree (no restart since the reload) is a removed
 					// node, as eager's kept node is after the same remove: invalidated, answering as the node it was left (#1302).
-					const internal = wrapper.____slothletInternal;
 					if (
 						error?.code !== "RESTART_REFERENCE_UNRESOLVED" ||
 						internal.repointed !== true ||
 						internal.repointedAt !== (wrapper.____slothlet._liveEpoch ?? 0)
 					)
 						throw error;
+					gone = true;
+				}
+				if (gone) {
 					if (internal.invalid !== true) wrapper.___invalidate();
+					// Removed for good: a later add at its path is another module's node, which this one never forwards to.
+					internal.removed = true;
 					return FunctionMethods.call(original, handler, a, b, c, d);
 				}
 				if (reads && live === undefined) live = restartMissingChain(wrapper, propChain);
