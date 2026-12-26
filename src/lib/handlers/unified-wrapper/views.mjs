@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:50:43-08:00 (1798239043)
+ *	@Last modified time: 2026-12-25T16:21:16-08:00 (1798244476)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -118,7 +118,6 @@ let runtime_unwrapClassInstance,
 	runtime_classInstanceCreator,
 	trustedRootOwn,
 	defineRootInspect,
-	readerDescriptor,
 	stoodInDescriptor,
 	originalHalves,
 	frameDefiner,
@@ -2667,17 +2666,15 @@ function selfRootView(slothlet, reader) {
 		}
 	};
 	// How the view describes a member: as the root does, a node as the reader's view of it, and an accessor the root
-	// holds fixed as `self` describes it (see rootReaderDescriptor) — on an open root reported configurable, as `self`
-	// reports it, and on a closed one held fixed with the halves the closed `self` holds.
+	// holds fixed with the halves stood in (see rootStoodInDescriptor), held fixed as the root holds it, so a
+	// description given back is a definition the root takes.
 	const describe = (prop) => {
 		const descriptor = Reflect.getOwnPropertyDescriptor(root, prop);
 		if (!descriptor) return undefined;
 		// A data member is described with the value a read answers, held fixed or not: the view's target holds it, so a
 		// read of a fixed one answers what its description holds, as on the closed `self`.
 		if ("value" in descriptor) return { __proto__: null, ...descriptor, value: member(prop, descriptor.value) };
-		if (descriptor.configurable) return descriptor;
-		if (!Reflect.isExtensible(root)) return stoodInDescriptor(slothlet, prop, descriptor);
-		return { __proto__: null, ...readerDescriptor(slothlet, prop, descriptor, true), configurable: true };
+		return descriptor.configurable ? descriptor : stoodInDescriptor(slothlet, prop, descriptor);
 	};
 	// A brand call on the view goes to the root's own record: the root never holds a built-in data object.
 	const view = delegateFront(
@@ -4628,7 +4625,6 @@ export function ViewsLayer(Base) {
 					accessIdentity = methods.access.identity;
 					assertReaderWrite = methods.rules.assertReaderWrite;
 					defineRootInspect = methods.root.defineInspect;
-					readerDescriptor = methods.root.readerDescriptor;
 					stoodInDescriptor = methods.root.stoodInDescriptor;
 					originalHalves = methods.root.originalHalves;
 					beginAccess = methods.rules.beginAccess;

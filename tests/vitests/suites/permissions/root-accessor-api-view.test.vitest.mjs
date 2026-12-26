@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T15:51:26-08:00 (1798242686)
+ *	@Last modified time: 2026-12-25T16:25:07-08:00 (1798244707)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -121,6 +121,259 @@ describe.each(getMatrixConfigs({}))("a root accessor through the api of diag.api
 		expect(await api.reader.defineAsDescribed("self")).toBe("ok");
 		expect(await api.reader.defineAsDescribed("diag")).toBe("ok");
 		expect(Object.getOwnPropertyDescriptor(api, "acc")).toEqual(held);
+	});
+
+	it.each(["on", "off", "disabled"])(
+		"the description of an accessor fixed in two steps, given back through diag.api(), is taken with permissions %s",
+		async (mode) => {
+			ran = { get: 0, set: 0 };
+			const rules = [...readerRules(), { caller: "reader.**", target: "acc:write", effect: "allow" }];
+			const permissions = mode === "on" ? { policy: "deny", rules } : { mode };
+			api = await slothlet({ base: BASE, silent: true, diagnostics: true, ...config, permissions });
+			await api.slothlet.api.add("reader", resolve(BASE, "reader.mjs"), { id: "R" });
+			Object.defineProperty(api, "acc", { get: () => "G", set: () => {}, enumerable: true, configurable: true });
+			Object.defineProperty(api, "acc", { configurable: false });
+			const held = Object.getOwnPropertyDescriptor(api, "acc");
+			expect(await api.reader.defineAsDescribed("diag")).toBe("ok");
+			expect(Object.getOwnPropertyDescriptor(api, "acc")).toEqual(held);
+		}
+	);
+
+	describe("in a run, a module refused an accessor runs neither half of it", () => {
+		/** `reader` holds everything; `other` everything but `acc`. */
+		const rules = [
+			...readerRules(),
+			{ caller: "reader.**", target: "acc:write", effect: "allow" },
+			{ caller: "other.**", target: "**", effect: "allow" },
+			{ caller: "other.**", target: "acc", effect: "deny" }
+		];
+
+		/**
+		 * Load the instance with `other` mounted too.
+		 * @param {function(object): void} [hold] - Puts the root in its state.
+		 * @returns {Promise<object>} The composed api.
+		 */
+		async function loadBoth(hold) {
+			await load(rules, hold);
+			await api.slothlet.api.add("other", resolve(BASE, "other.mjs"), { id: "O" });
+			return api;
+		}
+
+		/** Assert that `other` ran neither half, by its description or by a write. */
+		function expectRefused(other) {
+			expect(other.get).toBe("PERMISSION_DENIED");
+			expect(other.set).not.toBe("ran");
+		}
+
+		describe.each(STATES.slice(0, 2))("on a root %s", (state, hold) => {
+			it.each([[["full"]], [["full", "full"]]])("after the description was given back in %j runs", async (isolations) => {
+				await loadBoth(hold);
+				const held = Object.getOwnPropertyDescriptor(api, "acc");
+				const answer = await api.reader.giveBackInRun(isolations, held.get);
+				expect(answer.given).toBe("ok");
+				expectRefused(answer.other);
+				expect(answer.writes.direct).not.toBe("ran");
+				// A write through an object that inherits from `self` is refused as the direct one is.
+				expect(answer.writes.inherited).toBe(answer.writes.direct);
+				// The module allowed both is handed the getter itself, and runs both halves.
+				expect(answer.same).toBe(true);
+				expect(answer.mine).toEqual({ get: "ran", set: "ran" });
+				expect(ran).toEqual({ get: 1, set: 1 });
+				expect(Object.getOwnPropertyDescriptor(api, "acc")).toEqual(held);
+			});
+		});
+
+		it("on a root fixed in two steps, in a run that has a tree of its own", async () => {
+			await loadBoth(STATES[4][1]);
+			const other = await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: async () => {
+					await api.slothlet.api.add("added", resolve(BASE, "other.mjs"), { id: "A" });
+					return api.other.halves();
+				}
+			});
+			expectRefused(other);
+			expect(ran).toEqual({ get: 0, set: 0 });
+		});
+
+		it("a write through an object that inherits from a handed view is refused for an accessor the run defined", async () => {
+			await loadBoth();
+			const writes = await api.slothlet.context.run.self({}, async (view) => {
+				await view.reader.defineOwnAccessor(
+					"acc",
+					() => "again",
+					() => {
+						ran.set++;
+					}
+				);
+				return view.other.writesThrough(view);
+			});
+			expect(writes).toEqual({ direct: "PERMISSION_DENIED", inherited: "PERMISSION_DENIED" });
+			expect(ran.set).toBe(0);
+		});
+
+		it("a module's own accessor is described in a run as outside one, and takes its description back", async () => {
+			await loadBoth();
+			const answer = await api.reader.defineOwnBoth();
+			expect(answer.inside).toEqual(answer.outside);
+			// The `get` is the function named; the `set` is one that checks the write and then runs the function named.
+			expect(answer.inside).toEqual({ getter: true, setter: false, landed: 1, given: "ok", landedAfter: 2 });
+		});
+	});
+
+	describe.each(["preventExtensions", "seal", "freeze"])("after the host's %s of a full run's self", (closing) => {
+		/** `reader` holds everything; `other` everything but `acc` and `own`. */
+		const rules = [
+			...readerRules(),
+			{ caller: "reader.**", target: "acc:write", effect: "allow" },
+			{ caller: "other.**", target: "**", effect: "allow" },
+			{ caller: "other.**", target: "acc", effect: "deny" },
+			{ caller: "other.**", target: "own", effect: "deny" }
+		];
+
+		/** Load the instance with `other` mounted too. @returns {Promise<void>} */
+		async function loadBoth() {
+			await load(rules);
+			await api.slothlet.api.add("other", resolve(BASE, "other.mjs"), { id: "O" });
+		}
+
+		/** Describe `acc` as the host does in the run, close the run's `self`, and ask both modules what they run. */
+		async function closeAndAsk(view, then = (ask) => ask(view)) {
+			Object.getOwnPropertyDescriptor(view, "acc");
+			Object[closing](view);
+			expect(Object.isExtensible(view)).toBe(false);
+			return then(async (held) => ({ other: await held.other.halves(), mine: await held.reader.halvesOf("self") }));
+		}
+
+		it.each([
+			["the run itself", (view) => closeAndAsk(view)],
+			["a run opened in the closed one", (view) => closeAndAsk(view, (ask) => api.slothlet.context.run.self({}, (inner) => ask(inner)))],
+			[
+				"the run, once it has a tree of its own",
+				async (view) => {
+					await api.slothlet.api.add("added", resolve(BASE, "other.mjs"), { id: "A" });
+					return closeAndAsk(view);
+				}
+			]
+		])("a module refused the accessor runs neither half in %s", async (where, run) => {
+			await loadBoth();
+			const answer = await api.slothlet.context.run.self({}, run);
+			expect(answer.other.get).toBe("PERMISSION_DENIED");
+			expect(answer.other.set).not.toBe("ran");
+			expect(answer.mine).toEqual({ get: "ran", set: "ran" });
+			expect(ran).toEqual({ get: 1, set: 1 });
+		});
+
+		/**
+		 * Have `reader` define `own` in a full run, close the run's `self`, and ask `other` to write and describe it.
+		 * @param {boolean} redefine - Whether `reader` defines it again once the `self` is closed.
+		 * @returns {Promise<{write: string, halves: {get: string, set: string}, landed: number}>} What `other` was answered,
+		 *   and how often the setter then held ran for it.
+		 */
+		async function askOwn(redefine) {
+			await loadBoth();
+			let landed = 0;
+			const get = () => "own";
+			const set = () => {
+				landed++;
+			};
+			return api.slothlet.context.run.self({}, async (view) => {
+				await view.reader.defineOwnAccessor("own", get, set);
+				Object.getOwnPropertyDescriptor(view, "own");
+				Object[closing](view);
+				expect(Object.isExtensible(view)).toBe(false);
+				if (redefine) {
+					await view.reader.defineOwnAccessor(
+						"own",
+						() => "again",
+						() => {
+							landed++;
+						}
+					);
+				}
+				const write = await view.other.writeOwn();
+				const halves = await view.other.ownHalves();
+				return { write, halves, landed };
+			});
+		}
+
+		/**
+		 * Have `reader` define `own` in a full run and close the run's `self`, then, in a run opened in the closed one,
+		 * define it again and ask `other` to write and describe it.
+		 * @param {boolean} [tree=false] - Whether the closed run has a tree of its own.
+		 * @returns {Promise<{write: string, halves: {get: string, set: string}, landed: number}>} As {@link askOwn} answers.
+		 */
+		async function askOwnNested(tree = false) {
+			await loadBoth();
+			let landed = 0;
+			const set = () => {
+				landed++;
+			};
+			return api.slothlet.context.run.self({}, async (view) => {
+				await view.reader.defineOwnAccessor("own", () => "own", set);
+				if (tree) await api.slothlet.api.add("added", resolve(BASE, "other.mjs"), { id: "A" });
+				Object[closing](view);
+				return api.slothlet.context.run.self({}, async (inner) => {
+					await inner.reader.defineOwnAccessor("own", () => "again", set);
+					const write = await inner.other.writeOwn();
+					const halves = await inner.other.ownHalves();
+					return { write, halves, landed };
+				});
+			});
+		}
+
+		/**
+		 * Have `reader` define `own` in a run opened in a full run, close the outer run's `self`, and ask `other` in the
+		 * inner one, after the host has described the accessor there.
+		 * @returns {Promise<{write: string, halves: {get: string, set: string}, landed: number}>} As {@link askOwn} answers.
+		 */
+		async function askDefinedBeforeClosing() {
+			await loadBoth();
+			let landed = 0;
+			const set = () => {
+				landed++;
+			};
+			return api.slothlet.context.run.self({}, (view) =>
+				api.slothlet.context.run.self({}, async (inner) => {
+					await inner.reader.defineOwnAccessor("own", () => "own", set);
+					Object[closing](view);
+					Object.getOwnPropertyDescriptor(inner, "own");
+					const write = await inner.other.writeOwn();
+					const halves = await inner.other.ownHalves();
+					return { write, halves, landed };
+				})
+			);
+		}
+
+		/** Assert that `other` ran neither half. */
+		function expectOwnRefused(answer) {
+			expect(answer.write).not.toBe("ran");
+			expect(answer.halves.get).toBe("PERMISSION_DENIED");
+			expect(answer.halves.set).not.toBe("ran");
+			expect(answer.landed).toBe(0);
+		}
+
+		it("a module refused a module's own accessor runs neither half, by a write or by its description", async () => {
+			expectOwnRefused(await askOwn(false));
+		});
+
+		// Sealing and freezing fix the member, so only a closing to new members leaves one to define again.
+		it.runIf(closing === "preventExtensions")("nor once that accessor is defined again after the closing", async () => {
+			expectOwnRefused(await askOwn(true));
+		});
+
+		it.runIf(closing === "preventExtensions")("nor once it is defined again in a run opened in the closed one", async () => {
+			expectOwnRefused(await askOwnNested());
+		});
+
+		it.runIf(closing === "preventExtensions")("nor in one opened in a closed run that has a tree of its own", async () => {
+			expectOwnRefused(await askOwnNested(true));
+		});
+
+		it("nor where a run opened before the closing defined the accessor", async () => {
+			expectOwnRefused(await askDefinedBeforeClosing());
+		});
 	});
 
 	it("the call of a refused half announces the denial", async () => {

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T15:51:24-08:00 (1798242684)
+ *	@Last modified time: 2026-12-25T16:25:07-08:00 (1798244707)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -202,4 +202,83 @@ export function defineAsDescribed(from) {
 	} catch (error) {
 		return error?.name ?? "threw";
 	}
+}
+
+/**
+ * Run `body` in runs of the isolations given, each opened in the one before it.
+ * @param {Array<"full"|"partial">} isolations - The runs' isolations, the outermost first.
+ * @param {function(): *} body - What the innermost run does.
+ * @returns {Promise<*>} What it answered.
+ */
+function inRuns(isolations, body) {
+	if (isolations.length === 0) return body();
+	const [isolation, ...rest] = isolations;
+	return self.slothlet.context.scope({ context: {}, isolation, fn: () => inRuns(rest, body) });
+}
+
+/**
+ * Give `acc` its own description back in a run, and ask in the same flow what this module and `other` are answered.
+ * @param {Array<"full"|"partial">} isolations - The runs' isolations.
+ * @param {function} getter - The getter the root holds.
+ * @returns {Promise<object>} What the definition did, whether this module is still handed the getter itself, what each
+ *   module's halves did, and what `other`'s writes did.
+ */
+export function giveBackInRun(isolations, getter) {
+	return inRuns(isolations, async () => {
+		const given = defineAsDescribed("self");
+		const other = await self.other.halves();
+		const writes = await self.other.writes();
+		const same = Object.getOwnPropertyDescriptor(self, "acc").get === getter;
+		return { given, same, mine: describedHalvesOf(self, "acc"), other, writes };
+	});
+}
+
+/**
+ * Define an accessor of this module's own on `self`, call the `set` its description holds, give the description back and
+ * call the `set` again.
+ * @param {string} name - The member.
+ * @returns {{getter: boolean, setter: boolean, landed: number, given: string, landedAfter: number}} Whether the
+ *   description holds the getter and the setter named, how often the setter named ran, and what the give-back did.
+ */
+function ownAccessorShape(name) {
+	let landed = 0;
+	const get = () => "own";
+	const set = () => {
+		landed++;
+	};
+	Object.defineProperty(self, name, { get, set, enumerable: true, configurable: true });
+	const described = Object.getOwnPropertyDescriptor(self, name);
+	const out = { getter: described.get === get, setter: described.set === set };
+	described.set.call(self, 5);
+	out.landed = landed;
+	try {
+		Object.defineProperty(self, name, Object.getOwnPropertyDescriptor(self, name));
+		out.given = "ok";
+	} catch (error) {
+		out.given = error?.code ?? error?.name;
+	}
+	Object.getOwnPropertyDescriptor(self, name).set.call(self, 5);
+	out.landedAfter = landed;
+	return out;
+}
+
+/**
+ * The same accessor of this module's own, defined and described outside a run and in a full run.
+ * @returns {Promise<{outside: object, inside: object}>} What each answered.
+ */
+export async function defineOwnBoth() {
+	const outside = ownAccessorShape("ownOutside");
+	const inside = await inRuns(["full"], () => ownAccessorShape("ownInside"));
+	return { outside, inside };
+}
+
+/**
+ * Define an accessor of this module's own on `self`.
+ * @param {string} name - The member.
+ * @param {function(): *} get - Its getter.
+ * @param {function(*): void} set - Its setter.
+ * @returns {void}
+ */
+export function defineOwnAccessor(name, get, set) {
+	Object.defineProperty(self, name, { get, set, enumerable: true, configurable: true });
 }
