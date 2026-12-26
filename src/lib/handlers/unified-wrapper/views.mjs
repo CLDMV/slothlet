@@ -211,6 +211,7 @@ let runtime_unwrapClassInstance,
 	assertOwnedWriteRunning,
 	runningModuleReader,
 	accessEntry,
+	ownMethodRun,
 	isIntrinsic,
 	standInNode,
 	readGateDecision,
@@ -1923,7 +1924,10 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 					(behind !== record.value && method !== raw && holdsMember(behind, method)))
 					? record.value
 					: thisArg;
-			const result = Reflect.apply(raw, receiver, args);
+			// A method that belongs to the object runs as the object's own (see the receiver above): the writes its code
+			// makes are the object's own, so the brand calls inside it are not held to whoever called it (#2367).
+			const result =
+				record && receiver === record.value ? ownMethodRun(() => Reflect.apply(raw, receiver, args)) : Reflect.apply(raw, receiver, args);
 			// A method returning `this` returns what it was called on: the reader's view of it (#1122).
 			if (
 				receiver !== thisArg &&
@@ -4744,6 +4748,7 @@ export function ViewsLayer(Base) {
 					dataHandout,
 					dataHandoutAt,
 					dataNodeHandout,
+					dataReader: isDataReader,
 					unattributedReader: UNATTRIBUTED_READER,
 					sameStandingValue: standsForSameValue,
 					behindLayers,
@@ -4881,6 +4886,7 @@ export function ViewsLayer(Base) {
 					runningModuleReader = methods.rules.runningModuleReader;
 					assertOwnedWriteRunning = methods.rules.assertOwnedWriteRunning;
 					accessEntry = methods.access.entry;
+					ownMethodRun = methods.rules.ownMethodRun;
 					isIntrinsic = methods.is.intrinsic;
 					FRAMEWORK_VIEW_TARGETS = methods.rules.FRAMEWORK_VIEW_TARGETS;
 					COMMON_READERS = methods.values.COMMON_READERS;

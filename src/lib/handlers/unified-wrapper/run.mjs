@@ -9719,6 +9719,7 @@ export function RunLayer(Base) {
 					runsNoModuleCode,
 					runsForHander,
 					shared: runShared,
+					isWriteAccess,
 					isRunViewReceiver,
 					privateCallReceiverOf,
 					privateCallResult,

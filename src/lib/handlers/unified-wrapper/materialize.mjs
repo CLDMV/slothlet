@@ -94,6 +94,8 @@ let trustedRootOwn,
 	inherits,
 	isErrorValue,
 	dataKind,
+	rawFront,
+	rawMemberBridge,
 	snapshotBarrier,
 	PENDING_CHANGES,
 	NODE_TARGETS,
@@ -1446,6 +1448,8 @@ export function MaterializeLayer(Base) {
 					dataLevels = methods.holds.dataLevels;
 					inherits = methods.values.inherits;
 					isErrorValue = methods.is.errorValue;
+					rawFront = methods.rules.rawFront;
+					rawMemberBridge = methods.rules.rawMemberBridge;
 					isModuleProxy = methods.is.moduleProxy;
 					moduleProxyMember = methods.membrane.isModuleProxyMember;
 					isPosition = methods.is.position;
@@ -4695,6 +4699,11 @@ export function MaterializeLayer(Base) {
 				// (self access, permission gating, hooks) same as any other mounted object, not stay
 				// raw/opaque. The cycle guard is what makes this safe now, not type-based exclusion.
 				if (dataKind(value) !== null || isErrorValue(value)) {
+					// A built-in data member handed out raw (#330) has its brand calls gated at the method route
+					// (#2367): the registry's wrappers dispatch on the raw receiver to a bridge that decides a
+					// write-class member the way the plain write of the member's path is decided, and the value
+					// itself stays what consumers hold.
+					rawFront(value, { call: rawMemberBridge(this, key, value) });
 					return null;
 				}
 

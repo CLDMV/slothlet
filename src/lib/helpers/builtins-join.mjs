@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:31:03-08:00 (1796142663)
+ *	@Last modified time: 2026-12-26T09:54:01-08:00 (1798307641)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,7 +15,8 @@
 
 /**
  * @fileoverview The registry `intrinsics.mjs` joined (`builtinsRegistry`), as the rest of slothlet asks of it: `front`
- * (make a Proxy enrolled with a record), `engineOf` (the language's function behind a registry wrapper),
+ * (make a Proxy enrolled with a record), `rawFront` (register a raw value with a record, so the wrappers dispatch on
+ * it as a receiver without handing out a proxy, #2367), `engineOf` (the language's function behind a registry wrapper),
  * `registryFile` (the file whose frames are framework frames in every copy) and `ACCESS` (this copy's access classes);
  * and, for the host's tests only, `enableOffByDefaultHostsForTests`.
  *
@@ -120,6 +121,15 @@ const engineOf = BUILTINS === null ? (fn) => fn : BUILTINS.engineOf;
 const front = BUILTINS === null ? (target, handler) => new NativeProxy(target, handler) : BUILTINS.front;
 
 /**
+ * Register a raw value with a record, so the registry's wrappers dispatch on it as a receiver without handing out a
+ * proxy (#2367): slothlet's child hand-out registers the built-in data members it hands out raw, and their brand calls
+ * reach the record's `call`. A no-op when this copy runs with no brand coverage, where nothing dispatches.
+ * @type {function(object, object): void}
+ * @internal
+ */
+const rawFront = BUILTINS === null ? () => {} : BUILTINS.rawFront;
+
+/**
  * Turn on, for tests only, hosts the family table ships off (such as `"Object.prototype"`) from the next install cycle
  * of a registry this copy's registry file made. Taken from the registry file once, here; the host gets it guarded.
  * @type {function(Array<string>): void}
@@ -150,7 +160,7 @@ export function internals(consumer) {
 		])
 	)
 		throw ownBindingsRefusal("lib/helpers/builtins-join", import.meta.url);
-	return { ACCESS, BUILTINS, CALLBACKS, engineOf, front, registryFile, UNHANDLED };
+	return { ACCESS, BUILTINS, CALLBACKS, engineOf, front, rawFront, registryFile, UNHANDLED };
 }
 
 /**
@@ -190,6 +200,8 @@ const guarded_ACCESS = guardInternal(ACCESS, "ACCESS", import.meta.url);
 const guarded_engineOf = guardInternal(engineOf, "engineOf", import.meta.url);
 /** @type {typeof front} */
 const guarded_front = guardInternal(front, "front", import.meta.url);
+/** @type {typeof rawFront} */
+const guarded_rawFront = guardInternal(rawFront, "rawFront", import.meta.url);
 /** @type {typeof enableOffByDefaultHostsForTests} */
 const guarded_enableOffByDefaultHostsForTests = guardInternal(
 	enableOffByDefaultHostsForTests,
@@ -201,5 +213,6 @@ export {
 	guarded_ACCESS as ACCESS,
 	guarded_engineOf as engineOf,
 	guarded_front as front,
+	guarded_rawFront as rawFront,
 	guarded_enableOffByDefaultHostsForTests as enableOffByDefaultHostsForTests
 };

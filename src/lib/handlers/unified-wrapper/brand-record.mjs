@@ -959,6 +959,7 @@ export function internals(consumer) {
 		recordKit,
 		recordOf,
 		registryKind,
+		splitKey,
 		standsForData,
 		viewConstructor,
 		NOT_ANSWERED,

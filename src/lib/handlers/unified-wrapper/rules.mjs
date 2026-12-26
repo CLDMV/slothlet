@@ -81,10 +81,10 @@ import { checkFrameworkScript } from "#helpers/framework-hashes";
 checkFrameworkScript();
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
-const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/rules");
+const { ACCESS, engineOf, rawFront, UNHANDLED } = builtinsJoinInternals("lib/handlers/unified-wrapper/rules");
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
-const { enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/rules");
+const { enrollFront, objectRoute, splitKey, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/rules");
 const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified-wrapper/rules");
 
 /**
@@ -121,6 +121,8 @@ let trustedRootOwn,
 	isBuiltinFunctionMember,
 	ownHalf,
 	runHeldHalf,
+	isWriteAccess,
+	dataReader,
 	PINNED_CODE_MEMBERS,
 	checkedStandIn,
 	behindPinnedCode,
@@ -522,7 +524,7 @@ function frameworkViewOf(member, slothlet, reader, path) {
 			raw: () => member,
 			gate: (_prop, access) => {
 				refuseEnded();
-				if (access !== "read" && access !== "arg0-read") refuseChange(null);
+				if (isWriteAccess(access)) refuseChange(null);
 			},
 			crossIn: (args) => mapList(args, unwrap),
 			held: (value) => frameworkViewOf(value, slothlet, reader, path),
@@ -815,6 +817,58 @@ function assertOwnedWrite(wrapper, prop) {
 	const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), Boolean);
 	if (typeof prop === "string") listPush(parts, prop);
 	return assertOwnedWriteAt(wrapper, parts, null, wrapper) === true;
+}
+
+/**
+ * The brand-call bridge a raw built-in data member handed off the api runs through (#2367): the registry's wrappers
+ * dispatch on the raw receiver to the record's call, which decides a member that changes the object the way the plain
+ * write of the member's path is decided ({@link assertOwnedWrite}) and lets every read run as the language's own —
+ * including one the table holds against every change that, on this object, only reads it, as a regular expression with
+ * neither flag under `exec` or `test` (see `isDataReader` in views). A symbol key is held to the node's own path, as
+ * every symbol-keyed change is.
+ * @param {object} wrapper - The wrapper the member hangs from.
+ * @param {string|symbol} key - The member's key.
+ * @param {object} value - The object the member is called on.
+ * @returns {function(string, ArrayLike<*>): object} The record's call; UNHANDLED runs the language's member.
+ * @private
+ */
+/**
+ * How many runs of an object's own method are open (see {@link ownMethodRun}): a brand call one makes is the object's
+ * own, never the caller's to decide.
+ * @type {number}
+ * @private
+ */
+let ownMethodDepth = 0;
+
+/**
+ * Run an object's own method (the member view's apply of one, see views): the writes its code makes are the object's
+ * own, so the brand calls inside it are not held to whoever called it (#2367).
+ * @param {function(): *} run - The apply.
+ * @returns {*} What the apply answered.
+ * @private
+ */
+function ownMethodRun(run) {
+	ownMethodDepth++;
+	try {
+		return run();
+	} finally {
+		ownMethodDepth--;
+	}
+}
+
+function rawMemberBridge(wrapper, key, value) {
+	return (canonical) => {
+		// A change made in a run is the run's, noted to the tree the run keeps (see the change traps' run handling),
+		// never decided by the plain ownership: a brand call inside a run runs the member as the language's own, as it
+		// did before the registry gated the method route. So does one an object's own method makes (see
+		// {@link ownMethodRun}): the method's writes are the object's own, whoever called it.
+		if (ownMethodDepth > 0 || anyRunOpen()) return UNHANDLED;
+		const access = ACCESS[canonical];
+		if (access === undefined || !isWriteAccess(access)) return UNHANDLED;
+		const member = splitKey(canonical)?.prop;
+		if (member === undefined || !dataReader(value, member)) assertOwnedWrite(wrapper, key);
+		return UNHANDLED;
+	};
 }
 
 /**
@@ -3711,6 +3765,9 @@ export function RulesLayer(Base) {
 					assertOwnedWrite,
 					assertOwnedWriteAt,
 					assertOwnedWriteRunning,
+					rawMemberBridge,
+					rawFront,
+					ownMethodRun,
 					enforceCallAtPath,
 					enforceUnloadedCall,
 					rulesShared,
@@ -3806,6 +3863,8 @@ export function RulesLayer(Base) {
 					nodeInCycle = methods.node.inCycle;
 					prototypeGiven = methods.prototype.given;
 					runAsMaker = methods.run.asMaker;
+					isWriteAccess = methods.run.isWriteAccess;
+					dataReader = methods.views.dataReader;
 					hostOnInstance = methods.run.hostOnInstance;
 					runShared = methods.run.shared;
 					hostChange = methods.run.hostChange;
