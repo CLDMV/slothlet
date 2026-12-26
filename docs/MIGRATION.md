@@ -290,6 +290,11 @@ With the permission system on, every module write that passes the ownership and 
 
 If a module legitimately rewrites members it may not read, grant it with a `:write` rule, which grants the read as well (next section).
 
+### A root accessor cannot be fixed in one step while permissions are on
+
+- v3: the host's definition that named a `get` or a `set` and fixed a root accessor non-configurable returned without an error, though `in` on that member then threw a `TypeError`.
+- v4: with the permission system on, the definition is refused with a `TypeError` coded `PERMISSION_MEMBER_FIXED_ACCESSOR`, and nothing is defined. Define the accessor with `configurable: true`, or define it configurable and fix it in a second step (`Object.defineProperty(api, name, { configurable: false })`). See [PERMISSIONS.md](./PERMISSIONS.md#read-level-gating).
+
 ### Rule access levels: `:call`, `:read`, `:access`, `:write`, `:full`
 
 A rule target's suffix now names which of a call, a read and a write the rule decides.
