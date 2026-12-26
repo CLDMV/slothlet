@@ -49,6 +49,7 @@ import {
 } from "#helpers/intrinsics";
 import { ownThen } from "#helpers/promise-context";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
+import { holdsHanded } from "#helpers/structure-close";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
@@ -804,7 +805,9 @@ export class ApiAssignment extends ComponentBase {
 						const existingWrapper = resolveWrapper(existing);
 						const existingImpl = existingWrapper.____impl;
 						const mergedImpl = { ...(existingImpl || {}), ...value };
-						existingWrapper.___setImpl(mergedImpl);
+						// The merged impl replaces the one the node held: a node that held a value the api was handed holds this one.
+						const heldInternal = existingWrapper.____slothletInternal;
+						existingWrapper.___setImpl(mergedImpl, null, false, false, holdsHanded(heldInternal) ? heldInternal.handed : null);
 						return true;
 					}
 				} else if (!existingIsWrapper && valueIsWrapper) {

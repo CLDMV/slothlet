@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T15:00:00-08:00 (1797634800)
+ *	@Last modified time: 2026-12-19T09:57:55-08:00 (1797703075)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -116,7 +116,7 @@ afterAll(() => {
 describe.each(configs)("a callable node closed describes its own keys as a plain function does ($mode, $runtime)", ({ mode, runtime }) => {
 	describe.each(Object.entries(closers))("%s", (_name, close) => {
 		it.each(targets)("$label", async ({ kind, pick }) => {
-			const api = await slothlet({ base: BASE, mode, runtime, silent: true });
+			const api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode, runtime, silent: true });
 			try {
 				// A lazy folder not loaded yet is closed once loaded (see sealShell), so the member is awaited first.
 				await pick(api).extra;
@@ -177,7 +177,7 @@ describe.each(configs)(
 	({ mode, runtime }) => {
 		describe.each(closerList)("%s", (_name, close) => {
 			it.each(targets)("$label", async ({ kind, pick }) => {
-				const api = await slothlet({ base: BASE, mode, runtime, silent: true });
+				const api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode, runtime, silent: true });
 				try {
 					await pick(api).extra;
 					const node = pick(api);
@@ -198,7 +198,7 @@ describe.each(configs)(
 	({ mode, runtime }) => {
 		describe.each(closerList)("%s", (_name, close) => {
 			it("class node: shape, writes, construct", async () => {
-				const api = await slothlet({ base: BASE, mode, runtime, silent: true });
+				const api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode, runtime, silent: true });
 				try {
 					await api.klass.extra;
 					const twin = class Klass {
@@ -223,7 +223,7 @@ describe.each(configs)(
 				}
 			});
 			it("function node: still called", async () => {
-				const api = await slothlet({ base: BASE, mode, runtime, silent: true });
+				const api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode, runtime, silent: true });
 				try {
 					await api.fnode.extra;
 					close(api.fnode);
@@ -241,7 +241,7 @@ describe.each(configs)(
 	({ mode, runtime }) => {
 		describe.each(["prototype", "name", "length"])("%s", (key) => {
 			it.each(["preventExtensions", "preventExtensions with a fixed member"])("%s", async (closerName) => {
-				const api = await slothlet({ base: BASE, mode, runtime, silent: true });
+				const api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode, runtime, silent: true });
 				try {
 					const node = api["m" + key];
 					await node[key];
@@ -282,7 +282,7 @@ describe.each(configs)(
 			writeFileSync(path.join(dir, "fnode.mjs"), FUNCTION_SOURCE);
 			writeFileSync(path.join(dir, "arrow.mjs"), ARROW_SOURCE);
 			writeFileSync(path.join(dir, "logger.mjs"), "export default function log(a, b) {\n\treturn a + b;\n}\nexport const extra = 1;\n");
-			const api = await slothlet({ base: dir, mode, runtime, silent: true });
+			const api = await slothlet({ api: { mutations: { freeze: true } }, base: dir, mode, runtime, silent: true });
 			try {
 				await api.logger.extra;
 				const before = { length: api.logger.length, name: api.logger.name };

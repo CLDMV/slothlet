@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:44:35-08:00 (1798040675)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -35,6 +35,13 @@ import { internals as brandRecordInternals } from "#handlers/unified-wrapper/bra
 import { isNode, util, EventEmitter } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
+import {
+	refuseStructureClose,
+	refusesStructureClose,
+	isFixedDefinition,
+	closeKindIsStructure,
+	nodeStoodFor
+} from "#helpers/structure-close";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
 import { absorbsFrameworkName, isFrameworkInternal, isFrameworkMarkerKey } from "#handlers/framework-internals";
@@ -741,6 +748,7 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		}
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
+		// The host's write is no module's, so it takes no owner.
 		if (writer === null) return FunctionMethods.apply(trap, undefined, args);
 		// An accessor defined on the node stores no value: it is read by running its getter, which no gate checks, and
 		// nothing is created for anyone to own.
@@ -2488,6 +2496,24 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 }
 
 /**
+ * Refuse a closing made on a node when it is a closing of api structure (#1464), for every trap of a node that closes it
+ * or fixes a member of it. The permission refusal comes first, and only where the structure refusal would be given: a
+ * caller that may not call the node the closing stands for meets its own refusal, and a closing of data asks nothing.
+ * A write the framework makes is not a caller's closing.
+ * @param {UnifiedWrapper} wrapper - The node the closing is made on.
+ * @param {string} where - What was being closed, as the i18n key that names it (`STRUCTURE_CLOSE_WHERE_*`).
+ * @param {string} path - The path the refusal names.
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED or API_STRUCTURE_CLOSE_REFUSED.
+ * @private
+ */
+function refuseNodeStructureClose(wrapper, where, path) {
+	if (MapMethods.has(FRAMEWORK_WRITES, wrapper) || !closeKindIsStructure(wrapper.____slothlet, wrapper)) return;
+	enforcePermission(nodeStoodFor(wrapper), [], false);
+	refuseStructureClose(wrapper.____slothlet, where, path);
+}
+
+/**
  * Enforce one caller's access to a call or construct — the rule check behind {@link enforcePermission}.
  *
  * @param {object} wrapper - The target UnifiedWrapper being called or constructed.
@@ -3201,7 +3227,24 @@ function forwardHandlerTo(trapHandler, resolveLive, wrapper) {
 			handedAccessKey = null;
 			handedAccess = null;
 			rulesShared.handedEntry = null;
-			return forward(resolveLive(), a, b, c, nameOf ?? d);
+			const live = resolveLive();
+			// A reference kept from before the node loaded reaches the node through here: closing it, or defining a member of it
+			// non-configurable, is judged as it is on the node itself, so what the node refuses it refuses too. The write rules
+			// go first, as the node's own traps run them: a caller that may not write the node is refused as one before the
+			// structure is named, and a definition that leaves `configurable` out reads no descriptor of the member before its
+			// caller is checked. They are read only when the structure answer stands behind them — an api whose option leaves
+			// the structure open changes nothing here, as the node's own forwarding did not (a mount the add machinery makes
+			// through a reference kept from before a settle runs as the caller the settle left, not the module mounting).
+			const structureRefused = refusesStructureClose(wrapper.____slothlet);
+			if (structureRefused && trap === "preventExtensions") assertOwnedWrite(wrapper, null);
+			else if (structureRefused && trap === "defineProperty") assertOwnedWrite(wrapper, b);
+			if (structureRefused && (trap === "preventExtensions" || (trap === "defineProperty" && isFixedDefinition(live, b, c))))
+				refuseNodeStructureClose(
+					wrapper,
+					trap === "preventExtensions" ? "STRUCTURE_CLOSE_WHERE_CLOSING_NODE" : "STRUCTURE_CLOSE_WHERE_DEFINE_NODE",
+					wrapper.____slothletInternal.apiPath
+				);
+			return forward(live, a, b, c, nameOf ?? d);
 		};
 	}
 }
@@ -3265,6 +3308,7 @@ export function RulesLayer(Base) {
 					fixedDescriptor,
 					arrayKeyHolder,
 					enforcePermission,
+					refuseNodeStructureClose,
 					registerLeafFunction,
 					bindCapturedIdentity,
 					canDefine,

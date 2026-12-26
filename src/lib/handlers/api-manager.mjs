@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:03:52-08:00 (1798049032)
+ *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -38,6 +38,7 @@
  */
 import { segmentsOf, UNSAFE_PATH_SEGMENTS } from "#helpers/segments";
 import { translate } from "#i18n";
+import { handedNow, holdsHanded, holdImpl, inlineAddHoldsExports } from "#helpers/structure-close";
 import { ComponentBase } from "#factories/component-base";
 import {
 	readApiMember,
@@ -52,6 +53,7 @@ import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkIn
 import { dataMemberOf, isFrameworkName } from "#helpers/reserved-keys";
 import { builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
+import { CREATED_SOURCE } from "#handlers/ownership";
 
 // Node-only static imports resolved via top-level await so `node:*` never
 // enters the static-import graph in browser bundles. fsp (fs/promises) is resolved in the platform
@@ -236,14 +238,6 @@ const LENGTH_AT_START = Symbol("lengthAtStart");
  * @private
  */
 const FRAMEWORK_ROOT_SEGMENTS = setFrom(["slothlet", "shutdown", "destroy"]);
-
-/**
- * The ownership source of a member module code created at runtime: the module that wrote it owns it, as a module owns
- * what it loads, until it is deleted, its module is removed, or the api is rebuilt.
- * @type {string}
- * @private
- */
-const CREATED_SOURCE = "created";
 
 /**
  * Member names the language reads off a value by itself, to serialize it or turn it into a primitive: a module that
@@ -841,7 +835,9 @@ export class ApiManager extends ComponentBase {
 					mode: this.____config.mode,
 					apiPath: containerPath,
 					moduleID: moduleID,
-					sourceFolder: sourceFolder
+					sourceFolder: sourceFolder,
+					// A path made on the way to a mount is structure: slothlet placed it to hold what is mounted below (#1464).
+					holdsMounts: true
 				});
 				// Set impl to empty object so it acts as a namespace container
 				containerWrapper.___setImpl({}, moduleID);
@@ -997,7 +993,9 @@ export class ApiManager extends ComponentBase {
 			// node built for it announces nothing of its own, so the member is announced once.
 			if (parts.length === 1) wrapper.____slothletInternal.announcedByPlacement = true;
 			try {
-				wrapper.___setImpl(value, callerModuleID);
+				// The value a module hands the api is data, with everything in it (#1464): the set records it with the impl it holds. A
+				// value that is a node already is an alias, judged by the node it fronts, and is handed nothing.
+				wrapper.___setImpl(value, callerModuleID, false, false, own === null ? handedNow(this.slothlet) : null);
 			} finally {
 				wrapper.____slothletInternal.announcedByPlacement = false;
 			}
@@ -1776,6 +1774,9 @@ export class ApiManager extends ComponentBase {
 			apiPath,
 			value: wrapped ? undefined : value,
 			source: CREATED_SOURCE,
+			// A member module code created at runtime is data of the value it was created with, closing as plain
+			// JavaScript closes it (#1464).
+			kind: "data",
 			collisionMode: "merge"
 		});
 		// What a created object holds is created with it, as what a loaded object holds is loaded with it.
@@ -1805,7 +1806,15 @@ export class ApiManager extends ComponentBase {
 			for (let at = 0; at < history.length; at++) {
 				const entry = history[at];
 				if (entry?.source !== CREATED_SOURCE || typeof entry.moduleID !== "string") continue;
-				ownership.register({ moduleID: entry.moduleID, apiPath, value: entry.value, source: CREATED_SOURCE, collisionMode: "merge" });
+				// The kept record is a member module code created at runtime: data, as it closed before the reload (#1464).
+				ownership.register({
+					moduleID: entry.moduleID,
+					apiPath,
+					value: entry.value,
+					source: CREATED_SOURCE,
+					kind: "data",
+					collisionMode: "merge"
+				});
 			}
 		}
 	}
@@ -1838,6 +1847,8 @@ export class ApiManager extends ComponentBase {
 				apiPath: memberPath,
 				value: isObject || typeof member === "function" ? undefined : member,
 				source: CREATED_SOURCE,
+				// A member of a created object is data of that object, closing as plain JavaScript closes it (#1464).
+				kind: "data",
 				collisionMode: "merge"
 			});
 			if (isObject && !Arrays.isArray(member)) this.#recordCreatedMembers(member, moduleID, memberPath, visited);
@@ -4737,7 +4748,13 @@ export class ApiManager extends ComponentBase {
 		// the default "merge" recorded it as a merge loser wherever another module's function already sat
 		// (#524). Restored if the add is abandoned.
 		const priorPlacementMode = this.slothlet.handlers.ownership.setPlacementMode(moduleID, effectivePath, collisionMode);
-		const restorePlacementMode = () => this.slothlet.handlers.ownership.setPlacementMode(moduleID, effectivePath, priorPlacementMode);
+		// The mount takes its placement number here, as the add starts (#1464): what it pushes later, a lazy folder's load
+		// included, is not newer than a value written meanwhile.
+		const priorMountNumber = this.slothlet.handlers.ownership.takeMountNumber(moduleID, effectivePath);
+		const restorePlacementMode = () => {
+			this.slothlet.handlers.ownership.setPlacementMode(moduleID, effectivePath, priorPlacementMode);
+			this.slothlet.handlers.ownership.restoreMountNumber(moduleID, effectivePath, priorMountNumber);
+		};
 		// Revert whatever speculative ownership/raw state this candidate build has created for
 		// moduleID so far. Unlike the skip/warn cleanup calls elsewhere in this function (which walk
 		// a concrete apiToMerge value), this is also the recovery path for buildAPI()/setValueAtPath()
@@ -5080,7 +5097,9 @@ export class ApiManager extends ComponentBase {
 						isCallable: isCallableNamespace, // Preserve callable nature
 						moduleID: moduleID,
 						filePath: resolvedFolderPath,
-						sourceFolder: resolvedFolderPath
+						sourceFolder: resolvedFolderPath,
+						// The node an inline add of several exports mounts holds them as a folder holds its files (#1464).
+						holdsMounts: isSynthetic && inlineAddHoldsExports(syntheticExports)
 					});
 					// Set apiToMerge as the impl (function or object)
 					containerWrapper.___setImpl(apiToMerge, moduleID);
@@ -6783,7 +6802,7 @@ export class ApiManager extends ComponentBase {
 			if (moduleID) await this._reloadByModuleID(moduleID);
 			// ApiPath-based reload: rebuild all contributing caches
 			else await this._reloadByApiPath(apiPath, options);
-			unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites);
+			unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites, this.slothlet);
 			return;
 		}
 
@@ -6882,6 +6901,8 @@ export class ApiManager extends ComponentBase {
 		const mounted = (built) =>
 			oldEntry.file && !atRoot && typeof built !== "function" && Objects.keys(built).length === 1 ? built[Objects.keys(built)[0]] : built;
 		const freshMounted = mounted(freshApi);
+		// The reload places new values: what a closing of each path touches is read from them (#1464).
+		ownership?.placeReloadedKinds(moduleID, oldEntry.endpoint, freshMounted);
 
 		// Traverse fresh API and update/create wrappers
 		await this._restoreApiTree(freshMounted, oldEntry.endpoint, moduleID, oldEntry.collisionMode, forceReplace, {
@@ -7645,6 +7666,20 @@ export class ApiManager extends ComponentBase {
 				continue;
 			}
 			note(parent, key, had, runtimeMemberChanged(before, runtimeMemberState(parent, key)));
+			// What the run wrote is handed to the api as a value, unless it is a node: it is data, with everything in it (#1464).
+			const original = entry.op === "define" ? entry.descriptor?.value : entry.value;
+			if (
+				entry.op !== "delete" &&
+				original !== null &&
+				(typeof original === "object" || typeof original === "function") &&
+				resolveWrapper(original) === null
+			) {
+				const placed = Reflect.getOwnPropertyDescriptor(parent, key);
+				const placedNode = placed !== undefined && "value" in placed ? resolveWrapper(placed.value) : null;
+				if (placedNode !== null && !holdsHanded(placedNode.____slothletInternal)) {
+					holdImpl(placedNode.____slothletInternal, placedNode.____slothletInternal.impl, handedNow(this.slothlet));
+				}
+			}
 			if (entry.created && typeof key === "string") this.recordCreated(mapList(parts, String), entry.created, value);
 		}
 	}
@@ -7968,12 +8003,14 @@ export class ApiManager extends ComponentBase {
 		// An adoption the marker records stands for the impl being put back below, so it is captured before the
 		// reload's set drops it and restored with the impl (the set's own clear drops what the node held, #1159).
 		const adoptedCallableBefore = wrapper.____slothletInternal.adoptedCallableFrom;
+		// A function the api was handed stays handed when it is put back (#1464).
+		const handedBefore = holdsHanded(wrapper.____slothletInternal) ? wrapper.____slothletInternal.handed : null;
 
 		wrapper.___setImpl(implForReload, moduleID, false, true);
 
 		if (split) this._reattachSetAsideChildren(wrapper, split);
 		if (keepForeignCallable) {
-			wrapper.____slothletInternal.impl = previousImpl;
+			holdImpl(wrapper.____slothletInternal, previousImpl, handedBefore);
 			wrapper.____slothletInternal.adoptedCallableFrom = adoptedCallableBefore;
 		}
 

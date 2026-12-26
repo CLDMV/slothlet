@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T11:27:08-08:00 (1797708428)
+ *	@Last modified time: 2026-12-23T15:56:16-08:00 (1798070176)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -95,7 +95,7 @@ describe.each(MATRIX)(
 		});
 
 		async function load() {
-			const config = { base: path.join(FIXTURE, "base"), mode, runtime, silent: true };
+			const config = { base: path.join(FIXTURE, "base"), mode, runtime, silent: true, api: { mutations: { freeze: true } } };
 			if (permissions === "on") config.permissions = { mode: "on", policy: "allow" };
 			api = await slothlet(config);
 			return api;

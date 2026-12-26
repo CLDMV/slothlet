@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:56-08:00 (1795869176)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -147,7 +147,7 @@ describe.each(MATRIX)("node operations against the plain value > $mode / $name",
 	});
 
 	it.each([["arr"], ["obj"], ["inst"], ["folder"], ["conf"]])("%s answers as its plain value", async (name) => {
-		api = await slothlet({ mode, base: BASE, silent: true, ...(permissions ? { permissions } : {}) });
+		api = await slothlet({ api: { mutations: { freeze: true } }, mode, base: BASE, silent: true, ...(permissions ? { permissions } : {}) });
 		if (mode === "lazy") await api[name === "conf" ? "obj" : name];
 		const node = name === "conf" ? api.obj.conf : api[name];
 		expect(battery(node)).toEqual(battery(await plainOf(name)));

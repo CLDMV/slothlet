@@ -38,6 +38,7 @@ import {
 } from "#handlers/unified-wrapper";
 import { getInstanceToken } from "#handlers/lifecycle-token";
 import { isCompositionLayer, copyForComposition, holdMember } from "#helpers/composition";
+import { inlineAddHoldsExports } from "#helpers/structure-close";
 import {
 	ArrayMethods,
 	Arrays,
@@ -854,6 +855,13 @@ export class ModesProcessor extends ComponentBase {
 			}
 			return levelPath ? `${levelPath}.${key}` : key;
 		};
+		/**
+		 * Whether the node built from a file at this level is an inline add's mount holding its exports (#1464).
+		 * @param {object} file - The file entry.
+		 * @returns {boolean} Whether it is.
+		 */
+		const isInlineMount = (file) => rootUnwrap && isRoot && file.synthetic === true && inlineAddHoldsExports(file.exports);
+
 		let rootDefaultFunction = null;
 		const rootContributors = []; // Track all root-level default exports for multi-detection
 		// The build's own writes to the level are the framework's (see `frameworkWrite`): a node the build writes into is
@@ -2058,6 +2066,7 @@ export class ModesProcessor extends ComponentBase {
 										mode: effectiveMode,
 										apiPath: modes_categoryApiPath,
 										initialImpl: moduleContent,
+										holdsMounts: isInlineMount(file),
 										filePath: file.path,
 										moduleID: modes_categoryModuleID,
 										sourceFolder,
@@ -2111,6 +2120,7 @@ export class ModesProcessor extends ComponentBase {
 								mode: effectiveMode,
 								apiPath: modes_propertyApiPath,
 								initialImpl: moduleContent, // Use moduleContent directly, don't clone (preserves added properties)
+								holdsMounts: isInlineMount(file),
 								// A file whose module value is null or undefined reads as that value (#792).
 								nullishDefault: moduleContent === null || moduleContent === undefined ? { value: moduleContent } : null,
 								filePath: file.path,

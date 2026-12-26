@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:31-08:00 (1795869091)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -193,7 +193,15 @@ describe.each([
 		 * @returns {Promise<object>} The api.
 		 */
 		async function make(extra = {}) {
-			api = await slothlet({ base: BASE, runtime, mode, silent: true, ...(permissions ? { permissions } : {}), ...extra });
+			api = await slothlet({
+				api: { mutations: { freeze: true } },
+				base: BASE,
+				runtime,
+				mode,
+				silent: true,
+				...(permissions ? { permissions } : {}),
+				...extra
+			});
 			await api.slothlet.api.add("mod", MOD);
 			// Load the lazy nodes the tests read.
 			await api.owner.extra;
@@ -368,7 +376,7 @@ describe.each([
 
 	describe("with permissions on", () => {
 		it("holds a module to its own rights when the host hands it a view", async () => {
-			api = await slothlet({ base: BASE, runtime, mode, silent: true, permissions: { mode: "on" } });
+			api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, runtime, mode, silent: true, permissions: { mode: "on" } });
 			await api.slothlet.api.add("mod", MOD);
 			const own = await api.mod.ownWrite();
 			expect(own).toBe("ERR:LOOSE_SET_NOT_OWNED");
@@ -383,6 +391,7 @@ describe.each([
 
 		it("refuses run.self to a module exactly when a rule refuses it run", async () => {
 			api = await slothlet({
+				api: { mutations: { freeze: true } },
 				base: BASE,
 				runtime,
 				mode,
@@ -396,6 +405,7 @@ describe.each([
 
 		it("allows run.self to a module exactly when a rule allows it run", async () => {
 			api = await slothlet({
+				api: { mutations: { freeze: true } },
 				base: BASE,
 				runtime,
 				mode,

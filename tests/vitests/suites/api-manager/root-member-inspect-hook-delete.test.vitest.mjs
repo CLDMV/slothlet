@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T17:34:00-08:00 (1797989640)
+ *	@Last modified time: 2026-12-23T15:56:13-08:00 (1798070173)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -256,7 +256,7 @@ describe.each(getMatrixConfigs({}))("the api root closed (#1342) > $name", ({ mo
 
 	beforeEach(async () => {
 		base = await writeBase(path.join("tmp", "root-member-inspect-hook-delete", `closed-${mode}-${runtime}-${process.pid}-${Date.now()}`));
-		api = await slothlet({ base, mode, runtime, silent: true });
+		api = await slothlet({ base, mode, runtime, silent: true, api: { mutations: { freeze: true } } });
 	});
 
 	afterEach(async () => {
@@ -346,7 +346,7 @@ describe.each(getMatrixConfigs({}))("the function api root closed (#1342) > $nam
 		base = await writeFnBase(
 			path.join("tmp", "root-member-inspect-hook-delete", `fnclosed-${mode}-${runtime}-${process.pid}-${Date.now()}`)
 		);
-		api = await slothlet({ base, mode, runtime, silent: true });
+		api = await slothlet({ base, mode, runtime, silent: true, api: { mutations: { freeze: true } } });
 	});
 
 	afterEach(async () => {
@@ -616,7 +616,7 @@ describe.each(getMatrixConfigs({}))("a hook the object root holds fixed refuses 
 
 	beforeEach(async () => {
 		base = await writeBase(path.join("tmp", "root-member-inspect-hook-delete", `fixed-${mode}-${runtime}-${process.pid}-${Date.now()}`));
-		api = await slothlet({ base, mode, runtime, silent: true });
+		api = await slothlet({ base, mode, runtime, silent: true, api: { mutations: { freeze: true } } });
 	});
 
 	afterEach(async () => {
@@ -672,7 +672,7 @@ describe.each(getMatrixConfigs({}))("a hook the function root holds fixed refuse
 		base = await writeFnBase(
 			path.join("tmp", "root-member-inspect-hook-delete", `fnfixed-${mode}-${runtime}-${process.pid}-${Date.now()}`)
 		);
-		api = await slothlet({ base, mode, runtime, silent: true });
+		api = await slothlet({ base, mode, runtime, silent: true, api: { mutations: { freeze: true } } });
 	});
 
 	afterEach(async () => {

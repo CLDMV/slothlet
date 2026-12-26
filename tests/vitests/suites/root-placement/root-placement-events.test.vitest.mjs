@@ -70,7 +70,7 @@ describe.each(MATRIX)(
 		 * @returns {Promise<object>} The api.
 		 */
 		async function load(extra = {}) {
-			const config = { base: path.join(FIXTURE, "base"), mode, runtime, silent: true };
+			const config = { base: path.join(FIXTURE, "base"), mode, runtime, silent: true, api: { mutations: { freeze: true } } };
 			if (permissions === "on") config.permissions = { mode: "on", policy: "allow", ...extra };
 			api = await slothlet(config);
 			await api.slothlet.api.add("other", path.join(FIXTURE, "other"));

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:59:28-08:00 (1798084768)
+ *	@Last modified time: 2026-12-25T18:26:43-08:00 (1798252003)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -88,6 +88,7 @@
 // component-init path (_initializeComponents) touches fs/path/url; browser mode uses
 // _initializeComponentsBrowser.
 import { isNode, fs, fsp, path, url, createRequire, AsyncLocalStorage } from "#helpers/platform";
+import { allowStructureClose, closeKindOfInternal } from "#helpers/structure-close";
 import { internals as contextInternals } from "#factories/context";
 import { warnIfCoverageWithoutImporter } from "#processors/loader";
 import { SlothletError, SlothletWarning } from "#errors";
@@ -1442,7 +1443,13 @@ class Slothlet {
 					// Where the value sits in its file's module namespace (#484), resolved by the wrapper.
 					exportPath: data.exportPath ?? null,
 					memberExportPaths: data.memberExportPaths ?? null,
-					collisionMode: collisionMode
+					collisionMode: collisionMode,
+					// What an inline add holds has no file to read an export path from, so the raw value does not say what a
+					// function in it is: the node it was placed as does (#1464).
+					kind:
+						typeof data.filePath === "string" && StringMethods.startsWith(data.filePath, "synthetic:")
+							? closeKindOfInternal(resolveWrapper(data.____wrapperRef)?.____slothletInternal, data.____wrapperRef)
+							: null
 				});
 				// #398: ownership has now decided placement — surface the PUBLIC, post-placement
 				// impl:created to consumers, but ONLY for the contribution that actually won this path.
@@ -1527,7 +1534,8 @@ class Slothlet {
 					});
 				} else {
 					// Same owner, new impl (a lazy leaf materializing, a hot reload): the entry stays put, but
-					// its module origin follows the impl that actually arrived (#484).
+					// its module origin follows the impl that actually arrived (#484). Its kind is the one its push
+					// set (#1464); this event does not change it.
 					ownership.refreshOrigin(data.moduleID, data.apiPath, {
 						filePath: data.filePath,
 						exportPath: data.exportPath ?? null,
@@ -4228,7 +4236,7 @@ class Slothlet {
 	 * @private
 	 */
 	#keepRuntimeWrites(root, writes) {
-		keepTreeWrites(root, writes);
+		keepTreeWrites(root, writes, this);
 	}
 
 	/**
@@ -5408,6 +5416,10 @@ export async function slothlet(config) {
 	recordInstanceOwner(instance);
 	// Retain the config as passed, before anything reads it, so restart() can rebuild from it (#504).
 	instance._retainOriginalConfig(config);
+	// Whether this instance may close its api structure is read once, here, from the copy taken above and before anything
+	// awaits: a later change to the caller's options, a reload or a restart does not change it, and nothing a module can
+	// reach holds it. `transformConfig` validates the value later.
+	if (instance._originalConfig?.api?.mutations?.freeze === true) allowStructureClose(instance);
 	let api;
 	try {
 		api = await instance.load(config);
@@ -5493,8 +5505,8 @@ export default slothlet;
  *   Modes: `"merge"` (default), `"merge-replace"`, `"replace"`, `"skip"`, `"warn"`, `"error"`.
  *   Pass an object to use different strategies for the initial build vs. runtime `api.slothlet.api.add()` calls.
  * @property {boolean} [api.collision.override=false] - Must be `true` before `api.slothlet.api.add()` honors a per-call `collisionMode` / `mutateExisting` / `recordHistory`.
- * @property {object} [api.mutations={add:true,remove:true,reload:true,permissions:true,events:true}] - Enable or disable runtime mutation surfaces.
- *   Object with boolean keys: `add`, `remove`, `reload` (`api.slothlet.api.*`), `permissions` (`api.slothlet.permissions.*` rule changes) and `events` (`api.slothlet.event.rules.*`), all default `true`.
+ * @property {object} [api.mutations={add:true,remove:true,reload:true,permissions:true,events:true,freeze:false}] - Enable or disable runtime mutation surfaces. `freeze: true` (experimental, off by default, read once when the instance is created) allows freezing, sealing and closing the api itself.
+ *   Object with boolean keys: `add`, `remove`, `reload` (`api.slothlet.api.*`), `permissions` (`api.slothlet.permissions.*` rule changes), `events` (`api.slothlet.event.rules.*`) and `freeze` (the api's own structure), all default `true` except `freeze`.
  * @property {boolean|string|object} [hook=false] - Hook system configuration.
  *   - `false` — disabled (default).
  *   - `true` — enabled, all endpoints.

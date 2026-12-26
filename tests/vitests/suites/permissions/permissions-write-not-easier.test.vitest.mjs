@@ -62,7 +62,14 @@ describe.each(CONFIGS)("writing is never easier than accessing — $mode / $runt
 	 * @returns {Promise<object>} The composed api.
 	 */
 	async function load(permissions) {
-		api = await slothlet({ base: BASE, mode, runtime, silent: true, ...(permissions === undefined ? {} : { permissions }) });
+		api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: BASE,
+			mode,
+			runtime,
+			silent: true,
+			...(permissions === undefined ? {} : { permissions })
+		});
 		await api.slothlet.api.add("p", path.join(FIXTURE, "a"), { id: "A" });
 		await api.slothlet.api.add("p", path.join(FIXTURE, "b"), { id: "B" });
 		return api;

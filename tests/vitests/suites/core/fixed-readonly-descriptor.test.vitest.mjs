@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T17:19:43-08:00 (1797988783)
+ *	@Last modified time: 2026-12-23T15:56:13-08:00 (1798070173)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -238,6 +238,7 @@ for (const withPermissions of [false, true]) {
 					mode,
 					runtime,
 					silent: true,
+					api: { mutations: { freeze: true } },
 					...(shape.isolation === null ? {} : { scope: { isolation: shape.isolation } }),
 					// A policy that allows, with a deny on an unrelated caller: the rules run, and the host's reads
 					// and writes here are none of the denied caller's.
