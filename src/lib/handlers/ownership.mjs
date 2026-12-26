@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T23:58:33-08:00 (1797839913)
+ *	@Last modified time: 2026-12-26T00:56:30-08:00 (1798275390)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,6 +37,7 @@ import {
 	Map,
 	mapEntries,
 	mapEntriesToArray,
+	mapKeysToArray,
 	mapFrom,
 	mapList,
 	MapMethods,
@@ -1293,12 +1294,15 @@ export class OwnershipManager extends ComponentBase {
 	 *    with no entry is data, unless slothlet made the node to hold a mount.
 	 * 3. Whatever that answer is, a node with structure standing below it can't be closed. The walk reads each member by its
 	 *    descriptor, so no getter runs, and takes only nodes that stand at this node's path plus the key, not the ones stored there from elsewhere.
+	 * A node a reader holds as it was (`readAs` gives its saved content) is judged by that content: the kind it had and
+	 * the members it held.
 	 * @param {object} wrapper - The node's wrapper.
+	 * @param {(function(object): (object|null))|null} [readAs=null] - The saved content of a node, or null to read it as it is.
 	 * @returns {boolean} Whether the node is api structure.
 	 * @public
 	 */
-	nodeIsStructure(wrapper) {
-		return this.#nodeIsStructure(wrapper, new WeakSet());
+	nodeIsStructure(wrapper, readAs = null) {
+		return this.#nodeIsStructure(wrapper, new WeakSet(), readAs);
 	}
 
 	/**
@@ -1308,22 +1312,25 @@ export class OwnershipManager extends ComponentBase {
 	 * @returns {boolean} Whether it is structure.
 	 * @private
 	 */
-	#nodeIsStructure(wrapper, seen) {
+	#nodeIsStructure(wrapper, seen, readAs) {
 		const node = nodeStoodFor(wrapper);
 		const internal = node.____slothletInternal;
 		if (internal === undefined || WeakSetMethods.has(seen, node)) return false;
 		WeakSetMethods.add(seen, node);
 		const path = internal.apiPath;
+		const saved = readAs === null ? null : readAs(node);
 		let own;
-		if (holdsHanded(internal)) own = this.closeKindAt(path, internal.handed.after) === "structure";
+		if (saved !== null) own = saved.kind !== "data";
+		else if (holdsHanded(internal)) own = this.closeKindAt(path, internal.handed.after) === "structure";
 		else if (this.#closingOwner(path) !== null) own = this.closeKindAt(path) === "structure";
 		else own = internal.holdsMounts === true && internal.invalid !== true;
 		if (own) return true;
-		for (let index = 0, keys = Reflect.ownKeys(node); index < keys.length; index++) {
+		const keys = saved === null ? Reflect.ownKeys(node) : mapKeysToArray(saved.members);
+		for (let index = 0; index < keys.length; index++) {
 			const key = keys[index];
 			if (typeof key !== "string") continue;
-			const descriptor = Reflect.getOwnPropertyDescriptor(node, key);
-			if (descriptor === undefined || !("value" in descriptor)) continue;
+			const descriptor = saved === null ? Reflect.getOwnPropertyDescriptor(node, key) : MapMethods.get(saved.members, key);
+			if (descriptor === null || typeof descriptor !== "object" || !("value" in descriptor)) continue;
 			const child = resolveWrapper(descriptor.value);
 			if (child === null || child === undefined || child.____slothletInternal === undefined) continue;
 			if (child.____slothletInternal.apiPath !== `${path}.${key}`) continue;
@@ -1331,7 +1338,7 @@ export class OwnershipManager extends ComponentBase {
 			if (frontedNodeOf(child.____slothletInternal.impl) !== null) continue;
 			// A member that has not loaded is structure until it does.
 			if (child.____slothletInternal.mode === "lazy" && !child.____slothletInternal.state?.materialized) return true;
-			if (this.#nodeIsStructure(child, seen)) return true;
+			if (this.#nodeIsStructure(child, seen, readAs)) return true;
 		}
 		return false;
 	}

@@ -22,7 +22,7 @@
  */
 
 import { util, EventEmitter } from "#helpers/platform";
-import { closeKindOfInternal, holdsHanded, holdImpl } from "#helpers/structure-close";
+import { closeKindOfInternal, holdsData, holdsHanded, holdImpl } from "#helpers/structure-close";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	copyForComposition,
@@ -3424,6 +3424,10 @@ export function MaterializeLayer(Base) {
 						// Reuse existing wrapper - update its implementation to maintain live binding
 						// CRITICAL: If value is one of our wrapper proxies, extract its raw ____impl instead
 						// of passing the proxy to ___setImpl - doing so causes infinite recursion in getTrap.
+						// The kept node is a member of what this node holds now. A run reads it as it was before that is said (#1464).
+						const reused = resolveWrapper(existingChild);
+						snapshotBarrier(reused);
+						reused.____slothletInternal.belowData = holdsData(this.____slothletInternal, this);
 						if (resolveWrapper(value) !== null) {
 							// Extract the raw impl from the new wrapper proxy or raw wrapper instance.
 							const newWrapper = resolveWrapper(value);
@@ -4139,6 +4143,15 @@ export function MaterializeLayer(Base) {
 							originIndex?.resolveExportPathByKey(childFilePath, keyName, value) ??
 							null;
 					}
+					// The file a value was first recorded under need not be the one this child was read from: a value two files
+					// hold (a re-export, a module instance a reload reused) is an export of the parent's file as well.
+					if (childExportPath === null && !sameFileAsParent && typeof value === "function") {
+						const fromParent = originIndex?.resolveExportPath(parentInternal.filePath, value) ?? null;
+						if (fromParent !== null) {
+							childFilePath = parentInternal.filePath;
+							childExportPath = fromParent;
+						}
+					}
 				}
 
 				// Mark this value as on the descent path while its subtree is built, then unmark — so the
@@ -4178,11 +4191,8 @@ export function MaterializeLayer(Base) {
 						// A value the api was handed is data with everything in it: a child of a node that holds one holds it too, by
 						// the same record, and a value handed over now brings its own (#1464).
 						handed: handed ?? (holdsHanded(this.____slothletInternal) ? this.____slothletInternal.handed : null),
-						// Below an export of an inline add, which has no file of its own to read an export path from (#1464).
-						belowInline:
-							typeof this.____slothletInternal.filePath === "string" &&
-							StringMethods.startsWith(this.____slothletInternal.filePath, "synthetic:") &&
-							this.____slothletInternal.holdsMounts !== true,
+						// A member of a value that is data is data with it (#1464).
+						belowData: holdsData(this.____slothletInternal, this),
 						__position: position,
 						// A node standing for what a getter answered is not indexed at its file, nor is any node below it (see
 						// answerNode in values).

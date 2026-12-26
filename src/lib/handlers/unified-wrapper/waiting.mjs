@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T05:44:54+00:00 (1798091094)
+ *	@Last modified time: 2026-12-26T00:56:30-08:00 (1798275390)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,7 +21,7 @@
  * @internal
  */
 
-import { refuseStructureClose, refusesStructureClose, closeKindIsStructure } from "#helpers/structure-close";
+import { refusesStructureClose, closeKindIsStructure } from "#helpers/structure-close";
 import { segmentsOf } from "#helpers/segments";
 import {
 	handBack,
@@ -96,6 +96,7 @@ let trustedRootOwn,
 	hasOwn,
 	unwrapSelfView,
 	assertOwnedWriteAt,
+	refuseNodeStructureClose,
 	takeRunWrite,
 	pendingRunWriteRecord,
 	runningRecord,
@@ -546,16 +547,16 @@ const RESTART_FORWARD_TRAPS = {
  *   change where it lands.
  * @private
  */
-function standInIsStructure(wrapper, propChain) {
+function standInStructureNode(wrapper, propChain) {
 	// An instance that may close its structure refuses nothing in advance.
-	if (!refusesStructureClose(wrapper.____slothlet)) return false;
+	if (!refusesStructureClose(wrapper.____slothlet)) return null;
 	const internal = wrapper.____slothletInternal;
 	// A stand-in for a node that has not loaded: the node itself is structure until it loads, so closing it is
 	// refused at once. A chain below it reaches what is not known yet: the change is the load's to judge, not the
 	// call's — it stays queued and the load takes it where it lands, refusing it with WARNING_LAZY_WRITE_REFUSED if
 	// it lands on structure (the lazy await-first rule).
-	if (internal.invalid) return true;
-	if (!internal.state.materialized) return propChain.length === 0;
+	if (internal.invalid) return wrapper;
+	if (!internal.state.materialized) return propChain.length === 0 ? wrapper : null;
 	// A loaded node's chain is read the way standInNode reads it: through each node's own descriptor, never running
 	// a getter, and the node the chain reaches answers by the kind on its path's ownership entries.
 	let current = wrapper;
@@ -564,14 +565,14 @@ function standInIsStructure(wrapper, propChain) {
 		try {
 			descriptor = Reflect.getOwnPropertyDescriptor(current.___createProxy(), propChain[index]);
 		} catch {
-			return true;
+			return wrapper;
 		}
-		if (descriptor === undefined || !("value" in descriptor)) return false;
+		if (descriptor === undefined || !("value" in descriptor)) return null;
 		const child = resolveWrapper(descriptor.value);
-		if (child === null) return false;
+		if (child === null) return null;
 		current = child;
 	}
-	return closeKindIsStructure(wrapper.____slothlet, current);
+	return closeKindIsStructure(wrapper.____slothlet, current) ? current : null;
 }
 
 /**
@@ -819,6 +820,7 @@ export function WaitingLayer(Base) {
 					WAITING_CHAINS = methods.nodes.WAITING_CHAINS;
 					withKeptAccessorRead = methods.rules.withKeptAccessorRead;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
+					refuseNodeStructureClose = methods.rules.refuseNodeStructureClose;
 					canDefine = methods.rules.canDefine;
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceUnloadedCall = methods.rules.enforceUnloadedCall;
@@ -1315,8 +1317,8 @@ export function WaitingLayer(Base) {
 						assertChange(null);
 						// Closing api structure is refused at once, as a loaded node's is: the kind is the one on the path's entries
 						// and a chain below a node that has not loaded stays queued for the load to judge (#1464).
-						if (Reflect.isExtensible(target) && standInIsStructure(wrapper, propChain))
-							refuseStructureClose(wrapper.____slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_UNLOADED", nodePath());
+						const closing = Reflect.isExtensible(target) ? standInStructureNode(wrapper, propChain) : null;
+						if (closing !== null) refuseNodeStructureClose(closing, "STRUCTURE_CLOSE_WHERE_CLOSING_UNLOADED", nodePath(), true);
 						// Freeze, seal, and preventExtensions all reach a proxy as this one operation, then define its members. The
 						// stand-in is closed as the engine closes it, and the node is closed the same way after the changes made
 						// before it: what the stand-in's target reads as once the operation is done (see lockAsStandIn).
