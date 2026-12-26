@@ -1675,6 +1675,8 @@ export function MaterializeLayer(Base) {
 				const traps = withRestartForwarding(handler, wrapper);
 				const newProxy = enrollFront(target, traps, () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
+				// The node's closing is the new target's: a freeze or a seal after this goes to it.
+				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
 				internal.isCallable = false;
 				internal.isCallableLocked = true;
 				internal.shellHandler = handler;
