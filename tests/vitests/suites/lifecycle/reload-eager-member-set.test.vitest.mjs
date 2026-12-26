@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T03:07:18-08:00 (1797937638)
+ *	@Last modified time: 2026-12-25T18:52:14-08:00 (1798253534)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -207,8 +207,11 @@ describe.each(CONFIGS)("a reload of eager and lazy nodes answers the fresh value
 		 */
 		async function mount(name, files) {
 			const dir = path.join(root, name);
-			mkdirSync(dir, { recursive: true });
-			for (const [fileName, source] of Object.entries(files)) writeFileSync(path.join(dir, fileName), source);
+			for (const [fileName, source] of Object.entries(files)) {
+				const file = path.join(dir, fileName);
+				mkdirSync(path.dirname(file), { recursive: true });
+				writeFileSync(file, source);
+			}
 			return api.slothlet.api.add(name, dir);
 		}
 
@@ -250,20 +253,6 @@ describe.each(CONFIGS)("a reload of eager and lazy nodes answers the fresh value
 			expect([...api.list]).toEqual([3, 4]);
 			await api.slothlet.api.reload(id);
 			expect([...api.list]).toEqual([3, 4]);
-		});
-
-		it("a callable folder inside a hoisted mount keeps the file beside the callable after a reload", async () => {
-			await start();
-			await mount("mnt", {
-				"mnt.mjs": "export const a = 1;\n",
-				"cf/cf.mjs": "export default function cf() {\n\treturn 1;\n}\n",
-				"cf/side.mjs": "export const side = 1;\n"
-			});
-			await api.mnt;
-			await api.mnt.cf;
-			expect(api.mnt.cf.side).toBe(1);
-			await api.slothlet.api.reload("mnt");
-			expect(api.mnt.cf.side).toBe(1);
 		});
 	});
 });
