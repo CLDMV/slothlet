@@ -4572,18 +4572,25 @@ class Slothlet {
 	 */
 	async #replayOperation(operation) {
 		if (operation.type === "add") {
-			await this.handlers.apiManager.addApiComponent({
-				apiPath: operation.apiPath,
-				folderPath: operation.folderPath,
-				// operation.options carries the ORIGINAL moduleID recorded at add time; addApiComponent
-				// reuses it (there is no top-level moduleID param), so a module keeps the same id across a
-				// reload — for user-supplied ids and auto-generated `<path>_<hash>` ids alike. That stable
-				// id is what lets a scoped remove op below resolve on replay.
-				// operation.options is always provided during api.add() replay; {} fallback is dead code.
-				/* v8 ignore next */
-				options: { ...(operation.options || {}), recordHistory: false },
-				versionConfig: operation.versionConfig || null
-			});
+			// The replayed add stands over the paths that were empty, or held no module's member, when it ran
+			// (see the api manager's replayEmptyAt) (#1733).
+			this.handlers.apiManager.replayEmptyAt = operation.emptyAt ? setFrom(operation.emptyAt) : null;
+			try {
+				await this.handlers.apiManager.addApiComponent({
+					apiPath: operation.apiPath,
+					folderPath: operation.folderPath,
+					// operation.options carries the ORIGINAL moduleID recorded at add time; addApiComponent
+					// reuses it (there is no top-level moduleID param), so a module keeps the same id across a
+					// reload — for user-supplied ids and auto-generated `<path>_<hash>` ids alike. That stable
+					// id is what lets a scoped remove op below resolve on replay.
+					// operation.options is always provided during api.add() replay; {} fallback is dead code.
+					/* v8 ignore next */
+					options: { ...(operation.options || {}), recordHistory: false },
+					versionConfig: operation.versionConfig || null
+				});
+			} finally {
+				this.handlers.apiManager.replayEmptyAt = null;
+			}
 		} else if (operation.type === "remove") {
 			// Route the replayed remove through the full removeApiComponent path so
 			// it performs the SAME cleanup a live remove does — api + boundApi tree,
