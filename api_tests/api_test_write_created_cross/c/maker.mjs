@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:51:38-08:00 (1798253498)
+ *	@Last modified time: 2026-12-25T20:58:53-08:00 (1798261133)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -251,5 +251,17 @@ export function createInstance() {
 export function overwriteMade(value) {
 	return attempt(() => {
 		self.p.store.made = value;
+	});
+}
+
+/**
+ * Set `v` on the object held at `made`.
+ * @returns {string} Its outcome.
+ * @example
+ * setMadeV(); // "done"
+ */
+export function setMadeV() {
+	return attempt(() => {
+		self.p.store.made.v = 3;
 	});
 }
