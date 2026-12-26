@@ -6518,6 +6518,8 @@ export class ApiManager extends ComponentBase {
 			const removedSet = setFrom(pathsToDelete);
 			for (let ofIndex = 0, ofList = pathsToDelete; ofIndex < ofList.length; ofIndex++) {
 				const removedPath = ofList[ofIndex];
+				// The restore above can load a contribution nobody had read yet, whose module owns the path from then on.
+				if (this.slothlet.handlers.ownership.getCurrentOwner(removedPath)) continue;
 				// What of it another module's replace holds off the api goes too: the detached node it sits on is what
 				// removing that module restores from, and would bring it back.
 				this.#forgetHiddenMember(removedPath, moduleIDKey);
@@ -6667,12 +6669,16 @@ export class ApiManager extends ComponentBase {
 			this.#forgetRemovedModule(moduleIDKey, recordHistory);
 			if (recordHistory && pathsToDelete.length > 0) {
 				// A removal by moduleID that kept another module mounted below it replays by that moduleID, so a reload
-				// keeps that module too (#625); otherwise it replays as the removal of its mount root, as before.
+				// keeps that module too (#625), and so does one that left its mount root to another module: by path the replay
+				// would remove whichever module owns it then. Otherwise it replays as the removal of its mount root.
 				// `keys` names where the module was mounted (a root member, or a dotted path for a deeper mount), which a reload reads to tell what the removal took off.
 				listPush(this.state.operationHistory, {
 					type: "remove",
 					apiPath:
-						!isRootMount && (moduleMounts.length > 1 || this.#hasLiveForeignContent(mountRoot, moduleIDKey))
+						!isRootMount &&
+						(moduleMounts.length > 1 ||
+							ArrayMethods.some(pathsToRollback, (rollback) => rollback.apiPath === mountRoot) ||
+							this.#hasLiveForeignContent(mountRoot, moduleIDKey))
 							? moduleIDKey
 							: mountRoot || splitText(pathsToDelete[0], ".")[0],
 					keys: mountRoot ? [mountRoot] : filterList(pathsToDelete, (path) => splitText(path, ".").length === 1)
