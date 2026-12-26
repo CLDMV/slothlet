@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:15:42-08:00 (1798251342)
+ *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -450,6 +450,53 @@ for (const { config, name } of CONFIGS) {
 				expect(Object.isExtensible(view.d1.d2)).toBe(false);
 				expect(Object.getOwnPropertyDescriptor(view.d1.d2, "add")?.configurable).toBe(false);
 			});
+		});
+	});
+}
+
+// A lazy reload by path of a file reads the files of its folder while it applies them, so a shutdown() can overtake that load.
+for (const { config, name } of CONFIGS.filter(({ config }) => config.mode === "lazy")) {
+	describe(`a lazy reload by path and the load it makes (#1449) - ${name}`, () => {
+		const instances = [];
+		const roots = [];
+
+		afterEach(async () => {
+			for (const instance of instances.splice(0)) await instance.shutdown();
+			for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+		});
+
+		/**
+		 * Build an instance over a folder that holds a file and a subfolder, with the file loaded.
+		 * @returns {Promise<{api: object, root: string}>} The instance and the files' folder.
+		 */
+		async function build() {
+			const root = makeTestTmpDirSync("reload-path-normal-load");
+			roots.push(root);
+			writeFiles(root, {
+				"d1/a.mjs": esm('export function a() { return "a1"; }'),
+				"d1/sub/c.mjs": esm('export function c() { return "c1"; }')
+			});
+			const apiConfig = { ...config.api, mutations: { add: true, remove: true, reload: true } };
+			const api = await slothlet({ ...config, base: root, silent: true, api: apiConfig });
+			await api.d1.a();
+			return { api, root };
+		}
+
+		it("runs no file and resolves when shutdown() overtakes it", async () => {
+			const { api } = await build();
+			const reloading = api.slothlet.api.reload("d1.a");
+			await api.slothlet.shutdown();
+			globalThis[COUNTER] = {};
+			await expect(reloading).resolves.toBeUndefined();
+			for (let turn = 0; turn < 100; turn++) await new Promise((resolve) => setImmediate(resolve));
+			expect(globalThis[COUNTER]).toEqual({});
+		});
+
+		it("still rejects when a file it reads fails to load", async () => {
+			const { api, root } = await build();
+			instances.push(api);
+			writeFiles(root, { "d1/a.mjs": esm('throw new Error("boom1449");') });
+			await expect(api.slothlet.api.reload("d1.a")).rejects.toThrow(/boom1449/);
 		});
 	});
 }
