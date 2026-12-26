@@ -1,9 +1,17 @@
 /**
+ * The `source` of an ownership entry the registry records for a member module code created at runtime (see
+ * `ApiManager#recordCreated`). The one spelling of the word: every reader of it reads this constant.
+ * @type {string}
+ */
+export const CREATED_SOURCE: string;
+/**
  * Summary result of an unregister operation.
  * @typedef {Object} UnregisterResult
  * @property {string[]} removed - API paths that were removed.
- * @property {Array<{apiPath: string, restoredTo: string, wasCurrent: boolean}>} rolledBack - Entries that were rolled back
- *   to a previous owner; `wasCurrent` says whether the removed module's value was the live one there.
+ * @property {Array<{apiPath: string, restoredTo: string, restoredOwner: ({moduleID: string, value: *, filePath: (string|null)}|null), wasCurrent: boolean}>} rolledBack - Entries that were rolled back
+ *   to a previous owner; `wasCurrent` says whether the removed module's value was the live one there, and
+ *   `restoredOwner` is the entry that was live there just before the removed entry's landing displaced it —
+ *   the owner the restore takes its impl and its key order from.
  */
 /**
  * Tracks which modules own which API paths for hot reload and rollback
@@ -22,14 +30,15 @@ export class OwnershipManager extends ComponentBase {
     moduleToPath: Map<string, Set<string>>;
     /** @type {Map<string, Array<object>>} */
     pathToModule: Map<string, Array<object>>;
-    _unregisteredModules: Set<any>;
-    moduleEndpoints: Map<any, any>;
-    /** @type {Map<string, Set<string>>} */
-    moduleMounts: Map<string, Set<string>>;
+    /** @type {Map<string, number>} */
+    moduleLoads: Map<string, number>;
+    _unregisteredModules: any;
+    moduleEndpoints: any;
+    moduleMounts: any;
     /** @type {Map<string, Map<string, string>>} */
     placementModes: Map<string, Map<string, string>>;
-    exportIndex: Map<any, any>;
-    cloneSources: WeakMap<object, any>;
+    exportIndex: any;
+    cloneSources: any;
     /**
      * Index where each value of a freshly loaded module sits in that module's namespace (#484).
      * @param {string} filePath - Absolute path of the loaded file.
@@ -189,13 +198,173 @@ export class OwnershipManager extends ComponentBase {
      * @param {object} wrapper - The raw wrapper whose impl is about to change.
      * @param {*} impl - The wrapper's impl before the change.
      * @param {Function} resolve - Maps a recorded value to its raw wrapper (or null).
+     * @param {string|null} [incoming=null] - The module whose content the wrapper is about to hold: its own
+     *   entry keeps recording the wrapper, which then stands on that module's content (#2196).
      * @returns {void}
      * @public
      *
      * @example
      * ownership.pinLiveEntries("plugins", wrapper, previousImpl, resolveWrapper);
      */
-    public pinLiveEntries(apiPath: string, wrapper: object, impl: any, resolve: Function): void;
+    public pinLiveEntries(apiPath: string, wrapper: object, impl: any, resolve: Function, incoming?: string | null): void;
+    /**
+     * Record what a module contributes at a path once its rebuild is applied (#2196): the node itself where the node stands
+     * on it, its own value where another module's stands there, so a later remove finds this reload's code.
+     * @param {string} moduleID - The reloaded module.
+     * @param {string} apiPath - The api path.
+     * @param {*} value - Its contribution.
+     * @returns {void}
+     * @public
+     */
+    public recordContribution(moduleID: string, apiPath: string, value: any): void;
+    /**
+     * Take the next mount rank, moving the counter on. Called at the synchronous entry of an add —
+     * `addApiComponent`'s own, or a caller's that already awaits in front of it (the `api.add` facade,
+     * a module mount), which hands the number in — so concurrent adds hold numbers in the order they
+     * were invoked, whatever order their builds land (#2139). A number an add never arms is just
+     * skipped.
+     * @returns {number} The rank.
+     * @public
+     */
+    public takeMountRank(): number;
+    /**
+     * Open a mount's placement: take the number that says when this mount's content lands, and hold it
+     * for the registrations the mount makes until its add is done. Called once by the add, before it
+     * places its content (#2139). The mount rank stays the start order; this is the landing order, and
+     * merge loss and who is live read it — when adds overlap, the one that places first is the one the
+     * live tree was composed from, whoever started first.
+     * @param {string} moduleID - The module the mount places.
+     * @param {string} endpoint - The path the mount places at.
+     * @param {number} [placed] - The number the placement takes, when the caller re-runs a placement
+     *   that already took one: a reload re-runs its module's mount placement at the number that mount
+     *   took when it landed — the replay re-runs the adds, and the module's add sits where it sat
+     *   (#2196). An add omits it and takes a fresh number here.
+     * @returns {number|undefined} The placement number, or undefined for a malformed id.
+     * @public
+     */
+    public beginMountPlacement(moduleID: string, endpoint: string, placed?: number): number | undefined;
+    /**
+     * The placement number the module's mount at `endpoint` took when it landed (#2139): the number a
+     * reload re-runs that mount's placement on, so its rebuild settles where the add sat.
+     * @param {string} moduleID - The module.
+     * @param {string} endpoint - The mount endpoint (`"."` or `""` for a base or root mount).
+     * @returns {number|undefined} The recorded placement number, or undefined when the module holds no
+     *   recorded placement there.
+     * @public
+     */
+    public placementOf(moduleID: string, endpoint: string): number | undefined;
+    /**
+     * Close a mount's placement: the add is done (it landed, was rejected, or threw), and later
+     * registrations of the id read the mount's recorded number instead of an open one (#2139). Before
+     * the slot goes, the mount's entries are settled on the number it took: the build registered them
+     * with no placement of the mount open, so they carry fresh numbers from the shared counter and
+     * their merge losses were decided against the world as it stood then — not against what had landed
+     * by the time this mount placed. The content lands with the mount that placed it, so each entry
+     * carries the mount's number and loses to what was live below its own landing. Only the entries at
+     * paths under the mount's own endpoint are touched: another mount of the same id keeps its entries
+     * where it placed them.
+     * @param {string} moduleID - The module whose placement closes.
+     * @returns {void}
+     * @public
+     */
+    public endMountPlacement(moduleID: string): void;
+    /**
+     * Settle the open placement's entries on the number it took and decide their losses, leaving it open: a reload
+     * asks this before it places the rebuilt tree, so the placing reads who is live from the record (#2196).
+     * @param {string} moduleID - The module whose placement is open.
+     * @returns {void}
+     * @public
+     */
+    public settleMountPlacement(moduleID: string): void;
+    /**
+     * The entries of a path in the order their content was placed, the one live there last.
+     * @param {string} apiPath - The api path.
+     * @returns {Array<Object>} The entries.
+     * @public
+     */
+    public placementOrder(apiPath: string): Array<Object>;
+    /**
+     * The entry whose function fills a namespace's function slot at `apiPath` (API-RULES Rule 17): the
+     * collision mode decides again among the modules that remain — under `merge` the first that remains,
+     * under `merge-replace` the last — read in placement order, the one list, no order of its own (#533).
+     * `add` and `reload` decide the same rule on their own inputs (an existing slot keeps its function, a
+     * merge-replace takes the incoming one); the removal resolves it again here, and this is the answer
+     * every caller reads.
+     * @param {string} apiPath - The namespace's api path.
+     * @returns {Object|undefined} The entry supplying the slot's function, or undefined when none remains.
+     * @public
+     */
+    public namespaceFunctionEntry(apiPath: string): Object | undefined;
+    /**
+     * What the node at `apiPath` stands on now (#2196): the content of the entry the picker names, and the
+     * function the node answers a call with. The one answer every remove, revert and reload applies.
+     * @param {string} apiPath - The api path.
+     * @param {{moduleID: string, value: *}} [incoming] - Content a rebuild of that module is about to place here, read in
+     *   place of what its entry records.
+     * @returns {{moduleID: string, filePath: (string|null), node: (object|null), content: *, call: *, callFrom: (string|null), placed: Array<Object>}|null} The live
+     *   entry's module and file, the raw node it records (null for a plain value), its content, and the function that
+     *   fills the slot (undefined when none does) with the module it comes from, and every entry in the order it was placed, which is the order the
+     *   node lists its members in; null when nothing owns the path.
+     * @public
+     *
+     * @description
+     * An entry that records the live node itself stands for what the node holds: a node about to take another module's
+     * content pins such entries to theirs first ({@link OwnershipManager#pinLiveEntries}).
+     */
+    public standingAt(apiPath: string, incoming?: {
+        moduleID: string;
+        value: any;
+    }): {
+        moduleID: string;
+        filePath: (string | null);
+        node: (object | null);
+        content: any;
+        call: any;
+        callFrom: (string | null);
+        placed: Array<Object>;
+    } | null;
+    /**
+     * Count one add of a module in on its mount record before its first registration, so the rank is
+     * taken when the add starts: concurrent adds take theirs in the order they start, and the add's own
+     * registrations read the record the number lives on (#2139). The rule in one sentence: adds of one
+     * id that overlap share one number, taken when the first of them starts, and it is given back when
+     * none of them is left and nothing is mounted. The first add of the id makes the record, and it is
+     * the add's taken number the record holds — a number handed in by a caller that took it at its own
+     * entry, or one this takes from the counter when no number was handed in; only the add that makes
+     * the record spends it, so a sibling add's number is skipped. Every add of the id counts itself in
+     * on the same record, so a sibling add's failure cannot take the number the record holds. The
+     * endpoint is recorded by {@link OwnershipManager#setModuleEndpoint} when the mount lands; an add
+     * that gives nothing back counts itself out again (see
+     * {@link OwnershipManager#dropMountRecordIfUnused}), so the number is not kept by the id once no
+     * add of it is under way and nothing is mounted.
+     * @param {string} moduleID - Module identifier.
+     * @param {number} [rank] - The mount rank the add took at its entry; taken from the counter when
+     *   no number was handed in.
+     * @returns {Object|undefined} The record this add counted itself in on, or undefined for a
+     *   malformed id. The caller passes it back to {@link OwnershipManager#dropMountRecordIfUnused},
+     *   which counts the add out on THIS record, not on whatever the map holds by then — a full
+     *   reload during the add replaces this manager, and the replacement's record for the id is not
+     *   one this add counted itself into (#2139).
+     * @public
+     */
+    public armMountRecord(moduleID: string, rank?: number): Object | undefined;
+    /**
+     * Count one add of a module out of its mount record — an add that gave nothing back (it threw, or a
+     * skip/warn collision rejected it outright) as much as one that landed: the record goes when no add
+     * of the id is under way any more and nothing is mounted at it, so the number it took does not stay
+     * with the id beyond the batch (#2139). The add counts itself out on the record
+     * {@link OwnershipManager#armMountRecord} handed back, not on a lookup by id: a full reload during
+     * the add replaced this manager, and a record this add never counted itself into must not go
+     * negative under its count-out (#2139). The record is deleted only when the map still holds it —
+     * the replacement manager's record for the id is a different one, and stays as it is. A record that
+     * existed before the add, or one whose endpoint another mount of the id recorded meanwhile, stays
+     * until its own adds are done and its mounts are gone.
+     * @param {string} moduleID - Module identifier.
+     * @param {Object} [armed] - The record the add counted itself in on, as armMountRecord returned.
+     * @returns {void}
+     * @public
+     */
+    public dropMountRecordIfUnused(moduleID: string, armed?: Object): void;
     /**
      * Record a module's mount endpoint (the apiPath it was loaded/added at).
      * This is the module's ownership root — the subtree it is allowed to write
@@ -282,7 +451,7 @@ export class OwnershipManager extends ComponentBase {
      * @returns {Object|null} Registration entry or null if skipped
      * @public
      */
-    public register({ moduleID, apiPath, value, source, collisionMode, filePath, exportPath, memberExportPaths }: {
+    public register({ moduleID, apiPath, value, source, collisionMode, filePath, exportPath, memberExportPaths, claimPlacement }: {
         moduleID: string;
         apiPath: string;
         value: any;
@@ -294,6 +463,28 @@ export class OwnershipManager extends ComponentBase {
             [x: string]: string[];
         } | null | undefined;
     }): Object | null;
+    /**
+     * The count of the loads of a module's own registrations (#1606): bumped when the module's own registration is
+     * replaced — a reload, a cross-module `replace` taking its entries off the api, or a removal — and never when
+     * another module merges onto its paths. What a getter of the module ran, and what a caller was told about its
+     * unread getters, hold for the load they were decided in: the getter the node holds after the next load has not
+     * run, whatever its predecessor did.
+     * @param {string} moduleID - The module's id.
+     * @returns {number} The load count, 0 before the module's first replacement.
+     * @public
+     *
+     * @example
+     * ownership.moduleLoadCount("module-a"); // 2 after two reloads
+     */
+    public moduleLoadCount(moduleID: string): number;
+    /**
+     * Count one more load of a module's own registrations (#1606), as a reload of it does
+     * (see {@link OwnershipManager#moduleLoadCount}).
+     * @param {string} moduleID - The module's id.
+     * @returns {void}
+     * @public
+     */
+    public noteModuleLoad(moduleID: string): void;
     /**
      * Mark every entry at `apiPath` and below as taken off the api by a cross-module `replace`.
      * @param {string} apiPath - The member the replace removed from the live api; `""` for every path.
@@ -388,8 +579,12 @@ export class OwnershipManager extends ComponentBase {
      * @param {string} apiPath - API path to modify.
      * @param {string|null} [moduleID=null] - Module to remove (defaults to current owner).
      * @returns {{ action: "delete"|"none"|"restore", removedModuleId: string|null,
-     * restoreModuleId: string|null, wasCurrent: (boolean|undefined) }} Action taken for the path; `wasCurrent` says whether the
-     * removed entry was the path's current one.
+     * restoreModuleId: string|null, restoredOwner: ({moduleID: string, value: *, filePath: (string|null)}|null),
+     * wasCurrent: (boolean|undefined) }} Action taken for the path; `wasCurrent` says whether the
+     * removed entry was the path's current one. `restoredOwner` is the entry that was live at the path
+     * just before the removed entry's landing displaced it — the owner the restore takes its impl and
+     * its key order from (the live owner when nothing had landed before the removed entry); `null` when
+     * the path is deleted or nothing is live.
      * @public
      *
      * @description
@@ -403,6 +598,11 @@ export class OwnershipManager extends ComponentBase {
         action: "delete" | "none" | "restore";
         removedModuleId: string | null;
         restoreModuleId: string | null;
+        restoredOwner: ({
+            moduleID: string;
+            value: any;
+            filePath: (string | null);
+        } | null);
         wasCurrent: (boolean | undefined);
     };
     /**
@@ -422,6 +622,18 @@ export class OwnershipManager extends ComponentBase {
      * ownership.removeSubtree("extra"); // "extra.ping" is no longer anyone's
      */
     public removeSubtree(apiPath: string): void;
+    /**
+     * Whether a module's record at `apiPath` holds a function or another value the node there does not stand on now
+     * (#2196): it is put back when what covers it is removed, so the node is not an emptied namespace.
+     * @param {string} apiPath - The node's path.
+     * @param {object|null} live - The raw node there.
+     * @returns {boolean} Whether such a record waits.
+     * @public
+     *
+     * @example
+     * ownership.holdsCovered("plugins.x", node);
+     */
+    public holdsCovered(apiPath: string, live: object | null): boolean;
     /**
      * Drop every module's entries at `apiPath` and below: the namespace left the api because nothing was left in it.
      * @param {string} apiPath - The pruned namespace's path.
@@ -702,7 +914,8 @@ export class OwnershipManager extends ComponentBase {
         isMergeLoss: boolean;
     }>>;
     /**
-     * The module that owned a path in a {@link OwnershipManager#snapshotStacks} snapshot.
+     * The module that owned a path in a {@link OwnershipManager#snapshotStacks} snapshot — the one live
+     * there, by placement (#2139), as getCurrentOwner answers now.
      * @param {Array<{entry: Object, isMergeLoss: boolean}>|undefined} prior - One path's snapshotted stack.
      * @returns {string|undefined} The owning moduleID, or undefined when the path had no stack.
      * @public
@@ -724,7 +937,8 @@ export class OwnershipManager extends ComponentBase {
      * On a path another module owned, that module stays the owner: the entries that were on the stack
      * return to their prior order and merge-loss flags (keeping any value a rebuild refreshed, so a later
      * remove of the owner reverts to the reloaded module's current code), and an entry the rebuild added
-     * goes beneath them. Paths the reloaded modules owned are left as the rebuild registered them.
+     * goes beneath them in the raw stack the restore writes (#2196). Paths the reloaded modules owned are
+     * left as the rebuild registered them.
      */
     public restoreStacks(snapshot: Map<string, Array<{
         entry: Object;
@@ -759,11 +973,18 @@ export type UnregisterResult = {
     removed: string[];
     /**
      * - Entries that were rolled back
-     * to a previous owner; `wasCurrent` says whether the removed module's value was the live one there.
+     * to a previous owner; `wasCurrent` says whether the removed module's value was the live one there, and
+     * `restoredOwner` is the entry that was live there just before the removed entry's landing displaced it —
+     * the owner the restore takes its impl and its key order from.
      */
     rolledBack: Array<{
         apiPath: string;
         restoredTo: string;
+        restoredOwner: ({
+            moduleID: string;
+            value: any;
+            filePath: (string | null);
+        } | null);
         wasCurrent: boolean;
     }>;
 };
