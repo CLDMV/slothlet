@@ -173,6 +173,7 @@ let adoptDefinedAccessor,
 	resolveWrapper,
 	viewAccessor,
 	unwrapSelfView,
+	liveThis,
 	FRAMEWORK_SERIALIZERS,
 	answerNode,
 	accessorGetterOf,
@@ -5514,12 +5515,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			return copy;
 		};
-		// What the view reads through once the run has a tree of its own: a node read before still answers for the
-		// run's tree (phase 4 forwards it there); a namespace only the run wrote is found in that tree by its path.
+		// What the view reads through once the run has a tree of its own: the node of that tree at the path, for the reader
+		// the view was made for. A node read before the run had the tree is the instance's, whose shell would take what the
+		// run fixes on it, so it is never what a question is put to; a namespace only the run wrote is found by its path.
 		const current = () => {
 			// What an outer run's view stands for is that run's, not this run's: once this run has a tree of its own it
 			// reads its own tree at the path (#1277).
-			if (real !== undefined && !(run.forked && WeakMapMethods.has(RUN_OF_VIEW, real))) return real;
+			if (real !== undefined && !(run.forked && WeakMapMethods.has(RUN_OF_VIEW, real))) return liveThis(real);
 			// The run's tree, read as the run's views read it, also when the host calls through the view.
 			return asOwnRun(record, () => {
 				let node = slothlet.boundApi;
@@ -5528,6 +5530,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			});
 		};
 		const forked = () => viewForked() && delegatedRunSink === null;
+		/**
+		 * What a call on the run's own tree runs with: the tree's node for one of the run's views, or for a node of another
+		 * tree. A view of another run reaches the call as it was given: it stands for that run's world.
+		 * @param {*} given - The receiver, or the `new.target`, the caller gave.
+		 * @returns {*} What the call runs with.
+		 */
+		const treeReceiver = (given) => {
+			const of = WeakMapMethods.get(RUN_OF_VIEW, given);
+			if (of === undefined) return liveThis(given);
+			return of === run ? liveThis(WeakMapMethods.get(RUN_VIEW_REALS, given) ?? given) : given;
+		};
 		/**
 		 * The node at the view's path in the run's own tree, read there whatever the view reads through (a node read
 		 * before the run had that tree is the instance's): what a closing through the view closes once the run has a tree
@@ -6907,6 +6920,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		};
 
 		/**
+		 * The value a member has through the view now: read on the run's own tree once it has one, since what the run
+		 * recorded before is not kept up from then on, else as {@link readMember} reads it.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {*} The value.
+		 */
+		const readNow = (prop) => {
+			if (!forked()) return readMember(prop, view);
+			const node = current();
+			return node === null || node === undefined ? undefined : forkedHandOut(prop, Reflect.get(node, prop, node));
+		};
+
+		/**
 		 * The run's view of an object `new` made through the view: the object is a real instance of the class, with the
 		 * class's own prototype, so `instanceof` holds for it everywhere and `Object.getPrototypeOf` reports that
 		 * prototype. A member it does not hold itself is read from the run's view of the class's prototype, so it reads
@@ -7034,8 +7059,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								const instance = privateCallReceiverOf(thisArg);
 								if (instance !== null) return privateCallResult(Reflect.apply(current(), instance, args), instance, thisArg);
 								// A view of another run reaches the method as given: it stands for that run's world, not this run's node.
-								const receiver =
-									WeakMapMethods.get(RUN_OF_VIEW, thisArg) === run ? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg) : thisArg;
+								const receiver = treeReceiver(thisArg);
 								// What the call hands back is held as a call through the view holds it (runResult): an object the
 								// module returned as itself is the run's view of it, read as of the run's start, also once the run
 								// has a tree of its own (#1269) — as the call's own route holds it (see runRoute).
@@ -7067,7 +7091,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							const previousPass = VIEW_PASS;
 							VIEW_PASS = slothlet._borrowers !== 0 && !forked() ? nodeWrapperOf(real) : null;
 							try {
-								if (newTarget !== view) return forwardedTo(node, () => Reflect.construct(node, args, newTarget));
+								if (newTarget !== view)
+									return forwardedTo(node, () => Reflect.construct(node, args, node === real ? newTarget : treeReceiver(newTarget)));
 								return constructedView(
 									node,
 									forwardedTo(node, () => Reflect.construct(node, args))
@@ -7552,8 +7577,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// An array's `length` is fixed on the shell (an array's own is never configurable) and holds the length read.
 							if (arrayView && prop === "length" && fixed) return { __proto__: null, ...fixed, value: Reflect.get(view, "length") };
 							// A member the run fixed writable holds its value as the view reads it now (see fixOnShell).
-							if (fixed && !fixed.configurable && fixed.writable === true && "value" in fixed && !arrayView)
-								return { __proto__: null, ...fixed, value: readMember(prop, view) };
+							if (fixed && !fixed.configurable && fixed.writable === true && "value" in fixed && (!arrayView || forked()))
+								return { __proto__: null, ...fixed, value: readNow(prop) };
 							if (fixed && !fixed.configurable) return fixed;
 							if (!forked()) {
 								const copy = arrayCopy();
@@ -7666,7 +7691,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 										"value" in desc
 											? {
 													__proto__: null,
-													value: readMember(prop, view),
+													value: readNow(prop),
 													writable: desc.writable,
 													enumerable: desc.enumerable,
 													configurable: false
@@ -7683,7 +7708,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								const heldFixed = Reflect.getOwnPropertyDescriptor(shell, prop);
 								if (heldFixed !== undefined && !heldFixed.configurable)
 									return heldFixed.writable === true && "value" in heldFixed
-										? { __proto__: null, ...heldFixed, value: readMember(prop, view) }
+										? { __proto__: null, ...heldFixed, value: readNow(prop) }
 										: heldFixed;
 							}
 							if (!("value" in desc)) {
@@ -7860,14 +7885,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {void}
 		 */
 		const fillShape = (shape) => {
-			const version = snapshotOf();
+			// Once the run has a tree of its own, the tree holds what the run wrote and what it started with.
+			const onTree = forked();
+			const version = onTree ? null : snapshotOf();
 			const gate = real === undefined || real === null ? null : nodeWrapperOf(real);
 			const names = Reflect.ownKeys(view);
 			for (let index = 0; index < names.length; index++) {
 				const name = names[index];
 				if (typeof name !== "string") continue;
 				try {
-					const entry = own(name);
+					const entry = onTree ? undefined : own(name);
 					if (entry !== undefined) {
 						if (entry.op === "delete") {
 							putMember(shape, name, undefined);
@@ -8901,6 +8928,7 @@ export function RunLayer(Base) {
 					FRAMEWORK_MEMBER_NAMES = methods.rules.FRAMEWORK_MEMBER_NAMES;
 					takeRefusedChange = methods.waiting.takeRefusedChange;
 					WAITING_CHAINS = methods.nodes.WAITING_CHAINS;
+					liveThis = methods.nodes.liveThis;
 					isWrapper = methods.brand.isWrapper;
 				});
 			}

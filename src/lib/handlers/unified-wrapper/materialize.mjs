@@ -123,6 +123,7 @@ let trustedRootOwn,
 	registerProxy,
 	captureFile,
 	runTreeHides,
+	runTreeHolds,
 	inRunTree,
 	heldMemberDescriptor,
 	memberUnchanged,
@@ -996,6 +997,7 @@ export function MaterializeLayer(Base) {
 					registerProxy = methods.values.registerProxy;
 					captureFile = methods.run.captureFile;
 					runTreeHides = methods.run.treeHides;
+					runTreeHolds = methods.nodes.runTreeHolds;
 					inRunTree = methods.run.inRunTree;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					memberUnchanged = methods.traps.memberUnchanged;
@@ -1298,10 +1300,7 @@ export function MaterializeLayer(Base) {
 						return own.withheld ? impl : { toJSON: own.value };
 					}
 					if (readMember === null || typeof impl.toJSON === "function" || !inRunTree(wrapper)) return impl;
-					const extractFullImpl_written = filterList(
-						Objects.keys(wrapper),
-						(key) => extractFullImpl_held !== undefined && SetMethods.has(extractFullImpl_held, key)
-					);
+					const extractFullImpl_written = filterList(Objects.keys(wrapper), (key) => runTreeHolds(wrapper, key));
 					const extractFullImpl_kept = filterList(Objects.keys(impl), (key) => !runTreeHides(wrapper, key));
 					const extractFullImpl_instance = Objects.create(Reflect.getPrototypeOf(impl));
 					const extractFullImpl_put = (key, value) =>
@@ -1319,7 +1318,7 @@ export function MaterializeLayer(Base) {
 					};
 					for (let ofIndex = 0; ofIndex < extractFullImpl_kept.length; ofIndex++) {
 						const key = extractFullImpl_kept[ofIndex];
-						if (extractFullImpl_held === undefined || !SetMethods.has(extractFullImpl_held, key)) {
+						if (!runTreeHolds(wrapper, key)) {
 							const cached = hasOwn(wrapper, key) ? resolveWrapper(wrapper[key]) : null;
 							extractFullImpl_put(
 								key,
