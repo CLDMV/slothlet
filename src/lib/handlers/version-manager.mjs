@@ -1241,7 +1241,7 @@ export class VersionManager extends ComponentBase {
 				// A version dispatcher is closed like any api node's structure is: refused, unless the instance was created
 				// with the freeze option on. It stays refused either way (#1071) — the dispatcher answers for every version
 				// at its path and cannot hold a closed object's invariants — but with the option on the refusal is the
-				// engine's own TypeError for `Object.preventExtensions` (the trap answers false, as on next), and with it
+				// engine's own TypeError for `Object.preventExtensions` (the trap answers false), and with it
 				// off the structure's own refusal answers, as closing any node's structure does.
 				refuseStructureClose(manager.slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_DISPATCHER", logicalPath);
 				return false;
