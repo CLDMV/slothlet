@@ -4648,8 +4648,21 @@ export class LiveContextManager {
 	 */
 	runInRunStore(instanceID, runStore, fn) {
 		const flow = this.captureFlow(instanceID);
-		if (!flow || flow.store === runStore || MapMethods.get(this.instances, runStore.instanceID) !== runStore) return fn();
-		return this.runInFlow({ ...flow, instanceID: runStore.instanceID, store: runStore }, fn);
+		if (!flow || flow.store === runStore) return fn();
+		// A run's store is taken out of the instances once its body has settled (#1277), and the views it handed out
+		// are used after that: the store is the run's own still (its instance lives under the parent ID it names), so
+		// it is put back for the call, as a flow a run handed out is (see `reopenFlowStore`). A store this manager
+		// holds under another ID, or one whose instance is gone (a torn run, a shut-down instance), is not run in.
+		const known = MapMethods.get(this.instances, runStore.instanceID) === runStore;
+		const reopened = known ? false : this.#reopenFlowStore(runStore);
+		if (!known && !reopened) return fn();
+		try {
+			return this.runInFlow({ ...flow, instanceID: runStore.instanceID, store: runStore }, fn);
+		} finally {
+			// `runInFlow` reopens the store itself when it can and closes it after; one this call put back it leaves,
+			// so the store goes back out of the instances here, as the run's body leaving took it.
+			if (reopened && MapMethods.get(this.instances, runStore.instanceID) === runStore) this.#closeFlowStore(runStore);
+		}
 	}
 
 	/**
