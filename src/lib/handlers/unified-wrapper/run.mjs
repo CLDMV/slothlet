@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T16:25:07-08:00 (1798244707)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -156,6 +156,7 @@ let trustedRootOwn,
 	holdsDataKind,
 	assertOwnedWrite,
 	assertOwnedWriteAt,
+	refuseFixedAccessorDefinition,
 	enforceCallAtPath,
 	nodeWrapperOf,
 	nodeOpen,
@@ -4760,9 +4761,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// described to (see rootReaderDescriptor), so no reader is handed what another was.
 		const rootAccessor = (prop, described) =>
 			atRoot && described !== undefined && !("value" in described) && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop);
-		// What the shell takes for a member: a root accessor with its halves stood in (see rootStoodInDescriptor), since
-		// every reader of the view is answered what the shell holds once it is fixed there.
-		const shellHeld = (prop, described) => (rootAccessor(prop, described) ? stoodInDescriptor(slothlet, prop, described) : described);
+		// What the shell takes for a member: while the permission system is on, a root accessor with its halves stood in
+		// (see rootStoodInDescriptor), since every reader of the view is answered what the shell holds once it is fixed there.
+		const shellHeld = (prop, described) =>
+			slothlet.handlers?.permissionManager?.isEnabled() && rootAccessor(prop, described)
+				? stoodInDescriptor(slothlet, prop, described)
+				: described;
 		const callable = typeof real === "function";
 		// A view of an array is an array, as the node it reads through is: its target is one.
 		const arrayView = !callable && Arrays.isArray(real);
@@ -5914,13 +5918,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {boolean} Whether it was made.
 		 */
 		const change = (op, prop, payload) => {
-			const apply = (target) =>
-				op === "set"
-					? Reflect.set(target, prop, payload)
-					: op === "define"
-						? // The shell takes a root accessor defined on a closed view with its halves stood in, as it takes one it is filled with.
-							Reflect.defineProperty(target, prop, target === shell ? shellHeld(prop, payload) : payload)
-						: Reflect.deleteProperty(target, prop);
+			const apply = (target) => {
+				if (op === "set") return Reflect.set(target, prop, payload);
+				if (op !== "define") return Reflect.deleteProperty(target, prop);
+				if (target !== shell) return Reflect.defineProperty(target, prop, payload);
+				// A root accessor the shell holds is fixed there only where the root would take the same definition, decided
+				// before the shell is written. A member it does not hold is one a closed shell cannot take.
+				if (atRoot && Reflect.getOwnPropertyDescriptor(shell, prop) !== undefined && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop))
+					refuseFixedAccessorDefinition(slothlet, prop, payload, shell);
+				// The shell takes a root accessor defined on a closed view with its halves stood in, as it takes one it is filled with.
+				return Reflect.defineProperty(target, prop, shellHeld(prop, payload));
+			};
 			// The host's change through a view of a key the run borrows (#936) reaches the instance, as the host's change
 			// through api does, and is kept by the run too, as hostChange mirrors it into a tree the run owns. A refusal by
 			// the instance is the run's too.
@@ -8343,6 +8351,7 @@ export function RunLayer(Base) {
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
+					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
 					enforceCallAtPath = methods.rules.enforceCallAtPath;
 					readOnBehalf = methods.read.onBehalf;
 					gateDecision = methods.read.gateDecision;

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:53:14-08:00 (1798239194)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2804,12 +2804,15 @@ function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 /**
  * Refuse, while the permission system is on, a definition that names a getter or a setter and fixes a root accessor
  * non-configurable (no `configurable` in the definition is `false` for a member that does not exist yet, and the held
- * one for one that does): the host may not fix an accessor in one step (#1793). Everything is defined as asked while the
+ * one for one that does): the host may not fix an accessor in one step (#1793). The one decision for the root itself and
+ * for a run's view of it closed to new members. Everything is defined as asked while the
  * system is off or disabled, during a build, and for the framework's own writes; so is a seal or a freeze (which names
  * no half), a definition that names `configurable: false` alone (what it leaves is answered where the description is),
  * and a member the invariants already bind, whose redefinition is the engine's to judge.
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The member defined at the root.
+ * @param {PropertyDescriptor} descriptor - The definition.
+ * @param {object|Function} holder - What the definition lands on, holding the member as it is now.
  * @returns {void}
  * @throws {SlothletTypeError} `PERMISSION_MEMBER_FIXED_ACCESSOR` (a `TypeError`) when the definition is refused.
  * @private
@@ -2820,9 +2823,15 @@ function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
  * Object.defineProperty(api, "acc", { get, set, configurable: true });   // defined
  * Object.defineProperty(api, "acc", { configurable: false });            // an existing accessor: fixed
  */
-function refuseFixedAccessorDefinition(slothlet, prop) {
+function refuseFixedAccessorDefinition(slothlet, prop, descriptor, holder) {
+	if (descriptor.get === undefined && descriptor.set === undefined) return;
 	if (!slothlet.handlers?.permissionManager?.isEnabled()) return;
 	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	// A member the invariants already bind is the engine's to judge. Omitted `configurable` is `false` for a member that
+	// does not exist yet, and the held one for one that does.
+	const held = Reflect.getOwnPropertyDescriptor(holder, prop);
+	if (held !== undefined && held.configurable !== true) return;
+	if ("configurable" in descriptor ? descriptor.configurable : held !== undefined) return;
 	// A definition the object cannot take: thrown as the language's `TypeError`, coded and translated.
 	const refusal = new slothlet.SlothletError("PERMISSION_MEMBER_FIXED_ACCESSOR", { path: segmentsOf(String(prop)) });
 	throw SlothletTypeError.from(refusal);

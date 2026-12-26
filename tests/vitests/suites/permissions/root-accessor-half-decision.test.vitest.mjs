@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -90,6 +90,38 @@ describe.each(getMatrixConfigs({}))("a root accessor's half answers by its reade
 		for (const rule of rules) api.slothlet.permissions.rules.add(rule);
 		return api;
 	}
+
+	it("permissions off: a run's view closed to new members takes a fixed accessor, as in plain JavaScript (#1921)", async () => {
+		api = await slothlet({ base: BASE, silent: true, ...config, permissions: { mode: "off" } });
+		Object.defineProperty(api, "acc", bothHalves);
+		await api.slothlet.context.run.self({}, (view) => {
+			Object.preventExtensions(view);
+			expect(() => Object.defineProperty(view, "acc", { get: g, set: s, configurable: false })).not.toThrow();
+			expect(Object.getOwnPropertyDescriptor(view, "acc").configurable).toBe(false);
+		});
+	});
+
+	it("permissions on: a run's view closed to new members refuses the one-step fix and keeps nothing of it (#1793)", async () => {
+		api = await slothlet({ base: BASE, silent: true, ...config, permissions: { policy: "deny", rules: allowReader } });
+		Object.defineProperty(api, "acc", bothHalves);
+		await api.slothlet.context.run.self({}, (view) => {
+			Object.preventExtensions(view);
+			const before = Object.getOwnPropertyDescriptor(view, "acc");
+			let thrown = null;
+			try {
+				Object.defineProperty(view, "acc", { get: () => "NG", set: s, configurable: false });
+			} catch (error) {
+				thrown = error;
+			}
+			expect(thrown?.code).toBe("PERMISSION_MEMBER_FIXED_ACCESSOR");
+			expect(thrown).toBeInstanceOf(TypeError);
+			const after = Object.getOwnPropertyDescriptor(view, "acc");
+			expect(after.configurable).toBe(true);
+			expect(after.get).toBe(before.get);
+			expect(after.set).toBe(before.set);
+			expect(after.get()).toBe("G");
+		});
+	});
 
 	describe("a run hands a refused reader only what it may run (#1921)", () => {
 		it("in one full run, the reader that describes after another module is refused the halves", async () => {
