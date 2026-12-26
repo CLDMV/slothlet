@@ -202,6 +202,14 @@ export class Config extends ComponentBase {
      */
     public normalizeMutations(mutations: Object): Object;
     /**
+     * Validate the `api.mutations.freeze` option.
+     * @param {*} freeze - The option as given.
+     * @returns {boolean} True only for `true`; false for `false`, `undefined` and `null`.
+     * @throws {SlothletError} INVALID_CONFIG for any other value.
+     * @private
+     */
+    private normalizeMutationsFreeze;
+    /**
      * Normalize debug configuration
      * @param {boolean|Object} debug - Debug flag or object with targeted flags
      * @returns {Object} Normalized debug object with all flags
