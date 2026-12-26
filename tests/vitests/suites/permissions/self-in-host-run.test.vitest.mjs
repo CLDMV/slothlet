@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T21:00:05-08:00 (1797656405)
+ *	@Last modified time: 2026-12-20T10:46:42-08:00 (1797792402)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -355,10 +355,7 @@ describe.each(
 		}
 	});
 
-	// In a run() or a full scope() a write to a read-only member throws for no value at all yet, the run keeping its own record of
-	// the tree (#1493): those cells stay red until that is fixed, and fail the run once they pass.
-	const readOnly = where === "a run()" || where === "a full scope()" ? it.fails : it;
-	readOnly("throws when the member is read-only, as an assignment of its own value to one does on an object", async () => {
+	it("throws when the member is read-only, as an assignment of its own value to one does on an object", async () => {
 		const api = await make();
 		try {
 			await api.r.act.putBack();
