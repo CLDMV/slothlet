@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T23:33:14-08:00 (1798270394)
+ *	@Last modified time: 2026-12-26T01:55:23-08:00 (1798278923)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -191,5 +191,46 @@ describe.each(CONFIGS)("a deny on the way round when the api root is callable ($
 		expect(await api.reader.other()).toEqual(DENIED);
 		expect(await api.reader.plain()).toBe("s");
 		expect(await api.reader.open()).toBe("o");
+	});
+
+	it("decides a deny on a name the object's own path lets a shallower allow cover", async () => {
+		// The allow covers one segment beneath the object, so it wins at the object's own path and loses beneath the
+		// member: the deny on the name must refuse there whatever order the rules stand in, and with a condition on it.
+		const rules = (flip, condition) => [
+			condition
+				? { caller: "reader.**", target: "**.secret:read", effect: "deny", condition: () => true }
+				: { caller: "reader.**", target: "**.secret:read", effect: "deny" },
+			{ caller: "reader.**", target: "things.x.conn.*:read", effect: "allow" }
+		];
+		const boot = async (flip, condition) => {
+			await api?.shutdown?.();
+			api = await slothlet({
+				base: resolve("api_tests/api_test_2180_callable_root_deny/api"),
+				mode,
+				runtime,
+				silent: true,
+				permissions: { mode: "on", policy: "allow", rules: rules(flip, condition) }
+			});
+			await api.things;
+			await api.reader;
+		};
+		await boot(false, false);
+		expect(await api.reader.plain()).toBe("s");
+		expect(await api.reader.other()).toEqual(DENIED);
+		expect(await api.reader.secret()).toEqual(DENIED);
+		expect(await api.reader.up()).toEqual(DENIED);
+		// The refused name is left out of the member's listing, and its descriptor answers as no descriptor does.
+		expect(await api.reader.keysSelf()).not.toContain("secret");
+		expect(await api.reader.descSecret()).toBe("undef");
+		await boot(true, false);
+		expect(await api.reader.plain()).toBe("s");
+		expect(await api.reader.other()).toEqual(DENIED);
+		expect(await api.reader.secret()).toEqual(DENIED);
+		expect(await api.reader.up()).toEqual(DENIED);
+		await boot(false, true);
+		expect(await api.reader.plain()).toBe("s");
+		expect(await api.reader.other()).toEqual(DENIED);
+		expect(await api.reader.secret()).toEqual(DENIED);
+		expect(await api.reader.up()).toEqual(DENIED);
 	});
 });

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-26T02:46:21-08:00 (1798281981)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1523,6 +1523,29 @@ function enforceWayWrite(record, prop) {
 }
 
 /**
+ * The member names a node's target holds itself, and which of them holds an object, a class instance, an array or a
+ * function, beneath which a read can reach further. Read from the target's own descriptors, so no getter runs; an
+ * accessor counts as reaching further, since what it answers is not known here.
+ * @param {object} node - The node.
+ * @returns {{names: string[], branches: string[]}} The names, and the ones a read can reach beneath.
+ * @private
+ */
+function ownMembersOf(node) {
+	const impl = node.____slothletInternal.impl;
+	const held = Objects.keys(impl);
+	const names = [];
+	const branches = [];
+	for (let i = 0; i < held.length; i++) {
+		listPush(names, held[i]);
+		const desc = Objects.getOwnPropertyDescriptor(impl, held[i]);
+		const value = desc !== undefined && "value" in desc ? desc.value : undefined;
+		if (desc === undefined || !("value" in desc) || (value !== null && (typeof value === "object" || typeof value === "function")))
+			listPush(branches, held[i]);
+	}
+	return { names, branches };
+}
+
+/**
  * What a read of a member that leads back to the node holding it, or to a node above it, hands out: the node, or, for
  * a reader the rules could refuse something there that they allow at the node's own path, the node standing at the
  * member's path ({@link wayRoundNode}). A member the object holds fixed can answer nothing but the node: it is refused
@@ -1548,7 +1571,10 @@ function wayRoundMember(holder, prop, node, plain, callerOverride, kept = null, 
 	if (decision.verdict !== "enforce") return plain;
 	const file = node.____slothletInternal.filePath ?? null;
 	const { dataMember } = dataReadOptions(node.____slothlet);
-	const read = { dataMember, context: decision.ctx?.context ?? null, fixed };
+	// A member the object holds fixed is refused only for one of the object's actual names, so the read carries them:
+	// the names the object holds, and which of them holds an object, a class instance, an array or a function, beneath
+	// which a read can reach further.
+	const read = { dataMember, context: decision.ctx?.context ?? null, fixed, members: fixed ? ownMembersOf(node) : undefined };
 	const callers = concatLists([decision.callerWrapper], decision.ceilings);
 	for (let i = 0; i < callers.length; i++) {
 		const internal = callers[i].____slothletInternal;
