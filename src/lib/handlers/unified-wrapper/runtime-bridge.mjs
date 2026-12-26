@@ -7,8 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:53:14-08:00 (1798239194)
-||||||| parent of 2efaf6113 (fix: the plain toJSON asks the gating again when it runs (#1994))
+ *	@Last modified time: 2026-12-25T23:56:25-08:00 (1798271785)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -88,6 +87,7 @@ let trustedRootOwn,
 	isRefusal,
 	SNAPSHOT_OMIT,
 	resultViews,
+	moduleProxyShapeEntry,
 	rootGate,
 	WALK_SHAPES;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
@@ -135,8 +135,8 @@ const FRAMEWORK_SELF_ROOTS = setFrom(["slothlet", "shutdown", "destroy"]);
  *   decides a getter. Each node's keys are its own: a nested node's getters are decided at the nested node's view,
  *   never at the root's, and a name a nested getter shares with a top-level data member stays data at the top.
  * @param {string} [path=""] - The api path the node's data stands at, its members named under.
- * @param {Map<object, {path: string, keys: string[]}>|null} [marks=null] - The nested nodes holding getters, by the
- *   node with the api path the node's data stands at, added to when given (the root's own keys travel in `code`).
+ * @param {Map<object, {path: string, code: Set<string>, proxy: boolean}>|null} [marks=null] - What the data of each
+ *   nested node stands for, by that data, added to when given (the root's own keys travel in `code`).
  * @returns {*} The data, or {@link SNAPSHOT_OMIT}.
  * @private
  */
@@ -185,6 +185,7 @@ function jsonSnapshot(value, key, stack, skipToJSON = false, code = null, path =
 				}
 				listPush(out, element === SNAPSHOT_OMIT ? null : element);
 			}
+			if (marks !== null && path !== "") MapMethods.set(marks, out, moduleProxyShapeEntry(path, setFrom([]), value));
 			return out;
 		}
 		const out = {};
@@ -196,14 +197,18 @@ function jsonSnapshot(value, key, stack, skipToJSON = false, code = null, path =
 				const descriptor = Reflect.getOwnPropertyDescriptor(value, name);
 				if (!descriptor?.enumerable) continue;
 				if (code !== null && typeof descriptor.get === "function") listPush(code, name);
-				member = jsonSnapshot(value[name], name, stack, false, code !== null ? [] : null, path === "" ? name : `${path}.${name}`, marks);
+				const got = value[name];
+				member = jsonSnapshot(got, name, stack, false, code !== null ? [] : null, path === "" ? name : `${path}.${name}`, marks);
 			} catch (error) {
 				if (!isRefusal(error)) throw error;
 				continue;
 			}
 			if (member !== SNAPSHOT_OMIT) out[name] = member;
 		}
-		if (code !== null && code.length !== 0 && marks !== null && path !== "") MapMethods.set(marks, out, { path, keys: code });
+		// What the data stands for travels with it, in the record every walk's shape carries.
+		if (code !== null && marks !== null && path !== "") {
+			MapMethods.set(marks, out, moduleProxyShapeEntry(path, setFrom(code), value));
+		}
 		return out;
 	} finally {
 		ArrayMethods.pop(stack);
@@ -241,9 +246,7 @@ function selfToJSON(key) {
 	if (!readGatingOn(gates)) return data;
 	WeakMapMethods.set(WALK_SHAPES, data, { path: "", code: setFrom(code) });
 	for (const ofEntry of mapEntries(marks)) {
-		const node = ofEntry[0],
-			marked = ofEntry[1];
-		WeakMapMethods.set(WALK_SHAPES, node, { path: marked.path, code: setFrom(marked.keys) });
+		WeakMapMethods.set(WALK_SHAPES, ofEntry[0], ofEntry[1]);
 	}
 	return resultViews(rootGate(slothlet), data, "", [undefined], null, true);
 }
@@ -788,6 +791,7 @@ export function RuntimeBridgeLayer(Base) {
 					isRefusal = methods.is.refusal;
 					SNAPSHOT_OMIT = methods.values.SNAPSHOT_OMIT;
 					resultViews = methods.given.results;
+					moduleProxyShapeEntry = methods.is.moduleProxyShapeEntry;
 					rootGate = methods.root.gate;
 					WALK_SHAPES = methods.given.walkShapes;
 				});
