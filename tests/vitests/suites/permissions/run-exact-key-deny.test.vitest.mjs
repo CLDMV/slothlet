@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T07:48:07-08:00 (1797954487)
+ *	@Last modified time: 2026-12-25T19:36:02-08:00 (1798256162)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,8 @@ import slothlet from "@cldmv/slothlet";
 const FIXTURE = path.resolve(import.meta.dirname, "../../../../api_tests/api_test_run_exact_key_deny");
 const BASE = path.join(FIXTURE, "api");
 const EXT = path.join(FIXTURE, "mods", "ext");
+const ANSWER_TWIN = path.resolve(import.meta.dirname, "../../../../api_tests/api_test_getter_answer_twin");
+const DATA_TWIN = path.resolve(import.meta.dirname, "../../../../api_tests/api_test_getter_data_twin");
 
 const CONFIGS = [];
 for (const tree of [false, true]) {
@@ -377,5 +379,53 @@ describe.each(CONFIGS)("a deny on the exact path of an object a run stored — $
 			return [await view.other.read("mod.secret.k"), await view.other.read("mod.secret.deep.x"), await view.other.list("mod.secret")];
 		});
 		expect(seen).toEqual([1, 1, ["k", "deep"]]);
+	});
+
+	/**
+	 * Load the getter-answer twin's fixture with no rules, the getter's answer left to the module to keep and change.
+	 * @param {{mode: string, runtime: string}} setup - The mode and runtime of the row.
+	 * @returns {Promise<object>} The composed api.
+	 */
+	async function loadAnswerTwin({ mode, runtime }) {
+		const api = await slothlet({ base: path.join(ANSWER_TWIN, "base"), mode, runtime, silent: true });
+		await api.slothlet.api.add("ns", path.join(ANSWER_TWIN, "ns"), { id: "ns" });
+		await api.slothlet.api.add("user", path.join(ANSWER_TWIN, "user"), { id: "user" });
+		await api.user.reset();
+		return api;
+	}
+
+	it("an exact deny on a getter's path stops covering what it answered once the getter answers a primitive", async () => {
+		api = await loadAnswerTwin({ mode, runtime });
+		expect(await api.user.keepSwing()).toBe("value");
+		expect(await api.user.swingToPrimitive()).toBe("text");
+		api.slothlet.permissions.rules.add({ caller: "user.**", target: "ns.swing", effect: "deny" });
+		// The object the module kept is no longer what the path holds: the read through it is no longer denied.
+		expect(await api.user.readKept()).toEqual({ value: "value" });
+	});
+
+	/**
+	 * Load the getter-data twin's fixture under one deny for `user`.
+	 * @param {{mode: string, runtime: string}} setup - The mode and runtime of the row.
+	 * @param {string} target - The path the deny is for.
+	 * @returns {Promise<object>} The composed api.
+	 */
+	async function loadDataTwin({ mode, runtime }, target) {
+		const api = await slothlet({
+			base: path.join(DATA_TWIN, "base"),
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", rules: [{ caller: "user.**", target, effect: "deny" }] }
+		});
+		await api.slothlet.api.add("ns", path.join(DATA_TWIN, "ns"), { id: "ns" });
+		await api.slothlet.api.add("user", path.join(DATA_TWIN, "user"), { id: "user" });
+		return api;
+	}
+
+	it("an exact deny on a nested object below a data member does not cover what the data holds", async () => {
+		api = await loadDataTwin({ mode, runtime }, "ns.dProxy.inner");
+		const seen = await api.slothlet.context.scope({ context: {}, isolation: "full", fn: () => api.user.probe("Proxy", "d") });
+		// A data member that is terminal data holds no members the rule at an inner path covers, in a run as outside one.
+		expect(seen.readInnerT).toEqual({ value: "deep" });
 	});
 });

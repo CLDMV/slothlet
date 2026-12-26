@@ -1673,6 +1673,48 @@ function answerNodesBelow(wrapper, found = new Set()) {
 }
 
 /**
+ * Whether the instance's api holds a member at the path at all — a descriptor of any kind on the members the path walks
+ * through, as any read of it resolves. Walked like {@link nodeAtPath} walks, but an accessor counts too: the member the
+ * path names is the instance's to decide, and past one the read resolves through the node its answer stands for. A
+ * member a node has not made a wrapper for yet is read out of the node's own data. Where the instance holds the member,
+ * its own decision decides the path, as it does for any read without the node the run read on; the decision for what a
+ * run stored only covers what the instance holds nothing for (#1807).
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The path.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function instanceHoldsMemberAt(slothlet, apiPath) {
+	let current = slothlet?.api;
+	try {
+		for (let ofIndex = 0, ofList = splitText(String(apiPath), "."); ofIndex < ofList.length; ofIndex++) {
+			const segment = ofList[ofIndex];
+			const holder = resolveWrapper(current) ?? current;
+			if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return false;
+			const descriptor = Reflect.getOwnPropertyDescriptor(holder, segment);
+			if (descriptor === undefined) {
+				// A member of the node's own data stands below it before the node has made a wrapper for it.
+				const impl = holder.____slothletInternal?.impl;
+				const held =
+					impl !== null && (typeof impl === "object" || typeof impl === "function")
+						? Reflect.getOwnPropertyDescriptor(impl, segment)
+						: undefined;
+				if (held === undefined) return false;
+				if (ofIndex === ofList.length - 1 || !("value" in held)) return true;
+				current = held.value;
+				continue;
+			}
+			if (ofIndex === ofList.length - 1 || !("value" in descriptor)) return true;
+			current = descriptor.value;
+		}
+	} catch {
+		// A tree that refuses to be read holds nothing to decide by.
+		return false;
+	}
+	return true;
+}
+
+/**
  * Whether the path is an object member of a module's data: the node standing there is one (see {@link isDataMemberNode}),
  * or it lies beneath an object the host assigned to the api after it was built, whatever flags its own construction
  * left on it, or no node stands there yet (a member of assigned data is built when it is first read).
@@ -1685,7 +1727,8 @@ function answerNodesBelow(wrapper, found = new Set()) {
 function isDataMemberAt(slothlet, apiPath, readOn = null) {
 	// The node the read is made on only adds to what the instance's api answers: the instance holds no node for an object a
 	// run stored (#1807), and where this node does not say the path is data the instance decides as it does for any read.
-	if (readOn !== null) {
+	// What the instance's api does hold a member for, it decides itself, as it does for any read without the node.
+	if (readOn !== null && !instanceHoldsMemberAt(slothlet, apiPath)) {
 		const at = String(readOn.____slothletInternal.apiPath ?? "");
 		if (at !== "") {
 			if (apiPath === at) {
