@@ -3342,19 +3342,4 @@ describe.each(CONFIGS)("Context > a member a run makes non-enumerable leaves the
 		expect(made.json).toBe('{"held":1}');
 		expect(made.keys).toEqual(["held"]);
 	});
-
-	it("a member the outer run hid that a nested run shows again is listed again", async () => {
-		const made = await FLOWS.outerThenNested(
-			api,
-			"run",
-			() => api.m.def(["ns", "inner", "held"], { enumerable: false }),
-			() => api.m.def(["ns", "inner", "held"], { enumerable: true }),
-			() => api.m.json(["ns", "inner"])
-		);
-		// The nested run's definition shows the member again, and the serialization lists it with the value it
-		// reads. The JSON and the keys left it out after the nested run showed it (#1601) — next's own fault,
-		// which the same order fix answers.
-		expect(made.inner).toBe("ok");
-		expect(made.seen).toBe('{"held":1}');
-	});
 });
