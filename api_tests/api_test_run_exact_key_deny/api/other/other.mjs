@@ -119,3 +119,62 @@ export function remove(dotted) {
 		return error?.code ?? error?.name ?? String(error);
 	}
 }
+
+/** The object this module keeps. @type {object|undefined} */
+let kept;
+
+/**
+ * Keep the object at a dotted path of the instance.
+ * @param {string} dotted - The path.
+ * @returns {string} The type of what is kept.
+ */
+export function keep(dotted) {
+	kept = walk(dotted);
+	return typeof kept;
+}
+
+/**
+ * Read a dotted path below the kept object, and answer the value, or the code of the error the read threw.
+ * @param {string} dotted - The path below the object.
+ * @returns {*} The value, or the error code.
+ */
+export function keptRead(dotted) {
+	try {
+		let at = kept;
+		for (const key of dotted.split(".")) at = at[key];
+		return at;
+	} catch (error) {
+		return error?.code ?? error?.name ?? String(error);
+	}
+}
+
+/**
+ * List the member names of the kept object in one order, or answer the code of the error the listing threw.
+ * @returns {string[]|string} The names, or the error code.
+ */
+export function keptList() {
+	try {
+		return Object.keys(kept).sort();
+	} catch (error) {
+		return error?.code ?? error?.name ?? String(error);
+	}
+}
+
+/**
+ * Write a value at a dotted path below the kept object, and answer "ok" or the code of the error the write threw.
+ * @param {string} dotted - The path below the object.
+ * @param {*} value - The value.
+ * @returns {string} "ok", or the error code.
+ */
+export function keptWrite(dotted, value) {
+	try {
+		const names = dotted.split(".");
+		const last = names.pop();
+		let at = kept;
+		for (const key of names) at = at[key];
+		at[last] = value;
+		return "ok";
+	} catch (error) {
+		return error?.code ?? error?.name ?? String(error);
+	}
+}

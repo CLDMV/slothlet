@@ -26,6 +26,7 @@ import slothlet from "@cldmv/slothlet";
 const FIXTURE = path.resolve(import.meta.dirname, "../../../../api_tests/api_test_run_exact_key_deny");
 const BASE = path.join(FIXTURE, "api");
 const EXT = path.join(FIXTURE, "mods", "ext");
+const HOLDER = path.join(FIXTURE, "mods", "holder");
 const ANSWER_TWIN = path.resolve(import.meta.dirname, "../../../../api_tests/api_test_getter_answer_twin");
 const DATA_TWIN = path.resolve(import.meta.dirname, "../../../../api_tests/api_test_getter_data_twin");
 
@@ -427,5 +428,203 @@ describe.each(CONFIGS)("a deny on the exact path of an object a run stored — $
 		const seen = await api.slothlet.context.scope({ context: {}, isolation: "full", fn: () => api.user.probe("Proxy", "d") });
 		// A data member that is terminal data holds no members the rule at an inner path covers, in a run as outside one.
 		expect(seen.readInnerT).toEqual({ value: "deep" });
+	});
+});
+
+const KEPT_VALUE = () => ({ k: 1, deep: { x: 1 } });
+
+/** How the object a module keeps gets its holder, and how the holder is then taken off the api. */
+const HOLDERS = {
+	"a folder of an added module, deleted": ["ex", (root) => delete root.ex],
+	"a file of an added module, deleted": ["ex.ext2", (root) => delete root.ex],
+	"a folder of an added module, removed by id": ["ex", (_root, api) => api.slothlet.api.remove("holder")],
+	"a folder of an added module, removed by path": ["ex", (_root, api) => api.slothlet.api.remove("ex")],
+	"a file of an added module, removed by path": ["ex.ext2", (_root, api) => api.slothlet.api.remove("ex")],
+	"a base folder, deleted": ["mod", (root) => delete root.mod, "mod.box"],
+	"a base folder, removed by path": ["mod", (_root, api) => api.slothlet.api.remove("mod"), "mod.box"]
+};
+
+/** Where the store, the removal and the reads are made. */
+const PLACES = ["outside a run", "read in a run", "wholly in a run"];
+
+describe.each([
+	{ mode: "eager", runtime: "async" },
+	{ mode: "lazy", runtime: "async" },
+	{ mode: "eager", runtime: "live" },
+	{ mode: "lazy", runtime: "live" }
+])("a kept object whose holder is gone — $mode / $runtime", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		api = null;
+	});
+
+	/**
+	 * Load the fixture under one deny for the caller `other`, with the holder module added and every file loaded.
+	 * @param {string|null} target - The target the deny is for, or null for no rule.
+	 * @returns {Promise<void>}
+	 */
+	async function load(target) {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		const rules = target === null ? [] : [{ caller: "other.**", target, effect: "deny" }];
+		api = await slothlet({
+			base: BASE,
+			mode,
+			runtime,
+			silent: true,
+			scope: { isolation: "full" },
+			permissions: { mode: "on", policy: "allow", rules }
+		});
+		await api.slothlet.api.add("ex", HOLDER, { id: "holder" });
+		await api.ex.ext2.hi();
+		await api.mod.ready();
+		await api.data.ready();
+		await api.other.read("mod.ready");
+	}
+
+	/**
+	 * What `other` makes of the object it keeps.
+	 * @param {object} reader - The api, or a run's view, whose `other` is asked.
+	 * @param {string} below - The object below the kept one that is asked too.
+	 * @returns {Promise<object>} The answers by name.
+	 */
+	async function askKept(reader, below = "deep") {
+		return {
+			read: await reader.other.keptRead("k"),
+			deeper: await reader.other.keptRead(`${below}.x`),
+			list: await reader.other.keptList(),
+			write: await reader.other.keptWrite("k", 2),
+			writeDeeper: await reader.other.keptWrite(`${below}.x`, 2),
+			after: await reader.other.keptRead("k")
+		};
+	}
+
+	/**
+	 * Store an object, have `other` keep it, take its holder off the api and ask about the kept object.
+	 * @param {string|null} target - The target the deny is for, or null for no rule.
+	 * @param {string} name - The holder, a key of {@link HOLDERS}.
+	 * @param {string} place - One of {@link PLACES}.
+	 * @returns {Promise<object>} The answers by name.
+	 */
+	async function scenario(target, name, place) {
+		const [, take, at = "ex.ext2.box"] = HOLDERS[name];
+		await load(target);
+		const act = async (root) => {
+			const parts = at.split(".");
+			const last = parts.pop();
+			let holder = root;
+			for (const part of parts) holder = holder[part];
+			holder[last] = KEPT_VALUE();
+			await root.other.keep(at);
+			await take(root, api);
+		};
+		if (place === "wholly in a run") {
+			return api.slothlet.context.run.self({}, async (view) => {
+				await act(view);
+				return askKept(view);
+			});
+		}
+		await act(api);
+		if (place === "read in a run") return api.slothlet.context.run.self({}, async (view) => askKept(view));
+		return askKept(api);
+	}
+
+	describe.each(Object.keys(HOLDERS))("%s", (name) => {
+		it.each(PLACES)("an exact deny on its path does not cover the kept object, %s", async (place) => {
+			const [target] = HOLDERS[name];
+			const denied = await scenario(target, name, place);
+			expect(denied).toEqual(await scenario(null, name, place));
+		});
+	});
+
+	it("the kept object of a deleted folder is read, listed and written", async () => {
+		expect(await scenario("ex", "a folder of an added module, deleted", "outside a run")).toEqual({
+			read: 1,
+			deeper: 1,
+			list: ["deep", "k"],
+			write: "ok",
+			writeDeeper: "ok",
+			after: 2
+		});
+	});
+
+	/** Objects of data, and what `other` keeps of them: the deny names an object of data that is then removed. */
+	const DATA = {
+		"an assigned object, a member kept": [
+			"mod.secret",
+			"mod.secret.inner",
+			(root) => (root.mod.secret = { inner: { k: 1, deep: { x: 1 } } })
+		],
+		"an object assigned inside an assigned object": [
+			"mod.secret",
+			"mod.secret.a.inner",
+			(root) => {
+				root.mod.secret = { a: {} };
+				root.mod.secret.a.inner = { k: 1, deep: { x: 1 } };
+			}
+		],
+		"an object assigned inside an exported object": [
+			"data.config",
+			"data.config.extra.inner",
+			(root) => (root.data.config.extra = { inner: { k: 1, deep: { x: 1 } } })
+		]
+	};
+
+	describe.each(Object.entries(DATA))("%s", (_name, [target, at, store]) => {
+		it.each(["outside a run", "read in a run"])("an exact deny on the removed object's path still covers it, %s", async (place) => {
+			await load(target);
+			store(api);
+			await api.other.keep(at);
+			const parts = target.split(".");
+			delete api[parts[0]][parts[1]];
+			const seen = place === "read in a run" ? await api.slothlet.context.run.self({}, async (view) => askKept(view)) : await askKept(api);
+			expect(seen).toEqual({
+				read: "PERMISSION_DENIED",
+				deeper: "PERMISSION_DENIED",
+				list: [],
+				write: "PERMISSION_DENIED",
+				writeDeeper: "PERMISSION_DENIED",
+				after: "PERMISSION_DENIED"
+			});
+		});
+	});
+
+	it("an exact deny on the file above an exported object does not cover what was stored in it", async () => {
+		const run = async (target) => {
+			await load(target);
+			api.data.config.extra = { inner: { k: 1, deep: { x: 1 } } };
+			await api.other.keep("data.config.extra.inner");
+			delete api.data;
+			return askKept(api);
+		};
+		const denied = await run("data");
+		expect(denied).toEqual(await run(null));
+	});
+
+	/**
+	 * How often a module Proxy's descriptor trap runs while `other` reads, lists and writes below the Proxy.
+	 * @param {string} target - The target the deny is for.
+	 * @returns {Promise<{runs: number, answers: Array<*>}>} The runs and the answers.
+	 */
+	async function trapRuns(target) {
+		await load(target);
+		await api.trapped.traps();
+		const before = await api.trapped.traps();
+		const answers = [
+			await api.other.list("trapped.dProxy"),
+			await api.other.list("trapped.dProxy.inner"),
+			await api.other.read("trapped.dProxy.inner.k"),
+			await api.other.list("trapped.dProxy.inner.nested"),
+			await api.other.write("trapped.dProxy.inner.nested.z", 2),
+			await api.other.read("trapped.dProxy.inner.nested.z")
+		];
+		return { runs: (await api.trapped.traps()) - before, answers };
+	}
+
+	it("a deny below a module's Proxy runs its descriptor trap no more often than a deny elsewhere", async () => {
+		const unrelated = await trapRuns("mod.nothing");
+		const below = await trapRuns("trapped.dProxy.inner");
+		expect(below).toEqual(unrelated);
 	});
 });
