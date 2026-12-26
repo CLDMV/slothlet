@@ -351,7 +351,7 @@ inner[0]; // "a"
 
 ## Reference Preservation
 
-**A reference held across a lazy reload is the node again.** A reload puts each node it rebuilds back to unloaded in place: the same node, with nothing loaded. A reference taken before the reload is the node a read after it gives (`kept === api.ns.a`), and it answers from the new file once its folder has loaded. A load of the old file that ends after the reload is dropped, and an await started before the reload settles on the new load. A node nobody holds any more is released.
+**A reference held across a lazy reload is the node again.** A reload puts each node it rebuilds back to unloaded in place: the same node, with nothing loaded. A reference taken before the reload is the node a read after it gives (`kept === api.ns.a`), and it answers from the new file once its folder has loaded. A load of the old file that ends after the reload is dropped, and an await started before the reload settles on the new load.
 
 **A node whose kind changes gets a new reference.** When the new file gives a node another kind than the old one (an object becomes an array or a function, a function becomes an object or an array), its old proxy cannot take the new value, because a proxy's kind is fixed when it is created. `api.<path>` then gets a new proxy, as a first load builds it. A reference taken before the reload keeps forwarding to the node, so reads, writes and calls through it still reach the new value, but it is no longer `===` the node and keeps the `typeof` it had. Re-read `api.<path>` after a reload that changes a node's kind.
 
