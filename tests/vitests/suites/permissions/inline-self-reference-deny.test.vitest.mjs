@@ -420,8 +420,8 @@ describe.each(
 
 /**
  * The ways an object is given to an inline add as its default export: the path it is mounted at, the export map, and the
- * shapes each way takes. Under `syn` the members sit at `syn.x`, where the reader reads them; mounted at `syn.x`, the
- * object itself is what the reader reads.
+ * shapes each way takes. Under `syn` the members sit at `syn.x`, where the reader reads them; mounted at `syn.x`, or
+ * read as `top`, the object itself is what the reader reads. A way that reads the object itself takes the reload rows.
  */
 const DEFAULT_MOUNTS = {
 	"a default object at syn": { at: "syn", exports: (x) => ({ default: { x } }), shapes: ["array", "plain"] },
@@ -430,7 +430,8 @@ const DEFAULT_MOUNTS = {
 		exports: (x) => ({ default: { x }, named: { v: 7 } }),
 		shapes: ["array", "plain"]
 	},
-	"a default object at syn.x": { at: "syn.x", exports: (x) => ({ default: x, named: { v: 7 } }), shapes: ["plain"] }
+	"a default object at syn.x": { at: "syn.x", exports: (x) => ({ default: x, named: { v: 7 } }), shapes: ["plain"] },
+	"the default object itself at syn": { at: "syn", exports: (x) => ({ default: x, named: { v: 7 } }), shapes: ["plain"], read: "top" }
 };
 
 const DEFAULT_ROWS = Object.entries(DEFAULT_MOUNTS).flatMap(([name, spec]) =>
@@ -469,14 +470,15 @@ async function heldDefault(config, name, shape, opener, change, writes = false) 
 		reached();
 		await changed;
 	};
+	const reads = spec.read ?? shape;
 	const run =
 		opener === "module"
-			? api.reader.held(shape, between, writes)
+			? api.reader.held(reads, between, writes)
 			: api.slothlet.context.run({}, async () => {
-					const before = await api.reader.members(shape);
+					const before = await api.reader.members(reads);
 					await between();
-					if (writes) await api.reader.write(shape);
-					return { before, after: await api.reader.members(shape) };
+					if (writes) await api.reader.write(reads);
+					return { before, after: await api.reader.members(reads) };
 				});
 	// A run that fails before its first read ends the wait with its own error.
 	await Promise.race([read, run]);
@@ -505,13 +507,16 @@ describe.each(
 		}
 	);
 
-	it.runIf(config.permissions).each(DEFAULT_ROWS.filter(([, shape]) => shape === "plain"))(
+	it
+		.runIf(config.permissions)
+		.each(DEFAULT_ROWS.filter(([name]) => DEFAULT_MOUNTS[name].at === "syn.x" || DEFAULT_MOUNTS[name].read === "top"))(
 		"%s, %s, a run the %s opens: what the host writes after a reload is not the run's",
 		async (name, shape, opener) => {
 			const read = await heldDefault(config, name, shape, opener, async (instance) => {
 				await instance.slothlet.api.reload("synid");
-				instance.syn.x.k = "OUTTOP";
-				instance.syn.x.inner.v = "OUT";
+				const node = DEFAULT_MOUNTS[name].read === "top" ? instance.syn : instance.syn.x;
+				node.k = "OUTTOP";
+				node.inner.v = "OUT";
 			});
 			expect(read.after).toBe(HELD[shape].read);
 		}
