@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T21:14:04-08:00 (1798262044)
+ *	@Last modified time: 2026-12-26T00:56:30-08:00 (1798275390)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6089,7 +6089,8 @@ export function TrapsLayer(Base) {
 							if (absorbed !== undefined) return absorbed;
 							// Absorbed before the structure check: a name that never becomes a member closes nothing. The kind
 							// is the one on the path's ownership entries (#1464).
-							if (fixes)
+							// A definition a full-isolation run's view takes is judged by the view, on what the run reads.
+							if (fixes && !(runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper && runShared.RUN_WRITE.prop === prop))
 								refuseNodeStructureClose(
 									wrapper,
 									"STRUCTURE_CLOSE_WHERE_DEFINE_NODE",
