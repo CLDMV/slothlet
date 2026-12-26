@@ -567,6 +567,53 @@ function contentOfCopy(copy) {
 }
 
 /**
+ * The content of a node from the copy the window saved of the object it stands for (see {@link contentOfCopy}), with the
+ * members the node holds beside that object: a named export beside an object default, a module mounted below it.
+ * @type {WeakMap<object, WeakMap<object, {members: Map<PropertyKey, object>, extensible: boolean, prototype: (object|null)}>>}
+ * @private
+ */
+const NODE_COPY_CONTENT = new WeakMap();
+
+/**
+ * What a node held when the window saved the object it stands for (see {@link NODE_COPY_CONTENT}).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {object} source - The object the window saved.
+ * @param {object} copy - The saved copy.
+ * @returns {{members: Map<PropertyKey, object>, extensible: boolean, prototype: (object|null)}} The content.
+ * @private
+ */
+function contentAtNode(wrapper, source, copy) {
+	let byNode = WeakMapMethods.get(NODE_COPY_CONTENT, copy);
+	if (byNode === undefined) {
+		byNode = new WeakMap();
+		WeakMapMethods.set(NODE_COPY_CONTENT, copy, byNode);
+	}
+	let made = WeakMapMethods.get(byNode, wrapper);
+	if (made !== undefined) return made;
+	made = contentOfCopy(copy);
+	const extra = new Map();
+	for (let index = 0, keys = Reflect.ownKeys(wrapper); index < keys.length; index++) {
+		const key = keys[index];
+		// A member the object holds, held then or was given since is the object's to answer for.
+		if (MapMethods.has(made.members, key) || Objects.hasOwn(source, key)) continue;
+		keepMember(extra, wrapper, key, Reflect.getOwnPropertyDescriptor(wrapper, key));
+	}
+	if (extra.size > 0) {
+		const members = new Map();
+		for (let index = 0, list = mapEntriesToArray(made.members); index < list.length; index++)
+			MapMethods.set(members, list[index][0], list[index][1]);
+		for (let index = 0, list = mapEntriesToArray(extra); index < list.length; index++)
+			MapMethods.set(members, list[index][0], list[index][1]);
+		made = { ...made, members };
+	}
+	// A node closed, or given a prototype, apart from its object answers as the node.
+	if (made.extensible && !nodeOpen(wrapper)) made = { ...made, extensible: false };
+	if (moduleObjectOf(wrapper) === null && ownsPrototype(wrapper)) made = { ...made, prototype: wrapper.___recordedPrototype() };
+	WeakMapMethods.set(byNode, wrapper, made);
+	return made;
+}
+
+/**
  * What a node holds, to be saved before the file it belongs to runs outside every run: what the window saved of the
  * object the node stands for when it has no node of its own yet, else {@link captureNode}; and for an array or an
  * instance, the object each member holds now, not the node a member held before it was replaced.
@@ -580,7 +627,7 @@ function captureFile(wrapper) {
 		const source = savedSource(domain, wrapper);
 		if (source !== null && savedThisWindow(domain, source)) {
 			const held = versionAt(domain, source, domain.newest);
-			if (held !== CURRENT) return contentOfCopy(held);
+			if (held !== CURRENT) return contentAtNode(wrapper, source, held);
 		}
 	}
 	const made = captureNode(wrapper);
@@ -635,6 +682,50 @@ function saveUnread(domain, node, seen, skip) {
 }
 
 /**
+ * Put a member a node holds in its content (see {@link captureNode}).
+ * @param {Map<PropertyKey, object>} members - The content's members.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {PropertyKey} key - The member.
+ * @param {PropertyDescriptor|undefined} described - The member's descriptor.
+ * @returns {void}
+ * @private
+ */
+function keepMember(members, wrapper, key, described) {
+	if (described === undefined || isFrameworkReservedKey(key) || MapMethods.has(members, key)) return;
+	if (!("value" in described)) {
+		// Read live while the node holds it; kept as it was, for a run to read once the instance deletes it.
+		const original = originalAccessor(described);
+		MapMethods.set(members, key, {
+			__proto__: null,
+			live: true,
+			accessor: {
+				__proto__: null,
+				get: original.get,
+				set: original.set,
+				enumerable: described.enumerable === true,
+				configurable: described.configurable !== false
+			}
+		});
+		return;
+	}
+	// A child node answering a value in its place (a primitive a file exports) is kept as that value.
+	let value = described.value;
+	const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+	if (child !== null && child.___holdsValue()) value = child.___heldValue();
+	// A member the node's own store holds read-only (`writable: false` on the wrapper) is the node's own
+	// representation of one it takes a write for: the member reads as writable data unless the node holds it
+	// genuinely read-only (asked through the node, or read-only in what the node stands for), as the node
+	// answers a write at it (#1398). A member fixed read-only keeps the fixing.
+	MapMethods.set(members, key, {
+		__proto__: null,
+		value,
+		enumerable: described.enumerable === true,
+		writable: described.writable !== false || reportsWritable(wrapper, key),
+		configurable: described.configurable !== false
+	});
+}
+
+/**
  * What a node holds now, as a run that started before its next change reads it (see `helpers/run-snapshot`): each
  * member the node holds on itself (a child node, or a value it keeps) and each its value holds, with the attributes it
  * has, as the node's own traps would find it. Accessors and the members of a module's own Proxy are left to be read
@@ -645,40 +736,7 @@ function saveUnread(domain, node, seen, skip) {
  */
 function captureNode(wrapper) {
 	const members = new Map();
-	const keep = (key, described) => {
-		if (described === undefined || isFrameworkReservedKey(key) || MapMethods.has(members, key)) return;
-		if (!("value" in described)) {
-			// Read live while the node holds it; kept as it was, for a run to read once the instance deletes it.
-			const original = originalAccessor(described);
-			MapMethods.set(members, key, {
-				__proto__: null,
-				live: true,
-				accessor: {
-					__proto__: null,
-					get: original.get,
-					set: original.set,
-					enumerable: described.enumerable === true,
-					configurable: described.configurable !== false
-				}
-			});
-			return;
-		}
-		// A child node answering a value in its place (a primitive a file exports) is kept as that value.
-		let value = described.value;
-		const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-		if (child !== null && child.___holdsValue()) value = child.___heldValue();
-		// A member the node's own store holds read-only (`writable: false` on the wrapper) is the node's own
-		// representation of one it takes a write for: the member reads as writable data unless the node holds it
-		// genuinely read-only (asked through the node, or read-only in what the node stands for), as the node
-		// answers a write at it (#1398). A member fixed read-only keeps the fixing.
-		MapMethods.set(members, key, {
-			__proto__: null,
-			value,
-			enumerable: described.enumerable === true,
-			writable: described.writable !== false || reportsWritable(wrapper, key),
-			configurable: described.configurable !== false
-		});
-	};
+	const keep = (key, described) => keepMember(members, wrapper, key, described);
 	// A node fronting a module's own object holds what that object holds (the node follows it on its next read): the
 	// object is read, so a change the module made through its own variable and the node has not followed yet is not
 	// taken for the node's. A node of a run's tree holds its members itself: it does not follow the object.
@@ -4268,7 +4326,7 @@ function nodeVersion(node, snap) {
 	const source = inRunTree(wrapper) ? null : savedSource(snap.instance, wrapper);
 	if (source === null) return null;
 	const saved = versionAt(snap.instance, source, snap.base);
-	return saved === CURRENT ? null : contentOfCopy(saved);
+	return saved === CURRENT ? null : contentAtNode(wrapper, source, saved);
 }
 
 /**
@@ -5197,8 +5255,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				for (let index = 0; index < length; index++) {
 					const name = String(index);
 					const held = heldAt(name);
-					if (held !== undefined) copy[index] = snapshotValue(held.value);
-					else if (version === null && Reflect.getOwnPropertyDescriptor(real, name) !== undefined) copy[index] = Reflect.get(real, name);
+					if (held !== undefined) {
+						// An element that is a node checks its own reads and calls.
+						const element = snapshotValue(held.value);
+						copy[index] = isApiNode(unwrapSelfView(element)) ? element : savedMember(name, element);
+					} else if (version === null && Reflect.getOwnPropertyDescriptor(real, name) !== undefined) copy[index] = Reflect.get(real, name);
 				}
 				copy.length = length;
 				MapMethods.set(run.arrays, key, copy);
@@ -5282,15 +5343,22 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// An object the node held when the run started and the instance has replaced since, that is no node: read as the member
 		// it was, under the rules of its path, as the node's own child read there is.
 		const savedMember = (prop, value) => {
-			if (host || typeof prop !== "string" || value === null || typeof value !== "object") return value;
+			if (host || typeof prop !== "string" || value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 			const permissionManager = slothlet.handlers?.permissionManager;
-			if (!permissionManager?.isEnabled() || !permissionManager.isReadGatingEnabled()) return value;
+			if (!permissionManager?.isEnabled()) return value;
+			// A saved function is called at the path it stood at, under that path's rules, as the node's own child there is; so is
+			// one an object saved holds, whether or not the reads of that object are checked.
+			if (
+				typeof value === "function" &&
+				(isApiNode(unwrapSelfView(value)) || WeakMapMethods.has(RUN_OF_VIEW, value) || util.types.isProxy(value))
+			)
+				return value;
 			// A node the instance dropped holds nothing to read: the content it held when the run started is what is held.
 			const dropped = isApiNode(unwrapSelfView(value)) ? nodeWrapperOf(unwrapSelfView(value)) : null;
 			let content = value;
 			if (dropped !== null) content = snap === null ? null : droppedContent(run, dropped, snap);
 			else if (isApiNode(value) || WeakMapMethods.has(RUN_OF_VIEW, value) || util.types.isProxy(value)) return value;
-			else if (snap !== null && !snap.closed) content = rawContent(snap, value);
+			else if (typeof value !== "function" && snap !== null && !snap.closed) content = rawContent(snap, value);
 			// What makes the node: the one holding the member now, or at the root the dropped node itself, whose path is then set.
 			const parent = atInstanceRoot ? dropped : nodeWrapperOf(real);
 			if (content === null || parent === null || parent === undefined || typeof parent.___createChildWrapper !== "function") return value;
@@ -5654,7 +5722,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// opened in this one reads through this view with the instance as the receiver, and answers its own view for it.
 			if (got === thisArg && value !== null && typeof value === "object" && !isApiNode(value)) return value;
 			if (value !== null && typeof value === "object" && !isApiNode(value)) return handOutRaw(snap, value);
-			return handOut(prop, value, local);
+			return handOut(prop, typeof value === "function" && from !== null && got !== thisArg ? savedMember(prop, value) : value, local);
 		};
 		/**
 		 * Whether a value is a lazy node that has not loaded yet: its `then` loads it, as a stand-in's does.
