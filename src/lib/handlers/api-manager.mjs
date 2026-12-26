@@ -793,6 +793,28 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether a member falls back to a creation that a removal cannot put back: a node above it was the removed
+	 * module's, and the owner that node falls back to has nothing to stand there (an object module code created is
+	 * not on record).
+	 * @param {string} path - The rolled-back api path.
+	 * @param {Set<string>} takenOver - The rolled-back paths where the removed module's value was the live one.
+	 * @returns {boolean} Whether the member goes with the removed module's node.
+	 * @private
+	 */
+	#lostWithRemovedNode(path, takenOver) {
+		const ownership = this.slothlet.handlers.ownership;
+		if (ownership.getCurrentOwner(path)?.source !== CREATED_SOURCE) return false;
+		const parts = splitText(path, ".");
+		for (let length = parts.length - 1; length > 0; length--) {
+			const above = copyList(parts, 0, length);
+			const at = ArrayMethods.join(above, ".");
+			if (!SetMethods.has(takenOver, at) || ownership.getCurrentValue(at) !== undefined) continue;
+			if (this.#survivingContributions(at, resolveWrapper(this.#memberAtPath(this.slothlet.api, above))).length === 0) return true;
+		}
+		return false;
+	}
+
+	/**
 	 * Read the member at an api path as slothlet's own bookkeeping: through each node's wrapper, never through the api's
 	 * proxies, so no reader's rules (a module-private member's host policy among them) apply to it (#815).
 	 * @param {function|object} root - API root object.
@@ -2632,6 +2654,8 @@ export class ApiManager extends ComponentBase {
 					beneath,
 					collisionMode: "merge"
 				});
+				// A record a replace had taken off the api stays off it: the replacing module is still there.
+				if (entry.shadowedBy) ownership.shadowSubtree(apiPath, entry.shadowedBy);
 			}
 		}
 	}
@@ -2962,12 +2986,16 @@ export class ApiManager extends ComponentBase {
 			// module's entry counts only where that module owned the path before the add began, whichever module writes
 			// (a module adding under its own id included).
 			const at = ArrayMethods.join(copyList(parts, 0, length), ".");
+			// Nor is an entry a replace took off the api an owner: its value is live nowhere. One the add in flight took
+			// off was on the api before that add began, and counts for it.
 			const stack = filterList(
 				ownership.getPathHistory(at),
-				(entry) => inFlight === null || String(entry.moduleID) !== inFlight.moduleID || MapMethods.has(inFlight.prior, at)
+				(entry) =>
+					(!entry.shadowedBy || entry.shadowedBy === inFlight?.moduleID) &&
+					(inFlight === null || String(entry.moduleID) !== inFlight.moduleID || MapMethods.has(inFlight.prior, at))
 			);
 			if (length < parts.length) {
-				const fronting = filterList(stack, (entry) => entry.frontsUserProxy === true && !entry.isMergeLoss && !entry.shadowedBy);
+				const fronting = filterList(stack, (entry) => entry.frontsUserProxy === true && !entry.isMergeLoss);
 				if (fronting.length > 0 && (nearer === false || length === parts.length - 1))
 					return String(fronting[fronting.length - 1].moduleID) === moduleID;
 			}
@@ -2988,7 +3016,7 @@ export class ApiManager extends ComponentBase {
 				);
 			}
 			// A live entry nearer than a fronting node answers for the paths below it before the node's contributor does.
-			if (nearer === false) nearer = ArrayMethods.some(stack, (entry) => !entry.isMergeLoss && !entry.shadowedBy);
+			if (nearer === false) nearer = ArrayMethods.some(stack, (entry) => !entry.isMergeLoss);
 		}
 		return generic ?? false;
 	}
@@ -4494,7 +4522,20 @@ export class ApiManager extends ComponentBase {
 		// key), so apiPath is non-empty; the api root itself is never synced through here.
 		const containerPath = existingWrapper.____slothletInternal.apiPath;
 		const nextSet = setFrom(nextChildKeys);
-		for (let ofIndex = 0, ofList = existingChildKeys; ofIndex < ofList.length; ofIndex++) {
+		// A member of an object module code created stands in the node's value until something reads it, so the node's
+		// keys do not name it: the record of what was created does.
+		const createdBeneath = mapList(
+			filterList(ownership.createdPaths(), (path) => {
+				const prefix = `${containerPath}.`;
+				return StringMethods.startsWith(path, prefix) && !StringMethods.includes(StringMethods.slice(path, prefix.length), ".");
+			}),
+			(path) => StringMethods.slice(path, containerPath.length + 1)
+		);
+		for (
+			let ofIndex = 0, ofList = setToArray(setFrom(concatLists(existingChildKeys, createdBeneath)));
+			ofIndex < ofList.length;
+			ofIndex++
+		) {
 			const key = ofList[ofIndex];
 			// A member the overriding module also provides is co-owned/overwritten — the per-path
 			// rollback reverts it on removal, so it is not a shadow. Its whole subtree is the overriding
@@ -4514,6 +4555,9 @@ export class ApiManager extends ComponentBase {
 			// do not shadow it, or the removed export would wrongly reappear.
 			if (String(owner.moduleID) === moduleIDKey) continue;
 			const child = heldMember(existingWrapper, key);
+			// Nobody's value is live at the member while it is off the api, so nobody owns it until it is put back: the
+			// record of a plain value as much as that of a node.
+			ownership.shadowSubtree(`${containerPath}.${key}`, moduleIDKey);
 			// A primitive stored by a write has no subtree to preserve.
 			if (!this.isWrapperProxy(child)) continue;
 			let list = MapMethods.get(this.state.replaceShadows, moduleIDKey);
@@ -4525,8 +4569,6 @@ export class ApiManager extends ComponentBase {
 			// Off the api surface, nothing can load it, so its unloaded wrappers stop counting until it is
 			// put back; otherwise materialize.wait() never settles while it is hidden.
 			this._setShadowParked(child, true);
-			// Nobody's value is live at the member while it is off the api, so nobody owns it until it is put back.
-			ownership.shadowSubtree(`${containerPath}.${key}`, moduleIDKey);
 		}
 	}
 
@@ -8172,8 +8214,14 @@ export class ApiManager extends ComponentBase {
 								return childOwner && childOwner.moduleID !== moduleIDKey;
 							}));
 
-				// Only rollback if there's an owner AND it's not the module being removed
-				if (currentOwner && currentOwner.moduleID !== moduleIDKey) {
+				// A creation the removed module's value stood over, on a node nothing can be put back on, has nowhere to be
+				// restored to: it goes with the node, and its record with it, so the removed module's value never stands
+				// under its creator's name.
+				if (SetMethods.has(takenOverPaths, path) && this.#lostWithRemovedNode(path, takenOverPaths)) {
+					this.slothlet.handlers.ownership.forgetPath(path);
+					listPush(pathsToDelete, path);
+				} else if (currentOwner && currentOwner.moduleID !== moduleIDKey) {
+					// Only rollback if there's an owner AND it's not the module being removed
 					// Has different owner → rollback to current owner
 					listPush(pathsToRollback, {
 						apiPath: path,
