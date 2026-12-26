@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:03:52-08:00 (1798049032)
+ *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -7109,7 +7109,14 @@ export class ApiManager extends ComponentBase {
 		const freshApi = await cacheManager.rebuildCache(moduleID, { structure: plan.structure });
 		cacheManager.set(moduleID, { ...entry, timestamp: this.clock.now() });
 
-		await this._restoreUnit(freshApi, plan, endpointParts, entry, moduleID, { reloadGroup: cycle, ownershipBefore, placement });
+		try {
+			await this._restoreUnit(freshApi, plan, endpointParts, entry, moduleID, { reloadGroup: cycle, ownershipBefore, placement });
+		} catch (error) {
+			// A lazy node loads while the rebuild is applied. When the instance shut down first, that load is refused and there
+			// is no tree left to apply to: the reload resolves and runs no file (#2351). Any other failure rejects.
+			if (!this.slothlet._isLoadRefusal(error)) throw error;
+			return true;
+		}
 
 		if (ownershipBefore) ownership.restoreStacks(ownershipBefore, cycle);
 		// A member a "replace" add shadowed gets this reload's code only where the unit rebuilt it: the narrowed build holds
