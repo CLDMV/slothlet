@@ -42,7 +42,15 @@ const SHAPES = {
 		"main.mjs": `export default () => "${name}-fn${version}";\nexport const two = () => "${name}-two${version}";\n`,
 		"shared/box.mjs": `export const plain = "${name}${version}";\n`
 	}),
-	main: (name, version) => ({ "main.mjs": `export const main = () => "${name}-main${version}";\n` })
+	main: (name, version) => ({ "main.mjs": `export const main = () => "${name}-main${version}";\n` }),
+	fnOnly: (name, version) => ({
+		"main.mjs": `export default () => "${name}-fn${version}";\nexport const two = () => "${name}-two${version}";\n`
+	}),
+	named: (name, version) => ({ [`${name}.mjs`]: `export const ${name} = () => "${name}${version}";\n` }),
+	getters: (name, version) => ({
+		"shared/box.mjs": `export default { ao${name}: "${name}${version}", get aget${name}() { return "g" + this.ao${name}; }, get same() { return "same-${name}${version}"; } };\n`,
+		"x.mjs": `export const x = () => "${name}-x${version}";\n`
+	})
 };
 
 afterAll(() => {
@@ -142,5 +150,100 @@ describe.each([["eager"], ["lazy"]])("a removal and a reload around a shared pat
 		expect(await (await read("h.x"))()).toBe("b-x1");
 		expect(ownerOf("h.x")).toBe("b");
 		expect(ownerOf("h.x.main")).toBe(null);
+	});
+});
+
+const MATRIX = ["eager", "lazy"].flatMap((mode) =>
+	["async", "live"].flatMap((runtime) => [
+		{ name: `${mode} ${runtime}, permissions off`, mode, runtime, permissions: undefined },
+		{ name: `${mode} ${runtime}, permissions on`, mode, runtime, permissions: { policy: "deny", owner: true } }
+	])
+);
+
+describe.each(MATRIX)("what stands at a shared path after a reload ($name)", ({ mode, runtime, permissions }) => {
+	let api;
+	let dir;
+	let restoreDebugOutput;
+
+	const write = (name, shape, version) => {
+		for (const [file, body] of Object.entries(SHAPES[shape](name, version))) {
+			const target = path.join(dir, name, file);
+			mkdirSync(path.dirname(target), { recursive: true });
+			writeFileSync(target, body);
+		}
+	};
+	const add = (name, collision) =>
+		api.slothlet.api.add("h", path.join(dir, name), { id: name, ...(collision ? { collision: { mode: collision } } : {}) });
+	const boxOf = async () => {
+		await api.h.shared.box;
+		return api.h.shared.box;
+	};
+	// Every module adds its own folder of getters at `h`, the later ones under `collision`.
+	const addGetters = async (names, collision) => {
+		for (const name of names) write(name, "getters", 1);
+		await add(names[0]);
+		for (const name of names.slice(1)) await add(name, collision);
+	};
+
+	beforeEach(async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		dir = path.join(ROOT, `matrix-${mode}-${runtime}-${permissions ? "on" : "off"}-${++seq}`);
+		mkdirSync(path.join(dir, "base", "core"), { recursive: true });
+		writeFileSync(path.join(dir, "base", "core", "alpha.mjs"), 'export const alpha = () => "base";\n');
+		api = await slothlet({
+			base: path.join(dir, "base"),
+			mode,
+			runtime,
+			silent: true,
+			api: { collision: { override: true } },
+			...(permissions ? { permissions } : {})
+		});
+	});
+
+	afterEach(async () => {
+		if (api?.shutdown) await api.shutdown();
+		api = null;
+		restoreDebugOutput?.();
+	});
+
+	it.each([["b"], ["c"]])("a replaced function stays replaced after reload(%s)", async (reloaded) => {
+		write("a", "fnOnly", 1);
+		write("x", "named", 1);
+		write("c", "named", 1);
+		await add("a");
+		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "b", collision: { mode: "replace" } });
+		await add("c", "merge");
+		await api.slothlet.api.reload(reloaded);
+
+		await expect(async () => await api.h()).rejects.toThrow(/API_PATH_NOT_CALLABLE/);
+		expect(await api.h.two).toBe(undefined);
+		expect(await api.h.x()).toBe("x1");
+		expect(await api.h.c()).toBe("c1");
+	});
+
+	it("a reload of the path keeps the first module's getter under merge", async () => {
+		await addGetters(["a", "b"], "merge");
+		for (const name of ["a", "b"]) write(name, "getters", 2);
+		await api.slothlet.api.reload("h");
+
+		expect((await boxOf()).same).toBe("same-a2");
+	});
+
+	it("removing a reloaded merge-replace module takes its own getter away", async () => {
+		await addGetters(["a", "b"], "merge-replace");
+		write("b", "getters", 2);
+		await api.slothlet.api.reload("b");
+		await api.slothlet.api.remove("b");
+
+		expect((await boxOf()).agetb).toBe(undefined);
+	});
+
+	it("a reload after the first of four merge-replace modules is removed keeps a later one's getter answering", async () => {
+		await addGetters(["a", "b", "c", "d"], "merge-replace");
+		await api.slothlet.api.remove("a");
+		write("b", "getters", 2);
+		await api.slothlet.api.reload("b");
+
+		expect((await boxOf()).agetb).toBe("gb2");
 	});
 });
