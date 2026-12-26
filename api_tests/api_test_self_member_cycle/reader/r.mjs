@@ -66,6 +66,23 @@ export function cycle() {
 }
 
 /**
+ * Read the cyclic node twice through `self` and compare each lap to the node itself (#2009): after the folder add,
+ * the module's own reads hand back the same view the lap went through, with the node's identity intact.
+ * @returns {Record<string, boolean>} Each identity comparison.
+ * @example
+ * identity(); // { selfIsSelf: true, loopBackIsSelf: true, twoReadsSameView: true }
+ */
+export function identity() {
+	const conn = self.things.x.conn;
+	const again = self.things.x.conn;
+	return {
+		selfIsSelf: conn.self === conn,
+		loopBackIsSelf: conn.loop.back === conn,
+		twoReadsSameView: conn === again
+	};
+}
+
+/**
  * Write a member of the cyclic value after following the cycle round.
  * @returns {string} `"done"`, or the error code the write was refused with.
  * @example

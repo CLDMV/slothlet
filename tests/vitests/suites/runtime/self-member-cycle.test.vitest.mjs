@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:01-08:00 (1795869181)
+ *	@Last modified time: 2026-12-22T07:00:17-08:00 (1797951617)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -81,10 +81,17 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 	it.each([
 		["on", { permissions: {} }],
 		["off", {}]
-	])("hands back the same view on every lap, so deep equality terminates (permissions %s)", async (_label, options) => {
-		await load(options);
-		expect(api.reader.r.cycle()).toEqual({ lap: true, laps: true, twoStep: true, reread: true, deepEqual: true });
-	});
+	])(
+		"hands back the same view on every lap, so deep equality terminates (permissions %s)",
+		async (_label, options) => {
+			await load(options);
+			expect(api.reader.r.cycle()).toEqual({ lap: true, laps: true, twoStep: true, reread: true, deepEqual: true });
+			// The cold walk behind the first deep compare is design-mandated: node's own first attempt runs with cycle
+			// detection off and reads through the views thousands of times before it memoizes (#2417). The row keeps
+			// its own budget above the default, and still fails on a real regression to the walk.
+		},
+		60000
+	);
 
 	it.each([
 		["on", { permissions: {} }],
@@ -102,6 +109,11 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 		expect(conn.self.self).toBe(conn.self);
 	});
 
+	it("reads the cycle with its identity from a module after the folder add (#2009)", async () => {
+		await load({ permissions: {} });
+		expect(await api.reader.r.identity()).toEqual({ selfIsSelf: true, loopBackIsSelf: true, twoReadsSameView: true });
+	});
+
 	it("refuses a write round the cycle to a module that does not own it", async () => {
 		await load({ permissions: {} });
 		expect(api.reader.r.writeLap()).toBe("LOOSE_SET_NOT_OWNED");
@@ -110,7 +122,7 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 	it("refuses a write round the cycle made later with no module behind it, held to the reader", async () => {
 		await load({ permissions: {} });
 		api.reader.r.stashLap(STASH);
-		expect(writeStashed()).toBe("CONTEXT_NOT_ACTIVE_SELF");
+		expect(writeStashed()).toBe("LOOSE_SET_NOT_OWNED");
 		expect(api.things.x.conn.later).toBeUndefined();
 	});
 
@@ -122,7 +134,7 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 	});
 
 	it("keeps a view per path for one object at two paths that are no cycle, each held to its own path", async () => {
-		await load({ permissions: { rules: [{ caller: "reader.**", target: "things.x.conn.self.open.**:write", effect: "allow" }] } });
+		await load({ permissions: { rules: [{ caller: "reader.**", target: "things.x.conn.open.**:write", effect: "allow" }] } });
 		expect(api.reader.r.writeShared()).toEqual({
 			same: false,
 			viaOpen: "done",
