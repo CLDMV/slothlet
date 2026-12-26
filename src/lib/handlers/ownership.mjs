@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T05:47:47-08:00 (1797860867)
+ *	@Last modified time: 2026-12-25T20:39:37-08:00 (1798259977)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -55,7 +55,7 @@ import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
-const { resolveWrapper, rootRuntimeNote } = unifiedWrapperInternals("lib/handlers/ownership");
+const { resolveWrapper } = unifiedWrapperInternals("lib/handlers/ownership");
 
 /**
  * `register()`'s `source` value for a post-hoc "confirm this moduleID still owns this subtree"
@@ -974,11 +974,6 @@ export class OwnershipManager extends ComponentBase {
 		if (value !== undefined) {
 			entry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
 		}
-		// What this registration met at its path, for a reload's replay to read (#1711, #1733). The first
-		// registration for a (moduleID, apiPath) pair decides it — the wrapper a mount constructs registers
-		// before its content is placed, so the member the registration met is what stood there; a duplicate
-		// registration (the authoritative re-touch, a confirming walk) updates an entry that already has one.
-		entry.met = apiPath === "" ? undefined : this.#metAtRegistration(apiPath);
 
 		listPush(stack, entry);
 		return entry;
@@ -1011,111 +1006,6 @@ export class OwnershipManager extends ComponentBase {
 	noteModuleLoad(moduleID) {
 		if (typeof moduleID !== "string" || moduleID === "") return;
 		MapMethods.set(this.moduleLoads, moduleID, (MapMethods.get(this.moduleLoads, moduleID) ?? 0) + 1);
-	}
-
-	/**
-	 * What a registration met at an api path, for a reload's replay (#1711, #1733): whether the member the base
-	 * build put there was gone or written over when the registering module placed its content. The replay reads
-	 * the field off the ownership records it carried over and takes the member its rebuild put back off the way
-	 * the runtime change left it, so a replayed merging add stands against what it originally found instead of
-	 * merging into the rebuilt member. The walk reads the nodes' own descriptors and their runtime notes, and the
-	 * api root's own records, never through a member — no accessor runs and a module's own Proxy is not asked:
-	 * - a node at the path, or at an ancestor of it, that reads `invalid` is a member a delete retired (as
-	 *   remove() retires one) — `"deleted"`, and the replay's take-off reads the shallowest such ancestor;
-	 * - a member absent at the path, or at an ancestor of it (the subtree went with the ancestor), whose node's
-	 *   runtime notes hold the key with the state the node was built with — a member a delete took off —
-	 *   `"deleted"`;
-	 * - a member standing at the path whose node's runtime notes hold the key with the state the node was built
-	 *   with — a member a write displaced — `"written"`;
-	 * - a member absent with no note, and a path nothing was ever built at — `"empty"`, which the replay takes
-	 *   nothing off for (an add over a path that never existed stands beside what the rebuild puts there);
-	 * - a member standing with no note — live content the registration composes with — no record.
-	 * @param {string} apiPath - The path the registration was made at.
-	 * @returns {string|undefined} `"deleted"`, `"written"`, `"empty"`, or undefined for live content.
-	 * @private
-	 *
-	 * @example
-	 * entry.met = this.#metAtRegistration("pair.second");
-	 */
-	#metAtRegistration(apiPath) {
-		const slothlet = this.____slothlet;
-		if (!slothlet || slothlet.api == null) return undefined;
-		const parts = segmentsOf(apiPath);
-		if (parts === null || parts.length === 0) return undefined;
-		let current = slothlet.api;
-		for (let index = 0; index < parts.length; index++) {
-			const key = parts[index];
-			const last = index === parts.length - 1;
-			if (current === null || current === undefined || (typeof current !== "object" && typeof current !== "function")) return undefined;
-			// A module's own Proxy answers its descriptors from its traps, which run module code: what it holds at
-			// the path is as unknown here as an accessor's value, so the walk stops short of one.
-			if (current !== slothlet.api && resolveWrapper(current) === null && util.types.isProxy(current)) return undefined;
-			const descriptor = Reflect.getOwnPropertyDescriptor(current, key);
-			if (descriptor === undefined) {
-				// The member is absent here: a delete took a member the node was built with off, or nothing was
-				// ever built there.
-				return this.#metOfAbsentMember(current, key, index === 0);
-			}
-			if (!("value" in descriptor)) {
-				// An accessor the walk cannot follow: below the path it stands at nothing is known, and at the path
-				// itself what stands is what the node was built with unless a runtime definition displaced it.
-				if (!last) return undefined;
-				return this.#metOfStandingMember(current, key, index === 0);
-			}
-			const child = resolveWrapper(descriptor.value);
-			if (child !== null && child.____slothletInternal?.invalid === true) return "deleted";
-			if (last) {
-				// Another add's mount standing here is that add's live member, not a host write: this registration
-				// composes with it and records nothing (#1711). The delete the mount stood over is that add's own
-				// entry's record, not this one's.
-				if (
-					child !== null &&
-					child.____slothlet === this.____slothlet &&
-					child.____slothletInternal.moduleID != null &&
-					child.____slothletInternal.userAssigned !== true
-				)
-					return undefined;
-				return this.#metOfStandingMember(current, key, index === 0);
-			}
-			current = child ?? descriptor.value;
-		}
-		// Unreachable: the loop returns at the last segment, and a walk that runs out of segments never does.
-		/* v8 ignore next */
-		return undefined;
-	}
-
-	/**
-	 * What a registration met where the member at `key` on `node` is absent (see {@link OwnershipManager#metAtRegistration}):
-	 * a delete of a member the node was built with, or nothing was ever built there.
-	 * @param {object|Function} node - The node holding (or missing) the member.
-	 * @param {string} key - The member.
-	 * @param {boolean} atRoot - Whether `node` is the api root.
-	 * @returns {string|undefined} `"deleted"` or `"empty"`.
-	 * @private
-	 */
-	#metOfAbsentMember(node, key, atRoot) {
-		if (atRoot) return rootRuntimeNote(this.____slothlet.api, key) === "deleted" ? "deleted" : "empty";
-		const internal = node?.____slothletInternal;
-		const noted = internal != null && internal.runtimeKeys != null && SetMethods.has(internal.runtimeKeys, key);
-		const built = internal != null && internal.runtimeBuilt != null && MapMethods.has(internal.runtimeBuilt, key);
-		return noted && built ? "deleted" : "empty";
-	}
-
-	/**
-	 * What a registration met where a member stands at `key` on `node` (see {@link OwnershipManager#metAtRegistration}):
-	 * a write displaced the member the node was built with, or the member is live content.
-	 * @param {object|Function} node - The node holding the member.
-	 * @param {string} key - The member.
-	 * @param {boolean} atRoot - Whether `node` is the api root.
-	 * @returns {string|undefined} `"written"` or undefined.
-	 * @private
-	 */
-	#metOfStandingMember(node, key, atRoot) {
-		if (atRoot) return rootRuntimeNote(this.____slothlet.api, key) === "written" ? "written" : undefined;
-		const internal = node?.____slothletInternal;
-		const noted = internal != null && internal.runtimeKeys != null && SetMethods.has(internal.runtimeKeys, key);
-		const built = internal != null && internal.runtimeBuilt != null && MapMethods.has(internal.runtimeBuilt, key);
-		return noted && built ? "written" : undefined;
 	}
 
 	/**
@@ -1362,19 +1252,6 @@ export class OwnershipManager extends ComponentBase {
 			if (SetMethods.size(pathSet) === 0) {
 				MapMethods.delete(this.moduleToPath, removedModuleId);
 			}
-		}
-
-		// Removing an add gives the spot back as it was before the add. Where the add mounted over a member a
-		// delete had taken off — its own entry records it (see `register()`'s `met`) — the member was gone before
-		// the add, so the spot stays gone: nothing is restored to the previous owner (#1711). At the mount itself
-		// nothing below it is owned any more either — the entries the delete left there stand for members no
-		// longer on the api — so they go with it; a namespace the mount went through on its way records the delete
-		// too, but other modules' mounts under it are their own, so their entries stay. A later add that merged
-		// into this one's mount records none, so removing it restores normally.
-		if (wasCurrent && removed.met === "deleted") {
-			const mounts = MapMethods.get(this.moduleMounts, removedModuleId);
-			if (mounts !== undefined && SetMethods.has(mounts, apiPath)) this.removeSubtree(apiPath);
-			return { action: "delete", removedModuleId, restoreModuleId: null, wasCurrent };
 		}
 
 		// If stack empty, delete path entirely

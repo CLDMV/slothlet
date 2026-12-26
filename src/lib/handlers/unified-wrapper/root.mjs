@@ -450,27 +450,6 @@ function noteRootKey(records, api, prop) {
 }
 
 /**
- * What an api root's runtime records hold for a member (`delete api.x` and `api.x = …` at the root), for an
- * ownership registration to record what it met at the member's path (#1711, #1733): a member a delete took off
- * reads `"deleted"`, one a write displaced reads `"written"`, and one no record holds reads null.
- * @param {object|Function|null} api - The api object.
- * @param {string|symbol} prop - The member.
- * @returns {string|null} `"deleted"`, `"written"`, or null.
- * @internal
- *
- * @example
- * rootRuntimeNote(api, "second"); // "deleted"
- */
-function rootRuntimeNote(api, prop) {
-	if (api === null || api === undefined) return null;
-	const written = WeakMapMethods.get(ROOT_WRITES, api);
-	if (written !== undefined && SetMethods.has(written, prop)) return "written";
-	const deleted = WeakMapMethods.get(ROOT_DELETES, api);
-	if (deleted !== undefined && SetMethods.has(deleted, prop)) return "deleted";
-	return null;
-}
-
-/**
  * Note a member deleted from an api root the way code's own delete is noted (see {@link noteRootWrite}), for a
  * reload's replay to leave the tree as the delete it replays for left it (#1711): the record a reload keeps reads
  * the member as deleted whatever the build state the note is made in, so the take-off is made unconditionally.
@@ -1930,7 +1909,6 @@ export function RootLayer(Base) {
 					proxy: rootProxy,
 					treeWrites,
 					keepTreeWrites,
-					rootRuntimeNote,
 					noteRootRuntimeDelete
 				});
 				Base.linkLayer(this, (methods, registered) => {

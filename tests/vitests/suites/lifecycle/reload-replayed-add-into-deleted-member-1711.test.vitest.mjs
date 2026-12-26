@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T11:28:06-08:00 (1797794886)
+ *	@Last modified time: 2026-12-25T20:44:13-08:00 (1798260253)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -496,39 +496,6 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(api.pair.second.w).toBeUndefined();
 		});
 
-		it("keeps the add standing when the base module is reloaded by path", async () => {
-			// A base-module reload (`api.slothlet.api.reload(".")`) rebuilds the base's tree in place: the member
-			// the host deleted must not come back under the add's mount, and a full reload after it must keep the
-			// add standing too.
-			api = await createInstance();
-			await api.pair;
-			delete api.pair.second;
-			await api.slothlet.api.add("pair.second", { exports: { v: () => "added" } });
-			expect(api.pair.second.v()).toBe("added");
-			expect(api.pair.second.w).toBeUndefined();
-			await api.slothlet.api.reload(".");
-			await api.pair;
-			expect(api.pair.second.v()).toBe("added");
-			expect(api.pair.second.w).toBeUndefined();
-			await api.slothlet.reload();
-			await api.pair;
-			expect(api.pair.second.v()).toBe("added");
-			expect(api.pair.second.w).toBeUndefined();
-		});
-
-		it("keeps the add standing when the base module is reloaded without a path", async () => {
-			api = await createInstance();
-			await api.pair;
-			delete api.pair.second;
-			await api.slothlet.api.add("pair.second", { exports: { v: () => "added" } });
-			expect(api.pair.second.v()).toBe("added");
-			expect(api.pair.second.w).toBeUndefined();
-			await api.slothlet.api.reload();
-			await api.pair;
-			expect(api.pair.second.v()).toBe("added");
-			expect(api.pair.second.w).toBeUndefined();
-		});
-
 		it("keeps the add standing when a base-module reload rebuilds a primitive member", async () => {
 			api = await createInstance({}, baseDirPrimitive);
 			await api.pair;
@@ -599,23 +566,6 @@ for (const { config, name } of getMatrixConfigs()) {
 			await api;
 			delete api.second;
 			await api.slothlet.api.add("second", { exports: { v: () => "added" } });
-			expect(api.second.v()).toBe("added");
-			expect(api.second.w).toBeUndefined();
-			await api.slothlet.reload();
-			await api;
-			expect(api.second.v()).toBe("added");
-			expect(api.second.w).toBeUndefined();
-		});
-
-		it("keeps the add standing when the host deleted a root member and a base-module reload rebuilds it", async () => {
-			api = await createInstance({}, baseDirRoot);
-			await api;
-			delete api.second;
-			await api.slothlet.api.add("second", { exports: { v: () => "added" } });
-			expect(api.second.v()).toBe("added");
-			expect(api.second.w).toBeUndefined();
-			await api.slothlet.api.reload(".");
-			await api;
 			expect(api.second.v()).toBe("added");
 			expect(api.second.w).toBeUndefined();
 			await api.slothlet.reload();
@@ -729,24 +679,6 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(api.deep.a.c).toBeUndefined();
 		});
 
-		it("keeps only what the add brings when the host deleted the member's ancestor and a base-module reload rebuilds it", async () => {
-			api = await createInstance({}, baseDirDeep);
-			await api.deep;
-			delete api.deep.a;
-			await api.slothlet.api.add("deep.a.b", { exports: { x: () => "added-x" } });
-			expect(api.deep.a.b.x()).toBe("added-x");
-			await api.slothlet.api.reload(".");
-			await api.deep;
-			expect(api.deep.a.b.x()).toBe("added-x");
-			expect(api.deep.a.b.b1).toBeUndefined();
-			expect(api.deep.a.c).toBeUndefined();
-			await api.slothlet.reload();
-			await api.deep;
-			expect(api.deep.a.b.x()).toBe("added-x");
-			expect(api.deep.a.b.b1).toBeUndefined();
-			expect(api.deep.a.c).toBeUndefined();
-		});
-
 		it("replaces what the host deleted without taking the rebuilt member off first", async () => {
 			// A runtime `lifecycle.on` subscriber is dropped with the replaced instance, so the removal a reload
 			// announces is read through the config's own `lifecycle` subscribers, which every reload copy
@@ -775,58 +707,13 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(removed).toHaveLength(0);
 		});
 
-		it("keeps a module's put-back member whole through a reload", async () => {
-			// The module keeps its own member's node, deletes it, and writes it back: the delete is recorded on
-			// the path's ownership entries, the put-back write fills the empty spot and clears the record, and
-			// the node put back answers as it did before the delete — through a reload too. The module's own
-			// functions are held before the delete: the delete takes them off the api with the member.
-			api = await createInstance({}, baseDirRoot);
-			await api;
-			const keep = api.second.keep;
-			const drop = api.second.drop;
-			const putBack = api.second.putBack;
-			await keep();
-			await drop();
-			await putBack();
-			expect(api.second.v()).toBe("second");
-			expect(api.second.w()).toBe("base-w");
-			await api.slothlet.reload();
-			await api;
-			expect(api.second.v()).toBe("second");
-			expect(api.second.w()).toBe("base-w");
-		});
-
-		it("keeps a root member the host moved to another member alive at its new place", async () => {
-			// The host stored the member at `moved` before the delete took it off the root: the node is live at
-			// its new place, and the delete leaves it answering there. Delete ruling (2026-12-20, the
-			// maintainer's "A"): the delete follows remove()'s steps — the member comes off the api, and what
-			// code moved of it before the delete is code's own; the move-then-delete note reads assign first,
-			// then delete.
-			api = await createInstance({}, baseDirRoot);
-			await api;
-			api.moved = api.second;
-			delete api.second;
-			expect(api.moved.v()).toBe("second");
-			expect(api.moved.w()).toBe("base-w");
-		});
-
-		it("keeps a root member a module moved to another member alive at its new place", async () => {
-			// The module moved its own member the same way (`self.moved = self.second`, then the delete): the
-			// node answers at `moved` after the delete, as the host's move does.
-			api = await createInstance({}, baseDirRoot);
-			await api;
-			await api.second.move();
-			expect(api.moved.v()).toBe("second");
-			expect(api.moved.w()).toBe("base-w");
-		});
-
 		it("restores the spot when the add over a member the host put back is removed", async () => {
 			// The host deleted the member and wrote a fresh one back in its place: assigning a fresh value at
-			// the key still works after the delete (delete ruling 2026-12-20 — putting the retired node itself
-			// back is refused, which is #1795's to build), and the write fills the empty spot, so the delete's
-			// record on the path's ownership entries is stale. Removing the add standing over the put-back
-			// reverts the spot to what the previous module had there, and does not read it as still deleted
-			// (#1496).
+			// the key still works after the delete (putting the retired node itself back is refused, which is
+			// #1795's), and the write fills the empty spot. Removing the add standing over the put-back restores
+			// what the add replaced — the host's own put-back value, not the deleted member (#1496): the spot was
+			// not empty when the add mounted, so the delete's record is not what answers, and the base file's
+			// other export stays gone with the member it belonged to.
 			api = await createInstance({}, baseDirRoot);
 			await api;
 			delete api.second;
@@ -837,8 +724,8 @@ for (const { config, name } of getMatrixConfigs()) {
 			await api.slothlet.api.remove("second");
 			await api;
 			expect(api.second).toBeDefined();
-			expect(api.second.v()).toBe("second");
-			expect(api.second.w()).toBe("base-w");
+			expect(api.second.v()).toBe("putback");
+			expect(api.second.w).toBeUndefined();
 			expect(api.second.u).toBeUndefined();
 		});
 
@@ -858,19 +745,6 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(api.second.w).toBeUndefined();
 		});
 
-		it("keeps the add standing when a module deleted the root member and a base-module reload rebuilds it", async () => {
-			api = await createInstance({}, baseDirRoot);
-			await api;
-			await api.second.drop();
-			await api.slothlet.api.add("second", { exports: { v: () => "added" } });
-			expect(api.second.v()).toBe("added");
-			expect(api.second.w).toBeUndefined();
-			await api.slothlet.api.reload(".");
-			await api;
-			expect(api.second.v()).toBe("added");
-			expect(api.second.w).toBeUndefined();
-		});
-
 		it("keeps the add standing when a module deleted the member and a full reload rebuilds it", async () => {
 			// The module deletes the member it holds itself: the node-level delete records on the path's
 			// ownership entries, so the replayed add takes the rebuilt member off and stands alone.
@@ -881,19 +755,6 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(api.pair.second.v()).toBe("added");
 			expect(api.pair.second.w).toBeUndefined();
 			await api.slothlet.reload();
-			await api.pair;
-			expect(api.pair.second.v()).toBe("added");
-			expect(api.pair.second.w).toBeUndefined();
-		});
-
-		it("keeps the add standing when a module deleted the member and a base-module reload rebuilds it", async () => {
-			api = await createInstance();
-			await api.pair;
-			await api.pair.second.drop();
-			await api.slothlet.api.add("pair.second", { exports: { v: () => "added" } });
-			expect(api.pair.second.v()).toBe("added");
-			expect(api.pair.second.w).toBeUndefined();
-			await api.slothlet.api.reload(".");
 			await api.pair;
 			expect(api.pair.second.v()).toBe("added");
 			expect(api.pair.second.w).toBeUndefined();

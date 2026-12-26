@@ -1120,15 +1120,6 @@ function keepTreeWrites(root, writes) {
 }
 
 /**
- * Forwards to the Root layer's `rootRuntimeNote`: this file hands it out (see {@link internals}) before the chain may exist.
- * @returns {*} What it returns.
- * @internal
- */
-function rootRuntimeNote(api, prop) {
-	return M.root.rootRuntimeNote(api, prop);
-}
-
-/**
  * Forwards to the Root layer's `noteRootRuntimeDelete`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2410,8 +2401,7 @@ export function internals(consumer) {
 			};
 		case "lib/handlers/ownership":
 			return {
-				resolveWrapper,
-				rootRuntimeNote
+				resolveWrapper
 			};
 		case "lib/handlers/permission-manager":
 			return {
