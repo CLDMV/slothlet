@@ -1,0 +1,458 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/api-manager/api-manager-lazy-merge-reload-ownership.test.vitest.mjs
+ *	@Date: 2026-12-22T12:57:15-08:00 (1797973035)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-23T09:17:07-08:00 (1798046227)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview Regression coverage for #2139: in lazy mode, `api.slothlet.api.reload(id)` of a
+ * merge-mode add overwrote the base's colliding data member. The add's build phase registers the
+ * added module's leaves first; the merge then force-materializes the still-unmaterialized existing
+ * side inside syncWrapper, which registers the base's leaves LAST — so ownership's merge-loss rule
+ * flagged the base as the loser and the added module as the standing owner, the inverse of eager
+ * mode's attribution. The reload trusted that record and re-placed the added module's fresh value
+ * over the base's member. Expected: merge keeps the base's member, so the value after the reload is
+ * the base's in BOTH modes, and the added module's entry is the recorded merge loss.
+ * @module tests/vitests/suites/api-manager/api-manager-lazy-merge-reload-ownership
+ */
+
+process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
+
+import path from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { describe, it, expect, afterEach, afterAll } from "vitest";
+import slothlet from "@cldmv/slothlet";
+import { resolveWrapper } from "#handlers/unified-wrapper";
+import { TEST_DIRS, suppressSlothletDebugOutput } from "../../setup/vitest-helper.mjs";
+
+// base/h/box.mjs exports { plain: 1 } (the merged member the base owns);
+// base/h/own.mjs exports { baseOnly: "b" } (a member the added module never carries);
+// base/h/fn.mjs exports a function (the colliding callable leaf the public event row reads);
+// base/h/sub/deep.mjs exports 10 (under the same-named folder's nested subfolder);
+// x/h/box.mjs exports { plain: 2 } (the added module's colliding member);
+// x/h/extra.mjs exports a counter function (the added module's own member, re-created fresh by a reload);
+// x/h/fn.mjs exports a function (the added module's colliding callable leaf);
+// x/h/sub/deep.mjs exports 20 (the added module's nested member under the same-named folder).
+const FIXTURE = path.resolve(TEST_DIRS.API_TEST, "../api_test_2139_lazy_merge_reload");
+const BASE = path.join(FIXTURE, "base");
+const XDIR = path.join(FIXTURE, "x");
+
+describe.each([
+	["eager", "async"],
+	["eager", "live"],
+	["lazy", "async"],
+	["lazy", "live"]
+])("reload(id) of a merge add keeps the base's member (%s, %s)", (mode, runtime) => {
+	let api;
+	let restoreDebugOutput;
+
+	afterEach(async () => {
+		if (api?.shutdown) await api.shutdown();
+		api = null;
+		restoreDebugOutput?.();
+		restoreDebugOutput = undefined;
+	});
+
+	it("keeps the base's colliding member after reload of the added module", async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		await api.slothlet.api.add("h", XDIR, { id: "x" });
+
+		expect(api.h.box.plain).toBe(1);
+
+		await api.slothlet.api.reload("x");
+
+		// #2139: lazy re-placed the added module's fresh value (2) here, because ownership recorded
+		// the base's late materialization as the merge loss. Merge keeps the base's member.
+		expect(api.h.box.plain).toBe(1);
+	});
+
+	it("keeps the base's colliding member across repeated reloads", async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		await api.slothlet.api.add("h", XDIR, { id: "x" });
+
+		await api.slothlet.api.reload("x");
+		await api.slothlet.api.reload("x");
+
+		expect(api.h.box.plain).toBe(1);
+	});
+
+	it("records the added module as the merge loss at the colliding leaf", async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		await api.slothlet.api.add("h", XDIR, { id: "x" });
+		void api.h.box.plain;
+
+		const ownership = resolveWrapper(api.h.box).____slothlet.handlers.ownership;
+		const stack = ownership.getPathHistory("h.box.plain");
+		const addedEntry = stack.find((entry) => entry.moduleID === "x");
+		const baseEntry = stack.find((entry) => entry.moduleID !== "x");
+		expect(addedEntry).toBeDefined();
+		expect(baseEntry).toBeDefined();
+		expect(baseEntry.isMergeLoss).toBe(false);
+		expect(addedEntry.isMergeLoss).toBe(true);
+		expect(ownership.getCurrentOwner("h.box.plain").moduleID).not.toBe("x");
+	});
+
+	it("still reloads the added module's own member with fresh code", async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		await api.slothlet.api.add("h", XDIR, { id: "x" });
+
+		expect(await api.h.extra()).toBe(1);
+		expect(await api.h.extra()).toBe(2);
+
+		await api.slothlet.api.reload("x");
+
+		// The reloaded module runs again from disk: its counter starts over. This guards the fix
+		// against the opposite overcorrection — the added module's own content must still reload.
+		expect(await api.h.extra()).toBe(1);
+	});
+
+	it("keeps the base's own member the added module never carried", async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		await api.slothlet.api.add("h", XDIR, { id: "x" });
+
+		await api.slothlet.api.reload("x");
+
+		expect(api.h.own.baseOnly).toBe("b");
+	});
+
+	it("keeps the base's member under the same-named folder's nested subfolder", async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		await api.slothlet.api.add("h", XDIR, { id: "x" });
+
+		// A folder named like the mount is built fully eager at every depth (#743), so its nested
+		// subfolder's existing counterpart is one of the nodes the build collides with.
+		expect(api.h.sub.deep).toBe(10);
+
+		await api.slothlet.api.reload("x");
+
+		expect(api.h.sub.deep).toBe(10);
+	});
+
+	it("fires one public impl:created for the colliding leaf, for the base", async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		const events = [];
+		// Construction-time subscription: eager's own leaf fires during the cold-start build, before
+		// `api.slothlet.lifecycle.on` could attach.
+		api = await slothlet({
+			base: BASE,
+			mode,
+			runtime,
+			silent: true,
+			lifecycle: {
+				"impl:created": (d) => {
+					if (d.path.join(".") === "h.fn") events.push(d);
+				}
+			}
+		});
+
+		await api.slothlet.api.add("h", XDIR, { id: "x" });
+
+		// Lazy used to fire twice here: the added module's build-phase registration was transiently
+		// current, and the base's late materialization became current under it. With the existing
+		// nodes loaded before the build, the base registers first — as eager has it — so the added
+		// module's leaf lands as the merge loss and never fires publicly (#398, #433, #2139).
+		expect(events).toHaveLength(1);
+		expect(typeof events[0].impl).toBe("function");
+		expect(events[0].wrapper).toBeUndefined();
+		const ownership = resolveWrapper(api.h.fn).____slothlet.handlers.ownership;
+		expect(events[0].module).toBe(ownership.getCurrentOwner("h.fn").moduleID);
+		expect(await api.h.fn()).toBe("base");
+	});
+});
+
+// The r2 rows: a FILE in the add that collides with an existing lazy FOLDER. The build registers
+// the file's leaf before the merge loads the existing folder, so ownership again records the base
+// as the merge loss and the reload re-places the added module's value — in the add's transparent
+// folder (h/sub.mjs), flat at the mount (sub.mjs), and inside a walked subfolder (h/sub/s2.mjs).
+// Expected: merge keeps the base's member, so the value after the reload is the base's, as plain JS
+// and eager mode have it. The fixtures are written at runtime so each shape gets its own layout.
+const COLLIDE_ROOT = path.join(process.cwd(), "tmp", "2139-file-collision");
+
+let collideSeq = 0;
+const collideCase = (layout) => {
+	const dir = path.join(COLLIDE_ROOT, `${++collideSeq}-${layout}`);
+	const baseH = path.join(dir, "base", "h");
+	const xH = path.join(dir, "x", "h");
+	mkdirSync(path.join(baseH, "sub", "s2"), { recursive: true });
+	mkdirSync(xH, { recursive: true });
+	writeFileSync(path.join(baseH, "box.mjs"), "export default { plain: 1 };\n");
+	writeFileSync(path.join(baseH, "sub", "deep.mjs"), "export default 10;\n");
+	writeFileSync(path.join(baseH, "sub", "s2", "deep.mjs"), "export default 10;\n");
+	writeFileSync(path.join(xH, "box.mjs"), "export default { plain: 2 };\n");
+	if (layout === "folder") {
+		// Shape 1: a file inside the transparent folder, named like the base's folder there.
+		writeFileSync(path.join(xH, "sub.mjs"), "export const deep = 20;\n");
+	} else if (layout === "flat") {
+		// Shape 2: the same file flat at the mount's top level.
+		writeFileSync(path.join(dir, "x", "sub.mjs"), "export const deep = 20;\n");
+	} else {
+		// Shape 3: the file inside a walked subfolder, named like the base's folder there.
+		mkdirSync(path.join(xH, "sub"), { recursive: true });
+		writeFileSync(path.join(xH, "sub", "s2.mjs"), "export const deep = 20;\n");
+	}
+	return dir;
+};
+
+afterAll(() => {
+	rmSync(COLLIDE_ROOT, { recursive: true, force: true });
+});
+
+describe.each([
+	["eager", "async"],
+	["eager", "live"],
+	["lazy", "async"],
+	["lazy", "live"]
+])("an add file landing on an existing lazy folder keeps the base's member (%s, %s)", (mode, runtime) => {
+	let api;
+	let restoreDebugOutput;
+
+	const build = async (layout) => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		const dir = collideCase(layout);
+		api = await slothlet({ base: path.join(dir, "base"), mode, runtime, silent: true });
+		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
+	};
+
+	afterEach(async () => {
+		if (api?.shutdown) await api.shutdown();
+		api = null;
+		restoreDebugOutput?.();
+		restoreDebugOutput = undefined;
+	});
+
+	it("keeps the base's folder member when the add's file is inside the transparent folder", async () => {
+		await build("folder");
+		expect(api.h.sub.deep).toBe(10);
+
+		await api.slothlet.api.reload("x");
+
+		// The build registered the file's leaf (20) before the merge loaded the base's folder, so
+		// ownership recorded the base as the merge loss and the reload re-placed the file's value.
+		expect(api.h.sub.deep).toBe(10);
+	});
+
+	it("keeps the base's folder member when the add's file is flat at the mount", async () => {
+		await build("flat");
+		expect(api.h.sub.deep).toBe(10);
+
+		await api.slothlet.api.reload("x");
+
+		expect(api.h.sub.deep).toBe(10);
+	});
+
+	it("keeps the base's folder member when the add's file is inside a walked subfolder", async () => {
+		await build("walked");
+		expect(api.h.sub.s2.deep).toBe(10);
+
+		await api.slothlet.api.reload("x");
+
+		expect(api.h.sub.s2.deep).toBe(10);
+	});
+
+	it("records the base, not the added module, as the standing owner of the file's leaf", async () => {
+		await build("folder");
+		void api.h.sub.deep;
+
+		const ownership = resolveWrapper(api.h.sub).____slothlet.handlers.ownership;
+		const stack = ownership.getPathHistory("h.sub.deep");
+		const addedEntry = stack.find((entry) => entry.moduleID === "x");
+		const baseEntry = stack.find((entry) => entry.moduleID !== "x");
+		expect(addedEntry).toBeDefined();
+		expect(baseEntry).toBeDefined();
+		expect(baseEntry.isMergeLoss).toBe(false);
+		expect(addedEntry.isMergeLoss).toBe(true);
+		expect(ownership.getCurrentOwner("h.sub.deep").moduleID).not.toBe("x");
+	});
+
+	it("fires the collided leaf's public impl:created for the base", async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		const dir = collideCase("folder");
+		const events = [];
+		api = await slothlet({
+			base: path.join(dir, "base"),
+			mode,
+			runtime,
+			silent: true,
+			lifecycle: {
+				"impl:created": (d) => {
+					if (d.path.join(".") === "h.sub.deep") events.push(d);
+				}
+			}
+		});
+
+		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
+
+		// The leaf's public event fires for the standing owner, as eager has it: the base's. Lazy used
+		// to fire it for the added module instead — the build registered the file's leaf before the
+		// base's folder loaded, so the file's leaf was current when the event fired (#398, #433).
+		expect(events).toHaveLength(1);
+		expect(events[0].module).not.toBe("x");
+		expect(api.h.sub.deep).toBe(10);
+	});
+
+	it("a root-level add's file named like a base lazy root folder loads it first", async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		const dir = path.join(COLLIDE_ROOT, `root-${++collideSeq}`);
+		mkdirSync(path.join(dir, "base", "ping"), { recursive: true });
+		mkdirSync(path.join(dir, "add"), { recursive: true });
+		writeFileSync(path.join(dir, "base", "ping", "deep.mjs"), "export const deep = 10;\n");
+		writeFileSync(path.join(dir, "add", "ping.mjs"), "export const deep = 20;\n");
+		api = await slothlet({ base: path.join(dir, "base"), mode, runtime, silent: true });
+		await api.slothlet.api.add("", path.join(dir, "add"), { id: "add" });
+		// The add's file lands at the root, named like the base's lazy root folder: the walk loads the
+		// folder before the build registers the file's leaf, so the base's member stays across a reload
+		// of the add, as eager has it (#2139).
+		await api.slothlet.reload("add");
+		expect(api.ping.deep).toBe(10);
+	});
+});
+
+// The mount rank is a number given once, when a module's mount record is made, from a counter that only
+// goes up: it never changes afterwards and is never reused, so removing an earlier module never shifts a
+// later module's place and a re-added module counts as the newest. Every scenario below pins the answer
+// the add order gives, in both load modes and both placement modes.
+const RANK_ROOT = path.join(process.cwd(), "tmp", "2139-mount-rank");
+let rankSeq = 0;
+const rankCase = (name, files) => {
+	const dir = path.join(RANK_ROOT, `${++rankSeq}-${name}`);
+	for (const [rel, body] of Object.entries(files)) {
+		const file = path.join(dir, rel);
+		mkdirSync(path.dirname(file), { recursive: true });
+		writeFileSync(file, body);
+	}
+	return dir;
+};
+
+const rankMatrix = ["eager", "lazy"].flatMap((mode) => ["merge", "replace"].map((collision) => ({ mode, collision })));
+
+afterAll(() => {
+	rmSync(RANK_ROOT, { recursive: true, force: true });
+});
+
+describe.each(rankMatrix)("the mount rank never shifts when an earlier module is removed ($mode, $collision)", ({ mode, collision }) => {
+	let api;
+	let restoreDebugOutput;
+
+	const build = async (dir) => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		api = await slothlet({
+			base: path.join(dir, "base"),
+			mode,
+			runtime: "async",
+			silent: true,
+			api: { collision: { mode: { api: collision } } }
+		});
+	};
+
+	afterEach(async () => {
+		if (api?.shutdown) await api.shutdown();
+		api = null;
+		restoreDebugOutput?.();
+		restoreDebugOutput = undefined;
+	});
+
+	it("removing two earlier modules leaves the remaining one's member where the add order put it", async () => {
+		const dir = rankCase("remove-two-earlier", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"a/one.mjs": 'export const one = "a";\n',
+			"b/two.mjs": 'export const two = "b";\n',
+			"c/box.mjs": 'export const plain = "c";\n',
+			"d/box.mjs": 'export const plain = "d";\n'
+		});
+		await build(dir);
+		await api.slothlet.api.add("h", path.join(dir, "a"), { id: "a" });
+		await api.slothlet.api.add("h", path.join(dir, "b"), { id: "b" });
+		await api.slothlet.api.add("h", path.join(dir, "c"), { id: "c" });
+		await api.slothlet.api.remove("a");
+		await api.slothlet.api.remove("b");
+		await api.slothlet.api.add("h", path.join(dir, "d"), { id: "d" });
+		// d was mounted after c: its merge loses to the leaf that was live, so c's member stays; under
+		// replace d's content is what goes live. A rank taken from a list position would put d below c
+		// (the removals shifted the positions) and mark c the merge loss instead.
+		expect(api.h.box.plain).toBe(collision === "merge" ? "c" : "d");
+		expect([...(api.slothlet.owner.get("h.box.plain") ?? [])].pop()).toBe(collision === "merge" ? "c" : "d");
+	});
+
+	it("removing an earlier module, then loading a lazy one mounted before the last add, keeps the lazy one's member", async () => {
+		const dir = rankCase("remove-then-lazy", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"e/e.mjs": 'export const e = "e";\n',
+			"m/deep/deeper/box.mjs": 'export const plain = "m";\n',
+			"x/x.mjs": 'export default { deep: { deeper: { box: { plain: "x" } } } };\n'
+		});
+		await build(dir);
+		await api.slothlet.api.add("h", path.join(dir, "e"), { id: "e" });
+		await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m" });
+		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
+		await api.slothlet.api.remove("e");
+		// m was mounted before x, so its member was there first: loading its still-lazy node now puts its
+		// registration below x's, and x's merge registration loses to it — in both placement modes, where
+		// a replace takes the path over for the module being placed.
+		expect(api.h.deep.deeper.box.plain).toBe("m");
+	});
+
+	it("the same after a reload(id) of the last add", async () => {
+		const dir = rankCase("remove-then-lazy-reload-id", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"e/e.mjs": 'export const e = "e";\n',
+			"m/deep/deeper/box.mjs": 'export const plain = "m";\n',
+			"x/x.mjs": 'export default { deep: { deeper: { box: { plain: "x" } } } };\n'
+		});
+		await build(dir);
+		await api.slothlet.api.add("h", path.join(dir, "e"), { id: "e" });
+		await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m" });
+		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
+		await api.slothlet.api.remove("e");
+		await api.slothlet.reload("x");
+		expect(api.h.deep.deeper.box.plain).toBe("m");
+	});
+
+	it("the same after a full reload", async () => {
+		const dir = rankCase("remove-then-lazy-full-reload", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"e/e.mjs": 'export const e = "e";\n',
+			"m/deep/deeper/box.mjs": 'export const plain = "m";\n',
+			"x/x.mjs": 'export default { deep: { deeper: { box: { plain: "x" } } } };\n'
+		});
+		await build(dir);
+		await api.slothlet.api.add("h", path.join(dir, "e"), { id: "e" });
+		await api.slothlet.api.add("h", path.join(dir, "m"), { id: "m" });
+		await api.slothlet.api.add("h", path.join(dir, "x"), { id: "x" });
+		await api.slothlet.api.remove("e");
+		await api.slothlet.reload();
+		// The replay re-mounts in history order, so the ranks come back in that order: m still below x.
+		expect(api.h.deep.deeper.box.plain).toBe("m");
+	});
+
+	it("adding, removing and adding the same module again makes the re-add the newest", async () => {
+		const dir = rankCase("re-add-newest", {
+			"base/idx.mjs": "export const baseValue = 1;\n",
+			"a/box.mjs": 'export const plain = "a1";\n',
+			"b/box.mjs": 'export const plain = "b";\n',
+			"a2/box.mjs": 'export const plain = "a2";\n'
+		});
+		await build(dir);
+		await api.slothlet.api.add("h", path.join(dir, "a"), { id: "a" });
+		await api.slothlet.api.add("h", path.join(dir, "b"), { id: "b" });
+		await api.slothlet.api.remove("a");
+		// The re-add is a new mount: a new, higher rank. Its merge loses to b's live leaf; under replace
+		// its content takes the path over.
+		await api.slothlet.api.add("h", path.join(dir, "a2"), { id: "a" });
+		expect(api.h.box.plain).toBe(collision === "merge" ? "b" : "a2");
+	});
+});
