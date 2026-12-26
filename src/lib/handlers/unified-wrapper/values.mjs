@@ -1746,7 +1746,7 @@ const ASSIGNED_DATA = new WeakSet();
  * @returns {boolean} True when it does.
  * @private
  */
-function holdsAssignedData(wrapper) {
+export function holdsAssignedData(wrapper) {
 	const internal = wrapper.____slothletInternal;
 	return (
 		internal.userAssigned === true ||

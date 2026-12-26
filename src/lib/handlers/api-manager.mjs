@@ -46,6 +46,7 @@ import {
 	loadApiMember,
 	isWrapperAnsweredName,
 	isLazyStandIn,
+	holdsAssignedData,
 	isFrameworkReservedKey,
 	internals as unifiedWrapperInternals
 } from "#handlers/unified-wrapper";
@@ -2293,6 +2294,12 @@ export class ApiManager extends ComponentBase {
 			const childPath = String(child?.____slothletInternal?.apiPath ?? "");
 			if (child && StringMethods.startsWith(childPath, root + ".")) this.#markRemovedSubtree(child, visited, root);
 		}
+		// A removed node is invalidated, as the node a removal takes off the tree itself is (#1452): what it held goes
+		// with it, and its reads answer the absent form an invalidated node answers, in lazy mode as in eager's. A node
+		// of the writer's own data the runtime left below the folder is not: it holds the writer's object, which an
+		// invalidation would empty, and answers as that object does (#1528). The walk runs first — ___invalidate()
+		// deletes the node's own members — and children are walked before their parent for the same reason.
+		if (!holdsAssignedData(wrapper)) wrapper.___invalidate?.();
 	}
 
 	/**
@@ -6216,6 +6223,19 @@ export class ApiManager extends ComponentBase {
 			this.slothlet.handlers.routineManager?.pruneSubtree?.(normalizedPath, moduleIDKey);
 			await this.deletePath(this.slothlet.api, pathParts);
 			await this.deletePath(this.slothlet.boundApi, pathParts);
+			// The records the removal drops hold nodes no walk of the tree reaches: a reload parked them off
+			// the tree, or the runtime wrote them below a folder the reload reset (#1452). They are retired
+			// with the subtree, as the nodes the tree held are; an alias stored under the path is another
+			// node, which stays (#625).
+			for (
+				let ofIndex = 0, ofList = this.slothlet.handlers.ownership?.heldNodesUnder?.(normalizedPath) ?? [];
+				ofIndex < ofList.length;
+				ofIndex++
+			) {
+				const heldPath = String(ofList[ofIndex]?.____slothletInternal?.apiPath ?? "");
+				if (!StringMethods.startsWith(heldPath, `${normalizedPath}.`)) continue;
+				this.#markRemovedSubtree(ofList[ofIndex]);
+			}
 			// The subtree left the api whoever owned its nodes, so nothing below the path stays recorded: a later add
 			// there is then its only owner, and removing it removes its members instead of reverting them (#799).
 			this.slothlet.handlers.ownership.removeSubtree(normalizedPath);

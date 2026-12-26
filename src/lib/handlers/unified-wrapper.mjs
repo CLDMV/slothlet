@@ -520,6 +520,7 @@ checkFrameworkScript();
  * @public
  */
 export { isFrameworkReservedKey };
+export { holdsAssignedData } from "#handlers/unified-wrapper/values";
 
 /**
  * Symbols for the load states `slothlet.node(target).type` reports

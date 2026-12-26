@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T01:14:36-08:00 (1797844476)
+ *	@Last modified time: 2026-12-25T22:13:19-08:00 (1798265599)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -688,6 +688,36 @@ export class OwnershipManager extends ComponentBase {
 			reclaimed = value;
 		}
 		return reclaimed;
+	}
+
+	/**
+	 * The nodes the ownership records at and strictly below `apiPath` hold, parked accessors dereffed and plain
+	 * values resolved (#1452): whoever a removal at the path must retire with the subtree, because no walk of the
+	 * tree reaches a node a reload took off it. Null for a record whose value is not a node.
+	 * @param {string} apiPath - API path of the subtree.
+	 * @returns {object[]} The held nodes.
+	 * @public
+	 *
+	 * @example
+	 * const held = ownership.heldNodesUnder("plugins");
+	 */
+	heldNodesUnder(apiPath) {
+		const prefix = `${apiPath}.`;
+		const held = [];
+		for (let ofIndex = 0, ofList = mapEntriesToArray(this.pathToModule); ofIndex < ofList.length; ofIndex++) {
+			const ofEntry = ofList[ofIndex],
+				path = ofEntry[0],
+				stack = ofEntry[1];
+			if (path !== apiPath && !StringMethods.startsWith(path, prefix)) continue;
+			for (let ofIndex = 0, ofList = stack; ofIndex < ofList.length; ofIndex++) {
+				const descriptor = Objects.getOwnPropertyDescriptor(ofList[ofIndex], "value");
+				if (descriptor === undefined || !("value" in descriptor)) continue;
+				const value = ofList[ofIndex].value;
+				const node = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+				if (node !== null) listPush(held, node);
+			}
+		}
+		return held;
 	}
 
 	/**
