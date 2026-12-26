@@ -5324,7 +5324,7 @@ export class ApiBuilder extends ComponentBase {
 						Objects.defineProperty(childStore, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
 						// A run nothing of a module's seeded is the host's own: its flow's jobs stay the host's past the
 						// callback's `await`s, told by their frames (see HOST_RUN_STORE in `helpers/flow-stores`).
-						if (childStore.currentWrapper == null && childStore.record == null) {
+						if (childStore.currentWrapper == null && childStore.record == null && contextManager.hostOpensRun(currentStore)) {
 							Objects.defineProperty(childStore, HOST_RUN_STORE, { __proto__: null, value: true, configurable: true });
 						}
 					}
