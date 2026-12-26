@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T17:26:34-08:00 (1797816394)
+ *	@Last modified time: 2026-12-26T00:56:30-08:00 (1798275390)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,6 +27,8 @@ import slothletInstance from "@cldmv/slothlet";
 
 const FIXTURE = resolve("api_tests/api_test_1464_kept_close");
 const RUNTIMES = ["async", "live"];
+const CALLERS = resolve("api_tests/api_test_structure_close_option/api");
+const DENIED = (target) => ({ rules: [{ caller: "leaves.closer.**", target, effect: "deny" }] });
 const DENY = { rules: [{ caller: "closer.**", target: "vault.**", effect: "deny" }] };
 
 /**
@@ -68,5 +70,84 @@ describe.each(RUNTIMES)("a denied module closes a node through a kept reference 
 		await api.vault;
 		expect(await api.closer.defineKept(descriptor)).toBe("PERMISSION_DENIED");
 		expect("fixed" in api.vault).toBe(false);
+	});
+});
+
+describe.each(["eager", "lazy"].flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime }))))(
+	"a module denied a node is refused its closing by that rule ($mode, $runtime)",
+	({ mode, runtime }) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.slothlet?.shutdown?.();
+			api = null;
+		});
+
+		/** An instance where the closing module is denied one path, with every node the rows name loaded. */
+		const load = async (target) => {
+			api = await slothlet({ base: CALLERS, mode, runtime, silent: true, permissions: DENIED(target) });
+			await api.leaves.closer.keep("math");
+			await api.ns.one;
+		};
+		const CLOSINGS = [
+			["Object.freeze", (closer, path) => closer.close(path, "freeze")],
+			["Object.preventExtensions", (closer, path) => closer.close(path, "preventExtensions")],
+			["a fixed definition", (closer, path) => closer.define(path, "fixed", { value: 1 })]
+		];
+
+		describe.each(["al", "a2", "ns"])("an alias of an alias of a folder, with %s denied", (denied) => {
+			it.each(CLOSINGS)("%s on it is PERMISSION_DENIED", async (_name, closing) => {
+				await load(denied);
+				api.al = api.ns;
+				api.a2 = api.al;
+				expect(await closing(api.leaves.closer, "a2")).toBe("PERMISSION_DENIED");
+				expect(Object.isExtensible(api.ns)).toBe(true);
+			});
+		});
+
+		it.each(CLOSINGS)("%s through a full run's view of a denied folder is PERMISSION_DENIED", async (_name, closing) => {
+			await load("ns");
+			const seen = await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				self: true,
+				fn: async (view) => {
+					await view.ns.one;
+					return closing(view.leaves.closer, "ns");
+				}
+			});
+			expect(seen).toBe("PERMISSION_DENIED");
+		});
+
+		it.each(CLOSINGS)(
+			"%s through a full run's view of an alias with the middle one denied is PERMISSION_DENIED",
+			async (_name, closing) => {
+				await load("al");
+				api.al = api.ns;
+				api.a2 = api.al;
+				const seen = await api.slothlet.context.scope({
+					context: {},
+					isolation: "full",
+					self: true,
+					fn: async (view) => closing(view.leaves.closer, "a2")
+				});
+				expect(seen).toBe("PERMISSION_DENIED");
+			}
+		);
+	}
+);
+
+describe.each(RUNTIMES)("a denied module closes a folder it kept before the folder loaded (lazy, $runtime)", (runtime) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+	});
+
+	it.each(["freeze", "seal", "preventExtensions"])("Object.%s is PERMISSION_DENIED, not the structure refusal", async (kind) => {
+		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true, permissions: DENY });
+		await api.closer.keepTarget("folder");
+		expect(await api.closer.closeKept(kind)).toBe("PERMISSION_DENIED");
 	});
 });

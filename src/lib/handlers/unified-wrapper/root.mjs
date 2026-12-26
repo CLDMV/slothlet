@@ -46,7 +46,6 @@ import {
 	WeakMap,
 	WeakSet,
 	WeakMapMethods,
-	WeakSet,
 	WeakSetMethods,
 	FunctionMethods,
 	Functions
