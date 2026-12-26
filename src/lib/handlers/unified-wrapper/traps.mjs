@@ -4873,6 +4873,25 @@ export function TrapsLayer(Base) {
 						return true;
 					}
 					if (!SetMethods.has(internalKeys, prop)) {
+						// A full-isolation run's `self` writing a node of the tree the run reads but does not own yet (see
+						// runWrite): the run's own record decides what takes the write first (#1493). A member it holds as
+						// its data — one the run redefined over the node's accessor, or wrote, or removed — keeps the write
+						// in the run, and the node's own accessor answers nothing for it (#1601); one it defined read-only,
+						// or as an accessor with no setter, refuses; and the node decides for a member the record has
+						// nothing for (one it reports read-only refuses as it would here, #1493). A member the record holds
+						// as an accessor runs its setter here, as the node's own answers it (#1601).
+						const pendingRunWrite = runShared.RUN_WRITE;
+						const runSink = takeRunWrite(wrapper, prop);
+						if (runSink !== null) {
+							const recordWritable = pendingRunWrite.recordWritable;
+							if (recordWritable === false) return false;
+							if (recordWritable === true && pendingRunWrite.recordData === true) {
+								const runModuleObject = moduleObjectOf(wrapper, prop);
+								if (runModuleObject !== null && !hasOwn(runModuleObject, prop) && !Reflect.isExtensible(runModuleObject)) return false;
+								return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
+							}
+							if (recordWritable !== true && !reportsWritable(wrapper, prop)) return false;
+						}
 						// An accessor the node holds answers a write as it would on an object: its setter runs, and an
 						// accessor with no setter refuses the write (#585 review). The node's accessors are the module's
 						// (adopted, or merged in from an addapi file or a collision) or a live forward to the impl, and
@@ -4894,20 +4913,14 @@ export function TrapsLayer(Base) {
 							ownAccessor !== undefined &&
 							!("value" in ownAccessor) &&
 							(WeakSetMethods.has(INSTANCE_FORWARDERS, ownAccessor.get) || WeakSetMethods.has(LIVE_FORWARDERS, ownAccessor.get));
-						const forwardRunSink = isFrameworkForward ? takeRunWrite(wrapper, prop) : null;
+						const forwardRunSink = isFrameworkForward ? runSink : null;
 						if (ownAccessor && !("value" in ownAccessor) && !forwardsToShared && forwardRunSink === null) {
 							if (!ownAccessor.set) return false;
 							landed();
 							FunctionMethods.call(ownAccessor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
 							return true;
 						}
-						// A full-isolation run's `self` writing a node of the tree the run reads but does not own yet (see
-						// runWrite): every check above has passed, so the write is stored as the node would store it, in
-						// the run's own record instead of on the node. A member the node reports read-only, or a new key the
-						// module's object cannot take, refuses it as it would here.
-						const runSink = forwardRunSink ?? takeRunWrite(wrapper, prop);
 						if (runSink !== null) {
-							if (!reportsWritable(wrapper, prop)) return false;
 							const runModuleObject = moduleObjectOf(wrapper, prop);
 							if (runModuleObject !== null && !hasOwn(runModuleObject, prop) && !Reflect.isExtensible(runModuleObject)) return false;
 							return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
