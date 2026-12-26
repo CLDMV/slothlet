@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T15:51:25-08:00 (1798242685)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1160,20 +1160,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// answered where the description is (see {@link rootReaderDescriptor}). A member the invariants already bind is the
 	// engine's to judge: a definition it takes fixes nothing new, so the host's redefinition of an accessor a close
 	// pinned answers like plain JavaScript.
-	if (
-		op === "define" &&
-		(descriptor.get !== undefined || descriptor.set !== undefined) &&
-		slothlet.handlers?.permissionManager?.isEnabled()
-	) {
-		const held = Reflect.getOwnPropertyDescriptor(api, prop);
-		if (held === undefined || held.configurable === true) {
-			// Omitted `configurable` is `false` for a member that does not exist yet, and the held one for one that
-			// does: only a definition that fixes the accessor is refused, not one an accessor keeps configurable
-			// through.
-			if (!("configurable" in descriptor ? descriptor.configurable : held === undefined ? false : held.configurable))
-				refuseFixedAccessorDefinition(slothlet, prop);
-		}
-	}
+	if (op === "define") refuseFixedAccessorDefinition(slothlet, prop, descriptor, api);
 	// A change the root refuses pins nothing: the function root's own `prototype` is fixed once the change is allowed.
 	if (op !== "set") fixRootPrototype(slothlet, target, prop);
 	// The root function's own `prototype`, fixed on the target, refuses a removal, as a function's does (#1652).
