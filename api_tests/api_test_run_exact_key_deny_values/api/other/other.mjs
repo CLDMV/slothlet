@@ -1,0 +1,93 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: api_tests/api_test_run_exact_key_deny_values/api/other/other.mjs
+ *	@Date: 2026-12-22T04:33:21-08:00 (1797942801)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-23T13:38:28+00:00 (1798033108)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A caller that reads and writes a dotted path of the instance through its own `self`.
+ * @module api_tests/api_test_run_exact_key_deny_values/api/other
+ */
+import { self } from "@cldmv/slothlet/runtime";
+
+/**
+ * Read a dotted path of the instance and answer the value, or the code of the error the read threw.
+ * @param {string} dotted - The path.
+ * @returns {*} The value, or the error code.
+ */
+export function read(dotted) {
+	try {
+		let at = self;
+		for (const key of dotted.split(".")) at = at[key];
+		return at;
+	} catch (error) {
+		return error?.code ?? error?.name ?? String(error);
+	}
+}
+
+/**
+ * Walk a dotted path of the instance through this module's own `self`.
+ * @param {string} dotted - The path.
+ * @returns {*} The value at the path.
+ */
+function walk(dotted) {
+	let at = self;
+	for (const key of dotted.split(".")) at = at[key];
+	return at;
+}
+
+/**
+ * List the member names of the object at a dotted path, or answer the code of the error the listing threw.
+ * @param {string} dotted - The path.
+ * @returns {string[]|string} The names, or the error code.
+ */
+export function list(dotted) {
+	try {
+		return Object.keys(walk(dotted));
+	} catch (error) {
+		return error?.code ?? error?.name ?? String(error);
+	}
+}
+
+/**
+ * Write a value at a dotted path, and answer "ok" or the code of the error the write threw.
+ * @param {string} dotted - The path.
+ * @param {*} value - The value.
+ * @returns {string} "ok", or the error code.
+ */
+export function write(dotted, value) {
+	try {
+		const names = dotted.split(".");
+		const last = names.pop();
+		walk(names.join("."))[last] = value;
+		return "ok";
+	} catch (error) {
+		return error?.code ?? error?.name ?? String(error);
+	}
+}
+
+/**
+ * Define a data member at a dotted path, and answer "ok" or the code of the error the definition threw.
+ * @param {string} dotted - The path.
+ * @param {*} value - The value.
+ * @returns {string} "ok", or the error code.
+ */
+export function define(dotted, value) {
+	try {
+		const names = dotted.split(".");
+		const last = names.pop();
+		Object.defineProperty(walk(names.join(".")), last, { value, enumerable: true, configurable: true, writable: true });
+		return "ok";
+	} catch (error) {
+		return error?.code ?? error?.name ?? String(error);
+	}
+}

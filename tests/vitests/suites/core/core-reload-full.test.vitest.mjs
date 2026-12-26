@@ -1,13 +1,13 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/core/core-reload-full.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/core/core-reload-full.test.vitest.mjs
  *	@Date: 2026-01-30T17:01:40-08:00 (1769821300)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:02-07:00 (1791090902)
+ *	@Last modified time: 2026-12-22T12:17:49-08:00 (1797970669)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -60,7 +60,7 @@ for (const { config, name } of configs) {
 			}
 		});
 
-		it("should rebuild API object from scratch (properties disappear)", async () => {
+		it("should rebuild API object from disk and keep runtime writes", async () => {
 			// Verify API works initially
 			expect(api.config.host).toBe("https://slothlet");
 
@@ -75,9 +75,9 @@ for (const { config, name } of configs) {
 			// Reload entire instance
 			await api.slothlet.reload();
 
-			// Verify API was rebuilt (custom properties are gone)
-			expect(api.customProperty).toBeUndefined();
-			expect(api.config.customData).toBeUndefined();
+			// Verify API was rebuilt and the runtime writes were kept
+			expect(api.customProperty).toBe("test-value");
+			expect(api.config.customData).toEqual({ flag: true });
 
 			// Verify core functionality still works (api.config is new object with same values)
 			expect(api.config.host).toBe("https://slothlet");
@@ -88,33 +88,43 @@ for (const { config, name } of configs) {
 			api.testData1 = "first";
 			expect(api.testData1).toBe("first");
 			await api.slothlet.reload();
-			expect(api.testData1).toBeUndefined();
+			expect(api.testData1).toBe("first");
 
 			// Second reload
 			api.testData2 = "second";
 			expect(api.testData2).toBe("second");
 			await api.slothlet.reload();
-			expect(api.testData2).toBeUndefined();
+			expect(api.testData1).toBe("first");
+			expect(api.testData2).toBe("second");
 
 			// Verify API still functional
 			expect(api.config.host).toBe("https://slothlet");
 		});
 
 		it("should preserve context data across reloads", async () => {
-			// Run with isolated context
-			await api.slothlet.context.run({ userData: "preserved", config: { flag: true } }, async () => {
-				// Inside run scope - context should have data
+			let entered;
+			const inside = new Promise((resolve) => {
+				entered = resolve;
+			});
+			let release;
+			const held = new Promise((resolve) => {
+				release = resolve;
+			});
+			// A run stays open while the instance reloads from outside it
+			const running = api.slothlet.context.run({ userData: "preserved", config: { flag: true } }, async () => {
 				const contextBefore = await api.slothlet.context.get();
 				expect(contextBefore.userData).toBe("preserved");
-
-				// Reload
-				await api.slothlet.reload();
-
+				entered();
+				await held;
 				// Verify context was preserved after reload
 				const contextAfter = await api.slothlet.context.get();
 				expect(contextAfter.userData).toBe("preserved");
 				expect(contextAfter.config).toEqual({ flag: true });
 			});
+			await inside;
+			await api.slothlet.reload();
+			release();
+			await running;
 		});
 
 		it("should replay operation history in chronological order", async () => {
@@ -143,9 +153,9 @@ for (const { config, name } of configs) {
 			expect(api.test2).toBeDefined(); // Should be restored
 			expect(api.test3).toBeDefined(); // Should be restored
 
-			// Custom properties should be gone (full reload clears them)
-			expect(api.test2.customProp2).toBeUndefined();
-			expect(api.test3.customProp3).toBeUndefined();
+			// Custom properties are kept (a reload keeps runtime writes)
+			expect(api.test2.customProp2).toBe("two");
+			expect(api.test3.customProp3).toBe("three");
 
 			// But implementations should work
 			expect(api.test2.math.add(1, 1)).toBe(1002);
@@ -217,14 +227,14 @@ for (const { config, name } of configs) {
 			// A reload replays the add/remove history. A replayed remove must do
 			// the SAME full cleanup a live remove does — not just prune the `api`
 			// tree, but also drop the apiCacheManager entry and ownership records.
-			const baseCacheCount = api.slothlet.diag.caches.getAllModuleIDs().length;
+			const baseCacheCount = api.slothlet.diag.caches.ids().length;
 
 			await api.slothlet.api.add("keepNs", TEST_DIRS.API_TEST);
 			await api.slothlet.api.add("dropNs", TEST_DIRS.API_TEST);
 			await api.slothlet.api.remove("dropNs");
 
 			// Before reload: one extra cache entry (keepNs), dropNs fully gone.
-			expect(api.slothlet.diag.caches.getAllModuleIDs().length).toBe(baseCacheCount + 1);
+			expect(api.slothlet.diag.caches.ids().length).toBe(baseCacheCount + 1);
 			expect("dropNs" in api).toBe(false);
 			expect(api.slothlet.diag.owner.get("dropNs")).toBeNull();
 
@@ -241,7 +251,7 @@ for (const { config, name } of configs) {
 
 			// Cache: still exactly one extra entry — the replayed remove did not
 			// leave an orphaned cache entry behind for dropNs.
-			expect(api.slothlet.diag.caches.getAllModuleIDs().length).toBe(baseCacheCount + 1);
+			expect(api.slothlet.diag.caches.ids().length).toBe(baseCacheCount + 1);
 		});
 
 		it("should replay operations with different folders in chronological order", async () => {

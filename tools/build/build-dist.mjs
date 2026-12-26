@@ -1,13 +1,13 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tools/build/build-dist.mjs
+ *	@Filename: tools/build/build-dist.mjs
  *	@Date: 2026-03-17T00:00:00-07:00 (1773730800)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:27-07:00 (1791090927)
+ *	@Last modified time: 2026-12-06T17:18:46-08:00 (1796606326)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -41,13 +41,28 @@ const srcDir = path.join(projectRoot, "src");
 const distDir = path.join(projectRoot, "dist");
 
 /**
- * Copy the contents of src/ into dist/ (equivalent to `cp -r src/* dist/`).
+ * The directory to build into: the repo's own `dist/` unless `--out=<dir>` says otherwise. A scratch
+ * build a test fixture makes (staging the i18n pack when the repo has no dist, #1174) passes a
+ * separate location so the repo's `dist/` is never created or touched by it.
+ * @returns {string} Absolute path of the directory to copy `src/` into.
+ */
+function outDir() {
+	for (const arg of process.argv.slice(2)) {
+		if (arg.startsWith("--out=")) return path.resolve(arg.slice(6));
+	}
+	return distDir;
+}
+
+/**
+ * Copy the contents of src/ into dist/ (equivalent to `cp -r src/* dist/`), or into the directory
+ * `--out=<dir>` names instead.
  * Exits cleanly when src/ does not exist — this is expected in CI after
  * ci:cleanup-src has already run and removed the source directory.
  *
  * @returns {void}
  * @example
  * node tools/build/build-dist.mjs
+ * node tools/build/build-dist.mjs --out=tmp/i18n-pack-build/dist
  */
 function buildDist() {
 	if (!existsSync(srcDir)) {
@@ -64,7 +79,7 @@ function buildDist() {
 
 	for (const entry of entries) {
 		const srcEntry = path.join(srcDir, entry);
-		const destEntry = path.join(distDir, entry);
+		const destEntry = path.join(outDir(), entry);
 		cpSync(srcEntry, destEntry, { recursive: true, force: true });
 	}
 

@@ -23,7 +23,7 @@ Dynamic-mutation conditions — how the api tree is shaped by runtime `api.sloth
 const next = current[part];
 if (next === undefined) {
 	containerWrapper.___setImpl({}, moduleID);
-	current[part] = containerWrapper.createProxy();
+	current[part] = containerWrapper.___createProxy();
 }
 ```
 
@@ -42,7 +42,7 @@ if (next === undefined) {
 **Source(s)**: `src/lib/handlers/api-manager.mjs:431-441`
 
 **Trigger**: existing segment value is neither object nor function
-**Result**: `throw INVALID_CONFIG_API_PATH_INVALID` (reason `API_PATH_REASON_NOT_TRAVERSABLE`).
+**Result**: `throw API_PATH_INVALID` (reason `API_PATH_REASON_NOT_TRAVERSABLE`).
 
 ---
 
@@ -58,6 +58,7 @@ if (next === undefined) {
 **Trigger**: `typeof value === "function" || (value !== null && typeof value === "object")`
 **Result**: wrapped proxy stored (see O15 for reload survival); primitive stored directly.
 **Live view writes**: the wrapped proxy is a two-way view onto the assigned object. A later write _through_ that view, of any value type (primitive, object, array or function), is applied to the underlying object with `Reflect.set` and served back wrapped from it on read. It is never stored on the view, so it cannot shadow a later raw update of the same key (#495). A write the underlying object refuses (frozen or sealed) throws `TypeError`. Only the top-level assignment onto a namespace is wrapped onto that namespace and tagged `userAssigned`.
+**Fixed afterwards**: a member assigned an object or function and then made read-only and non-configurable (`api.late = original; Object.defineProperty(api, "late", { writable: false, configurable: false })`) still holds the wrapped proxy, not the value first assigned, with the permission system on, off or disabled. A later definition naming that original value (`Reflect.defineProperty(api, "late", { value: original })`) answers `false`, where a plain object answers `true`; one naming the value read back from the member (`{ value: api.late }`) answers `true`. A Proxy cannot report a different identity for the value it holds, so the original object is not the member's value.
 
 ---
 
@@ -85,7 +86,7 @@ if (next === undefined) {
 **Source(s)**: `src/lib/handlers/api-manager.mjs:2200-2214` (#136)
 
 **Trigger**: `rootKeys.length === 0 && isSynthetic`
-**Result**: `WARN_SYNTHETIC_ROOT_EMPTY` emitted; the merge loop mounts nothing.
+**Result**: `WARNING_INLINE_ROOT_EMPTY` emitted; the merge loop mounts nothing.
 **Rule tie**: the mutation-layer companion to G06 (empty folder) and the empty-value leaf (placement) under Rule 3.
 
 ---

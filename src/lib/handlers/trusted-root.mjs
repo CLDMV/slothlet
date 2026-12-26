@@ -1,13 +1,13 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /src/lib/handlers/trusted-root.mjs
+ *	@Filename: src/lib/handlers/trusted-root.mjs
  *	@Date: 2026-07-10T00:00:00-07:00 (1783666800)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-17T17:14:10-07:00 (1792282450)
+ *	@Last modified time: 2026-12-20T08:43:35-08:00 (1797785015)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -36,15 +36,80 @@
  * public export — so module-land code can neither read the markers nor spoof registry membership.
  */
 
-import { SlothletError } from "@cldmv/slothlet/errors";
-import { markSlothletProxy } from "#handlers/framework-internals";
+import { segmentsOf } from "#helpers/segments";
+import { util } from "#helpers/platform";
+import { SlothletError } from "#errors";
+import { internals as frameworkInternalsInternals } from "#handlers/framework-internals";
+import {
+	ArrayMethods,
+	Arrays,
+	concatLists,
+	Dates,
+	filterList,
+	listPush,
+	Map,
+	mapKeys,
+	mapKeysToArray,
+	mapList,
+	MapMethods,
+	Math,
+	NativeProxy,
+	NumberMethods,
+	Objects,
+	Reflect,
+	String,
+	StringMethods,
+	Symbol,
+	WeakMap,
+	WeakMapMethods,
+	WeakRef,
+	WeakRefMethods,
+	WeakSet,
+	WeakSetMethods
+} from "#helpers/intrinsics";
+import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
+import { RUN_COPY, trackFlowStore } from "#helpers/flow-stores";
+import { checkFrameworkScript } from "#helpers/framework-hashes";
+// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
+// stands the pinned comparison down for the whole run (#1756).
+checkFrameworkScript();
+const { markSlothletProxy } = frameworkInternalsInternals("lib/handlers/trusted-root");
 
 /**
  * Marker set on a slothlet instance's base context store to identify host-initiated calls.
  * @type {symbol}
  * @internal
  */
-export const TRUSTED_ROOT = Symbol("slothlet.trustedRoot");
+const TRUSTED_ROOT = Symbol("slothlet.trustedRoot");
+
+/**
+ * Marks a store slothlet pinned to the host on purpose (a callback the host pinned, a delivery of the host's own flow):
+ * the code in it is the host's even where a module's call set it off, so it is not told by its frames (#477, #497).
+ * Non-enumerable, as {@link TRUSTED_ROOT} is, so a module's call made from it never carries it.
+ * @type {symbol}
+ * @private
+ */
+const HOST_PIN = Symbol("slothlet.hostPin");
+
+/**
+ * Marker on a `run()` / `scope()` store the live runtime has put back among the instances while work the run left
+ * behind runs after the run has returned. Such work keeps the run's context, never the run's standing: who runs it is
+ * decided as for code running in the instance's own store, so a store marked {@link TRUSTED_ROOT} that carries this
+ * marker is no flow the host has open.
+ * @type {symbol}
+ * @internal
+ */
+const REOPENED_FLOW = Symbol("slothlet.reopenedFlow");
+
+/**
+ * Marker on a store the live runtime opens over an instance's own store to carry one of slothlet's marks (a reload's,
+ * a restart's or a run copy's build, the ID a lazy load runs under). The store stands for the instance's own store: it
+ * carries that store's trust, and like it is no flow the host has open, so code running in it with no module call (a
+ * module's top level or a Proxy's traps while the build loads it) gets no host standing from it.
+ * @type {symbol}
+ * @internal
+ */
+const INSTANCE_FLOW = Symbol("slothlet.instanceFlow");
 
 /**
  * Registry of every genuine `UnifiedWrapper` instance. A caller identity absent from this set is a
@@ -52,15 +117,315 @@ export const TRUSTED_ROOT = Symbol("slothlet.trustedRoot");
  * @type {WeakSet<object>}
  * @internal
  */
-export const genuineWrappers = new WeakSet();
+const genuineWrappers = new WeakSet();
 
 /**
  * Each leaf function slothlet wraps, to the wrapper it is the function of (#597): a leaf's function handed to another
- * call as a value — imported raw from its file rather than read from `self` — is recognised as that api node.
+ * call as a value — imported raw from its file rather than read from `self` — is recognised as that api node. Read it
+ * through {@link implWrapperOf}: a wrapper that belongs to an instance is held here weakly (a reference in
+ * {@link IMPL_REFS}) and pinned to its instance in {@link implKeysOf}. The functions are a module's own, which Node keeps
+ * for as long as the process runs: an entry that held the wrapper would hold its instance, and an instance dropped
+ * without shutting down would never be collected.
  * @type {WeakMap<Function, object>}
  * @internal
  */
-export const implWrappers = new WeakMap();
+const implWrappers = new WeakMap();
+
+/**
+ * The references {@link implWrappers} holds in place of a wrapper.
+ * @type {WeakSet<object>}
+ * @private
+ */
+const IMPL_REFS = new WeakSet();
+
+/**
+ * Each leaf function's wrapper in each instance that recorded one (#1791), held as {@link implWrappers} holds one. Two
+ * instances whose modules share a function (a module-level object both export) each find their own node for it, so
+ * each instance's rules hold for its own code whatever the other read, and after the other shuts down.
+ * @type {WeakMap<Function, WeakMap<object, object>>}
+ * @private
+ */
+const implWrappersByInstance = new WeakMap();
+
+/**
+ * The wrapper an instance recorded for a leaf function (see {@link implWrappersByInstance}).
+ * @param {*} impl - The function.
+ * @param {object} slothlet - The instance.
+ * @returns {object|undefined} The wrapper, or undefined when the instance recorded none, it is gone, or the instance shut down.
+ * @private
+ */
+function instanceImplWrapper(impl, slothlet) {
+	if (WeakSetMethods.has(RELEASED, slothlet)) return undefined;
+	const byInstance = WeakMapMethods.get(implWrappersByInstance, impl);
+	const entry = byInstance === undefined ? undefined : WeakMapMethods.get(byInstance, slothlet);
+	const wrapper = entry === undefined ? undefined : WeakRefMethods.deref(entry);
+	// A node whose module is gone decides no more (#1469): removed, or invalidated, its record is no record.
+	if (wrapper === undefined || recordWithoutStanding(wrapper)) return undefined;
+	return wrapper;
+}
+
+/**
+ * Whether a node recorded as a function's has no standing left (#1469): its module was removed, or the node was
+ * invalidated. A node standing for what a getter answered is unindexed and hangs off the node the getter belongs to
+ * (see `parentNode`), so the walk goes up it: the answer has no standing of its own once that node has none. Such a
+ * record answers for the function no more, so the module that answers it now decides instead.
+ * @param {object} wrapper - The recorded node.
+ * @returns {boolean} True when it has no standing.
+ * @private
+ */
+function recordWithoutStanding(wrapper) {
+	for (let current = wrapper, depth = 0; current !== undefined && current !== null && depth < 64; depth++) {
+		const internal = current.____slothletInternal;
+		if (internal === undefined || internal === null) return false;
+		if (internal.invalid === true || internal.removed === true) return true;
+		if (internal.unindexed !== true) return false;
+		// A node standing for what a getter answered decides no more once the getter is gone from the node it answered
+		// for (#1469): a reload without the member drops it while the answer hangs off the node unindexed, so the walk
+		// asks the parent for the member before it climbs. It decides no more after the module's code is another's
+		// either (#1606): a reload keeps the node and replaces the code, and the answer the getter holds now is
+		// another's — the generation the answer was noted in is the one it stands for.
+		const parent = internal.parentNode;
+		const answered = internal.answerOf;
+		if (parent !== undefined && parent !== null && typeof answered === "string") {
+			const descriptor = Objects.getOwnPropertyDescriptor(parent, answered);
+			const parentImpl = parent.____slothletInternal?.impl;
+			// The getter the parent answers with: its own member, or one the object it fronts holds along its prototype
+			// (a class instance's accessor) — the same walk the unread getters themselves are listed by.
+			let fromImpl =
+				parentImpl !== null && typeof parentImpl === "object" ? Objects.getOwnPropertyDescriptor(parentImpl, answered) : undefined;
+			for (
+				let holder = fromImpl === undefined || typeof fromImpl.get !== "function" ? parentImpl : null;
+				holder !== null &&
+				typeof holder === "object" &&
+				!util.types.isProxy(holder) &&
+				(fromImpl === undefined || typeof fromImpl.get !== "function");
+				holder = Objects.getPrototypeOf(holder)
+			)
+				fromImpl = Objects.getOwnPropertyDescriptor(holder, answered);
+			if (
+				(descriptor === undefined || typeof descriptor.get !== "function") &&
+				(fromImpl === undefined || typeof fromImpl.get !== "function")
+			)
+				return true;
+			const permissionManager = current.____slothlet?.handlers?.permissionManager;
+			if (
+				permissionManager?.unreadModuleGeneration !== undefined &&
+				typeof internal.unreadGeneration === "number" &&
+				typeof parent.____slothletInternal?.moduleID === "string" &&
+				permissionManager.unreadModuleGeneration(parent.____slothletInternal.moduleID) !== internal.unreadGeneration
+			)
+				return true;
+		}
+		current = parent;
+	}
+	return false;
+}
+
+/**
+ * The function each stand-in made of a module's function stands for. A stand-in is made once and kept, while the function
+ * may be recorded as a node's later, when a getter that answers it is first read (#1469): the record is looked up through
+ * here each time, so a stand-in handed out before that read is the node's function from then on.
+ * @type {WeakMap<Function, Function>}
+ * @private
+ */
+const STAND_IN_FUNCTIONS = new WeakMap();
+
+/**
+ * Note the function a stand-in stands for (see {@link STAND_IN_FUNCTIONS}).
+ * @param {*} standIn - The stand-in.
+ * @param {*} original - What it stands for.
+ * @returns {void}
+ * @internal
+ */
+function recordStandInFunction(standIn, original) {
+	if (typeof standIn === "function" && typeof original === "function") WeakMapMethods.set(STAND_IN_FUNCTIONS, standIn, original);
+}
+
+/**
+ * The wrapper a leaf function is the function of (see {@link implWrappers}). Given an instance, the wrapper that
+ * instance recorded first, on the function itself and along the whole chain of the stand-ins made of it (see
+ * {@link STAND_IN_FUNCTIONS}): another instance's record never stands in for the asking instance's own, and a stand-in
+ * recorded under another instance's node when it was made (see `membrane`) must not answer for this one before its own
+ * record on the function it stands for does. Only when no record of the asking instance's is found anywhere on the
+ * chain does the wrapper recorded last answer, the asking function's own first and then the chain.
+ * @param {*} impl - The function.
+ * @param {object|null} [slothlet] - The instance asking.
+ * @returns {object|undefined} The wrapper, or undefined when none is recorded or its instance is gone.
+ * @internal
+ */
+function implWrapperOf(impl, slothlet) {
+	const asking = slothlet !== undefined && slothlet !== null && (typeof slothlet === "object" || typeof slothlet === "function");
+	if (asking) {
+		for (let current = impl; current !== undefined; current = WeakMapMethods.get(STAND_IN_FUNCTIONS, current)) {
+			const own = instanceImplWrapper(current, slothlet);
+			if (own !== undefined) return own;
+		}
+	}
+	for (let current = impl; current !== undefined; current = WeakMapMethods.get(STAND_IN_FUNCTIONS, current)) {
+		const entry = WeakMapMethods.get(implWrappers, current);
+		let wrapper = entry;
+		if (entry !== undefined && WeakSetMethods.has(IMPL_REFS, entry)) {
+			wrapper = WeakRefMethods.deref(entry);
+			// A node standing for what a getter answered is not taken out as its instance shuts down (see recordImplWrapper): it
+			// has no standing after it. A node whose module is gone decides no more either (#1469).
+			if (
+				wrapper !== undefined &&
+				((WeakSetMethods.has(ANSWER_REFS, entry) && WeakSetMethods.has(RELEASED, wrapper.____slothlet)) || recordWithoutStanding(wrapper))
+			)
+				wrapper = undefined;
+		}
+		if (wrapper !== undefined) return wrapper;
+	}
+	return undefined;
+}
+
+/**
+ * The references {@link implWrappers} holds for a node standing for what a getter answered (see {@link recordImplWrapper}).
+ * @type {WeakSet<object>}
+ * @private
+ */
+const ANSWER_REFS = new WeakSet();
+
+/**
+ * The instances whose leaf functions {@link releaseImplWrappers} took out as they shut down.
+ * @type {WeakSet<object>}
+ * @private
+ */
+const RELEASED = new WeakSet();
+
+/**
+ * Whether a leaf function has a wrapper recorded (see {@link implWrappers}), in the instance given when one is.
+ * @param {*} impl - The function.
+ * @param {object|null} [slothlet] - The instance asking.
+ * @returns {boolean} True when it has one.
+ * @internal
+ */
+function hasImplWrapper(impl, slothlet) {
+	return implWrapperOf(impl, slothlet) !== undefined;
+}
+
+/**
+ * The functions each instance recorded in {@link implWrappers}, with their wrappers: the wrappers live as long as the
+ * instance does, and its shutdown takes the functions out again (#1080).
+ * @type {WeakMap<object, Map<Function, object>>}
+ * @private
+ */
+const implKeysOf = new WeakMap();
+
+/**
+ * Hold a wrapper's reference for a leaf function under the wrapper's instance (see {@link implWrappersByInstance}).
+ * @param {Function} impl - The function.
+ * @param {object} owner - The wrapper's instance.
+ * @param {WeakRef<object>} ref - The reference to the wrapper.
+ * @returns {void}
+ * @private
+ */
+function recordForInstance(impl, owner, ref) {
+	let byInstance = WeakMapMethods.get(implWrappersByInstance, impl);
+	if (byInstance === undefined) {
+		byInstance = new WeakMap();
+		WeakMapMethods.set(implWrappersByInstance, impl, byInstance);
+	}
+	WeakMapMethods.set(byInstance, owner, ref);
+}
+
+/**
+ * Record a leaf function as the function of a wrapper (see {@link implWrappers}), under the wrapper's instance.
+ * @param {Function} impl - The function.
+ * @param {object} wrapper - The wrapper it is the function of.
+ * @returns {void}
+ * @internal
+ */
+function recordImplWrapper(impl, wrapper) {
+	const owner = wrapper?.____slothlet;
+	if (owner === null || (typeof owner !== "object" && typeof owner !== "function")) {
+		WeakMapMethods.set(implWrappers, impl, wrapper);
+		return;
+	}
+	// A node standing for what a getter answered (#1469) records a function once per instance, while no live node of that
+	// instance stands for it: a getter answering the same function again answers the node made for it, and the function's
+	// own node (its export's) stays the one recorded. Each instance keeps its own record (see implWrappersByInstance), so a
+	// function two instances read is gated in each by that instance's node, whichever read it last. Its instance does not
+	// list it (see implKeysOf): a getter answering a new function on each read would otherwise hold every one of them for
+	// the instance's whole life.
+	if (wrapper.____slothletInternal?.unindexed === true) {
+		if (instanceImplWrapper(impl, owner) !== undefined) return;
+		const ref = new WeakRef(wrapper);
+		WeakSetMethods.add(IMPL_REFS, ref);
+		WeakSetMethods.add(ANSWER_REFS, ref);
+		recordForInstance(impl, owner, ref);
+		if (implWrapperOf(impl)?.____slothlet !== owner) WeakMapMethods.set(implWrappers, impl, ref);
+		return;
+	}
+	const ref = new WeakRef(wrapper);
+	WeakSetMethods.add(IMPL_REFS, ref);
+	recordForInstance(impl, owner, ref);
+	WeakMapMethods.set(implWrappers, impl, ref);
+	let keys = WeakMapMethods.get(implKeysOf, owner);
+	if (keys === undefined) {
+		keys = new Map();
+		WeakMapMethods.set(implKeysOf, owner, keys);
+	}
+	// The reference, not the wrapper: the map's own keys are the functions, which Node keeps for as long as the process
+	// runs, so a value holding the wrapper would hold every node a reload replaced for the instance's whole life
+	// (#1041). Only the keys are read back (see releaseImplWrappers).
+	MapMethods.set(keys, impl, ref);
+}
+
+/**
+ * Take an instance's leaf functions out of {@link implWrappers} as it shuts down (#1080): its wrappers have no standing
+ * after it.
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @internal
+ */
+function releaseImplWrappers(slothlet) {
+	WeakSetMethods.add(RELEASED, slothlet);
+	const keys = WeakMapMethods.get(implKeysOf, slothlet);
+	if (keys === undefined) return;
+	WeakMapMethods.delete(implKeysOf, slothlet);
+	for (const impl of mapKeys(keys)) {
+		if (implWrapperOf(impl)?.____slothlet === slothlet) WeakMapMethods.delete(implWrappers, impl);
+		const byInstance = WeakMapMethods.get(implWrappersByInstance, impl);
+		if (byInstance !== undefined) WeakMapMethods.delete(byInstance, slothlet);
+	}
+}
+
+/**
+ * Let go of the records a released wrapper holds under one function key (#1041): the key is a function Node's ESM
+ * loader keeps for as long as the process runs, so an entry left under it — and the WeakRef it holds — stays for the
+ * instance's whole life. The entry goes when it is the released wrapper's own, or when its reference is dead; an
+ * entry another live wrapper still answers keeps.
+ * @param {object} slothlet - The instance the released wrapper belongs to.
+ * @param {Function} fn - The function key.
+ * @param {object} wrapper - The released wrapper (the raw node, as `resolveWrapper` hands it).
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * releaseImplRecords(slothlet, impl, releasedWrapper);
+ */
+function releaseImplRecords(slothlet, fn, wrapper) {
+	const keys = WeakMapMethods.get(implKeysOf, slothlet);
+	if (keys !== undefined) {
+		const held = MapMethods.get(keys, fn);
+		if (held !== undefined) {
+			const target = WeakRefMethods.deref(held);
+			if (target === undefined || target === wrapper) MapMethods.delete(keys, fn);
+		}
+	}
+	const byInstance = WeakMapMethods.get(implWrappersByInstance, fn);
+	const own = byInstance === undefined ? undefined : WeakMapMethods.get(byInstance, slothlet);
+	if (own !== undefined) {
+		const target = WeakRefMethods.deref(own);
+		if (target === undefined || target === wrapper) WeakMapMethods.delete(byInstance, slothlet);
+	}
+	const held = WeakMapMethods.get(implWrappers, fn);
+	if (held !== undefined) {
+		const target = WeakRefMethods.deref(held);
+		if (target === undefined || target === wrapper) WeakMapMethods.delete(implWrappers, fn);
+	}
+}
 
 /**
  * Every ceiling chain {@link combineCeilings} built: a frozen list of the calls code supplied to another call
@@ -97,7 +462,7 @@ const CEILING_TRIE = { next: new WeakMap(), chain: null };
  * @type {ReadonlyArray<object>}
  * @private
  */
-const NO_CEILING = Object.freeze([]);
+const NO_CEILING = Objects.freeze([]);
 
 /**
  * The calls a ceiling names: none, the one call it is, or every call of a chain (#597).
@@ -112,7 +477,7 @@ const NO_CEILING = Object.freeze([]);
  */
 export function ceilingMembers(ceiling) {
 	if (!ceiling) return NO_CEILING;
-	return CEILING_CHAINS.has(ceiling) ? ceiling : [ceiling];
+	return WeakSetMethods.has(CEILING_CHAINS, ceiling) ? ceiling : [ceiling];
 }
 
 /**
@@ -132,28 +497,34 @@ export function ceilingMembers(ceiling) {
 export function combineCeilings(...parts) {
 	let single = null;
 	let members = null;
-	for (const part of parts) {
-		for (const member of ceilingMembers(part)) {
-			if (member === single || members?.includes(member)) continue;
+	for (let ofIndex = 0, ofList = parts; ofIndex < ofList.length; ofIndex++) {
+		const part = ofList[ofIndex];
+		for (let ofIndex = 0, ofList = ceilingMembers(part); ofIndex < ofList.length; ofIndex++) {
+			const member = ofList[ofIndex];
+			if (member === single || (members == null ? undefined : ArrayMethods.includes(members, member))) continue;
 			if (single === null && members === null) single = member;
-			else (members ??= [single]).push(member);
+			else listPush((members ??= [single]), member);
 		}
 	}
 	if (members === null) return single;
-	for (const member of members) if (!CEILING_ORDER.has(member)) CEILING_ORDER.set(member, nextCeilingOrder++);
-	members.sort((a, b) => CEILING_ORDER.get(a) - CEILING_ORDER.get(b));
+	for (let ofIndex = 0, ofList = members; ofIndex < ofList.length; ofIndex++) {
+		const member = ofList[ofIndex];
+		if (!WeakMapMethods.has(CEILING_ORDER, member)) WeakMapMethods.set(CEILING_ORDER, member, nextCeilingOrder++);
+	}
+	ArrayMethods.sort(members, (a, b) => WeakMapMethods.get(CEILING_ORDER, a) - WeakMapMethods.get(CEILING_ORDER, b));
 	let node = CEILING_TRIE;
-	for (const member of members) {
-		let child = node.next.get(member);
+	for (let ofIndex = 0, ofList = members; ofIndex < ofList.length; ofIndex++) {
+		const member = ofList[ofIndex];
+		let child = WeakMapMethods.get(node.next, member);
 		if (!child) {
 			child = { next: new WeakMap(), chain: null };
-			node.next.set(member, child);
+			WeakMapMethods.set(node.next, member, child);
 		}
 		node = child;
 	}
 	if (!node.chain) {
-		node.chain = Object.freeze(members);
-		CEILING_CHAINS.add(node.chain);
+		node.chain = Objects.freeze(members);
+		WeakSetMethods.add(CEILING_CHAINS, node.chain);
 	}
 	return node.chain;
 }
@@ -172,7 +543,9 @@ export function combineCeilings(...parts) {
 export function identityCeilings(identity) {
 	if (!identity?.currentWrapper || !identity.ceiling) return NO_CEILING;
 	const members = ceilingMembers(identity.ceiling);
-	return members.includes(identity.currentWrapper) ? members.filter((member) => member !== identity.currentWrapper) : members;
+	return ArrayMethods.includes(members, identity.currentWrapper)
+		? filterList(members, (member) => member !== identity.currentWrapper)
+		: members;
 }
 
 /**
@@ -180,7 +553,7 @@ export function identityCeilings(identity) {
  * @type {symbol}
  * @internal
  */
-export const PROTECT_SENTINEL = Symbol("slothlet.protect");
+const PROTECT_SENTINEL = Symbol("slothlet.protect");
 
 /**
  * Enforce owner-locking on a top-level runtime `context` set-trap write. If `prop` is an owner-locked
@@ -194,7 +567,7 @@ export const PROTECT_SENTINEL = Symbol("slothlet.protect");
  * @throws {SlothletError} CONTEXT_KEY_PROTECTED when the write is not permitted by the key's owner.
  * @internal
  */
-export function enforceContextKeyWrite(ctx, prop) {
+function enforceContextKeyWrite(ctx, prop) {
 	// A top-level write: the key that owns the write and the path reported in the error are the same.
 	enforceOwnedContextWrite(ctx, prop, String(prop));
 }
@@ -227,34 +600,34 @@ export function enforceContextKeyWrite(ctx, prop) {
 function enforceOwnedContextWrite(ctx, ownerKey, pathKey, writerCtx = ctx) {
 	const owners = ctx?.__contextOwners;
 	// `owners` is a null-prototype map (see `buildContextOwners` in api_builder.mjs), but the lookup
-	// still goes through `hasOwnProperty` rather than a bare `owners[ownerKey]` as a second, independent
+	// still goes through an own-member check (`Object.hasOwn` as slothlet loaded it, which module code replacing
+	// `Object.prototype.hasOwnProperty` does not reach) rather than a bare `owners[ownerKey]` as a second, independent
 	// guard: a caller-supplied key like "__proto__" or "constructor" must never be resolved as an
 	// inherited property (of the map itself, or of whatever `owners` turns out to be) and mistaken
 	// for an existing claim.
-	if (!owners || !Object.prototype.hasOwnProperty.call(owners, ownerKey)) return;
+	if (!owners || !Objects.hasOwn(owners, ownerKey)) return;
 	const owner = owners[ownerKey];
 	// The writers are who is executing — resolved the way the call gate resolves its caller — and, for code a caller
 	// supplied to another module's call, every call of the ceiling it runs under (#597): each of them has to own the
 	// key, so supplied code can write a key only where both it and the leaf it runs inside could. Host writes have no
 	// writer.
-	const writers = writersOf(writerCtx).map((wrapper) => wrapper?.____slothletInternal?.apiPath ?? null);
+	const writers = mapList(writersOf(writerCtx), (wrapper) => wrapper?.____slothletInternal?.apiPath ?? null);
 	const writer = writers[0] ?? null;
 	if (owner === PROTECT_SENTINEL) {
-		throw new SlothletError("CONTEXT_KEY_PROTECTED", { key: pathKey, owner: "protected", writer: writer ?? "host" }, null, {
-			validationError: true
-		});
+		throw new SlothletError("CONTEXT_KEY_PROTECTED", { key: pathKey, owner: "protected", writer: writer ?? "host" });
 	}
 	// A writer identity is an executing module's full leaf apiPath (e.g. `callers.dataReader.write`).
 	// An owner name matches that leaf exactly OR as a module prefix (`callers.dataReader` owns every
 	// leaf under it), so a module can own a key without naming each of its functions.
-	const refused = writers.length ? writers.find((path) => !(path !== null && (path === owner || path.startsWith(owner + ".")))) : null;
+	const refused = writers.length
+		? ArrayMethods.find(writers, (path) => !(path !== null && (path === owner || StringMethods.startsWith(path, owner + "."))))
+		: null;
 	if (!writers.length || refused !== undefined) {
-		throw new SlothletError(
-			"CONTEXT_KEY_PROTECTED",
-			{ key: pathKey, owner: String(owner), writer: (writers.length ? refused : null) ?? "host" },
-			null,
-			{ validationError: true }
-		);
+		throw new SlothletError("CONTEXT_KEY_PROTECTED", {
+			key: pathKey,
+			owner: String(owner),
+			writer: (writers.length ? refused : null) ?? "host"
+		});
 	}
 }
 
@@ -268,16 +641,16 @@ function enforceOwnedContextWrite(ctx, ownerKey, pathKey, writerCtx = ctx) {
  * @throws {SlothletError} PERMISSION_DENIED when who is executing cannot be told.
  * @internal
  */
-export function writersOf(store) {
+function writersOf(store) {
 	const slothlet = store?.slothlet;
 	const identity = slothlet?.contextManager?.getCallerIdentity?.(slothlet.instanceID) ?? {
 		currentWrapper: store?.currentWrapper ?? null,
 		ceiling: store?.currentCeiling ?? null
 	};
 	// A writer that cannot be told apart is no one's, and not the host either.
-	if (identity.unresolved) throw new SlothletError("PERMISSION_DENIED", { caller: null, target: "self" }, null, { validationError: true });
+	if (identity.unresolved) throw new SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("self") });
 	if (!identity.currentWrapper) return [];
-	return [identity.currentWrapper, ...identityCeilings(identity)];
+	return concatLists([identity.currentWrapper], identityCeilings(identity));
 }
 
 /**
@@ -309,9 +682,9 @@ const PROTECTED_VIEW_CACHE = Symbol("slothlet.protectedViewCache");
  */
 function isWrappableContextValue(value) {
 	if (value === null || typeof value !== "object") return false;
-	if (Array.isArray(value)) return true;
-	const proto = Object.getPrototypeOf(value);
-	return proto === Object.prototype || proto === null;
+	if (Arrays.isArray(value)) return true;
+	const proto = Objects.getPrototypeOf(value);
+	return proto === Objects.prototype || proto === null;
 }
 
 /**
@@ -354,12 +727,12 @@ function makeProtectedContextView(ctx, getContext, ownerKey, value, path) {
 	// never share one view across them.
 	let caches = ctx[PROTECTED_VIEW_CACHE];
 	if (!caches) caches = ctx[PROTECTED_VIEW_CACHE] = new Map();
-	let cache = caches.get(ownerKey);
-	if (!cache) caches.set(ownerKey, (cache = new WeakMap()));
-	const cached = cache.get(value);
+	let cache = MapMethods.get(caches, ownerKey);
+	if (!cache) MapMethods.set(caches, ownerKey, (cache = new WeakMap()));
+	const cached = WeakMapMethods.get(cache, value);
 	if (cached) return cached;
 	const view = markSlothletProxy(
-		new Proxy(value, {
+		new NativeProxy(value, {
 			get(target, prop, receiver) {
 				// Recurse so deeper plain objects/arrays are guarded too; primitives/functions fall through raw.
 				return makeProtectedContextView(ctx, getContext, ownerKey, Reflect.get(target, prop, receiver), `${path}.${String(prop)}`);
@@ -382,7 +755,7 @@ function makeProtectedContextView(ctx, getContext, ownerKey, value, path) {
 			}
 		})
 	);
-	cache.set(value, view);
+	WeakMapMethods.set(cache, value, view);
 	return view;
 }
 
@@ -399,9 +772,9 @@ function makeProtectedContextView(ctx, getContext, ownerKey, value, path) {
  * @returns {*} The raw value, or a protected view when the key is owner-locked and wrappable.
  * @internal
  */
-export function readProtectedContextValue(ctx, prop, getContext) {
+function readProtectedContextValue(ctx, prop, getContext) {
 	const owners = ctx.__contextOwners;
-	if (owners && Object.prototype.hasOwnProperty.call(owners, prop)) {
+	if (owners && Objects.hasOwn(owners, prop)) {
 		return makeProtectedContextView(ctx, getContext, prop, ctx.context[prop], String(prop));
 	}
 	return ctx.context[prop];
@@ -422,16 +795,16 @@ export function readProtectedContextValue(ctx, prop, getContext) {
  * @throws {SlothletError} CONTEXT_NOT_FOUND when the instance has no base store.
  * @internal
  */
-export function buildCapturedFlowStore(instances, instanceID, captured) {
-	const baseStore = instances.get(instanceID);
+function buildCapturedFlowStore(instances, instanceID, captured) {
+	const baseStore = MapMethods.get(instances, instanceID);
 	if (!baseStore) {
 		throw new SlothletError("CONTEXT_NOT_FOUND", {
-			instanceID,
-			availableInstances: Array.from(instances.keys()).join(", ") || "none"
+			instance: instanceID,
+			instances: ArrayMethods.join(mapKeysToArray(instances), ", ") || "none"
 		});
 	}
 	const childStore = {
-		instanceID: `${instanceID}__run_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+		instanceID: `${instanceID}__run_${Dates.now()}_${StringMethods.slice(NumberMethods.toString(Math.random(), 36), 2, 9)}`,
 		context: captured.context,
 		self: baseStore.self,
 		config: baseStore.config,
@@ -443,10 +816,167 @@ export function buildCapturedFlowStore(instances, instanceID, captured) {
 		currentCeiling: captured.ceiling ?? null,
 		callerCeiling: captured.callerCeiling ?? null,
 		slothlet: baseStore.slothlet,
-		__contextOwners: captured.contextOwners
+		__contextOwners: captured.contextOwners,
+		// The copy of the instance the snapshotted flow ran on, if it ran in a run() / scope(): its calls keep it.
+		[RUN_COPY]: captured.copy ?? null
 	};
 	if (captured.trusted) {
-		Object.defineProperty(childStore, TRUSTED_ROOT, { value: true, configurable: true });
+		Objects.defineProperty(childStore, TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
+		if (!captured.currentWrapper) Objects.defineProperty(childStore, HOST_PIN, { __proto__: null, value: true, configurable: true });
 	}
+	// Work the flow leaves behind can outlive it and a reload: the reload moves the store to the new ID.
+	trackFlowStore(childStore.slothlet, childStore);
 	return childStore;
 }
+
+/**
+ * The modules a function handed over between modules is running for, innermost last: a function of the engine's own,
+ * a bound built-in among them (`Object.assign.bind(null, target, values)`), runs no code of the module that handed it
+ * over, so a write it makes has no frame of that module's, and has to be that module's to make as well as the executing
+ * module's. Pushed while one runs through its crossing view, and again while a callback it registered runs: the live
+ * runtime carries it with the callbacks it pins, the async runtime with the jobs its async hook sees made.
+ * @type {object[]}
+ * @private
+ */
+const ACTING_FOR = [];
+
+/**
+ * Run a function with modules pushed onto {@link ACTING_FOR} for its run.
+ * @param {ReadonlyArray<object>|null} actors - The modules, or null for none.
+ * @param {Function} fn - The function.
+ * @param {*} [thisArg] - Its receiver.
+ * @param {ArrayLike<*>} [args=[]] - Its arguments.
+ * @returns {*} What it returned.
+ * @private
+ */
+function runActingFor(actors, fn, thisArg = undefined, args = []) {
+	// Its caller only wraps a callback when actingForNow() named modules; the empty case guards a direct caller.
+	/* v8 ignore if */
+	if (actors === null || actors.length === 0) return Reflect.apply(fn, thisArg, args);
+	const base = ACTING_FOR.length;
+	for (let i = 0; i < actors.length; i++) listPush(ACTING_FOR, actors[i]);
+	try {
+		return Reflect.apply(fn, thisArg, args);
+	} finally {
+		while (ACTING_FOR.length > base) ArrayMethods.pop(ACTING_FOR);
+	}
+}
+
+/**
+ * {@link ACTING_FOR} as it is now, to carry to a callback registered now: null when it is empty.
+ * @returns {ReadonlyArray<object>|null} A frozen copy, or null.
+ * @private
+ */
+function actingForNow() {
+	return ACTING_FOR.length === 0 ? null : Objects.freeze(concatLists([], ACTING_FOR));
+}
+
+/**
+ * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
+ * it loads, and anyone else is refused (see `ownBindingsRefusal` in `helpers/instance-imports`).
+ * @param {string} consumer - The file asking: its path in slothlet's code folder, without its extension.
+ * @returns {object} The bindings.
+ * @internal
+ */
+export function internals(consumer) {
+	if (
+		!mayTakeInternals(consumer, [
+			"lib/builders/api_builder",
+			"lib/handlers/context-async",
+			"lib/handlers/context-live",
+			"lib/handlers/frame-placement",
+			"lib/handlers/unified-wrapper",
+			"lib/runtime/runtime-livebindings",
+			"slothlet"
+		])
+	)
+		throw ownBindingsRefusal("lib/handlers/trusted-root", import.meta.url);
+	return {
+		get PROTECT_SENTINEL() {
+			return PROTECT_SENTINEL;
+		},
+		get HOST_PIN() {
+			return HOST_PIN;
+		},
+		get TRUSTED_ROOT() {
+			return TRUSTED_ROOT;
+		},
+		get REOPENED_FLOW() {
+			return REOPENED_FLOW;
+		},
+		get INSTANCE_FLOW() {
+			return INSTANCE_FLOW;
+		},
+		get ACTING_FOR() {
+			return ACTING_FOR;
+		},
+		actingForNow,
+		runActingFor,
+		buildCapturedFlowStore,
+		enforceContextKeyWrite,
+		get genuineWrappers() {
+			return genuineWrappers;
+		},
+		get implWrappers() {
+			return implWrappers;
+		},
+		implWrapperOf,
+		hasImplWrapper,
+		recordImplWrapper,
+		recordStandInFunction,
+		releaseImplWrappers,
+		releaseImplRecords,
+		readProtectedContextValue,
+		writersOf
+	};
+}
+
+/**
+ * The files of slothlet's own that took this file's bindings (see {@link internals}). A `var` with no initializer, so a
+ * file can take them before this file's top level has run (a cycle of slothlet's own files), and that run does not reset
+ * what was taken.
+ * @type {object|undefined}
+ * @private
+ */
+var internalsTaken;
+
+/**
+ * Whether a file may take this file's bindings: it is one of those listed, and has not taken them yet. Reads no import
+ * and no built-in a module can replace, so it answers the same before this file's imports are ready and after.
+ * @param {string} consumer - The file asking.
+ * @param {string[]} consumers - The files that take them.
+ * @returns {boolean} True, once, for each file listed.
+ * @private
+ */
+function mayTakeInternals(consumer, consumers) {
+	if (internalsTaken === undefined) internalsTaken = { __proto__: null };
+	let listed = false;
+	for (let i = 0; i < consumers.length; i++) if (consumers[i] === consumer) listed = true;
+	if (!listed || typeof consumer !== "string") return false;
+	// Taken already: only a second evaluation of that very file, at its own top level, takes them again.
+	if (internalsTaken[consumer] === true) return isOwnTopLevelOf(consumer);
+	internalsTaken[consumer] = true;
+	return true;
+}
+
+// The exports below answer slothlet's own files and the host only (see `guardInternal` in `helpers/instance-imports`).
+/** @type {typeof genuineWrappers} */
+const guarded_genuineWrappers = guardInternal(genuineWrappers, "genuineWrappers", import.meta.url);
+/** @type {typeof implWrappers} */
+const guarded_implWrappers = guardInternal(implWrappers, "implWrappers", import.meta.url);
+/** @type {typeof enforceContextKeyWrite} */
+const guarded_enforceContextKeyWrite = guardInternal(enforceContextKeyWrite, "enforceContextKeyWrite", import.meta.url);
+/** @type {typeof writersOf} */
+const guarded_writersOf = guardInternal(writersOf, "writersOf", import.meta.url);
+/** @type {typeof readProtectedContextValue} */
+const guarded_readProtectedContextValue = guardInternal(readProtectedContextValue, "readProtectedContextValue", import.meta.url);
+/** @type {typeof buildCapturedFlowStore} */
+const guarded_buildCapturedFlowStore = guardInternal(buildCapturedFlowStore, "buildCapturedFlowStore", import.meta.url);
+export {
+	guarded_genuineWrappers as genuineWrappers,
+	guarded_implWrappers as implWrappers,
+	guarded_enforceContextKeyWrite as enforceContextKeyWrite,
+	guarded_writersOf as writersOf,
+	guarded_readProtectedContextValue as readProtectedContextValue,
+	guarded_buildCapturedFlowStore as buildCapturedFlowStore
+};

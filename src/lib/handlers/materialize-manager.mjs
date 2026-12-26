@@ -1,13 +1,13 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /src/lib/handlers/materialize-manager.mjs
+ *	@Filename: src/lib/handlers/materialize-manager.mjs
  *	@Date: 2026-02-13T22:54:12-08:00 (1771052052)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:51-07:00 (1791090891)
+ *	@Last modified time: 2026-12-23T18:24:16-08:00 (1798079056)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,6 +20,11 @@
  */
 
 import { ComponentBase } from "#factories/component-base";
+import { listPush, Math, Promise } from "#helpers/intrinsics";
+import { checkFrameworkScript } from "#helpers/framework-hashes";
+// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
+// stands the pinned comparison down for the whole run (#1756).
+checkFrameworkScript();
 
 /**
  * Manager for tracking lazy folder materialization state
@@ -36,7 +41,7 @@ import { ComponentBase } from "#factories/component-base";
  * const api = await slothlet({ base: "./api", mode: "lazy" });
  *
  * // Check if fully materialized
- * if (api.slothlet.materialize.materialized) {
+ * if (api.slothlet.materialize.complete) {
  *   console.log("All lazy folders loaded!");
  * }
  *
@@ -66,7 +71,7 @@ export class MaterializeManager extends ComponentBase {
 	 * @public
 	 *
 	 * @example
-	 * if (api.slothlet.materialize.materialized) {
+	 * if (api.slothlet.materialize.complete) {
 	 *   console.log("API is fully loaded");
 	 * }
 	 */
@@ -125,8 +130,19 @@ export class MaterializeManager extends ComponentBase {
 		}
 
 		// Create a promise that will resolve when materialization completes
-		return new Promise((resolve) => {
-			this.slothlet._materializationWaiters.push(resolve);
+		// A shutdown settles it with INSTANCE_SHUT_DOWN, as it settles a call waiting on a load: the instance loads nothing
+		// more, so it would never complete (#2351). A restart or a reload keeps it waiting.
+		const waiter = { promise: null, reject: null, operation: ["slothlet", "materialize", "wait"] };
+		let resolveWait;
+		waiter.promise = new Promise((resolve, reject) => {
+			resolveWait = resolve;
+			waiter.reject = reject;
 		});
+		const unregister = this.slothlet.___registerEndedWaiter(waiter, true);
+		listPush(this.slothlet._materializationWaiters, () => {
+			unregister();
+			resolveWait();
+		});
+		return await waiter.promise;
 	}
 }

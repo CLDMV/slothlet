@@ -1,0 +1,2 @@
+export { isNode, fs, fsp, path, url, util, EventEmitter, AsyncLocalStorage, AsyncResource, executionAsyncResource, executionAsyncId, createHook, createRequire, vm, childProcess, loadJson, fileParts, scheduleMacrotask, inheritsFrom } from "./platform-host.mjs";
+//# sourceMappingURL=platform.browser.d.mts.map
