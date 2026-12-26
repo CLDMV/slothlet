@@ -50,7 +50,7 @@ import {
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { dataMemberOf, isFrameworkName } from "#helpers/reserved-keys";
-import { builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
+import { builtinCopy, CURRENT, isLanguagePrototype, NOT_HOLDABLE, nodeMembersOntoCopy, versionAt } from "#helpers/run-snapshot";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
 // Node-only static imports resolved via top-level await so `node:*` never
@@ -7236,7 +7236,30 @@ export class ApiManager extends ComponentBase {
 			if (builtinSnap === null || value === null || (typeof value !== "object" && typeof value !== "function")) return false;
 			const builtin = builtinBehind(value);
 			if (builtin === null) return false;
-			write(target, key, builtinCopy(builtinSnap, builtin), path);
+			const copy = builtinCopy(builtinSnap, builtin);
+			write(target, key, copy, path);
+			// A node fronting the built-in holds members of its own beside it (a named export beside a built-in default):
+			// they are part of the node's surface as the run reads it, so the copy holds them as it holds the built-in's
+			// entries, each as the tree holds it (see `nodeMembersOntoCopy` in helpers/run-snapshot). Defined once: a
+			// member already on the copy (one an earlier read surfaced) stays as it is.
+			if (resolveWrapper(value) !== null) {
+				nodeMembersOntoCopy(
+					value,
+					copy,
+					(name) => {
+						// A member of the framework's own the node carries beside its surface is not the host's to hold on the
+						// copy; the copy holds the node's api members.
+						if (SetMethods.has(ComponentBase.INTERNAL_KEYS, name)) return NOT_HOLDABLE;
+						try {
+							return value[name];
+						} catch {
+							return NOT_HOLDABLE;
+						}
+					},
+					(target, name, member) => write(target, name, member, path === null || typeof name !== "string" ? null : `${path}.${name}`),
+					true
+				);
+			}
 			return true;
 		};
 		const carryValue = (value) => {

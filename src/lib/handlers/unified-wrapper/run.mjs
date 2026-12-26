@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-24T03:13:08-08:00 (1798110788)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -103,6 +103,7 @@ import {
 	shallowCopy,
 	builtinCopy,
 	currentBuiltinCopy,
+	nodeMembersOntoCopy,
 	isRawRunView,
 	handOutRaw,
 	handOutSettled,
@@ -157,6 +158,7 @@ let trustedRootOwn,
 	assertOwnedWrite,
 	assertOwnedWriteAt,
 	enforceCallAtPath,
+	rulesShared,
 	nodeWrapperOf,
 	nodeOpen,
 	readOnBehalf,
@@ -3592,6 +3594,9 @@ function inRunTree(wrapper) {
  * @private
  */
 const RUN_TREE_ARRAYS = new WeakSet();
+// The runs' own copies of built-ins that already hold the members of the node fronting the built-in (see handOut): a
+// member the run deleted from the copy stays deleted on the next read.
+const SURFACED_BUILTIN_COPIES = new WeakSet();
 
 /**
  * Before a node of a run's tree changes the array it fronts, give it a copy of its own: the array is the module's,
@@ -3881,6 +3886,7 @@ const VIEW_SERIALIZERS = new WeakSet();
  * @private
  */
 const RUN_VIEW_FUNCTIONS = new WeakMap();
+const HANDED_NODE_CALLS = new WeakMap();
 
 /**
  * How each view a run's `self` hands out of a node makes a change to the node itself (its prototype, its
@@ -4068,7 +4074,8 @@ function registerFrameworkMemberCopy(copy, member) {
 
 /**
  * Whether a value read through a node now is the member a node's saved version holds: the same child node (or a view of
- * it), the node fronting the same object, or the same value.
+ * it), the node fronting the same object, the node made of the member a composition layer held as that value, or the
+ * same value.
  * @param {*} live - What the node hands out now.
  * @param {*} held - What the version holds.
  * @returns {boolean} True when they are one.
@@ -4085,7 +4092,12 @@ function sameSnapshotMember(live, held) {
 	const heldWrapper = nodeWrapperOf(held);
 	if (heldWrapper !== null) return heldWrapper === liveWrapper;
 	const internal = liveWrapper.____slothletInternal;
-	return internal.impl === held || internal.sourceValue === held || internal.moduleObject === held;
+	if (internal.impl === held || internal.sourceValue === held || internal.moduleObject === held) return true;
+	// A member a composition layer held, made a node of after the version was saved: the version saved the value the
+	// layer held it as, which a stand-in or a wrapper of slothlet's the layer read it through stands for as well.
+	const source = internal.layerSource;
+	if (source === undefined || source === null) return false;
+	return source === held || standsForSameValue(source, held);
 }
 
 /**
@@ -4411,6 +4423,41 @@ function runViewFunction(fn) {
 			apply: (target, thisArg, args) => callOnRunView(target, thisArg, args)
 		});
 		WeakMapMethods.set(RUN_VIEW_FUNCTIONS, fn, handed);
+	}
+	return handed;
+}
+
+/**
+ * A node a run's view hands a method of out as (see `handOutLayerMethod`), as handed: called, the call runs for the
+ * view's run (see `callInRunOf`), as the node's own call through the view does, it is the node's own call — its apply
+ * trap checks it as a call of the node — and the receiver the caller gave is the one it runs with (see
+ * `liveReceiver`'s handed hand), as the raw handed method below does (#1538). One handed form per node per run.
+ * @param {object} node - The node the method is a member of.
+ * @param {object} record - The record of the run the view belongs to.
+ * @returns {Function} The node as handed out.
+ * @private
+ */
+function handOutNodeCall(node, record) {
+	let byNode = WeakMapMethods.get(HANDED_NODE_CALLS, record);
+	if (byNode === undefined) {
+		byNode = new WeakMap();
+		WeakMapMethods.set(HANDED_NODE_CALLS, record, byNode);
+	}
+	let handed = WeakMapMethods.get(byNode, node);
+	if (handed === undefined) {
+		handed = new NativeProxy(node, {
+			__proto__: null,
+			apply: (target, thisArg, args) => {
+				const previous = rulesShared.handedReceiver;
+				rulesShared.handedReceiver = true;
+				try {
+					return callInRunOf(record, true, () => callOnRunView(target, thisArg, args));
+				} finally {
+					rulesShared.handedReceiver = previous;
+				}
+			}
+		});
+		WeakMapMethods.set(byNode, node, handed);
 	}
 	return handed;
 }
@@ -5102,18 +5149,25 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		};
 		// What a saved member is handed out as: a node as `self` hands it to the reader.
 		const snapshotValue = (value) => (isApiNode(value) ? selfView(value) : value);
-		// An object the node held when the run started and the instance has replaced since, that is no node: read as the member
-		// it was, under the rules of its path, as the node's own child read there is.
+		// An object or a function the node held when the run started and the instance has replaced since, that is no node:
+		// read as the member it was, under the rules of its path, as the node's own child read there is. A function is handed
+		// out as a node of it, whose call is checked when made, as the node the instance holds now is.
 		const savedMember = (prop, value) => {
-			if (host || typeof prop !== "string" || value === null || typeof value !== "object") return value;
+			if (host || typeof prop !== "string" || value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 			const permissionManager = slothlet.handlers?.permissionManager;
 			if (!permissionManager?.isEnabled() || !permissionManager.isReadGatingEnabled()) return value;
+			// A function that is a node (or a view of one) or a Proxy is handed out as it is: its call is checked already.
+			if (
+				typeof value === "function" &&
+				(isApiNode(unwrapSelfView(value)) || WeakMapMethods.has(RUN_OF_VIEW, value) || util.types.isProxy(value))
+			)
+				return value;
 			// A node the instance dropped holds nothing to read: the content it held when the run started is what is held.
 			const dropped = isApiNode(unwrapSelfView(value)) ? nodeWrapperOf(unwrapSelfView(value)) : null;
 			let content = value;
 			if (dropped !== null) content = snap === null ? null : droppedContent(run, dropped, snap);
 			else if (isApiNode(value) || WeakMapMethods.has(RUN_OF_VIEW, value) || util.types.isProxy(value)) return value;
-			else if (snap !== null && !snap.closed) content = rawContent(snap, value);
+			else if (snap !== null && !snap.closed && typeof value === "object") content = rawContent(snap, value);
 			// What makes the node: the one holding the member now, or at the root the dropped node itself, whose path is then set.
 			const parent = atInstanceRoot ? dropped : nodeWrapperOf(real);
 			if (content === null || parent === null || parent === undefined || typeof parent.___createChildWrapper !== "function") return value;
@@ -5211,6 +5265,36 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			atInstanceRoot
 				? keyBorrowed(slothlet, run, prop) && borrowHostGate(slothlet, rootGate(slothlet))
 				: !forked() && borrowedHere() && hostWritesHere();
+		/**
+		 * What a run hands out for a method the composition layer binds to the value under it (#1538): the method wrapped
+		 * so a call runs on the view the reader holds, as the raw bound method is handed out where the value is no node.
+		 * The value is the layer's bound form of a method (see layerMethodOriginal). Undefined when the value is no such
+		 * method, so the caller hands it out as it would otherwise — a node the layer-held member is made of is handed
+		 * out as the node it is, whose call the node's own apply trap checks. A member the run stored keeps the form it
+		 * was stored in.
+		 * @param {*} value - What was read.
+		 * @param {boolean} childLocal - Whether it is the run's own.
+		 * @returns {Function|undefined} The wrapped method, or undefined.
+		 */
+		const handOutLayerMethod = (value, childLocal) => {
+			if (childLocal) return undefined;
+			if (isApiNode(value)) {
+				// The node's internals are read through resolveWrapper: the wrapper's own traps keep them from a reader
+				// outside it, and the run's hand-out is one.
+				const nodeInternal = resolveWrapper(value)?.____slothletInternal;
+				if (nodeInternal?.layerHeldMember !== true || typeof nodeInternal.impl !== "function") return undefined;
+				// The node is handed out as it is: the node's own apply trap checks the call as a call of the node, and
+				// the handed call runs the method with the receiver the caller gave — the node's apply runs the unbound
+				// original where the layer bound the impl (see the handed impl in the apply trap), as the raw method
+				// below does (#1538).
+				return handOutNodeCall(value, record);
+			}
+			if (typeof value !== "function" || runsNoModuleCode(value)) return undefined;
+			const bare = behindMemberView(uncross(value));
+			const original = layerMethodOriginal(bare);
+			if (original === undefined) return undefined;
+			return runViewFunction(original);
+		};
 		const handOut = (prop, value, childLocal) => {
 			const member = value !== null && (typeof value === "object" || typeof value === "function");
 			// The framework's own root members (the namespace, `shutdown`, `destroy`) are handed out as the run's views of
@@ -5225,13 +5309,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// (named as the framework names the node, by the symbol's text), so the run reads it as an owned key's node (#936).
 				if (member && borrowedHere() && (isApiNode(value) || WeakMapMethods.has(RUN_OF_VIEW, value)))
 					return viewAt(concatLists(parts, [String(prop)]), value, childLocal || WeakSetMethods.has(run.local, value), host);
+				const layerMethod = handOutLayerMethod(value, childLocal);
+				if (layerMethod !== undefined) return layerMethod;
 				if (typeof value === "function" && !runsNoModuleCode(value)) {
-					// A symbol-keyed method of the value under a composition layer is handed out by the layer bound to that
-					// value, and the bound form ignores every receiver and runs on the instance itself, where what it writes
-					// reaches past the run (#1538): the run's view hands the method itself out, as it does a string-keyed one,
-					// so a call runs on the view the reader holds. A member the run stored keeps the form it was stored in.
-					const original = childLocal ? undefined : layerMethodOriginal(behindMemberView(uncross(value)));
-					if (original !== undefined) return runViewFunction(original);
 					// A symbol-keyed method (`Symbol.toPrimitive`, `Symbol.iterator`) runs for the view's run as a string-keyed
 					// one does, whoever calls it: the language calls it on the view (#1277).
 					if (!host) return actingFunction(record, value);
@@ -5251,6 +5331,34 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const builtin = builtinBehind(value);
 				if (builtin !== null) {
 					const copy = builtinCopy(snap, builtin);
+					// A node fronting the built-in holds members of its own beside it (a named export beside a built-in
+					// default): they are part of the node's surface as the host reads it, so the copy holds them as it holds
+					// the built-in's entries, each read through the node's view as the run reads it (see
+					// `nodeMembersOntoCopy` in helpers/run-snapshot). Defined once per copy: a member the run deleted from
+					// the copy stays deleted on the next read.
+					if (isApiNode(value) && !WeakSetMethods.has(SURFACED_BUILTIN_COPIES, copy)) {
+						try {
+							WeakSetMethods.add(SURFACED_BUILTIN_COPIES, copy);
+							const child = viewAt(concatLists(parts, [prop]), value, WeakSetMethods.has(run.local, value), host);
+							nodeMembersOntoCopy(
+								value,
+								copy,
+								(name) => Reflect.get(child, name),
+								(target, name, member, held) =>
+									Reflect.defineProperty(target, name, {
+										__proto__: null,
+										value: member,
+										writable: held.writable === true,
+										enumerable: held.enumerable === true,
+										configurable: held.configurable === true
+									}),
+								false
+							);
+						} catch {
+							// A member the copy cannot hold read through the node's view (a read the run's rules refuse) is left
+							// off the copy; the copy keeps the built-in's own surface then, as the run read it.
+						}
+					}
 					// The host reads a built-in of a key the run borrows as a front over the run's copy, as it reads one of a tree the
 					// run owns: its changes reach the instance's object and the copy (#936).
 					if (host && typeof prop === "string" && hostOfBorrowed(prop))
@@ -5274,6 +5382,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (viewed !== value) return viewed;
 				}
 			}
+			// A method of a class instance the layer holds beside it is a node of the instance's (see layerMemberOut),
+			// whose call runs the method bound to the instance: what it returns, `this` included, is the instance, and
+			// what it writes reaches past the run (#1538). The node is handed out as it is — its own apply trap checks
+			// the call — and the call runs with the receiver the caller gave (see `handOutNodeCall`). A member the run
+			// stored keeps the form it was stored in.
+			const layerMethod = handOutLayerMethod(value, childLocal);
+			if (layerMethod !== undefined) return layerMethod;
 			// A stand-in for a node not loaded yet is the run's view of it too, so what it settles with is read through the
 			// run's views once the node has loaded (see standInThen).
 			if (
@@ -5306,11 +5421,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// on the instance itself, where what it writes reaches past the run (#1538). The run's view hands out the method
 			// itself, so a call runs on the view the reader holds — what it reads is what the run reads, and what it writes
 			// stays in the run, as a method of a node that fronts the value directly does — and what it returns, `this`
-			// included, is the view. A member a reader's crossing or member view hands over is taken to what it stands over
-			// first. A member the run stored keeps the form it was stored in.
-			const bare = behindMemberView(uncross(value));
-			const original = childLocal ? undefined : layerMethodOriginal(bare);
-			return runViewFunction(original !== undefined ? original : value);
+			// included, is the view. The bound form, and the node a layer-held member is made of, are answered above (see
+			// handOutLayerMethod); what is still a function here is no layer's bound method, and is wrapped as it is.
+			return runViewFunction(value);
 		};
 		/**
 		 * What a member getter's answer becomes for the run, when it is a plain object or an array of the instance's (#1143):
@@ -8286,6 +8399,7 @@ export function RunLayer(Base) {
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
 					enforceCallAtPath = methods.rules.enforceCallAtPath;
+					rulesShared = methods.rules.rulesShared;
 					readOnBehalf = methods.read.onBehalf;
 					gateDecision = methods.read.gateDecision;
 					hasOwn = methods.has.own;
