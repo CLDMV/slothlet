@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T10:05:11-08:00 (1797271511)
+ *	@Last modified time: 2026-12-26T00:56:30-08:00 (1798275390)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -65,8 +65,7 @@ describe.each(
 		});
 
 		/**
-		 * Boot the api with the freeze option on (the rows seal and freeze nodes as their setup), and the permission system on
-		 * when the config asks for it.
+		 * Boot the api, with the permission system on when the config asks for it.
 		 * @returns {Promise<object>} The api.
 		 */
 		async function boot() {

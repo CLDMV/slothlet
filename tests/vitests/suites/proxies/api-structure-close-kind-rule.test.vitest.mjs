@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T21:14:04-08:00 (1798262044)
+ *	@Last modified time: 2026-12-26T00:56:30-08:00 (1798275390)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -581,5 +581,205 @@ describe.each(CONFIGS)("a value written at runtime is still data after a reload 
 				}
 			});
 		});
+	});
+});
+
+/**
+ * Write module folders under one temporary directory.
+ * @returns {{dir: function(object): string, write: function(string, string, string): void, remove: function(): void}} The folders.
+ */
+function temporary() {
+	const root = mkdtempSync(join(tmpdir(), "slothlet-1464-held-"));
+	let count = 0;
+	const write = (folder, file, source) => {
+		mkdirSync(dirname(join(folder, file)), { recursive: true });
+		writeFileSync(join(folder, file), source);
+	};
+	return {
+		write,
+		dir: (files) => {
+			const folder = join(root, `m${count++}`);
+			for (const [file, source] of Object.entries(files)) write(folder, file, source);
+			return folder;
+		},
+		remove: () => rmSync(root, { recursive: true, force: true })
+	};
+}
+
+/**
+ * The node at a path, with every folder on the way loaded.
+ * @param {object} root - The api or a view of it.
+ * @param {string} path - The dotted path.
+ * @returns {Promise<*>} The node.
+ */
+async function reach(root, path) {
+	let node = root;
+	for (const key of path.split(".")) {
+		await node[key];
+		node = node[key];
+	}
+	return node;
+}
+
+describe.each(CONFIGS)("what stands at a path after it changed hands ($mode, $runtime)", ({ mode, runtime }) => {
+	let api;
+	let files;
+
+	const load = async (options = {}) => {
+		files = temporary();
+		return (api = await slothlet({ base: BASE, mode, runtime, silent: true, ...options }));
+	};
+	const closes = (node) => {
+		Object.freeze(node);
+		expect(Object.isFrozen(node)).toBe(true);
+	};
+	const refused = (node) => {
+		expect(() => Object.freeze(node)).toThrow(REFUSED);
+		expect(Object.isExtensible(node)).toBe(true);
+	};
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+		files?.remove();
+		files = null;
+	});
+
+	describe.each([
+		["an array", "[{ p: 1 }]", "0"],
+		["an object", "{ o: { p: 1 } }", "o"]
+	])("a file in a folder that exported a class and now exports %s", (_label, source, member) => {
+		it.each([
+			["the value", (path) => path],
+			["a member of the value", (path) => `${path}.${member}`]
+		])("%s is data after a reload, and closes", async (_part, at) => {
+			await load();
+			const folder = files.dir({ "d/t.mjs": "export default class T {}\n", "d/other.mjs": "export default { v: 1 };\n" });
+			await api.slothlet.api.add("c", folder, { id: "c" });
+			await reach(api, "c.d.t");
+			files.write(folder, "d/t.mjs", `export default ${source};\n`);
+			await api.slothlet.api.reload("c");
+			closes(await reach(api, at("c.d.t")));
+		});
+	});
+
+	it.each([
+		["the array", "q.it.v"],
+		["an element of the array", "q.it.v.0"]
+	])("%s a merge-replace put over an object is data after a reload by path, and closes", async (_part, path) => {
+		await load(OVERRIDE);
+		const adds = ["export const v = { a: { p: 1 } };\nexport const u = 3;\n", "export const v = [{ p: 1 }];\nexport const u = 5;\n"];
+		for (const [index, source] of adds.entries()) {
+			await api.slothlet.api.add("q", files.dir({ "it.mjs": source }), { id: `m${index}`, collision: { mode: "merge-replace" } });
+			await reach(api, "q.it.v");
+		}
+		expect(api.q.it.v.a).toBeUndefined();
+		await api.slothlet.api.reload("q");
+		closes(await reach(api, path));
+	});
+
+	it.each([
+		["two objects", ["object", "other", "fn"]],
+		["the objects the other way round", ["other", "object", "fn"]]
+	])("a function the language supplies is still structure after its module is reloaded twice (%s)", async (_label, order) => {
+		await load();
+		const sources = {
+			object: "export const v = { a: { p: 1 } };\nexport const u = 3;\n",
+			other: "export const v = { b: { p: 1 } };\nexport const u = 3;\n",
+			// The same function at every load of the file.
+			fn: 'import path from "node:path";\nexport const v = path.join;\nexport const u = 1;\n'
+		};
+		for (const [index, name] of order.entries()) {
+			await api.slothlet.api.add("q", files.dir({ "it.mjs": sources[name] }), { id: `m${index}` });
+			await reach(api, "q.it.v");
+		}
+		await api.slothlet.api.remove("m0");
+		await api.slothlet.api.remove("m1");
+		await api.slothlet.api.reload("m2");
+		await api.slothlet.api.reload("m2");
+		const node = await reach(api, "q.it.v");
+		expect(node("a", "b")).toBe(join("a", "b"));
+		refused(node);
+	});
+});
+
+describe.each(CONFIGS)("a closing in a full run is judged by what the run reads ($mode, $runtime)", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+	});
+
+	/**
+	 * Open a full-isolation run that reads `ed`, change the instance outside it, then run `inside` in the run.
+	 * @param {function(object): Promise<void>} before - What the host does before the run opens.
+	 * @param {function(object): Promise<void>} outside - What the host does while the run is open.
+	 * @param {function(object): *} inside - What the run does after that.
+	 * @returns {Promise<*>} What `inside` answered.
+	 */
+	const across = async (before, outside, inside) => {
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		await api.slothlet.api.add("ed", resolve(BASE, "ns"), { id: "ed" });
+		await reach(api, "ed.sub.two");
+		await before(api);
+		let go;
+		let read;
+		const gate = new Promise((done) => (go = done));
+		const opened = new Promise((done) => (read = done));
+		const run = api.slothlet.context.scope({
+			context: {},
+			isolation: "full",
+			self: true,
+			fn: async (view) => {
+				await view.ed;
+				Reflect.ownKeys(view.ed);
+				read();
+				await gate;
+				return inside(view);
+			}
+		});
+		await opened;
+		await outside(api);
+		go();
+		return run;
+	};
+	const written = async (host) => {
+		host.ed = { z: { y: 1 } };
+	};
+	const answer = (change) => {
+		try {
+			change();
+			return "ok";
+		} catch (error) {
+			return error.code ?? `${error.constructor.name}: ${error.message}`;
+		}
+	};
+
+	it("the data the run reads closes after a reload brought the folder back outside", async () => {
+		const reload = (host) => host.slothlet.api.reload("ed");
+		const seen = await across(written, reload, (view) => {
+			expect(view.ed.z.y).toBe(1);
+			return [answer(() => Object.freeze(view.ed)), Object.isFrozen(view.ed)];
+		});
+		expect(seen).toEqual(["ok", true]);
+	});
+
+	it("a definition that fixes a member of that data is made", async () => {
+		const seen = await across(
+			written,
+			(host) => host.slothlet.api.reload("ed"),
+			(view) => answer(() => Object.defineProperty(view.ed, "fixed", { value: 1 }))
+		);
+		expect(seen).toBe("ok");
+	});
+
+	it("the folder the run reads stays structure after the host wrote data over it outside", async () => {
+		const seen = await across(
+			async () => {},
+			written,
+			(view) => answer(() => Object.freeze(view.ed))
+		);
+		expect(seen).toBe("API_STRUCTURE_CLOSE_REFUSED");
 	});
 });
