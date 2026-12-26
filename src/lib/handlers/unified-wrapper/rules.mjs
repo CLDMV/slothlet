@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:06:55-08:00 (1798236415)
+ *	@Last modified time: 2026-12-25T17:53:15-08:00 (1798249995)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -758,7 +758,8 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		// A write that creates the member records that one creation itself; the wrap-on-set inside the write is told
 		// so its construction event registers nothing beside it — one write, one record (#1741).
 		const written = apiManager.placeAs(wrapper, placed.owner, () => FunctionMethods.apply(trap, undefined, args), placed.created === true);
-		if (written && placed.created && !forRun) apiManager.recordCreated(parts, placed.owner, stored);
+		if (written && placed.created && !forRun)
+			apiManager.recordCreated(parts, placed.owner, stored === NO_STORED_VALUE ? undefined : stored);
 		return written;
 	};
 }
