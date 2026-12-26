@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T13:50:20-08:00 (1798235420)
+ *	@Last modified time: 2026-12-25T14:25:53-08:00 (1798237553)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -379,8 +379,10 @@ describe.each(CONFIGS)("$name flows", ({ config }) => {
 	// 1. b at plugins, a at plugins.x: remove each, with and without a reload of each. Covers the node
 	//    that is not callable after a remove, stale code, and the emptied namespace whose record fell.
 	it.each(FLOW_MODES)("group 1 — b %s: removes and reloads of each module", async (mode) => {
+		const problems = [];
 		for (const reload of [null, "a", "b"]) {
 			for (const remove of ["a", "b"]) {
+				const what = `reload ${reload ?? "none"}, remove ${remove}`;
 				const plan = {
 					mods: [
 						{ id: "b", mount: "plugins", make: leafX("b") },
@@ -391,19 +393,23 @@ describe.each(CONFIGS)("$name flows", ({ config }) => {
 					read: ["plugins.x", "plugins.x.main"]
 				};
 				const { actual, fresh } = await flow(config, plan);
-				expect(actual, `reload ${reload ? reload : "none"}, remove ${remove}, ${mode}`).toEqual(fresh);
+				if (JSON.stringify(actual) !== JSON.stringify(fresh))
+					problems.push(`${what}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
 			}
 		}
+		expect(problems, `group 1, ${mode}`).toEqual([]);
 	});
 
 	// 2. A namespace and a callable folder at one path, both orders: reload each, remove each.
 	it.each(FLOW_MODES)("group 2 — %s: a namespace and a callable folder at one path, both orders", async (mode) => {
+		const problems = [];
 		for (const order of [
 			["ns", "fn"],
 			["fn", "ns"]
 		]) {
 			for (const reload of [null, "ns", "fn"]) {
 				for (const remove of ["ns", "fn"]) {
+					const what = `order ${order.join(" then ")}, reload ${reload ?? "none"}, remove ${remove}`;
 					const plan = {
 						mods: order.map((id, i) => ({
 							id,
@@ -416,10 +422,12 @@ describe.each(CONFIGS)("$name flows", ({ config }) => {
 						read: ["p", "p.one", "p.two"]
 					};
 					const { actual, fresh } = await flow(config, plan);
-					expect(actual, `order ${order.join(" then ")}, reload ${reload ? reload : "none"}, remove ${remove}, ${mode}`).toEqual(fresh);
+					if (JSON.stringify(actual) !== JSON.stringify(fresh))
+						problems.push(`${what}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
 				}
 			}
 		}
+		expect(problems, `group 2, ${mode}`).toEqual([]);
 	});
 
 	// 3. A reload by path over two modules sharing shared/who, the reload written into one of them.
@@ -439,9 +447,11 @@ describe.each(CONFIGS)("$name flows", ({ config }) => {
 	// 4. A remove called from a listener during a reload, against an instance that makes the same adds
 	//    and the same remove with no reload.
 	it.each(FLOW_MODES)("group 4 — %s: a listener removes a module during a reload", async (mode) => {
+		const problems = [];
 		for (const reload of ["a", "b"]) {
 			for (const remove of ["a", "b"]) {
 				for (const event of ["impl:created", "impl:changed"]) {
+					const what = `listener remove(${remove}) on ${event} during reload(${reload})`;
 					const plan = {
 						mods: [
 							{ id: "a", mount: "plugins", make: pair("a") },
@@ -452,15 +462,18 @@ describe.each(CONFIGS)("$name flows", ({ config }) => {
 						read: ["plugins.x", "plugins.onlya", "plugins.onlyb"]
 					};
 					const { actual, fresh } = await flow(config, plan);
-					expect(actual, `listener remove(${remove}) on ${event} during reload(${reload}), ${mode}`).toEqual(fresh);
+					if (JSON.stringify(actual) !== JSON.stringify(fresh))
+						problems.push(`${what}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
 				}
 			}
 		}
+		expect(problems, `group 4, ${mode}`).toEqual([]);
 	});
 
 	// 5. A default function with named exports, two and three modules: reload the loser (once, twice)
 	//    or the winner, remove one, then another.
 	it.each(FLOW_MODES)("group 5 — %s: default functions with named exports, two and three modules", async (mode) => {
+		const problems = [];
 		for (const mods of [
 			["a", "b"],
 			["a", "b", "c"]
@@ -472,6 +485,7 @@ describe.each(CONFIGS)("$name flows", ({ config }) => {
 			for (const remove of [winner, loser]) steps.push({ reloads: [], removes: [{ id: remove }] });
 			if (mods.length === 2) steps.push({ reloads: [], removes: [{ id: winner }, { id: loser }] });
 			for (const step of steps) {
+				const what = `mods ${mods.join(",")}, reloads ${step.reloads.map((r) => r.id).join(",") || "none"}, removes ${step.removes.map((r) => r.id).join(",") || "none"}`;
 				const plan = {
 					mods: mods.map((id, i) => ({ id, mount: "st", mode: i > 0 ? mode : undefined, make: rooted(id) })),
 					reloads: step.reloads,
@@ -479,16 +493,24 @@ describe.each(CONFIGS)("$name flows", ({ config }) => {
 					walk: ["st"]
 				};
 				const { actual, fresh } = await flow(config, plan);
-				const what = `mods ${mods.join(",")}, reloads ${step.reloads.map((r) => r.id).join(",") || "none"}, removes ${step.removes.map((r) => r.id).join(",") || "none"}, ${mode}`;
-				expect(actual, what).toEqual(fresh);
+				if (JSON.stringify(actual) !== JSON.stringify(fresh)) {
+					const diff = [];
+					for (const key of Object.keys(actual))
+						if (JSON.stringify(actual[key]) !== JSON.stringify(fresh[key]))
+							diff.push(`${key}: actual ${JSON.stringify(actual[key])} fresh ${JSON.stringify(fresh[key])}`);
+					problems.push(`${what}: ${diff.join(" | ") || "absent keys"}`);
+				}
 			}
 		}
+		expect(problems, `group 5, ${mode}`).toEqual([]);
 	});
 
 	// 6. A function and a namespace sharing one path, removed by id, by path plus id and by path.
 	it.each(FLOW_MODES)("group 6 — %s: remove by id, by path plus id and by path", async (mode) => {
+		const problems = [];
 		for (const reload of [null, "a", "b"]) {
 			for (const how of ["id", "path+id", "path"]) {
+				const what = `reload ${reload ?? "none"}, remove by ${how}`;
 				const plan = {
 					mods: [
 						{ id: "b", mount: "plugins", make: leafX("b") },
@@ -499,8 +521,10 @@ describe.each(CONFIGS)("$name flows", ({ config }) => {
 					read: ["plugins.x", "plugins.x.main"]
 				};
 				const { actual, fresh } = await flow(config, plan);
-				expect(actual, `reload ${reload ? reload : "none"}, remove by ${how}, ${mode}`).toEqual(fresh);
+				if (JSON.stringify(actual) !== JSON.stringify(fresh))
+					problems.push(`${what}: actual ${JSON.stringify(actual)} fresh ${JSON.stringify(fresh)}`);
 			}
 		}
+		expect(problems, `group 6, ${mode}`).toEqual([]);
 	});
 });
