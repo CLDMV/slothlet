@@ -4414,14 +4414,17 @@ export class PermissionManager extends ComponentBase {
 	 */
 	#frontingOwner(ownership, at) {
 		// An entry a merge flagged a loss or a replace shadowed holds a Proxy that is not live at the path, so it
-		// governs nothing, as #currentEntry skips it. A registry without path history — the unit doubles in
+		// governs nothing, as the picker skips it. The order is the picker's own list — placement order, the one
+		// list every reader of "who is live" reads — scanned from its end, where the live entry stands; no order
+		// of this reader's own (#2139 review). A registry without that list — the unit doubles in
 		// permission-manager-direct-edges carry `getCurrentOwner` only — has no fronting entries to answer, so it
 		// falls through to the current owner as the climbs did before #1627.
-		const fronting = filterList(
-			ownership.getPathHistory?.(at) ?? [],
-			(entry) => entry.frontsUserProxy === true && !entry.isMergeLoss && !entry.shadowedBy
-		);
-		return fronting.length > 0 ? String(fronting[fronting.length - 1].moduleID) : null;
+		const order = ownership.placementOrder?.(at) ?? [];
+		for (let index = order.length - 1; index >= 0; index--) {
+			const entry = order[index];
+			if (entry.frontsUserProxy === true && !entry.isMergeLoss && !entry.shadowedBy) return String(entry.moduleID);
+		}
+		return null;
 	}
 
 	/**

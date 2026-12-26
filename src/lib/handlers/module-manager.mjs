@@ -347,7 +347,7 @@ export class ModuleManager extends ComponentBase {
 		// The mount ranks are taken here, in list order, before the first await: each module of the
 		// batch holds the number its position gives it, whoever's build lands first (#2139). Taken
 		// after the awaits instead, a later item could arm before an earlier one and take the smaller
-		// number (#2139 review).
+		// number.
 		const mountRanks = mapList(items, () => this.slothlet.handlers.ownership?.takeMountRank?.());
 		// Resolve all items to DiscoverResults up front so name lookups happen
 		// once. Cache misses surface as MODULE_PACKAGE_NOT_FOUND now, before
