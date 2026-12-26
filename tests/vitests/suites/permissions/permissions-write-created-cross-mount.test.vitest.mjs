@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:53:15-08:00 (1798249995)
+ *	@Last modified time: 2026-12-25T18:27:39-08:00 (1798252059)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1089,5 +1089,44 @@ describe.each(CONFIGS)("what stands beside and after a created member — $mode 
 			await api.slothlet.api.remove("K");
 			expect({ reload, kind: typeof api.p.store.made }).not.toEqual({ reload, kind: "symbol" });
 		}
+	});
+
+	/**
+	 * Add `K` over the member at `p.store.made`.
+	 * @param {string|object} source - What `K` adds: a file path or a synthetic module.
+	 * @param {"merge"|"replace"} mode - The collision mode of the add.
+	 * @returns {Promise<void>}
+	 */
+	const addOver = (source, mode) => api.slothlet.api.add("p.store.made", source, { id: "K", collision: { mode } });
+
+	it("keeps what a created object holds when a full reload rebuilds another module's merge over it", async () => {
+		await load();
+		expect(api.q.maker.create("obj")).toBe("done");
+		await addOver({ exports: { v: "K-v", extra: 1 } }, "merge");
+		// Nothing reads the member before the reload: a read here settles what the reload is being asked about.
+		await api.slothlet.reload();
+		expect({ v: api.p.store.made.v, extra: api.p.store.made.extra }).toEqual({ v: 1, extra: 1 });
+	});
+
+	it("answers another module's freshly loaded member after a full reload where its add replaced a created value", async () => {
+		await load();
+		expect(api.q.maker.create("value")).toBe("done");
+		await addOver(path.join(FIXTURE, "k", "made.mjs"), "replace");
+		const before = api.p.store.made.v;
+		expect(before).toMatch(/^K-v-load/);
+		await api.slothlet.reload();
+		const after = api.p.store.made.v;
+		expect(after).toBe(`K-v-load${globalThis.__createdCrossKLoads}`);
+		expect(after).not.toBe(before);
+	});
+
+	it("gives a created function back when another module's add over it is removed", async () => {
+		await load();
+		expect(api.q.maker.create("fn")).toBe("done");
+		await addOver({ exports: { default: 1 } }, "replace");
+		expect(api.p.store.made).toBe(1);
+		await api.slothlet.api.remove("K");
+		expect(typeof api.p.store.made).toBe("function");
+		expect(api.p.store.made()).toBe("made");
 	});
 });

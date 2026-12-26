@@ -1845,7 +1845,7 @@ export class ApiManager extends ComponentBase {
 		ownership.register({
 			moduleID,
 			apiPath,
-			value: wrapped ? undefined : value,
+			value: wrapped && typeof value !== "function" ? undefined : value,
 			source: CREATED_SOURCE,
 			beneath,
 			collisionMode: "merge"
@@ -2012,6 +2012,9 @@ export class ApiManager extends ComponentBase {
 			// the reloaded stack holds (an older member of the path that re-lands with its module's reload), beneath
 			// everything above them (#1741).
 			const history = fromOwnership.getStoredHistory?.(path) ?? [];
+			// Only the creation itself goes back: where another module's add stands over it, the old tree holds that
+			// module's node, and the reload's replay of the add is what stands.
+			if (history[history.length - 1]?.moduleID !== creator) continue;
 			let creatorAt = -1;
 			for (let at = history.length - 1; at >= 0; at -= 1) {
 				if (history[at]?.source === CREATED_SOURCE && history[at]?.moduleID === creator) {
