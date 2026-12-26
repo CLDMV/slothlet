@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
+ *	@Last modified time: 2026-12-26T02:32:11-08:00 (1798281131)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -416,6 +416,16 @@ const NO_PREFIXES = Objects.freeze([]);
  * @private
  */
 const PREFIX_CACHE_LIMIT = 1024;
+
+/**
+ * How many states the way-round search visits before it stops short of the rest (#2323). A rule whose rests keep a
+ * `**` alive at every name (like `a.**.<name>.**`) leaves the states a name apart from each other, so their number
+ * grows by every name walked; the search visits a fixed number of them and marks the plan not complete, which the
+ * read it serves answers on the careful side. Sized so the search costs well under a millisecond.
+ * @type {number}
+ * @private
+ */
+const WAY_ROUND_STATE_LIMIT = 256;
 
 /**
  * The matcher of one segment of a write pattern, kept per segment.
@@ -3053,42 +3063,44 @@ export class PermissionManager extends ComponentBase {
 	/**
 	 * Where the rules can answer differently for one object reached at two paths: every kind of member beneath them that
 	 * some rule matches at one path and not at the other, with the rules matching it at each, the deciding one first. A
-	 * rule that matches the same of what lies beneath both (`things.**`, or a name found nowhere) can't tell them apart,
-	 * so it adds none. Read from the rule set alone: no caller, no condition and no node takes part, so it is kept until
-	 * the rules change.
+	 * rule that matches the same of what lies beneath both (`things.**`, or a name found nowhere) can't tell them apart
+	 * by its rests alone, but it still takes part in the search: which other rule wins for one name is what such a rule
+	 * decides (#2323). Read from the rule set alone: no caller, no condition and no node takes part, so it is kept until
+	 * the rules change. A rule whose rests keep a `**` alive at every name leaves the states a name apart from each
+	 * other, so the search visits a fixed number of them and stops short of the rest; the plan then says it is not
+	 * complete, and what reads through the member are answered follows on the careful side (see
+	 * {@link PermissionManager#wayRoundRefuses}). For a member the object holds fixed, the search walks on beneath a
+	 * name only when the member it holds is an object, a class instance, an array or a function itself, since a read
+	 * reaches further beneath no other member.
 	 *
 	 * @param {string} own - The object's own path.
 	 * @param {string} walked - The path it was reached at.
-	 * @returns {Array<{write: boolean, beneath: string, own: object[], walked: object[]}>} The kinds of member; empty when
-	 *   the rules can't tell the paths apart.
+	 * @param {string[]|null} [branches=null] - The object's actual members a read can reach beneath, when the member is
+	 *   fixed; `null` searches for any member.
+	 * @returns {{entries: Array<{write: boolean, beneath: string, own: object[], walked: object[]}>, complete: boolean}}
+	 *   The kinds of member, and whether the search ran to its end; `entries` is empty when the rules can't tell the
+	 *   paths apart.
 	 * @private
 	 */
-	#wayRoundPlan(own, walked) {
+	#wayRoundPlan(own, walked, branches = null) {
+		const fixedMode = branches !== null;
 		const key = `${own}\u0000${walked}`;
-		const known = MapMethods.get(this.#wayRoundCache, key);
-		if (known !== undefined) return known;
+		if (!fixedMode) {
+			const known = MapMethods.get(this.#wayRoundCache, key);
+			if (known !== undefined) return known;
+		}
 		const plan = [];
+		let complete = true;
 		const at = (path, beneath) => ArrayMethods.join(filterList([path, beneath], Boolean), ".");
 		const follow = (rests, path) => ArrayMethods.reduce(filterList(splitText(path, "."), Boolean), runtime_patternAfter, rests);
 		const explore = (write, rules) => {
 			const start = [];
-			// A rule the walks leave with the same rests answers alike at both paths for good: what is left advances by the
-			// same names from equal rests, so it stays equal, and it can never tell the paths apart or make a plan entry. Its
-			// rests still name what to walk beneath, taken once from what they start with; it takes no part in the states, so
-			// any number of such rules costs none of the search.
-			const alike = [];
 			for (let i = 0; i < rules.length; i++) {
 				const { pathPattern, effect } = rules[i];
 				const pattern = write ? rules[i].writePathPattern : pathPattern;
 				const covering = !write && effect === "deny" && RegExpMethods.exec(/[*?{!]/, pattern) === null;
 				const rests = runtime_patternAlternatives(pattern, covering);
-				const here = follow(rests, own);
-				const there = follow(rests, walked);
-				if (runtime_restsKey(here) === runtime_restsKey(there)) {
-					if (here.length !== 0) listPush(alike, here);
-					continue;
-				}
-				listPush(start, { rule: i, own: here, walked: there });
+				listPush(start, { rule: i, own: follow(rests, own), walked: follow(rests, walked) });
 			}
 			// The member itself is no data and is only passed through: a deny naming it makes it another value than the object,
 			// whatever the object's own path says.
@@ -3097,6 +3109,13 @@ export class PermissionManager extends ComponentBase {
 			const seen = new Set();
 			const queue = [{ beneath: "", states: start }];
 			for (let q = 0; q < queue.length; q++) {
+				// A `**` rest a rule keeps alive at every name leaves the states a name apart from each other, so their
+				// number grows by every name walked (#2323). The search visits a fixed number of them and stops short of
+				// the rest: the plan says so, and the read it serves answers on the careful side.
+				if (SetMethods.size(seen) >= WAY_ROUND_STATE_LIMIT) {
+					complete = false;
+					break;
+				}
 				const { beneath } = queue[q];
 				const states = filterList(queue[q].states, (state) => state.own.length !== 0 || state.walked.length !== 0);
 				const keys = mapList(states, (state) => [runtime_restsKey(state.own), runtime_restsKey(state.walked)]);
@@ -3116,13 +3135,6 @@ export class PermissionManager extends ComponentBase {
 						walked: this.#rulesAt(null, at(walked, beneath), write ? "write" : "read")
 					});
 				const names = setFrom([OTHER_NAME]);
-				for (let a = 0; a < alike.length; a++)
-					for (let r = 0; r < alike[a].length; r++) {
-						if (alike[a][r] === "**") continue;
-						const named = regExpReplace(/!\([^()]*\)/g, alike[a][r], OTHER_NAME);
-						SetMethods.add(names, regExpReplace(/\*+|\?/g, named, "\u0000"));
-						break;
-					}
 				for (let i = 0; i < states.length; i++)
 					for (let k = 0, rests = concatLists(states[i].own, states[i].walked); k < rests.length; k++)
 						for (let r = 0; r < rests[k].length; r++) {
@@ -3132,15 +3144,20 @@ export class PermissionManager extends ComponentBase {
 							SetMethods.add(names, regExpReplace(/\*+|\?/g, named, "\u0000"));
 							break;
 						}
-				for (let n = 0, list = setToArray(names); n < list.length; n++)
-					listPush(queue, {
-						beneath: at(beneath, list[n]),
-						states: mapList(states, (state) => ({
-							rule: state.rule,
-							own: runtime_patternAfter(state.own, list[n]),
-							walked: runtime_patternAfter(state.walked, list[n])
-						}))
-					});
+				// A member the object holds fixed is decided for the names it actually has (#2323): a read reaches further
+				// beneath one only when the member it holds is an object, class instance, array or function itself, and the
+				// stand-in for a name a glob matches stands for one name at a time, so the search walks on beneath no other
+				// name.
+				if (branches === null || beneath === "" || SetMethods.has(branches, splitText(beneath, ".")[splitText(beneath, ".").length - 1]))
+					for (let n = 0, list = setToArray(names); n < list.length; n++)
+						listPush(queue, {
+							beneath: at(beneath, list[n]),
+							states: mapList(states, (state) => ({
+								rule: state.rule,
+								own: runtime_patternAfter(state.own, list[n]),
+								walked: runtime_patternAfter(state.walked, list[n])
+							}))
+						});
 			}
 		};
 		if (this.isReadGatingEnabled())
@@ -3152,30 +3169,41 @@ export class PermissionManager extends ComponentBase {
 			true,
 			filterList(mapValuesToArray(this.#writeRules), (entry) => !SetMethods.has(this.#nodeKeyRuleIds, entry.id))
 		);
-		if (MapMethods.size(this.#wayRoundCache) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#wayRoundCache);
-		MapMethods.set(this.#wayRoundCache, key, plan);
-		return plan;
+		const result = { entries: plan, complete };
+		if (!fixedMode) {
+			if (MapMethods.size(this.#wayRoundCache) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#wayRoundCache);
+			MapMethods.set(this.#wayRoundCache, key, result);
+		}
+		return result;
 	}
 
 	/**
-	 * Whether the rules can tell one object reached at two paths apart for anyone (see {@link #wayRoundPlan}).
+	 * Whether the rules can tell one object reached at two paths apart for anyone (see {@link #wayRoundPlan}), or the
+	 * search for it could not run to its end, which the read answers on the careful side.
 	 *
 	 * @param {string} own - The object's own path.
 	 * @param {string} walked - The path it was reached at.
-	 * @returns {boolean} True when some rule does.
+	 * @returns {boolean} True when some rule does, or the plan is not complete.
 	 */
 	tellsWayRound(own, walked) {
-		return this.#enabled && this.#wayRoundPlan(own, walked).length !== 0;
+		if (!this.#enabled) return false;
+		const plan = this.#wayRoundPlan(own, walked);
+		return plan.entries.length !== 0 || !plan.complete;
 	}
 
 	/**
 	 * What a member that leads back to an object is to one reader: whether a rule refuses it the member itself, or
 	 * something beneath it that is allowed at the object's own path. Decided for the read being made, by the ranking and
 	 * the conditions of the read gate itself, and kept nowhere. The policy alone names no member, so it makes none another
-	 * value.
+	 * value. When the plan's search could not run to its end, the answer errs on the careful side: a reader some deny or
+	 * conditional read or write rule can reach beneath the walked path is handed the member's own view, where every read
+	 * beneath is decided by the real rules at both paths; a reader no such rule names keeps the object itself.
 	 *
 	 * A member the object holds fixed can only be handed out as it is or refused, so only what is read beneath it counts: it
-	 * is passed through in any case, and a write rule refuses no read.
+	 * is passed through in any case, and a write rule refuses no read. Its refusal is decided for the object's actual names,
+	 * which a read beneath it can only reach through, and the search walks on only beneath the names that hold an object
+	 * themselves, so a frozen member the rules allow is not refused; where the plan's search could not run to its end, the
+	 * careful answer refuses it for a reader some rule names.
 	 *
 	 * @param {{path: string, file: string|null}} caller - The reader.
 	 * @param {string|null} file - The object's source file.
@@ -3185,24 +3213,49 @@ export class PermissionManager extends ComponentBase {
 	 * @param {function(string): boolean} read.dataMember - Whether a path is an object member of a module's data.
 	 * @param {object|null} read.context - The context it is made in.
 	 * @param {boolean} read.fixed - Whether the object holds the member fixed.
+	 * @param {{names: string[], branches: string[]}} [read.members] - The object's own member names, and which of them
+	 *   hold an object, class instance, array or function, when the member is fixed: a read beneath it can only reach
+	 *   through one of the names, and further only beneath one of the branches.
 	 * @returns {boolean} True when a rule does.
 	 */
-	wayRoundRefuses(caller, file, own, walked, { dataMember, context, fixed }) {
+	wayRoundRefuses(caller, file, own, walked, { dataMember, context, fixed, members }) {
 		if (!this.#enabled || runtime_sameFile(caller.file, file)) return false;
 		const decides = (rule) =>
 			this.#getCompiledPattern(rule.caller)(caller.path) &&
 			(rule.above == null || dataMember(rule.above)) &&
 			this.#conditionMatches(rule, context, null);
-		return ArrayMethods.some(this.#wayRoundPlan(own, walked), ({ write, beneath, own: here, walked: there }) => {
-			if (fixed && (write || beneath === "")) return false;
-			if (ArrayMethods.find(there, decides)?.effect !== "deny") return false;
-			const rule = ArrayMethods.find(here, decides);
-			if (rule !== undefined) return rule.effect === "allow";
-			// With no rule deciding, a write is left to who owns the object, and a read to the policy and the owner grant. The
-			// member itself is held against no other path.
-			if (write || beneath === "" || this.#defaultPolicy === "allow") return true;
-			return this.#owner && this.#sharedOwner(caller.path, `${own}.${beneath}`) !== null;
-		});
+		const plan = this.#wayRoundPlan(own, walked, fixed && members ? setFrom(members.branches) : null);
+		const actual = fixed && members ? setFrom(members.names) : null;
+		if (
+			ArrayMethods.some(plan.entries, ({ write, beneath, own: here, walked: there }) => {
+				if (fixed && (write || beneath === "")) return false;
+				// A member the object holds fixed is refused only for one of its actual names: a read beneath it reaches
+				// it only through one, and a name the object does not have can never be read through it, so a rule that
+				// names only such a name refuses nothing real (#2323). The name no object holds (the walk's stand-in for
+				// one a glob matches) stands for every name, so it is never left out.
+				if (
+					actual !== null &&
+					beneath !== "" &&
+					splitText(beneath, ".")[0] !== OTHER_NAME &&
+					!SetMethods.has(actual, splitText(beneath, ".")[0])
+				)
+					return false;
+				if (ArrayMethods.find(there, decides)?.effect !== "deny") return false;
+				const rule = ArrayMethods.find(here, decides);
+				if (rule !== undefined) return rule.effect === "allow";
+				// With no rule deciding, a write is left to who owns the object, and a read to the policy and the owner grant. The
+				// member itself is held against no other path.
+				if (write || beneath === "" || this.#defaultPolicy === "allow") return true;
+				return this.#owner && this.#sharedOwner(caller.path, `${own}.${beneath}`) !== null;
+			})
+		)
+			return true;
+		if (plan.complete) return false;
+		// A plan the search could not finish errs on the careful side: a reader some deny or conditional read or write
+		// rule can reach beneath the walked path is handed the member's own view, where every read beneath is decided by
+		// the real rules at both paths; a reader no such rule names keeps the object itself. A member the object holds
+		// fixed answers nothing but the node, so the same careful answer refuses it for a reader such a rule names.
+		return this.readMayRefuseBeneath(caller.path, walked) || this.writeSubtree(caller.path, walked) === "deny";
 	}
 
 	/**
