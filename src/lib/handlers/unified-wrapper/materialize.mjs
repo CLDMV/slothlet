@@ -90,6 +90,7 @@ let trustedRootOwn,
 	dropRefusedChanges,
 	ASSIGNED_DATA,
 	holdsAssignedData,
+	dataLevels,
 	ADOPTED_ACCESSORS,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
@@ -916,6 +917,7 @@ export function MaterializeLayer(Base) {
 					dataKind = methods.values.dataKind;
 					defineProxyInspect = methods.values.defineProxyInspect;
 					holdsAssignedData = methods.holds.assignedData;
+					dataLevels = methods.holds.dataLevels;
 					inherits = methods.values.inherits;
 					isErrorValue = methods.is.errorValue;
 					isModuleProxy = methods.is.moduleProxy;
@@ -3843,7 +3845,10 @@ export function MaterializeLayer(Base) {
 						nestedWrapper.____slothletInternal.moduleID = this.____slothletInternal.moduleID;
 				}
 				// What an object assigned to the api after it was built holds is data, as the object is (#826).
-				if (WeakSetMethods.has(ASSIGNED_DATA, value) || holdsAssignedData(this)) nestedWrapper.____slothletInternal.assignedData = true;
+				if (WeakSetMethods.has(ASSIGNED_DATA, value) || holdsAssignedData(this)) {
+					nestedWrapper.____slothletInternal.assignedData = true;
+					nestedWrapper.____slothletInternal.dataDepth = dataLevels(this);
+				}
 				// The module's own object, when the child is built from a copy of it: writes through the node reach it (#746).
 				if (childImpl !== value) {
 					nestedWrapper.____slothletInternal.moduleObject = moduleObjectFor(nestedWrapper, value, true);
