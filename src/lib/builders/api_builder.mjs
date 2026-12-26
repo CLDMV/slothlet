@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:24:32-08:00 (1798082672)
+ *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5273,7 +5273,7 @@ export class ApiBuilder extends ComponentBase {
 					// has now. A reload swapping another copy in does not change it.
 					// A partial scope's `self` is the instance's, so it is opened as a run outside any other is: not on the tree of the run
 					// it was opened in, which its `self` would read and write instead of the instance (#1277).
-					const runCopy = copyForRun(slothlet, isolationMode === "partial" ? null : currentStore);
+					const runCopy = copyForRun(slothlet, isolationMode === "partial" ? null : currentStore, isolationMode === "full");
 
 					const childStore = {
 						instanceID: childInstanceID,
@@ -5389,7 +5389,7 @@ export class ApiBuilder extends ComponentBase {
 					// has now. A reload swapping another copy in does not change it.
 					// A partial scope's `self` is the instance's, so it is opened as a run outside any other is: not on the tree of the run
 					// it was opened in, which its `self` would read and write instead of the instance (#1277).
-					const runCopy = copyForRun(slothlet, isolationMode === "partial" ? null : currentStore);
+					const runCopy = copyForRun(slothlet, isolationMode === "partial" ? null : currentStore, isolationMode === "full");
 
 					const childStore = {
 						instanceID: childInstanceID,
