@@ -816,7 +816,7 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(api.tree.first.hns.extra).toBe("e");
 		});
 
-		it("%s: a scoped remove with a getter-only accessor works as it does on next", async (level) => {
+		it("%s: a scoped remove with a getter-only accessor works", async (level) => {
 			let reads = 0;
 			const obj = { x: 1 };
 			Object.defineProperty(obj, "g", {
@@ -830,7 +830,7 @@ for (const { config, name } of getMatrixConfigs()) {
 			await carry(obj, FN_KINDS.strict(), { level });
 			void api.tree.first.hns.g;
 			const readsBefore = reads;
-			// On next the restore runs the host getter no more than the reads before it did.
+			// The restore runs the host getter no more than the reads before it did.
 			await api.slothlet.api.remove(level === "mount" ? "tree.first.hns" : "tree.first", "F");
 			expect(api.tree.first.hns.x).toBe(1);
 			expect(Object.getOwnPropertyDescriptor(api.tree.first.hns, "g")?.get).toBeTypeOf("function");
@@ -977,7 +977,7 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(node.name).toBe("n");
 			expect(node.extra).toBe("e");
 			expect(node()).toBe("fn");
-			// Construction goes through the function, as on next for a composed default.
+			// Construction goes through the function, as for a composed default.
 			expect(new node() instanceof node).toBe(true);
 		});
 	});

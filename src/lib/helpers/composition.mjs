@@ -363,6 +363,13 @@ function layerMember(current, descriptor) {
  * @param {object|Function} underlying - The module's default.
  * @param {Array<[PropertyKey, PropertyDescriptor]>} [members=[]] - Members to start with, in order.
  * @param {Iterable<PropertyKey>} [hidden=[]] - The value's members to start hidden, as deleted.
+ * @param {object} [options={}] - Options.
+ * @param {boolean} [options.carry=false] - True for a carry layer, the layer a merge-replace over a
+ *   host-written member holds the host's members in (#1732). It stands for the defines the host's
+ *   object would take on the value: a write, define or delete of a key it does not hold lands on the
+ *   layer, never on the value, so the module's function is never written — under plain JS's checks
+ *   against the value's own member, so a non-writable own member and an inherited non-writable one
+ *   refuse, and an accessor runs the value's own setter.
  * @returns {object|Function} The layer.
  * @private
  *
@@ -370,7 +377,7 @@ function layerMember(current, descriptor) {
  * const layer = layerOver(mod.default);
  * layer.extra = mod.extra; // held by the layer; mod.default is unchanged
  */
-function layerOver(underlying, members = [], hidden = []) {
+function layerOver(underlying, members = [], hidden = [], { carry = false } = {}) {
 	const added = new Map();
 	// `hidden` is an array, or the set another layer hides.
 	const removed = Arrays.isArray(hidden) ? setFrom(hidden) : setFrom(setToArray(hidden));
@@ -433,13 +440,6 @@ function layerOver(underlying, members = [], hidden = []) {
 		},
 		has: (_shell, key) => MapMethods.has(added, key) || (forwards(key) && Reflect.has(underlying, key)),
 		set(_shell, key, value, receiver) {
-			// A member the value itself holds and the layer does not is the value's: a write to it reaches
-			// the value, as a write to the value would, so its methods and getters see it. The build never
-			// writes this way; it composes members onto a layer by definition (see `holdMember`).
-			if (forwards(key) && Reflect.has(underlying, key)) return Reflect.set(underlying, key, value, underlying);
-			// An array's element is the array's too, a new one included: written to the array, its `length`
-			// grows as it would on the array itself (#585 review).
-			if (isArray && forwards(key) && isArrayIndex(key)) return Reflect.set(underlying, key, value, underlying);
 			const member = MapMethods.get(added, key);
 			if (member && !("value" in member)) {
 				if (!member.set) return false;
@@ -451,6 +451,40 @@ function layerOver(underlying, members = [], hidden = []) {
 				Reflect.defineProperty(shell, key, { __proto__: null, value });
 				MapMethods.set(added, key, Reflect.getOwnPropertyDescriptor(shell, key));
 				return true;
+			}
+			// A carry layer stands for the defines the host's object would take on the value: a write to a
+			// key it does not hold lands on the layer, never on the value, so the module's function is never
+			// written (#1732). Plain JS's checks against the value's own member still apply: an accessor it
+			// holds or inherits (an uncarried `caller`) runs the value's own setter, which raises the
+			// TypeError plain JS raises, and a non-writable one — an own member (an uncarried `name` or
+			// `length`) or an inherited one (`@@hasInstance`) — refuses. A writable member the value holds
+			// (a plain function's own `prototype`, an inherited `bind`) is held by the layer below, as the
+			// host's define of it would be.
+			let carriedWrite = false;
+			let carriedDescriptor = null;
+			if (carry && !member && forwards(key)) {
+				const descriptor = Reflect.getOwnPropertyDescriptor(underlying, key) ?? runtime_inheritedDescriptor(underlying, key);
+				if (descriptor) {
+					if (!("value" in descriptor)) return Reflect.set(underlying, key, value, underlying);
+					if (descriptor.writable === false) return false;
+					carriedWrite = true;
+					carriedDescriptor = descriptor;
+				}
+			}
+			// A member the value itself holds and the layer does not is the value's: a write to it reaches
+			// the value, as a write to the value would, so its methods and getters see it. The build never
+			// writes this way; it composes members onto a layer by definition (see `holdMember`). A carry
+			// layer holds the write itself instead (see above).
+			if (!carriedWrite && forwards(key) && Reflect.has(underlying, key)) return Reflect.set(underlying, key, value, underlying);
+			// An array's element is the array's too, a new one included: written to the array, its `length`
+			// grows as it would on the array itself (#585 review).
+			if (!carriedWrite && isArray && forwards(key) && isArrayIndex(key)) return Reflect.set(underlying, key, value, underlying);
+			if (carriedWrite) {
+				// The held write keeps the member's own attributes (a plain function's `prototype` stays
+				// non-configurable, an inherited `bind` configurable), so a later define meets the engine's
+				// rules on the member as the value holds it (#1732). One the value holds non-configurable
+				// is pinned on the shell, as the carry's own members are.
+				return hold(key, { __proto__: null, ...carriedDescriptor, value }, carriedDescriptor.configurable === false);
 			}
 			SetMethods.delete(removed, key);
 			MapMethods.set(
@@ -476,6 +510,13 @@ function layerOver(underlying, members = [], hidden = []) {
 				if (!Reflect.defineProperty(shell, key, descriptor)) return false;
 				MapMethods.set(added, key, Reflect.getOwnPropertyDescriptor(shell, key));
 				return true;
+			}
+			// A carry layer stands for the host's defines (#1732): the value keeps a member it holds
+			// non-configurable (a plain function's `prototype`, a sloppy function's `caller`), so the
+			// define is refused, as plain JS refuses it on the value itself.
+			if (carry && !MapMethods.has(added, key)) {
+				const own = Reflect.getOwnPropertyDescriptor(underlying, key);
+				if (own && own.configurable === false) return false;
 			}
 			// A define that leaves out a field keeps the member's current one, as on an object (#585 review): a
 			// member still forwarded starts from the value's own. The fixed key with no new value is unchanged.
@@ -523,8 +564,11 @@ function layerOver(underlying, members = [], hidden = []) {
 			setToArray(
 				setFrom(
 					concatLists(
-						filterList(Reflect.ownKeys(underlying), (key) => !SetMethods.has(removed, key) && !MapMethods.has(added, key)),
-						mapKeysToArray(added),
+						// A member the layer holds that the value holds too keeps the value's position in the
+						// listing, as a define on the value itself would (#1732); the rest follow in the order
+						// they were held.
+						filterList(Reflect.ownKeys(underlying), (key) => !SetMethods.has(removed, key)),
+						filterList(mapKeysToArray(added), (key) => !Reflect.getOwnPropertyDescriptor(underlying, key)),
 						shellFixedKeys
 					)
 				)
@@ -585,6 +629,32 @@ function runtime_holdsMember(value, key) {
 		if (Objects.getOwnPropertyDescriptor(current, key)) return true;
 	}
 	return false;
+}
+
+/**
+ * The descriptor of a member `value` inherits (its prototype chain holds, which `value` itself does not),
+ * read from descriptors without running a getter.
+ * @param {object} value - The value.
+ * @param {PropertyKey} key - The member.
+ * @returns {PropertyDescriptor|undefined} The descriptor, or undefined when no prototype holds it.
+ * @private
+ *
+ * @example
+ * runtime_inheritedDescriptor(function f() {}, "call"); // Function.prototype's data descriptor
+ */
+function runtime_inheritedDescriptor(value, key) {
+	// A Proxy's getPrototypeOf trap can lead the walk back to a value it already passed; it stops there.
+	const seen = new Set();
+	for (
+		let current = Objects.getPrototypeOf(value);
+		current !== null && !SetMethods.has(seen, current);
+		current = Objects.getPrototypeOf(current)
+	) {
+		SetMethods.add(seen, current);
+		const descriptor = Objects.getOwnPropertyDescriptor(current, key);
+		if (descriptor) return descriptor;
+	}
+	return undefined;
 }
 
 /**
@@ -717,6 +787,45 @@ export function relayer(layered, members) {
 		}),
 		prior?.removed ?? []
 	);
+}
+
+/**
+ * Lay a carry layer over the function a merge-replace brings, holding every member given, even one the
+ * function itself holds — what `Object.defineProperty` would define on it (#1732). A function default
+ * that came composed is already a layer: what it holds keeps coming first, and a member it already
+ * holds wins over the carry's, so the carry never replaces the add's own member.
+ * @param {object|Function} underlying - The incoming function, or the layer a composed function default
+ *   already holds it in.
+ * @param {Array<[PropertyKey, PropertyDescriptor]>} [members=[]] - The members to carry, in the order
+ *   the host's object holds them.
+ * @param {object} [options={}] - Options.
+ * @param {boolean} [options.force=false] - Lay the layer even when there is nothing to carry: a
+ *   function closed to new keys takes none of the host's members (Q2), and its carry layer is still
+ *   what the node's writes and a remove's restore land on.
+ * @returns {object|Function} The carry layer, or `underlying` when there is nothing to carry.
+ * @package
+ *
+ * @example
+ * const impl = carryOver(mod.default, [["x", { value: 1, writable: true, enumerable: true, configurable: true }]]);
+ * impl.x; // 1, and mod.default is unchanged
+ */
+export function carryOver(underlying, members = [], { force = false } = {}) {
+	if (members.length === 0 && !force) return underlying;
+	const prior = WeakMapMethods.get(LAYERS, underlying);
+	if (prior) {
+		const carried = filterList(members, (entry4) => !MapMethods.has(prior.added, entry4[0]));
+		if (carried.length === 0) return underlying;
+		return layerOver(
+			prior.underlying,
+			concatLists(
+				mapList(mapEntriesToArray(prior.added), (entry5) => [entry5[0], { ...entry5[1] }]),
+				carried
+			),
+			prior.removed,
+			{ carry: true }
+		);
+	}
+	return layerOver(underlying, members, [], { carry: true });
 }
 
 /**
