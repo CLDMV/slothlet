@@ -330,7 +330,8 @@ export class OwnershipManager extends ComponentBase {
      * took from the value its writer placed and keeps until the entry goes. The top live entry decides when it replaced
      * what lies beneath it (an add under `replace`); entries that were merged are all live, so the node is structure when
      * any of them is. An entry that has no kind yet (a lazy node not loaded) counts as structure, as the stand-in does. An
-     * entry a merge lost or a replace took off the api is not live. A path with no live entry holds plain data.
+     * entry a replace took off the api is not live, and one a merge lost counts only when it is all that is left, as the
+     * owner of the path. A path with no live entry holds plain data.
      *
      * This does not ask which module owns the path ({@link OwnershipManager#getCurrentOwner} does): it asks whether any
      * module whose content is on the node, the owner or one merged beside it, put structure there.
@@ -346,15 +347,6 @@ export class OwnershipManager extends ComponentBase {
      * ownership.closeKindAt("assigned.value"); // "data": no entry, a plain value
      */
     public closeKindAt(apiPath: string, after?: number | null): "structure" | "data";
-    /**
-     * Whether the path holds a live entry: one a merge did not lose and a replace did not take off the api. It asks
-     * whether {@link OwnershipManager#closeKindAt} has anything to read, not who owns the path:
-     * {@link OwnershipManager#getCurrentOwner} also answers a path whose only entries lost a merge.
-     * @param {string} apiPath - The dotted api path.
-     * @returns {boolean} Whether it does.
-     * @public
-     */
-    public hasEntry(apiPath: string): boolean;
     /**
      * The last placement number given (-1 before any entry): a value written now stands above every entry that has it or less.
      * @returns {number} The number.
