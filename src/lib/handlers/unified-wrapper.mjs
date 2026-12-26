@@ -911,6 +911,16 @@ function takeRunWrite(node, prop) {
 }
 
 /**
+ * Forwards to the Run layer's `pendingRunWriteRecord`: this file hands it out (see {@link internals}) before the chain
+ * may exist.
+ * @returns {boolean|undefined} What it returns.
+ * @internal
+ */
+function pendingRunWriteRecord(node, prop) {
+	return M.run.pendingRunWriteRecord(node, prop);
+}
+
+/**
  * Forwards to the Run layer's `nodeVersion`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2350,6 +2360,7 @@ export function internals(consumer) {
 				selfModuleCeilings,
 				selfModuleReader,
 				takeRunWrite,
+				pendingRunWriteRecord,
 				asFrameworkOp,
 				asRunView,
 				asInstance,

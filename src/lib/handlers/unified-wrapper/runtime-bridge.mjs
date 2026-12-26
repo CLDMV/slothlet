@@ -8,6 +8,9 @@
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
  *	@Last modified time: 2026-12-25T14:53:14-08:00 (1798239194)
+||||||| parent of 25ce4b623 (fix(run): a write to a member of self follows the member's own attributes, as on a plain object (#1493))
+ *	@Last modified time: 2026-12-18T23:41:02-08:00 (1797666062)
+e4b623 (fix(run): a write to a member of self follows the member's own attributes, as on a plain object (#1493))
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -345,7 +348,8 @@ function runtimeTraps(contextManager, runtime) {
 		if (!ctx) return { ctx, resolved, read: outsideAnyFlow ? selfReadAsDefiner(objectSelf, prop, loadingInstance(), null, use) : null };
 		// A flow the host opened (`run()` / `scope()`) names no module. A module's code running in it (a function it
 		// handed out, run by the host there) still reads `self` as its definer; the host's own code reads it as the host.
-		return { ctx, resolved, read: hostFlow(ctx, resolved) ? selfReadAsDefiner(objectSelf, prop, null, ctx.parentInstanceID, use) : null };
+		const hf = hostFlow(ctx, resolved);
+		return { ctx, resolved, read: hf ? selfReadAsDefiner(objectSelf, prop, null, ctx.parentInstanceID, use) : null };
 	};
 
 	/**
