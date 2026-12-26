@@ -247,3 +247,74 @@ describe.each(MATRIX)("what stands at a shared path after a reload ($name)", ({ 
 		expect((await boxOf()).agetb).toBe("gb2");
 	});
 });
+
+/** A module of the shared folder for the removal-by-path rows: `shared/box.mjs`, and a reader of its private member. */
+const HOLDER = (name) => ({
+	"shared/box.mjs": `export const plain = "${name}1";\nexport const _secret = "s-${name}1";\n`,
+	[`act${name}.mjs`]: `import { self } from "@cldmv/slothlet/runtime";\nexport const act${name} = () => self.h.shared.box._secret;\n`
+});
+const DEFAULT_FN = { "main.mjs": `export default () => "fn";\n` };
+
+describe.each(MATRIX)("a removal by path at a shared path ($name)", ({ mode, runtime, permissions }) => {
+	let api;
+	let dir;
+	let restoreDebugOutput;
+
+	const add = async (name, files, collision) => {
+		for (const [file, body] of Object.entries(files)) {
+			const target = path.join(dir, name, file);
+			mkdirSync(path.dirname(target), { recursive: true });
+			writeFileSync(target, body);
+		}
+		await api.slothlet.api.add("h", path.join(dir, name), { id: name, ...(collision ? { collision: { mode: collision } } : {}) });
+	};
+	const ownerOf = (apiPath) => resolveWrapper(api.core).____slothlet.handlers.ownership.getCurrentOwner(apiPath)?.moduleID ?? null;
+
+	beforeEach(async () => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		dir = path.join(ROOT, `bypath-${mode}-${runtime}-${permissions ? "on" : "off"}-${++seq}`);
+		mkdirSync(path.join(dir, "base", "core"), { recursive: true });
+		writeFileSync(path.join(dir, "base", "core", "alpha.mjs"), 'export const alpha = () => "base";\n');
+		api = await slothlet({
+			base: path.join(dir, "base"),
+			mode,
+			runtime,
+			silent: true,
+			api: { collision: { override: true } },
+			...(permissions ? { permissions } : {})
+		});
+	});
+
+	afterEach(async () => {
+		if (api?.shutdown) await api.shutdown();
+		api = null;
+		restoreDebugOutput?.();
+	});
+
+	it("removing the replacing module by path gives the folder back to the module that won the merge", async () => {
+		await add("a", HOLDER("a"));
+		await add("b", { ...HOLDER("b"), ...DEFAULT_FN }, "merge");
+		await add("c", HOLDER("c"), "replace");
+		await api.slothlet.api.remove("h");
+
+		await api.h.shared.box;
+		expect(await api.h.shared.box.plain).toBe("a1");
+		expect(ownerOf("h.shared.box.plain")).toBe("a");
+		expect(ownerOf("h.shared.box._secret")).toBe("a");
+		expect(await api.h.acta()).toBe("s-a1");
+		if (permissions) await expect(async () => await api.h.actb()).rejects.toThrow(/PERMISSION_DENIED/);
+		else expect(await api.h.actb()).toBe("s-a1");
+	});
+
+	it("a module that lost a merge stays beneath it after its reload and a removal by path", async () => {
+		await add("a", { ...HOLDER("a"), ...DEFAULT_FN });
+		await add("b", HOLDER("b"), "merge");
+		await add("c", HOLDER("c"), "replace");
+		await api.slothlet.api.reload("b");
+		await api.slothlet.api.remove("h.shared.box");
+
+		await api.h.shared.box;
+		expect(await api.h.shared.box.plain).toBe("a1");
+		expect(ownerOf("h.shared.box.plain")).toBe("a");
+	});
+});
