@@ -2170,8 +2170,20 @@ export function MaterializeLayer(Base) {
 						} else if (ownership !== null && typeof ownership.parkLiveEntries === "function") {
 							// A value member is parked on the ownership entries that record it (#1446).
 							const plain = childRaw.____slothletInternal.impl;
-							ownership.parkLiveEntries(childRaw.____slothletInternal.apiPath, childRaw, plain, resolveWrapper);
-							childRaw.___rearm(loadThroughHolders, null);
+							const parked = ownership.parkLiveEntries(childRaw.____slothletInternal.apiPath, childRaw, plain, resolveWrapper);
+							// A record that holds the member's own plain value — a function or the file's null, which the stack
+							// records as itself — parks on nothing (#1446). The fresh scan still names the member — a null
+							// scan is one the holder's own re-arm passed on, which kept this node for the same reason — so the
+							// node a reference held to it answers is kept the way a reload kept such a member before the
+							// records held nodes (#1302): it reads, calls and lists through to the node the fresh build places
+							// at its path, and the fresh build's registration writes the value it loads over the records. One
+							// the fresh scan dropped keeps the removal semantics: the record answers the plain value, and a
+							// held reference reads as a removed one does.
+							if (parked === "plain" && (freshNames === null || SetMethods.has(freshNames, key))) {
+								repointTree(childRaw, child);
+							} else {
+								childRaw.___rearm(loadThroughHolders, null);
+							}
 						} else {
 							// No ownership handler: the value member takes the forwarding stub a reload gave it before (#1302),
 							// when the fresh build still scans it; one it lost keeps the removal semantics. The negative epoch

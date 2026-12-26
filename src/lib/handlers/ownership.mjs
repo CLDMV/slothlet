@@ -624,25 +624,39 @@ export class OwnershipManager extends ComponentBase {
 	 * weakly from then on, and answers the plain value the node loaded once the node is collected. The entry keeps its
 	 * place in its stack — only how it holds its value changes — so the record answers the node while the node is held,
 	 * and the folder's next load writes the node it builds over the same entry, which turns it back into a plain data
-	 * value. Nothing is stored beside the stack: the reference rides the entry's own `value` accessor.
+	 * value. Nothing is stored beside the stack: the reference rides the entry's own `value` accessor. A record that
+	 * holds the node's own plain value — a function or the file's null, which the stack records as itself — parks on
+	 * nothing; the caller learns of it from the answer and keeps the node a reference held to the member answers the
+	 * way a reload kept such a member before the records held nodes (#1302).
 	 * @param {string} apiPath - API path of the entries.
 	 * @param {object} node - The raw wrapper parked.
 	 * @param {*} plain - The value the node loaded, which the record answers once the node is collected.
 	 * @param {Function} resolve - Maps a recorded value to its raw wrapper (or null).
-	 * @returns {void}
+	 * @returns {"node"|"plain"|"none"} What the records at the path answer now: a parked node, the node's own plain
+	 *   value only, or nothing of the reload's.
 	 * @public
 	 *
 	 * @example
-	 * ownership.parkLiveEntries("ns.a.box", boxWrapper, boxWrapper.____slothletInternal.impl, resolveWrapper);
+	 * const parked = ownership.parkLiveEntries("ns.a.box", boxWrapper, boxWrapper.____slothletInternal.impl, resolveWrapper);
 	 */
 	parkLiveEntries(apiPath, node, plain, resolve) {
+		let parked = false;
+		let plainRecord = false;
 		for (let ofIndex = 0, ofList = MapMethods.get(this.pathToModule, apiPath) ?? []; ofIndex < ofList.length; ofIndex++) {
 			const entry = ofList[ofIndex];
 			// The record holds the node, or a shell another build of the path registered while the tree kept the node (a
 			// reload of the path itself): either way the path's node is the one the record answers from now on.
 			const recorded = resolve(entry.value);
-			if (recorded !== node && recorded?.____slothletInternal.apiPath !== apiPath) continue;
+			if (recorded !== node && recorded?.____slothletInternal.apiPath !== apiPath) {
+				// A record that holds the node's own plain value — a function or the file's null, which the stack records
+				// as itself (see the impl:created subscriber's recordedValue) — parks on nothing: the caller keeps the
+				// node a reference held to the member answers the way a reload kept such a member before the records
+				// held nodes (#1302, #1446).
+				if (recorded === null && (entry.value === null || typeof entry.value === "function") && entry.value === plain) plainRecord = true;
+				continue;
+			}
 			const ref = new WeakRef(node);
+			parked = true;
 			Objects.defineProperty(entry, "value", {
 				__proto__: null,
 				get: () => {
@@ -659,6 +673,9 @@ export class OwnershipManager extends ComponentBase {
 				configurable: true
 			});
 		}
+		// What the records at the path answer now: a parked node ("node"), the node's own plain value only — a function
+		// or the file's null, which the stack records as itself ("plain") — or nothing of the reload's ("none").
+		return parked ? "node" : plainRecord ? "plain" : "none";
 	}
 
 	/**

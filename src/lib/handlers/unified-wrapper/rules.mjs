@@ -1559,7 +1559,9 @@ function onImpl(wrapper, operation) {
  * Record a class instance a node was handed as it is (a file's default export) as the value the node was built from,
  * as a node of a member read off another value records its own (#972): the node then answers the instance's prototype
  * and takes one set on it as the instance does. A value the node was handed for a position of another value keeps the
- * record that position gave it.
+ * record that position gave it — while the position's value is still the one the node fronts. A reload that hands the
+ * node a new value where the position's was (the record below, now stale) re-decides it, so the node answers the
+ * prototype the value it holds now gives, as a fresh node of it does (#1446).
  * @param {object} wrapper - The node's wrapper.
  * @param {*} value - The value the node was handed.
  * @returns {void}
@@ -1567,7 +1569,7 @@ function onImpl(wrapper, operation) {
  */
 function noteInstanceSource(wrapper, value) {
 	const internal = wrapper.____slothletInternal;
-	if (hasOwn(internal, "sourceValue") && !internal.instanceSource) return;
+	if (hasOwn(internal, "sourceValue") && !internal.instanceSource && internal.sourceValue === internal.impl) return;
 	if (internal.impl === value && definesOnInstance(wrapper)) {
 		internal.sourceValue = value;
 		internal.instanceSource = true;
