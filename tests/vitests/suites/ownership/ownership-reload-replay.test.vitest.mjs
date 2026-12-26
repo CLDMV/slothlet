@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:50:44-08:00 (1798239044)
+ *	@Last modified time: 2026-12-25T14:59:48-08:00 (1798239588)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -108,6 +108,11 @@ function at(api, dotted) {
  * @returns {Promise<{owner: (string|null), leaf: string, value: string}>} The three readings.
  */
 async function readPath(api, dotted) {
+	// A path whose whole top module is gone (every module removed) has no handlers to ask and no
+	// members to call: it reads as absent.
+	if (at(api, dotted.split(".")[0]) === undefined) {
+		return { owner: null, leaf: "undefined", value: "undefined" };
+	}
 	const ownership = resolveWrapper(at(api, dotted.split(".")[0])).____slothlet.handlers.ownership;
 	const member = at(api, dotted);
 	const value = ownership.getCurrentValue(dotted);
