@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-26T00:40:30-08:00 (1798216830)
+ *	@Last modified time: 2026-12-25T17:53:15-08:00 (1798249995)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1038,5 +1038,56 @@ describe("a member created on a removed module's node is kept across a full relo
 			replace: withSuppressedSlothletErrorOutputSync(() => api.p.peer.replaceMade()),
 			remove: withSuppressedSlothletErrorOutputSync(() => api.p.peer.deleteMade())
 		}).toEqual({ made: 1, owners: ["C"], replace: "LOOSE_SET_NOT_OWNED", remove: "LOOSE_SET_NOT_OWNED" });
+	});
+});
+
+describe.each(CONFIGS)("what stands beside and after a created member — $mode / $runtime", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		api = null;
+	});
+
+	/**
+	 * Load the base module and mount `S` at `s`, `A` at `p` and `C` at `q`, with permissions off and the collision
+	 * override on, so a per-call collision mode is honored.
+	 * @returns {Promise<object>} The composed api.
+	 */
+	async function load() {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions: { mode: "off" }, api: { collision: { override: true } } });
+		await api.slothlet.api.add("s", path.join(FIXTURE, "s"), { id: "S" });
+		await api.slothlet.api.add("p", path.join(FIXTURE, "a"), { id: "A" });
+		await api.slothlet.api.add("q", path.join(FIXTURE, "c"), { id: "C" });
+		return api;
+	}
+
+	it("leaves the node module's own member as it is when a full reload puts back an object holding the same name", async () => {
+		await load();
+		expect(api.q.maker.create("obj")).toBe("done");
+		for (let round = 0; round < 2; round++) {
+			await api.slothlet.reload();
+			expect({ own: api.p.store.v, made: api.p.store.made.v, stray: api.p.made }).toEqual({ own: "A-v", made: 1, stray: undefined });
+		}
+	});
+
+	it("keeps a created class instance and its method when its last field is removed", async () => {
+		await load();
+		expect(api.q.maker.createInstance()).toBe("done");
+		await api.slothlet.api.remove("p.store.inst.v");
+		expect(api.p.store.inst).toBeDefined();
+		expect(api.p.store.inst.hello()).toBe("boxed");
+	});
+
+	it("never answers an internal marker for an accessor another module's add over it was removed from", async () => {
+		for (const reload of [false, true]) {
+			await load();
+			expect(api.q.maker.createAccessor()).toBe("done");
+			await api.slothlet.api.add("p.store.made", { exports: { default: 1 } }, { id: "K", collision: { mode: "replace" } });
+			if (reload) await api.slothlet.reload();
+			await api.slothlet.api.remove("K");
+			expect({ reload, kind: typeof api.p.store.made }).not.toEqual({ reload, kind: "symbol" });
+		}
 	});
 });
