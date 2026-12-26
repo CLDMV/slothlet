@@ -1804,15 +1804,22 @@ function holdsAssignedData(wrapper) {
  * How many objects of data stand one below another down to a node, itself included, so how far above its members a path
  * is still inside data: kept on each node of assigned data as it is made, for when those paths hold nothing any more.
  * @param {object} wrapper - The node's wrapper.
- * @returns {number} The count; 0 for a folder's, a file's or a function's own node that holds no assigned data.
+ * @returns {number} The count; 0 for a folder's, a file's or a function's own node — a function is no level of data,
+ *   assigned or not, so the member of a function the host assigned lies under no level of data and an exact deny on the
+ *   function's path covers it no more after the function is gone than while it stands (#1807).
  * @private
  */
 function dataLevels(wrapper) {
 	const internal = wrapper.____slothletInternal;
-	if (holdsAssignedData(wrapper)) return (internal.dataDepth ?? 0) + 1;
 	if (!isDataMemberNode(wrapper)) return 0;
-	// An exported object's own member: each name of its export path, past a default export's, is an object of the data.
-	return internal.exportPath.length - (internal.exportPath[0] === "default" ? 1 : 0);
+	if (holdsAssignedData(wrapper)) return (internal.dataDepth ?? 0) + 1;
+	// An exported object carries the kept coverage for itself alone. The levels of its export chain above it are the
+	// module's own data: while the file stands, an exact deny on one of their paths covers what is beneath it, and
+	// once the file is gone next stops covering through them entirely — a file's or a folder's path covers nothing
+	// beneath it after a delete, whatever the export chain held (#1807). So a member of an export counts one level —
+	// its own — however deep the export's chain stands below the file, and the same one rule answers a default
+	// export, a file whose export has the file's own name, and a file's module below the api root.
+	return 1;
 }
 
 /**
