@@ -516,6 +516,25 @@ beforeAll(() => {
 			"\t} catch (error) {",
 			"\t\treturn error?.constructor?.name ?? String(error);",
 			"\t}",
+			"}",
+			"/** The JSON of the member at `parts`, as module code stringifies it. */",
+			"export function json(parts) {",
+			"\treturn JSON.stringify(walk(self, parts)[parts[parts.length - 1]]);",
+			"}",
+			"/** The keys Object.keys lists on the member at `parts` (the member itself, not its holder). */",
+			"export function keysOf(parts) {",
+			"\treturn Object.keys(walk(self, parts)[parts[parts.length - 1]]);",
+			"}",
+			"/** The shapes the array and JSON rows read: an array and an object the instance holds under ns. */",
+			"export function seedShapes() {",
+			"\tself.ns.arr = [1, 2, 3];",
+			"\tself.ns.inner = { held: 1 };",
+			"\treturn true;",
+			"}",
+			"/** A push of 4 onto the member at `parts`, with what the member reads back. */",
+			"export function pushArr(parts) {",
+			"\twalk(self, parts)[parts[parts.length - 1]].push(4);",
+			"\treturn read(parts);",
 			"}"
 		].join("\n") + "\n"
 	);
@@ -3071,6 +3090,226 @@ describe.each(CONFIGS)(
 			});
 			expect(made.rootLayers?.size).toBe(1);
 			expect(made.rootLayers?.get("w")?.descriptor).toEqual({ value: 999, writable: true, enumerable: true, configurable: true });
+		});
+	}
+);
+
+describe.each(CONFIGS)("Context > a nested run's definition stays in the nested run (#1601) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it("the attribute definition a nested run makes over a member the outer run made is the nested run's: the nested run reads it and the outer run keeps its own", async () => {
+		const made = await outerThenNested(
+			api,
+			"run",
+			() => api.m.def(["ns", "k"], { writable: true }),
+			async () => {
+				const defined = await api.m.def(["ns", "k"], { writable: false });
+				return { defined, desc: await api.m.desc(["ns", "k"]) };
+			},
+			() => api.m.desc(["ns", "k"])
+		);
+		expect(made.outer).toBe("ok");
+		expect(made.inner.defined).toBe("ok");
+		// The nested run has the member read-only, and the outer run keeps it writable.
+		expect(made.inner.desc.writable).toBe(false);
+		expect(made.seen.writable).toBe(true);
+	});
+
+	it("the value a nested run defines stays in the nested run: the nested run reads it and the outer run keeps the value it defined", async () => {
+		const made = await outerThenNested(
+			api,
+			"run",
+			() => api.m.def(["ns", "k"], { writable: true }),
+			async () => {
+				const defined = await api.m.def(["ns", "k"], { value: 382 });
+				return { defined, seen: await api.m.read(["ns", "k"]) };
+			},
+			() => api.m.read(["ns", "k"])
+		);
+		expect(made.outer).toBe("ok");
+		expect(made.inner.defined).toBe("ok");
+		expect(made.inner.seen).toBe(382);
+		expect(made.seen).toBeUndefined();
+	});
+});
+
+describe.each(CONFIGS)("Context > a definition on the instance's array in a run reaches the run's copy (#1601) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+		await api.m.seedShapes();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it("a definition of length takes on the run's copy: the later element reads undefined and the keys shrink", async () => {
+		const made = await FLOWS.run(api, async () => {
+			const defined = await api.m.def(["ns", "arr", "length"], { value: 1 });
+			return { defined, one: await api.m.read(["ns", "arr", "1"]), keys: await api.m.keysOf(["ns", "arr"]) };
+		});
+		expect(made.defined).toBe("ok");
+		expect(made.one).toBeUndefined();
+		expect(made.keys).toEqual(["0"]);
+	});
+
+	it("after a push, the same definition of length leaves a later read answering as the copy does", async () => {
+		const made = await FLOWS.run(api, async () => {
+			await api.m.pushArr(["ns", "arr"]);
+			const defined = await api.m.def(["ns", "arr", "length"], { value: 1 });
+			return { defined, one: await api.m.read(["ns", "arr", "1"]) };
+		});
+		expect(made.defined).toBe("ok");
+		expect(made.one).toBeUndefined();
+	});
+
+	it("a definition naming no value over a member of the array makes it read-only on the run's copy", async () => {
+		const made = await FLOWS.run(api, async () => {
+			await api.m.def(["ns", "arr", "k"], { writable: true });
+			const second = await api.m.def(["ns", "arr", "k"], { writable: false });
+			return { second, desc: await api.m.desc(["ns", "arr", "k"]) };
+		});
+		expect(made.second).toBe("ok");
+		expect(made.desc.writable).toBe(false);
+	});
+
+	it("three runs deep, a full definition after a partial one is accepted, as on a plain array", async () => {
+		const made = await api.slothlet.context.run({}, async () => {
+			const outer = await api.m.def(["ns", "arr", "k"], { value: 1, writable: true, enumerable: true, configurable: true });
+			const middle = await api.slothlet.context.run({}, () => api.m.def(["ns", "arr", "k"], { enumerable: false }));
+			const inner = await api.slothlet.context.run({}, () =>
+				api.m.def(["ns", "arr", "k"], { value: 2, writable: true, enumerable: true, configurable: true })
+			);
+			return { outer, middle, inner };
+		});
+		expect(made.outer).toBe("ok");
+		expect(made.middle).toBe("ok");
+		expect(made.inner).toBe("ok");
+	});
+});
+
+describe.each(CONFIGS)(
+	"Context > a dotted write is judged by the member it names, not the root's of the same last name (#1601) — $name",
+	({ config }) => {
+		let api;
+
+		beforeAll(async () => {
+			api = await slothlet({ ...config, base: BASE, silent: true });
+			await api.m.seed();
+		});
+
+		afterAll(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		it("with the host's root x read-only, the write to ns.x by its dotted name lands on ns.x", async () => {
+			Object.defineProperty(api, "x", { value: 1, writable: false });
+			const made = await FLOWS.run(api, async () => {
+				const wrote = await api.m.set(["ns.x"], 5);
+				return { outcome: wrote.outcome, landed: await api.m.read(["ns", "x"]), desc: await api.m.desc(["ns", "x"]) };
+			});
+			expect(made.outcome).toBe("ok");
+			expect(made.landed).toBe(5);
+			expect(made.desc.value).toBe(5);
+		});
+
+		it("with the run's own root x read-only, the write to ns.x by its dotted name lands on ns.x", async () => {
+			const made = await FLOWS.run(api, async () => {
+				await api.m.def(["x"], { writable: false });
+				const wrote = await api.m.set(["ns.x"], 5);
+				return { outcome: wrote.outcome, landed: await api.m.read(["ns", "x"]), desc: await api.m.desc(["ns", "x"]) };
+			});
+			expect(made.outcome).toBe("ok");
+			expect(made.landed).toBe(5);
+			expect(made.desc.value).toBe(5);
+		});
+	}
+);
+
+describe.each(CONFIGS)(
+	"Context > a change made outside after the run opened does not refuse the run's write (#1601) — $name",
+	({ config }) => {
+		let api;
+
+		beforeAll(async () => {
+			api = await slothlet({ ...config, base: BASE, silent: true });
+			await api.m.seed();
+		});
+
+		afterAll(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		it("the host makes x read-only while the run is open: the run's write takes and the run's descriptor still says writable", async () => {
+			const made = await api.slothlet.context.run({}, async () => {
+				Object.defineProperty(api, "x", { value: 1, writable: false });
+				const wrote = await api.m.set(["x"], 9);
+				return { ...wrote, desc: await api.m.desc(["x"]) };
+			});
+			expect(made.outcome).toBe("ok");
+			expect(made.seen).toBe(9);
+			expect(made.desc.writable).toBe(true);
+		});
+	}
+);
+
+describe.each(CONFIGS)(
+	"Context > a nested run's repeated definition of a fixed member holds for its writes (#1601) — $name",
+	({ config }) => {
+		let api;
+		const EXTRA = path.join(ROOT, "extra");
+
+		beforeAll(async () => {
+			mkdirSync(EXTRA, { recursive: true });
+			writeFileSync(path.join(EXTRA, "e.mjs"), 'export function e() {\n\treturn "e";\n}\n');
+			api = await slothlet({
+				...config,
+				base: BASE,
+				silent: true,
+				api: { ...config.api, mutations: { ...config.api?.mutations, add: true } }
+			});
+			await api.m.seed();
+		});
+
+		afterAll(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		it("the nested run's repeat of the outer run's partial definition stands for the nested run: its write to the member throws, also after an add gives the run its own tree", async () => {
+			const made = await outerThenNested(
+				api,
+				"run",
+				() => api.m.def(["ns", "k"], { enumerable: false }),
+				async () => {
+					const defined = await api.m.def(["ns", "k"], { enumerable: false });
+					await api.slothlet.api.add("ns.e", EXTRA);
+					const wrote = await api.m.set(["ns", "k"], 5);
+					return { defined, wrote };
+				},
+				() => api.m.desc(["ns", "k"])
+			);
+			expect(made.outer).toBe("ok");
+			expect(made.inner.defined).toBe("ok");
+			// The partial definition takes the defaults a new member takes: not writable, so the write throws, as on a
+			// plain object. The nested run's own tree holds the definition, so its write meets it.
+			expect(made.inner.wrote.outcome).toBe("TypeError");
 		});
 	}
 );
