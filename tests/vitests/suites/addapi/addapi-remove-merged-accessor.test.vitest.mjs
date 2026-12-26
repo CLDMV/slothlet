@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T22:25:17-08:00 (1798093517)
+ *	@Last modified time: 2026-12-25T18:21:35-08:00 (1798251695)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -66,10 +66,17 @@ async function setupFixtures() {
 	await fs.mkdir(path.join(testDir, X_MINE_DIR), { recursive: true });
 	await fs.writeFile(path.join(baseDir, "h", "box.mjs"), "export default { plain: 1, sub: { s: 1 } };\n");
 	await fs.writeFile(path.join(baseDir, "h", "mine.mjs"), 'export default { plain: 1, get mine() { return "base"; } };\n');
+	// The base holds an accessor keyed by a symbol, and one whose key holds a dot.
+	await fs.writeFile(path.join(baseDir, "h", "symkey.mjs"), 'export default { plain: 1, get [Symbol("rvq")]() { return "base-sym"; } };\n');
+	await fs.writeFile(path.join(baseDir, "h", "dotkey.mjs"), 'export default { plain: 1, get "a.b"() { return "base-dot"; } };\n');
 	await fs.writeFile(
 		path.join(testDir, X_DIR, "box.mjs"),
 		'export default { plain: 2, sub: "add-sub", get me() { return this.plain; } };\n'
 	);
+	// The added module holds a member keyed by the symbol's text, and a nested member under a name the
+	// base's dotted key reads as.
+	await fs.writeFile(path.join(testDir, X_DIR, "symkey.mjs"), 'export default { "Symbol(rvq)": "x" };\n');
+	await fs.writeFile(path.join(testDir, X_DIR, "dotkey.mjs"), "export default { a: { b: 2 } };\n");
 	await fs.writeFile(path.join(testDir, X_MINE_DIR, "mine.mjs"), 'export default { plain: 2, get mine() { return "x"; } };\n');
 }
 
@@ -153,6 +160,29 @@ for (const { mode, runtime, collision } of CONFIGS) {
 			expect([...Object.keys(api.h.mine)].sort()).toEqual(["mine", "plain"]);
 			expect(api.h.mine.mine).toBe("base");
 			expect(api.h.mine.plain).toBe(1);
+		});
+
+		it("a member the module keyed by a symbol's text or under a dotted name is taken back like its others", async () => {
+			api = await createInstance();
+			await api.h.symkey;
+			await api.slothlet.api.add("h.symkey", path.join(testDir, X_DIR, "symkey.mjs"), { id: "x", collision: { mode: collision } });
+			// The member x keyed by the symbol's text is a member of its own, beside the base's symbol
+			// member: it comes off with x's others, no string member of that name is left, and the base's
+			// symbol member still answers.
+			await api.slothlet.api.remove("x");
+			expect([...Object.keys(api.h.symkey)].sort()).toEqual(["plain"]);
+			const S = Object.getOwnPropertySymbols(api.h.symkey).find((v) => String(v) === "Symbol(rvq)");
+			expect(S).toBeDefined();
+			expect(api.h.symkey[S]).toBe("base-sym");
+
+			await api.h.dotkey;
+			await api.slothlet.api.add("h.dotkey", path.join(testDir, X_DIR, "dotkey.mjs"), { id: "x", collision: { mode: collision } });
+			// The base's member keyed "a.b" is one member, not the nested path x adds: x's `a` comes off
+			// with x's others, and the base's member still answers.
+			await api.slothlet.api.remove("x");
+			expect([...Object.keys(api.h.dotkey)].sort()).toEqual(["a.b", "plain"]);
+			expect(api.h.dotkey.a).toBeUndefined();
+			expect(api.h.dotkey["a.b"]).toBe("base-dot");
 		});
 	});
 }

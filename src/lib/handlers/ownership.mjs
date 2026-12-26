@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T22:25:17-08:00 (1798093517)
+ *	@Last modified time: 2026-12-25T18:26:43-08:00 (1798252003)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -824,13 +824,14 @@ export class OwnershipManager extends ComponentBase {
 			// registration carries the callable), and under lazy the value-less one can arrive last.
 			// Overwriting unconditionally erased the function value, so kindOf misclassified the leaf
 			// as data and leaves() dropped it. Guard it exactly as filePath below already is.
-			if (value !== undefined) {
+			// What the member is now decides the entry whole, set together: a registration that carries the
+			// member's value sets the value and clears an accessor an earlier version of the member held, and
+			// one that carries an accessor's descriptor sets the descriptor and clears a value. A member is
+			// one or the other, and an entry keeping a stale half of what it was puts that half back after a
+			// removal — the old getter over the member the file holds now (#2186). A registration that
+			// carries neither — a value-less namespace touch — leaves an established entry alone.
+			if (value !== undefined || accessor !== null) {
 				existingEntry.value = value;
-			}
-			// The descriptor of a member that is an accessor rides on its entry, for a removal to put the
-			// surviving owner's accessor back with (#2132). A registration that carries none — a value-less
-			// namespace touch — leaves an established one alone, as the known `value` above is.
-			if (accessor !== null) {
 				existingEntry.accessor = accessor;
 			}
 			// The origin (#484) is a (filePath, exportPath) pair: a registration from a DIFFERENT file
@@ -959,7 +960,7 @@ export class OwnershipManager extends ComponentBase {
 		// loses to an existing leaf of either kind, and an incoming primitive also loses to an existing namespace.
 		// An accessor's entry counts as a leaf here, as the member it holds is one: under merge it loses to,
 		// and keeps the place against, another member at the key exactly as a data member of its own does
-		// (#2186 r2). Its entry carries the descriptor and no value, so the leaf test reads the descriptor.
+		// (#2186). Its entry carries the descriptor and no value, so the leaf test reads the descriptor.
 		const incomingIsLeaf = accessor !== null || isLeafValue(value);
 		const currentIsLeaf = currentOwner !== null && (currentOwner.accessor != null || isLeafValue(currentOwner.value));
 		const isMergeLoss =
@@ -984,7 +985,7 @@ export class OwnershipManager extends ComponentBase {
 		};
 		// The impl the owner's own value holds, recorded beside it: the value of an entry that is a node
 		// answers whatever the node holds now, and a removal has to put back what THIS owner placed, not
-		// what took its place since (#2186 r2).
+		// what took its place since (#2186).
 		const registered = value !== undefined ? resolveWrapper(value) : null;
 		if (registered !== null) entry.impl = registered.____impl;
 		// The same mark the duplicate branch keeps current (#1627): whatever site recorded the node — the load's
@@ -1372,19 +1373,21 @@ export class OwnershipManager extends ComponentBase {
 		return this.#currentEntry(stack) ?? null;
 	}
 
-	/** The segment each symbol key is recorded under, and back (see {@link OwnershipManager#segmentOf}). */
+	/** The segment each symbol or dotted string key is recorded under, and back (see {@link OwnershipManager#segmentOf}). */
 	#symbolSegments = new Map();
 	#segmentSymbols = new Map();
 
 	/**
-	 * The path segment a member key is recorded under: a string key is its own, a symbol key gets one of its own that no
-	 * string key and no other symbol shares, whatever its description.
+	 * The path segment a member key is recorded under: a string key without a dot is its own, a symbol key and a string
+	 * key holding a dot each get one of their own that no plain string key and no other member key shares, whatever the
+	 * key reads as. A dotted key joined into a path as it is would name two segments and land the member on a path that
+	 * also belongs to the members nested under its name (#2186).
 	 * @param {string|symbol} key - The member's key.
 	 * @returns {string} The segment.
 	 * @public
 	 */
 	segmentOf(key) {
-		if (typeof key !== "symbol") return key;
+		if (typeof key !== "symbol" && !StringMethods.includes(key, ".")) return key;
 		let segment = MapMethods.get(this.#symbolSegments, key);
 		if (segment === undefined) {
 			segment = `\u0000symbol${MapMethods.size(this.#symbolSegments)}`;
@@ -1405,7 +1408,7 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
-	 * Record the impl an owner's own value holds, after the impl changed under the same owner (#2186 r2).
+	 * Record the impl an owner's own value holds, after the impl changed under the same owner (#2186).
 	 * @param {string} moduleID - The owner.
 	 * @param {string} apiPath - The owner's path.
 	 * @param {*} impl - The impl the owner's value now holds.
@@ -1625,13 +1628,16 @@ export class OwnershipManager extends ComponentBase {
 						? undefined
 						: (Objects.getOwnPropertyDescriptor(inner, key) ?? Objects.getOwnPropertyDescriptor(impl, key));
 				if (descriptor && (typeof descriptor.get === "function" || typeof descriptor.set === "function"))
-					this.#confirm(moduleID, childPath, undefined, claims, descriptor);
+					// An accessor is recorded under the segment its key gets from segmentOf, as every accessor
+					// path is: a key holding a dot joined as it is would put the member on a nested path that
+					// belongs to other members (#2186).
+					this.#confirm(moduleID, path ? `${path}.${this.segmentOf(key)}` : this.segmentOf(key), undefined, claims, descriptor);
 			}
 		}
 
 		// A member the enumerable string keys do not list — a non-enumerable one, or one keyed by a symbol —
 		// is walked for its descriptor too: a removal must take back an accessor the module placed there,
-		// whatever key it sits under (#2186 r2). The pass reads descriptors only, so it runs no member, and
+		// whatever key it sits under (#2186). The pass reads descriptors only, so it runs no member, and
 		// a data member outside the enumerable keys stays unregistered, as its reads are the walk's to take
 		// through the keys above.
 		if (inner !== null) {

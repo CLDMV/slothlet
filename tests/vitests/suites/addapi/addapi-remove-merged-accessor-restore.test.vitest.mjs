@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T22:25:17-08:00 (1798093517)
+ *	@Last modified time: 2026-12-25T18:11:19-08:00 (1798251079)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -83,6 +83,20 @@ async function setupFixtures() {
 		].join("\n")
 	);
 	await fs.writeFile(path.join(baseDir, "h", "wide.mjs"), "export default { plain: 1 };\n");
+	// The reload rows: the base's member starts as an accessor and the base's file is edited to a plain
+	// data member mid-row; the added module holds data of the same name, and one holds an accessor the
+	// add never places (a non-enumerable one, which a merge does not carry).
+	await fs.writeFile(path.join(baseDir, "h", "rel.mjs"), 'export default { plain: 1, get k() { return "base-old"; } };\n');
+	await fs.writeFile(path.join(testDir, X_DIR, "rel.mjs"), 'export default { plain: 2, k: "x-data" };\n');
+	await fs.writeFile(
+		path.join(testDir, X_DIR, "nec.mjs"),
+		[
+			"const out = {};",
+			'Object.defineProperty(out, "k", { get() { return "x-nec"; }, enumerable: false, configurable: true });',
+			"export default out;",
+			""
+		].join("\n")
+	);
 }
 
 beforeAll(setupFixtures);
@@ -111,6 +125,9 @@ for (const mode of ["eager", "lazy"])
 
 const WIDE_CONFIGS = [];
 for (const mode of ["eager", "lazy"]) for (const runtime of ["async", "live"]) WIDE_CONFIGS.push({ mode, runtime });
+
+const RELOAD_CONFIGS = [];
+for (const mode of ["eager", "lazy"]) for (const runtime of ["async", "live"]) RELOAD_CONFIGS.push({ mode, runtime });
 
 /**
  * Create an instance with this suite's matrix config and every mutation enabled.
@@ -272,6 +289,53 @@ for (const { mode, runtime } of WIDE_CONFIGS) {
 			expect(api.h.wide.pg).toBeUndefined();
 			expect(Object.getPrototypeOf(api.h.wide)).toBe(Object.getPrototypeOf({ plain: 1 }));
 			expect([...Object.keys(api.h.wide)].sort()).toEqual(["plain"]);
+		});
+	});
+}
+
+for (const { mode, runtime } of RELOAD_CONFIGS) {
+	describe(`a reload refreshes what the record holds of the base's member (${mode}/${runtime})`, () => {
+		let api;
+
+		afterEach(async () => {
+			if (api?.shutdown) await api.shutdown();
+			api = null;
+		});
+
+		it("a removal after a module reload puts back the base's edited member, not the getter the file had before", async () => {
+			api = await createInstance("merge", mode, runtime);
+			// The base's member is an accessor when the module is added.
+			await fs.writeFile(path.join(baseDir, "h", "rel.mjs"), 'export default { plain: 1, get k() { return "base, before the edit"; } };\n');
+			await api.h.rel;
+			await api.slothlet.api.add("h.rel", path.join(testDir, X_DIR, "rel.mjs"), { id: "x", collision: { mode: "merge" } });
+
+			// The base's file is edited to a plain data member, and the module reload of the root rebuilds it.
+			await fs.writeFile(path.join(baseDir, "h", "rel.mjs"), 'export default { plain: 1, k: "base, after the edit" };\n');
+			await api.slothlet.api.reload(".");
+
+			// A removal puts back what the record holds now: the edited data, not the getter the file had
+			// before the reload.
+			await api.slothlet.api.remove("x");
+			expect(api.h.rel.k).toBe("base, after the edit");
+			expect(describeMember(api.h.rel, "k")).toEqual({
+				value: "base, after the edit",
+				writable: true,
+				enumerable: true,
+				configurable: true
+			});
+		});
+
+		it("a reload of the module whose accessor never landed keeps the base's data member", async () => {
+			api = await createInstance("merge-replace", mode, runtime);
+			await api.h.mixb;
+			// x's accessor is non-enumerable: a merge carries only enumerable string keys, so the member
+			// never lands on the node and the base's data answers.
+			await api.slothlet.api.add("h.mixb", path.join(testDir, X_DIR, "nec.mjs"), { id: "x", collision: { mode: "merge-replace" } });
+			expect(api.h.mixb.k).toBe("base-data");
+
+			// Reloading the module must not disturb the member the add never placed.
+			await api.slothlet.api.reload("x");
+			expect(api.h.mixb.k).toBe("base-data");
 		});
 	});
 }

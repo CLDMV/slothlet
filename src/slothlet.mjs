@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T22:25:17-08:00 (1798093517)
+ *	@Last modified time: 2026-12-25T18:26:43-08:00 (1798252003)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -167,7 +167,6 @@ import {
 	setToArray,
 	setValues,
 	splitText,
-	stringOf,
 	StringMethods,
 	Symbol,
 	WeakMap,
@@ -1426,7 +1425,7 @@ class Slothlet {
 				const implValue = data.wrapper?.____impl ?? data.____wrapperRef;
 				// The accessors recorded beside a registration are the module's own value's: read from the impl
 				// alone, never from the wrapper a missing impl falls back to, whose own members can hold another
-				// module's adopted accessor (#2186 r2).
+				// module's adopted accessor (#2186).
 				const accessorImpl = data.wrapper?.____impl ?? null;
 				// RoutineManager#rebuildStacks() installs a stacked callable directly onto the live
 				// tree (`target[key] = ...`), guarding only ITS OWN raw capture via `recording = false`
@@ -1507,7 +1506,7 @@ class Slothlet {
 				// its own to answer, as in plain JavaScript (#1525).
 				if (util.types.isProxy(impl) || Arrays.isArray(impl)) return;
 				// Every own key is walked, a non-enumerable and a symbol-keyed one included: a removal must take
-				// back an accessor the module placed there, whatever key it sits under (#2186 r2). A getter-only,
+				// back an accessor the module placed there, whatever key it sits under (#2186). A getter-only,
 				// a setter-only and a getter-and-setter member are all accessors of the module's own, recorded as
 				// their descriptor and no value, so nothing hands the getter out as a callable and a removal puts
 				// the member back by its descriptor (#2132).
@@ -1517,9 +1516,17 @@ class Slothlet {
 					if (isFrameworkReservedKey(key)) continue;
 					const descriptor = Objects.getOwnPropertyDescriptor(impl, key);
 					if (!descriptor || (typeof descriptor.get !== "function" && typeof descriptor.set !== "function")) continue;
+					// A member the add does not place is recorded by nobody: under a merge only the value's
+					// enumerable string keys land on the node (#2193), so recording the others would name an
+					// owner whose member is nowhere, and a reload would answer through the phantom (#2186).
+					// A replace places every member the value holds.
+					if (collisionMode !== "replace" && (typeof key !== "string" || !descriptor.enumerable)) continue;
+					// The path segment the member is recorded under comes from segmentOf, as every accessor
+					// path does: a key holding a dot joined as it is would put the member on a nested path
+					// that belongs to other members, and a symbol key's text form is no member's name (#2186).
 					ownership.register({
 						moduleID,
-						apiPath: `${apiPath}.${stringOf(key)}`,
+						apiPath: `${apiPath}.${ownership.segmentOf(key)}`,
 						source,
 						filePath,
 						collisionMode,
@@ -1558,7 +1565,7 @@ class Slothlet {
 				const implValue = data.wrapper?.____impl ?? data.____wrapperRef;
 				// The accessors recorded beside a registration are the module's own value's: read from the impl
 				// alone, never from the wrapper a missing impl falls back to, whose own members can hold another
-				// module's adopted accessor (#2186 r2).
+				// module's adopted accessor (#2186).
 				const accessorImpl = data.wrapper?.____impl ?? null;
 				// See the identical guard in the impl:created subscriber above — rebuildStacks()'s own
 				// property write reaches THIS subscriber too (#372/#373 review, suppressed finding).
@@ -1587,14 +1594,14 @@ class Slothlet {
 					// Same owner, new impl (a lazy leaf materializing, a hot reload): the entry stays put, but
 					// its module origin follows the impl that actually arrived (#484). The accessors the new
 					// impl holds are recorded over the entries' descriptors too, so a later restore puts back
-					// the accessor the impl holds now, not one an earlier impl held (#2186 r2).
+					// the accessor the impl holds now, not one an earlier impl held (#2186).
 					ownership.refreshOrigin(data.moduleID, data.apiPath, {
 						filePath: data.filePath,
 						exportPath: data.exportPath ?? null,
 						memberExportPaths: data.memberExportPaths ?? null
 					});
 					// The impl the owner's own value holds now, recorded over the one before: a later removal
-					// puts back what the owner holds, not what an earlier impl held (#2186 r2).
+					// puts back what the owner holds, not what an earlier impl held (#2186).
 					ownership.refreshEntryImpl(data.moduleID, data.apiPath, accessorImpl);
 					recordAccessorMembers(ownership, data.moduleID, data.apiPath, accessorImpl, collisionMode, data.source, data.filePath);
 				}
