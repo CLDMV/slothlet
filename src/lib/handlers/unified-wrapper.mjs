@@ -2468,6 +2468,7 @@ export function internals(consumer) {
 					return UnifiedWrapper;
 				},
 				resolveWrapper,
+				isCompositionLayer,
 				standInApiPath,
 				releaseModuleMakers,
 				releaseModuleObjectNodes: releaseReplacedModuleObjectNodes,
