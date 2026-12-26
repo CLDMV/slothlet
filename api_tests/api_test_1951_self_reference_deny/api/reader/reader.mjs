@@ -167,13 +167,13 @@ export async function routes(shape) {
 }
 
 /**
- * Read the members of whatever is mounted at `syn.x`.
- * @param {"array"|"fn"|"plain"|"inst"} shape - Which shape is mounted.
+ * Read the members of whatever is mounted at `syn.x`, or at `syn` itself.
+ * @param {"array"|"fn"|"plain"|"inst"|"top"} shape - Which shape is mounted at `syn.x`, or `"top"` for a plain object at `syn`.
  * @returns {string} The members read, as JSON, `"absent"` with nothing mounted, or how the read threw.
  */
 export function members(shape) {
 	try {
-		const x = self.syn?.x;
+		const x = shape === "top" ? self.syn : self.syn?.x;
 		if (x === undefined) return "absent";
 		return JSON.stringify(shape === "array" ? [x[0], x[1]?.v, x[2]?.[0]] : [x.k, x.n, x.inner?.v]);
 	} catch (error) {
@@ -182,12 +182,12 @@ export function members(shape) {
 }
 
 /**
- * Write one top-level and one nested member of whatever is mounted at `syn.x`.
- * @param {"array"|"fn"|"plain"|"inst"} shape - Which shape is mounted.
+ * Write one top-level and one nested member of whatever is mounted at `syn.x`, or at `syn` itself.
+ * @param {"array"|"fn"|"plain"|"inst"|"top"} shape - Which shape is mounted, as for {@link members}.
  * @returns {void}
  */
 export function write(shape) {
-	const x = self.syn.x;
+	const x = shape === "top" ? self.syn : self.syn.x;
 	if (shape === "array") {
 		x[0] = "RUNTOP";
 		x[1].v = "RUN";
@@ -199,7 +199,7 @@ export function write(shape) {
 
 /**
  * Open a run from this module and read the members at its start and again once `between` has settled.
- * @param {"array"|"fn"|"plain"|"inst"} shape - Which shape is mounted.
+ * @param {"array"|"fn"|"plain"|"inst"|"top"} shape - Which shape is mounted, as for {@link members}.
  * @param {Function} between - Resolves once the host has made its change.
  * @param {boolean} [writes=false] - Whether the run writes to the members before the second read.
  * @returns {Promise<{before: string, after: string}>} The two reads.
