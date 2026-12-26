@@ -158,6 +158,8 @@ let runtime_unwrapClassInstance,
 	describeWithAccess,
 	wayRoundOf,
 	wayRoundMember,
+	isWayRoundTold,
+	wayRoundJoined,
 	enforceReadBoth,
 	isTerminalData,
 	readOnBehalf,
@@ -2259,7 +2261,7 @@ function selfView(node, reader, from = null, access = null) {
 	// so the access is answered at the member the stand-in stands for, not at the folder it waits on.
 	const servedParts = () => {
 		const way = wayRoundOf(node);
-		if (way !== null) return splitText(way.path, ".");
+		if (way !== null) return splitText(way.walked, ".");
 		const chain = WeakMapMethods.get(WAITING_CHAINS, WeakMapMethods.get(capturedViewTargets, node) ?? node);
 		return chain && chain.length > 0 ? concatLists(apiPathParts(inner), mapList(chain, String)) : apiPathParts(inner);
 	};
@@ -3414,6 +3416,29 @@ const guardViews = new WeakMap();
 const heldViews = new WeakMap();
 
 /**
+ * The modules that took a step round through another's view, each with the views built for its steps: the same cache as
+ * {@link capturedViews} (see {@link walkerOf}).
+ * @type {WeakMap<object, WeakMap<object, {wrapper: object, ceiling: object|null, views: WeakMap<object, object>}>>}
+ * @private
+ */
+const WALKERS = new WeakMap();
+
+/**
+ * The record of a module that takes a step round, one per set of calls it is held to.
+ * @param {{wrapper: object, ceiling: object|null}} reader - The module.
+ * @returns {{wrapper: object, ceiling: object|null, views: WeakMap<object, object>}} Its record.
+ * @private
+ */
+function walkerOf({ wrapper, ceiling }) {
+	const key = ceiling ?? wrapper;
+	let byCeiling = WeakMapMethods.get(WALKERS, wrapper);
+	if (byCeiling === undefined) WeakMapMethods.set(WALKERS, wrapper, (byCeiling = new WeakMap()));
+	let walker = WeakMapMethods.get(byCeiling, key);
+	if (walker === undefined) WeakMapMethods.set(byCeiling, key, (walker = { wrapper, ceiling, views: new WeakMap() }));
+	return walker;
+}
+
+/**
  * Every view {@link capturedView} built that gates nothing or is held, so storing one stores the node it guards, as
  * storing a view `self` handed out does ({@link unwrapSelfView}).
  * @type {WeakSet<object>}
@@ -3435,6 +3460,13 @@ const capturedViewChildren = new WeakMap();
  * @private
  */
 const capturedViewTargets = new WeakMap();
+
+/**
+ * How to build the view a captured view's reader has of another node: the same reader and calls, over what is given.
+ * @type {WeakMap<object, function(object): object>}
+ * @private
+ */
+const capturedViewOver = new WeakMap();
 
 /**
  * The shadow each captured view ({@link capturedView}) stands over, so a view built over a captured view
@@ -3563,7 +3595,10 @@ function namedFunction(fn) {
  * them, and never takes an access the stack cannot attribute as its reader's: it holds a node a module read through
  * `self` to that module, without vouching for code the module's own call did not run.
  *
- * @param {boolean|"held"} [gated=true] - Whether reads and calls through the view are gated against its reader.
+ * Built with `gated` a walker ({@link walkerOf}), over a member leading back that another module read through a view of the
+ * reader's, it gates the reader at the object's own path, and that module there and at the path it walked.
+ *
+ * @param {boolean|"held"|object} [gated=true] - Whether reads and calls through the view are gated against its reader.
  * @param {object|ReadonlyArray<object>|null} [ceiling=null] - The calls the reading code ran inside, when the code was supplied to it
  *   by the reader (#597); enforced alongside the reader.
  * @returns {object} The per-reader view.
@@ -3572,7 +3607,8 @@ function namedFunction(fn) {
 function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	// One ceiling per set of calls, without the reader's own: the cache key below.
 	ceiling = Reflect.apply(combineCeilings, undefined, identityCeilings({ currentWrapper: capturedCaller, ceiling }));
-	const views = gated === "held" ? heldViews : gated ? capturedViews : guardViews;
+	const walker = typeof gated === "object" ? gated : null;
+	const views = walker !== null ? walker.views : gated === "held" ? heldViews : gated ? capturedViews : guardViews;
 	let byCeiling = WeakMapMethods.get(views, capturedCaller);
 	if (!byCeiling) {
 		byCeiling = new WeakMap();
@@ -3913,7 +3949,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	});
 	// What the view hands out for a member it read: terminal data read-gated against the reader, a child node as its
 	// view, anything else as it is.
-	const handOut = (prop, resolved, fixed = false) => {
+	const handOut = (prop, resolved, fixed = false, access = null) => {
 		// A view that gates nothing hands out what the child does, a node as a view of the same kind: a member handed
 		// out fixed reaches module code with no view of `self` over it, and so does every node read through that member.
 		if (!gated) return resolveWrapper(resolved) === null ? resolved : capturedView(resolved, capturedCaller, false, ceiling);
@@ -3956,7 +3992,9 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			// Terminal data read off a captured namespace: gate it against the module that captured
 			// it, using the same override the lazy waiting-proxy resolver uses for its own snapshot.
 			const context = inner.____slothlet.contextManager?.tryGetContext?.()?.context ?? null;
-			enforceReadBoth(inner, wayRoundOf(child), prop, value, { currentWrapper: capturedCaller, ceiling, context });
+			const way = wayRoundOf(child);
+			enforceReadBoth(inner, walker === null ? way : null, prop, value, { currentWrapper: capturedCaller, ceiling, context });
+			if (walker !== null) enforceReadBoth(inner, way, prop, value, { currentWrapper: walker.wrapper, ceiling: walker.ceiling, context });
 			if (value === resolved) return resolved;
 		}
 		// An object or function a getter answered is held to the rules as the same value stored at the getter's path is
@@ -3991,18 +4029,31 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		}
 		const answeredNode = resolveWrapper(answered);
 		if (answeredNode === null) return resolved;
-		// A member leading back is held to the view's reader too, who the node was not asked for.
-		if (inner !== null && wayRoundOf(answered) === null && wayRoundOf(child) === null)
-			answered = wayRoundMember(
+		// A member leading back is decided for whom a member beside it is handed out: the module reading it now, whose
+		// identity the node binds to what it answers (see bindCapturedIdentity), else the view's reader, who the node was
+		// not asked for.
+		if (inner !== null && isWayRoundTold(inner, prop, answeredNode, answered)) {
+			const now = capturedReader(inner, access);
+			const context = inner.____slothlet.contextManager?.tryGetContext?.()?.context ?? null;
+			const asked = wayRoundMember(
 				inner,
 				prop,
 				answeredNode,
 				answered,
-				{ currentWrapper: capturedCaller, ceiling, context: null },
+				now === null
+					? { currentWrapper: capturedCaller, ceiling, context }
+					: { currentWrapper: now.wrapper, ceiling: now.ceiling, context },
 				null,
 				null,
 				fixed
 			);
+			const back = asked === answered ? null : wayRoundOf(asked);
+			if (back !== null) answered = wayRoundOf(answered) === null ? asked : wayRoundJoined(answered, back);
+			// Another module's step round is that module's: the path walked is held to it, the object's own to this view's
+			// reader as well.
+			if (gated === true && now !== null && now.wrapper !== capturedCaller && wayRoundOf(child) === null && wayRoundOf(answered) !== null)
+				return capturedView(answered, capturedCaller, walkerOf(now), ceiling);
+		}
 		return capturedView(answered, capturedCaller, gated, ceiling);
 	};
 	// A prototype of the child's that is itself a built-in data object the module owns (a `Map` a holder inherits from)
@@ -4074,7 +4125,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		// against the shadow, and the child's hook would describe the child unchecked.
 		if (prop === util.inspect.custom && !Reflect.isExtensible(shadow)) return Reflect.getOwnPropertyDescriptor(shadow, prop);
 		const descriptor = asRead ? asKept(() => describeWithAccess(access, inner, child, prop)) : rawDescriptor(prop, access);
-		if (asRead && isMemberRead(prop, descriptor)) handOut(prop, descriptor.value, isFixedMember(descriptor));
+		if (asRead && isMemberRead(prop, descriptor)) handOut(prop, descriptor.value, isFixedMember(descriptor), access);
 		if (!descriptor) {
 			const stale = prop === util.inspect.custom ? undefined : Reflect.getOwnPropertyDescriptor(shadow, prop);
 			if (stale && stale.configurable) Reflect.deleteProperty(shadow, prop);
@@ -4264,13 +4315,20 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 						handOut(
 							prop,
 							asKept(() => readWithAccess(access, inner, child, prop, child)),
-							true
+							true,
+							access
 						);
+						// Decided just now, for this reader and this member: what the shadow holds of it is handed out without asking
+						// again. A member the shadow doesn't hold yet is mirrored first.
+						const mirrored = Reflect.getOwnPropertyDescriptor(shadow, prop);
+						if (mirrored !== undefined && "value" in mirrored && isFixedMember(mirrored)) return mirrored.value;
 						return mirror(prop, true, access).value;
 					}
 					return handOut(
 						prop,
-						readKept(() => readWithAccess(access, inner, child, prop, receiver === view ? child : receiver))
+						readKept(() => readWithAccess(access, inner, child, prop, receiver === view ? child : receiver)),
+						false,
+						access
 					);
 				} finally {
 					if (handed === null) endAccess(access);
@@ -4287,7 +4345,9 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 					// view. A description that answers no value (an accessor) is handed out as it is, as the node view
 					// reports its accessor functions.
 					if (!descriptor || !("value" in descriptor)) return descriptor;
-					return isFixedMember(descriptor) ? descriptor : { __proto__: null, ...descriptor, value: handOut(prop, descriptor.value) };
+					return isFixedMember(descriptor)
+						? descriptor
+						: { __proto__: null, ...descriptor, value: handOut(prop, descriptor.value, false, access) };
 				} finally {
 					if (handed === null) endAccess(access);
 				}
@@ -4398,9 +4458,10 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	WeakMapMethods.set(byChild, child, view);
 	WeakMapMethods.set(capturedViewChildren, view, inner);
 	WeakMapMethods.set(capturedViewTargets, view, child);
+	WeakMapMethods.set(capturedViewOver, view, (other) => capturedView(other, capturedCaller, walker !== null || gated, ceiling));
 	WeakMapMethods.set(capturedViewShadows, view, shadow);
 	// A held view stands for its node as a view that gates nothing does: stored, it stores the node.
-	if (gated !== true) WeakSetMethods.add(GUARD_VIEWS, view);
+	if (gated !== true && walker === null) WeakSetMethods.add(GUARD_VIEWS, view);
 	WeakSetMethods.add(capturedViewSet, view);
 	WeakMapMethods.set(capturedViewNodes, view, child);
 	return view;
@@ -4412,15 +4473,16 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
  * host is reading.
  *
  * @param {object} wrapper - Wrapper being read.
+ * @param {object|null} [access=null] - The access the read is part of, when who is making it was resolved already.
  * @returns {{wrapper: object, ceiling: object|null}|null} The reading module's wrapper, with the call it read
  *   inside when the reading code was supplied to that call (#597).
  * @private
  */
-function capturedReader(wrapper) {
+function capturedReader(wrapper, access = null) {
 	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
 	if (!permissionManager || !permissionManager.isEnabled()) return null;
 	if (permissionManager.isCaptureEnabled?.() === false) return null;
-	const identity = wrapper.____slothlet.contextManager?.getCallerIdentity?.();
+	const identity = accessIdentity(access, wrapper.____slothlet.contextManager);
 	return identity?.currentWrapper ? { wrapper: identity.currentWrapper, ceiling: identity.ceiling ?? null } : null;
 }
 
@@ -4599,6 +4661,7 @@ export function ViewsLayer(Base) {
 				Base.define("captured", {
 					viewChildren: capturedViewChildren,
 					viewTargets: capturedViewTargets,
+					viewOver: capturedViewOver,
 					viewShadows: capturedViewShadows,
 					view: capturedView,
 					reader: capturedReader
@@ -4663,6 +4726,8 @@ export function ViewsLayer(Base) {
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					wayRoundOf = methods.wayRound.of;
 					wayRoundMember = methods.wayRound.member;
+					isWayRoundTold = methods.wayRound.told;
+					wayRoundJoined = methods.wayRound.joined;
 					enforceReadBoth = methods.wayRound.enforceReadBoth;
 					readGateDecision = methods.read.gateDecision;
 					answerNode = methods.values.answerNode;

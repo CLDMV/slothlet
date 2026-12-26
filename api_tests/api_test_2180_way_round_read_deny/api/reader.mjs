@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T08:21:40-08:00 (1798215700)
+ *	@Last modified time: 2026-12-25T19:22:34-08:00 (1798255354)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -89,12 +89,20 @@ const HANDED = {
 	same: (p) => self.things.y.back(at(p)) === at(p),
 	peek: (p) => at("x.conn").peek(at(p)),
 	run: (p) => self.things.y.run(() => at(p).secret),
+	round: (p) => self.things.y.round(at(p)),
+	beside: (p) => self.things.y.beside(at(p)),
 	inherited: (p) => Object.create(at(p)).secret,
 	mapKey: (p) => new Map([[at(p), 1]]).get(at(p))
 };
 
 /** Every way an object is changed. */
 const CHANGES = {
+	open: (p) => {
+		at(p).open = "w";
+	},
+	secret: (p) => {
+		at(p).secret = "w";
+	},
 	set: (p) => {
 		at(p).public = "q";
 	},
@@ -139,6 +147,22 @@ export const laps = (path, key, count) =>
 		return object === at(path)[key];
 	});
 export const thisWay = (way, path) => answer(() => THIS[way](path));
+/** Every way of looking at an object that shows its values, each as text. */
+const LOOKS = {
+	json: (o) => JSON.stringify(o),
+	keys: (o) => Object.keys(o).join(),
+	entries: (o) => Object.entries(o).join(),
+	values: (o) => Object.values(o).join(),
+	spread: (o) => Object.entries({ ...o }).join(),
+	assign: (o) => Object.entries(Object.assign({}, o)).join(),
+	inspect: (o) => util.inspect(o),
+	clone: (o) => JSON.stringify(structuredClone(o))
+};
+export const looks = async (path) => {
+	const shown = {};
+	for (const [name, look] of Object.entries(LOOKS)) shown[name] = await answer(() => look(at(path)));
+	return shown;
+};
 export const shape = (kind, path) => answer(() => SHAPES[kind](path));
 export const hand = (kind, path) => answer(() => HANDED[kind](path));
 export const isCalled = (path) => answer(() => at("x.conn").is(at(path)));
@@ -147,6 +171,11 @@ export const change = (kind, path) =>
 	answer(() => {
 		CHANGES[kind](path);
 		return "ok";
+	});
+export const changeThenGet = (kind, path, read) =>
+	answer(() => {
+		CHANGES[kind](path);
+		return at(read);
 	});
 export const writeThenRead = (write, read, value) =>
 	answer(() => {
@@ -158,3 +187,78 @@ export const isArray = (path) => answer(() => Array.isArray(at(path)));
 export const mapped = (path) => answer(() => at(path).map(() => 1).length);
 export const isSealed = (path) => answer(() => Object.isSealed(at(path)));
 export const names = (path, key) => answer(() => at(path).name === at(path)[key].name);
+
+/** What is asked of an object, one after another in the same run. */
+const STEPS = {
+	get: (p) => at(p),
+	keys: (p) => Object.keys(at(p)).join(),
+	frozen: (p) => Object.isFrozen(at(p)),
+	sealed: (p) => Object.isSealed(at(p)),
+	extensible: (p) => Object.isExtensible(at(p)),
+	call: (p) => at(p)(),
+	has: (p) => {
+		const cut = p.lastIndexOf(".");
+		return p.slice(cut + 1) in at(p.slice(0, cut));
+	},
+	write: (p) => (at(p).public += "w") && "ok",
+	fix: (p) => Object.defineProperty(at(p), "public", { value: "q", writable: false, configurable: false }) && "ok",
+	freeze: (p) => Object.freeze(at(p)) && "ok",
+	seal: (p) => Object.seal(at(p)) && "ok",
+	preventExtensions: (p) => Object.preventExtensions(at(p)) && "ok"
+};
+const inTurn = async (steps) => {
+	const given = [];
+	for (const [step, path] of steps) given.push(await answer(() => STEPS[step](path)));
+	return given;
+};
+export const turn = (...steps) => inTurn(steps);
+export const secondTurn = (...steps) => inTurn(steps);
+
+/** A value kept from one ask to the next. */
+let held;
+export const hold = (path) =>
+	answer(() => {
+		held = at(path);
+		return "held";
+	});
+export const heldRead = (key) => answer(() => held[key]);
+export const heldClose = () => answer(() => Object.preventExtensions(held) && "ok");
+/** What is asked of the value kept, one after another. */
+const HELD_STEPS = {
+	get: (key) => held[key],
+	describe: (key) => Object.getOwnPropertyDescriptor(held, key).value,
+	keys: () => Object.keys(held).join(),
+	frozen: () => Object.isFrozen(held)
+};
+const heldInTurn = async (steps) => {
+	const given = [];
+	for (const [step, key] of steps) given.push(await answer(() => HELD_STEPS[step](key)));
+	return given;
+};
+export const heldTurn = (...steps) => heldInTurn(steps);
+export const heldSecondTurn = (...steps) => heldInTurn(steps);
+export const second = (path) => answer(() => at(path));
+export const third = (path) => answer(() => at(path));
+
+/** What a description of a member gives: the value, and how the member is held. */
+export const member = (path, key) => answer(() => Object.getOwnPropertyDescriptor(at(path), key)?.value);
+export const flags = (path, key) =>
+	answer(() => {
+		const { writable, configurable } = Object.getOwnPropertyDescriptor(at(path), key);
+		return `${writable},${configurable}`;
+	});
+
+/** Every answer about one member of an object. */
+export const look = async (path, key) => ({
+	listed: await answer(() => Object.keys(at(path)).includes(key)),
+	read: await answer(() => at(path)[key]),
+	described: await answer(() => Object.getOwnPropertyDescriptor(at(path), key) !== undefined),
+	describedData: await answer(() => Object.getOwnPropertyDescriptor(at(path), key)?.value?.v),
+	data: await answer(() => at(path)[key].v),
+	call: await answer(() => at(path)[key].open()),
+	json: await answer(() =>
+		JSON.stringify(at(path), (name, value) =>
+			name !== "" && name !== key && value && typeof value === "object" ? undefined : value
+		).includes(`"${key}"`)
+	)
+});

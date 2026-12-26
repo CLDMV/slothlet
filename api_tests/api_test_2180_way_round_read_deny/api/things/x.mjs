@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T08:21:40-08:00 (1798215700)
+ *	@Last modified time: 2026-12-25T19:22:34-08:00 (1798255354)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -136,8 +136,27 @@ other.secret = "s";
 other.self = other;
 fn.other = other;
 
+/** An object closed by `close`, reached again through a member of an open one beneath it. */
+const turning = (close) => {
+	const object = { kid: { v: 1 }, fixed: { w: 1 }, other: { kid: { v: 1 }, fixed: { w: 1 } } };
+	object.kid.up = object;
+	return close(object);
+};
+
+/** An object that can be changed, holding itself and an ordinary member that can't be replaced. */
+const pinned = { secret: "s", open: () => "opened" };
+for (const [key, value] of [
+	["self", pinned],
+	["other", { secret: "s" }]
+])
+	Object.defineProperty(pinned, key, { value, enumerable: true });
+
 export default {
 	conn,
+	turnfrozen: turning(Object.freeze),
+	turnsealed: turning(Object.seal),
+	turnopen: turning((object) => object),
+	pinned,
 	sealed: closed(Object.seal),
 	frozen: closed(Object.freeze),
 	noext: closed(Object.preventExtensions),

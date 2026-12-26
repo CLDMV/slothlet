@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T08:22:43-08:00 (1798215763)
+ *	@Last modified time: 2026-12-25T19:22:34-08:00 (1798255354)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2960,12 +2960,16 @@ function answersWithModuleCode(value) {
  * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (see
  *   {@link resolveEnforcedCaller}).
  * @param {object|null} [access=null] - The access the read is part of (see {@link beginAccess}).
- * @param {boolean} [listing=false] - Whether the key is being listed (`ownKeys`): a getter is withheld from a listing
- *   too, while its description is still given.
+ * @param {object|null} [options=null] - What the key is asked for.
+ * @param {boolean} [options.listing=false] - Whether the key is being listed (`ownKeys`): a getter is withheld from a
+ *   listing too, while its description is still given.
+ * @param {string} [options.path] - The path the member is reached at, when it is not the node's own.
  * @returns {boolean} True when the key must be withheld.
  * @private
  */
-function isReadRedacted(wrapper, prop, kept = null, access = null, listing = false, targetPath = memberPathOf(wrapper, prop)) {
+function isReadRedacted(wrapper, prop, kept = null, access = null, options = null) {
+	const listing = options?.listing === true;
+	const targetPath = options?.path ?? memberPathOf(wrapper, prop);
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
 	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return false;
 	// A function's own `name` and `length` are never withheld (see isBuiltinFunctionMember).
