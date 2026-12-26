@@ -38,6 +38,10 @@
  * The step rows write one step inside what an add brings — a deep object, an array element, a class instance's own
  * member, a member the add's function holds, and one it inherits (`toString`) — in every config, and assert the write
  * lands in the run: the instance's own value and a second run read what they held before.
+ *
+ * The last rows take a node the run read before it had a tree of its own and define on it afterwards (#2284): an object,
+ * an array and a function answer as a plain value defined on the same way, listed as well as read, and the instance
+ * holds nothing of it. The members a module makes and the ones held fixed as getters are completed the same way.
  */
 import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -64,6 +68,14 @@ beforeAll(() => {
 	mkdirSync(OTHER, { recursive: true });
 	write("api/tree/first/a.mjs", ["export const a = 1;"]);
 	write("other/leaf.mjs", ["export const leaf = () => 1;"]);
+	write("api/held.mjs", ["export const object = {};", "export const array = [];", "export const callable = () => 1;"]);
+	write("api/maker.mjs", [
+		'import { self } from "@cldmv/slothlet/runtime";',
+		"export const make = async (name, descriptor) => {",
+		"	const held = await self.held;",
+		"	Object.defineProperty(held.made, name, descriptor);",
+		"};"
+	]);
 });
 
 afterAll(() => {
@@ -490,3 +502,96 @@ for (const shape of STEP_SHAPES) {
 		);
 	});
 }
+
+const FULL = CONFIGS.filter(({ isolation }) => isolation === "full");
+const ALL_TRUE = { value: 1, writable: true, enumerable: true, configurable: true };
+const LATER = [
+	{ later: "{ configurable: false }", change: { configurable: false } },
+	{ later: "{ writable: false }", change: { writable: false } },
+	{ later: "{ enumerable: false }", change: { enumerable: false } },
+	{ later: "{ value: 5 }", change: { value: 5 } }
+];
+
+/**
+ * Build the instance the held-node rows run on. Module code may write what another file made.
+ * @param {{mode: string, runtime: string, permissions: string}} cfg - The row's config.
+ * @returns {Promise<object>} The instance.
+ */
+async function makeHeld(cfg) {
+	const permissions = PERMISSIONS[cfg.permissions];
+	return slothlet({
+		base: BASE,
+		mode: cfg.mode,
+		runtime: cfg.runtime,
+		silent: true,
+		scope: { isolation: "full" },
+		...(permissions ? { permissions: { ...permissions, rules: [{ caller: "**", target: "**:write", effect: "allow" }] } } : {})
+	});
+}
+
+for (const kind of ["object", "array", "callable"]) {
+	for (const { later, change } of LATER) {
+		describe(`a node read before the run had a tree of its own takes ${later} as a plain value does (${kind}, #2284)`, () => {
+			it.each(FULL)("$mode/$runtime/$permissions: the run reads its own member and the instance holds none", async (cfg) => {
+				const api = await makeHeld(cfg);
+				const plain = Object.defineProperty({}, "ax", { ...ALL_TRUE });
+				Object.defineProperty(plain, "ax", change);
+				await api.slothlet.context.run.self({}, async (view) => {
+					const node = (await view.held)[kind];
+					Object.defineProperty(node, "ax", { ...ALL_TRUE });
+					await view.slothlet.api.add("runOwn", OTHER);
+					expect(Reflect.defineProperty(node, "ax", change)).toBe(true);
+					for (const read of [node, (await view.held)[kind]]) {
+						expect(read.ax).toBe(plain.ax);
+						expect(Object.getOwnPropertyDescriptor(read, "ax")).toEqual(Object.getOwnPropertyDescriptor(plain, "ax"));
+						expect(Object.keys(read)).toEqual(Object.keys(plain));
+					}
+				});
+				const instance = (await api.held)[kind];
+				expect(Object.getOwnPropertyDescriptor(instance, "ax")).toBeUndefined();
+				expect(Object.keys(instance)).toEqual([]);
+				await api.slothlet.shutdown();
+			});
+		});
+	}
+}
+
+for (const { later, change } of LATER) {
+	describe(`a member module code made on an object of the run takes ${later} as a plain one does`, () => {
+		it.each(FULL)("$mode/$runtime/$permissions", async (cfg) => {
+			const api = await makeHeld(cfg);
+			const plain = Object.defineProperty({}, "m", { ...ALL_TRUE });
+			Object.defineProperty(plain, "m", change);
+			await api.slothlet.context.run.self({}, async (view) => {
+				await view.slothlet.api.add("runOwn", OTHER);
+				const held = await view.held;
+				held.made = {};
+				const node = held.made;
+				await api.maker.make("m", { ...ALL_TRUE });
+				expect(Reflect.defineProperty(node, "m", change)).toBe(true);
+				expect(node.m).toBe(plain.m);
+				expect(Object.getOwnPropertyDescriptor(node, "m")).toEqual(Object.getOwnPropertyDescriptor(plain, "m"));
+			});
+			await api.slothlet.shutdown();
+		});
+	});
+}
+
+describe("a definition that changes nothing on a getter held fixed is taken, as on a plain object", () => {
+	it.each(FULL)("$mode/$runtime/$permissions", async (cfg) => {
+		const api = await makeHeld(cfg);
+		await api.slothlet.context.run.self({}, async (view) => {
+			const held = await view.held;
+			held.made = {};
+			const node = held.made;
+			Object.defineProperty(node, "g", { get: () => 8, configurable: false });
+			await view.slothlet.api.add("runOwn", OTHER);
+			expect(Reflect.defineProperty(node, "g", { configurable: false })).toBe(true);
+			expect(node.g).toBe(8);
+			expect(Object.getOwnPropertyDescriptor(node, "g")).toMatchObject({ enumerable: false, configurable: false });
+			expect(Reflect.defineProperty(node, "g", { get: () => 9 })).toBe(false);
+			expect(node.g).toBe(8);
+		});
+		await api.slothlet.shutdown();
+	});
+});

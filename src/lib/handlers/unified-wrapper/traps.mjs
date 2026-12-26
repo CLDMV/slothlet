@@ -287,6 +287,7 @@ let reservedKeysOwn,
 	nodePrimitive,
 	followModuleObject,
 	reportsWritable,
+	runTreeHolds,
 	onImpl,
 	originalAccessor,
 	nodesShared,
@@ -947,19 +948,6 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 }
 
 /**
- * Whether a node of a run's tree holds a member it was given in the run on its wrapper, over the live value it fronts
- * (a class instance, an emitter): the value is the module's, which the instance's tree fronts too.
- * @param {UnifiedWrapper} wrapper - The node's wrapper.
- * @param {string|symbol} prop - The member.
- * @returns {boolean} True when the node's own member answers.
- * @private
- */
-function runTreeHolds(wrapper, prop) {
-	const held = wrapper.____slothletInternal.runHeldKeys;
-	return held !== undefined && SetMethods.has(held, prop);
-}
-
-/**
  * Whether a node of a run's own tree fronts members that its value answers for: a composed mount, a function, a class
  * instance, or an object the run took over.
  * @param {object} internal - The node's internal state.
@@ -988,19 +976,40 @@ function runTreeFixedRefused(wrapper, prop, descriptor) {
 
 /**
  * The value holding a member of a node of a run's own tree non-configurable, or null when none does (see
- * {@link runTreeFixedRefused}). A plain object keeps such a member itself when its others move to the node.
+ * {@link runTreeFixedRefused}). A plain object keeps such a member itself when its others move to the node. A member the run
+ * took while the value left it changeable is the node's from then on: what is fixed on the value later (the instance's
+ * node fronts the same value, and a host's change is made there first) says nothing of it.
  * @param {UnifiedWrapper} wrapper - The node.
  * @param {string|symbol} prop - The member's key.
  * @returns {object|Function|null} The value.
  * @private
  */
 function fixedValueOf(wrapper, prop) {
+	const { runFixedKeys } = wrapper.____slothletInternal;
+	if (runTreeHolds(wrapper, prop) && (runFixedKeys === undefined || !SetMethods.has(runFixedKeys, prop))) return null;
 	let value = wrapper.____slothletInternal.impl;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
 	if (isCompositionLayer(value)) {
 		if (!util.types.isProxy(layerUnderlying(value)) && hasOwn(layerUnderlying(value), prop)) value = layerUnderlying(value);
 	} else if (Arrays.isArray(value) || util.types.isProxy(value)) return null;
 	return Reflect.getOwnPropertyDescriptor(value, prop)?.configurable === false ? value : null;
+}
+
+/**
+ * Take a member of a node of a run's own tree as the run's (see `markRunTreeHeld` in run), noting whether the value the node
+ * fronts holds it fixed at that moment, which {@link fixedValueOf} answers by from then on.
+ * @param {UnifiedWrapper} wrapper - The node.
+ * @param {string|symbol} prop - The member's key.
+ * @returns {void}
+ * @private
+ */
+function holdOnRunTree(wrapper, prop) {
+	const internal = wrapper.____slothletInternal;
+	if (!runTreeHolds(wrapper, prop)) {
+		if (!runTreeHides(wrapper, prop) && fixedValueOf(wrapper, prop) !== null) SetMethods.add((internal.runFixedKeys ??= new Set()), prop);
+		else if (internal.runFixedKeys !== undefined) SetMethods.delete(internal.runFixedKeys, prop);
+	}
+	markRunTreeHeld(wrapper, prop);
 }
 
 /**
@@ -1916,6 +1925,7 @@ export function TrapsLayer(Base) {
 					prototypeForReader = methods.prototype.forReader;
 					prototypeGiven = methods.prototype.given;
 					reportsWritable = methods.nodes.reportsWritable;
+					runTreeHolds = methods.nodes.runTreeHolds;
 					valueOfFor = methods.nodes.valueOfFor;
 					enforcePermission = methods.rules.enforcePermission;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
@@ -5229,7 +5239,7 @@ export function TrapsLayer(Base) {
 								configurable: true
 							});
 						landed();
-						if (runTreeNode) markRunTreeHeld(wrapper, prop);
+						if (runTreeNode) holdOnRunTree(wrapper, prop);
 						// Remember a genuine user assignment by key, so adopting a (re)materialized impl never mistakes
 						// it for a stale module child and clears it (#543). Build-time scaffolding is not recorded.
 						if (!inBuild) {
@@ -6217,13 +6227,22 @@ export function TrapsLayer(Base) {
 							// A node of a run's tree defines on its own copy of the array it fronts, and holds what it defines over the
 							// live value it fronts (see runTreeHolds).
 							if (inRunTree(wrapper)) {
-								if (!MapMethods.has(FRAMEWORK_WRITES, wrapper) && runTreeFixedRefused(wrapper, prop, raw)) return false;
+								if (!MapMethods.has(FRAMEWORK_WRITES, wrapper)) {
+									if (runTreeFixedRefused(wrapper, prop, raw)) return false;
+									// An accessor the value holds fixed takes only a definition that changes nothing: described, so the shell
+									// holds it as the engine asks, it stays the value's.
+									const fixed = Reflect.isExtensible(target) && !("get" in raw) && !("set" in raw) ? fixedValueOf(wrapper, prop) : null;
+									if (fixed !== null && !("value" in Reflect.getOwnPropertyDescriptor(fixed, prop))) {
+										getOwnPropertyDescriptorTrap(target, prop, false);
+										return true;
+									}
+								}
 								// Completed while the member is as it was, a definition the framework carries into the tree as well. A closed
 								// node and an array take the definition as it was given (a value in it is a write there).
 								if (Reflect.isExtensible(target) && !Arrays.isArray(target))
 									descriptor = completeDefinition(descriptor, memberNow(target, prop));
 								ownRunTreeArray(wrapper);
-								markRunTreeHeld(wrapper, prop);
+								holdOnRunTree(wrapper, prop);
 							}
 							if (target === wrapper) {
 								// This branch records no readOnlyKeys, so storeDescriptorOf relies on reportsWritable falling back to the holder.
