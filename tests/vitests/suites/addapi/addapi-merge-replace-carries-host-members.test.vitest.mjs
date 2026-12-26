@@ -105,6 +105,11 @@ beforeAll(() => {
 		fDir + "/bump.mjs",
 		'import { self } from "@cldmv/slothlet/runtime";\nexport async function bump() {\n\tself.tree.first.hns.x = 2;\n\treturn self.tree.first.hns.x;\n}\n'
 	);
+	// A leaf of another module deleting the carried member.
+	writeFileSync(
+		path.join(base, "g", "drop.mjs"),
+		'import { self } from "@cldmv/slothlet/runtime";\nexport async function hnsX() {\n\treturn delete self.tree.first.hns.x;\n}\n'
+	);
 	// A leaf of the composed module writing the carried member through the node it is mounted at.
 	writeFileSync(
 		path.join(fDir, "composed", "bump.mjs"),
@@ -383,30 +388,33 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(JSON.stringify({ ...node })).toContain('"c"');
 		});
 
-		it.each(LEVELS)("%s: a sloppy function keeps its own caller and arguments, and the host's come back on removal (K5)", async (level) => {
-			// A sloppy function holds `caller` and `arguments` of its own ({ value: null, writable: false,
-			// enumerable: false, configurable: false }), so the function's own key wins and the host's
-			// member is hidden until the add is removed. The node reports the own key configurable where
-			// the function holds it non-configurable — the descriptor lie a node gives a function's own
-			// `caller`/`arguments` with no add too (issue #1644) — so the comparison takes value, writable
-			// and enumerable, not configurable.
-			const sloppy = { caller: "c", x: 1 };
-			const { node } = await carry(sloppy, FN_KINDS.sloppy(), { level });
-			const expected = twin(FN_KINDS.sloppy(), sloppy);
-			expect(node.caller).toBe(null);
-			expect(node.arguments).toBe(null);
-			for (const key of ["caller", "arguments"]) {
-				const given = Object.getOwnPropertyDescriptor(node, key);
-				const wanted = Object.getOwnPropertyDescriptor(expected, key);
-				expect(given.value).toBe(wanted.value);
-				expect(given.writable).toBe(wanted.writable);
-				expect(given.enumerable).toBe(wanted.enumerable);
+		it.each(LEVELS)(
+			"%s: caller and arguments over a sloppy function answer as the twin's do, and the host's come back on removal (K5)",
+			async (level) => {
+				// Whether a sloppy function holds `caller` and `arguments` of its own depends on the engine: Node 24
+				// holds both ({ value: null, writable: false, enumerable: false, configurable: false }), so the
+				// function's own key wins and the host's member is hidden until the add is removed; Node 26 holds
+				// neither, so the host's `caller` carries like any other member. The twin answers for the running
+				// engine. The node reports the own key configurable where the function holds it non-configurable
+				// (issue #1644), so the comparison takes value, writable and enumerable, not configurable.
+				const sloppy = { caller: "c", x: 1 };
+				const { node } = await carry(sloppy, FN_KINDS.sloppy(), { level });
+				const expected = twin(FN_KINDS.sloppy(), sloppy);
+				for (const key of ["caller", "arguments"]) {
+					expect(node[key]).toBe(expected[key]);
+					expect(Reflect.ownKeys(node).includes(key)).toBe(Reflect.ownKeys(expected).includes(key));
+					const given = Object.getOwnPropertyDescriptor(node, key);
+					const wanted = Object.getOwnPropertyDescriptor(expected, key);
+					expect(given?.value).toBe(wanted?.value);
+					expect(given?.writable).toBe(wanted?.writable);
+					expect(given?.enumerable).toBe(wanted?.enumerable);
+				}
+				expect(node.x).toBe(1);
+				await api.slothlet.api.remove("F");
+				expect(node.caller).toBe("c");
+				expect(node.x).toBe(1);
 			}
-			expect(node.x).toBe(1);
-			await api.slothlet.api.remove("F");
-			expect(node.caller).toBe("c");
-			expect(node.x).toBe(1);
-		});
+		);
 
 		it.each(LEVELS)("%s: carries constructor, toString, valueOf and toJSON as the twin does (K6)", async (level) => {
 			const obj = { constructor: "k", toString: "ts", valueOf: "vo", toJSON: "tj", x: 1 };
@@ -816,7 +824,7 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(api.tree.first.hns.extra).toBe("e");
 		});
 
-		it("%s: a scoped remove with a getter-only accessor works", async (level) => {
+		it.each(LEVELS)("%s: a scoped remove with a getter-only accessor works", async (level) => {
 			let reads = 0;
 			const obj = { x: 1 };
 			Object.defineProperty(obj, "g", {
@@ -838,7 +846,7 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(reads).toBeGreaterThan(readsBefore);
 		});
 
-		it("%s: a scoped remove with a getter-and-setter accessor runs the host setter never", async (level) => {
+		it.each(LEVELS)("%s: a scoped remove with a getter-and-setter accessor runs the host setter never", async (level) => {
 			let reads = 0;
 			let writes = 0;
 			const obj = { x: 1 };
@@ -955,6 +963,123 @@ for (const { config, name } of getMatrixConfigs()) {
 				expect(view.tree.first.hns.name).toBe(node.name);
 			});
 			expect(await api.slothlet.context.run({}, () => api.tree.first.hns.x)).toBe(1);
+		});
+
+		/**
+		 * Bring a second function over the node `carry` built, at the same level.
+		 * @param {string} level - `mount` or `down`.
+		 * @param {Function} incoming - The function the add brings.
+		 * @param {string} id - The add's module id.
+		 * @returns {Promise<void>}
+		 */
+		async function addAgain(level, incoming, id) {
+			const options = { id, collision: { mode: "merge-replace" } };
+			if (level === "mount") await api.slothlet.api.add("tree.first.hns", { default: incoming }, options);
+			else await api.slothlet.api.add("tree.first", { exports: { hns: incoming } }, options);
+		}
+
+		/** Every level crossed with a reload by the node's path and by the first add's module id. */
+		const RELOADS = LEVELS.flatMap((level) => [
+			[level, "tree.first.hns"],
+			[level, "F"]
+		]);
+
+		it.each(RELOADS)("%s: reload(%s), then removing the later add leaves the earlier add's function", async (level, target) => {
+			await carry({ x: 1, y: { a: 1 } }, () => "f1", { level });
+			await addAgain(level, () => "f2", "F2");
+			await api.slothlet.api.reload(target);
+			await api.slothlet.api.remove("F2");
+			expect(api.tree.first.hns()).toBe("f1");
+			expect(api.tree.first.hns.x).toBe(1);
+			expect(api.tree.first.hns.y.a).toBe(1);
+		});
+
+		it.each(LEVELS)("%s: a run with a tree of its own deletes a carried member for itself alone", async (level) => {
+			for (const remove of [(view) => delete view.tree.first.hns.x, (view) => view.g.drop.hnsX()]) {
+				await carry({ x: 1, w: 1 }, FN_KINDS.strict(), {
+					level,
+					permissions: { policy: "deny", rules: [{ caller: "**", target: "**", effect: "allow" }] }
+				});
+				api.tree.first.hns.w = 2;
+				await api.slothlet.context.run.self({}, async (view) => {
+					await api.slothlet.api.add("runOwn", { exports: { r: 1 } }, { id: "runOwn" });
+					await remove(view);
+					delete view.tree.first.hns.w;
+					expect(view.tree.first.hns.x).toBeUndefined();
+					expect("x" in view.tree.first.hns).toBe(false);
+					expect(Object.keys(view.tree.first.hns)).toEqual([]);
+				});
+				expect(api.tree.first.hns.x).toBe(1);
+				expect(api.tree.first.hns.w).toBe(2);
+				expect(Object.keys(api.tree.first.hns)).toEqual(["x", "w"]);
+				await api.shutdown();
+				api = null;
+			}
+		});
+
+		it.each(LEVELS)("%s: a nested run with a tree of its own reaches the carried object member", async (level) => {
+			await carry({ x: 1, y: { a: 1 } }, FN_KINDS.strict(), {
+				level,
+				permissions: { policy: "deny", rules: [{ caller: "**", target: "**", effect: "allow" }] }
+			});
+			await api.slothlet.context.run.self({}, async (view) => {
+				await api.slothlet.api.add("runOwn", { exports: { r: 1 } }, { id: "runOwn" });
+				view.tree.first.hns.y.a = 5;
+				await view.slothlet.context.run.self({}, async (inner) => {
+					await inner.slothlet.api.add("runInner", { exports: { r: 1 } }, { id: "runInner" });
+					expect(Object.keys(inner.tree.first.hns)).toEqual(["x", "y"]);
+					expect(typeof inner.tree.first.hns.y?.a).toBe("number");
+					inner.tree.first.hns.y.a = 6;
+					expect(inner.tree.first.hns.y.a).toBe(6);
+				});
+				expect(view.tree.first.hns.y.a).toBe(5);
+			});
+			expect(api.tree.first.hns.y.a).toBe(1);
+		});
+
+		it.each(RELOADS)("%s: reload(%s) carries an object member again from the host object", async (level, target) => {
+			await carry({ x: 1, y: { a: 1 } }, FN_KINDS.strict(), { level });
+			await api.slothlet.api.reload(target);
+			expect(api.tree.first.hns.y?.a).toBe(1);
+			api.tree.first.hns.x = 5;
+			api.tree.first.hns.y = { a: 5 };
+			await api.slothlet.api.reload(target);
+			expect(api.tree.first.hns.x).toBe(1);
+			expect(api.tree.first.hns.y?.a).toBe(1);
+			expect(Object.keys(api.tree.first.hns)).toEqual(["x", "y"]);
+		});
+
+		it.each(RELOADS)("%s: reload(%s) drops the members written through the node after the add", async (level, target) => {
+			await carry({ q: 1 }, FN_KINDS.strict(), { level });
+			api.tree.first.hns.x = 1;
+			api.tree.first.hns.y = { a: 1 };
+			await api.slothlet.api.reload(target);
+			expect(Object.keys(api.tree.first.hns)).toEqual(["q"]);
+			expect("x" in api.tree.first.hns).toBe(false);
+			expect(api.tree.first.hns.y).toBeUndefined();
+			expect(api.tree.first.hns.q).toBe(1);
+		});
+
+		it.each(
+			LEVELS.flatMap((level) => [
+				[level, "a tree of its own"],
+				[level, "no tree of its own"]
+			])
+		)("%s: a reload a run makes keeps what the run wrote, with %s", async (level, tree) => {
+			await carry({ x: 1, y: { a: 1 } }, FN_KINDS.strict(), {
+				level,
+				permissions: { policy: "deny", rules: [{ caller: "**", target: "**", effect: "allow" }] }
+			});
+			await api.slothlet.context.run.self({}, async (view) => {
+				if (tree === "a tree of its own") await api.slothlet.api.add("runOwn", { exports: { r: 1 } }, { id: "runOwn" });
+				view.tree.first.hns.x = 9;
+				view.tree.first.hns.y.a = 9;
+				view.tree.first.hns.z = 9;
+				await view.slothlet.api.reload("tree.first.hns");
+				expect(view.tree.first.hns.x).toBe(9);
+				expect(view.tree.first.hns.y?.a).toBe(9);
+				expect(view.tree.first.hns.z).toBe(9);
+			});
 		});
 
 		it("carries to a module proxy over a function", async () => {

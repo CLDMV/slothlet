@@ -26,6 +26,7 @@ import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import {
+	isCarryLayer,
 	isCompositionLayer,
 	layerForwards,
 	layerHeldKeys,
@@ -4511,8 +4512,7 @@ export function TrapsLayer(Base) {
 					// pins a member the value holds non-configurable on its own shell; the node's shell holds it
 					// so too, as the wrap-on-set live view's object does.
 					const liveHeld =
-						wrapper.____slothletInternal.deferChildAdopt === true ||
-						(isCompositionLayer(wrapper.____slothletInternal.impl) && wrapper.____slothletInternal.userAssigned === true)
+						wrapper.____slothletInternal.deferChildAdopt === true || isCarryLayer(wrapper.____slothletInternal.impl)
 							? wrapper.____slothletInternal.impl
 							: null;
 					if (
@@ -5043,7 +5043,7 @@ export function TrapsLayer(Base) {
 					// wrapper holds their caches, and the order a reader made them in is the readers', not
 					// the members'. The layer's order is the listing's, as the twin's is, and what the wrapper
 					// holds beside the layer's members follows, in the order it was made.
-					const carriedLayer = isCompositionLayer(wrapper.____slothletInternal.impl) && wrapper.____slothletInternal.userAssigned === true;
+					const carriedLayer = isCarryLayer(wrapper.____slothletInternal.impl);
 					if (!instanceFirst && !carriedLayer) addWrapperKeys();
 
 					// Add impl keys
@@ -5890,8 +5890,9 @@ export function TrapsLayer(Base) {
 					// A composed array node's own elements are the module's array's: deleting them from its layer only hides them.
 					// A function node's members are its function's (a layer over the module's function, which only hides them).
 					// A node of a run's tree removes a member of the live value it fronts from itself alone: the value is the
-					// module's, which the instance's tree fronts too (see runTreeHides).
-					if (!isInternal && inRunTree(wrapper) && frontsLiveValue(wrapper) && hasOwn(backing, prop)) {
+					// module's, which the instance's tree fronts too (see runTreeHides). So does a node a merge-replace carries
+					// the host's members on: the run's tree and the instance's hold the one layer.
+					if (!isInternal && inRunTree(wrapper) && (frontsLiveValue(wrapper) || isCarryLayer(backing)) && hasOwn(backing, prop)) {
 						SetMethods.add((wrapper.____slothletInternal.runHiddenKeys ??= new Set()), prop);
 						if (wrapper.____slothletInternal.runHeldKeys) SetMethods.delete(wrapper.____slothletInternal.runHeldKeys, prop);
 						if (hasOwn(wrapper, prop) && Objects.getOwnPropertyDescriptor(wrapper, prop).configurable) delete wrapper[prop];

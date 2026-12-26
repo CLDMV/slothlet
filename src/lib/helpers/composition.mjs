@@ -179,6 +179,20 @@ export function isCompositionLayer(value) {
 }
 
 /**
+ * Whether a value is the layer a merge-replace holds a host-written object's members in (see {@link carryOver}),
+ * or one laid again from such a layer. A node whose value is one carries those members (#1732).
+ * @param {unknown} value - The value.
+ * @returns {boolean} True for a carry layer.
+ * @package
+ *
+ * @example
+ * isCarryLayer(carryOver(mod.default, [["x", { value: 1 }]])); // true
+ */
+export function isCarryLayer(value) {
+	return WeakMapMethods.get(LAYERS, value)?.carry === true;
+}
+
+/**
  * Put a member on a value being composed. A layer holds it itself, by definition, so it never reaches the
  * value under the layer (a write to a member that value has would). Anything else takes an assignment.
  * @param {object|Function} target - The value being composed (a layer, or a copy the build owns).
@@ -666,7 +680,7 @@ function layerOver(underlying, members = [], hidden = [], { carry = false } = {}
 	const layer = !standsForData(underlying)
 		? new NativeProxy(shell, layerHandler)
 		: enrollFront(shell, layerHandler, () => objectRoute({ raw: () => underlying }));
-	WeakMapMethods.set(LAYERS, layer, { underlying, added, removed });
+	WeakMapMethods.set(LAYERS, layer, { underlying, added, removed, carry });
 	return layer;
 }
 
@@ -761,7 +775,8 @@ export function copyForComposition(value, { addsMembers = false } = {}) {
 					member = entry1[1];
 				return [key, { ...member }];
 			}),
-			layered.removed
+			layered.removed,
+			{ carry: layered.carry }
 		);
 	if (util.types.isProxy(value)) {
 		// A proxy revoked after it was held answers nothing (#2001): no layer is laid over it, and it is kept
@@ -842,7 +857,8 @@ export function layerOnto(layered, underlying) {
 					return [key, { ...member }];
 				})
 			: [],
-		prior?.removed ?? []
+		prior?.removed ?? [],
+		{ carry: prior?.carry }
 	);
 }
 
@@ -870,7 +886,8 @@ export function relayer(layered, members) {
 			const key = entry3[0];
 			return (prior == null ? undefined : MapMethods.has(prior.added, key)) || !Reflect.getOwnPropertyDescriptor(underlying, key);
 		}),
-		prior?.removed ?? []
+		prior?.removed ?? [],
+		{ carry: prior?.carry }
 	);
 }
 

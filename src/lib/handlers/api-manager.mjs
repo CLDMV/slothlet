@@ -144,6 +144,7 @@ const COLLECTED_ACCESSORS = new WeakMap();
 const {
 	resolveWrapper,
 	isCompositionLayer,
+	isCarryLayer,
 	nodeBehind,
 	settleStandInChanges,
 	queuedTakes,
@@ -4195,8 +4196,7 @@ export class ApiManager extends ComponentBase {
 								// recursion's adoption carries the layer's members on. Swapping the incoming
 								// wrapper in outright would drop the carry and every write made through the node
 								// with it.
-								(isCompositionLayer(resolveWrapper(existingChild)?.____slothletInternal.impl) &&
-									resolveWrapper(existingChild).____slothletInternal.userAssigned === true))
+								isCarryLayer(resolveWrapper(existingChild)?.____slothletInternal.impl))
 						) {
 							// A plain namespace holds the slot, the incoming side's node a callable: the callable
 							// takes the slot under merge-replace as well (O09), and the namespace's children merge
@@ -7224,11 +7224,7 @@ export class ApiManager extends ComponentBase {
 	 */
 	#restoreCarriedImpl(live, previousImpl, restoredTo) {
 		const internal = live.____slothletInternal;
-		if (
-			isCompositionLayer(internal.impl) &&
-			internal.userAssigned === true &&
-			unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(previousImpl)
-		) {
+		if (isCarryLayer(internal.impl) && unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(previousImpl)) {
 			live.___adoptCallableImpl(previousImpl, true, []);
 			return;
 		}
@@ -8894,6 +8890,14 @@ export class ApiManager extends ComponentBase {
 			const creator = createdBy(path);
 			if (creator !== null) this.recordCreated(splitText(path, "."), creator, value);
 		};
+		// Give a node of the copy the layer the node it copies holds as its impl; false where the copy's node is
+		// no callable one to take it.
+		const layOnCopy = (node, layer) => {
+			const internal = node?.____slothletInternal ?? null;
+			if (internal === null || !unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(internal.impl)) return false;
+			if (internal.impl !== layer) node.___adoptCallableImpl(layer, true, []);
+			return true;
+		};
 		// A member carried as the node reports it (#1269): one writable, enumerable and configurable at once is written as
 		// an assignment makes it; any other is defined with the attributes it had, which an assignment would not keep.
 		const carryMember = (target, key, held, value, path) => {
@@ -8905,12 +8909,7 @@ export class ApiManager extends ComponentBase {
 			// add's merge lays it; one that fronts the layer already keeps it, and the member stays the node's
 			// either way. A key the copy holds no callable node for is written as it is.
 			if (accessor === null && isCompositionLayer(value)) {
-				const live = Objects.hasOwn(target, key) ? resolveWrapper(target[key]) : null;
-				const internal = live === null ? null : (live.____slothletInternal ?? null);
-				if (internal !== null && unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(internal.impl)) {
-					if (internal.impl !== value) live.___adoptCallableImpl(value, true, []);
-					return;
-				}
+				if (layOnCopy(Objects.hasOwn(target, key) ? resolveWrapper(target[key]) : null, value)) return;
 			}
 			const described =
 				accessor === null && held !== undefined && held !== null && typeof held === "object" && "value" in held ? held : null;
@@ -9056,6 +9055,8 @@ export class ApiManager extends ComponentBase {
 			if (fromWrapper.____slothletInternal?.state?.materialized && !toWrapper.____slothletInternal?.state?.materialized) {
 				await toWrapper.___materialize?.();
 			}
+			// A carried node's members are its impl's, not the wrapper's (#1732): the walk below reads the wrapper's.
+			if (isCarryLayer(fromWrapper.____slothletInternal?.impl)) layOnCopy(toWrapper, fromWrapper.____slothletInternal.impl);
 			// The members the tree's runtime changed travel with the tree it is copied from: the copy reads the tree's
 			// state as of its start, and a reload of the copy keeps what it reads, this included (#1136). A member the
 			// run's code assigned (a user assignment by key) keeps its standing too. The state each noted member was
@@ -9748,53 +9749,11 @@ export class ApiManager extends ComponentBase {
 		const adoptedCallableBefore = wrapper.____slothletInternal.adoptedCallableFrom;
 
 		// A node a merge-replace carries the host's members on (#1732) no longer holds the host's value: the
-		// module's function took the slot. The reload re-applies the module's function, so the node resets to
-		// the host's pinned value first and the carry runs again from it — nothing of the old layer, the
-		// writes made through the node included, leaks through. (The same reset rides the re-adopt of a
-		// user-assigned member a reload runs inside a parent namespace, in materialize.)
-		const carriedReload =
-			isCompositionLayer(previousImpl) &&
-			wrapper.____slothletInternal.userAssigned === true &&
-			unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(implForReload);
-		let carriedReset = false;
-		if (carriedReload) {
-			const history = this.slothlet.handlers.ownership?.getPathHistory(wrapper.____slothletInternal.apiPath) ?? [];
-			// The carry's source is the value the host's write pinned: the history's latest entry of the root
-			// module, which is the write's own even when the host wrote over a module's object (#1732). With
-			// no root module recorded, the history's first entry stands in.
-			const baseModuleID = this.slothlet.baseModuleID ?? null;
-			let pinned;
-			for (let ofIndex = history.length - 1; ofIndex >= 0; ofIndex--) {
-				if (history[ofIndex].moduleID === baseModuleID) {
-					pinned = history[ofIndex].value;
-					break;
-				}
-			}
-			if (pinned === undefined && history.length > 0) pinned = history[0].value;
-			const hostValue = pinned === undefined ? undefined : (resolveWrapper(pinned)?.____slothletInternal?.impl ?? pinned);
-			if (hostValue != null && typeof hostValue === "object" && !Arrays.isArray(hostValue) && !util.types.isProxy(hostValue)) {
-				// The reset's set adopts no children: it stands only for the carry's source, and the adopt
-				// below re-lays the carry as the first add did — a child adoption here would pin forwarding
-				// accessors on the node's shell that describe the carried members as accessors, not as the
-				// data members the host object holds (#1796).
-				wrapper.___setImpl(hostValue, moduleID, false, false);
-				wrapper.___adoptCallableImpl(implForReload, true, Objects.keys(implForReload));
-				// The reset's set adopts the host value's members onto the node's shell (a primitive's
-				// forwarding accessor, an object's child), which the first add never does — there the host
-				// value was already the node's impl and its members stayed deferred. The shell must not
-				// answer for them beside the carry: a member the layer holds would read as the shell's
-				// accessor, not as the data member the host object holds (#1796).
-				const hostKeys = Objects.keys(hostValue);
-				for (let hostIndex = 0; hostIndex < hostKeys.length; hostIndex++) {
-					if (Objects.hasOwn(wrapper, hostKeys[hostIndex])) delete wrapper[hostKeys[hostIndex]];
-				}
-				carriedReset = true;
-			} else {
-				wrapper.___setImpl(implForReload, moduleID, false, true, forceReplace);
-			}
-		} else {
-			wrapper.___setImpl(implForReload, moduleID, false, true, forceReplace);
-		}
+		// module's function took the slot. The reload re-applies the module's function and the carry runs again
+		// from the host's pinned value.
+		const carriedReset = isCarryLayer(previousImpl) && unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(implForReload);
+		if (carriedReset) wrapper.___resetCarry(implForReload, moduleID, false, true);
+		else wrapper.___setImpl(implForReload, moduleID, false, true, forceReplace);
 
 		if (split && MapMethods.size(split.foreign) + MapMethods.size(split.shared) > 0) this._reattachSetAsideChildren(wrapper, split);
 		if (keepForeignCallable) {
