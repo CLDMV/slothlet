@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T23:18:03-08:00 (1798096683)
+ *	@Last modified time: 2026-12-25T06:46:43-08:00 (1798210003)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1159,6 +1159,11 @@ export class OwnershipManager extends ComponentBase {
 						listSplice(stack, idx, 1);
 						listPush(stack, existingEntry);
 					}
+					// The repositioning alone answers only the readers that scan the raw stack: the live
+					// owner answers by placement number (#2139), and the re-registered entry still carries
+					// its original landing's — a later module's newer number keeps winning there. The
+					// re-landed content takes a fresh number, as #confirm's claim does (#2196).
+					this.#relandEntry(existingEntry);
 				} else if (collisionMode === "merge") {
 					// A real collision only exists when some OTHER entry is CURRENTLY the non-loser
 					// this one must defer to — not merely because other entries exist at all. In the
@@ -1951,6 +1956,22 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Re-land an entry whose content is live at its path again: a claim of
+	 * {@link OwnershipManager#registerSubtree}, or an authoritative replace/merge-replace
+	 * re-registration. The live owner answers by placement number (#2139), so re-landed content takes a
+	 * fresh number — its original landing's would keep answering for an entry whose content was live
+	 * before everything registered after it (a merge loser's leaf, a container registered after it,
+	 * a module whose replace another module's later landing sat over) (#2196). An entry still to place
+	 * (a build's, no number yet) keeps that: the mount's settle gives it its number.
+	 * @param {Object} entry - The ownership entry re-landed.
+	 * @returns {void}
+	 * @private
+	 */
+	#relandEntry(entry) {
+		if (entry.placed !== undefined) entry.placed = this.#nextPlacementRank++;
+	}
+
+	/**
 	 * One {@link OwnershipManager#registerSubtree} registration, optionally claiming the path (#524).
 	 * @param {string} moduleID - Module identifier (owner).
 	 * @param {string} apiPath - API path to register.
@@ -1973,6 +1994,12 @@ export class OwnershipManager extends ComponentBase {
 		entry.isMergeLoss = false;
 		// Claimed: the module's content is live at the path again.
 		delete entry.shadowedBy;
+		// The claim re-lands the content. The live owner answers by placement number, not stack order
+		// (#2139), so an entry the claim re-lands also takes a fresh number: an entry whose content was
+		// live before everything registered after it (a merge loser's leaf, a container registered after
+		// it) would otherwise keep answering over the claimed one — the stack move below moves it for the
+		// readers that scan the raw stack, and does nothing for the placement readers (#2196).
+		this.#relandEntry(entry);
 		const stack = MapMethods.get(this.pathToModule, apiPath);
 		const index = ArrayMethods.indexOf(stack, entry);
 		if (index !== stack.length - 1) {
