@@ -1281,7 +1281,8 @@ function walkApiPath(slothlet, apiPath, intoData, cycles = false) {
 			}
 			let descriptor = Reflect.getOwnPropertyDescriptor(holder, segment);
 			const own = descriptor && "value" in descriptor ? descriptor.value : undefined;
-			const back = cycles && ofIndex > 0 && node !== null && resolveWrapper(own) === null ? heldInCycle(node, segment) : null;
+			const resolved = resolveWrapper(own);
+			const back = cycles && ofIndex > 0 && node !== null && resolved === null ? heldInCycle(node, segment) : null;
 			if (back !== null) {
 				// The step through the root is held to its path before the walk leaves it.
 				if (throughRoot && !led && String(node.____slothletInternal.apiPath ?? "") !== ArrayMethods.join(copyList(ofList, 0, ofIndex), "."))
@@ -1301,6 +1302,19 @@ function walkApiPath(slothlet, apiPath, intoData, cycles = false) {
 				inData = true;
 			}
 			if (!("value" in descriptor)) return null;
+			// A member held as the node at another path leads back the same way one held as a raw value does: the walk goes on
+			// through it, and the node it reaches records another path than the one asked for, whichever kind of root it read
+			// through.
+			if (
+				cycles &&
+				ofIndex > 0 &&
+				resolved !== null &&
+				String(resolved.____slothletInternal.apiPath ?? "") !== ArrayMethods.join(copyList(ofList, 0, ofIndex + 1), ".")
+			) {
+				led = true;
+				current = resolved;
+				continue;
+			}
 			current = descriptor.value;
 		}
 	} catch {
