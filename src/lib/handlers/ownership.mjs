@@ -837,8 +837,14 @@ export class OwnershipManager extends ComponentBase {
 				// re-registration of the member the file holds now leaves an impl recorded from the member's
 				// earlier build, and a removal restores that impl — the old getter — over the member the file
 				// holds, and records its accessor back with it (#2186). A wrapper value stands for a node,
-				// whose own impl the node's events keep current.
-				if (value !== undefined && resolveWrapper(value) === null) existingEntry.impl = value;
+				// whose own impl the node's events keep current — so the entry takes the impl the fresh wrapper
+				// holds now, and holds none while the wrapper is unmaterialized (a reloaded lazy leaf
+				// materializes again on the next read), which is what getCurrentValue() answers a removal's
+				// restore with (#2186).
+				if (value !== undefined) {
+					const freshWrapper = resolveWrapper(value);
+					existingEntry.impl = freshWrapper === null ? value : freshWrapper.____slothletInternal?.impl;
+				}
 			}
 			// The origin (#484) is a (filePath, exportPath) pair: a registration from a DIFFERENT file
 			// replaces both together (a stale exportPath must never pair with a new file), while a
