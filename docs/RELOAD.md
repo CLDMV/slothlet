@@ -185,6 +185,8 @@ await api.slothlet.api.remove(apiPath, id); // scoped: only module id's nodes un
 | moduleID           | `"core-plugins"`            | Removes **all** paths owned by that moduleID (anywhere) and rolls ownership back to the previous owner                                                                                                                                                                                                          |
 | apiPath + moduleID | `"plugins", "core-plugins"` | **Scoped:** removes only the nodes the module owns **at or under** `apiPath`, leaving other modules and that module's other mounts untouched                                                                                                                                                                    |
 
+The current owner of a path a namespace and a function share is, under `merge-replace` as under `merge`, the module whose function stands there (see [O09](API-RULES/API-COLLISION-CONDITIONS.md#o09-namespace-vs-callable--callable-wins)): `remove(apiPath)` takes that module's entry off and the namespace's module keeps the members.
+
 ```javascript
 // Remove a namespace by path (whole subtree)
 await api.slothlet.api.remove("plugins.tools");
