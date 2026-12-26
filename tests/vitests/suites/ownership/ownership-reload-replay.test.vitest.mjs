@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:38:56-08:00 (1798238336)
+ *	@Last modified time: 2026-12-25T14:46:17-08:00 (1798238777)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -280,7 +280,7 @@ let flowCount = 0;
  * @param {string[]} plan.read - The paths the readings answer.
  * @param {string[]} [plan.walk] - The paths whose whole subtree the readings answer.
  * @returns {Promise<{actual: object, fresh: object, eventSeen: boolean}>} The two instances' readings
- *   and whether the listener's event came (always false on the fresh leg).
+ *   under `actual` and `fresh`, and whether the listener's event came on the instance under test.
  */
 async function flow(config, plan) {
 	const run = async (fresh) => {
@@ -345,7 +345,7 @@ async function flow(config, plan) {
 			}
 			if (listenerRemove !== null && removes.length === 0) await listenerRemove;
 			const readings = {};
-			for (const dotted of plan.read) readings[dotted] = await readPath(api, dotted);
+			for (const dotted of plan.read ?? []) readings[dotted] = await readPath(api, dotted);
 			for (const root_ of plan.walk ?? []) {
 				const paths = [root_];
 				const walked = [];
@@ -360,13 +360,15 @@ async function flow(config, plan) {
 				walked.sort();
 				for (const dotted of walked) readings[dotted] = await readPath(api, dotted);
 			}
-			return { ...readings, eventSeen };
+			return { readings, eventSeen };
 		} finally {
 			await api.shutdown();
 			rmSync(root, { recursive: true, force: true });
 		}
 	};
-	return { actual: await run(false), fresh: await run(true) };
+	const actual = await run(false);
+	const fresh = await run(true);
+	return { actual: actual.readings, fresh: fresh.readings, eventSeen: actual.eventSeen };
 }
 
 const FLOW_MODES = ["merge", "merge-replace", "replace"];
