@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:51:00-08:00 (1798087860)
+ *	@Last modified time: 2026-12-25T17:53:15-08:00 (1798249995)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -209,5 +209,34 @@ export function addExtra() {
 export function createOwn() {
 	return attempt(() => {
 		self.q.maker.made = 1;
+	});
+}
+
+/**
+ * A value with one field and a method on its prototype, as a class instance has.
+ */
+class Box {
+	v = 1;
+
+	/**
+	 * A method of the instance's class.
+	 * @returns {string} `"boxed"`.
+	 * @example
+	 * new Box().hello(); // "boxed"
+	 */
+	hello() {
+		return "boxed";
+	}
+}
+
+/**
+ * Create a class instance on the first module's node.
+ * @returns {string} Its outcome.
+ * @example
+ * createInstance(); // "done"
+ */
+export function createInstance() {
+	return attempt(() => {
+		self.p.store.inst = new Box();
 	});
 }
