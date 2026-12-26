@@ -1217,40 +1217,80 @@ function makerInstanceID(slothlet) {
 }
 
 /**
- * The node at an api path of an instance, walked from its root through the nodes' own members, so no trap of a node
- * runs and nothing loads (#726): how the file's module node of a lazy tree, built with no file of its own, is found.
- * The api root alone is read through a Proxy, which it is when a root file's default function makes the api callable.
+ * What stands at an api path of an instance, walked from its root through the nodes' own members, so no trap of a node
+ * or of a module's Proxy runs and nothing loads. The api root alone is read through a Proxy, which it is when a root
+ * file's default function makes the api callable. Past any other Proxy nothing can be read: the path is the instance's,
+ * with no node to offer.
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The path.
+ * @param {boolean} intoData - Whether to walk on past the last node, through an accessor and through the data of a node
+ *   that has made no node for a member yet. Without it the walk ends at the first of them.
+ * @returns {object|null|undefined} The node's wrapper; null when a member stands at the path with no node to offer;
+ *   undefined when the instance holds nothing there.
+ * @private
+ */
+function walkApiPath(slothlet, apiPath, intoData) {
+	let current = slothlet?.api;
+	// Whether the walk read through the root as a Proxy: the api is one when a root file's default function makes it
+	// callable. The root is the instance's own, so it alone is read through a Proxy, and the node found that way has
+	// to record the path asked for.
+	let throughRoot = false;
+	let inData = false;
+	try {
+		for (let ofIndex = 0, ofList = splitText(String(apiPath), "."); ofIndex < ofList.length; ofIndex++) {
+			const segment = ofList[ofIndex];
+			const holder = resolveWrapper(current) ?? current;
+			if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return undefined;
+			if (util.types.isProxy(holder)) {
+				if (current !== slothlet.api) return null;
+				throughRoot = true;
+			}
+			let descriptor = Reflect.getOwnPropertyDescriptor(holder, segment);
+			if (descriptor === undefined) {
+				if (!intoData) return undefined;
+				// A member of the node's own data stands below it before the node has made a wrapper for it.
+				const impl = holder.____slothletInternal?.impl;
+				if (util.types.isProxy(impl)) return null;
+				if (impl !== null && (typeof impl === "object" || typeof impl === "function"))
+					descriptor = Reflect.getOwnPropertyDescriptor(impl, segment);
+				if (descriptor === undefined) return undefined;
+				inData = true;
+			}
+			if (!("value" in descriptor)) return null;
+			current = descriptor.value;
+		}
+	} catch {
+		// A tree that refuses to be read has nothing to offer.
+		return undefined;
+	}
+	if (inData) return null;
+	const node = resolveWrapper(current);
+	if (throughRoot && node !== null && String(node.____slothletInternal.apiPath ?? "") !== String(apiPath)) return null;
+	return node;
+}
+
+/**
+ * The node at an api path of an instance (see {@link walkApiPath}): how the file's module node of a lazy tree, built
+ * with no file of its own, is found (#726).
  * @param {object} slothlet - The instance.
  * @param {string} apiPath - The path.
  * @returns {object|null} The node's wrapper, or null when no node is there.
  * @private
  */
 function nodeAtPath(slothlet, apiPath) {
-	let current = slothlet?.api;
-	// Whether the walk read through the root as a Proxy: the api is one when a root file's default function makes it
-	// callable. The root is the instance's own, so it alone is read through a Proxy, and the node found that way has
-	// to record the path asked for.
-	let throughRoot = false;
-	try {
-		for (let ofIndex = 0, ofList = splitText(String(apiPath), "."); ofIndex < ofList.length; ofIndex++) {
-			const segment = ofList[ofIndex];
-			const holder = resolveWrapper(current) ?? current;
-			if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return null;
-			if (util.types.isProxy(holder)) {
-				if (current !== slothlet.api) return null;
-				throughRoot = true;
-			}
-			const descriptor = Reflect.getOwnPropertyDescriptor(holder, segment);
-			if (!descriptor || !("value" in descriptor)) return null;
-			current = descriptor.value;
-		}
-	} catch {
-		// A tree that refuses to be read has no node to offer.
-		return null;
-	}
-	const node = resolveWrapper(current);
-	if (throughRoot && node !== null && String(node.____slothletInternal.apiPath ?? "") !== String(apiPath)) return null;
-	return node;
+	return walkApiPath(slothlet, apiPath, false) ?? null;
+}
+
+/**
+ * Whether the instance's api holds a member at the path at all: a node, a value, an accessor or a member of a node's
+ * data, as any read of the path resolves (see {@link walkApiPath}).
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The path.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function holdsMemberAt(slothlet, apiPath) {
+	return walkApiPath(slothlet, apiPath, true) !== undefined;
 }
 
 const FUNCTION_NODES = new WeakMap();
@@ -2078,6 +2118,7 @@ export function NodesLayer(Base) {
 					report: nodeReport,
 					primitive: nodePrimitive,
 					atPath: nodeAtPath,
+					holdsAt: holdsMemberAt,
 					reportWalkActive: inReportWalk,
 					reportWalkStep: stepReportWalk,
 					refOf: nodeRefOf,

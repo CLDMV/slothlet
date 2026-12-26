@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T22:34:23-08:00 (1798007663)
+ *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,7 +21,7 @@
  *  NODE_MEMBER (views), PROTOTYPE_HANDLE_READER (views), SELF_MEMBER_VIEWS (views), SELF_VIEW_NODES (views),
  *  STAND_IN_RECORDS (membrane), WAITING_CHAINS (nodes), asOneModule (membrane), capturedViewChildren (views),
  *  enforceCodeMember (rules), functionOf (views), hasOwn (views), hasOwnMember (rules), memberHoldsCode (rules),
- *  memberPathOf (membrane), moduleKey (nodes), moduleObjectOf (nodes), nodeAtPath (nodes), nodeWrapperOf (nodes),
+ *  memberPathOf (membrane), moduleKey (nodes), moduleObjectOf (nodes), holdsMemberAt (nodes), nodeAtPath (nodes), nodeWrapperOf (nodes),
  *  prototypeChain (nodes), prototypeHandleOf (nodes), readGateDecision (rules), readsNothingBeneath (rules),
  *  recordedPrototype (run), resolveEnforcedCaller (rules), sameLookup (nodes), searchBudget (membrane), searchDepth
  *  (membrane), startPrototypes (run).
@@ -169,6 +169,7 @@ let trustedRootOwn,
 	searchDepth,
 	searchBudget,
 	nodeAtPath,
+	holdsMemberAt,
 	prototypeHandleOf,
 	CROSSINGS,
 	CROSSING_ORIGINS,
@@ -1673,48 +1674,6 @@ function answerNodesBelow(wrapper, found = new Set()) {
 }
 
 /**
- * Whether the instance's api holds a member at the path at all — a descriptor of any kind on the members the path walks
- * through, as any read of it resolves. Walked like {@link nodeAtPath} walks, but an accessor counts too: the member the
- * path names is the instance's to decide, and past one the read resolves through the node its answer stands for. A
- * member a node has not made a wrapper for yet is read out of the node's own data. Where the instance holds the member,
- * its own decision decides the path, as it does for any read without the node the run read on; the decision for what a
- * run stored only covers what the instance holds nothing for (#1807).
- * @param {object} slothlet - The instance.
- * @param {string} apiPath - The path.
- * @returns {boolean} Whether it is.
- * @private
- */
-function instanceHoldsMemberAt(slothlet, apiPath) {
-	let current = slothlet?.api;
-	try {
-		for (let ofIndex = 0, ofList = splitText(String(apiPath), "."); ofIndex < ofList.length; ofIndex++) {
-			const segment = ofList[ofIndex];
-			const holder = resolveWrapper(current) ?? current;
-			if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return false;
-			const descriptor = Reflect.getOwnPropertyDescriptor(holder, segment);
-			if (descriptor === undefined) {
-				// A member of the node's own data stands below it before the node has made a wrapper for it.
-				const impl = holder.____slothletInternal?.impl;
-				const held =
-					impl !== null && (typeof impl === "object" || typeof impl === "function")
-						? Reflect.getOwnPropertyDescriptor(impl, segment)
-						: undefined;
-				if (held === undefined) return false;
-				if (ofIndex === ofList.length - 1 || !("value" in held)) return true;
-				current = held.value;
-				continue;
-			}
-			if (ofIndex === ofList.length - 1 || !("value" in descriptor)) return true;
-			current = descriptor.value;
-		}
-	} catch {
-		// A tree that refuses to be read holds nothing to decide by.
-		return false;
-	}
-	return true;
-}
-
-/**
  * Whether the path is an object member of a module's data: the node standing there is one (see {@link isDataMemberNode}),
  * or it lies beneath an object the host assigned to the api after it was built, whatever flags its own construction
  * left on it, or no node stands there yet (a member of assigned data is built when it is first read).
@@ -1727,8 +1686,8 @@ function instanceHoldsMemberAt(slothlet, apiPath) {
 function isDataMemberAt(slothlet, apiPath, readOn = null) {
 	// The node the read is made on only adds to what the instance's api answers: the instance holds no node for an object a
 	// run stored (#1807), and where this node does not say the path is data the instance decides as it does for any read.
-	// What the instance's api does hold a member for, it decides itself, as it does for any read without the node.
-	if (readOn !== null && !instanceHoldsMemberAt(slothlet, apiPath)) {
+	// What the instance's api does hold a member for, it decides itself, as it does for any read without the node (#1807).
+	if (readOn !== null && !holdsMemberAt(slothlet, apiPath)) {
 		const at = String(readOn.____slothletInternal.apiPath ?? "");
 		if (at !== "") {
 			if (apiPath === at) {
@@ -1737,8 +1696,13 @@ function isDataMemberAt(slothlet, apiPath, readOn = null) {
 				if (isDataMemberBelow(readOn, StringMethods.slice(apiPath, at.length + 1))) return true;
 			} else if (StringMethods.startsWith(at, `${apiPath}.`) && nodeAtPath(slothlet, apiPath) === null && holdsAssignedData(readOn)) {
 				// A path above the node is inside the object it holds, unless the run stored something else there (a function).
-				const stored = runStoredAt(slothlet, splitText(apiPath, "."));
-				if (stored === undefined || (stored.value !== null && typeof stored.value === "object")) return true;
+				const segments = splitText(apiPath, ".");
+				const stored = runStoredAt(slothlet, segments);
+				// Where the run holds nothing there either, only the data the node lies in says what was there: an exact path of
+				// a folder or of a file never covers what is beneath it.
+				if (stored === undefined) {
+					if (splitText(at, ".").length - segments.length <= (readOn.____slothletInternal.dataDepth ?? 0)) return true;
+				} else if (stored.value !== null && typeof stored.value === "object") return true;
 			}
 		}
 	}
@@ -1834,6 +1798,21 @@ function holdsAssignedData(wrapper) {
 		WeakSetMethods.has(ASSIGNED_DATA, internal.impl) ||
 		(internal.sourceValue !== undefined && WeakSetMethods.has(ASSIGNED_DATA, internal.sourceValue))
 	);
+}
+
+/**
+ * How many objects of data stand one below another down to a node, itself included, so how far above its members a path
+ * is still inside data: kept on each node of assigned data as it is made, for when those paths hold nothing any more.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {number} The count; 0 for a folder's, a file's or a function's own node that holds no assigned data.
+ * @private
+ */
+function dataLevels(wrapper) {
+	const internal = wrapper.____slothletInternal;
+	if (holdsAssignedData(wrapper)) return (internal.dataDepth ?? 0) + 1;
+	if (!isDataMemberNode(wrapper)) return 0;
+	// An exported object's own member: each name of its export path, past a default export's, is an object of the data.
+	return internal.exportPath.length - (internal.exportPath[0] === "default" ? 1 : 0);
 }
 
 /**
@@ -4425,6 +4404,7 @@ export function ValuesLayer(Base) {
 					dataKind: holdsDataKind,
 					ownMember: holdsOwnMember,
 					assignedData: holdsAssignedData,
+					dataLevels,
 					code: holdsCode,
 					slottedData: holdsSlottedData
 				});
@@ -4454,6 +4434,7 @@ export function ValuesLayer(Base) {
 					moduleKey = methods.module.key;
 					moduleObjectOf = methods.module.objectOf;
 					nodeAtPath = methods.node.atPath;
+					holdsMemberAt = methods.node.holdsAt;
 					nodeWrapperOf = methods.node.wrapperOf;
 					prototypeChain = methods.prototype.chain;
 					prototypeHandleOf = methods.prototype.handleOf;
