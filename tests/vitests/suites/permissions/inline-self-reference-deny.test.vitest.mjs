@@ -417,3 +417,135 @@ describe.each(
 		}
 	);
 });
+
+/**
+ * The ways an object is given to an inline add as its default export: the path it is mounted at, the export map, and the
+ * shapes each way takes. Under `syn` the members sit at `syn.x`, where the reader reads them; mounted at `syn.x`, the
+ * object itself is what the reader reads.
+ */
+const DEFAULT_MOUNTS = {
+	"a default object at syn": { at: "syn", exports: (x) => ({ default: { x } }), shapes: ["array", "plain"] },
+	"a default object beside a named export": {
+		at: "syn",
+		exports: (x) => ({ default: { x }, named: { v: 7 } }),
+		shapes: ["array", "plain"]
+	},
+	"a default object at syn.x": { at: "syn.x", exports: (x) => ({ default: x, named: { v: 7 } }), shapes: ["plain"] }
+};
+
+const DEFAULT_ROWS = Object.entries(DEFAULT_MOUNTS).flatMap(([name, spec]) =>
+	spec.shapes.flatMap((shape) => ["host", "module"].map((opener) => [name, shape, opener]))
+);
+
+/**
+ * Open a run over an object given as an inline add's default export, let the host change the instance while the run is
+ * open, and read again.
+ * @param {{mode: string, runtime: string, permissions: boolean}} config - The config the row runs under.
+ * @param {string} name - The way it is given, a key of {@link DEFAULT_MOUNTS}.
+ * @param {"array"|"plain"} shape - Which shape to add.
+ * @param {"host"|"module"} opener - Who opens the run.
+ * @param {Function} change - The host's change, made outside the run.
+ * @param {boolean} [writes=false] - Whether the run writes to the members after the host's change.
+ * @returns {Promise<{before: string, after: string, given: string, givenAfter: string}>} The run's two reads, and the
+ *   passed object's values after the host's change and after the run.
+ */
+async function heldDefault(config, name, shape, opener, change, writes = false) {
+	const spec = DEFAULT_MOUNTS[name];
+	await api?.shutdown?.();
+	api = await slothlet({
+		base: READER_BASE,
+		mode: config.mode,
+		runtime: config.runtime,
+		silent: true,
+		...(config.permissions ? { permissions: { policy: "allow" } } : {})
+	});
+	const passed = HELD[shape].inline();
+	await api.slothlet.api.add(spec.at, { exports: spec.exports(passed) }, { id: "synid" });
+	let reached;
+	let release;
+	const read = new Promise((resolve) => (reached = resolve));
+	const changed = new Promise((resolve) => (release = resolve));
+	const between = async () => {
+		reached();
+		await changed;
+	};
+	const run =
+		opener === "module"
+			? api.reader.held(shape, between, writes)
+			: api.slothlet.context.run({}, async () => {
+					const before = await api.reader.members(shape);
+					await between();
+					if (writes) await api.reader.write(shape);
+					return { before, after: await api.reader.members(shape) };
+				});
+	// A run that fails before its first read ends the wait with its own error.
+	await Promise.race([read, run]);
+	await change(api);
+	const given = own(passed);
+	release();
+	const answers = await run;
+	return { ...answers, given, givenAfter: own(passed) };
+}
+
+describe.each(
+	["eager", "lazy"].flatMap((mode) =>
+		["async", "live"].flatMap((runtime) => [false, true].map((permissions) => ({ mode, runtime, permissions })))
+	)
+)("an open run keeps the members of a default object ($mode, $runtime, permissions $permissions)", (config) => {
+	it.each(DEFAULT_ROWS)("%s, %s, a run the %s opens: after a remove it reads what it read at its start", async (name, shape, opener) => {
+		const read = await heldDefault(config, name, shape, opener, remove);
+		expect([read.before, read.after]).toStrictEqual([HELD[shape].read, HELD[shape].read]);
+	});
+
+	it.runIf(!config.permissions).each(DEFAULT_ROWS)(
+		"%s, %s, a run the %s opens: a write after a remove leaves the passed object as it was",
+		async (name, shape, opener) => {
+			const read = await heldDefault(config, name, shape, opener, remove, true);
+			expect(read.givenAfter).toBe(read.given);
+		}
+	);
+
+	it.runIf(config.permissions).each(DEFAULT_ROWS.filter(([, shape]) => shape === "plain"))(
+		"%s, %s, a run the %s opens: what the host writes after a reload is not the run's",
+		async (name, shape, opener) => {
+			const read = await heldDefault(config, name, shape, opener, async (instance) => {
+				await instance.slothlet.api.reload("synid");
+				instance.syn.x.k = "OUTTOP";
+				instance.syn.x.inner.v = "OUT";
+			});
+			expect(read.after).toBe(HELD[shape].read);
+		}
+	);
+});
+
+describe.each(CONFIGS)("a deny holds beneath an object given as a default export ($mode, $runtime, $attribution)", (config) => {
+	it.each(["self", "ring", "two", "fn", "child"])("%s: the direct read and the read through the reference are refused", async (shape) => {
+		for (const rules of [RULES.all, RULES.member]) {
+			await api?.shutdown?.();
+			api = await slothlet({
+				base: READER_BASE,
+				mode: config.mode,
+				runtime: config.runtime,
+				silent: true,
+				permissions: { policy: "allow", rules, caller: { attribution: config.attribution } }
+			});
+			await api.slothlet.api.add("syn", { exports: { default: SHAPES[shape].inline() } }, { id: "syn" });
+			const read = await api.reader.routes(shape);
+			expect([read.read, read.read2, read.identity, read.write, read.del]).toStrictEqual([DENIED, DENIED, "node", DENIED, DENIED]);
+		}
+	});
+
+	it("an object given as the default export at the denied path is refused through its own reference", async () => {
+		api = await slothlet({
+			base: READER_BASE,
+			mode: config.mode,
+			runtime: config.runtime,
+			silent: true,
+			permissions: { policy: "allow", rules: RULES.all, caller: { attribution: config.attribution } }
+		});
+		const x = SHAPES.self.inline().x;
+		await api.slothlet.api.add("syn.x", { exports: { default: x } }, { id: "syn" });
+		const read = await api.reader.probe();
+		expect([read.direct, read.selfRead, read.selfTwice, read.selfWrite, read.selfDelete]).toStrictEqual(Array(5).fill(DENIED));
+	});
+});
