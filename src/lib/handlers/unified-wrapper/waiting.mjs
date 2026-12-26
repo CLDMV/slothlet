@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T08:22:43-08:00 (1798215763)
+ *	@Last modified time: 2026-12-25T19:22:34-08:00 (1798255354)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -103,7 +103,7 @@ let trustedRootOwn,
 	takeCapturedAccess,
 	withKeptAccessorRead,
 	wayRoundMember,
-	wayRoundNode,
+	wayRoundOnward,
 	wayRoundOf,
 	enforceReadBoth,
 	isTerminalData,
@@ -767,7 +767,7 @@ export function WaitingLayer(Base) {
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceUnloadedCall = methods.rules.enforceUnloadedCall;
 					wayRoundMember = methods.wayRound.member;
-					wayRoundNode = methods.wayRound.node;
+					wayRoundOnward = methods.wayRound.onward;
 					wayRoundOf = methods.wayRound.of;
 					enforceReadBoth = methods.wayRound.enforceReadBoth;
 					hostRunDefiner = methods.rules.hostRunDefiner;
@@ -1449,12 +1449,10 @@ export function WaitingLayer(Base) {
 										__gateProp = prop;
 										__gateWay = __way;
 										if (!__readGateCaller?.currentWrapper) return node;
-										if (__way !== null) __way = wayRoundOf(wayRoundNode(holder, __way, prop, node));
-										else {
-											const held = holder.___describeAsHeld(holder.____slothletInternal.proxy, prop);
-											const fixed = held !== undefined && !held.configurable && !held.writable;
-											__way = wayRoundOf(wayRoundMember(holder, prop, node, null, __readGateCaller, null, null, fixed));
-										}
+										const held = holder.___describeAsHeld(holder.____slothletInternal.proxy, prop);
+										const fixed = held !== undefined && !held.configurable && !held.writable;
+										const back = wayRoundOf(wayRoundMember(holder, prop, node, null, __readGateCaller, null, null, fixed));
+										__way = __way === null ? back : wayRoundOf(wayRoundOnward(__way, prop, node, back));
 										return node;
 									};
 									// Resolve the remaining chain below a value that has no wrapper to route through — an
