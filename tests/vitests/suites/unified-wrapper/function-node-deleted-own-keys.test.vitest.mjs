@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T21:21:05-08:00 (1797052865)
+ *	@Last modified time: 2026-12-22T04:21:54-08:00 (1797942114)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -212,13 +212,9 @@ describe.each(matrix)("a loaded function node's deleted own keys beside a plain 
 		);
 	});
 
-	// #1427 is an eager-mode bug: a lazy reload answers the reloaded file's keys, so the row only fails eager.
-	(mode === "eager" ? it.fails : it)("after a reload both keys are back, as a fresh plain function's are (#1427)", async () => {
-		// Fails for its own reason, not this fix's (#1427): a plain function's name and length are configurable
-		// and deletable, and an eager reload re-evaluates the module and fronts a fresh function holding both
-		// keys (the no-delete control lists them). What persists across the reload is the delete's queued unlist
-		// on the wrapper — it survives the reload and still withholds the keys the fresh value holds, so the
-		// listing contradicts the value it fronts.
+	it("after a reload both keys are back, as a fresh plain function's are (#1427)", async () => {
+		// A function's built-in name and length belong to the value the leaf holds, so a reload answers the
+		// fresh function's, whatever was deleted at runtime (#1427).
 		const node = await prepare("fn");
 		await api.slothlet.api.reload("ns.fn");
 		const fresh = await plainOf("fn");
