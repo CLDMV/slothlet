@@ -130,6 +130,7 @@ const {
 	runtime_captureBudget,
 	runtime_windowHoldsOnlyOwn,
 	runtime_ownFramePast,
+	hostStartedInRun,
 	runtime_promiseMaker,
 	runtime_instanceLeaves,
 	stackHoldsInstanceCode,
@@ -1386,10 +1387,11 @@ export class LiveContextManager {
 										if (!ArrayMethods.includes(makers, maker)) listPush(makers, maker);
 									}
 								}
-								// The host started it only where its code is on the stack, or where the job running is one of a flow it
-								// started. With neither (a function handed straight to a timer or the microtask queue), or with a stack
-								// that was cut off, or not read (permissions off then: they can be turned on while the flow runs),
-								// nothing says who did, and the flow stays held to every module as well as its makers.
+								// The host started it only where the run's own body is on the stack, or where the job running is one of
+								// a flow it started. With neither (whatever a timer or the microtask queue runs, the host's functions
+								// included), or with a stack that was cut off, or not read (permissions off then: they can be turned on
+								// while the flow runs), nothing says who did, and the flow stays held to every module as well as its
+								// makers.
 								const byHost = made !== null && made.cut !== true && (made.host === true || manager.#runningHostFlow);
 								promiseFlow.stamp(
 									promise,
@@ -3708,6 +3710,20 @@ export class LiveContextManager {
 				ArrayMethods.pop(this.#enteredFor(store));
 			}
 		}
+	}
+
+	/**
+	 * Whether a `run()` / `scope()` opened now, with no module's call opening it, is the host's (see HOST_RUN_STORE in
+	 * `helpers/flow-stores`). One opened outside every run is. One opened inside a run is where the host started the code
+	 * opening it there, told as it is for a promise of that run: a host function a module handed to a timer opens no run
+	 * of the host's (#1979).
+	 * @param {object} parent - The store it is opened in.
+	 * @returns {boolean} True for a run of the host's.
+	 * @internal
+	 */
+	hostOpensRun(parent) {
+		if (!parent.parentInstanceID || parent[INSTANCE_FLOW] === true) return true;
+		return parent[HOST_RUN_STORE] === true && (this.#runningHostFlow || hostStartedInRun(this.hostOpensRun));
 	}
 
 	/**

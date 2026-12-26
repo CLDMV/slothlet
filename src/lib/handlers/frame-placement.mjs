@@ -6269,15 +6269,14 @@ function runtime_siteMemo(instanceID) {
  * those.
  * @param {string} instanceID - The instance.
  * @param {Function} skip - The function asking, whose frame and the frames it called are left out of the read.
- * @param {Array<object>|null} [read] - The call sites, when the function asking has read them already.
  * @returns {boolean} True when the host's code started it; false when the stack does not say so.
  * @internal
  */
-function hostStartedByNames(instanceID, skip, read = undefined) {
+function hostStartedByNames(instanceID, skip) {
 	const reference = MapMethods.get(LIVE_INSTANCES, instanceID);
 	const slothlet = reference ? WeakRefMethods.deref(reference) : null;
 	if (!slothlet) return false;
-	const sites = read === undefined ? readSitesFrom(skip) : read;
+	const sites = readSitesFrom(skip);
 	if (sites === null) return false;
 	placementStamp();
 	const files = runtime_siteMemo(instanceID);
@@ -6291,13 +6290,48 @@ function hostStartedByNames(instanceID, skip, read = undefined) {
 }
 
 /**
+ * Whether the host started what runs now, in a run the host opened (#1979): the one place that is told. The run's own
+ * body is on the synchronous part of the stack, so everything running was called from the code the host opened the run
+ * with. Host code on the stack is no proof by itself: what Node runs (a timer's callback, an immediate, the microtask
+ * queue, an event Node emits) has only Node's frames below it, and a host function may be there because a module handed
+ * it over (docs/PERMISSIONS.md, "Overlapping calls", point 2). The stack says nothing then, and the caller goes by the
+ * record of the job running, or holds what runs to every module where there is none.
+ * @param {ArrayLike<object>} sites - The call sites of the stack, innermost first, read whole.
+ * @returns {boolean} True when the host started it; false when the stack does not say so.
+ * @private
+ */
+function runtime_startedInRunBody(sites) {
+	for (let index = 0; index < sites.length; index++) {
+		const site = sites[index];
+		// The synchronous part ends at the first resumed frame.
+		if (site.isAsync?.() || site.isPromiseAll?.()) return false;
+		if (site.getFunctionName?.() !== "slothlet_liveRunBody") continue;
+		// The name is anyone's to use: only slothlet's own file has the run's body.
+		const frame = generatorSteps(runtime_siteFrames([site], false, 0, 1)).next().value;
+		if (frame !== undefined && isFrameworkPath(frame.path) && !frame.evaluated) return true;
+	}
+	return false;
+}
+
+/**
+ * Whether the stack says the host started the code asking, in a run the host opened (see
+ * {@link runtime_startedInRunBody}).
+ * @param {Function} skip - The function asking, whose frame and the frames it called are left out of the read.
+ * @returns {boolean} True when it does; false when it does not, or cannot be read whole.
+ * @internal
+ */
+function hostStartedInRun(skip) {
+	const sites = readSitesFrom(skip);
+	return sites !== null && runtime_startedInRunBody(sites);
+}
+
+/**
  * Who made the promise the live init hook is stamping, in a flow the host opened (#1979): the modules whose code was
- * running when it was made, with whether the host's own code is on the stack that made it, or a loose answer when
- * instance code nobody can name made it (a load's or helper's top level, evaluated or foreign code), or a cut answer
- * when the stack cannot be read whole — nobody is named then, and the promise is held to every module. Null where the
- * instance is not running the read with permissions on. Read from the stack alone, once per promise: no answer is
- * shared by the promises of a run and none is kept. Node's promise-hook frames are passed over first, or the read
- * answers the host for a promise a module's code made (see {@link runtime_promiseMakerFrames}).
+ * running when it was made, with whether the stack says the host started it (see {@link runtime_startedInRunBody}), or
+ * a loose answer when instance code nobody can name made it (a load's or helper's top level, evaluated or foreign
+ * code), or a cut answer when the stack cannot be read whole: nobody is named then, and the promise is held to every
+ * module. Null where the instance is not running the read with permissions on. Read from the stack alone, once per
+ * promise: no answer is shared by the promises of a run and none is kept.
  * @param {string} instanceID - The instance whose run store the promise was made in.
  * @param {Set<object>|null} [loads=null] - The loads of the instance pending now, for a helper file's top level, whose
  *   file no leaf or helper record names while it loads (#1175): its code is the load's, held to every module.
@@ -6312,18 +6346,21 @@ function runtime_promiseMaker(instanceID, loads = null) {
 	// missing from the answer, so the promise is held to every module.
 	const sites = readSitesFrom(runtime_promiseMaker);
 	if (sites === null) return { makers: null, host: false, cut: true };
-	// The cheap proof first, from the call sites alone: a stack whose sites are all the host's (or Node's own) made
-	// the promise with no frame of the instance's on it, and no frame is converted for it (see hostStartedByNames). A
-	// stack with a frame that has to be placed says nothing here, and the same sites are read as frames below.
-	if (hostStartedByNames(instanceID, runtime_promiseMaker, sites)) return { makers: null, host: true };
-	const frames = runtime_promiseMakerFrames(runtime_structuredCapture(sites, sites.length + 1));
+	const host = runtime_startedInRunBody(sites);
+	const loading = loads !== null && SetMethods.size(loads) !== 0;
+	// No frame is converted for a stack with no code of the instance's on it, told by the scripts alone (see
+	// runtime_siteClass): it names nobody new.
+	if (!loading && !runtime_sitesToPlace(instanceID, slothlet, sites)) return { makers: null, host };
+	// The first frames settle nearly every read. An answer they were cut off under can miss a module further out, so
+	// the same sites are then read whole.
+	let frames = runtime_promiseMakerFrames(runtime_structuredCapture(sites, MAKER_FRAMES));
+	if (frames.truncated) frames = runtime_promiseMakerFrames(runtime_structuredCapture(sites, sites.length + 1));
 	const found = runtime_promiseMakerFrameAt(slothlet, frames);
 	if (found === -1) {
 		// No frame the placement can name: a helper file's top level, whose file no leaf or helper record names while
-		// its load runs (#1175), is instance code nobody can name all the same — the load's, held to every module. A
-		// stack with no code of the instance's at all is not that: the running job's answer holds.
-		if (loads !== null && SetMethods.size(loads) !== 0 && loadOnStack(loads) !== null) return { loose: true };
-		return { makers: null, host: runtime_promiseMakerHost(slothlet, frames) };
+		// its load runs (#1175), is instance code nobody can name all the same: the load's, held to every module.
+		if (loading && loadOnStack(loads) !== null) return { loose: true };
+		return { makers: null, host };
 	}
 	// The code running is the instance's: the walk from its frame names it, or answers that nobody can name it (a
 	// load's or helper's top level, evaluated or foreign code), which is the loose answer.
@@ -6338,26 +6375,23 @@ function runtime_promiseMaker(instanceID, loads = null) {
 		const caller = callers[index];
 		if (!ArrayMethods.includes(makers, caller)) listPush(makers, caller);
 	}
-	return { makers, host: runtime_promiseMakerHost(slothlet, frames) };
+	return { makers, host };
 }
 
 /**
- * Whether the host's own code is on the synchronous part of a stack read for the promise-maker read, which proves that
- * the host started what runs. A package's code acts for whoever called it and proves nothing; a callback Node runs by
- * itself (a timer's, a microtask's) has only Node's frames below it, and nothing says who handed it over.
+ * Whether a stack has a frame that has to be placed: a module's code, a helper's, evaluated or foreign code, or a frame
+ * that enters a call (see {@link runtime_siteClass}).
+ * @param {string} instanceID - The instance.
  * @param {object} slothlet - The instance.
- * @param {Array<object>} frames - The frames, innermost first.
- * @returns {boolean} True when a frame of the host's is on it.
+ * @param {ArrayLike<object>} sites - The call sites of the stack.
+ * @returns {boolean} False when every site is the host's, Node's, a package's or slothlet's own.
  * @private
  */
-function runtime_promiseMakerHost(slothlet, frames) {
-	for (let index = 0; index < frames.length; index++) {
-		const frame = frames[index];
-		if (frame.async || isRunnerFrame(frame)) return false;
-		if (isFrameworkPath(frame.path) && !frame.evaluated) continue;
-		if (StringMethods.startsWith(frame.path, "node:")) continue;
-		if (runtime_promiseMakerFrameAt(slothlet, [frame]) === -1 && !runtime_actsForCaller(slothlet, frame)) return true;
-	}
+function runtime_sitesToPlace(instanceID, slothlet, sites) {
+	placementStamp();
+	const files = runtime_siteMemo(instanceID);
+	for (let index = 0; index < sites.length; index++)
+		if (runtime_siteClass(sites[index], files, instanceID, slothlet) === SITE_TOLD) return true;
 	return false;
 }
 
@@ -7046,7 +7080,9 @@ function runtime_holdDetachedJob(definer, frames) {
 		starter && WeakSetMethods.has(trustedRootOwn.genuineWrappers, starter.wrapper) && starter.wrapper.____slothlet === slothlet
 			? concatLists([starter.wrapper], ceilingMembers(starter.ceiling ?? null))
 			: [];
-	const letGo = runtime_jobLetGo(frames, slothlet);
+	// Whether nobody the runtime knows of started it is asked only where no starter is recorded: a recorded starter is
+	// the answer (docs/PERMISSIONS.md, "A flow no call waits for").
+	const letGo = !started.length && runtime_jobLetGo(frames, slothlet);
 	if (!letGo && !started.length && !makers.length) return definer;
 	return {
 		...definer,
@@ -8252,6 +8288,13 @@ function runtime_codeWritersOnStack(slothlet) {
 const NEAR_FRAMES = 28;
 
 /**
+ * The frames {@link runtime_promiseMaker} reads first: the depth a promise is usually made at.
+ * @type {number}
+ * @private
+ */
+const MAKER_FRAMES = 32;
+
+/**
  * The frames {@link runtime_foreignCodeRunning} reads when 48 hold only slothlet's and Node's own and the stack goes on:
  * far enough for Node's own code recursing well over a hundred levels deep. Past it only the running call's own
  * code settles an access, and anything else is refused.
@@ -8836,6 +8879,7 @@ export function internals(consumer) {
 		forgetInstanceScripts,
 		generationRecords,
 		frameDefiner,
+		hostStartedInRun,
 		runtime_promiseMaker,
 		runtime_instanceLeaves,
 		runtime_resumedCall,
