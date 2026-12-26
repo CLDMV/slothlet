@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T07:27:27-08:00 (1798212447)
+ *	@Last modified time: 2026-12-25T07:43:57-08:00 (1798213437)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1382,7 +1382,10 @@ export class OwnershipManager extends ComponentBase {
 				// another MOUNT placed: the entry's placement number is one its module's own mount
 				// recorded when it landed. The base load's entries carry counter numbers no mount
 				// recorded, and an add merging onto the base takes the path over — the base is the
-				// fallback the removal restores, never a competitor the add loses to.
+				// fallback the removal restores, never a competitor the add loses to. The exemption
+				// covers freshly base-loaded containers, not re-lands: a re-land is itself a live
+				// placement claim, by the same reasoning that makes a fresh mount one, so a
+				// re-landed container answers as a competitor again (#2196, user ruling).
 				(typeof value === "object" &&
 					value !== null &&
 					typeof currentOwner.value === "object" &&
