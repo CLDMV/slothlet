@@ -1513,6 +1513,15 @@ function deleteRootMember(slothlet, target, api, prop) {
 	// is left to own, so a module no longer reads what someone else puts where its creation was, and whoever creates the
 	// member anew creates it as their own. The build's and the framework's own deletes record nothing.
 	if (typeof prop === "string" && !own) slothlet.handlers.apiManager.forgetCreated([prop]);
+	// The host's delete leaves the member absent on the ownership stack (#1710): an absent entry (a tombstone) stacks
+	// over what the delete retired, so a removal unwinding to it leaves the path absent instead of restoring what it
+	// retired, and a re-add or a host write-back stacks above it. The same guards as forgetCreated above keep module
+	// deletes (an `own` write records nothing) out; the build's and the framework's own deletes record nothing. A run's
+	// own removal kept its record above and never lands here; a delete the host makes through api inside a run is the
+	// host's own change to the instance, which is recorded like any other. (A delete at a node below the root records
+	// through the node's own deleteProperty trap, which this raw composed tree has none of.)
+	if (held && typeof prop === "string" && slothlet.____buildDepth === 0 && !MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi))
+		slothlet.handlers.ownership?.recordHostDelete?.(prop);
 	if (prop === util.inspect.custom) {
 		// A closed target keeps the hook that decides how it prints: the answer is what deleting from the
 		// target gives, never one the target contradicts. preventExtensions leaves the hook configurable,

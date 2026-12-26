@@ -5977,6 +5977,33 @@ export function TrapsLayer(Base) {
 						dropAdoptedRecord(wrapper, prop);
 					}
 
+					// The host's delete leaves the member absent on the ownership stack (#1710): an absent entry (a
+					// tombstone) stacks over what the delete retired, so a removal unwinding to it leaves the path
+					// absent instead of restoring the retired entries, and a re-add or a host write-back stacks above
+					// it. A delete a permission refused was thrown out above; the framework's own removals (a mount
+					// taken off the node, the build's) and a run's tree leave the stack alone. A removal the
+					// framework makes through the root proxy holds the proxy, not this node (see noteRootWrite), so
+					// the root proxy's own record is checked with the node's. A member the node holds only on its
+					// backing (a primitive export) is the member all the same: what was deleted from the backing is
+					// recorded like what was deleted from the shell.
+					const backingHeld =
+						!isInternal &&
+						deleteFrom !== null &&
+						deleteFrom !== undefined &&
+						(typeof deleteFrom === "object" || typeof deleteFrom === "function") &&
+						prop in deleteFrom;
+					if (
+						(isOwnMember || backingHeld) &&
+						typeof prop === "string" &&
+						wrapper.____slothlet.____buildDepth === 0 &&
+						!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+						!MapMethods.has(FRAMEWORK_WRITES, wrapper.____slothlet.boundApi) &&
+						!inRunTree(wrapper)
+					) {
+						const nodePath = String(wrapper.____slothletInternal.apiPath ?? "");
+						wrapper.____slothlet.handlers?.ownership?.recordHostDelete?.(nodePath === "" ? String(prop) : `${nodePath}.${String(prop)}`);
+					}
+
 					// A function impl's own fixed property (a function's `prototype`, a class's `prototype`) cannot
 					// be deleted from the function, so it cannot be deleted through the node either; the proxy
 					// target no longer owns one to refuse it (see createNamedProxyTarget).
