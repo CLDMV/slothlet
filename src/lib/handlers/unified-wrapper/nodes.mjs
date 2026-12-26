@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T08:22:43-08:00 (1798215763)
+ *	@Last modified time: 2026-12-25T23:26:26-08:00 (1798269986)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1270,7 +1270,8 @@ function nodeAtPath(slothlet, apiPath, cycles = false) {
 			}
 			const descriptor = Reflect.getOwnPropertyDescriptor(holder, segment);
 			const value = descriptor && "value" in descriptor ? descriptor.value : undefined;
-			const back = cycles && ofIndex > 0 && node !== null && resolveWrapper(value) === null ? heldInCycle(node, segment) : null;
+			const resolved = resolveWrapper(value);
+			const back = cycles && ofIndex > 0 && node !== null && resolved === null ? heldInCycle(node, segment) : null;
 			if (back !== null) {
 				// The step through the root is held to its path before the walk leaves it.
 				if (throughRoot && !led && String(node.____slothletInternal.apiPath ?? "") !== ArrayMethods.join(copyList(ofList, 0, ofIndex), "."))
@@ -1280,6 +1281,19 @@ function nodeAtPath(slothlet, apiPath, cycles = false) {
 				continue;
 			}
 			if (!descriptor || !("value" in descriptor)) return null;
+			// A member held as the node at another path leads back the same way one held as a raw value does: the walk goes on
+			// through it, and the node it reaches records another path than the one asked for, whichever kind of root it read
+			// through.
+			if (
+				cycles &&
+				ofIndex > 0 &&
+				resolved !== null &&
+				String(resolved.____slothletInternal.apiPath ?? "") !== ArrayMethods.join(copyList(ofList, 0, ofIndex + 1), ".")
+			) {
+				led = true;
+				current = resolved;
+				continue;
+			}
 			current = value;
 		}
 	} catch {

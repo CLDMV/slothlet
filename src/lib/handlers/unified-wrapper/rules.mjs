@@ -1518,7 +1518,7 @@ function enforceWayWrite(record, prop) {
 	for (let i = 0; i < record.ways.length; i++) {
 		const parts = splitText(record.ways[i].path, ".");
 		if (typeof prop === "string") listPush(parts, prop);
-		assertOwnedWriteAt(record.node, parts, true);
+		assertOwnedWriteAt(record.node, parts, null, true);
 	}
 }
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T08:22:43-08:00 (1798215763)
+ *	@Last modified time: 2026-12-25T23:33:14-08:00 (1798270394)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -159,5 +159,37 @@ describe.each(CONFIGS)("a deny on a member that points back up its object ($mode
 		expect(Object.keys(conn)).toEqual(["open", "hidden", "self", "up"]);
 		expect(conn.self).toBe(conn);
 		expect(Reflect.getOwnPropertyDescriptor(conn, "self")).toBeDefined();
+	});
+});
+
+describe.each(CONFIGS)("a deny on the way round when the api root is callable ($mode, $runtime)", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.shutdown?.();
+		api = null;
+	});
+
+	it("refuses what the denies name beneath the way round and on the ordinary member, and leaves the object's own", async () => {
+		api = await slothlet({
+			base: resolve("api_tests/api_test_2180_callable_root_deny/api"),
+			mode,
+			runtime,
+			silent: true,
+			permissions: {
+				mode: "on",
+				policy: "allow",
+				rules: [
+					{ caller: "reader.**", target: "things.x.conn.self:read", effect: "deny" },
+					{ caller: "reader.**", target: "things.x.conn.other:read", effect: "deny" }
+				]
+			}
+		});
+		await api.things;
+		await api.reader;
+		expect(await api.reader.secret()).toEqual(DENIED);
+		expect(await api.reader.other()).toEqual(DENIED);
+		expect(await api.reader.plain()).toBe("s");
+		expect(await api.reader.open()).toBe("o");
 	});
 });
