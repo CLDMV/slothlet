@@ -257,6 +257,10 @@ declare class UnifiedWrapper {
      * @param {{parent: object, key: PropertyKey, byIndex: boolean, sourceValue: *}|null} [options.__position=null] - Internal:
      *   set by ___createChildWrapper for a child whose path follows an array position; applied before the constructor
      *   adopts members, so the child's own members are built under the position-following path too.
+     * @param {{after: number}|null} [options.handed=null] - Internal: the node holds a value the api was handed; `after` is the
+     *   last placement number given when it was written. One object is shared by the node and every node made below it (#1464).
+     * @param {boolean} [options.holdsMounts=false] - Internal: slothlet made the node to hold a mount (#1464).
+     * @param {boolean} [options.belowInline=false] - Internal: the node lies below an export of an inline add (#1464).
      *
      * @description
      * Creates a unified wrapper instance for a specific API path. Extends ComponentBase
@@ -270,7 +274,7 @@ declare class UnifiedWrapper {
      * 	materializeFunc: async () => import("./math.mjs")
      * });
      */
-    constructor(slothlet: Object, { mode, apiPath, initialImpl, materializeFunc, isCallable, filePath, exportPath, moduleID, sourceFolder, memberNames, __adoptVisited, deferChildAdopt, __position, nullishDefault }: {
+    constructor(slothlet: Object, { mode, apiPath, initialImpl, materializeFunc, isCallable, filePath, exportPath, moduleID, sourceFolder, memberNames, __adoptVisited, deferChildAdopt, __position, nullishDefault, handed, holdsMounts, belowInline }: {
         mode: string;
         apiPath: string;
         initialImpl?: Object | Function | null | undefined;
@@ -289,6 +293,11 @@ declare class UnifiedWrapper {
             byIndex: boolean;
             sourceValue: any;
         } | null | undefined;
+        handed?: {
+            after: number;
+        } | null | undefined;
+        holdsMounts?: boolean | undefined;
+        belowInline?: boolean | undefined;
     });
     /**
      * Internal state accessor used by framework-internal code only.
