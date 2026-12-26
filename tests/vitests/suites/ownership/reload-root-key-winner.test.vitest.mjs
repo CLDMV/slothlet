@@ -120,30 +120,20 @@ describe.each(CONFIGS)("a reload at a top-level key two modules merged at — $m
 		});
 	});
 
-	describe.each(PERMISSIONS)("a function that won over a null, then a string — permissions %s", (_label, permissions) => {
-		it("is the value left once the null's module is removed after a reload by the key's path", async () => {
-			await load(permissions, [
-				["A", "nul"],
-				["B", "fn"],
-				["C", "str"]
-			]);
-			await api.slothlet.api.reload("wn");
-			expect(ownership().getCurrentOwner("wn")?.moduleID).toBe("B");
-			await api.slothlet.api.remove("A");
-			expect(typeof api.wn).toBe("function");
-			expect(api.wn()).toBe("fn");
-		});
-	});
-
 	describe.each(PERMISSIONS)("a null first and a string merged second — permissions %s", (_label, permissions) => {
-		it.each(RELOADS("A"))("keeps the string reloaded %s", async (_how, reload) => {
+		it.each(RELOADS("A"))("keeps the null the key's leaf, and the freed leaf takes the string, reloaded %s", async (_how, reload) => {
 			await load(permissions, [
 				["A", "nul"],
 				["B", "str"]
 			]);
-			expect(api.wn).toBe("s");
+			expect(api.wn).toBe(null);
+			expect(ownership().getCurrentOwner("wn")?.moduleID).toBe("A");
 			await reload(api);
+			expect(api.wn).toBe(null);
+			expect(ownership().getCurrentOwner("wn")?.moduleID).toBe("A");
+			await api.slothlet.api.remove("A");
 			expect(api.wn).toBe("s");
+			expect(ownership().getCurrentOwner("wn")?.moduleID).toBe("B");
 		});
 	});
 
@@ -166,10 +156,9 @@ describe.each(CONFIGS)("a reload at a top-level key two modules merged at — $m
 	});
 
 	describe.each([
-		["an object", "obj", "fw"],
-		["a null", "nulw", "aw"],
-		["a namespace", "ns", "fw"]
-	])("a function merged over %s", (_kind, first, firstWriter) => {
+		["an object", "obj"],
+		["a namespace", "ns"]
+	])("a function merged over %s", (_kind, first) => {
 		it.each([
 			["by the key's path", (api) => api.slothlet.api.reload("wn")],
 			["by the id of the function's module", (api) => api.slothlet.api.reload("B")]
@@ -178,12 +167,30 @@ describe.each(CONFIGS)("a reload at a top-level key two modules merged at — $m
 				["A", first],
 				["B", "fn"]
 			]);
-			const before = { fn: await api.fw.write("m", 1), first: firstWriter === "aw" ? await api.aw.write("m", 1) : null };
+			const before = await api.fw.write("m", 1);
 			expect(ownership().getCurrentOwner("wn")?.moduleID).toBe("B");
 			await reload(api);
 			expect(ownership().getCurrentOwner("wn")?.moduleID).toBe("B");
-			expect(await api.fw.write("m", 1)).toBe(before.fn);
-			if (firstWriter === "aw") expect(await api.aw.write("m", 1)).toBe(before.first);
+			expect(await api.fw.write("m", 1)).toBe(before);
+		});
+	});
+
+	describe.each(RELOADS("B"))("a function merged over a null does not take the key, reloaded %s", (_how, reload) => {
+		it("leaves A's null the key's leaf and A the owner, at the add and after the reload", async () => {
+			await load(DENY, [
+				["A", "nulw"],
+				["B", "fn"]
+			]);
+			expect(api.wn).toBe(null);
+			expect(ownership().getCurrentOwner("wn")?.moduleID).toBe("A");
+			expect(
+				ownership()
+					.getPathHistory("wn")
+					.map((entry) => entry.moduleID)
+			).toEqual(["A", "B"]);
+			await reload(api);
+			expect(api.wn).toBe(null);
+			expect(ownership().getCurrentOwner("wn")?.moduleID).toBe("A");
 		});
 	});
 
