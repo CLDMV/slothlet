@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -601,11 +601,26 @@ export function runCopyCounts() {
  * stay apart.
  * @param {object|null|undefined} slothlet - The instance object.
  * @param {object|null|undefined} parentStore - The store the run is opened in.
+ * @param {boolean} full - Whether the run is opened with full isolation.
  * @returns {{from: {values: object|null}, parent: object|null, ns: object|null, values: object|null, work: number, done: boolean}|null} The
  *   record, or null when the instance hands out no copy token.
  * @internal
  */
-export function copyForRun(slothlet, parentStore) {
+export function copyForRun(slothlet, parentStore, full) {
+	const record = openRunCopy(slothlet, parentStore);
+	// A full-isolation run reads the removals made before it opened (see Slothlet#_removalHorizon).
+	if (record !== null && full) record.removalHorizon = slothlet._removalSeq;
+	return record;
+}
+
+/**
+ * The record {@link copyForRun} hands out, before what the run's isolation adds to it.
+ * @param {object|null|undefined} slothlet - The instance object.
+ * @param {object|null|undefined} parentStore - The store the run is opened in.
+ * @returns {object|null} The record.
+ * @private
+ */
+function openRunCopy(slothlet, parentStore) {
 	let parent = parentStore?.[RUN_COPY] ?? null;
 	// A store whose run's copy is torn down (code reached through the runtime `context` export) opens a run as the
 	// instance would.
