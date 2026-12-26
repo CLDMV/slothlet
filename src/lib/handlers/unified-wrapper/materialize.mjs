@@ -23,8 +23,10 @@
 
 import { util, EventEmitter } from "#helpers/platform";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
+
 import {
 	copyForComposition,
+	carryOver,
 	isCompositionLayer,
 	layerHeldKeys,
 	layerMethodOriginal,
@@ -45,6 +47,7 @@ import {
 	Map,
 	MapMethods,
 	mapEntriesToArray,
+	mapList,
 	Objects,
 	Reflect,
 	Set,
@@ -1494,24 +1497,35 @@ export function MaterializeLayer(Base) {
 			 * are untouched: the incoming impl's own members were already adopted into child wrappers, which the
 			 * caller merges separately.
 			 *
+			 * Under `merge-replace` over a member the host wrote, the host object's members carry onto the
+			 * incoming function, as `Object.defineProperty` would define them on it (#1732, #1852): they are
+			 * held in a composition layer over the function, which becomes the node's impl, so the module's
+			 * function and the host's object are never written. The caller passes the incoming member keys in,
+			 * because the adoption runs before the incoming children merge, and a carried key must not sit
+			 * under an incoming child of the same name.
+			 *
 			 * @param {*} impl - The incoming contribution's impl at this node.
 			 * @param {boolean} [replaceExisting=false] - True under `merge-replace`: the incoming function
 			 *   replaces an existing one.
+			 * @param {string[]|null} [incomingKeys=null] - The incoming member's keys, when the caller merges
+			 *   them right after (the `merge-replace` path); null when it does not.
 			 * @returns {boolean} True when the namespace took the function.
 			 * @private
 			 *
 			 * @example
 			 * existingWrapper.___adoptCallableImpl(nextWrapper.____slothletInternal.impl, collisionMode === "merge-replace");
 			 */
-			___adoptCallableImpl(impl, replaceExisting = false) {
+			___adoptCallableImpl(impl, replaceExisting = false, incomingKeys = null) {
 				const internal = this.____slothletInternal;
-				if (!UnifiedWrapper._isCallableImpl(impl) || impl === internal.impl) return false;
+				// `adoptedCallableFrom` joins the guard because the boundApi mirror re-runs every merge (#1159)
+				// and a restore may hand the same function back (#1796): the node must not lay a second layer.
+				if (!UnifiedWrapper._isCallableImpl(impl) || impl === internal.impl || impl === internal.adoptedCallableFrom) return false;
 				if (!replaceExisting && UnifiedWrapper._isCallableImpl(internal.impl)) return false;
 				// The module(s) that built this namespace record the wrapper itself as their value; pin that to the
 				// impl they actually supplied (their function, or their plain namespace), so removing the incoming
 				// module reverts to it.
 				this.____slothlet.handlers.ownership.pinLiveEntries(internal.apiPath, this, internal.impl, resolveWrapper);
-				internal.impl = implToAdopt(this, impl);
+				internal.impl = implToAdopt(this, this.___carriedImpl(impl, incomingKeys));
 				// The raw impl the namespace took, before any wrapping: a merge run over the same node a second
 				// time (the boundApi mirror re-runs every merge, #1159) recognizes the function it already
 				// adopted and must not treat the node as an untouched namespace the incoming slot replaces.
@@ -1522,6 +1536,71 @@ export function MaterializeLayer(Base) {
 				internal.isCallableLocked = true;
 				if (internal.proxyTraps !== null) this.___upgradeToCallableProxy();
 				return true;
+			}
+
+			/**
+			 * The impl a merge-replace adoption takes over a member the host wrote: the incoming function with
+			 * the host value's members carried onto it (#1732, #1852). The carry reads the host value's own
+			 * descriptors — a getter never runs while it composes — and holds them in a composition layer over
+			 * the incoming function, so the module's function and the host's object are never written. A key
+			 * the incoming side brings (its wrapper's children, its function's own enumerable members, the
+			 * members a composed default already holds) is not carried: the add's member wins. A key the
+			 * function holds non-configurable stays the function's own (Q1), and a function closed to new keys
+			 * carries nothing (Q2); in both the host's member stays hidden until the add is removed.
+			 *
+			 * When the node already carries (a second merge-replace over it), the members the layer holds carry
+			 * on, so the second function takes over the node's members as the first left them.
+			 *
+			 * @param {*} impl - The incoming contribution's impl at this node.
+			 * @param {string[]|null} incomingKeys - The incoming member's keys, or null when the caller merges
+			 *   none right after.
+			 * @returns {*} The impl to adopt.
+			 * @private
+			 *
+			 * @example
+			 * internal.impl = implToAdopt(this, this.___carriedImpl(impl, incomingKeys));
+			 */
+			___carriedImpl(impl, incomingKeys) {
+				if (incomingKeys === null) return impl;
+				const internal = this.____slothletInternal;
+				const prior = internal.impl;
+				if (internal.userAssigned !== true || typeof impl !== "function") return impl;
+				const composed = isCompositionLayer(impl);
+				const fn = composed ? layerUnderlying(impl) : impl;
+				// A function closed to new keys (frozen, sealed, non-extensible) takes none of the host's
+				// members: plain JS cannot define one on it (Q2). Its carry layer is still laid, empty, so
+				// the node's writes and a remove's restore land on the layer, and the host's members come
+				// back when the add is removed.
+				if (!Reflect.isExtensible(fn)) return carryOver(impl, [], { force: true });
+				// What the incoming side brings: the caller's keys, the members a composed default holds, and
+				// the function's own enumerable members. Only descriptors are read; no getter runs.
+				const brought = setFrom(incomingKeys);
+				for (let ofIndex = 0, ofList = Reflect.ownKeys(fn); ofIndex < ofList.length; ofIndex++) {
+					const descriptor = Reflect.getOwnPropertyDescriptor(fn, ofList[ofIndex]);
+					if (descriptor !== undefined && descriptor.enumerable) SetMethods.add(brought, ofList[ofIndex]);
+				}
+				if (composed)
+					for (let ofIndex = 0, ofList = layerHeldKeys(impl); ofIndex < ofList.length; ofIndex++) SetMethods.add(brought, ofList[ofIndex]);
+				// The carry's source: the members the node holds. Over a layer (a second merge-replace over a
+				// node that already carries) those are the layer's held members; over the host's plain object
+				// they are its own. Anything else (an array, a Proxy, a function the host wrote) carries nothing.
+				const sourceEntries = isCompositionLayer(prior)
+					? mapList(layerHeldKeys(prior), (key) => [key, Reflect.getOwnPropertyDescriptor(prior, key)])
+					: prior !== null && typeof prior === "object" && !Arrays.isArray(prior) && !util.types.isProxy(prior)
+						? mapList(Reflect.ownKeys(prior), (key) => [key, Reflect.getOwnPropertyDescriptor(prior, key)])
+						: null;
+				if (sourceEntries === null) return impl;
+				const entries = filterList(sourceEntries, (entry) => {
+					const key = entry[0];
+					const descriptor = entry[1];
+					if (descriptor === undefined) return false;
+					if (isFrameworkReservedKey(key) || SetMethods.has(brought, key)) return false;
+					// The function keeps a member it holds non-configurable; the host's member is hidden until
+					// the add is removed (Q1).
+					const own = Reflect.getOwnPropertyDescriptor(fn, key);
+					return !(own !== undefined && own.configurable === false);
+				});
+				return carryOver(impl, entries);
 			}
 
 			/**
@@ -3097,6 +3176,44 @@ export function MaterializeLayer(Base) {
 						// member, at the member's own place — unless a deletion came before it, when it waits
 						// for the loop to end and goes after every member. A waiting one stays where the write
 						// put it, so the define below sees the node it kept standing.
+						// A node a merge-replace carries the host's members on (#1732) no longer holds the
+						// host's value: the module's function took the slot. A reload re-applies the module's
+						// function and the carry runs again, as the branch below resets it (#1796).
+						const freshImpl = resolveWrapper(value) ?? value;
+						const childInternal = existingChildUA.____slothletInternal;
+						if (isCompositionLayer(childInternal.impl) && typeof freshImpl === "function") {
+							// The node resets to the prior holder's pinned value first, so the carry runs again
+							// from the host's object and nothing of the old layer — the writes made through the
+							// node included — leaks through (#1796). The adoption refuses when the same function
+							// comes back with nothing reset: the node keeps what it holds, as #329 preserves it.
+							const history = this.____slothlet.handlers.ownership?.getPathHistory(childInternal.apiPath) ?? [];
+							// The carry's source is the value the host's write pinned: the history's latest entry of the
+							// root module, which is the write's own even when the host wrote over a module's object
+							// (#1732). With no root module recorded, the history's first entry stands in.
+							const baseModuleID = this.____slothlet.baseModuleID ?? null;
+							let pinned;
+							for (let ofIndex = history.length - 1; ofIndex >= 0; ofIndex--) {
+								if (history[ofIndex].moduleID === baseModuleID) {
+									pinned = history[ofIndex].value;
+									break;
+								}
+							}
+							if (pinned === undefined && history.length > 0) pinned = history[0].value;
+							const hostValue = pinned === undefined ? undefined : (resolveWrapper(pinned)?.____slothletInternal?.impl ?? pinned);
+							if (hostValue != null && typeof hostValue === "object" && !Arrays.isArray(hostValue) && !util.types.isProxy(hostValue)) {
+								existingChildUA.___setImpl(hostValue, this.____slothletInternal.adoptOwner, true);
+								existingChildUA.___adoptCallableImpl(freshImpl, true, Objects.keys(freshImpl));
+								// The reset's set adopts the host value's members onto the node's shell, which the
+								// first add never does — there the host value was already the node's impl and its
+								// members stayed deferred. The shell must not answer for them beside the carry: a
+								// member the layer holds would read as the shell's accessor, not as the data member
+								// the host object holds (#1796).
+								const hostKeys = Objects.keys(hostValue);
+								for (let hostIndex = 0; hostIndex < hostKeys.length; hostIndex++) {
+									if (Objects.hasOwn(existingChildUA, hostKeys[hostIndex])) delete existingChildUA[hostKeys[hostIndex]];
+								}
+							}
+						}
 						if (userKeysAtAdopt !== null && SetMethods.has(userKeysAtAdopt, key)) {
 							const afterEveryMember =
 								this.____slothletInternal.writtenAfterDelete != null && SetMethods.has(this.____slothletInternal.writtenAfterDelete, key);
