@@ -1603,7 +1603,8 @@ const VIEW_RECORDERS = new WeakMap();
 /**
  * Each view → how a run opened in its run makes a change through it, `change(op, prop, payload)`, and whether its run holds a
  * member fixed, `fixes(prop)`, which the view's own descriptor cannot say: a proxy reports a member fixed only when its target is.
- * @type {WeakMap<object, {change: Function, fixes: Function}>}
+ * `holder(prop)` is the node whose value shows a member no run's record holds.
+ * @type {WeakMap<object, {change: Function, fixes: Function, holder: Function}>}
  * @private
  */
 const VIEW_CHANGES = new WeakMap();
@@ -6841,6 +6842,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			});
 		};
 		/**
+		 * The node whose value shows a member through this view: null when a run holds the member in its record, this one or
+		 * one it was opened in, else the node the view, or the outermost view it reads through, reads.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {object|Function|null|undefined} The node.
+		 */
+		const holderOf = (prop) => {
+			if (viewForked()) return current();
+			if (own(prop) !== undefined) return null;
+			const outer = WeakMapMethods.get(VIEW_CHANGES, real);
+			return outer === undefined ? real : readThroughOuter(() => outer.holder(prop));
+		};
+		/**
 		 * A member the view shows, as the run's record keeps it: an accessor the node's value holds itself is described with
 		 * halves that act on the node, so the record takes the value's own ones, run as the node's module on what they are
 		 * called on.
@@ -6849,7 +6862,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {object|undefined|null} The descriptor to keep.
 		 */
 		const withOwnHalves = (prop, shown) => {
-			const wrapper = shown === undefined || shown === null || "value" in shown || atInstanceRoot ? null : nodeWrapperOf(real);
+			const node = shown === undefined || shown === null || "value" in shown || atInstanceRoot ? null : holderOf(prop);
+			const wrapper = node === null || node === undefined ? null : nodeWrapperOf(node);
 			if (wrapper === null || Reflect.getOwnPropertyDescriptor(wrapper, prop) !== undefined) return shown;
 			const impl = wrapper.____slothletInternal.impl;
 			if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return shown;
@@ -7021,15 +7035,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// a run opened in this one hands on was decided by that run's own view.
 			const held = delegatedRunSink === null ? heldNow(prop) : undefined;
 			if (held !== undefined && held !== null && !takes(held, op, payload)) return instanceMade ? false : refused(prop);
-			// For a run opened in another, what it holds is what its view shows: nothing is left to read below.
-			let before =
-				delegatedRunSink === null && !forked() && WeakMapMethods.has(VIEW_CHANGES, real) ? { member: held ?? undefined } : undefined;
+			let before;
 			/**
 			 * The member as the change finds it, read once: what the run holds of it, else what the view shows (what the run
 			 * reads, not what the instance holds now).
 			 * @returns {object|undefined} The descriptor.
 			 */
-			const found = () => (before ??= { member: (held === undefined ? withOwnHalves(prop, shownBefore(prop)) : held) ?? undefined }).member;
+			const found = () => (before ??= { member: withOwnHalves(prop, held === undefined ? shownBefore(prop) : held) ?? undefined }).member;
 			/**
 			 * Whether a write makes the member: neither the run nor the loaded node, now or as of the run's start, holds one,
 			 * so it takes the shape a written member has and the view is not read for it.
@@ -8978,6 +8990,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		WeakMapMethods.set(VIEW_CHANGES, view, {
 			__proto__: null,
 			change,
+			holder: holderOf,
 			fixes: (prop) => {
 				const held = heldNow(prop);
 				return held !== undefined && held !== null && !held.configurable;
