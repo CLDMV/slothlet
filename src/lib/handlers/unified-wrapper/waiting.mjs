@@ -96,6 +96,7 @@ let trustedRootOwn,
 	unwrapSelfView,
 	assertOwnedWriteAt,
 	takeRunWrite,
+	pendingRunWriteRecord,
 	runningRecord,
 	checkpointHandout,
 	STAND_INS,
@@ -772,6 +773,7 @@ export function WaitingLayer(Base) {
 					checkpointHandout = methods.checkpoint.handout;
 					runningRecord = methods.run.runningRecord;
 					takeRunWrite = methods.run.takeRunWrite;
+					pendingRunWriteRecord = methods.run.pendingRunWriteRecord;
 					hasOwn = methods.has.own;
 					PINNED_CODE_MEMBERS = methods.views.PINNED_CODE_MEMBERS;
 					capturedView = methods.captured.view;
@@ -1024,10 +1026,17 @@ export function WaitingLayer(Base) {
 				const changeThroughStandIn = (op, prop, payload) => {
 					assertChange(prop);
 					// A full-isolation run's `self` changing a node that has not loaded yet (see runWrite): checked as above,
-					// and kept in the run's own record instead of being made on the node as it loads.
+					// and kept in the run's own record instead of being made on the node as it loads. A set the run's own
+					// record refuses (#1493) is refused here as the loaded node's set trap refuses it: a member the record
+					// holds read-only, or as an accessor with no setter, takes no write. A symbol member is decided the
+					// same way a string one is (#1601).
+					const recordWritable = op === "set" ? pendingRunWriteRecord(wrapper, prop) : undefined;
 					const runSink = takeRunWrite(wrapper, op === "setPrototypeOf" ? null : prop);
 					if (runSink !== null) {
-						if (op === "set") return runSink({ op: "set", value: unwrapSelfView(payload) });
+						if (op === "set") {
+							if (recordWritable === false) return false;
+							return runSink({ op: "set", value: unwrapSelfView(payload) });
+						}
 						if (op === "defineProperty") return runSink({ op: "define", descriptor: payload });
 						if (op === "deleteProperty") return runSink({ op: "delete" });
 						return runSink({ op: "prototype", prototype: payload });

@@ -86,6 +86,7 @@ let trustedRootOwn,
 	selfRootView,
 	rootViewWriter,
 	takeRunWrite,
+	pendingRunWriteRecord,
 	hostOnInstance,
 	hostChange,
 	hostFront,
@@ -1204,9 +1205,29 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		if (node !== null) descriptor = { __proto__: null, ...descriptor, value: node };
 		stored = descriptor.value;
 	}
-	// 5. A full-isolation run's `self` keeps what it changes on the root in its own record (see runWrite).
+	// 5. A full-isolation run's `self` keeps what it changes on the root in its own record (see runWrite). For an
+	// assignment the record's decision is read before the pending write is taken: takeRunWrite clears the pending,
+	// so reading it after would answer undefined for every write (#1601). A member the record holds read-only, or
+	// as an accessor with no setter, takes no write; one it holds writable takes it whatever the root holds; and
+	// for a member the record has nothing for, the root decides as it does outside a run. A definition is judged by
+	// what the member can take, not by its writability, as a definition on a plain object is — the checks above
+	// answer it, and the record keeps what they let through.
+	const recordWritable = op === "set" ? pendingRunWriteRecord(slothlet.boundApi, prop) : undefined;
 	const runSink = takeRunWrite(slothlet.boundApi, prop);
-	if (runSink !== null) return runSink(op === "set" ? { op: "set", value: stored } : { op: "define", descriptor });
+	if (runSink !== null) {
+		if (op === "set") {
+			if (recordWritable === false) return false;
+			if (recordWritable !== true) {
+				const apiObject = slothlet.api;
+				const held = apiObject == null ? undefined : Reflect.getOwnPropertyDescriptor(apiObject, prop);
+				const refused =
+					(held !== undefined && ("value" in held ? !held.writable : held.set === undefined)) ||
+					(held === undefined && apiObject != null && !Reflect.isExtensible(apiObject) && !Objects.hasOwn(apiObject, prop));
+				if (refused) return false;
+			}
+		}
+		return runSink(op === "set" ? { op: "set", value: stored } : { op: "define", descriptor });
+	}
 	const own = isOwnRootWrite(slothlet);
 	const apiManager = slothlet.handlers.apiManager;
 	const named = typeof prop === "string" && !SetMethods.has(SELF_FRAMEWORK_ROOTS, prop);
@@ -1920,6 +1941,7 @@ export function RootLayer(Base) {
 					pinnedCodeMember = methods.rules.pinnedCodeMember;
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
 					takeRunWrite = methods.run.takeRunWrite;
+					pendingRunWriteRecord = methods.run.pendingRunWriteRecord;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
 					hostFront = methods.run.hostFront;
