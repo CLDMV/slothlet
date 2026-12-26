@@ -103,6 +103,17 @@ export function bindNodeResolver(resolve: (arg0: any) => (object | null)): void;
  */
 export function frontedNodeOf(impl: any): object | null;
 /**
+ * The node a closing made on a node is judged by: the node itself, or for an alias the node it stands for, however many
+ * aliases lie between.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {object} The wrapper of the node stood for.
+ * @package
+ *
+ * @example
+ * nodeStoodFor(aliasWrapper) === mathWrapper; // api.ns = api.math
+ */
+export function nodeStoodFor(wrapper: object): object;
+/**
  * Put an impl on a node together with what says whether the api was handed it: the record and the impl it is held as are
  * written as a pair, never one alone (#1464). A value put with no record (module content) ends the node's hold of a
  * handed value. A node stored on another is no value of its own: it gets no record, and is judged as the node it is
