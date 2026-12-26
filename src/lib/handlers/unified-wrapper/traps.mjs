@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-25T21:14:04-08:00 (1798262044)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,7 +21,7 @@
  * @internal
  */
 
-import { refuseStructureClose, refusesStructureClose, closeKindIsStructure, handedNow, isFixedDefinition } from "#helpers/structure-close";
+import { handedNow, isFixedDefinition } from "#helpers/structure-close";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
@@ -311,6 +311,7 @@ let reservedKeysOwn,
 	SERIALIZERS,
 	FRAMEWORK_SERIALIZERS,
 	enforcePermission,
+	refuseNodeStructureClose,
 	nodeInCycle,
 	capturedReader,
 	readAsReader,
@@ -1829,6 +1830,7 @@ export function TrapsLayer(Base) {
 					reportsWritable = methods.nodes.reportsWritable;
 					valueOfFor = methods.nodes.valueOfFor;
 					enforcePermission = methods.rules.enforcePermission;
+					refuseNodeStructureClose = methods.rules.refuseNodeStructureClose;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					NO_STORED_VALUE = methods.rules.NO_STORED_VALUE;
 					rulesShared = methods.rules.rulesShared;
@@ -5948,9 +5950,9 @@ export function TrapsLayer(Base) {
 							if (absorbed !== undefined) return absorbed;
 							// Absorbed before the structure check: a name that never becomes a member closes nothing. The kind
 							// is the one on the path's ownership entries (#1464).
-							if (fixes && !MapMethods.has(FRAMEWORK_WRITES, wrapper) && closeKindIsStructure(wrapper.____slothlet, wrapper))
-								refuseStructureClose(
-									wrapper.____slothlet,
+							if (fixes)
+								refuseNodeStructureClose(
+									wrapper,
 									"STRUCTURE_CLOSE_WHERE_DEFINE_NODE",
 									`${wrapper.____slothletInternal.apiPath}.${String(prop)}`
 								);
@@ -6225,19 +6227,10 @@ export function TrapsLayer(Base) {
 							if (!closed) return false;
 							return sealShell(target);
 						}
-						// Sealing reads the node's members to fix them on its shell, and every read is held to the reader's
-						// access as a call of the node is: a caller those reads refuse meets that refusal, not the structure
-						// answer, which comes after (#1464 — the permission check first, as the write check above is). A write
-						// the framework makes is not a reader's: the api adopting a frozen source's integrity arrives here
-						// through a reference kept from before a settle, whose caller the forwarding clears, and the reads it
-						// seals with are the build's own.
-						if (refusesStructureClose(wrapper.____slothlet) && !MapMethods.has(FRAMEWORK_WRITES, wrapper))
-							enforcePermission(wrapper, [], false);
 						// Closing api structure is refused, once the fronted node's own answers had their say and this node
 						// closes only itself: a refused close leaves the node as it was (#1259). The kind is the one on the path's
-						// ownership entries (#1464).
-						if (!MapMethods.has(FRAMEWORK_WRITES, wrapper) && closeKindIsStructure(wrapper.____slothlet, wrapper))
-							refuseStructureClose(wrapper.____slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_NODE", wrapper.____slothletInternal.apiPath);
+						// ownership entries, and the permission refusal comes before the structure one (#1464).
+						refuseNodeStructureClose(wrapper, "STRUCTURE_CLOSE_WHERE_CLOSING_NODE", wrapper.____slothletInternal.apiPath);
 						// A node fronting a module's own object closes that object too, as closing the object does (#757): the
 						// object refusing it refuses it here, before the node changes. Composing never changes a module's value, and
 						// neither does a node of a run's own tree, which shares the module's values with the instance: it closes itself.
