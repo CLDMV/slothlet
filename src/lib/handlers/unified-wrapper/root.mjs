@@ -1497,7 +1497,7 @@ function rootListing(slothlet, target, keys) {
 			continue;
 		}
 		const fixed = Reflect.getOwnPropertyDescriptor(target, key);
-		if ((fixed && !fixed.configurable) || !isReadRedacted(gate, key, null, null, true)) listPush(listed, key);
+		if ((fixed && !fixed.configurable) || !isReadRedacted(gate, key, null, null, { __proto__: null, listing: true })) listPush(listed, key);
 	}
 	return listed;
 }

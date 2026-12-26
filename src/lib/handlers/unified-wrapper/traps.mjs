@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-25T19:22:34-08:00 (1798255354)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -264,6 +264,7 @@ let reservedKeysOwn,
 	beginAccess,
 	endAccess,
 	enforceRead,
+	wayRoundMember,
 	WRAPPER_ANSWERED_PROPS,
 	GET_TRAP_ALLOWED_INTERNALS,
 	valueHoldsName,
@@ -1837,6 +1838,7 @@ export function TrapsLayer(Base) {
 					canDefine = methods.rules.canDefine;
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceRead = methods.rules.enforceRead;
+					wayRoundMember = methods.wayRound.member;
 					fixedDescriptor = methods.rules.fixedDescriptor;
 					hasOwnMember = methods.has.ownMember;
 					memberHoldsCode = methods.rules.memberHoldsCode;
@@ -2108,6 +2110,8 @@ export function TrapsLayer(Base) {
 							}
 							const fixedValue = target[prop];
 							wrapper.___gateFixedValue(prop, fixedValue, kept);
+							const fixedNode = resolveWrapper(fixedValue);
+							if (fixedNode !== null) wayRoundMember(wrapper, prop, fixedNode, fixedValue, undefined, kept, access, true);
 							return fixedValue;
 						}
 					}
@@ -2784,7 +2788,7 @@ export function TrapsLayer(Base) {
 						// For objects and functions, return the proxy as-is.
 						// A raw cached built-in (Buffer/Map/Date/…) is gated; child wrappers are not.
 						enforceReadGate(wrapper, prop, cached, kept, access);
-						return cached;
+						return _cachedWrapper ? wayRoundMember(wrapper, prop, _cachedWrapper, cached, undefined, kept, access) : cached;
 					}
 
 					// CRITICAL: Check if ____impl is already set (matches v2's state.materialized check)
@@ -2871,7 +2875,7 @@ export function TrapsLayer(Base) {
 								}
 							}
 							enforceReadGate(wrapper, prop, cached, kept, access);
-							return cached;
+							return _cachedWrapper4 ? wayRoundMember(wrapper, prop, _cachedWrapper4, cached, undefined, kept, access) : cached;
 						}
 					}
 
@@ -3058,7 +3062,7 @@ export function TrapsLayer(Base) {
 					// A function member that is this node's own function, or an ancestor's, is that node, as in plain JS: it closes
 					// the cycle where a new node below would open another level on every read.
 					const cycle = nodeInCycle(wrapper, value);
-					if (cycle !== null) return cycle.___createProxy();
+					if (cycle !== null) return wayRoundMember(wrapper, prop, cycle, cycle.___createProxy(), undefined, kept, access);
 
 					// An inherited member read before with the same value is the node made for it then (#913).
 					if (isInherited) {
@@ -4082,6 +4086,10 @@ export function TrapsLayer(Base) {
 						if (sealed && prop === "length" && Arrays.isArray(wrapper.____slothletInternal.impl) && sealed.writable) {
 							return { __proto__: null, ...sealed, value: wrapper.____slothletInternal.impl.length };
 						}
+						if (!engineCheck && !asHeld && redact && sealed && "value" in sealed && !sealed.writable && !sealed.configurable) {
+							const fixedNode = resolveWrapper(sealed.value);
+							if (fixedNode !== null) wayRoundMember(wrapper, prop, fixedNode, sealed.value, undefined, kept, access, true);
+						}
 						return engineCheck ? sealed : fixedDescriptor(wrapper, prop, sealed, asHeld, kept);
 					}
 
@@ -4298,7 +4306,12 @@ export function TrapsLayer(Base) {
 							return {
 								__proto__: null,
 								...described,
-								value: heldNode && heldNode.___holdsValue() ? heldNode.___heldValue() : described.value,
+								value:
+									heldNode && heldNode.___holdsValue()
+										? heldNode.___heldValue()
+										: heldNode && redact && !asHeld && !engineCheck
+											? wayRoundMember(wrapper, prop, heldNode, described.value, undefined, kept, access)
+											: described.value,
 								writable: reportsWritable(wrapper, prop)
 							};
 						}
@@ -4415,7 +4428,11 @@ export function TrapsLayer(Base) {
 						}
 						// A member that is the node's own function, or an ancestor's, is described holding that node, as reading it gives.
 						const cycle = implDescriptor && "value" in implDescriptor ? nodeInCycle(wrapper, implDescriptor.value) : null;
-						if (cycle !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: cycle.___createProxy() });
+						if (cycle !== null) {
+							const back = cycle.___createProxy();
+							const value = redact && !asHeld && !engineCheck ? wayRoundMember(wrapper, prop, cycle, back, undefined, kept, access) : back;
+							return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value });
+						}
 						if (implDescriptor !== null) return virtualizeDescriptor(describeImplMember(wrapper, implDescriptor));
 					}
 
@@ -4667,7 +4684,7 @@ export function TrapsLayer(Base) {
 						for (const key of setValues(keys)) {
 							const targetDesc = Objects.getOwnPropertyDescriptor(target, key);
 							if (targetDesc && !targetDesc.configurable) continue;
-							if (isReadRedacted(wrapper, key, kept, access, true)) SetMethods.delete(keys, key);
+							if (isReadRedacted(wrapper, key, kept, access, { __proto__: null, listing: true })) SetMethods.delete(keys, key);
 						}
 					}
 

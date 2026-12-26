@@ -53,6 +53,7 @@ import {
 	mapList,
 	MapMethods,
 	mapValues,
+	mapValuesToArray,
 	NativeProxy,
 	Numbers,
 	Objects,
@@ -61,6 +62,7 @@ import {
 	Promises,
 	Reflect,
 	RegExpMethods,
+	regExpReplace,
 	Set,
 	setFrom,
 	SetMethods,
@@ -70,6 +72,7 @@ import {
 	String,
 	StringMethods,
 	Symbol,
+	textReplace,
 	WeakMap,
 	WeakMapMethods
 } from "#helpers/intrinsics";
@@ -422,6 +425,17 @@ const PREFIX_CACHE_LIMIT = 1024;
 const SEGMENT_MATCHERS = new Map();
 
 /**
+ * Whether two source files are one known file: a module's own file reads and calls what is its own.
+ * @param {string|null} a - A source file.
+ * @param {string|null} b - Another.
+ * @returns {boolean} Whether they are.
+ * @private
+ */
+function runtime_sameFile(a, b) {
+	return Boolean(a && b && a === b);
+}
+
+/**
  * Whether one segment of a write pattern matches a path segment.
  * @param {string} segment - The pattern's segment (`*`, `?`, `!(a|b)` and literals).
  * @param {string} name - The path's segment.
@@ -495,6 +509,65 @@ function runtime_patternCovers(pattern, target, compiled) {
 		for (let length = 1; length < target.length; length++) if (above(ArrayMethods.join(copyList(target, 0, length), "."))) return true;
 	}
 	return false;
+}
+
+/**
+ * A member name no rule names: what stands for any other member when what the rules say beneath a path is told apart.
+ * @type {string}
+ * @private
+ */
+const OTHER_NAME = "\u0000member";
+
+/**
+ * A rule's path pattern as the paths beneath a point are told apart by: its alternatives' segments. An exact deny of a
+ * read covers what the member holds, as `member.**` does. What `!pattern` matches differs only where `pattern` does.
+ * @param {string} pattern - The pattern.
+ * @param {boolean} covering - Whether it covers what lies beneath the path it names.
+ * @returns {string[][]} The segments of each alternative.
+ * @private
+ */
+function runtime_patternAlternatives(pattern, covering) {
+	while (StringMethods.startsWith(pattern, "!") && !StringMethods.startsWith(pattern, "!(")) pattern = StringMethods.slice(pattern, 1);
+	return mapList(expandBraces(covering ? `${pattern}.**` : pattern), (alternative) => splitText(alternative, "."));
+}
+
+/**
+ * What is left of a pattern once it matched a run of segments: the rests that can still match what follows, an empty one
+ * for a path matched whole. Two paths a pattern leaves the same rests are matched alike with anything added to both.
+ * @param {Array<string[]>} rests - What was left before.
+ * @param {string} name - The next segment of the path.
+ * @returns {Array<string[]>} What is left after it.
+ * @private
+ */
+function runtime_patternAfter(rests, name) {
+	const left = [];
+	for (let index = 0; index < rests.length; index++) {
+		for (let rest = rests[index]; rest.length !== 0; rest = copyList(rest, 1)) {
+			const segment = rest[0];
+			const wild = StringMethods.indexOf(segment, "**");
+			if (segment === "**") listPush(left, rest);
+			else if (wild !== -1) {
+				// `ab**cd` runs over any number of segments: the first begins with `ab`, the last ends in `cd`.
+				if (runtime_segmentMatches(`${StringMethods.slice(segment, 0, wild)}*`, name))
+					listPush(left, concatLists([`**${StringMethods.slice(segment, wild + 2)}`], copyList(rest, 1)));
+				if (runtime_segmentMatches(textReplace(segment, "**", "*"), name)) listPush(left, copyList(rest, 1));
+			} else if (runtime_segmentMatches(segment, name)) listPush(left, copyList(rest, 1));
+			if (segment !== "**") break;
+		}
+	}
+	return left;
+}
+
+/**
+ * The rests a pattern is left with, as one text: equal texts match alike from there on. A pattern matched to its end is
+ * told from one that matches nothing.
+ * @param {Array<string[]>} rests - The rests.
+ * @returns {string} The text.
+ * @private
+ */
+function runtime_restsKey(rests) {
+	const texts = setToArray(setFrom(mapList(rests, (rest) => (rest.length === 0 ? "." : ArrayMethods.join(rest, ".")))));
+	return ArrayMethods.join(ArrayMethods.sort(texts), "|");
 }
 
 /**
@@ -824,6 +897,9 @@ export class PermissionManager extends ComponentBase {
 	 * @private
 	 */
 	#exactDenyPrefixes = new Map();
+
+	/** Per pair of paths to one object, where the rules can tell them apart (see `#wayRoundPlan`): rule facts, no caller. @type {Map<string, object[]>} @private */
+	#wayRoundCache = new Map();
 
 	/**
 	 * Whether who calls a target can matter to a rule, by target path (see {@link PermissionManager#callerMatters}). Cleared with the
@@ -2975,6 +3051,161 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
+	 * Where the rules can answer differently for one object reached at two paths: every kind of member beneath them that
+	 * some rule matches at one path and not at the other, with the rules matching it at each, the deciding one first. A
+	 * rule that matches the same of what lies beneath both (`things.**`, or a name found nowhere) can't tell them apart,
+	 * so it adds none. Read from the rule set alone: no caller, no condition and no node takes part, so it is kept until
+	 * the rules change.
+	 *
+	 * @param {string} own - The object's own path.
+	 * @param {string} walked - The path it was reached at.
+	 * @returns {Array<{write: boolean, beneath: string, own: object[], walked: object[]}>} The kinds of member; empty when
+	 *   the rules can't tell the paths apart.
+	 * @private
+	 */
+	#wayRoundPlan(own, walked) {
+		const key = `${own}\u0000${walked}`;
+		const known = MapMethods.get(this.#wayRoundCache, key);
+		if (known !== undefined) return known;
+		const plan = [];
+		const at = (path, beneath) => ArrayMethods.join(filterList([path, beneath], Boolean), ".");
+		const follow = (rests, path) => ArrayMethods.reduce(filterList(splitText(path, "."), Boolean), runtime_patternAfter, rests);
+		const explore = (write, rules) => {
+			const start = [];
+			// A rule the walks leave with the same rests answers alike at both paths for good: what is left advances by the
+			// same names from equal rests, so it stays equal, and it can never tell the paths apart or make a plan entry. Its
+			// rests still name what to walk beneath, taken once from what they start with; it takes no part in the states, so
+			// any number of such rules costs none of the search.
+			const alike = [];
+			for (let i = 0; i < rules.length; i++) {
+				const { pathPattern, effect } = rules[i];
+				const pattern = write ? rules[i].writePathPattern : pathPattern;
+				const covering = !write && effect === "deny" && RegExpMethods.exec(/[*?{!]/, pattern) === null;
+				const rests = runtime_patternAlternatives(pattern, covering);
+				const here = follow(rests, own);
+				const there = follow(rests, walked);
+				if (runtime_restsKey(here) === runtime_restsKey(there)) {
+					if (here.length !== 0) listPush(alike, here);
+					continue;
+				}
+				listPush(start, { rule: i, own: here, walked: there });
+			}
+			// The member itself is no data and is only passed through: a deny naming it makes it another value than the object,
+			// whatever the object's own path says.
+			const itself = write ? [] : this.#rulesAt(null, walked, "read");
+			if (ArrayMethods.some(itself, (rule) => rule.effect === "deny")) listPush(plan, { write, beneath: "", own: [], walked: itself });
+			const seen = new Set();
+			const queue = [{ beneath: "", states: start }];
+			for (let q = 0; q < queue.length; q++) {
+				const { beneath } = queue[q];
+				const states = filterList(queue[q].states, (state) => state.own.length !== 0 || state.walked.length !== 0);
+				const keys = mapList(states, (state) => [runtime_restsKey(state.own), runtime_restsKey(state.walked)]);
+				if (!ArrayMethods.some(keys, (pair) => pair[0] !== pair[1])) continue;
+				const id = ArrayMethods.join(
+					mapList(states, (state, index) => `${state.rule}:${keys[index][0]}>${keys[index][1]}`),
+					"\u0000"
+				);
+				if (SetMethods.has(seen, id)) continue;
+				SetMethods.add(seen, id);
+				const whole = (rests) => ArrayMethods.some(rests, (rest) => ArrayMethods.every(rest, (segment) => segment === "**"));
+				if ((write || beneath !== "") && ArrayMethods.some(states, (state) => whole(state.own) !== whole(state.walked)))
+					listPush(plan, {
+						write,
+						beneath,
+						own: this.#rulesAt(null, at(own, beneath), write ? "write" : "read"),
+						walked: this.#rulesAt(null, at(walked, beneath), write ? "write" : "read")
+					});
+				const names = setFrom([OTHER_NAME]);
+				for (let a = 0; a < alike.length; a++)
+					for (let r = 0; r < alike[a].length; r++) {
+						if (alike[a][r] === "**") continue;
+						const named = regExpReplace(/!\([^()]*\)/g, alike[a][r], OTHER_NAME);
+						SetMethods.add(names, regExpReplace(/\*+|\?/g, named, "\u0000"));
+						break;
+					}
+				for (let i = 0; i < states.length; i++)
+					for (let k = 0, rests = concatLists(states[i].own, states[i].walked); k < rests.length; k++)
+						for (let r = 0; r < rests[k].length; r++) {
+							if (rests[k][r] === "**") continue;
+							// A glob stands for a name it matches, and `!(…)` for one it doesn't leave out.
+							const named = regExpReplace(/!\([^()]*\)/g, rests[k][r], OTHER_NAME);
+							SetMethods.add(names, regExpReplace(/\*+|\?/g, named, "\u0000"));
+							break;
+						}
+				for (let n = 0, list = setToArray(names); n < list.length; n++)
+					listPush(queue, {
+						beneath: at(beneath, list[n]),
+						states: mapList(states, (state) => ({
+							rule: state.rule,
+							own: runtime_patternAfter(state.own, list[n]),
+							walked: runtime_patternAfter(state.walked, list[n])
+						}))
+					});
+			}
+		};
+		if (this.isReadGatingEnabled())
+			explore(
+				false,
+				filterList(mapValuesToArray(this.#callRules), (entry) => this.#takesPart(entry, "read"))
+			);
+		explore(
+			true,
+			filterList(mapValuesToArray(this.#writeRules), (entry) => !SetMethods.has(this.#nodeKeyRuleIds, entry.id))
+		);
+		if (MapMethods.size(this.#wayRoundCache) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#wayRoundCache);
+		MapMethods.set(this.#wayRoundCache, key, plan);
+		return plan;
+	}
+
+	/**
+	 * Whether the rules can tell one object reached at two paths apart for anyone (see {@link #wayRoundPlan}).
+	 *
+	 * @param {string} own - The object's own path.
+	 * @param {string} walked - The path it was reached at.
+	 * @returns {boolean} True when some rule does.
+	 */
+	tellsWayRound(own, walked) {
+		return this.#enabled && this.#wayRoundPlan(own, walked).length !== 0;
+	}
+
+	/**
+	 * What a member that leads back to an object is to one reader: whether a rule refuses it the member itself, or
+	 * something beneath it that is allowed at the object's own path. Decided for the read being made, by the ranking and
+	 * the conditions of the read gate itself, and kept nowhere. The policy alone names no member, so it makes none another
+	 * value.
+	 *
+	 * A member the object holds fixed can only be handed out as it is or refused, so only what is read beneath it counts: it
+	 * is passed through in any case, and a write rule refuses no read.
+	 *
+	 * @param {{path: string, file: string|null}} caller - The reader.
+	 * @param {string|null} file - The object's source file.
+	 * @param {string} own - The object's own path.
+	 * @param {string} walked - The path it was reached at.
+	 * @param {object} read - The read.
+	 * @param {function(string): boolean} read.dataMember - Whether a path is an object member of a module's data.
+	 * @param {object|null} read.context - The context it is made in.
+	 * @param {boolean} read.fixed - Whether the object holds the member fixed.
+	 * @returns {boolean} True when a rule does.
+	 */
+	wayRoundRefuses(caller, file, own, walked, { dataMember, context, fixed }) {
+		if (!this.#enabled || runtime_sameFile(caller.file, file)) return false;
+		const decides = (rule) =>
+			this.#getCompiledPattern(rule.caller)(caller.path) &&
+			(rule.above == null || dataMember(rule.above)) &&
+			this.#conditionMatches(rule, context, null);
+		return ArrayMethods.some(this.#wayRoundPlan(own, walked), ({ write, beneath, own: here, walked: there }) => {
+			if (fixed && (write || beneath === "")) return false;
+			if (ArrayMethods.find(there, decides)?.effect !== "deny") return false;
+			const rule = ArrayMethods.find(here, decides);
+			if (rule !== undefined) return rule.effect === "allow";
+			// With no rule deciding, a write is left to who owns the object, and a read to the policy and the owner grant. The
+			// member itself is held against no other path.
+			if (write || beneath === "" || this.#defaultPolicy === "allow") return true;
+			return this.#owner && this.#sharedOwner(caller.path, `${own}.${beneath}`) !== null;
+		});
+	}
+
+	/**
 	 * Whether any rule, for any caller, could refuse an unread getter's answer (#1606), read from the rule set alone:
 	 * a deny `policy`, or a deny or conditional rule whose target pattern reaches some path. The cheap first question
 	 * of a resolution: no rule of the kind means no getter of any module is ever run for one, and the caller is never
@@ -4177,7 +4408,7 @@ export class PermissionManager extends ComponentBase {
 		if (privacy !== null) return privacy;
 
 		// Self-call bypass: same source file always allowed. A private target never gets here: privacy decided it.
-		if (callerFilePath && targetFilePath && callerFilePath === targetFilePath) {
+		if (runtime_sameFile(callerFilePath, targetFilePath)) {
 			return {
 				allowed: true,
 				event: "permission:self-bypass",
@@ -4540,31 +4771,8 @@ export class PermissionManager extends ComponentBase {
 	 * @private
 	 */
 	#evaluate(callerPath, targetPath, runtimeContext = null, callMeta, inherited = NO_PREFIXES, operation = "call") {
-		// Collect all path-matching rules
-		const matches = [];
-		const reading = operation === "read";
-
-		for (const entry of mapValues(this.#callRules)) {
-			// Only the rules whose level covers the operation decide it: a hook-target rule (pattern:type) gates
-			// interception and covers neither, so it is skipped here. So is the built-in reach default (see
-			// placeModuleRule), which decides only what rules module code may add, never the call to `addRule` itself.
-			// Rules that gate writes alone are kept apart and never scanned here.
-			if (!(reading ? entry.read : entry.call) || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
-			const callerMatcher = this.#getCompiledPattern(entry.caller);
-			const targetMatcher = this.#getCompiledPattern(entry.pathPattern);
-
-			if (callerMatcher(callerPath) && targetMatcher(targetPath)) {
-				listPush(matches, entry);
-			} else if (
-				inherited.length !== 0 &&
-				entry.effect === "deny" &&
-				ArrayMethods.includes(inherited, entry.pathPattern) &&
-				callerMatcher(callerPath)
-			) {
-				// A deny naming an object member exactly covers what the member holds, ranked as a rule on `member.**`.
-				listPush(matches, { ...entry, pathPattern: `${entry.pathPattern}.**`, coveredBy: entry });
-			}
-		}
+		// Every rule that matches, the one that decides first.
+		const matches = this.#rulesAt(callerPath, targetPath, operation, inherited);
 
 		// Track whether any path-matching rule has a condition (used for cache safety). A `requires` rule
 		// counts too (#459): its verdict depends on principal state, which changes without a rule change.
@@ -4589,13 +4797,6 @@ export class PermissionManager extends ComponentBase {
 			};
 		}
 
-		// Most-specific-wins (primary: kind, then literal segments). Equal specificity → higher precedence layer wins
-		// (runtime > instance > manifest > builtin); within a layer → last-registered wins.
-		this.#sortBySpecificity(
-			conditioned,
-			(entry) => this.#computeSpecificity(entry, callerPath, targetPath),
-			(entry) => this.#literalSegments(entry.caller) + this.#literalSegments(entry.pathPattern)
-		);
 		const winner = conditioned[0];
 		const allowed = winner.effect === "allow";
 
@@ -4610,6 +4811,54 @@ export class PermissionManager extends ComponentBase {
 			},
 			hasConditionalRules
 		};
+	}
+
+	/**
+	 * Whether a rule takes part in deciding a call or a read. A hook-target rule (pattern:type) gates interception and
+	 * covers neither. The built-in reach default (see placeModuleRule) decides only what rules module code may add, never
+	 * the call to `addRule` itself.
+	 *
+	 * @param {object} entry - The rule.
+	 * @param {"call"|"read"} operation - The operation.
+	 * @returns {boolean} Whether it does.
+	 * @private
+	 */
+	#takesPart(entry, operation) {
+		return (operation === "read" ? entry.read : entry.call) && entry.id !== this.#reachRuleId && entry.id !== this.#globalMetadataRuleId;
+	}
+
+	/**
+	 * The rules matching a caller and a target, ranked: the one that decides first. Most-specific-wins (primary: kind, then
+	 * literal segments). Equal specificity → higher precedence layer wins (runtime > instance > manifest > builtin);
+	 * within a layer → last-registered wins. Conditions are left to whoever decides.
+	 *
+	 * @param {string|null} callerPath - The caller, or null for the rules of every caller.
+	 * @param {string} targetPath - The target.
+	 * @param {"call"|"read"|"write"} operation - The operation decided.
+	 * @param {string[]|null} [inherited=null] - Object members above the target whose exact deny rules cover it, each taken as
+	 *   a rule on `member.**`; null for every path above it a deny names exactly, noted on the rule as `above`.
+	 * @returns {object[]} The rules.
+	 * @private
+	 */
+	#rulesAt(callerPath, targetPath, operation, inherited = null) {
+		const matches = [];
+		const writing = operation === "write";
+		const above = writing ? NO_PREFIXES : (inherited ?? this.#exactDenyPrefixesOf(targetPath));
+		const patternOf = (entry) => (writing ? entry.writePathPattern : entry.pathPattern);
+		for (const entry of mapValues(writing ? this.#writeRules : this.#callRules)) {
+			if (!writing && !this.#takesPart(entry, operation)) continue;
+			if (callerPath !== null && !this.#getCompiledPattern(entry.caller)(callerPath)) continue;
+			if (this.#getCompiledPattern(patternOf(entry))(targetPath)) listPush(matches, entry);
+			// A deny naming an object member exactly covers what the member holds, ranked as a rule on `member.**`.
+			else if (above.length !== 0 && entry.effect === "deny" && ArrayMethods.includes(above, entry.pathPattern))
+				listPush(matches, { ...entry, pathPattern: `${entry.pathPattern}.**`, coveredBy: entry, above: entry.pathPattern });
+		}
+		this.#sortBySpecificity(
+			matches,
+			(entry) => this.#patternSpecificity(entry.caller, callerPath) + this.#patternSpecificity(patternOf(entry), targetPath),
+			(entry) => this.#literalSegments(entry.caller) + this.#literalSegments(patternOf(entry))
+		);
+		return matches;
 	}
 
 	/**
@@ -4977,6 +5226,7 @@ export class PermissionManager extends ComponentBase {
 		MapMethods.clear(this.#resolvedCache);
 		this.#exactDenyTargets = null;
 		MapMethods.clear(this.#exactDenyPrefixes);
+		MapMethods.clear(this.#wayRoundCache);
 		MapMethods.clear(this.#callerMatters);
 		MapMethods.clear(this.#allowsBeneath);
 		MapMethods.clear(this.#writeCache);
