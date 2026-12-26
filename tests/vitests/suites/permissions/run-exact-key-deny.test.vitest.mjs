@@ -17,7 +17,8 @@
  * @fileoverview A deny on the exact path of an object a full run stored covers the object's members, as a rule on `path.**`
  * does, with and without a tree of the run's own (#1807).
  *
- * Fixture: `api_tests/api_test_run_exact_key_deny`.
+ * Fixture: `api_tests/api_test_run_exact_key_deny`, and `api_tests/api_test_run_exact_key_deny_deep` for the files
+ * below the api root.
  */
 import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
@@ -29,6 +30,7 @@ const EXT = path.join(FIXTURE, "mods", "ext");
 const HOLDER = path.join(FIXTURE, "mods", "holder");
 const ANSWER_TWIN = path.resolve(import.meta.dirname, "../../../../api_tests/api_test_getter_answer_twin");
 const DATA_TWIN = path.resolve(import.meta.dirname, "../../../../api_tests/api_test_getter_data_twin");
+const DEEP = path.resolve(import.meta.dirname, "../../../../api_tests/api_test_run_exact_key_deny_deep");
 
 const CONFIGS = [];
 for (const tree of [false, true]) {
@@ -666,6 +668,99 @@ describe.each([
 			return askKept(api);
 		};
 		expect(await run("same")).toEqual(await run(null));
+	});
+
+	/** How a file below the api root stands on it and is taken off: the base's folder, the added module, the export's path, the take. */
+	const DEEP_SHAPES = {
+		"a subfolder's own module, deleted": ["base1", null, "a.b", (root) => delete root.a],
+		"a file whose export has the file's own name, deleted": ["base2", null, "a.b", (root) => delete root.a],
+		"a named export below a file, deleted": ["base2", null, "a.c.b", (root) => delete root.a],
+		"a named export on an added module, removed": ["base2", "mounted", "deep.c.b", (_root, api) => api.slothlet.api.remove("deep")]
+	};
+
+	/**
+	 * Load a nested-file base under one deny for the caller `other`, adding its mounted module when it has one.
+	 * @param {string} dir - The base's folder under the deep fixture.
+	 * @param {string|null} mount - The folder of the module to add, or null for none.
+	 * @param {string|null} target - The target the deny is for, or null for no rule.
+	 * @returns {Promise<void>}
+	 */
+	async function loadDeep(dir, mount, target) {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		const rules = target === null ? [] : [{ caller: "other.**", target, effect: "deny" }];
+		api = await slothlet({
+			base: path.join(DEEP, dir, "api"),
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", rules }
+		});
+		if (mount !== null) await api.slothlet.api.add("deep", path.join(DEEP, dir, mount), { id: mount });
+	}
+
+	/**
+	 * Store an object in a nested file's export, have `other` keep it, take the file off the api and ask about the kept
+	 * object, before the take as after it.
+	 * @param {string|null} target - The target the deny is for, or null for no rule.
+	 * @param {Array<string|null|Function>} shape - One row of {@link DEEP_SHAPES}.
+	 * @param {string} place - One of {@link PLACES}.
+	 * @returns {Promise<object>} The answers before the take and after it.
+	 */
+	async function deepScenario(target, [dir, mount, at, take], place) {
+		await loadDeep(dir, mount, target);
+		const act = async (root) => {
+			const parts = at.split(".");
+			const last = parts.pop();
+			let holder = root;
+			for (const part of parts) holder = holder[part];
+			// Reading the export's object first loads the file in lazy mode, where an assignment into an
+			// unloaded node does not reach the file.
+			await root.other.read(`${at}.config`);
+			holder[last].config.extra = KEPT_VALUE();
+			await root.other.keep(`${at}.config.extra`);
+			// The object is only read before the take: a write here would land in the run with no rule and
+			// leave the two runs' kept objects in different states.
+			return { before: { read: await root.other.keptRead("k"), list: await root.other.keptList() } };
+		};
+		const run = async (body) => {
+			if (place === "wholly in a run") {
+				return api.slothlet.context.run.self({}, async (view) => {
+					const kept = await body(view);
+					await take(view, api);
+					return { ...kept, after: await observeKept(view) };
+				});
+			}
+			const kept = await body(api);
+			await take(api, api);
+			if (place === "read in a run")
+				return api.slothlet.context.run.self({}, async (view) => ({ ...kept, after: await observeKept(view) }));
+			return { ...kept, after: await observeKept(api) };
+		};
+		return run(act);
+	}
+
+	describe.each(Object.entries(DEEP_SHAPES))("%s", (_name, shape) => {
+		it.each(["outside a run", "read in a run"])(
+			"an exact deny on the file's own path answers as with no rule once the file is gone, %s",
+			async (place) => {
+				const seen = await deepScenario(shape[2], shape, place);
+				const without = await deepScenario(null, shape, place);
+				expect(seen.after).toEqual(without.after);
+				expect(without.after.read).toBe(1);
+				expect(without.after.list).toEqual(["deep", "k"]);
+			}
+		);
+		// While the file stands the deny covers the stored object in eager mode. In lazy mode the standing
+		// kept read answers as with no rule on next itself, so there is nothing to pin there.
+		if (mode === "eager") {
+			it.each(["outside a run", "read in a run"])(
+				"an exact deny on the file's own path covers what is stored in the export while the file stands, %s",
+				async (place) => {
+					const seen = await deepScenario(shape[2], shape, place);
+					expect(seen.before).toEqual({ read: "PERMISSION_DENIED", list: [] });
+				}
+			);
+		}
 	});
 
 	it("the kept object of a deleted folder is read, listed and written", async () => {
