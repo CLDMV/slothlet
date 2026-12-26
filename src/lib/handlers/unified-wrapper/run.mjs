@@ -4904,6 +4904,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	};
 	const keyOf = (parts) => ArrayMethods.join(parts, RUN_PATH_SEPARATOR);
 	/**
+	 * The segments of a dotted member name (`self["ns.x"]` names the member `x` of the container `ns`), or null
+	 * for a name that is no path.
+	 * @param {string|symbol} prop - The member.
+	 * @returns {string[]|null} The segments, or null.
+	 */
+	const dottedOf = (prop) => {
+		if (typeof prop !== "string") return null;
+		const names = splitText(prop, ".");
+		return names.length > 1 ? names : null;
+	};
+	/**
 	 * What a view of the node at a path stands for, the same for every view of it whoever read it: the node's wrapper,
 	 * or what the view reads through when that is no node (an object the run wrote, a namespace only the run wrote).
 	 * @param {*} real - What the view reads through.
@@ -4954,6 +4965,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * @returns {boolean} Whether the change took.
 	 */
 	const keep = (parts, prop, change, stand) => {
+		// What the change's path names beyond this view: the relative name of a dotted member, whose record and
+		// sources are the container's (#1601). Null when the change lands on this view's own member.
+		const beyond = change.parts !== undefined && change.parts.length > parts.length ? listCopy(change.parts, parts.length) : null;
 		if (change.parts) {
 			parts = listCopy(change.parts, 0, change.parts.length - 1);
 			prop = change.parts[change.parts.length - 1];
@@ -4968,7 +4982,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// What stands for the member when the change is applied, asked once: the layer this run holds already, else
 		// what stands one level out (see `standsFor`). It decides the change the resolver applies, and whether the
 		// member the layer leaves is fixed by what stood beneath it.
-		const standing = before !== undefined ? before.descriptor : stand === undefined ? null : stand(prop);
+		const standing =
+			before !== undefined
+				? before.descriptor
+				: stand === undefined
+					? null
+					: stand(beyond === null ? prop : ArrayMethods.join(beyond, "."));
 		const resolved = resolveDescriptor(() => standing, change);
 		if (resolved === REFUSED) return false;
 		// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
@@ -5128,9 +5147,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// closing took the value's own over it (#1166).
 		const frameworkInspect = Reflect.getOwnPropertyDescriptor(shell, INSPECT_KEY)?.value;
 		const own = (prop) => {
+			// A dotted name is a path: the record holds the member at the container its name reaches below this
+			// view, not at this view's own key (#1601).
+			const dotted = dottedOf(prop);
 			// A run opened in this one reads what this one had written when it opened (see readThroughOuter).
-			const members = outerHeld(MapMethods.get(run.writes, key));
-			return members === undefined ? undefined : MapMethods.get(members, prop);
+			const members = outerHeld(MapMethods.get(run.writes, dotted === null ? key : keyOf(concatLists(parts, listCopy(dotted, 0, -1)))));
+			return members === undefined ? undefined : MapMethods.get(members, dotted === null ? prop : dotted[dotted.length - 1]);
 		};
 		const below = (prop) => {
 			const names = typeof prop === "string" ? MapMethods.get(run.below, key) : undefined;
@@ -5144,6 +5166,31 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {object|null} The descriptor.
 		 */
 		const descriptorBeneathRecord = (prop) => {
+			// A dotted name stands at the container it reaches below this view: the member's own sources are that
+			// node's, as of the run's start where the instance changed the container since (see versionAt) (#1601).
+			const dotted = dottedOf(prop);
+			if (dotted !== null) {
+				let node = forked() ? current() : real;
+				for (let index = 0; index < dotted.length - 1 && node !== null && node !== undefined; index++) {
+					const held = WeakMapMethods.has(RUN_OF_VIEW, node)
+						? readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, dotted[index]))
+						: Reflect.getOwnPropertyDescriptor(node, dotted[index]);
+					node = held === undefined || held === null ? undefined : held.value;
+				}
+				if (node === undefined || node === null) return null;
+				const member = dotted[dotted.length - 1];
+				if (!forked() && snap !== null && !WeakMapMethods.has(RUN_OF_VIEW, node)) {
+					const atStart = versionAt(snap.instance, node, snap.base);
+					if (atStart !== CURRENT) {
+						const held = Reflect.getOwnPropertyDescriptor(atStart, member);
+						return held === undefined ? null : { __proto__: null, ...held };
+					}
+				}
+				const described = WeakMapMethods.has(RUN_OF_VIEW, node)
+					? readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, member))
+					: Reflect.getOwnPropertyDescriptor(node, member);
+				return described ?? null;
+			}
 			if (arrayView) {
 				const copy = arrayCopy();
 				if (copyAnswers(copy, prop)) {
@@ -6746,7 +6793,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (stands !== null && stands.configurable === false) {
 					mayWriteSetter(prop, payload);
 					if (op === "delete") return false;
-					return sinkOf()({ op, descriptor: { __proto__: null, ...payload } });
+					// A dotted name is kept at the container it names, as the change's path says (#1601).
+					const dotted = dottedOf(prop);
+					return sinkOf()({
+						op,
+						...(dotted === null ? {} : { parts: concatLists(parts, dotted) }),
+						descriptor: { __proto__: null, ...payload }
+					});
 				}
 			}
 			if (forked()) {
