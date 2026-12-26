@@ -6,6 +6,12 @@
  *   to a previous owner; `wasCurrent` says whether the removed module's value was the live one there.
  */
 /**
+ * The ownership source of a member module code created at runtime: the module that wrote it owns it, as a module owns
+ * what it loads, until it is deleted, its module is removed, or the api is rebuilt.
+ * @type {string}
+ */
+export const CREATED_SOURCE: string;
+/**
  * Tracks which modules own which API paths for hot reload and rollback
  * @class OwnershipManager
  * @extends ComponentBase
@@ -325,6 +331,21 @@ export class OwnershipManager extends ComponentBase {
         } | null | undefined;
         kind?: "structure" | "data" | null | undefined;
     }): Object | null;
+    /**
+     * Take the kinds of a module's entries from what a reload of the module places (#1464): a file may hold another kind
+     * of value than it did. Each node of the fresh build says the kind of its path, as the value the module placed there,
+     * before anything is composed onto it. A node that has not loaded says none: the module's entries there and below
+     * have no kind until a load places their values.
+     * @param {string} moduleID - The reloaded module.
+     * @param {string} endpoint - Its mount path (`""` or `"."` for the root).
+     * @param {*} fresh - What the reload built for the mount.
+     * @returns {void}
+     * @public
+     *
+     * @example
+     * ownership.placeReloadedKinds("plugins", "plugins", freshApi); // t.mjs now exports a function: structure
+     */
+    public placeReloadedKinds(moduleID: string, endpoint: string, fresh: any): void;
     /**
      * What a closing of the node at `apiPath` touches (#1464): read from the kinds on the path's stack, which each entry
      * took from the value its writer placed and keeps until the entry goes. The top live entry decides when it replaced
