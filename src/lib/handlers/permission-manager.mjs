@@ -4416,7 +4416,7 @@ export class PermissionManager extends ComponentBase {
 		// An entry a merge flagged a loss or a replace shadowed holds a Proxy that is not live at the path, so it
 		// governs nothing, as the picker skips it. The order is the picker's own list — placement order, the one
 		// list every reader of "who is live" reads — scanned from its end, where the live entry stands; no order
-		// of this reader's own (#2139 review). A registry without that list — the unit doubles in
+		// of this reader's own. A registry without that list — the unit doubles in
 		// permission-manager-direct-edges carry `getCurrentOwner` only — has no fronting entries to answer, so it
 		// falls through to the current owner as the climbs did before #1627.
 		const order = ownership.placementOrder?.(at) ?? [];
