@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:53:15-08:00 (1798249995)
+ *	@Last modified time: 2026-12-25T18:51:38-08:00 (1798253498)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -238,5 +238,18 @@ class Box {
 export function createInstance() {
 	return attempt(() => {
 		self.p.store.inst = new Box();
+	});
+}
+
+/**
+ * Write a plain value over the member `made`.
+ * @param {number|string} value - The value.
+ * @returns {string} Its outcome.
+ * @example
+ * overwriteMade(5); // "done"
+ */
+export function overwriteMade(value) {
+	return attempt(() => {
+		self.p.store.made = value;
 	});
 }
