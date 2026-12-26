@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-26T00:02:43-08:00 (1798272163)
+ *	@Last modified time: 2026-12-26T01:55:23-08:00 (1798278923)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,3 +32,17 @@ export const secret = () => answer(() => self.things.x.conn.self.secret);
 export const other = () => answer(() => self.things.x.conn.other.secret);
 export const plain = () => answer(() => self.things.x.conn.secret);
 export const open = () => answer(() => self.things.x.conn.self.open());
+export const up = () => answer(() => self.things.x.conn.child.up.secret);
+/** The members of the way round, without the ones that lead back, joined. */
+export const keysSelf = () =>
+	answer(() =>
+		Object.keys(self.things.x.conn.self)
+			.filter((key) => !["self", "other", "up"].includes(key))
+			.join()
+	);
+/** The descriptor of `secret` on the way round, as its value, or undef when there is none. */
+export const descSecret = () =>
+	answer(() => {
+		const value = Object.getOwnPropertyDescriptor(self.things.x.conn.self, "secret")?.value;
+		return value === undefined ? "undef" : value;
+	});

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T23:35:52-08:00 (1798270552)
+ *	@Last modified time: 2026-12-26T01:55:23-08:00 (1798278923)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -263,6 +263,30 @@ describe.each(CONFIGS)("a read deny on a member that leads back ($mode, $runtime
 			["opened", "call", S, "open"]
 		]);
 		await alike("shape", SHAPES, S, O);
+	});
+
+	it("decides a deny on a name the object's own path lets a shallower allow cover", async () => {
+		// The allow covers one segment beneath the object, so it wins at the object's own path and loses beneath the
+		// member: the deny on the name must refuse there whatever order the rules stand in, and with a condition on it.
+		const ordered = (flip) => (flip ? [allow("x.conn.*:read"), deny("**.secret:read")] : [deny("**.secret:read"), allow("x.conn.*:read")]);
+		const expected = [
+			["s", "get", `${C}.secret`],
+			[D, "get", `${O}.secret`],
+			[D, "get", `${S}.secret`],
+			[D, "get", `${S}.self.secret`],
+			[D, "get", `${C}.child.parent.secret`]
+		];
+		await start(on(ordered(false)));
+		await answers(expected);
+		// The refused name is left out of the member's listing, and its descriptor answers as the refused sibling's does.
+		expect(await ask("shape", "hasOwn", S)).toBe(await ask("shape", "hasOwn", O));
+		expect(await ask("shape", "descriptor", S)).toBe(await ask("shape", "descriptor", O));
+		expect(await ask("member", S, "secret")).toBe(await ask("member", O, "secret"));
+		expect(await ask("shape", "keys", S)).not.toContain("secret");
+		await start(on(ordered(true)));
+		await answers(expected);
+		await start(on([{ ...deny("**.secret:read"), condition: () => true }, allow("x.conn.*:read")]));
+		await answers(expected);
 	});
 
 	it("reads what an allow beneath the member grants", async () => {
@@ -971,6 +995,81 @@ describe("reads through the way round beside rules that answer alike at both pat
 			await api.things;
 			await api.reader;
 			expect(await api.reader.read()).toBe(1);
+		} finally {
+			await api?.shutdown?.();
+		}
+	});
+
+	it("finishes a read beneath the way round under rules that keep a rest alive at every name", async () => {
+		// `things.b.small.self.**.<name>.**` keeps its `**` rests whatever name the search walks, so the states
+		// multiply by the rules; the row is that the read finishes, and answers as it does with none of them.
+		const NAMES = [
+			"password",
+			"token",
+			"internal",
+			"private",
+			"secrets",
+			"credentials",
+			"apikey",
+			"session",
+			"billing",
+			"audit",
+			"hidden",
+			"keys",
+			"salt",
+			"cert",
+			"pin",
+			"ssn"
+		];
+		const api = await slothlet({
+			base: resolve("api_tests/api_test_2180_way_round_rules/api"),
+			mode: "eager",
+			runtime: "async",
+			silent: true,
+			permissions: {
+				mode: "on",
+				policy: "allow",
+				rules: NAMES.map((name) => ({ caller: "nobody.**", target: `things.b.small.self.**.${name}.**:read`, effect: "deny" }))
+			}
+		});
+		try {
+			await api.things;
+			await api.reader;
+			expect(await api.reader.read()).toBe(1);
+		} finally {
+			await api?.shutdown?.();
+		}
+	});
+
+	it("answers a read the rules allow and refuses one they deny, under rules that keep a rest alive", async () => {
+		// The rules name the reader: they allow one name beneath the way round and deny the others. The reader is
+		// handed the member's own view, where each read is decided by the real rules at both paths, so the allowed
+		// one still answers and the denied ones are refused.
+		const names = ["f0", "f1", "f2", "f3", "child", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12", "f13", "f14", "f15"];
+		const api = await slothlet({
+			base: resolve("api_tests/api_test_2180_way_round_rules/api"),
+			mode: "eager",
+			runtime: "async",
+			silent: true,
+			permissions: {
+				mode: "on",
+				policy: "allow",
+				rules: names.map((name) => ({
+					caller: "reader.**",
+					target: `things.b.small.self.**.${name}.**:read`,
+					effect: name === "f1" || name === "f5" || name === "f6" || name === "f7" || name === "f8" ? "allow" : "deny"
+				}))
+			}
+		});
+		try {
+			await api.things;
+			await api.reader;
+			expect(await api.reader.get("b.small.self.f1")).toBe(1);
+			expect(await api.reader.get("b.small.self.f0")).toBe(D);
+			expect(await api.reader.get("b.small.self.f2")).toBe(D);
+			// A member the deny names is handed out as the member's own view, and what lies beneath it is refused.
+			expect(await api.reader.childKind()).toBe("object");
+			expect(await api.reader.childBeneath()).toBe(D);
 		} finally {
 			await api?.shutdown?.();
 		}
