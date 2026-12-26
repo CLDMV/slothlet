@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T15:09:33-08:00 (1797721773)
+ *	@Last modified time: 2026-12-25T17:53:15-08:00 (1798249995)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,3 +34,9 @@ export const data = { x: 1 };
  * @type {number[]}
  */
 export const list = [1];
+
+/**
+ * A primitive member whose name an object another module creates on the node holds too.
+ * @type {string}
+ */
+export const v = "A-v";

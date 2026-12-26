@@ -2726,7 +2726,7 @@ export class ApiManager extends ComponentBase {
 			if (descriptor === undefined) {
 				continue;
 			}
-			const parent = this.#buildCreationParents(toRoot, copyList(parts, 0, parts.length - 1), null);
+			const parent = this.#buildCreationParents(toRoot, parts, null);
 			if (parent === null || parent === undefined) {
 				continue;
 			}
@@ -5175,10 +5175,13 @@ export class ApiManager extends ComponentBase {
 			// folder merged under holds those members until that module's removal takes them, and emptied of
 			// them it is still the creating module's function (#596) — pruning it as an "empty" ancestor would
 			// take the creator's leaf off the api with what the removed module added. Only a namespace whose
-			// own impl is not callable is an emptied container.
+			// own impl is not callable is an emptied container. A node holding a data value of its own that is no plain
+			// object (a class instance, a Date, a Map) is that value, not a container: it stays, with its methods,
+			// when its last field goes (#1736).
 			const raw = resolveWrapper(value);
 			const callableImpl = Boolean(raw) && unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(raw.____slothletInternal?.impl);
-			if (value && (typeof value === "object" || typeof value === "function") && !holdsApiMembers(value) && !callableImpl) {
+			const dataValue = Boolean(raw) && this.#holdsDataValue(raw);
+			if (value && (typeof value === "object" || typeof value === "function") && !holdsApiMembers(value) && !callableImpl && !dataValue) {
 				// Same as the detach above: a frozen parent answers `false` rather than throwing (#485).
 				this.#beforeRootChange(parent);
 				frameworkWrite(parent, () => Reflect.deleteProperty(parent, key));
