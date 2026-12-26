@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:22:27-08:00 (1798050147)
+ *	@Last modified time: 2026-12-25T21:14:04-08:00 (1798262044)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -144,11 +144,13 @@ export function closeKindOfInternal(internal, wrapper) {
 	// A node slothlet made to hold a mount (a parent made on the way to one, the node an inline add mounts) is structure.
 	if (internal.holdsMounts === true) return "structure";
 	// What an inline add holds has no file to read an export path from: a function or class that is itself an export is
-	// structure, as a module's own leaf is, and anything else, a plain object in it with everything below, is data.
+	// structure, as a module's own leaf is, and anything else, a plain object in it with everything below, is data. A
+	// node the add has made and put nothing on yet has no kind until it does.
 	if (typeof internal.filePath === "string" && StringMethods.startsWith(internal.filePath, "synthetic:")) {
 		if (internal.belowInline === true) return "data";
 		const held = internal.impl;
-		return typeof held === "function" || (internal.mode === "lazy" && !internal.state?.materialized) ? "structure" : "data";
+		if (typeof held === "function" || (internal.mode === "lazy" && !internal.state?.materialized)) return "structure";
+		return held === null || held === undefined ? null : "data";
 	}
 	// A node that has not loaded has no kind until its own load sets it.
 	if (internal.mode === "lazy" && !internal.state?.materialized) return null;
@@ -295,6 +297,26 @@ export function frontedNodeOf(impl) {
 	const behind = isCompositionLayer(impl) && layerHeldKeys(impl).length === 0 ? layerUnderlying(impl) : impl;
 	const node = nodeOfValue === null ? null : nodeOfValue(behind);
 	return node?.____slothletInternal === undefined ? null : node;
+}
+
+/**
+ * The node a closing made on a node is judged by: the node itself, or for an alias the node it stands for, however many
+ * aliases lie between.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {object} The wrapper of the node stood for.
+ * @package
+ *
+ * @example
+ * nodeStoodFor(aliasWrapper) === mathWrapper; // api.ns = api.math
+ */
+export function nodeStoodFor(wrapper) {
+	let node = wrapper;
+	for (let hops = 0; hops < 64; hops++) {
+		const fronted = frontedNodeOf(node.____slothletInternal?.impl);
+		if (fronted === null || fronted === node) break;
+		node = fronted;
+	}
+	return node;
 }
 
 /**

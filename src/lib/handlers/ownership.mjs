@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T09:58:19-08:00 (1798048699)
+ *	@Last modified time: 2026-12-25T18:55:54-08:00 (1798253754)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,7 +22,8 @@ import { segmentsOf } from "#helpers/segments";
 import { util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { copySourceOf, isCompositionLayer, layerUnderlying } from "#helpers/composition";
-import { closeKindOfInternal, closeKindOfValue, holdsHanded, frontedNodeOf } from "#helpers/structure-close";
+import { isFrameworkReservedKey } from "#helpers/reserved-keys";
+import { closeKindOfInternal, closeKindOfValue, holdsHanded, frontedNodeOf, nodeStoodFor } from "#helpers/structure-close";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import {
 	ArrayMethods,
@@ -107,6 +108,13 @@ const REGISTRATION_SOURCE_CONFIRM = "subtree-confirm";
  * @type {string}
  */
 const REGISTRATION_SOURCE_AUTHORITATIVE = "core";
+
+/**
+ * The ownership source of a member module code created at runtime: the module that wrote it owns it, as a module owns
+ * what it loads, until it is deleted, its module is removed, or the api is rebuilt.
+ * @type {string}
+ */
+export const CREATED_SOURCE = "created";
 
 /**
  * Whether a value can key a WeakMap (an object or function).
@@ -935,6 +943,9 @@ export class OwnershipManager extends ComponentBase {
 				existingEntry.kind = kind;
 			} else if (value !== undefined && existingEntry.kind !== null && source === REGISTRATION_SOURCE_AUTHORITATIVE) {
 				existingEntry.kind = this.#kindOfPlaced(value, exportPath);
+			} else if (value !== undefined && existingEntry.kind === null && existingEntry.anew === true) {
+				// A reload is placing the path's value again (see placeReloadedKinds): the first node built for it says its kind.
+				existingEntry.kind = this.#kindOfPlaced(value, exportPath);
 			}
 			// A later, more-authoritative registration for the SAME (moduleID, apiPath) pair can
 			// correct an earlier call's `isMergeLoss` determination. The framework's generic
@@ -1156,6 +1167,60 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Take the kinds of a module's entries from what a reload of the module places (#1464): a file may hold another kind
+	 * of value than it did. Each node of the fresh build says the kind of its path, as the value the module placed there,
+	 * before anything is composed onto it. A node that has not loaded says none: the module's entries there and below
+	 * have no kind until a load places their values.
+	 * @param {string} moduleID - The reloaded module.
+	 * @param {string} endpoint - Its mount path (`""` or `"."` for the root).
+	 * @param {*} fresh - What the reload built for the mount.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.placeReloadedKinds("plugins", "plugins", freshApi); // t.mjs now exports a function: structure
+	 */
+	placeReloadedKinds(moduleID, endpoint, fresh) {
+		const seen = new WeakSet();
+		const entryAt = (path) => {
+			const stack = MapMethods.get(this.pathToModule, path);
+			return stack === undefined ? undefined : ArrayMethods.find(stack, (entry) => entry.moduleID === moduleID);
+		};
+		const place = (entry, kind) => {
+			// The reload places no value for a member written at runtime: its write gave it its kind.
+			if (entry === undefined || entry.source === CREATED_SOURCE) return;
+			entry.kind = kind;
+			entry.anew = kind === null;
+		};
+		const visit = (value, path) => {
+			if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
+			const wrapper = resolveWrapper(value);
+			const held = wrapper ?? value;
+			if (WeakSetMethods.has(seen, held)) return;
+			WeakSetMethods.add(seen, held);
+			if (wrapper !== null) {
+				const kind = this.#kindOfPlaced(value, wrapper.____slothletInternal.exportPath ?? null);
+				if (path !== "") place(entryAt(path), kind);
+				if (kind === null) {
+					for (const held of setValues(MapMethods.get(this.moduleToPath, moduleID)))
+						if (path === "" || StringMethods.startsWith(held, `${path}.`)) place(entryAt(held), null);
+					return;
+				}
+			} else if (typeof value === "function" || util.types.isProxy(value)) {
+				return;
+			}
+			const keys = Reflect.ownKeys(held);
+			for (let index = 0; index < keys.length; index++) {
+				const key = keys[index];
+				if (typeof key !== "string" || isFrameworkReservedKey(key)) continue;
+				const descriptor = Reflect.getOwnPropertyDescriptor(held, key);
+				if (descriptor !== undefined && "value" in descriptor) visit(descriptor.value, path === "" ? key : `${path}.${key}`);
+			}
+		};
+		visit(fresh, endpoint === "." ? "" : endpoint);
+	}
+
+	/**
 	 * What a closing of the node at `apiPath` touches (#1464): read from the kinds on the path's stack, which each entry
 	 * took from the value its writer placed and keeps until the entry goes. The top live entry decides when it replaced
 	 * what lies beneath it (an add under `replace`); entries that were merged are all live, so the node is structure when
@@ -1194,13 +1259,20 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
-	 * The entry a closing takes to be live at a path: the one that owns it. Both reads of the closing rule come here.
+	 * The entry a closing takes to answer at a path, whose kind it counts even when a merge lost it. Both reads of the
+	 * closing rule come here. It is the path's owner, except where the owner holds plain data and a function or class
+	 * was merged beside it: the function is what answers there, whichever of them the record names as the owner.
 	 * @param {string} apiPath - The dotted api path.
 	 * @returns {object|null} The entry, or `null` when the path holds none.
 	 * @private
 	 */
 	#closingOwner(apiPath) {
-		return this.getCurrentOwner(apiPath);
+		const owner = this.getCurrentOwner(apiPath);
+		if (owner === null || owner.kind !== "data") return owner;
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		for (let index = stack.length - 1; index >= 0; index--)
+			if (!stack[index].shadowedBy && stack[index].kind !== "data") return stack[index];
+		return owner;
 	}
 
 	/**
@@ -1237,12 +1309,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @private
 	 */
 	#nodeIsStructure(wrapper, seen) {
-		let node = wrapper;
-		for (let hops = 0; hops < 64; hops++) {
-			const fronted = frontedNodeOf(node.____slothletInternal?.impl);
-			if (fronted === null || fronted === node) break;
-			node = fronted;
-		}
+		const node = nodeStoodFor(wrapper);
 		const internal = node.____slothletInternal;
 		if (internal === undefined || WeakSetMethods.has(seen, node)) return false;
 		WeakSetMethods.add(seen, node);
