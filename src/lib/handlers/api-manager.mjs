@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:54:33-08:00 (1798088073)
+ *	@Last modified time: 2026-12-25T06:25:10-08:00 (1798208710)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6544,11 +6544,14 @@ export class ApiManager extends ComponentBase {
 			const restoredRoots = [];
 			for (let ofIndex = 0, ofList = pathsToRollback; ofIndex < ofList.length; ofIndex++) {
 				const rollback = ofList[ofIndex];
-				// The gate: restore fires only where the removed module's value was the live one at removal
-				// time — that is the path whose read the removal changed, so it is the only path anything
-				// needs undoing at (#2139, user ruling). Where it was not (already displaced, a merge loser),
-				// the live content is another module's and stays as it is.
-				if (!rollback.wasCurrent) continue;
+				// What the restore undoes is the removed module's takeover of the path, so where its value
+				// was the live one at removal time the donor is the restored owner — the entry that was live
+				// at the path just before the removed entry's landing displaced it (#2139, user ruling).
+				// Where it was not (already displaced, a merge loser), the takeover undid nothing, but the
+				// path still reconciles: the removed tenure's stale impl must not dictate what the survivors'
+				// content reads as (#2196, user ruling C-1). The restored owner is drawn from the entries
+				// still registered at the path, so nothing displaced leaves the api comes back; a path with
+				// no surviving contribution still skips, as below.
 				const { parts } = this.normalizeApiPath(rollback.apiPath);
 				// The donor: the restored owner — the entry that was live at the path just before the removed
 				// entry's landing displaced it (#2139, user ruling). Nothing had landed before the removed
@@ -6657,10 +6660,12 @@ export class ApiManager extends ComponentBase {
 			// Rollback paths that still have owners
 			for (let ofIndex = 0, ofList = pathsToRollback; ofIndex < ofList.length; ofIndex++) {
 				const rollback = ofList[ofIndex];
-				// The gate, as the restore loop above: only a path whose read the removal changed is undone
-				// (#2139, user ruling).
-				if (!rollback.wasCurrent) continue;
-				// Get the previous ____impl from ownership and set it
+				// The impl set here undoes the removed module's takeover of the path, so where its value was
+				// the live one at removal time the donor is the restored owner, as the restore loop above
+				// takes it (#2139, user ruling). Where it was not, the takeover undid nothing, but the stale
+				// impl the removed tenure left behind must not dictate what the survivors' content reads as,
+				// so the same set runs (#2196, user ruling C-1). The restored owner is drawn from the entries
+				// still registered at the path, so nothing displaced leaves the api comes back.
 				const { parts } = this.normalizeApiPath(rollback.apiPath);
 				// The donor: the restored owner, as the restore loop above takes it (#2139, user ruling).
 				const donorValue = rollback.restoredOwner?.value ?? this.slothlet.handlers.ownership?.getCurrentValue?.(rollback.apiPath);
