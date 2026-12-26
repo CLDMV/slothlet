@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T07:08:59-08:00 (1798211339)
+ *	@Last modified time: 2026-12-25T07:27:27-08:00 (1798212447)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2371,11 +2371,15 @@ export class OwnershipManager extends ComponentBase {
 			for (let ofIndex = 0, ofList = kept; ofIndex < ofList.length; ofIndex++) {
 				const { entry, isMergeLoss, placed, relanded } = ofList[ofIndex];
 				entry.isMergeLoss = isMergeLoss;
-				// The placement fields come back with the order they belong to: a rebuild's claim re-lands
-				// an entry on a fresh number, and the restore would leave that flip standing at a path the
-				// reloaded module did not own (#2196).
-				if (placed === undefined) delete entry.placed;
-				else entry.placed = placed;
+				// The placement number moves only for a re-land the window itself made: the claim's bump
+				// is stripped back to the snapshot's number, or off when the snapshot held none. A number
+				// the window did not re-land onto — one a concurrent mount's settle assigned after the
+				// snapshot — is the entry's own landing, and stripping it would leave the entry ranking
+				// below everything with nothing left to renumber it (#2196).
+				if (entry.relanded && !relanded) {
+					if (placed === undefined) delete entry.placed;
+					else entry.placed = placed;
+				}
 				if (relanded) entry.relanded = true;
 				else delete entry.relanded;
 			}

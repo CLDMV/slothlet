@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T07:11:45-08:00 (1798211505)
+ *	@Last modified time: 2026-12-25T07:30:21-08:00 (1798212621)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -311,5 +311,22 @@ describe("OwnershipManager placement modes (#524)", () => {
 		expect(ownership.getCurrentOwner("p.leaf").moduleID).toBe("a");
 		ownership.endMountPlacement("b");
 		expect(ownership.getCurrentOwner("p.leaf").moduleID).toBe("a");
+	});
+
+	it("a restore does not strip a number a concurrent settle assigned in its window (#2196)", () => {
+		const ownership = new OwnershipManager(makeMock());
+		// x's add is under way and its build registers before the placement opens, so the entry carries
+		// no number; the snapshot is taken; x's placement then opens and settles the build entry on the
+		// mount's number inside the window. The restore must leave that number: it is the entry's own
+		// landing, not a re-land to strip.
+		ownership.armMountRecord("x");
+		ownership.register({ moduleID: "x", apiPath: "w.leaf", value: function () {}, collisionMode: "merge" });
+		const snapshot = ownership.snapshotStacks(".");
+		ownership.beginMountPlacement("x", "w");
+		ownership.setModuleEndpoint("x", "w");
+		ownership.endMountPlacement("x");
+		ownership.restoreStacks(snapshot, new Set(["y"]));
+		const history = ownership.getPathHistory("w.leaf");
+		expect(history[history.length - 1].placed).toBe(0);
 	});
 });
