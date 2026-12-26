@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-25T18:13:48-08:00 (1798251228)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1609,6 +1609,8 @@ export function MaterializeLayer(Base) {
 				const traps = withRestartForwarding(handler, wrapper);
 				const newProxy = enrollFront(target, traps, () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
+				// The node's closing is the new target's: a freeze or a seal after this goes to it.
+				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
 				internal.isCallable = false;
 				internal.isCallableLocked = true;
 				internal.shellHandler = handler;
