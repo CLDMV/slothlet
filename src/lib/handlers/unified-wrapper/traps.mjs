@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-26T09:53:59-08:00 (1798307639)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -245,6 +245,7 @@ let reservedKeysOwn,
 	assertOwnedWrite,
 	rulesShared,
 	runShared,
+	isWriteAccess,
 	takeRunWrite,
 	runStoredSelfAt,
 	runAsMaker,
@@ -1866,6 +1867,7 @@ export function TrapsLayer(Base) {
 					ownRunTreeArray = methods.run.ownRunTreeArray;
 					runTreeHides = methods.run.treeHides;
 					snapshotBarrier = methods.run.snapshotBarrier;
+					isWriteAccess = methods.run.isWriteAccess;
 					snapshotPrototype = methods.run.snapshotPrototype;
 					takeRunWrite = methods.run.takeRunWrite;
 					runKeptMemberWrite = methods.run.runKeptMemberWrite;
@@ -1974,7 +1976,14 @@ export function TrapsLayer(Base) {
 				const wrapper = this;
 				const route = objectRoute({
 					raw: () => wrapper.____slothletInternal.impl,
-					gate: (prop) => {
+					gate: (prop, access) => {
+						// A member of the node's own built-in data that changes it is a change to the node at its
+						// path, decided the way the plain write of the path is (#2367); a read runs the member's
+						// own gate.
+						if (isWriteAccess(access)) {
+							assertOwnedWrite(wrapper, null);
+							return;
+						}
 						const kept = takeCapturedAccess(wrapper);
 						if (kept) withKeptAccessorRead(kept, () => gateDataNodeMember(wrapper, prop, kept, null));
 						else gateDataNodeMember(wrapper, prop, null, null);

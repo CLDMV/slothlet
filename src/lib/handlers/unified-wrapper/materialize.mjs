@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:13:48-08:00 (1798251228)
+ *	@Last modified time: 2026-12-26T09:53:58-08:00 (1798307638)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -84,6 +84,8 @@ let trustedRootOwn,
 	inherits,
 	isErrorValue,
 	dataKind,
+	rawFront,
+	rawMemberBridge,
 	snapshotBarrier,
 	PENDING_CHANGES,
 	NODE_TARGETS,
@@ -955,6 +957,8 @@ export function MaterializeLayer(Base) {
 					dataLevels = methods.holds.dataLevels;
 					inherits = methods.values.inherits;
 					isErrorValue = methods.is.errorValue;
+					rawFront = methods.rules.rawFront;
+					rawMemberBridge = methods.rules.rawMemberBridge;
 					isModuleProxy = methods.is.moduleProxy;
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
@@ -3866,6 +3870,11 @@ export function MaterializeLayer(Base) {
 				// (self access, permission gating, hooks) same as any other mounted object, not stay
 				// raw/opaque. The cycle guard is what makes this safe now, not type-based exclusion.
 				if (dataKind(value) !== null || isErrorValue(value)) {
+					// A built-in data member handed out raw (#330) has its brand calls gated at the method route
+					// (#2367): the registry's wrappers dispatch on the raw receiver to a bridge that decides a
+					// write-class member the way the plain write of the member's path is decided, and the value
+					// itself stays what consumers hold.
+					rawFront(value, { call: rawMemberBridge(this, key, value) });
 					return null;
 				}
 

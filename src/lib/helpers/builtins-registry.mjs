@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T02:28:00-08:00 (1797762480)
+ *	@Last modified time: 2026-12-26T09:54:01-08:00 (1798307641)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1664,29 +1664,55 @@ export function createBuiltinsRegistry(families, options) {
 
 	// ---- fronts ---------------------------------------------------------------------------------------------------
 
-	const front = (target, handler, recordObject) => {
-		if (target === null || (typeof target !== "object" && typeof target !== "function"))
-			throw new NativeTypeError("builtins registry: front() needs an object target");
-		if (recordObject === null || (typeof recordObject !== "object" && typeof recordObject !== "function"))
-			throw new NativeTypeError("builtins registry: front() needs a record object");
-		// Read once, here, and kept unbound: a wrapper calls them with the record as `this`, so a front costs one small
-		// object rather than three bound functions.
+	/**
+	 * The bound members a record answers through, read once from the record object: a wrapper calls them with the
+	 * record as `this`, so a front costs one small object rather than three bound functions.
+	 * @param {object} recordObject - The record whose members are read.
+	 * @returns {object} `{ record, invoke, construct, kind }`, frozen, absent members null.
+	 * @private
+	 */
+	const membersOf = (recordObject) => {
 		const take = (name) => {
 			const fn = reflectGet(recordObject, name);
 			if (fn === undefined) return null;
 			if (typeof fn !== "function") throw new NativeTypeError("builtins registry: a record's " + name + " must be a function");
 			return fn;
 		};
-		const members = objectFreeze({
+		return objectFreeze({
 			__proto__: null,
 			record: recordObject,
 			invoke: take("call"),
 			construct: take("construct"),
 			kind: take("kind")
 		});
+	};
+
+	const front = (target, handler, recordObject) => {
+		if (target === null || (typeof target !== "object" && typeof target !== "function"))
+			throw new NativeTypeError("builtins registry: front() needs an object target");
+		if (recordObject === null || (typeof recordObject !== "object" && typeof recordObject !== "function"))
+			throw new NativeTypeError("builtins registry: front() needs a record object");
 		const proxy = new NativeProxy(target, handler);
-		weakMapSet(FRONTS, proxy, members);
+		weakMapSet(FRONTS, proxy, membersOf(recordObject));
 		return proxy;
+	};
+
+	/**
+	 * Register a raw value with a record, so the wrappers dispatch on it as a receiver or as argument 0 exactly as
+	 * they do on a front, while the value itself stays what consumers hold: slothlet hands built-in data members of
+	 * the api out raw (#330, #2367), and their brand calls reach this record's `call`, which decides them — a write
+	 * the way the plain write of the member's path is decided, a read let through as the language's own.
+	 * @param {object} value - The raw object to register.
+	 * @param {object} recordObject - The record: `call`, and optionally `construct` and `kind`.
+	 * @returns {void}
+	 * @internal
+	 */
+	const rawFront = (value, recordObject) => {
+		if (value === null || (typeof value !== "object" && typeof value !== "function"))
+			throw new NativeTypeError("builtins registry: rawFront() needs an object");
+		if (recordObject === null || (typeof recordObject !== "object" && typeof recordObject !== "function"))
+			throw new NativeTypeError("builtins registry: rawFront() needs a record object");
+		weakMapSet(FRONTS, value, membersOf(recordObject));
 	};
 
 	// ---- units: what one install writes --------------------------------------------------------------------------
@@ -2068,13 +2094,14 @@ export function createBuiltinsRegistry(families, options) {
 		engineOf: objectFreeze((fn) => engineOf(fn)),
 		isWrapper: objectFreeze((fn) => isWrapper(fn)),
 		front: objectFreeze((target, handler, recordObject) => front(target, handler, recordObject)),
+		rawFront: objectFreeze((value, recordObject) => rawFront(value, recordObject)),
 		acquire: objectFreeze((holder) => acquire(holder)),
 		release: objectFreeze((token) => release(token)),
 		status: objectFreeze(() => status())
 	});
 }
 
-const MEMBERS = frozenList(["original", "isOriginal", "engineOf", "isWrapper", "front", "acquire", "release", "status"]);
+const MEMBERS = frozenList(["original", "isOriginal", "engineOf", "isWrapper", "front", "rawFront", "acquire", "release", "status"]);
 
 /**
  * Whether a registry found on the global has shape 1 or later, published as the creator publishes it.
