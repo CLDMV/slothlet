@@ -3313,3 +3313,48 @@ describe.each(CONFIGS)(
 		});
 	}
 );
+
+describe.each(CONFIGS)("Context > a member a run makes non-enumerable leaves the JSON and the keys (#1601) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+		await api.m.seedShapes();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it("an accessor the run defined enumerable and then made non-enumerable is not listed", async () => {
+		const made = await FLOWS.run(api, async () => {
+			const first = await api.m.def(["ns", "inner", "g"], { get: () => 4, enumerable: true, configurable: true });
+			const second = await api.m.def(["ns", "inner", "g"], { enumerable: false });
+			return { first, second, json: await api.m.json(["ns", "inner"]), keys: await api.m.keysOf(["ns", "inner"]) };
+		});
+		expect(made.first).toBe("ok");
+		expect(made.second).toBe("ok");
+		// The member stands non-enumerable: no serialization lists it. The view's JSON listed it with its value,
+		// and the keys listed it too — the member's attributes were asked in the wrong order, in the JSON's shape
+		// and in the keys' one alike (#1601).
+		expect(made.json).toBe('{"held":1}');
+		expect(made.keys).toEqual(["held"]);
+	});
+
+	it("a member the outer run hid that a nested run shows again is listed again", async () => {
+		const made = await FLOWS.outerThenNested(
+			api,
+			"run",
+			() => api.m.def(["ns", "inner", "held"], { enumerable: false }),
+			() => api.m.def(["ns", "inner", "held"], { enumerable: true }),
+			() => api.m.json(["ns", "inner"])
+		);
+		// The nested run's definition shows the member again, and the serialization lists it with the value it
+		// reads. The JSON and the keys left it out after the nested run showed it (#1601) — next's own fault,
+		// which the same order fix answers.
+		expect(made.inner).toBe("ok");
+		expect(made.seen).toBe('{"held":1}');
+	});
+});
