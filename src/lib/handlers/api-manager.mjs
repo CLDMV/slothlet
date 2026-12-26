@@ -8443,6 +8443,18 @@ export class ApiManager extends ComponentBase {
 			placement
 		});
 
+		// The record holds what the module's members are now: the restore above writes the fresh members
+		// over the tree, but a member it overwrote — one the file holds differently than the record does,
+		// data where an accessor was, a new value — fires no registration, and the record keeps what the
+		// member was. The walk registers what the fresh content holds, so register's own update sets what
+		// the member is whole — the value, the impl and the accessor together — and a later removal puts
+		// back what the file holds, not what it held before (#2186). restoreStacks below puts the paths'
+		// order back where another module's claim decides it. The root's endpoint is "." or "" at this
+		// call, and the walk takes the empty path for it.
+		this.slothlet.handlers.ownership?.registerSubtree?.(freshMounted, moduleID, oldEntry.endpoint === "." ? "" : oldEntry.endpoint, {
+			collisionMode: oldEntry.collisionMode
+		});
+
 		// DEBUG: Check if freshApi was mutated
 		this.slothlet.debug("reload", {
 			key: "DEBUG_MODE_FRESH_API_KEYS_AFTER_RESTORE",
