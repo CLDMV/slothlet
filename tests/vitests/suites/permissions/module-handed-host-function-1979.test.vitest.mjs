@@ -36,9 +36,11 @@ import slothlet from "@cldmv/slothlet";
 const ROOT = path.join(process.cwd(), "tmp", "module-handed-host-function-1979");
 const D = "ERR:PERMISSION_DENIED";
 const REFUSED = { read: D, call: D, write: D };
-// A flow `ga`'s leaf started is `ga`'s call's: `ga` doesn't own `gb`'s node, so its write is refused as not owned
-// (docs/PERMISSIONS.md, "Write Permissions"). A callback pinned to `ga` that calls `gb`'s function is `gb`'s write, held to
-// `ga`'s rules beside it, which refuse it.
+// Work held to every module — nothing names the module whose flow it is (a `then` the leaf hands the host's function
+// to, whose callback Node runs with no frame of the leaf's below it) — reads and calls through the view as no module's
+// and is refused, and its write is refused as not owned rather than by a rule (docs/PERMISSIONS.md, "Write
+// Permissions"). A callback pinned to `ga` that calls `gb`'s function is `gb`'s write, held to `ga`'s rules beside it,
+// which refuse it.
 const NOT_OWNED = { read: D, call: D, write: "ERR:LOOSE_SET_NOT_OWNED" };
 const LANDS = { read: 5, call: 5, write: "wrote" };
 
@@ -138,13 +140,17 @@ const WAYS = [
 	...["emit", "emitTimer", "emitNode", "resource", "resourceBind", "resourceTimer"]
 ];
 /**
- * What the work gets that a host function `ga`'s leaf handed on starts.
+ * What the work gets that a host function `ga`'s leaf handed on starts. A `then` the leaf hands the function to has no
+ * frame of the leaf's below the callback when it runs, so nothing names the leaf's module and the work is held to every
+ * module (the write then is refused as not owned, docs/PERMISSIONS.md, "Write Permissions"). A way that runs the
+ * function from the leaf's own resumed code (`await`, `sleep`) has the leaf's frame on the stack, so the work is the
+ * leaf's module's, and its rules refuse every act.
  * @param {string} way - How the leaf handed it on.
  * @param {string} start - "call" or "then".
  * @returns {object} The outcomes.
  */
 function leafAnswer(way, start) {
-	if (way === "await" || way === "sleep") return NOT_OWNED;
+	if (way === "await" || way === "sleep") return REFUSED;
 	return start === "then" && way !== "resourceBind" && way !== "resourceTimer" ? NOT_OWNED : REFUSED;
 }
 
