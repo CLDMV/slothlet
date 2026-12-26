@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-25T18:13:48-08:00 (1798251228)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,6 +53,7 @@ import {
 	setToArray,
 	splitText,
 	String,
+	Symbol,
 	TypeError,
 	WeakMap,
 	WeakMapMethods,
@@ -610,6 +611,53 @@ function carryWritesToPath(wrapper, from = 0) {
 	} finally {
 		if (journal !== null) journal.replaying = priorReplaying;
 	}
+}
+
+/**
+ * What a re-armed node's load answers (#1446): the holders' loads fill the node in place instead, so the load itself
+ * applies no value. {@link UnifiedWrapper#___materialize} reads it and leaves the node to the loader its holders' loads
+ * gave it.
+ * @private
+ */
+const HELD_LOAD = Symbol("slothlet.heldLoad");
+
+/**
+ * The materializer a re-armed node loads through (#1446): the nodes above it load first — each unloaded one is
+ * materialized the way a read starts its load — and their adoption fills the node where it stands, a file value through
+ * `___setImpl` and a subfolder through `___resetLazy`. The load itself applies nothing: the node is left to the loader
+ * those loads gave it, and a read of it loads again through that one.
+ * @param {function(*): boolean} setImpl - The setter the node's load would apply its value with. Unused here: the
+ *   holders' loads do the applying.
+ * @param {object} node - The re-armed node's raw wrapper.
+ * @returns {symbol} The {@link HELD_LOAD} sentinel.
+ * @private
+ *
+ * @example
+ * materializeFunc: loadThroughHolders; // set on a node a reload re-armed
+ */
+async function loadThroughHolders(setImpl, node) {
+	const slothlet = node.____slothlet;
+	// The api root has no wrapper of its own: the walk starts on the object it is, as carryWritesToPath's does.
+	let current = slothlet.api;
+	const segments = filterList(splitText(String(node.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== "");
+	for (let index = 0; index < segments.length; index++) {
+		const descriptor = Objects.getOwnPropertyDescriptor(current, segments[index]);
+		const next = descriptor !== undefined && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+		if (next === null) break;
+		current = next;
+		// The node itself is the last hop: every holder above it loads if it has not. A holder of another instance's
+		// tree, or one a reload replaced, is left alone.
+		if (
+			index < segments.length - 1 &&
+			current.____slothlet === slothlet &&
+			current.____slothletInternal.mode === "lazy" &&
+			!current.____slothletInternal.state.materialized &&
+			!current.____slothletInternal.invalid
+		) {
+			await current.___materialize();
+		}
+	}
+	return HELD_LOAD;
 }
 
 /**
@@ -1383,9 +1431,10 @@ export function MaterializeLayer(Base) {
 			 * @param {*} newImpl - The new implementation value.
 			 * @param {boolean} [forceReuseChildren=false] - When true, always reuse existing child
 			 *   wrappers regardless of mode (used by ___setImpl to preserve live references).
+			 * @param {boolean} [unitReload=false] - True for a reload of a path: a node of a file it no longer finds is taken off as a removal.
 			 * @private
 			 */
-			___applyNewImpl(newImpl, forceReuseChildren = false) {
+			___applyNewImpl(newImpl, forceReuseChildren = false, unitReload = false) {
 				// What the node holds at its path changes: the host's fronts cache what they stand for by the tree and the
 				// structure version (see `pathPlace` in handlers/unified-wrapper/run).
 				this.____slothlet._bumpFrontEpoch();
@@ -1451,21 +1500,25 @@ export function MaterializeLayer(Base) {
 				// A lazy node is built on a function target before its value is known. Once the value is an array, a
 				// non-null primitive or a namespace object, the node is rebuilt on the target eager gives it (an array or an
 				// object shell), so a loaded lazy node is what eager builds (#585 review, #811).
-				if (this.____slothletInternal.lazyProxyTraps) {
+				// A locked node never settles: its kind was taken (a callable load keeps the lazy traps, so a later
+				// reload can re-arm the node onto a value of another kind, #1446), and only a re-arm opens it again.
+				if (this.____slothletInternal.lazyProxyTraps && !this.____slothletInternal.isCallableLocked) {
 					const settledImpl = this.____slothletInternal.impl;
-					if (UnifiedWrapper._isCallableImpl(newImpl)) {
-						this.____slothletInternal.lazyProxyHandler = null;
-						this.____slothletInternal.lazyProxyTraps = null;
-					} else if (settledImpl != null && typeof settledImpl !== "function") {
-						// An array, a primitive or a namespace object (#811): eager builds each on a target that is no function.
-						// null is not settled on: a node being cleared (remove, reload) passes through it.
+					// An array, a primitive or a namespace object (#811): eager builds each on a target that is no function.
+					// null is not settled on: a node being cleared (remove, reload) passes through it.
+					if (settledImpl != null && typeof settledImpl !== "function" && !UnifiedWrapper._isCallableImpl(newImpl)) {
 						this.___settleLazyProxy();
 					}
 				}
 
+				// A reload of a path reset this callable node to unloaded; the value it has loaded holds no function, so it is a
+				// namespace or an array, on the shell a fresh load builds it on (#1449).
+				this.___settleDowngradeOnLoad();
+
 				// A node's file path is set by the loader when the node is built, never taken from its impl: what a module
-				// exports must not choose which file the node is attributed to.
-				this.___adoptImplChildren(forceReuseChildren);
+				// exports must not choose which file the node is attributed to. This is the load's own adoption: the one
+				// that takes a parked value member back as the child at its path (#1446).
+				this.___adoptImplChildren(forceReuseChildren, unitReload, true);
 			}
 
 			/**
@@ -1556,10 +1609,13 @@ export function MaterializeLayer(Base) {
 
 				const target = createNamedProxyTarget(internal.apiPath, "callableProxy");
 				defineProxyInspect(wrapper, target);
-				const newProxy = enrollFront(target, withRestartForwarding(internal.proxyHandler, wrapper), () => wrapper.___brandRoute());
+				const newTraps = withRestartForwarding(internal.proxyHandler, wrapper);
+				const newProxy = enrollFront(target, newTraps, () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
 				// The node's closing is the new target's: a freeze or a seal after this goes to it.
 				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
+				internal.shellHandler = internal.proxyHandler;
+				internal.shellTraps = newTraps;
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;
 				// A callable node keeps its callable proxy through a reset; the lazy proxy a settle kept is not taken back (#811).
@@ -1570,6 +1626,71 @@ export function MaterializeLayer(Base) {
 				// reference) and forwards everything to whichever proxy is current.
 				forwardHandlerTo(oldTraps, () => internal.proxy, wrapper);
 				wrapper.___replaceInParent(oldProxy, newProxy);
+			}
+
+			/**
+			 * Replace this wrapper's callable proxy with the object or array shell a node of its value is built on (#1449).
+			 *
+			 * @description
+			 * A Proxy's callability, `typeof` and `Array.isArray` come from its target, which is fixed when it is created. A
+			 * reload that takes a callable node's function away leaves a namespace (or an array), which a fresh load builds on an
+			 * object (or array) shell: a new proxy is built from the same handler on that shell, registered for this wrapper and
+			 * put in the parent in place of the callable one, as {@link UnifiedWrapper#___upgradeToCallableProxy} does the other
+			 * way. The old proxy's traps are re-pointed at the new proxy, so a reference held from before keeps reading,
+			 * writing and listing the node, but is not `===` to the new one and keeps its old callability.
+			 *
+			 * @returns {boolean} True when the proxy was replaced.
+			 * @private
+			 *
+			 * @example
+			 * if (wrapper.____slothletInternal.isCallable && !UnifiedWrapper._isCallableImpl(impl)) wrapper.___downgradeToObjectProxy();
+			 */
+			___downgradeToObjectProxy() {
+				const wrapper = this;
+				const internal = wrapper.____slothletInternal;
+				const handler = internal.shellHandler;
+				const oldTraps = internal.shellTraps;
+				const oldProxy = internal.proxy;
+				if (!handler || !oldTraps || !oldProxy) return false;
+				const target = Arrays.isArray(internal.impl) ? [] : Objects.create(null);
+				defineProxyInspect(wrapper, target);
+				const traps = withRestartForwarding(handler, wrapper);
+				const newProxy = enrollFront(target, traps, () => wrapper.___brandRoute());
+				internal.proxy = newProxy;
+				// The node's closing is the new target's: a freeze or a seal after this goes to it.
+				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
+				internal.isCallable = false;
+				internal.isCallableLocked = true;
+				internal.shellHandler = handler;
+				internal.shellTraps = traps;
+				internal.lazyProxyHandler = null;
+				internal.lazyProxyTraps = null;
+				internal.settledFrom = null;
+				if (Arrays.isArray(target)) adoptArrayIntegrity(wrapper);
+				else {
+					// Like any object-shell node, it can still become callable.
+					internal.proxyHandler = handler;
+					internal.proxyTraps = traps;
+				}
+				registerProxy(newProxy, wrapper);
+				forwardHandlerTo(oldTraps, () => internal.proxy, wrapper);
+				wrapper.___replaceInParent(oldProxy, newProxy);
+				return true;
+			}
+
+			/**
+			 * A reload of a path reset this callable node to unloaded (see `downgradeOnLoad`): once it holds the value it
+			 * loaded, a node that holds no function is rebuilt on the shell a fresh load gives it (#1449).
+			 * @returns {void}
+			 * @private
+			 */
+			___settleDowngradeOnLoad() {
+				const internal = this.____slothletInternal;
+				if (!internal.downgradeOnLoad) return;
+				const impl = internal.impl;
+				if (impl === null || impl === undefined) return;
+				internal.downgradeOnLoad = false;
+				if (internal.isCallable && !UnifiedWrapper._isCallableImpl(impl)) this.___downgradeToObjectProxy();
 			}
 
 			/**
@@ -1609,15 +1730,42 @@ export function MaterializeLayer(Base) {
 				internal.lazyProxyTraps = null;
 				internal.isCallableLocked = true;
 
+				// A node a reload put back to unloaded takes the proxy it settled on before when its new value is the same kind: a
+				// reference held to it is the node again (#1446).
+				const kept = internal.settledKept ?? null;
+				internal.settledKept = null;
+				const isArrayValue = Arrays.isArray(internal.impl);
+				if (kept !== null && kept.isArray === isArrayValue) {
+					// The trap object goes back to exactly what it was: what forwarding added since comes off, then the saved
+					// traps go on (#1446).
+					for (let ofIndex = 0, ofList = Reflect.ownKeys(kept.traps); ofIndex < ofList.length; ofIndex++) {
+						const trapKey = ofList[ofIndex];
+						if (!Objects.hasOwn(kept.own, trapKey)) delete kept.traps[trapKey];
+					}
+					Objects.assign(kept.traps, kept.own);
+					internal.proxy = kept.proxy;
+					WeakMapMethods.set(NODE_TARGETS, wrapper, kept.target);
+					if (!isArrayValue) {
+						internal.proxyHandler = handler;
+						internal.proxyTraps = kept.traps;
+					}
+					internal.settledFrom = { ...lazy, settledProxy: kept.proxy, settledTraps: kept.traps };
+					forwardHandlerTo(oldTraps, () => internal.proxy, wrapper);
+					wrapper.___replaceInParent(oldProxy, kept.proxy);
+					return;
+				}
+
 				// The value gets a shell of its own, as ___createProxy() builds it: an array shell for an array (#603,
 				// #609), an empty object otherwise.
-				const target = Arrays.isArray(internal.impl) ? [] : Objects.create(null);
+				const target = isArrayValue ? [] : Objects.create(null);
 				defineProxyInspect(wrapper, target);
 				const traps = withRestartForwarding(handler, wrapper);
 				const newProxy = enrollFront(target, traps, () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
 				// The node's closing is the new target's: a freeze or a seal after this goes to it.
 				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
+				internal.shellHandler = handler;
+				internal.shellTraps = traps;
 				if (Arrays.isArray(target)) adoptArrayIntegrity(wrapper);
 				registerProxy(newProxy, wrapper);
 				// Indexed at its file once the file is known (#1182), as at the materialization above: a node settled here
@@ -1657,6 +1805,14 @@ export function MaterializeLayer(Base) {
 				internal.settledFrom = null;
 				if (settled === null) return;
 				Objects.assign(settled.traps, settled.ownTraps);
+				// What a later load of the same kind settles on again, taken before the traps forward (#1446).
+				internal.settledKept = {
+					proxy: settled.settledProxy,
+					traps: settled.settledTraps,
+					own: { ...settled.settledTraps },
+					target: WeakMapMethods.get(NODE_TARGETS, wrapper),
+					isArray: Arrays.isArray(WeakMapMethods.get(NODE_TARGETS, wrapper))
+				};
 				forwardHandlerTo(settled.settledTraps, () => internal.proxy, wrapper);
 				internal.proxy = settled.proxy;
 				if (settled.target !== undefined) WeakMapMethods.set(NODE_TARGETS, wrapper, settled.target);
@@ -1754,9 +1910,10 @@ export function MaterializeLayer(Base) {
 			 *   reused ones, all the way down) belong to `moduleID` rather than to this wrapper's own module. A
 			 *   reload passes it when it rebuilds one module's contribution to a namespace that another module
 			 *   created, so the rebuilt leaves stay attributed to the module that exports them (#525).
+			 * @param {boolean} [unitReload=false] - True for a reload of a path: a node of a file it no longer finds is taken off as a removal.
 			 * @private
 			 */
-			___setImpl(newImpl, moduleID = null, forceReuseChildren = false, attributeChildren = false) {
+			___setImpl(newImpl, moduleID = null, forceReuseChildren = false, attributeChildren = false, unitReload = false) {
 				// A run that started before this change reads the node as it was (see helpers/run-snapshot).
 				snapshotBarrier(this);
 				if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
@@ -1781,7 +1938,7 @@ export function MaterializeLayer(Base) {
 				const priorAdoptOwner = this.____slothletInternal.adoptOwner;
 				if (attributeChildren && moduleID) this.____slothletInternal.adoptOwner = moduleID;
 				try {
-					this.___applyNewImpl(newImpl, forceReuseChildren);
+					this.___applyNewImpl(newImpl, forceReuseChildren, unitReload);
 				} finally {
 					this.____slothletInternal.adoptOwner = priorAdoptOwner;
 				}
@@ -1831,9 +1988,10 @@ export function MaterializeLayer(Base) {
 			/**
 			 * Reset wrapper to un-materialized lazy state with a fresh materialization function.
 			 * Used during reload to restore lazy wrappers to their shell state instead of
-			 * eagerly loading all implementations. Preserves proxy identity so existing
-			 * references continue to work - next property access triggers materialization
-			 * from the fresh materializeFunc (which reads updated source files from disk).
+			 * eagerly loading all implementations. The node is re-armed where it stands, and so are
+			 * the folder entries it holds: a reference taken before the reset is the node again, and
+			 * its next property access triggers materialization from the fresh materializeFunc (which
+			 * reads updated source files from disk).
 			 * @param {Function} newMaterializeFunc - Fresh materialization function from rebuild
 			 * @param {Iterable<string>|null} [memberNames=null] - The rebuilt folder's entry names, replacing the
 			 *   ones this wrapper was built with (#571): until the next load they decide which names are members,
@@ -1851,9 +2009,6 @@ export function MaterializeLayer(Base) {
 			 * @private
 			 */
 			___resetLazy(newMaterializeFunc, memberNames = null, entryFolders = null, soleEntry = null, selfFile = false) {
-				// The node is about to be another; the refusals of changes made on the old one are not its own (#653).
-				this.____slothletInternal.changeGeneration++;
-				dropRefusedChanges(this);
 				this.____slothlet.debug("wrapper", {
 					key: "DEBUG_MODE_RESETLAZY_CALLED",
 					apiPath: this.____slothletInternal.apiPath,
@@ -1864,11 +2019,121 @@ export function MaterializeLayer(Base) {
 				// What was written onto this node and the nodes below it at runtime stays, and is back once it loads again, as an
 				// eager reload keeps it (#707).
 				const keptWrites = this.___runtimeWrites();
-
-				// Invalidate and clear all child wrappers. The names the fresh build scanned decide which children
-				// it still serves: a child of theirs is re-pointed, one it lost keeps the removal semantics.
 				const freshNames = memberNames ? setFromNames(memberNames) : null;
-				// A node that keeps its object (frozen, sealed) holds the children it has: none of them is re-pointed.
+
+				// The node goes back to unloaded where it stands, and so do the folder entries it holds (#1446).
+				this.___rearm(newMaterializeFunc, freshNames);
+
+				this.____slothletInternal.memberNames = freshNames;
+				this.____slothletInternal.entryFolders = entryFolders ?? null;
+				this.____slothletInternal.soleEntry = soleEntry ?? null;
+				this.____slothletInternal.selfFile = selfFile === true;
+				this.____slothletInternal.keptWrites = keptWrites;
+				// Unloaded again, so it counts as unloaded again until it next loads (#588).
+				this.___trackLazyLoad("rearm");
+
+				this.____slothlet.debug("wrapper", {
+					key: "DEBUG_MODE_RESETLAZY_COMPLETE",
+					apiPath: this.____slothletInternal.apiPath
+				});
+			}
+
+			/**
+			 * Put a node back to unloaded where it stands, keeping its place in the tree and the proxy a reference held to
+			 * it takes (#1446). Nothing of what it loaded survives the re-arm: the folder entries it holds are re-armed with
+			 * it (see {@link UnifiedWrapper#___rearmChildren}), its value members are left to their ownership records, and
+			 * every piece of state a load filled in goes, so its next load builds the node from the fresh file alone. The
+			 * changes queued on it stay: its next load replays them, as eager does. The node takes the loader a re-armed
+			 * node loads through (see {@link loadThroughHolders}) when none is given, and its settled proxy is kept for the
+			 * load of the same kind to take again (see {@link UnifiedWrapper#___unsettleLazyProxy}).
+			 * @param {Function} materializeFunc - The loader the node loads through next.
+			 * @param {Set<string>|null} [freshNames=null] - The names the fresh build still scans, when it scanned any: the
+			 *   folder entries it names are kept, the ones it dropped keep the removal semantics.
+			 * @returns {void}
+			 * @private
+			 *
+			 * @example
+			 * this.___rearm(loadThroughHolders, null); // a value member parked by its folder's re-arm
+			 */
+			___rearm(materializeFunc, freshNames = null) {
+				// A run open reads the node as it was, as a set does (see helpers/run-snapshot).
+				if (anyRunOpen()) snapshotBarrier(this);
+				// The node is about to be another; the refusals of changes made on the old one are not its own (#653).
+				this.____slothletInternal.changeGeneration++;
+				dropRefusedChanges(this);
+				// The records keyed by the module's own object (#1041) go with what it loaded: the next load records its own.
+				releaseModuleObjectNodes(this);
+				// The file index's references to what it loaded go with it too (#1236): the next load indexes its own, and a
+				// re-armed node left holding them grew the index by a reference per reload.
+				releaseLeafFileRefs(this);
+				this.___rearmChildren(freshNames);
+
+				// Clear implementation and reset state
+				const internal = this.____slothletInternal;
+				internal.impl = null;
+				internal.adoptedCallableFrom = null;
+				internal.nullish = null;
+				internal.invalid = false;
+				internal.state.materialized = false;
+				internal.state.inFlight = false;
+				// Clear materialization promise so next access starts fresh
+				internal.materializationPromise = null;
+				internal.userAssignedKeys = null;
+				// The notes of members a queued removal came before go with the queue they answered (#1249 review).
+				internal.writtenAfterDelete = null;
+				internal.runtimeKeys = null;
+				internal.runtimeBuilt = null;
+				// The prototype the node took in place of its module value's goes with the node it replaces, as a reload
+				// resets prototypes (#1136).
+				internal.runPrototype = undefined;
+
+				// A re-armed node loads again, so it is a lazy node again: a value member a reload parked was an eager
+				// node over the value its file loaded, and it must take an unloaded lazy node's form (#811) — the form
+				// its reads and awaits answer through until its holders' loads fill it in (#1446).
+				internal.mode = "lazy";
+				// Unloaded again, so it takes an unloaded lazy node's form again (#811), which keeps the proxy a reference
+				// held to it settles on for the next load of the same kind (#1446).
+				this.___unsettleLazyProxy();
+				// The kind is open again when the node still has its lazy traps: what it loads next may be of another kind
+				// than what it held, and the node settles as a first load does (#1446).
+				if (internal.lazyProxyTraps !== null) {
+					internal.isCallable = false;
+					internal.isCallableLocked = false;
+				}
+
+				// Swap in the fresh materialization function
+				internal.materializeFunc = materializeFunc;
+
+				// Clear waiting proxy caches - stale references from previous materialization.
+				// Unreachable else: the constructor sets waitingProxyCache to a Map and nothing reassigns it. Kept as a guard.
+				/* v8 ignore else */
+				if (internal.waitingProxyCache) {
+					MapMethods.clear(internal.waitingProxyCache);
+				}
+				// WeakMap has no clear(); replace with a fresh instance so any inner Maps held
+				// by GC-reachable context objects are dropped along with their cached proxies.
+				internal.waitingProxyCacheByContext = new WeakMap();
+			}
+
+			/**
+			 * Re-arm the children a node a reload reset holds, in place (#1446). A folder entry the fresh scan still names
+			 * is re-armed and kept as the own property it was: the tree holds it, as eager does, so a reference held to it
+			 * is the node a read after the reload gives. One the fresh scan dropped keeps the removal semantics, and a
+			 * value member — an export of this node's file, which no folder scan names — is parked on its ownership records
+			 * and taken off the tree: the record answers it while it is held, the plain value it loaded once it is
+			 * collected, and the folder's next load takes it back or builds the fresh one. Without an ownership handler a
+			 * value member takes the forwarding stub a reload gave it before (#1302).
+			 * @param {Set<string>|null} [freshNames=null] - The names the fresh build still scans, when it scanned any.
+			 * @returns {void}
+			 * @private
+			 *
+			 * @example
+			 * this.___rearmChildren(freshNames); // in ___rearm
+			 */
+			___rearmChildren(freshNames) {
+				const internal = this.____slothletInternal;
+				const ownership = this.____slothlet.handlers?.ownership ?? null;
+				// A node that keeps its object (frozen, sealed) holds the children it has: none of them is re-armed.
 				const selfKept = keepsItsObject(this);
 				for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
@@ -1884,74 +2149,48 @@ export function MaterializeLayer(Base) {
 					const child = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
 					const childRaw = resolveWrapper(child);
 					// A node written here at runtime is kept as it is, to go back once this node loads again.
-					if (childRaw && !assigned) {
-						// A child the fresh build still scans (#1302) is re-pointed, not invalidated: its epoch
-						// drops below every live one, so its traps forward to the node at its path in the live
-						// tree — the way a restart()'s held references follow the successor (#504), one wrapper
-						// per path. One whose name the fresh build no longer scans keeps the removal semantics:
-						// invalidated, dead, as api.remove() leaves it. The negative epoch is the state a node a
-						// restart replaced is read in (see isRestartReplaced's epoch guard).
-						if (freshNames !== null && SetMethods.has(freshNames, key) && !selfKept && !keepsItsObject(child, childRaw)) {
-							repointTree(childRaw, child);
-						} else {
-							// The nodes below it stop counting too: invalidating the top clears them without a word.
+					let kept = false;
+					if (childRaw && !assigned && !selfKept && !keepsItsObject(child, childRaw)) {
+						// A folder entry is one of this node's own subdirectories, the entries its scan recorded: a
+						// subdirectory's node is a lazy node that re-arms where it stands. The folder's sole entry is
+						// the file the folder composes as its own module, and stays on the tree with the subdirectories.
+						// A file member is an export of this node's file — a value member, parked on its ownership
+						// records (#1446).
+						const folderEntry =
+							(internal.entryFolders !== null && MapMethods.has(internal.entryFolders, key)) || internal.soleEntry === key;
+						if (folderEntry && (freshNames === null || SetMethods.has(freshNames, key))) {
+							// The fresh scan still names it: re-armed where it stands, and kept (#1446).
+							childRaw.___rearm(loadThroughHolders, null);
+							kept = true;
+						} else if (folderEntry) {
+							// A folder entry the fresh scan dropped keeps the removal semantics (#1302): the nodes below it
+							// stop counting too, and invalidating the top clears them without a word.
 							discardLazyTree(childRaw);
 							childRaw.___invalidate();
+						} else if (ownership !== null && typeof ownership.parkLiveEntries === "function") {
+							// A value member is parked on the ownership entries that record it (#1446).
+							const plain = childRaw.____slothletInternal.impl;
+							ownership.parkLiveEntries(childRaw.____slothletInternal.apiPath, childRaw, plain, resolveWrapper);
+							childRaw.___rearm(loadThroughHolders, null);
+						} else {
+							// No ownership handler: the value member takes the forwarding stub a reload gave it before (#1302),
+							// when the fresh build still scans it; one it lost keeps the removal semantics. The negative epoch
+							// is the state a node a restart replaced is read in (see isRestartReplaced's epoch guard).
+							if (freshNames !== null && SetMethods.has(freshNames, key)) {
+								repointTree(childRaw, child);
+							} else {
+								discardLazyTree(childRaw);
+								childRaw.___invalidate();
+							}
 						}
 					}
 					// Adoption defines every child configurable. One that isn't is left in place rather than throwing; the suite
 					// resets no node holding one.
 					/* v8 ignore else */
-					if (descriptor?.configurable) {
+					if (!kept && descriptor?.configurable) {
 						delete this[key];
 					}
 				}
-
-				// Clear implementation and reset state
-				this.____slothletInternal.impl = null;
-				this.____slothletInternal.adoptedCallableFrom = null;
-				this.____slothletInternal.nullish = null;
-				this.____slothletInternal.invalid = false;
-				this.____slothletInternal.state.materialized = false;
-				this.____slothletInternal.state.inFlight = false;
-				// Unloaded again, so it takes an unloaded lazy node's form again (#811).
-				this.___unsettleLazyProxy();
-				// Unloaded again, so it counts as unloaded again until it next loads (#588).
-				this.___trackLazyLoad("rearm");
-
-				// Clear materialization promise so next access starts fresh
-				this.____slothletInternal.materializationPromise = null;
-
-				// Swap in the fresh materialization function
-				this.____slothletInternal.materializeFunc = newMaterializeFunc;
-				this.____slothletInternal.memberNames = memberNames ? setFromNames(memberNames) : null;
-				this.____slothletInternal.entryFolders = entryFolders ?? null;
-				this.____slothletInternal.soleEntry = soleEntry ?? null;
-				this.____slothletInternal.selfFile = selfFile === true;
-				this.____slothletInternal.userAssignedKeys = null;
-				// The notes of members a queued removal came before go with the queue they answered (#1249 review).
-				this.____slothletInternal.writtenAfterDelete = null;
-				this.____slothletInternal.runtimeKeys = null;
-				this.____slothletInternal.runtimeBuilt = null;
-				// The prototype the node took in place of its module value's goes with the node it replaces, as a reload
-				// resets prototypes (#1136).
-				this.____slothletInternal.runPrototype = undefined;
-				this.____slothletInternal.keptWrites = keptWrites;
-
-				// Clear waiting proxy caches - stale references from previous materialization.
-				// Unreachable else: the constructor sets waitingProxyCache to a Map and nothing reassigns it. Kept as a guard.
-				/* v8 ignore else */
-				if (this.____slothletInternal.waitingProxyCache) {
-					MapMethods.clear(this.____slothletInternal.waitingProxyCache);
-				}
-				// WeakMap has no clear(); replace with a fresh instance so any inner Maps held
-				// by GC-reachable context objects are dropped along with their cached proxies.
-				this.____slothletInternal.waitingProxyCacheByContext = new WeakMap();
-
-				this.____slothlet.debug("wrapper", {
-					key: "DEBUG_MODE_RESETLAZY_COMPLETE",
-					apiPath: this.____slothletInternal.apiPath
-				});
 			}
 
 			/**
@@ -2012,10 +2251,24 @@ export function MaterializeLayer(Base) {
 				// The load runs apart from the flow of whichever call asked for it, as an eager tree's build runs before any call:
 				// the module's top level, and its exports' getters and Proxy traps as slothlet reads them, are the module's own code,
 				// never run inside that call (#726). Under the async runtime the caller's flow would otherwise carry into the load.
+				// The promise this callback runs within is kept, so its end can tell its own promise from one a reader started
+				// since, when it hands the node's awaiters to the node's next load (#1446).
+				let ownPromise = null;
 				const run = async () => {
 					this.____slothletInternal.state.inFlight = true;
 					// The node this load is for: a reload that replaces it while it loads moves the generation on (#653).
 					const changeGeneration = this.____slothletInternal.changeGeneration;
+					// The load this node loads through next (#1446): one a reader started while this one ran, or a fresh one,
+					// for which this load's own promise makes room first — it ends here, and its awaiters adopt the next.
+					const followLoad = () => {
+						const pending = this.____slothletInternal.materializationPromise;
+						if (pending != null && pending !== ownPromise) return pending;
+						if (pending === ownPromise) {
+							this.____slothletInternal.materializationPromise = null;
+							this.____slothletInternal.state.inFlight = false;
+						}
+						return this.____slothletInternal.invalid ? undefined : this.___materialize();
+					};
 					// The instance's own note of the load, which a reset of this node does not drop (#2261). Made last before the
 					// try, so nothing can throw between the note and the finally that ends it.
 					const loadEnded = this.____slothlet._loadStarted?.();
@@ -2042,7 +2295,9 @@ export function MaterializeLayer(Base) {
 								// catches invalidation BEFORE materialization starts, not while it's in flight.
 								// Re-checking here stops a rejected candidate's materializeFunc from applying
 								// its result at all, even when it calls this setter synchronously (#372 review).
-								if (this.____slothletInternal.invalid) {
+								// A reload that re-armed the node while it loaded moves the generation on (#653):
+								// the old file's value is not this node's any more (#1446).
+								if (this.____slothletInternal.invalid || this.____slothletInternal.changeGeneration !== changeGeneration) {
 									UnifiedWrapper._uncountUnappliedImpl(value);
 									return false;
 								}
@@ -2055,8 +2310,66 @@ export function MaterializeLayer(Base) {
 
 							// Same in-flight invalidation as lazy_setImpl above — re-check after the await in
 							// case invalidation happened while materializeFunc was running (#372 review).
+							// A reload that re-armed the node while it loaded moves the generation on (#653): the old
+							// load's value is refused, and the await follows the node's new load instead (#1446).
+							if (this.____slothletInternal.changeGeneration !== changeGeneration) {
+								UnifiedWrapper._uncountUnappliedImpl(result);
+								return followLoad();
+							}
 							if (this.____slothletInternal.invalid) {
 								UnifiedWrapper._uncountUnappliedImpl(result);
+								return;
+							}
+
+							// A re-armed node's load applies no value (#1446): the holders' loads filled the node in place, and
+							// what it answers now is theirs. A node the fresh file no longer exports is invalidated; the rest
+							// stay unloaded, to load through the loader those loads gave them.
+							if (result === HELD_LOAD) {
+								if (this.____slothletInternal.state.materialized) {
+									// A run open now reads the node as it loaded: saved before the changes made through stand-ins
+									// for it are made.
+									if (anyRunOpen()) checkpointLoaded(this);
+									// Changes made through stand-ins for it while it loaded, now that it has (#653).
+									replayStandInChanges(this, changeGeneration);
+									return;
+								}
+								// Invalidating the node moves its generation on, which hands the end of this load's bookkeeping to a
+								// load that will not come: the node is invalid, so the load ends here.
+								const invalidateHeld = () => {
+									this.___invalidate();
+									this.____slothletInternal.state.inFlight = false;
+									if (this.____slothletInternal.materializationPromise === ownPromise)
+										this.____slothletInternal.materializationPromise = null;
+								};
+								const segments = filterList(splitText(String(this.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== "");
+								const key = segments[segments.length - 1];
+								if (key !== undefined) {
+									// The api root has no wrapper of its own: the walk starts on the object it is.
+									let holder = this.____slothlet.api;
+									for (let index = 0; index < segments.length - 1; index++) {
+										const holderDescriptor = Objects.getOwnPropertyDescriptor(holder, segments[index]);
+										const next =
+											holderDescriptor !== undefined && "value" in holderDescriptor ? resolveWrapper(holderDescriptor.value) : null;
+										if (next === null) break;
+										holder = next;
+									}
+									const holderRaw = resolveWrapper(holder);
+									if (holderRaw !== null && holderRaw !== this && holderRaw.____slothlet === this.____slothlet) {
+										const heldDescriptor = Objects.getOwnPropertyDescriptor(holderRaw, key);
+										const held = heldDescriptor !== undefined && "value" in heldDescriptor ? resolveWrapper(heldDescriptor.value) : null;
+										const names = holderRaw.____slothletInternal.memberNames;
+										// The holder's slot no longer holds this node and its scan does not name the key: the new file
+										// no longer exports this member, and the node reads as removed (#1302).
+										if (held !== this && (names === null || !SetMethods.has(names, key))) {
+											invalidateHeld();
+											return;
+										}
+									}
+								}
+								// A holder's load re-armed the node with the loader it loads through now: this load loads it, as the
+								// read that began it expects (#1446). No holder's load adopted it — it still loads through its
+								// holders — and it stays unloaded, for the node its holder's slot holds to answer.
+								if (this.____slothletInternal.materializeFunc !== loadThroughHolders) return followLoad();
 								return;
 							}
 
@@ -2066,6 +2379,7 @@ export function MaterializeLayer(Base) {
 							}
 
 							this.____slothletInternal.state.materialized = true;
+							this.___settleDowngradeOnLoad();
 							// The value a lazy node loads is its module's contribution at this path, as the value an eager node is
 							// built with is (#754): a callable folder's own function joins the routines that name it. Eager reports
 							// it through the construction's impl:created; a lazy construction had no value yet.
@@ -2080,7 +2394,8 @@ export function MaterializeLayer(Base) {
 							// So does one whose value is undefined, and its read answers that null or undefined, as the plain
 							// module's `default` does (#792).
 							if ((result === null || result === undefined) && (this.____slothletInternal.impl ?? null) === null) {
-								if (this.____slothletInternal.lazyProxyTraps) this.___settleLazyProxy();
+								// A locked node never settles (#1446): its kind was taken, and only a re-arm opens it again.
+								if (this.____slothletInternal.lazyProxyTraps && !this.____slothletInternal.isCallableLocked) this.___settleLazyProxy();
 								this.____slothletInternal.nullish = { value: result };
 							}
 
@@ -2104,6 +2419,11 @@ export function MaterializeLayer(Base) {
 							}
 						}
 					} catch (error) {
+						// A reload that re-armed the node while it loaded moves the generation on (#653): the old load's
+						// failure is not this node's, and the await follows the node's new load instead of throwing (#1446).
+						if (this.____slothletInternal.changeGeneration !== changeGeneration) {
+							return followLoad();
+						}
 						if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
 							this.____slothlet.debug("wrapper", {
 								key: "DEBUG_MODE_MATERIALIZE_ERROR",
@@ -2114,38 +2434,42 @@ export function MaterializeLayer(Base) {
 						throw error;
 					} finally {
 						loadEnded?.();
-						// Changes queued for a node that did not load are dropped with it: what failed the load fails the awaits (#653).
-						if (!this.____slothletInternal.state.materialized) {
-							this.____slothletInternal.pendingChanges = null;
-							WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
-								? undefined
-								: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
-						}
-						// A re-point waiting for this load is spent whether the load ended or failed (#1486): after a failed load it runs with
-						// nothing to carry, so a reference held to the node still follows the node now at its path.
-						const waitingRepoint = this.____slothletInternal.repointAfterLoad ?? null;
-						this.____slothletInternal.repointAfterLoad = null;
-						// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs
-						this.____slothletInternal.state.inFlight = false;
-						this.____slothletInternal.materializationPromise = null;
-						// A reload that replaced this node while it loaded re-points it now that its changes have replayed and the flags are
-						// clear (#1486). After a failed load it runs with nothing to carry. A failure of the re-point is reported, not thrown:
-						// the load itself ended.
-						if (waitingRepoint !== null) {
-							try {
-								waitingRepoint(this.____slothletInternal.state.materialized === true);
-							} catch (error) {
-								new this.____SlothletWarning(
-									"WARNING_LAZY_REPOINT_FAILED",
-									{ path: filterList(splitText(String(this.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== "") },
-									{ cause: error }
-								);
+						// A reload that re-armed the node while it loaded owns these fields from its re-arm on: its next
+						// load runs with them, and the old one touches nothing (#1446).
+						if (this.____slothletInternal.changeGeneration === changeGeneration) {
+							// Changes queued for a node that did not load are dropped with it: what failed the load fails the awaits (#653).
+							if (!this.____slothletInternal.state.materialized) {
+								this.____slothletInternal.pendingChanges = null;
+								WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
+									? undefined
+									: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
+							}
+							// A re-point waiting for this load is spent whether the load ended or failed (#1486): after a failed load it runs with
+							// nothing to carry, so a reference held to the node still follows the node now at its path.
+							const waitingRepoint = this.____slothletInternal.repointAfterLoad ?? null;
+							this.____slothletInternal.repointAfterLoad = null;
+							// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs
+							this.____slothletInternal.state.inFlight = false;
+							this.____slothletInternal.materializationPromise = null;
+							// A reload that replaced this node while it loaded re-points it now that its changes have replayed and the flags are
+							// clear (#1486). After a failed load it runs with nothing to carry. A failure of the re-point is reported, not thrown:
+							// the load itself ended.
+							if (waitingRepoint !== null) {
+								try {
+									waitingRepoint(this.____slothletInternal.state.materialized === true);
+								} catch (error) {
+									new this.____SlothletWarning(
+										"WARNING_LAZY_REPOINT_FAILED",
+										{ path: filterList(splitText(String(this.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== "") },
+										{ cause: error }
+									);
+								}
 							}
 						}
 					}
 				};
 				// A refused load runs no module code, and the flows a load runs apart from went with the instance.
-				this.____slothletInternal.materializationPromise = refused ? run() : loadApart(this.____slothlet, run, this);
+				this.____slothletInternal.materializationPromise = ownPromise = refused ? run() : loadApart(this.____slothlet, run, this);
 
 				// Return the promise so the caller can await it
 				return this.____slothletInternal.materializationPromise;
@@ -2633,6 +2957,15 @@ export function MaterializeLayer(Base) {
 				for (let index = 0, list = mapEntriesToArray(changed); index < list.length; index++) {
 					const key = list[index][0];
 					const member = list[index][1];
+					// A lazy node answers a function's own `name` and `length` as the reloaded file's value holds them: the deletion of
+					// either is not carried onto the value the reload loaded, so the node lists what a fresh load lists.
+					if (
+						member === null &&
+						this.____slothlet.config?.mode === "lazy" &&
+						typeof impl === "function" &&
+						(key === "name" || key === "length")
+					)
+						continue;
 					// The member's state as the node was built with, read before the kept one goes over it (#1132): a later
 					// write that leaves it there again takes the note off, and the file's new value wins at the next reload.
 					// On a node a reload reused (eager), a member the file does not hold is still there as it was kept, so the
@@ -2693,7 +3026,7 @@ export function MaterializeLayer(Base) {
 			 * @example
 			 * wrapper.___adoptImplChildren();
 			 */
-			___adoptImplChildren(forceReuseChildren = false) {
+			___adoptImplChildren(forceReuseChildren = false, unitReload = false, reclaim = false) {
 				const preExistingKeys = filterList(Objects.keys(this), (k) => !isFrameworkReservedKey(k));
 				this.____slothlet.debug("wrapper", {
 					key: "DEBUG_MODE_ADOPT_START",
@@ -3075,7 +3408,20 @@ export function MaterializeLayer(Base) {
 					// own properties, prototype getters (e.g. ComponentBase's '____config', 'debug')
 					// shadow the lookup - this[key] returns the prototype getter result (truthy
 					// but not a wrapper), preventing the || fallback from reaching savedChildren.
-					const existingChild = MapMethods.get(savedChildren, key) || this[key];
+					let existingChild = MapMethods.get(savedChildren, key) || this[key];
+					// A value member a reload parked and took off the tree comes back here when it is still alive (#1446):
+					// the folder's load treats it as the child at its key again, instead of building over it. Only the
+					// load's own adoption takes one: the fresh build's shells are dropped, and a shell that took a parked
+					// node back would hold it for nothing, so a node nobody holds would never be collected (#1446).
+					if (reclaim && (existingChild === undefined || existingChild == null) && typeof key === "string") {
+						const parkedChildPath = ArrayMethods.join(filterList(concatLists([this.____slothletInternal.apiPath, key]), Boolean), ".");
+						const parkedOwnership = this.____slothlet.handlers?.ownership ?? null;
+						const reclaimed =
+							parkedOwnership && typeof parkedOwnership.reclaimParked === "function"
+								? parkedOwnership.reclaimParked(parkedChildPath, loadThroughHolders)
+								: null;
+						if (reclaimed !== null) existingChild = reclaimed;
+					}
 					let wrapped;
 
 					// LAZY REFERENCE CONTRACT: In lazy+replace mode (reload), do NOT reuse
@@ -3083,11 +3429,19 @@ export function MaterializeLayer(Base) {
 					// is carried onto the new ones below, as an eager reload keeps it (#707).
 					// In merge mode (multi-cache subsequent modules), reuse children from
 					// the current reload cycle so keys from prior modules aren't lost.
+					const existingChildRaw = existingChild !== undefined && existingChild != null ? resolveWrapper(existingChild) : null;
 					const skipChildReuse =
-						(!forceReuseChildren && this.____slothletInternal.mode === "lazy" && storedCollisionMode === "replace") ||
+						// A reload rebuilds one module's contribution where it stands, so its adoption reuses the children there
+						// (a re-armed child above all, which loads through its holders, #1446); the lazy clause is for the
+						// replaces a reload does not make — a hot reload's, where lazy refs intentionally break.
+						(!forceReuseChildren &&
+							this.____slothletInternal.mode === "lazy" &&
+							storedCollisionMode === "replace" &&
+							this.____slothletInternal.adoptOwner == null &&
+							existingChildRaw?.____slothletInternal.materializeFunc !== loadThroughHolders) ||
 						// A sealed or frozen child cannot take the reloaded value under its fixed shell; the api gets a new node,
 						// and a reference still held to the old one keeps the object it was, as it would in plain JS.
-						(existingChild !== undefined && resolveWrapper(existingChild) !== null && !Reflect.isExtensible(existingChild));
+						(existingChild !== undefined && existingChildRaw !== null && !Reflect.isExtensible(existingChild));
 
 					const existingChildUA = existingChild ? resolveWrapper(existingChild) : null;
 					if (existingChildUA?.____slothletInternal?.userAssigned) {
@@ -3149,7 +3503,8 @@ export function MaterializeLayer(Base) {
 									rawImpl,
 									this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
 									true,
-									this.____slothletInternal.adoptOwner != null
+									this.____slothletInternal.adoptOwner != null,
+									unitReload
 								);
 								// The reused node fronts the module's object the new node did (#746), registered as such (#1041):
 								// what ___setImpl registered it under was the extracted impl's object, which a reconstructed impl
@@ -3197,7 +3552,8 @@ export function MaterializeLayer(Base) {
 								value,
 								this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
 								true,
-								this.____slothletInternal.adoptOwner != null
+								this.____slothletInternal.adoptOwner != null,
+								unitReload
 							);
 							// The reused node fronts the module's object its new value is, or was copied from (#746).
 							resolveWrapper(existingChild).____slothletInternal.moduleObject = moduleObjectFor(resolveWrapper(existingChild), value, true);
@@ -3437,6 +3793,29 @@ export function MaterializeLayer(Base) {
 						const descriptor = Objects.getOwnPropertyDescriptor(this, ofList[ofIndex][0]);
 						if (descriptor !== undefined && resolveWrapper(descriptor.value) === resolveWrapper(saved)) continue;
 						releaseReplacedSubtree(saved, kept);
+						// A reload of a path takes the node of a file it no longer finds off as a removal does, so a reference held to
+						// it answers as one held to a removed node does (#1449). A node a fresh one displaced keeps the object it was.
+						if (unitReload && descriptor === undefined) {
+							// Only the node's own children go: a value another node holds under a key (an alias, a reference back up the
+							// tree) is that node's, and each node is taken once.
+							const gone = setFrom([]);
+							const invalidateOff = (node) => {
+								const raw = resolveWrapper(node);
+								if (raw === null || SetMethods.has(kept, raw) || SetMethods.has(gone, raw)) return;
+								SetMethods.add(gone, raw);
+								const ownPath = raw.____slothletInternal.apiPath;
+								for (let ofKey = 0, ofKeys = Reflect.ownKeys(raw); ofKey < ofKeys.length; ofKey++) {
+									if (isFrameworkReservedKey(ofKeys[ofKey])) continue;
+									const held = Objects.getOwnPropertyDescriptor(raw, ofKeys[ofKey]);
+									if (held === undefined || !("value" in held)) continue;
+									const child = resolveWrapper(held.value);
+									if (child !== null && child.____slothletInternal.apiPath === `${ownPath}.${String(ofKeys[ofKey])}`)
+										invalidateOff(held.value);
+								}
+								raw.___invalidate();
+							};
+							invalidateOff(saved);
+						}
 					}
 					for (let ofIndex = 0, ofList = displacedChildren; ofIndex < ofList.length; ofIndex++) {
 						const displaced = ofList[ofIndex];
