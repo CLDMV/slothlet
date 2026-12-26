@@ -22,8 +22,8 @@
  * modes (#1071). By default the refusal is the structure's own (`API_STRUCTURE_CLOSE_REFUSED`, naming the dispatcher's
  * path, from `Object.preventExtensions`, `Object.seal`, `Object.freeze` and `Reflect.preventExtensions` alike). With the
  * creation option `api.mutations.freeze` on, closing api structure is allowed and the dispatcher's refusal is the
- * engine's own TypeError for `Object.preventExtensions` (`Reflect.preventExtensions` answers `false`), as on next
- * without the refusal. The dispatcher keeps working afterwards either way: its keys, descriptors, definitions and reads
+ * engine's own TypeError for `Object.preventExtensions` (`Reflect.preventExtensions` answers `false`).
+ * The dispatcher keeps working afterwards either way: its keys, descriptors, definitions and reads
  * answer as before.
  * @module tests/vitests/suites/versioning/versioning-dispatcher-close-refusal
  */
@@ -98,13 +98,13 @@ describe.each(getMatrixConfigs())("Versioning > the dispatcher's closing refusal
 	});
 
 	describe("the freeze option on", () => {
-		it.each(CLOSINGS)("%s is refused with the engine's TypeError, as on next", async (_name, close) => {
+		it.each(CLOSINGS)("%s is refused with the engine's TypeError", async (_name, close) => {
 			api = await makeApi(config, true);
 			expect(() => close(api.auth)).toThrow(TypeError);
 			expect(await shape(api)).toEqual({ keys: expect.any(Array), descriptor: true, defined: true, read: 1, extensible: true });
 		});
 
-		it("Reflect.preventExtensions answers false, as on next", async () => {
+		it("Reflect.preventExtensions answers false", async () => {
 			api = await makeApi(config, true);
 			expect(Reflect.preventExtensions(api.auth)).toBe(false);
 			expect(await shape(api)).toEqual({ keys: expect.any(Array), descriptor: true, defined: true, read: 1, extensible: true });
