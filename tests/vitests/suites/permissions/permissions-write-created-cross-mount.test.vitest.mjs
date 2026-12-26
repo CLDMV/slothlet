@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:27:39-08:00 (1798252059)
+ *	@Last modified time: 2026-12-25T18:51:38-08:00 (1798253498)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1128,5 +1128,15 @@ describe.each(CONFIGS)("what stands beside and after a created member — $mode 
 		await api.slothlet.api.remove("K");
 		expect(typeof api.p.store.made).toBe("function");
 		expect(api.p.store.made()).toBe("made");
+	});
+
+	it.each([5, "abc"])("keeps the value C wrote over the object it created across two full reloads — %j", async (value) => {
+		await load();
+		expect(api.q.maker.create("obj")).toBe("done");
+		expect(api.q.maker.overwriteMade(value)).toBe("done");
+		for (let round = 0; round < 2; round++) {
+			await api.slothlet.reload();
+			expect(api.p.store.made).toBe(value);
+		}
 	});
 });
