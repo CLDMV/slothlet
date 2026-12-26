@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T09:08:40-08:00 (1798045720)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1206,7 +1206,18 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	}
 	// 5. A full-isolation run's `self` keeps what it changes on the root in its own record (see runWrite).
 	const runSink = takeRunWrite(slothlet.boundApi, prop);
-	if (runSink !== null) return runSink(op === "set" ? { op: "set", value: stored } : { op: "define", descriptor });
+	if (runSink !== null) {
+		if (op === "set") return runSink({ op: "set", value: stored });
+		// The run's record of the change names the module that creates the member, as the registry does outside a run (#1736).
+		const creator = typeof prop === "string" ? rootChangeWriter(slothlet) : null;
+		const made =
+			typeof prop !== "string"
+				? null
+				: creator === null
+					? slothlet.handlers.apiManager.hostWriteOwnerOf([prop])
+					: slothlet.handlers.apiManager.writeOwnerOf([prop], creator);
+		return runSink({ op: "define", descriptor, created: made?.created ? made.owner : null });
+	}
 	const own = isOwnRootWrite(slothlet);
 	const apiManager = slothlet.handlers.apiManager;
 	const named = typeof prop === "string" && !SetMethods.has(SELF_FRAMEWORK_ROOTS, prop);
@@ -1333,7 +1344,11 @@ function heardRootChange(slothlet) {
 function deleteRootMember(slothlet, target, api, prop) {
 	// A full-isolation run's `self` keeps a removal on the root in its own record (see runWrite).
 	const runSink = takeRunWrite(slothlet.boundApi, prop);
-	if (runSink !== null) return runSink({ op: "delete" });
+	if (runSink !== null)
+		return runSink({
+			op: "delete",
+			created: typeof prop === "string" && slothlet.handlers.apiManager.createdOnly([prop]) ? null : undefined
+		});
 	const held = Objects.hasOwn(api, prop);
 	const own = isOwnRootWrite(slothlet);
 	// The member the root held, read by descriptor so an accessor's getter never runs on the way out.

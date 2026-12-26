@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-25T18:13:48-08:00 (1798251228)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1778,13 +1778,12 @@ export function MaterializeLayer(Base) {
 					this.____slothletInternal.runPrototype = undefined;
 				}
 
-				const priorAdoptOwner = this.____slothletInternal.adoptOwner;
-				if (attributeChildren && moduleID) this.____slothletInternal.adoptOwner = moduleID;
-				try {
-					this.___applyNewImpl(newImpl, forceReuseChildren);
-				} finally {
-					this.____slothletInternal.adoptOwner = priorAdoptOwner;
-				}
+				// The nodes the new impl builds register to the module it belongs to, through the same placing helper
+				// every write uses (ApiManager#placeAs, #1736) — not a hand-rolled adoptOwner pair beside it.
+				const apiManager = this.____slothlet.handlers?.apiManager ?? null;
+				if (attributeChildren && moduleID && apiManager !== null)
+					apiManager.placeAs(this, moduleID, () => this.___applyNewImpl(newImpl, forceReuseChildren));
+				else this.___applyNewImpl(newImpl, forceReuseChildren);
 
 				// Emit impl:changed event for lifecycle management
 				if (newImpl && this.____slothlet.handlers?.lifecycle) {
@@ -3810,7 +3809,12 @@ export function MaterializeLayer(Base) {
 						__position: position,
 						// A node standing for what a getter answered is not indexed at its file, nor is any node below it (see
 						// answerNode in values).
-						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0
+						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0,
+						// Whether the set building this child creates the member it places: the construction event carries
+						// it, so the ownership subscriber registers nothing beside the set path's own created record —
+						// one write, one record (#1741). Set by placeAs around a creating write, and by the run's own
+						// set sink when no own member stands at the key.
+						recordsCreation: this.____slothletInternal.createsMember === true
 					});
 				} finally {
 					if (trackCycle) {

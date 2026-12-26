@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-07T04:24:21-08:00 (1796646261)
+ *	@Last modified time: 2026-12-25T14:04:26-08:00 (1798236266)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -859,6 +859,21 @@ export function defineGetterAlias(at, key, target) {
 	return attempt(() => {
 		const node = read(target);
 		Object.defineProperty(read(at), key, { get: () => node, configurable: true, enumerable: true });
+	});
+}
+
+/**
+ * Delete the member `key` of the node at `at` from this module's own code: a plain `delete`, as module code makes it.
+ * @param {string} at - Dotted path of the node the member stands on.
+ * @param {string} key - The member name.
+ * @returns {string} `"done"`, or the error code it was refused with.
+ * @example
+ * deleteAccessor("guest.x", "g");
+ */
+export function deleteAccessor(at, key) {
+	const read = (apiPath) => apiPath.split(".").reduce((value, part) => value[part], self);
+	return attempt(() => {
+		delete read(at)[key];
 	});
 }
 
