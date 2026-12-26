@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T06:46:43-08:00 (1798210003)
+ *	@Last modified time: 2026-12-25T07:08:59-08:00 (1798211339)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1401,6 +1401,9 @@ export class OwnershipManager extends ComponentBase {
 	 */
 	#mountPlaced(entry) {
 		if (entry.placed === undefined) return false;
+		// A re-landed entry's number is a fresh counter's, but its content is what a mount placed and
+		// the re-land made live again: it competes by landing order all the same (#2196).
+		if (entry.relanded) return true;
 		const record = MapMethods.get(this.moduleMounts, entry.moduleID);
 		if (!record) return false;
 		for (const ofPlaced of mapValues(record.placements)) {
@@ -1490,6 +1493,8 @@ export class OwnershipManager extends ComponentBase {
 			const ofEntry = ofList[ofIndex],
 				path = ofEntry[0];
 			if (apiPath !== "" && path !== apiPath && !StringMethods.startsWith(path, prefix)) continue;
+			// Re-admission restores the prior state — the entry keeps the placement number it landed
+			// with — so this is not a re-land and takes no fresh number (#2196).
 			for (let i = 0, stack = ofEntry[1]; i < stack.length; i++) {
 				if (stack[i].shadowedBy === byModuleID) delete stack[i].shadowedBy;
 			}
@@ -1649,6 +1654,8 @@ export class OwnershipManager extends ComponentBase {
 		// told, holds no more (#1606).
 		this.noteModuleLoad(removedModuleId);
 		// What the removed module's replace had taken off the api at this path is eligible again.
+		// Re-admission restores the prior state — the entry keeps the placement number it landed with —
+		// so this is not a re-land and takes no fresh number (#2196).
 		for (let i = 0; i < stack.length; i++) {
 			if (stack[i].shadowedBy === removedModuleId) delete stack[i].shadowedBy;
 		}
@@ -1968,7 +1975,15 @@ export class OwnershipManager extends ComponentBase {
 	 * @private
 	 */
 	#relandEntry(entry) {
-		if (entry.placed !== undefined) entry.placed = this.#nextPlacementRank++;
+		// A claim or re-registration while the entry's module has a placement of its own open is settled
+		// on the mount's number by endMountPlacement: bumping here would leak a too-high number into the
+		// decisions the open window takes and be erased by the settle anyway (#2196).
+		if (MapMethods.has(this.#activePlacements, entry.moduleID)) return;
+		if (entry.placed !== undefined) {
+			entry.placed = this.#nextPlacementRank++;
+			// The content stays what a mount placed: the classification survives the re-land (#2196).
+			entry.relanded = true;
+		}
 	}
 
 	/**
@@ -2298,7 +2313,12 @@ export class OwnershipManager extends ComponentBase {
 				MapMethods.set(
 					snapshot,
 					path,
-					mapList(stack, (entry) => ({ entry, isMergeLoss: entry.isMergeLoss }))
+					mapList(stack, (entry) => ({
+						entry,
+						isMergeLoss: entry.isMergeLoss,
+						placed: entry.placed,
+						relanded: entry.relanded === true
+					}))
 				);
 			}
 		}
@@ -2315,10 +2335,11 @@ export class OwnershipManager extends ComponentBase {
 	snapshotOwner(prior) {
 		if (!prior || prior.length === 0) return undefined;
 		// The scan is #liveEntry's — the same question ("who is live at the path") gets one answer:
-		// the view puts each pair's snapshot-time loss flag on a copy of its entry, since the entry's
-		// own field may no longer carry it (a rebuild between the snapshot and this read re-decided
-		// it), and #liveEntry decides on the flag it reads.
-		const live = this.#liveEntry(mapList(prior, (ofPair) => ({ ...ofPair.entry, isMergeLoss: ofPair.isMergeLoss })));
+		// the view puts each pair's snapshot-time loss flag and placement number on a copy of its
+		// entry, since the entry's own fields may no longer carry them (a rebuild between the snapshot
+		// and this read re-decided the flag, and a rebuild's claim re-landed the entry on a fresh
+		// number), and #liveEntry decides on what it reads (#2196).
+		const live = this.#liveEntry(mapList(prior, (ofPair) => ({ ...ofPair.entry, isMergeLoss: ofPair.isMergeLoss, placed: ofPair.placed })));
 		return live?.moduleID;
 	}
 
@@ -2348,8 +2369,15 @@ export class OwnershipManager extends ComponentBase {
 			const keptEntries = setFrom(mapList(kept, ({ entry }) => entry));
 			const added = filterList(stack, (entry) => !SetMethods.has(keptEntries, entry));
 			for (let ofIndex = 0, ofList = kept; ofIndex < ofList.length; ofIndex++) {
-				const { entry, isMergeLoss } = ofList[ofIndex];
+				const { entry, isMergeLoss, placed, relanded } = ofList[ofIndex];
 				entry.isMergeLoss = isMergeLoss;
+				// The placement fields come back with the order they belong to: a rebuild's claim re-lands
+				// an entry on a fresh number, and the restore would leave that flip standing at a path the
+				// reloaded module did not own (#2196).
+				if (placed === undefined) delete entry.placed;
+				else entry.placed = placed;
+				if (relanded) entry.relanded = true;
+				else delete entry.relanded;
 			}
 			Reflect.apply(
 				ArrayMethods.splice,
