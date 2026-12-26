@@ -6121,6 +6121,34 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Restore the surviving owners' content into the live wrappers at the paths a removal rolls back, before anything is
+	 * deleted (#531). Shallowest first: a namespace stands again before the paths beneath it, lays its members out as the
+	 * surviving modules hold them, and no restore beneath it is laid over afterwards. Every removal, by module id or by
+	 * path, restores here.
+	 * @param {Array<{apiPath: string}>} rollbacks - The paths to restore; sorted in place, shallowest first.
+	 * @param {{restored: Set<object>, removedPaths: Set<string>}} context - See `#restoreInto`.
+	 * @returns {Promise<string[]>} A `<path>.` prefix for every subtree restored.
+	 * @private
+	 */
+	async #restoreSurvivors(rollbacks, context) {
+		ArrayMethods.sort(rollbacks, (a, b) => splitText(a.apiPath, ".").length - splitText(b.apiPath, ".").length);
+		const restoredRoots = [];
+		for (let ofIndex = 0; ofIndex < rollbacks.length; ofIndex++) {
+			const rollback = rollbacks[ofIndex];
+			const { parts } = this.normalizeApiPath(rollback.apiPath);
+			for (let i = 0, trees = [this.slothlet.api, this.slothlet.boundApi]; i < trees.length; i++) {
+				const live = resolveWrapper(this.#memberAtPath(trees[i], parts));
+				if (!live || SetMethods.has(context.restored, live)) continue;
+				const sources = this.#survivingContributions(rollback.apiPath, live);
+				if (sources.length === 0) continue;
+				await this.#standOn(live, rollback.apiPath, context, sources);
+				listPush(restoredRoots, `${rollback.apiPath}.`);
+			}
+		}
+		return restoredRoots;
+	}
+
+	/**
 	 * Make the live node at `apiPath` stand on what the ownership answer names (#2196): its content, its function or
 	 * none, and the members the surviving modules hold there. Every remove, revert and reload ends here.
 	 * @param {object} live - The live (raw) wrapper.
@@ -6531,14 +6559,12 @@ export class ApiManager extends ComponentBase {
 				this.#forgetRemovedModule(scopedModuleIDKey, recordHistory);
 			}
 			const restoreContext = { restored: new Set(), removedPaths: setFrom(targets) };
+			// This module's share leaves the ownership record at every path first, so each restore below reads what the
+			// remaining modules hold at its path and beneath it.
+			const rollbacks = [];
+			const deletions = [];
 			for (let ofIndex = 0, ofList = targets; ofIndex < ofList.length; ofIndex++) {
 				const target = ofList[ofIndex];
-				const targetParts = this.normalizeApiPath(target).parts;
-				// Whether the live node at the path is this module's own: a cross-module replace swapped its wrapper in
-				// and detached the earlier owner's, with that owner's members still on it.
-				const liveNodes = mapList([this.slothlet.api, this.slothlet.boundApi], (tree) =>
-					resolveWrapper(this.#memberAtPath(tree, targetParts))
-				);
 				const scopedResult = ownership.removePath(target, scopedModuleIDKey);
 				// A merge-loser's raw routine contribution at this exact path is never pruned by
 				// impl:removed on a "restore" outcome (the live tree already showed the current
@@ -6549,50 +6575,64 @@ export class ApiManager extends ComponentBase {
 				if (scopedResult.action === "restore") {
 					// What this module's replace took off the api under the node comes back with the revert.
 					ownership.unshadowSubtree(target, scopedModuleIDKey);
-					// Shared node: it stands on what the remaining modules hold there now.
-					let stood = false;
-					for (let i = 0; i < liveNodes.length; i++) {
-						const live = liveNodes[i];
-						if (!live) continue;
-						stood = true;
-						if (!SetMethods.has(restoreContext.restored, live)) await this.#standOn(live, target, restoreContext);
-					}
-					if (!stood) {
-						const standing = ownership.standingAt(target);
-						/* v8 ignore else */
-						if (standing !== null && standing.content !== undefined) {
-							const revertOptions = { mutateExisting: true, allowOverwrite: true, collisionMode: "replace", moduleID: standing.moduleID };
-							await this.setValueAtPath(this.slothlet.api, targetParts, standing.content, revertOptions);
-							await this.setValueAtPath(this.slothlet.boundApi, targetParts, standing.content, revertOptions);
-						} else {
-							// Unreachable defensive mirror of the single-node restore path: removePath only returns
-							// "restore" when an owner remains on the node's stack, and every ownership entry carries a
-							// concrete value (a leaf's callable, or a container's object), so getCurrentValue above is
-							// never undefined for a restored node — revertValue is always defined and this else never
-							// runs. Kept so the scoped path degrades the same way the single-node path would if that
-							// invariant were ever broken.
-							await this.restoreApiPath(target, scopedResult.restoreModuleId);
-						}
-					}
-				} else {
-					// action "delete": this module was the node's last owner (an owned target never resolves
-					// to "none"). Remove the node from the tree ONLY when nothing is registered under it. A
-					// container is often owned solely by whichever module created it, so another module's
-					// descendant can still live under a node this module was the last owner of — deleting it
-					// would take that foreign node with it. Leave such a container standing (now unowned) for
-					// its remaining descendants; a childless leaf/container is deleted.
-					const stillHasChild = ArrayMethods.some(mapValuesToArray(ownership.moduleToPath), (set) => {
-						for (const owned of setValues(set)) if (StringMethods.startsWith(owned, `${target}.`)) return true;
-						return false;
-					});
-					if (!stillHasChild) {
-						await this.deletePath(this.slothlet.api, targetParts);
-						await this.deletePath(this.slothlet.boundApi, targetParts);
-					}
-					// A member another module's replace held off the api is removed there too, or removing that module
-					// would bring it back.
-					this.#forgetHiddenMember(target, scopedModuleIDKey);
+					listPush(rollbacks, { apiPath: target, restoreModuleId: scopedResult.restoreModuleId });
+				} else listPush(deletions, target);
+			}
+			// Restored before anything is deleted, shallowest first, as a removal by module id restores.
+			const restoredRoots = await this.#restoreSurvivors(rollbacks, restoreContext);
+			for (let ofIndex = 0, ofList = rollbacks; ofIndex < ofList.length; ofIndex++) {
+				const rollback = ofList[ofIndex];
+				const target = rollback.apiPath;
+				const targetParts = this.normalizeApiPath(target).parts;
+				// Shared node: it stands on what the remaining modules hold there now.
+				let stood = false;
+				for (let i = 0, trees = [this.slothlet.api, this.slothlet.boundApi]; i < trees.length; i++) {
+					const live = resolveWrapper(this.#memberAtPath(trees[i], targetParts));
+					if (!live) continue;
+					stood = true;
+					if (!SetMethods.has(restoreContext.restored, live)) await this.#standOn(live, target, restoreContext);
 				}
+				if (!stood) {
+					const standing = ownership.standingAt(target);
+					/* v8 ignore else */
+					if (standing !== null && standing.content !== undefined) {
+						const revertOptions = { mutateExisting: true, allowOverwrite: true, collisionMode: "replace", moduleID: standing.moduleID };
+						await this.setValueAtPath(this.slothlet.api, targetParts, standing.content, revertOptions);
+						await this.setValueAtPath(this.slothlet.boundApi, targetParts, standing.content, revertOptions);
+					} else {
+						// Unreachable defensive mirror of the single-node restore path: removePath only returns
+						// "restore" when an owner remains on the node's stack, and every ownership entry carries a
+						// concrete value (a leaf's callable, or a container's object), so getCurrentValue above is
+						// never undefined for a restored node — revertValue is always defined and this else never
+						// runs. Kept so the scoped path degrades the same way the single-node path would if that
+						// invariant were ever broken.
+						await this.restoreApiPath(target, rollback.restoreModuleId);
+					}
+				}
+			}
+			// Deepest-first, as `targets` is ordered.
+			for (let ofIndex = 0, ofList = deletions; ofIndex < ofList.length; ofIndex++) {
+				const target = ofList[ofIndex];
+				const targetParts = this.normalizeApiPath(target).parts;
+				// action "delete": this module was the node's last owner (an owned target never resolves
+				// to "none"). Remove the node from the tree ONLY when nothing is registered under it. A
+				// container is often owned solely by whichever module created it, so another module's
+				// descendant can still live under a node this module was the last owner of — deleting it
+				// would take that foreign node with it. Leave such a container standing (now unowned) for
+				// its remaining descendants; a childless leaf/container is deleted.
+				const stillHasChild = ArrayMethods.some(mapValuesToArray(ownership.moduleToPath), (set) => {
+					for (const owned of setValues(set)) if (StringMethods.startsWith(owned, `${target}.`)) return true;
+					return false;
+				});
+				// A restored subtree was reconciled by its restore, and deleting beneath it would prune it (#531).
+				const restored = ArrayMethods.some(restoredRoots, (prefix) => StringMethods.startsWith(target, prefix));
+				if (!stillHasChild && !restored) {
+					await this.deletePath(this.slothlet.api, targetParts);
+					await this.deletePath(this.slothlet.boundApi, targetParts);
+				}
+				// A member another module's replace held off the api is removed there too, or removing that module
+				// would bring it back.
+				this.#forgetHiddenMember(target, scopedModuleIDKey);
 			}
 			// What this module's replace took off the api under the path comes back now that its share there is gone
 			// (all of it when the module is gone).
@@ -6784,23 +6824,9 @@ export class ApiManager extends ComponentBase {
 			// The whole subtree under a restored path is reconciled by that restore (the removed module's own
 			// children there are dropped), so the deletions below leave it alone: deletePath prunes an emptied
 			// ancestor, which took the rolled-back namespace itself off the tree before it could be restored.
-			ArrayMethods.sort(pathsToRollback, (a, b) => splitText(a.apiPath, ".").length - splitText(b.apiPath, ".").length);
 			const restoredWrappers = new Set();
 			const restoreContext = { restored: restoredWrappers, removedPaths: setFrom(uniquePaths) };
-			const restoredRoots = [];
-			for (let ofIndex = 0, ofList = pathsToRollback; ofIndex < ofList.length; ofIndex++) {
-				const rollback = ofList[ofIndex];
-				const { parts } = this.normalizeApiPath(rollback.apiPath);
-				for (let ofIndex = 0, ofList = [this.slothlet.api, this.slothlet.boundApi]; ofIndex < ofList.length; ofIndex++) {
-					const tree = ofList[ofIndex];
-					const live = resolveWrapper(this.#memberAtPath(tree, parts));
-					if (!live || SetMethods.has(restoredWrappers, live)) continue;
-					const sources = this.#survivingContributions(rollback.apiPath, live);
-					if (sources.length === 0) continue;
-					await this.#standOn(live, rollback.apiPath, restoreContext, sources);
-					listPush(restoredRoots, `${rollback.apiPath}.`);
-				}
-			}
+			const restoredRoots = await this.#restoreSurvivors(pathsToRollback, restoreContext);
 
 			// Delete paths with no owners
 			const removedSet = setFrom(pathsToDelete);

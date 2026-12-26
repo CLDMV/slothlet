@@ -770,6 +770,9 @@ export class OwnershipManager extends ComponentBase {
 					// A loss whose winner was removed stands beneath what came back live then, wherever that landed.
 					const standing =
 						entry.isMergeLoss && (!live || live.isMergeLoss) ? this.#liveEntry(this.#landedBefore(stack, Infinity, null, moduleID)) : live;
+					// Every other entry is held off the api by a replace: nothing stands to decide against, so what was decided when
+					// the content landed holds.
+					if (standing === undefined && landedOthers.length > 0) continue;
 					// Others that are all losses lost to this module: added again, it is still the one live.
 					entry.isMergeLoss =
 						!standing?.isMergeLoss &&
