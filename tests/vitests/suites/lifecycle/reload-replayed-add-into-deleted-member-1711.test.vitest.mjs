@@ -761,6 +761,11 @@ for (const { config, name } of getMatrixConfigs()) {
 		});
 
 		it("restores the spot when the add over a put-back member is removed after a reload", async () => {
+			// The reload carries the host's put-back and keeps the deleted base member off (#1851): the replayed
+			// delete takes the rebuilt member off again, and the write fills the spot. Removing the add standing
+			// over the put-back then reads as it does without the reload: the put-back comes back, and the base
+			// file's exports stay gone with the member the delete took off — the remove of the add does not
+			// resurrect them.
 			api = await createInstance({}, baseDirRoot);
 			await api;
 			delete api.second;
@@ -773,8 +778,8 @@ for (const { config, name } of getMatrixConfigs()) {
 			await api.slothlet.api.remove("second");
 			await api;
 			expect(api.second).toBeDefined();
-			expect(api.second.v()).toBe("second");
-			expect(api.second.w()).toBe("base-w");
+			expect(api.second.v()).toBe("putback");
+			expect(api.second.w).toBeUndefined();
 			expect(api.second.u).toBeUndefined();
 		});
 
