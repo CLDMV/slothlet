@@ -767,10 +767,13 @@ export class OwnershipManager extends ComponentBase {
 					// design (#372) — so the re-decision would read as "no loss" for every entry and
 					// the settle would clear the very flags it exists to set. The decision here is the
 					// placement's own, taken on the number this mount took.
+					// A loss whose winner was removed stands beneath what came back live then, wherever that landed.
+					const standing =
+						entry.isMergeLoss && (!live || live.isMergeLoss) ? this.#liveEntry(this.#landedBefore(stack, Infinity, null, moduleID)) : live;
 					// Others that are all losses lost to this module: added again, it is still the one live.
 					entry.isMergeLoss =
-						!live?.isMergeLoss &&
-						this.#losesMerge(live, moduleID, entry.value, REGISTRATION_SOURCE_AUTHORITATIVE, entry.collisionMode, apiPath);
+						!standing?.isMergeLoss &&
+						this.#losesMerge(standing, moduleID, entry.value, REGISTRATION_SOURCE_AUTHORITATIVE, entry.collisionMode, apiPath);
 				}
 			}
 		}
@@ -1517,8 +1520,9 @@ export class OwnershipManager extends ComponentBase {
 		const rankBefore = filterList(stack, (held) => !(held.rank > rank));
 		listSplice(stack, rankBefore.length, 0, entry);
 		if (placed !== undefined) {
-			for (let index = 0; index < stack.length; index++) {
-				const above = stack[index];
+			// In landing order: each is decided against what the ones that landed before it were just decided to be.
+			for (let index = 0, landing = this.#byPlacement(stack); index < landing.length; index++) {
+				const above = landing[index];
 				if (above === entry || above.placed === undefined || above.placed <= placed || above.collisionMode !== "merge") continue;
 				const landedBefore = this.#landedBefore(stack, above.placed, above);
 				// Decided as the placement's own, like the settle: `above`'s `source` may be the
