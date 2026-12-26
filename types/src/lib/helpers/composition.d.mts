@@ -9,6 +9,17 @@
  */
 export function isCompositionLayer(value: unknown): boolean;
 /**
+ * Whether a value is the layer a merge-replace holds a host-written object's members in (see {@link carryOver}),
+ * or one laid again from such a layer. A node whose value is one carries those members (#1732).
+ * @param {unknown} value - The value.
+ * @returns {boolean} True for a carry layer.
+ * @package
+ *
+ * @example
+ * isCarryLayer(carryOver(mod.default, [["x", { value: 1 }]])); // true
+ */
+export function isCarryLayer(value: unknown): boolean;
+/**
  * Put a member on a value being composed. A layer holds it itself, by definition, so it never reaches the
  * value under the layer (a write to a member that value has would). Anything else takes an assignment.
  * @param {object|Function} target - The value being composed (a layer, or a copy the build owns).
@@ -78,6 +89,24 @@ export function layerForwards(layer: object | Function, key: PropertyKey): boole
  */
 export function layerUnderlying(layer: object | Function): object | Function;
 /**
+ * Whether a value is, or fronts through the build's own layers, a Proxy that was revoked after it was held,
+ * decided in a way a live Proxy's own traps can neither answer nor refuse (#2001): `Array.isArray` runs no
+ * trap of a live Proxy — it reads the target through, as the language's own `IsArray` does — so a trap's own
+ * throw can never stand in for a refusal, and a Proxy revoked after it was held refuses it as it refuses
+ * every ask. It is the one ask of a Proxy that only a revoked one refuses, so a throw here is revocation,
+ * and no throw is not. The layers the build put over the value come off first: their targets are the
+ * framework's own shells, which answer, so the ask is of the value itself as far as it is reachable.
+ * @param {*} value - The value asked.
+ * @returns {boolean} True when the value is a Proxy revoked after it was held.
+ * @package
+ *
+ * @example
+ * const { proxy, revoke } = Proxy.revocable({}, {}); revoke();
+ * isRevokedProxy(proxy); // true
+ * isRevokedProxy(layerOver(proxy)); // true
+ */
+export function isRevokedProxy(value: any): boolean;
+/**
  * The version of a module's value the build may change, without the change reaching the module's
  * export (see the module description for the rule).
  * @param {unknown} value - The module's value.
@@ -132,6 +161,29 @@ export function layerOnto(layered: object, underlying: object | Function): objec
  */
 export function relayer(layered: object, members: Array<[PropertyKey, PropertyDescriptor]>): object;
 /**
+ * Lay a carry layer over the function a merge-replace brings, holding every member given, even one the
+ * function itself holds — what `Object.defineProperty` would define on it (#1732). A function default
+ * that came composed is already a layer: what it holds keeps coming first, and a member it already
+ * holds wins over the carry's, so the carry never replaces the add's own member.
+ * @param {object|Function} underlying - The incoming function, or the layer a composed function default
+ *   already holds it in.
+ * @param {Array<[PropertyKey, PropertyDescriptor]>} [members=[]] - The members to carry, in the order
+ *   the host's object holds them.
+ * @param {object} [options={}] - Options.
+ * @param {boolean} [options.force=false] - Lay the layer even when there is nothing to carry: a
+ *   function closed to new keys takes none of the host's members (Q2), and its carry layer is still
+ *   what the node's writes and a remove's restore land on.
+ * @returns {object|Function} The carry layer, or `underlying` when there is nothing to carry.
+ * @package
+ *
+ * @example
+ * const impl = carryOver(mod.default, [["x", { value: 1, writable: true, enumerable: true, configurable: true }]]);
+ * impl.x; // 1, and mod.default is unchanged
+ */
+export function carryOver(underlying: object | Function, members?: Array<[PropertyKey, PropertyDescriptor]>, { force }?: {
+    force?: boolean | undefined;
+}): object | Function;
+/**
  * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
  * it loads, and anyone else is refused (see `ownBindingsRefusal` in `helpers/instance-imports`).
  * @param {string} consumer - The file asking: its path in slothlet's code folder, without its extension.
@@ -139,6 +191,14 @@ export function relayer(layered: object, members: Array<[PropertyKey, PropertyDe
  * @internal
  */
 export function internals(consumer: string): object;
+/**
+ * What {@link module:@cldmv/slothlet/helpers/composition} answers when a node's hook ask proved its value a
+ * Proxy revoked after it was held (#2001): the node holds no hook, and its print is the text plain JavaScript
+ * shows for the value a plain object holds.
+ * @type {symbol}
+ * @package
+ */
+export const VALUE_REVOKED: symbol;
 export { guarded_setApiNodeCheck as setApiNodeCheck };
 /** @type {typeof setApiNodeCheck} */
 declare const guarded_setApiNodeCheck: typeof setApiNodeCheck;
