@@ -1648,12 +1648,10 @@ function frontsLiveValue(wrapper) {
  *   code is held to.
  * @param {object|undefined|null} [identityRead=null] - The caller identity a read moments before resolved, in the same
  *   synchronous flow (see resolveEnforcedCaller); taken instead of resolving who is calling again.
- * @param {Iterable<object>|null} [stack=null] - The stack, when already read a moment before in the same step (see
- *   `readNearStack`); read here when none is handed in, so a check that reads it twice captures it once.
  * @returns {object|null} The definer's wrapper.
  * @private
  */
-function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = resolved, identityRead = null, stack = null) {
+function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = resolved, identityRead = null) {
 	const contextManager = slothlet?.contextManager;
 	if (!contextManager?.runInContext || !slothlet.handlers?.permissionManager?.isEnabled?.()) return null;
 	if (slothlet.config?.permissions?.caller?.provenance === false) return null;
@@ -1670,8 +1668,7 @@ function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = r
 	if (identity?.unresolved && !(identity.unaccounted && (unaccounted || calledByHost(slothlet.instanceID)))) return null;
 	// The host's own code started it, told by the scripts on the stack alone: no frame is converted for a file placed already.
 	if (!identity?.pinnedToHost && hostStartedByNames(slothlet.instanceID, hostRunDefiner)) return null;
-	// The stack a caller read a moment before in the same step is taken as it is; read here when none is handed in.
-	const near = stack ?? readNearStack();
+	const near = readNearStack();
 	// The host's code: run as the host only where the host started it. Host code a module's code called runs as far as that
 	// code may (#717, #726), told by the frames further out (see hostCodeStart); code pinned to the host stays the host's.
 	if (!identity?.pinnedToHost) {
