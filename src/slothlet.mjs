@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:59:28-08:00 (1798084768)
+ *	@Last modified time: 2026-12-25T18:26:43-08:00 (1798252003)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -87,7 +87,7 @@
 // enters the static-import graph a browser must parse (#123). Only the Node
 // component-init path (_initializeComponents) touches fs/path/url; browser mode uses
 // _initializeComponentsBrowser.
-import { isNode, fs, fsp, path, url, createRequire, AsyncLocalStorage } from "#helpers/platform";
+import { isNode, fs, fsp, path, url, createRequire, AsyncLocalStorage, util } from "#helpers/platform";
 import { internals as contextInternals } from "#factories/context";
 import { warnIfCoverageWithoutImporter } from "#processors/loader";
 import { SlothletError, SlothletWarning } from "#errors";
@@ -1423,6 +1423,10 @@ class Slothlet {
 				// `____wrapperRef` now carries that same reference (#398). Ownership's kind detection needs a
 				// non-null value here, or a lazy leaf registers with no recorded kind.
 				const implValue = data.wrapper?.____impl ?? data.____wrapperRef;
+				// The accessors recorded beside a registration are the module's own value's: read from the impl
+				// alone, never from the wrapper a missing impl falls back to, whose own members can hold another
+				// module's adopted accessor (#2186).
+				const accessorImpl = data.wrapper?.____impl ?? null;
 				// RoutineManager#rebuildStacks() installs a stacked callable directly onto the live
 				// tree (`target[key] = ...`), guarding only ITS OWN raw capture via `recording = false`
 				// — this subscriber has no equivalent guard, so without this check the write is
@@ -1433,7 +1437,7 @@ class Slothlet {
 				if (typeof implValue === "function" && implValue.____slothletRoutineStack === true) {
 					return;
 				}
-				ownership.register({
+				const createdEntry = ownership.register({
 					moduleID: data.moduleID,
 					apiPath: data.apiPath,
 					value: recordedValue(data, implValue),
@@ -1444,6 +1448,9 @@ class Slothlet {
 					memberExportPaths: data.memberExportPaths ?? null,
 					collisionMode: collisionMode
 				});
+				// What the value holds as accessors is the module's too, recorded beside it (#2132).
+				if (createdEntry !== null)
+					recordAccessorMembers(ownership, data.moduleID, data.apiPath, accessorImpl, collisionMode, data.source, data.filePath);
 				// #398: ownership has now decided placement — surface the PUBLIC, post-placement
 				// impl:created to consumers, but ONLY for the contribution that actually won this path.
 				// A merge-loser or a skipped/"warn" registration never becomes the current owner, so it
@@ -1477,6 +1484,57 @@ class Slothlet {
 				}
 			});
 
+			/**
+			 * Register the accessor members a loaded value holds as its module's, read off its own descriptors
+			 * so no getter runs (#2132). A value's data members reach the registry through the node the load
+			 * constructs for each; an accessor is never a node — it stays on the value, answering through the
+			 * value's node — so without this its path is recorded by nobody, and a removal that takes the
+			 * module's data members back leaves the accessor on the node.
+			 *
+			 * @param {import("#handlers/ownership").OwnershipManager} ownership - The instance's ownership manager.
+			 * @param {string} moduleID - The module the value belongs to.
+			 * @param {string} apiPath - The value's api path.
+			 * @param {*} impl - The value.
+			 * @param {string} collisionMode - The collision mode the value was placed under.
+			 * @param {string} source - The registration source.
+			 * @param {string|null} filePath - The file the value came from.
+			 * @returns {void}
+			 */
+			const recordAccessorMembers = (ownership, moduleID, apiPath, impl, collisionMode, source, filePath) => {
+				if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return;
+				// A Proxy answers its members through its traps, which a descriptor read would run; its members are
+				// its own to answer, as in plain JavaScript (#1525).
+				if (util.types.isProxy(impl) || Arrays.isArray(impl)) return;
+				// Every own key is walked, a non-enumerable and a symbol-keyed one included: a removal must take
+				// back an accessor the module placed there, whatever key it sits under (#2186). A getter-only,
+				// a setter-only and a getter-and-setter member are all accessors of the module's own, recorded as
+				// their descriptor and no value, so nothing hands the getter out as a callable and a removal puts
+				// the member back by its descriptor (#2132).
+				const keys = Reflect.ownKeys(impl);
+				for (let keyIndex = 0; keyIndex < keys.length; keyIndex++) {
+					const key = keys[keyIndex];
+					if (isFrameworkReservedKey(key)) continue;
+					const descriptor = Objects.getOwnPropertyDescriptor(impl, key);
+					if (!descriptor || (typeof descriptor.get !== "function" && typeof descriptor.set !== "function")) continue;
+					// A member the add does not place is recorded by nobody: under a merge only the value's
+					// enumerable string keys land on the node (#2193), so recording the others would name an
+					// owner whose member is nowhere, and a reload would answer through the phantom (#2186).
+					// A replace places every member the value holds.
+					if (collisionMode !== "replace" && (typeof key !== "string" || !descriptor.enumerable)) continue;
+					// The path segment the member is recorded under comes from segmentOf, as every accessor
+					// path does: a key holding a dot joined as it is would put the member on a nested path
+					// that belongs to other members, and a symbol key's text form is no member's name (#2186).
+					ownership.register({
+						moduleID,
+						apiPath: `${apiPath}.${ownership.segmentOf(key)}`,
+						source,
+						filePath,
+						collisionMode,
+						accessor: descriptor
+					});
+				}
+			};
+
 			// Also subscribe (INTERNAL) to impl:changed for replacements (when wrapper already exists but
 			// impl changes) — handles a module replacing another module's impl on reload/reassignment.
 			this.handlers.lifecycle.subscribeInternal("impl:changed", (data) => {
@@ -1505,6 +1563,10 @@ class Slothlet {
 				// `?? data.____wrapperRef` fallback mirrors the impl:created subscriber (see its note) — the
 				// former `?? data.impl` referenced the wrapper `this`, now carried on `____wrapperRef` (#398).
 				const implValue = data.wrapper?.____impl ?? data.____wrapperRef;
+				// The accessors recorded beside a registration are the module's own value's: read from the impl
+				// alone, never from the wrapper a missing impl falls back to, whose own members can hold another
+				// module's adopted accessor (#2186).
+				const accessorImpl = data.wrapper?.____impl ?? null;
 				// See the identical guard in the impl:created subscriber above — rebuildStacks()'s own
 				// property write reaches THIS subscriber too (#372/#373 review, suppressed finding).
 				if (typeof implValue === "function" && implValue.____slothletRoutineStack === true) {
@@ -1515,7 +1577,7 @@ class Slothlet {
 				// This prevents duplicate registrations from multiple impl:changed events
 				const currentOwner = ownership.getCurrentOwner(data.apiPath);
 				if (currentOwner?.moduleID !== data.moduleID) {
-					ownership.register({
+					const changedEntry = ownership.register({
 						moduleID: data.moduleID,
 						apiPath: data.apiPath,
 						value: recordedValue(data, implValue),
@@ -1525,14 +1587,23 @@ class Slothlet {
 						memberExportPaths: data.memberExportPaths ?? null,
 						collisionMode: collisionMode
 					});
+					// What the value holds as accessors is the module's too, recorded beside it (#2132).
+					if (changedEntry !== null)
+						recordAccessorMembers(ownership, data.moduleID, data.apiPath, accessorImpl, collisionMode, data.source, data.filePath);
 				} else {
 					// Same owner, new impl (a lazy leaf materializing, a hot reload): the entry stays put, but
-					// its module origin follows the impl that actually arrived (#484).
+					// its module origin follows the impl that actually arrived (#484). The accessors the new
+					// impl holds are recorded over the entries' descriptors too, so a later restore puts back
+					// the accessor the impl holds now, not one an earlier impl held (#2186).
 					ownership.refreshOrigin(data.moduleID, data.apiPath, {
 						filePath: data.filePath,
 						exportPath: data.exportPath ?? null,
 						memberExportPaths: data.memberExportPaths ?? null
 					});
+					// The impl the owner's own value holds now, recorded over the one before: a later removal
+					// puts back what the owner holds, not what an earlier impl held (#2186).
+					ownership.refreshEntryImpl(data.moduleID, data.apiPath, accessorImpl);
+					recordAccessorMembers(ownership, data.moduleID, data.apiPath, accessorImpl, collisionMode, data.source, data.filePath);
 				}
 				// #398: surface the PUBLIC, post-placement impl:changed — only when this contribution is
 				// the placed owner of the path (a change to a shadowed/merge-lost contribution is not a

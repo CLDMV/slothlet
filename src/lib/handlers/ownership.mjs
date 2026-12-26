@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T23:58:33-08:00 (1797839913)
+ *	@Last modified time: 2026-12-25T18:55:54-08:00 (1798253754)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,6 +19,7 @@
  * @internal
  */
 import { segmentsOf } from "#helpers/segments";
+import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { copySourceOf, isCompositionLayer, layerUnderlying } from "#helpers/composition";
@@ -754,7 +755,8 @@ export class OwnershipManager extends ComponentBase {
 		collisionMode = "error",
 		filePath = null,
 		exportPath = null,
-		memberExportPaths = null
+		memberExportPaths = null,
+		accessor = null
 	}) {
 		// Validate inputs
 		if (!moduleID || typeof moduleID !== "string") {
@@ -822,8 +824,27 @@ export class OwnershipManager extends ComponentBase {
 			// registration carries the callable), and under lazy the value-less one can arrive last.
 			// Overwriting unconditionally erased the function value, so kindOf misclassified the leaf
 			// as data and leaves() dropped it. Guard it exactly as filePath below already is.
-			if (value !== undefined) {
+			// What the member is now decides the entry whole, set together: a registration that carries the
+			// member's value sets the value and clears an accessor an earlier version of the member held, and
+			// one that carries an accessor's descriptor sets the descriptor and clears a value. A member is
+			// one or the other, and an entry keeping a stale half of what it was puts that half back after a
+			// removal — the old getter over the member the file holds now (#2186). A registration that
+			// carries neither — a value-less namespace touch — leaves an established entry alone.
+			if (value !== undefined || accessor !== null) {
 				existingEntry.value = value;
+				existingEntry.accessor = accessor;
+				// The impl the entry stands for follows what the registration carries, too: a reload's
+				// re-registration of the member the file holds now leaves an impl recorded from the member's
+				// earlier build, and a removal restores that impl — the old getter — over the member the file
+				// holds, and records its accessor back with it (#2186). A wrapper value stands for a node,
+				// whose own impl the node's events keep current — so the entry takes the impl the fresh wrapper
+				// holds now, and holds none while the wrapper is unmaterialized (a reloaded lazy leaf
+				// materializes again on the next read), which is what getCurrentValue() answers a removal's
+				// restore with (#2186).
+				if (value !== undefined) {
+					const freshWrapper = resolveWrapper(value);
+					existingEntry.impl = freshWrapper === null ? value : freshWrapper.____slothletInternal?.impl;
+				}
 			}
 			// The origin (#484) is a (filePath, exportPath) pair: a registration from a DIFFERENT file
 			// replaces both together (a stale exportPath must never pair with a new file), while a
@@ -949,14 +970,19 @@ export class OwnershipManager extends ComponentBase {
 		// A primitive member (an exported string or number) is a leaf like a function: merge keeps whatever
 		// already sits at the key (syncWrapper adds only keys the existing namespace lacks), so an incoming value
 		// loses to an existing leaf of either kind, and an incoming primitive also loses to an existing namespace.
+		// An accessor's entry counts as a leaf here, as the member it holds is one: under merge it loses to,
+		// and keeps the place against, another member at the key exactly as a data member of its own does
+		// (#2186). Its entry carries the descriptor and no value, so the leaf test reads the descriptor.
+		const incomingIsLeaf = accessor !== null || isLeafValue(value);
+		const currentIsLeaf = currentOwner !== null && (currentOwner.accessor != null || isLeafValue(currentOwner.value));
 		const isMergeLoss =
 			source !== REGISTRATION_SOURCE_CONFIRM &&
 			Boolean(currentOwner) &&
 			currentOwner.moduleID !== moduleID &&
 			collisionMode === "merge" &&
-			((isLeafValue(value) && isLeafValue(currentOwner.value)) ||
-				(isLeafValue(currentOwner.value) && typeof value === "object" && value !== null) ||
-				(isLeafValue(value) && typeof value !== "function" && typeof currentOwner.value === "object" && currentOwner.value !== null));
+			((incomingIsLeaf && currentIsLeaf) ||
+				(currentIsLeaf && typeof value === "object" && value !== null) ||
+				(incomingIsLeaf && typeof value !== "function" && typeof currentOwner.value === "object" && currentOwner.value !== null));
 
 		const entry = {
 			moduleID,
@@ -966,8 +992,14 @@ export class OwnershipManager extends ComponentBase {
 			filePath,
 			exportPath,
 			memberExportPaths,
-			isMergeLoss
+			isMergeLoss,
+			accessor
 		};
+		// The impl the owner's own value holds, recorded beside it: the value of an entry that is a node
+		// answers whatever the node holds now, and a removal has to put back what THIS owner placed, not
+		// what took its place since (#2186).
+		const registered = value !== undefined ? resolveWrapper(value) : null;
+		if (registered !== null) entry.impl = registered.____impl;
 		// The same mark the duplicate branch keeps current (#1627): whatever site recorded the node — the load's
 		// confirming walk, the generic impl:created subscriber a lazy materialization fires, a merge — an entry whose
 		// value fronts a module's own Proxy answers only that module from a deeper path's climb.
@@ -1353,6 +1385,55 @@ export class OwnershipManager extends ComponentBase {
 		return this.#currentEntry(stack) ?? null;
 	}
 
+	/** The segment each symbol or dotted string key is recorded under, and back (see {@link OwnershipManager#segmentOf}). */
+	#symbolSegments = new Map();
+	#segmentSymbols = new Map();
+
+	/**
+	 * The path segment a member key is recorded under: a string key without a dot is its own, a symbol key and a string
+	 * key holding a dot each get one of their own that no plain string key and no other member key shares, whatever the
+	 * key reads as. A dotted key joined into a path as it is would name two segments and land the member on a path that
+	 * also belongs to the members nested under its name (#2186).
+	 * @param {string|symbol} key - The member's key.
+	 * @returns {string} The segment.
+	 * @public
+	 */
+	segmentOf(key) {
+		if (typeof key !== "symbol" && !StringMethods.includes(key, ".")) return key;
+		let segment = MapMethods.get(this.#symbolSegments, key);
+		if (segment === undefined) {
+			segment = `\u0000symbol${MapMethods.size(this.#symbolSegments)}`;
+			MapMethods.set(this.#symbolSegments, key, segment);
+			MapMethods.set(this.#segmentSymbols, segment, key);
+		}
+		return segment;
+	}
+
+	/**
+	 * The member key a recorded path segment names (see {@link OwnershipManager#segmentOf}).
+	 * @param {string} segment - The segment.
+	 * @returns {string|symbol} The key.
+	 * @public
+	 */
+	keyOf(segment) {
+		return MapMethods.get(this.#segmentSymbols, segment) ?? segment;
+	}
+
+	/**
+	 * Record the impl an owner's own value holds, after the impl changed under the same owner (#2186).
+	 * @param {string} moduleID - The owner.
+	 * @param {string} apiPath - The owner's path.
+	 * @param {*} impl - The impl the owner's value now holds.
+	 * @returns {void}
+	 * @public
+	 */
+	refreshEntryImpl(moduleID, apiPath, impl) {
+		if (impl === undefined) return;
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		const entry = stack === undefined ? undefined : ArrayMethods.find(stack, (candidate) => candidate.moduleID === moduleID);
+		if (entry !== undefined) entry.impl = impl;
+	}
+
 	/**
 	 * Get current value for API path
 	 * @param {string} apiPath - API path to check
@@ -1543,6 +1624,53 @@ export class OwnershipManager extends ComponentBase {
 				if (value !== null && typeof value === "object" && !Arrays.isArray(value) && !frontsUserProxy(value)) {
 					this.registerSubtree(value, moduleID, childPath, { collisionMode, visited });
 				}
+			} else {
+				// A member that is an accessor is registered too, as its own kind of entry: the descriptor it
+				// holds, with no value beside it. The getter is never stored as the entry's value, so nothing
+				// hands it out as a callable and a removal puts the member back by its descriptor, as an
+				// accessor is put back, never as data holding the getter (#2132). The member is read only
+				// through its descriptor, so the walk never runs it, as in plain JavaScript. Without the
+				// registration a removal could not tell the module contributed the member, and left it on the
+				// node the module's data members were taken back from.
+				const impl = inner === null ? null : inner.____slothletInternal?.impl;
+				// A Proxy answers its members through its traps, which a descriptor read would run; its members
+				// are its own to answer, as in plain JavaScript (#1525).
+				const descriptor =
+					inner === null || util.types.isProxy(impl)
+						? undefined
+						: (Objects.getOwnPropertyDescriptor(inner, key) ?? Objects.getOwnPropertyDescriptor(impl, key));
+				if (descriptor && (typeof descriptor.get === "function" || typeof descriptor.set === "function"))
+					// An accessor is recorded under the segment its key gets from segmentOf, as every accessor
+					// path is: a key holding a dot joined as it is would put the member on a nested path that
+					// belongs to other members (#2186).
+					this.#confirm(moduleID, path ? `${path}.${this.segmentOf(key)}` : this.segmentOf(key), undefined, claims, descriptor);
+			}
+		}
+
+		// A member the enumerable string keys do not list — a non-enumerable one, or one keyed by a symbol —
+		// is walked for its descriptor too: a removal must take back an accessor the module placed there,
+		// whatever key it sits under (#2186). The pass reads descriptors only, so it runs no member, and
+		// a data member outside the enumerable keys stays unregistered, as its reads are the walk's to take
+		// through the keys above. Only what the composition places is recorded: a merge and a merge-replace
+		// carry only the value's enumerable string keys (#2193), so under them the members outside them are
+		// recorded by nobody — a record naming an owner whose member is nowhere is what a reload answers
+		// through (#2186). A replace places every member the value holds.
+		if (inner !== null && collisionMode === "replace") {
+			const impl = inner.____slothletInternal?.impl;
+			const holders =
+				impl !== null && (typeof impl === "object" || typeof impl === "function") && !util.types.isProxy(impl) ? [inner, impl] : [inner];
+			const seen = setFrom(Objects.keys(api));
+			for (let hIndex = 0; hIndex < holders.length; hIndex++) {
+				const holder = holders[hIndex];
+				const keys = Reflect.ownKeys(holder);
+				for (let kIndex = 0; kIndex < keys.length; kIndex++) {
+					const key = keys[kIndex];
+					if (SetMethods.has(seen, key) || isFrameworkReservedKey(key)) continue;
+					SetMethods.add(seen, key);
+					const descriptor = Objects.getOwnPropertyDescriptor(holder, key);
+					if (descriptor && (typeof descriptor.get === "function" || typeof descriptor.set === "function"))
+						this.#confirm(moduleID, path ? `${path}.${this.segmentOf(key)}` : this.segmentOf(key), undefined, claims, descriptor);
+				}
 			}
 		}
 	}
@@ -1557,14 +1685,15 @@ export class OwnershipManager extends ComponentBase {
 	 * @returns {void}
 	 * @private
 	 */
-	#confirm(moduleID, apiPath, value, claim) {
+	#confirm(moduleID, apiPath, value, claim, accessor = null) {
 		const entry = this.register({
 			moduleID,
 			apiPath,
 			value,
 			source: REGISTRATION_SOURCE_CONFIRM,
 			collisionMode: "merge",
-			filePath: null
+			filePath: null,
+			accessor
 		});
 		if (!claim || !entry) return;
 		entry.isMergeLoss = false;
@@ -1609,11 +1738,13 @@ export class OwnershipManager extends ComponentBase {
 			if (!entry) continue;
 			MapMethods.set(snapshot, path, {
 				value: entry.value,
+				impl: entry.impl,
 				filePath: entry.filePath,
 				exportPath: entry.exportPath ?? null,
 				memberExportPaths: entry.memberExportPaths ?? null,
 				source: entry.source,
-				isMergeLoss: entry.isMergeLoss
+				isMergeLoss: entry.isMergeLoss,
+				accessor: entry.accessor ?? null
 			});
 		}
 		return snapshot;
@@ -1639,6 +1770,7 @@ export class OwnershipManager extends ComponentBase {
 				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID);
 		if (!entry) return;
 		entry.value = snapshot.value;
+		entry.impl = snapshot.impl;
 		// The restored value is what is live at the path again, so the Proxy mark follows it (#1627): a candidate's
 		// overwrite could have set or cleared it, and the restore puts both back together. Unlike register()'s
 		// duplicate branch there is no value-less touch to respect — the restore overwrites the value outright, and
@@ -1650,6 +1782,7 @@ export class OwnershipManager extends ComponentBase {
 		entry.memberExportPaths = snapshot.memberExportPaths ?? null;
 		entry.source = snapshot.source;
 		entry.isMergeLoss = snapshot.isMergeLoss;
+		entry.accessor = snapshot.accessor ?? null;
 	}
 
 	/**
@@ -1689,11 +1822,13 @@ export class OwnershipManager extends ComponentBase {
 		if (!entry) return undefined;
 		return {
 			value: entry.value,
+			impl: entry.impl,
 			filePath: entry.filePath,
 			exportPath: entry.exportPath ?? null,
 			memberExportPaths: entry.memberExportPaths ?? null,
 			source: entry.source,
-			isMergeLoss: entry.isMergeLoss
+			isMergeLoss: entry.isMergeLoss,
+			accessor: entry.accessor ?? null
 		};
 	}
 
