@@ -3777,9 +3777,9 @@ export function MaterializeLayer(Base) {
 					// (`hasOwnProperty`, `toString`, …), which is no export path (#630).
 					const memberExportPaths = sameFileAsParent ? parentInternal.memberExportPaths : null;
 					const recordedMember = memberExportPaths && hasOwn(memberExportPaths, keyName) ? memberExportPaths[keyName] : undefined;
-					// A child under an inline add (#1951) is built under the `synthetic:` sentinel file, which has no export
-					// index to resolve it in: its path is the parent's export path extended by the key, the add's top-level
-					// named exports starting the chain, as a file's exports do.
+					// A child under an inline add (#1951) is built under the `synthetic:` sentinel file: its path is the
+					// parent's export path extended by the key, the add's top-level named exports starting the chain, as a
+					// file's exports do.
 					if (typeof childFilePath === "string" && StringMethods.startsWith(childFilePath, "synthetic:")) {
 						childExportPath = concatLists(parentInternal.exportPath ?? [], [keyName]);
 					} else if (recordedMember) {
