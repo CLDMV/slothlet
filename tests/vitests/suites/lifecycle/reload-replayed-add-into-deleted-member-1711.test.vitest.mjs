@@ -66,6 +66,7 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import slothlet from "@cldmv/slothlet";
+import { resolveWrapper } from "#handlers/unified-wrapper";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
 
 vi.setConfig({ hookTimeout: 60000, testTimeout: 60000 });
@@ -115,6 +116,20 @@ beforeAll(async () => {
 			"// A delete module code makes of the member the module itself holds, for the rows a module makes the delete.",
 			"export const drop = () => {",
 			"	delete self.pair.second;",
+			"	return true;",
+			"};",
+			"// The module deletes its own member and makes a fresh one in its place, for the rows a module remakes it.",
+			"export const remake = () => {",
+			"	delete self.pair.second;",
+			'	self.pair.second = { v: () => "remade" };',
+			"	return true;",
+			"};",
+			"// The module makes and takes off a member under its own at runtime, for the row that pins the history's length.",
+			"export const churn = (n) => {",
+			"	for (let i = 0; i < n; i++) {",
+			"		self.pair.second.tmp = { v: i };",
+			"		delete self.pair.second.tmp;",
+			"	}",
 			"	return true;",
 			"};",
 			""
@@ -758,6 +773,46 @@ for (const { config, name } of getMatrixConfigs()) {
 			await api.pair;
 			expect(api.pair.second.v()).toBe("added");
 			expect(api.pair.second.w).toBeUndefined();
+		});
+
+		it("keeps what the host wrote after its delete across a full reload", async () => {
+			// The host deletes a module's member and writes its own value there: what stood before the reload
+			// stands after it — the write is carried over the rebuilt member the replayed delete takes off.
+			api = await createInstance();
+			await api.pair;
+			delete api.pair.second;
+			api.pair.second = { v: () => "host-wrote" };
+			await api.slothlet.reload();
+			await api.pair;
+			expect(api.pair.second.v()).toBe("host-wrote");
+			expect(api.pair.second.w).toBeUndefined();
+		});
+
+		it("keeps what the module remade after its own delete across a full reload", async () => {
+			// The module deletes its own member and creates it again: what stood before the reload stands after
+			// it — the module's own write is carried over the rebuilt member the replayed delete takes off.
+			api = await createInstance();
+			await api.pair;
+			await api.pair.second.remake();
+			expect(api.pair.second.v()).toBe("remade");
+			await api.slothlet.reload();
+			await api.pair;
+			expect(api.pair.second.v()).toBe("remade");
+			expect(api.pair.second.w).toBeUndefined();
+		});
+
+		it("records no delete for a member the module makes and takes off at runtime", async () => {
+			// A member module code creates and deletes at runtime is not disk content: the rebuild would not put
+			// it back, so nothing stands in the history for it — the history stays the length of the real
+			// operations, through ten thousand make-and-take-off cycles and a full reload after them.
+			api = await createInstance();
+			await api.pair;
+			await api.pair.second.churn(10000);
+			const sl = resolveWrapper(api.pair).____slothlet;
+			expect(sl.handlers.apiManager.state.operationHistory).toHaveLength(0);
+			await api.slothlet.reload();
+			await api.pair;
+			expect(sl.handlers.apiManager.state.operationHistory).toHaveLength(0);
 		});
 
 		it("restores the spot when the add over a put-back member is removed after a reload", async () => {

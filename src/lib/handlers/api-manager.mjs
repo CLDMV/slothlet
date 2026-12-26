@@ -2377,6 +2377,31 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Retire the member a replay's displacement takes off and take its records with it (#1711, #1733): the member is
+	 * one the delete the add mounted over had taken off, or the host write it replaced — the add found nothing at the
+	 * spot, so the displacement leaves the spot as the add found it. The member is retired the way the delete retired
+	 * the original, and its records go with it, or a later remove of the add would place it back on the api.
+	 * @param {string} atPath - The api path the member stood at.
+	 * @param {unknown} displaced - The member the displacement takes off.
+	 * @returns {void}
+	 * @private
+	 *
+	 * @example
+	 * this.#retireDisplaced("pair.second", existing);
+	 */
+	#retireDisplaced(atPath, displaced) {
+		const wrapper = resolveWrapper(displaced);
+		if (wrapper === null || wrapper.____slothletInternal?.invalid === true) return;
+		const owner = wrapper.____slothletInternal?.moduleID;
+		this.#retireNode(wrapper);
+		const ownership = this.slothlet.handlers.ownership;
+		if (ownership !== undefined && owner != null) {
+			ownership.removeSubtree(atPath);
+			ownership.removePath(atPath, owner);
+		}
+	}
+
+	/**
 	 * Refuse storing a node a delete or a removal took off the tree: it stands for nothing, so no member of the api may
 	 * hold it as its own. A fresh value at the key is stored as any value is, and a node a reload replaced is not a
 	 * removed one. Anything stored inside a new container is not looked into: it reads as the removed node reads. A
@@ -3038,16 +3063,7 @@ export class ApiManager extends ComponentBase {
 						// The displaced child is one the delete took off (or the host write it replaced): retired the
 						// way the delete retired the original, its records off, so the spot reads as the add found it
 						// and a later remove of the add restores nothing there (#1711, #1733).
-						const displacedChildWrapper = resolveWrapper(existingChild);
-						if (displacedChildWrapper !== null && displacedChildWrapper.____slothletInternal?.invalid !== true) {
-							const displacedChildOwner = displacedChildWrapper.____slothletInternal?.moduleID;
-							this.#retireNode(displacedChildWrapper);
-							const ownership = this.slothlet.handlers.ownership;
-							if (ownership !== undefined && displacedChildOwner != null) {
-								ownership.removeSubtree(memberPath);
-								ownership.removePath(memberPath, displacedChildOwner);
-							}
-						}
+						this.#retireDisplaced(memberPath, existingChild);
 						delete existingWrapper[key];
 						carryMember(existingWrapper, nextWrapper, key);
 						continue;
@@ -3556,19 +3572,8 @@ export class ApiManager extends ComponentBase {
 			if (this.replayEmptyAt !== null && SetMethods.has(this.replayEmptyAt, mountPath)) {
 				// The member the rebuild put here is one the delete the add mounted over had taken off (or the host
 				// write it replaced): the add found nothing at the spot, so the displacement leaves the spot as the
-				// add found it — the displaced member retired the way the delete retired the original, its records
-				// off — or a later remove of the add would place the member the delete took off back on the api
-				// (#1711, #1733).
-				const displacedWrapper = resolveWrapper(existing);
-				if (displacedWrapper !== null && displacedWrapper.____slothletInternal?.invalid !== true) {
-					const displacedOwner = displacedWrapper.____slothletInternal?.moduleID;
-					this.#retireNode(displacedWrapper);
-					const ownership = this.slothlet.handlers.ownership;
-					if (ownership !== undefined && displacedOwner != null) {
-						ownership.removeSubtree(mountPath);
-						ownership.removePath(mountPath, displacedOwner);
-					}
-				}
+				// add found it (#1711, #1733) — see #retireDisplaced.
+				this.#retireDisplaced(mountPath, existing);
 				this.#beforeRootChange(parent);
 				frameworkWrite(parent, () => {
 					parent[finalKey] = value;
