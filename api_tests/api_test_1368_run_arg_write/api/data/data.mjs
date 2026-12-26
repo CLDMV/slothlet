@@ -31,3 +31,7 @@ export function getKept() {
 export function readN() {
 	return kept.n;
 }
+
+export function take() {}
+
+export function deny() {}

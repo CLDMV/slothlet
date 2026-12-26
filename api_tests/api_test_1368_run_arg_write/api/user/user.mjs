@@ -34,3 +34,26 @@ export async function hand() {
 	const made = { n: 1 };
 	await self.data.keep(made);
 }
+
+let raw;
+
+export function hold(v) {
+	raw = v;
+}
+
+export async function pass() {
+	await self.data.take(raw);
+}
+
+export async function passDenied() {
+	try {
+		await self.data.deny(raw);
+	} catch (error) {
+		return error.code ?? error.message;
+	}
+	return "called";
+}
+
+export async function act(fn) {
+	return fn(await self.data.getKept());
+}

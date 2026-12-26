@@ -1704,25 +1704,16 @@ function noteHandedBuiltin(slothlet, value) {
 }
 
 /**
- * Note the objects a call made through the api hands in, for the runs open while it is made (see {@link noteHandedIn}):
- * a module that keeps or returns one of them reads it back as itself, so a write made through it is the caller's own
- * (#1368), as a call through a run's view already holds its arguments. The usual request shape: the host passes an
- * object to one module, a second module reads it back through `self` and writes to it — the write reaches the host's
- * object, as it does outside a run and as plain JavaScript does. A hand-in inside a run is the whole chain's: it is
- * noted into every run open at the call, not only the innermost one, so an enclosing run reads the object back as
- * itself too — a module's own object handed to a leaf from inside a nested run included. Module state is not
- * run-snapshotted, so without the note such a write from an enclosing run was silently lost, the same class of loss
- * the note fixes.
+ * Hand a call's arguments to the runs open where it is made (see {@link noteHandedIn}), once the node has allowed the
+ * call: a module that keeps or returns one of them reads it back as itself, so a write made through it is the caller's
+ * own (#1368), whether the call came through `api`, a run's view or a module's `self`.
  * @param {object} slothlet - The instance.
- * @param {ArrayLike<*>} args - The call's arguments.
+ * @param {ArrayLike<*>} args - The call's arguments as they were handed.
  * @returns {void}
  * @private
  */
 function noteRunHandIn(slothlet, args) {
-	const record = runningRecord(slothlet);
-	if (record === null) return;
-	// noteHandedIn itself skips a closed or missing snapshot, so the walk needs no guard of its own.
-	for (let snap = record.snap; snap !== null; snap = snap.parent) noteHandedIn(snap, args);
+	noteHandedIn(runningRecord(slothlet)?.snap, args);
 }
 
 /**
@@ -6541,8 +6532,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// Called with one of the run's views as its receiver, the function runs on that view (see runViewFunction).
 					apply: (_t, thisArg, args) =>
 						callInRunOf(record, !host, () => {
-							// What the caller hands the call it holds as itself: kept or returned, it comes back as it was given.
-							noteHandedIn(snap, args);
+							// A call of a node is handed over by the node, once it allows the call. A function that is no node is
+							// refused by nothing: what it is handed is handed over here.
+							if (nodeWrapperOf(instanceNodeOf(current())) === null) noteHandedIn(snap, args);
 							// Once the run has a tree of its own the call goes to that tree's node as before: a receiver that is one of
 							// the run's views is the node that view reads through.
 							if (forked()) {
@@ -6608,9 +6600,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				answer: (key, args) => {
 					const node = to();
 					if (recordOf(node) === undefined) return UNHANDLED;
-					noteHandedIn(snap, args);
 					const answered = through(() => forwardCall(node, view, key, args));
-					return answered === UNHANDLED ? answered : runResult(answered);
+					if (answered === UNHANDLED) return answered;
+					// The node allowed the call, so what it was handed is handed over.
+					noteHandedIn(snap, args);
+					return runResult(answered);
 				},
 				construct: (name, args, newTarget) => {
 					const node = to();
