@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T22:34:23-08:00 (1798007663)
+ *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,7 +21,7 @@
  *  NODE_MEMBER (views), PROTOTYPE_HANDLE_READER (views), SELF_MEMBER_VIEWS (views), SELF_VIEW_NODES (views),
  *  STAND_IN_RECORDS (membrane), WAITING_CHAINS (nodes), asOneModule (membrane), capturedViewChildren (views),
  *  enforceCodeMember (rules), functionOf (views), hasOwn (views), hasOwnMember (rules), memberHoldsCode (rules),
- *  memberPathOf (membrane), moduleKey (nodes), moduleObjectOf (nodes), nodeAtPath (nodes), nodeWrapperOf (nodes),
+ *  memberPathOf (membrane), moduleKey (nodes), moduleObjectOf (nodes), holdsMemberAt (nodes), nodeAtPath (nodes), nodeWrapperOf (nodes),
  *  prototypeChain (nodes), prototypeHandleOf (nodes), readGateDecision (rules), readsNothingBeneath (rules),
  *  recordedPrototype (run), resolveEnforcedCaller (rules), sameLookup (nodes), searchBudget (membrane), searchDepth
  *  (membrane), startPrototypes (run).
@@ -43,7 +43,7 @@ import {
 	VALUE_REVOKED
 } from "#helpers/composition";
 import { SlothletError } from "#errors";
-import { isFrameworkReservedKey } from "#helpers/reserved-keys";
+import { dataMemberOf, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { isFrameworkInternal, isSlothletProxy } from "#handlers/framework-internals";
 import { isSharedExport } from "#handlers/shared-values";
@@ -169,6 +169,7 @@ let trustedRootOwn,
 	searchDepth,
 	searchBudget,
 	nodeAtPath,
+	holdsMemberAt,
 	prototypeHandleOf,
 	CROSSINGS,
 	CROSSING_ORIGINS,
@@ -188,6 +189,7 @@ let trustedRootOwn,
 	definesOnInstance,
 	liveReceiver,
 	runStoredViewFor,
+	runStoredAt,
 	runSelfDelegated;
 /** The proxy registry's accessors (see `Values.#proxyRegistry`), set when the class is defined. */
 let registeredWrapper, isRegisteredProxy, registerProxy;
@@ -1677,10 +1679,33 @@ function answerNodesBelow(wrapper, found = new Set()) {
  * left on it, or no node stands there yet (a member of assigned data is built when it is first read).
  * @param {object} slothlet - The instance.
  * @param {string} apiPath - The path.
+ * @param {object|null} [readOn] - The node the read is made on, when the run stored it under the path.
  * @returns {boolean} Whether it is.
  * @private
  */
-function isDataMemberAt(slothlet, apiPath) {
+function isDataMemberAt(slothlet, apiPath, readOn = null) {
+	// The node the read is made on only adds to what the instance's api answers: the instance holds no node for an object a
+	// run stored (#1807), and where this node does not say the path is data the instance decides as it does for any read.
+	// What the instance's api does hold a member for, it decides itself, as it does for any read without the node (#1807).
+	if (readOn !== null && !holdsMemberAt(slothlet, apiPath)) {
+		const at = String(readOn.____slothletInternal.apiPath ?? "");
+		if (at !== "") {
+			if (apiPath === at) {
+				if (isDataMemberNode(readOn)) return true;
+			} else if (StringMethods.startsWith(apiPath, `${at}.`)) {
+				if (isDataMemberBelow(readOn, StringMethods.slice(apiPath, at.length + 1))) return true;
+			} else if (StringMethods.startsWith(at, `${apiPath}.`) && nodeAtPath(slothlet, apiPath) === null && holdsAssignedData(readOn)) {
+				// A path above the node is inside the object it holds, unless the run stored something else there (a function).
+				const segments = splitText(apiPath, ".");
+				const stored = runStoredAt(slothlet, segments);
+				// Where the run holds nothing there either, only the data the node lies in says what was there: an exact path of
+				// a folder or of a file never covers what is beneath it.
+				if (stored === undefined) {
+					if (splitText(at, ".").length - segments.length <= (readOn.____slothletInternal.dataDepth ?? 0)) return true;
+				} else if (stored.value !== null && typeof stored.value === "object") return true;
+			}
+		}
+	}
 	const node = nodeAtPath(slothlet, apiPath);
 	if (isDataMemberNode(node)) return true;
 	// An object a getter answers at the path is the data a node there would hold (#1469).
@@ -1698,6 +1723,25 @@ function isDataMemberAt(slothlet, apiPath) {
 }
 
 /**
+ * Whether the member a node's value holds at `rest` is an object member of data: an object or array with no framework
+ * wrapper of its own. Each member is looked up with `dataMemberOf`: an accessor of the object's own gives nothing without
+ * running, but a member the object does not hold itself is read through it, so an accessor it inherits can run.
+ * @param {object} readOn - The node whose value holds the member.
+ * @param {string} rest - The dotted path below the node.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function isDataMemberBelow(readOn, rest) {
+	let value = readOn.____slothletInternal.impl;
+	const names = splitText(rest, ".");
+	for (let index = 0; index < names.length; index++) {
+		if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
+		value = dataMemberOf(value, names[index]);
+	}
+	return value !== null && typeof value === "object" && !isTerminalData(value);
+}
+
+/**
  * The enforcement options of a read of data, per instance: they ask the permission manager for the read (the rules
  * whose level covers it), and tell it which paths above the target are object members of a module's data, so a deny
  * naming one of them exactly covers what it holds.
@@ -1707,18 +1751,18 @@ function isDataMemberAt(slothlet, apiPath) {
 const DATA_READ_OPTIONS = new WeakMap();
 
 /**
- * The enforcement options of a read of data for an instance (see {@link DATA_READ_OPTIONS}).
+ * The enforcement options of a read of data for an instance (see {@link DATA_READ_OPTIONS}). A read made on a node that
+ * may answer for the paths around it gets options of its own, made for that read.
  * @param {object} slothlet - The instance.
+ * @param {object|null} [readOn] - The node the read is made on.
  * @returns {{operation: "read", dataMember: function(string): boolean}} The options.
  * @private
  */
-function dataReadOptions(slothlet) {
+function dataReadOptions(slothlet, readOn = null) {
+	if (readOn !== null) return { operation: "read", dataMember: (apiPath) => isDataMemberAt(slothlet, apiPath, readOn) };
 	let options = WeakMapMethods.get(DATA_READ_OPTIONS, slothlet);
 	if (options === undefined) {
-		options = Objects.freeze({
-			operation: "read",
-			dataMember: (apiPath) => isDataMemberAt(slothlet, apiPath)
-		});
+		options = Objects.freeze({ operation: "read", dataMember: (apiPath) => isDataMemberAt(slothlet, apiPath) });
 		WeakMapMethods.set(DATA_READ_OPTIONS, slothlet, options);
 	}
 	return options;
@@ -1754,6 +1798,21 @@ function holdsAssignedData(wrapper) {
 		WeakSetMethods.has(ASSIGNED_DATA, internal.impl) ||
 		(internal.sourceValue !== undefined && WeakSetMethods.has(ASSIGNED_DATA, internal.sourceValue))
 	);
+}
+
+/**
+ * How many objects of data stand one below another down to a node, itself included, so how far above its members a path
+ * is still inside data: kept on each node of assigned data as it is made, for when those paths hold nothing any more.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {number} The count; 0 for a folder's, a file's or a function's own node that holds no assigned data.
+ * @private
+ */
+function dataLevels(wrapper) {
+	const internal = wrapper.____slothletInternal;
+	if (holdsAssignedData(wrapper)) return (internal.dataDepth ?? 0) + 1;
+	if (!isDataMemberNode(wrapper)) return 0;
+	// An exported object's own member: each name of its export path, past a default export's, is an object of the data.
+	return internal.exportPath.length - (internal.exportPath[0] === "default" ? 1 : 0);
 }
 
 /**
@@ -4345,6 +4404,7 @@ export function ValuesLayer(Base) {
 					dataKind: holdsDataKind,
 					ownMember: holdsOwnMember,
 					assignedData: holdsAssignedData,
+					dataLevels,
 					code: holdsCode,
 					slottedData: holdsSlottedData
 				});
@@ -4368,11 +4428,13 @@ export function ValuesLayer(Base) {
 					isClassInstance = methods.is.classInstance;
 					snapshotBarrier = methods.run.snapshotBarrier;
 					runStoredViewFor = methods.run.runStoredViewFor;
+					runStoredAt = methods.run.runStoredAt;
 					runSelfDelegated = methods.run.runSelfDelegated;
 					realClass = registered;
 					moduleKey = methods.module.key;
 					moduleObjectOf = methods.module.objectOf;
 					nodeAtPath = methods.node.atPath;
+					holdsMemberAt = methods.node.holdsAt;
 					nodeWrapperOf = methods.node.wrapperOf;
 					prototypeChain = methods.prototype.chain;
 					prototypeHandleOf = methods.prototype.handleOf;
