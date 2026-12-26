@@ -26,6 +26,7 @@
 import {
 	refuseStructureClose,
 	refusesStructureClose,
+	closeKindOfInternal,
 	closeKindIsStructure,
 	handedNow,
 	holdsHanded,
@@ -161,6 +162,7 @@ let trustedRootOwn,
 	outerCallerCeiling,
 	hasOwn,
 	FRAMEWORK_WRITES,
+	refuseNodeStructureClose,
 	holdsDataKind,
 	assertOwnedWrite,
 	assertOwnedWriteAt,
@@ -832,6 +834,9 @@ function captureNode(wrapper) {
 	const object = inRunTree(wrapper) ? null : moduleObjectOf(wrapper);
 	// Whether the node takes new members and the prototype it holds, as they are now.
 	const open = nodeOpen(wrapper);
+	// What a closing of the node touches as it is now, for a run that reads this content after the node changed. An
+	// instance that may close its structure is never asked.
+	const kind = refusesStructureClose(wrapper.____slothlet) ? closeKindOfInternal(wrapper.____slothletInternal, wrapper) : null;
 	const prototype = snapshotPrototype(wrapper);
 	if (object !== null) {
 		const keys = Reflect.ownKeys(object);
@@ -843,7 +848,7 @@ function captureNode(wrapper) {
 			if (!MapMethods.has(members, held[index]) && moduleObjectOf(wrapper, held[index], true) === null)
 				keep(held[index], Reflect.getOwnPropertyDescriptor(wrapper, held[index]));
 		}
-		return { members, extensible: open && Reflect.isExtensible(object), prototype };
+		return { members, extensible: open && Reflect.isExtensible(object), prototype, kind };
 	}
 	const own = Reflect.ownKeys(wrapper);
 	for (let index = 0; index < own.length; index++) keep(own[index], Reflect.getOwnPropertyDescriptor(wrapper, own[index]));
@@ -866,7 +871,7 @@ function captureNode(wrapper) {
 			}
 		}
 	}
-	return { members, extensible: open, prototype };
+	return { members, extensible: open, prototype, kind };
 }
 
 /**
@@ -6585,13 +6590,33 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (real === undefined) return false;
 			const wrapper = resolveWrapper(real);
 			if (wrapper === null) return false;
+			// What the run reads is judged: a node the instance has changed since the run started, as it was then. A node the
+			// run wrote is the run's own, and a node made to stand for what the run held reads its own record.
+			const readAs =
+				snap === null || local || viewForked()
+					? null
+					: (node) => (node.____slothletInternal.heldNode === true ? null : nodeVersion(startNodeOf(node, snap), snap));
+			const saved = readAs === null ? null : readAs(wrapper);
 			const held = wrapper.____slothletInternal;
 			// A node that has not loaded is structure to the run as to the instance when the view reads THAT node itself:
 			// what it turns out to be does not let a closing or a fixed definition through, exactly as a loaded folder's
 			// does not. A chain below it reaches what is not known yet: the change is the load's to judge, not the run's —
 			// the stand-in queues it and the load takes it where it lands, as outside a run (the lazy await-first rule).
-			if (held.mode === "lazy" && !held.state?.materialized) return ArrayMethods.join(parts, ".") === held.apiPath;
-			return closeKindIsStructure(slothlet, wrapper);
+			if (saved === null && held.mode === "lazy" && !held.state?.materialized) return ArrayMethods.join(parts, ".") === held.apiPath;
+			return closeKindIsStructure(slothlet, wrapper, readAs);
+		};
+		/**
+		 * Refuse a closing made through the view, on what {@link isStructure} found to be api structure: the node the view
+		 * reads answers for its own permission rules first. The instance root is no node.
+		 * @param {string} where - What was being closed, as the i18n key that names it.
+		 * @param {string[]} at - The path the refusal names.
+		 * @returns {void}
+		 * @throws {SlothletError} PERMISSION_DENIED or API_STRUCTURE_CLOSE_REFUSED.
+		 */
+		const refuseViewClose = (where, at) => {
+			const wrapper = atInstanceRoot || real === undefined ? null : resolveWrapper(real);
+			if (wrapper === null) refuseStructureClose(slothlet, where, at);
+			else refuseNodeStructureClose(wrapper, where, at, true);
 		};
 		/**
 		 * Make a change through the view: on the node, checked by it and kept by the run.
@@ -6899,9 +6924,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 				refusesFixed = payload.configurable === false;
 			}
-			let sink = refusesFixed
-				? () => refuseStructureClose(slothlet, "STRUCTURE_CLOSE_WHERE_DEFINE_VIEW", concatLists(parts, [String(prop)]))
-				: sinkOf();
+			let sink = refusesFixed ? () => refuseViewClose("STRUCTURE_CLOSE_WHERE_DEFINE_VIEW", concatLists(parts, [String(prop)])) : sinkOf();
 			// An outer run's view: the change goes through it, kept by this run. A change the host made on the instance already
 			// (#936) is only kept: the outer view would make it a second time, running a setter again.
 			if (instanceMade && WeakMapMethods.has(RUN_OF_VIEW, real)) {
@@ -7197,7 +7220,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (op === "close" && isStructure()) {
 				const innerSink = sink;
 				sink = (made) => {
-					if (made.op === "close") refuseStructureClose(slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_VIEW", parts);
+					if (made.op === "close") refuseViewClose("STRUCTURE_CLOSE_WHERE_CLOSING_VIEW", parts);
 					return innerSink(made);
 				};
 			}
@@ -9341,6 +9364,7 @@ export function RunLayer(Base) {
 					nodeOpen = methods.node.open;
 					nodeWrapperOf = methods.node.wrapperOf;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
+					refuseNodeStructureClose = methods.rules.refuseNodeStructureClose;
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
 					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
