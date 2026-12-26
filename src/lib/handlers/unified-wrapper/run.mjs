@@ -298,12 +298,21 @@ const runShared = {
  *   of the run's left gone: an assignment to it changes the value and stays in the run that made it, and the node's
  *   own accessor answers nothing for it (#1601). Undefined when the record holds an accessor, whose setter runs
  *   where the member's own sources hold it.
+ * @param {function(string|symbol): (object|null|undefined)} [opening] - What the run's opening held at the root for
+ *   a member (see {@link pendingRunOpeningDescriptor}): the descriptor as of the run's start, null for one absent
+ *   then, undefined when the run's start is what the instance holds now. A change made outside after the run opened
+ *   decides a write the record has nothing for by this, not by the instance as it stands (#1601).
  * @returns {*} What `change` returned.
  * @internal
  */
-function runWrite(node, prop, sink, change, recordWritable, recordData) {
+function runWrite(node, prop, sink, change, recordWritable, recordData, opening) {
 	const previous = runShared.RUN_WRITE;
-	runShared.RUN_WRITE = recordWritable === undefined ? { node, prop, sink } : { node, prop, sink, recordWritable, recordData };
+	// The opening rides on the pending whatever the record's decision is: a write the record has nothing for is the
+	// one that asks the run's opening (#1601).
+	runShared.RUN_WRITE =
+		recordWritable === undefined && opening === undefined
+			? { node, prop, sink }
+			: { node, prop, sink, recordWritable, recordData, opening };
 	try {
 		return change();
 	} finally {
@@ -324,6 +333,24 @@ function pendingRunWriteRecord(node, prop) {
 	const pending = runShared.RUN_WRITE;
 	if (pending === null || pending.node !== node || pending.prop !== prop) return undefined;
 	return pending.recordWritable;
+}
+
+/**
+ * What the pending {@link runWrite}'s run started on at the root for the member (see {@link runWrite}'s
+ * `opening`): the descriptor as of the run's start, null for a member absent then, undefined when the run has no
+ * opening of its own to answer with — the instance as it stands decides then, as it does outside a run. A change
+ * made outside after the run opened refuses no write of the run's the record has nothing for: the run reads the
+ * instance as of its start, and this is what it read (#1601).
+ * @param {object} node - The wrapper (or bound api) whose trap the change reaches.
+ * @param {string|symbol|null} prop - The member changed; null for a change to the node itself.
+ * @param {string|symbol} member - The member the root's descriptor is asked for.
+ * @returns {object|null|undefined} The descriptor, null, or undefined.
+ * @internal
+ */
+function pendingRunOpeningDescriptor(node, prop, member) {
+	const pending = runShared.RUN_WRITE;
+	if (pending === null || pending.node !== node || pending.prop !== prop || pending.opening === undefined) return undefined;
+	return pending.opening(member);
 }
 
 /**
@@ -5741,6 +5768,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return held === CURRENT ? null : held;
 		};
 		/**
+		 * What the run's opening held at the root for a member, for a write the record has nothing for: the root's saved
+		 * version when the instance changed it since the run started (see `rootVersion`), null for a member absent then,
+		 * and undefined while the root is as it was — the instance as it stands is what the run started on, and decides
+		 * as it does outside a run (#1601). A change made outside after the run opened decides the write by this, not by
+		 * the instance as it stands now.
+		 * @param {string|symbol} member - The member.
+		 * @returns {object|null|undefined} The descriptor, null, or undefined.
+		 */
+		const openingRootDescriptor = (member) => {
+			const atStart = rootVersion();
+			if (atStart === null) return undefined;
+			const described = Reflect.getOwnPropertyDescriptor(atStart, member);
+			return described === undefined ? null : { __proto__: null, ...described };
+		};
+		/**
 		 * The prototype the root had when the run started, from its saved version, when the instance gave it another since.
 		 * @param {object} atStart - The root's saved version (see rootVersion).
 		 * @returns {object|null|undefined} The prototype, or undefined while the root has the same one.
@@ -6832,7 +6874,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				delegatedRunSink = sink;
 				try {
 					// The outer view's own copy-on-write access for this run, not a use of it by this run's code (see takeForward).
-					return forwardedTo(real, () => apply(real));
+					// A view of the run this one was opened in answers the write as this run's start read its record, as its
+					// reads do (see readThroughOuter): a change it made after this run opened decides nothing of it (#1601).
+					// A view of another run decides as it stands, as a use of that run's view is.
+					return WeakMapMethods.get(RUN_OF_VIEW, real) === run.parent
+						? readThroughOuter(() => forwardedTo(real, () => apply(real)))
+						: forwardedTo(real, () => apply(real));
 				} finally {
 					delegatedRunSink = previous;
 					delegatedRunRecord = previousRecord;
@@ -6905,7 +6952,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							? apiManager.setOwnedProperty(String(prop), unwrapSelfView(payload), writers())
 							: Reflect.set(real, prop, payload),
 					decided,
-					decided === true ? delegatedRecordDataOf(prop) : undefined
+					decided === true ? delegatedRecordDataOf(prop) : undefined,
+					openingRootDescriptor
 				);
 			}
 			// A node the instance closed after the run started took the change when the run started: the run keeps it as
@@ -8222,13 +8270,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							putMember(shape, name, undefined);
 							continue;
 						}
+						// The member's own attributes decide before what it holds is read: a member the record leaves
+						// non-enumerable is listed by no serialization, accessor or data alike (#1601).
+						if (entry.descriptor.enumerable === false) continue;
 						if (!("value" in entry.descriptor)) {
 							// An accessor the run defined: read through the view, as the view's own read does.
 							____noteJsonWalkRead();
 							putMember(shape, name, view[name]);
 							continue;
 						}
-						if (entry.descriptor.enumerable === false) continue;
 						const value = entry.descriptor.value;
 						____noteJsonWalkRead();
 						gateShadow(name, value);
@@ -8347,13 +8397,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						Reflect.deleteProperty(shape, prop);
 						continue;
 					}
+					// The member's own attributes decide before what it holds is read: a member the record leaves
+					// non-enumerable is listed by no serialization, accessor or data alike (#1601).
+					if (entry.descriptor.enumerable === false) {
+						Reflect.deleteProperty(shape, prop);
+						continue;
+					}
 					if (!("value" in entry.descriptor)) {
 						// An accessor the run defined: read through the view, as the view's own read does.
 						putMember(shape, prop, view[prop]);
-						continue;
-					}
-					if (entry.descriptor.enumerable === false) {
-						Reflect.deleteProperty(shape, prop);
 						continue;
 					}
 					gateShadow(prop, entry.descriptor.value);
@@ -9149,6 +9201,7 @@ export function RunLayer(Base) {
 					takeRunWrite,
 					runKeptMemberWrite,
 					pendingRunWriteRecord,
+					pendingRunOpeningDescriptor,
 					snapshotPrototype,
 					runningRecord,
 					runSelfAt,

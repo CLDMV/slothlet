@@ -1059,20 +1059,29 @@ export class ApiManager extends ComponentBase {
 		// and a new key on a closed root, take no write. The record keeps none of a refused write, and the run's set
 		// trap hands the refusal back as `false`.
 		const runRecord = unifiedWrapperOwn.pendingRunWriteRecord(this.slothlet.boundApi, coercedPath);
+		// Read before takeRunWrite clears the pending (see the record's decision above).
+		const runOpening = unifiedWrapperOwn.pendingRunOpeningDescriptor(this.slothlet.boundApi, coercedPath, finalKey);
 		const runSink = unifiedWrapperOwn.takeRunWrite(this.slothlet.boundApi, coercedPath);
 		if (runSink !== null) {
 			if (runRecord === false) return false;
 			if (parts.length === 1 && runRecord !== true) {
 				const apiObject = this.slothlet.api;
-				const held = apiObject == null ? undefined : Reflect.getOwnPropertyDescriptor(apiObject, finalKey);
+				// What the run started on decides before what the instance holds now: a change made outside after the run
+				// opened refuses no write of the run's the record has nothing for (#1601).
+				const held =
+					runOpening !== undefined ? runOpening : apiObject == null ? undefined : Reflect.getOwnPropertyDescriptor(apiObject, finalKey);
+				// Null is a member the run's opening held nothing of (#1601): no descriptor refuses the write, and a new
+				// key takes only where the root takes one, as the opening left it.
 				const refused =
-					(held !== undefined && ("value" in held ? !held.writable : held.set === undefined)) ||
-					(held === undefined && apiObject != null && !Reflect.isExtensible(apiObject) && !Objects.hasOwn(apiObject, finalKey));
+					(held !== undefined && held !== null && ("value" in held ? !held.writable : held.set === undefined)) ||
+					((held === undefined || held === null) &&
+						apiObject != null &&
+						!Reflect.isExtensible(apiObject) &&
+						!Objects.hasOwn(apiObject, finalKey));
 				if (refused) return false;
 			}
 			return runSink({ op: "set", parts, value: stored, created: placed?.created ? placed.owner : null });
 		}
-
 		// Walk to the parent container, creating namespace wrappers as needed.
 		const root = this.slothlet.boundApi;
 		const parent = this.ensureParentPath(root, parts, {
