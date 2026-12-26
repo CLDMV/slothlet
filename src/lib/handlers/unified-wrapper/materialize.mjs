@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T18:35:32-08:00 (1798511732)
+ *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,17 +22,9 @@
  */
 
 import { util, EventEmitter } from "#helpers/platform";
-import { closeKindOfInternal, holdsData, holdsHanded, holdImpl } from "#helpers/structure-close";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
-
 import {
 	copyForComposition,
-	carryAccessorHolder,
-	carriedAccessorHolder,
-	copySourceOf,
-	carryOver,
-	isCarryLayer,
-	isPlainHostObject,
 	isCompositionLayer,
 	layerHeldKeys,
 	layerMethodOriginal,
@@ -41,8 +33,7 @@ import {
 	holdMember
 } from "#helpers/composition";
 import { ownThen } from "#helpers/promise-context";
-import { dropMember, isFrameworkName, isFrameworkReservedKey, memberKeys } from "#helpers/reserved-keys";
-import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
+import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import {
 	ArrayMethods,
 	Arrays,
@@ -54,7 +45,6 @@ import {
 	Map,
 	MapMethods,
 	mapEntriesToArray,
-	mapList,
 	Objects,
 	Reflect,
 	Set,
@@ -63,7 +53,6 @@ import {
 	setToArray,
 	splitText,
 	String,
-	StringMethods,
 	TypeError,
 	WeakMap,
 	WeakMapMethods,
@@ -101,13 +90,7 @@ let trustedRootOwn,
 	dropRefusedChanges,
 	ASSIGNED_DATA,
 	holdsAssignedData,
-	dataLevels,
 	ADOPTED_ACCESSORS,
-	MODULE_ADOPTED_ACCESSORS,
-	accessorHolderOf,
-	noteMergedAccessorNode,
-	noteAccessorNode,
-	forgetMergedAnswers,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
 	moduleObjectFor,
@@ -116,10 +99,7 @@ let trustedRootOwn,
 	releaseReplacedSubtree,
 	registerModuleObject,
 	originalAccessor,
-	ownHalf,
-	unwrapSelfView,
 	isModuleProxy,
-	moduleProxyMember,
 	makerOf,
 	permissionsOn,
 	membrane,
@@ -135,22 +115,15 @@ let trustedRootOwn,
 	isPosition,
 	withRestartForwarding,
 	forwardHandlerTo,
-	enforceRead,
-	assertOwnedWrite,
-	assertOwnedWriteAt,
-	capturedReader,
-	readAsReader,
 	defineProxyInspect,
 	UnifiedWrapper,
 	isClassInstance,
 	resolveWrapper,
 	registerProxy,
-	captureFile,
+	captureNode,
 	runTreeHides,
-	inRunTree,
 	heldMemberDescriptor,
 	memberUnchanged,
-	circular,
 	noteRuntimeChange,
 	unnoteRuntimeChange,
 	checkpointNodeBuiltins,
@@ -167,44 +140,16 @@ let realClass;
  * @param {PropertyKey} key - The member's key.
  * @param {{get?: Function, set?: Function}} accessor - The module's own getter and setter.
  * @param {boolean} [enumerable=true] - Whether the member is enumerable, as it is on the object it came from.
- * @param {object} [holder] - The object the accessor was taken from, when it is not the module's own object the node
- *   fronts: a merge brought it from another module's object, which keeps deciding a write for it.
  * @returns {void}
  * @private
  *
  * @example
  * defineAdoptedAccessor(wrapper, "total", descriptor);
  */
-function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true, holder = undefined) {
-	// A half the member's own object holds that is a checking half of this node's member stands for the half the node
-	// holds (see nodeOriginalHalf), as a description given back does at the defineProperty trap; a half in its `self`
-	// view is taken out of the view first (#1470). Every other half is adopted as it is.
-	const given = { __proto__: null };
-	if (typeof accessor?.get === "function") given.get = unviewedHalf(wrapper, key, accessor.get);
-	if (typeof accessor?.set === "function") given.set = unviewedHalf(wrapper, key, accessor.set);
-	const adopted = adoptAccessor(wrapper, given);
-	// The accessor is the module's own, taken onto the node at the build: the module's own object decides a write
-	// for it (#1823). Both of its pairs are recorded, for the places that hold either — a node's own descriptor
-	// holds the adopted half, a run's view holds the module's own — so a descriptor answers by one of the two
-	// recorded pairs, and one the build wrote nothing for (a runtime define, a reload re-point) matches none.
-	let records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
-	if (records === undefined) {
-		records = new Map();
-		WeakMapMethods.set(MODULE_ADOPTED_ACCESSORS, wrapper, records);
-		noteAccessorNode(wrapper);
-	}
-	if (holder !== undefined && MapMethods.get(records, key)?.holder === undefined) noteMergedAccessorNode(wrapper);
-	else forgetMergedAnswers(wrapper);
-	MapMethods.set(records, key, {
-		adopted: { get: adopted.get, set: adopted.set },
-		raw: { get: accessor.get, set: accessor.set },
-		holder,
-		// The value the node held then: a merge can give it another (an added function) and leave its accessors.
-		from: wrapper.____slothletInternal.impl
-	});
+function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true) {
 	Objects.defineProperty(wrapper, key, {
 		__proto__: null,
-		...adopted,
+		...adoptAccessor(wrapper, accessor),
 		enumerable,
 		configurable: true
 	});
@@ -247,12 +192,10 @@ function adoptAccessor(wrapper, { get, set }) {
 	const node = () => wrapper.____slothletInternal.proxy ?? wrapper;
 	let cache = WeakMapMethods.get(ADOPTIONS, wrapper);
 	if (!cache) WeakMapMethods.set(ADOPTIONS, wrapper, (cache = { get: new WeakMap(), set: new WeakMap() }));
-	// The same half of the same accessor is adopted once per node, so describing it twice gives the same function. A
-	// half the node's own already — an adopted one, or a checking half one of its descriptions handed out, which
-	// stands for itself — is kept as it is, in its `self` view when it is handed in one (#1470).
+	// The same half of the same accessor is adopted once per node, so describing it twice gives the same function.
 	const adopt = (half, kind, make) => {
 		if (typeof half !== "function") return undefined;
-		if (ownHalf(half)) return half;
+		if (WeakMapMethods.has(ADOPTED_ACCESSORS, half)) return half;
 		let adopted = WeakMapMethods.get(cache[kind], half);
 		if (!adopted) {
 			adopted = make(half);
@@ -293,349 +236,6 @@ function adoptAccessor(wrapper, { get, set }) {
  * @private
  */
 const ADOPTIONS = new WeakMap();
-
-/**
- * The cache key of a take by the host, which has no module to key the half by: one shared key, since a half the host
- * took is held to whoever runs it, so there is one such half per adopted half and member. A WeakMap key cannot be
- * `null`, and the host is not a wrapper to key by.
- * @type {object}
- * @private
- */
-const HOST_TAKE_KEY = { __proto__: null };
-
-/**
- * The checking halves a node's descriptions hand out, by the adopted half each checks, the member's key, and the take
- * that asked for the description: the module it was made for, and the calls that module's code ran inside (#1470).
- * One checking half per take, so two descriptions of one member taken in one take name the same half, and no take's
- * answer is another's.
- * @type {WeakMap<Function, WeakMap<object, Map<PropertyKey, WeakMap<object, Function>>>>}
- * @private
- */
-const CHECKED_ACCESSOR_GETS = new WeakMap();
-
-/**
- * The checking setters a node's descriptions hand out, by the adopted half each checks and the member's key (see
- * {@link CHECKED_ACCESSOR_GETS}).
- * @type {WeakMap<Function, WeakMap<object, Map<PropertyKey, WeakMap<object, Function>>>>}
- * @private
- */
-const CHECKED_ACCESSOR_SETS = new WeakMap();
-
-/**
- * What each checking half stands for, by the node and the member it was handed out for: a definition that names a
- * checking half for the same node and member defines the half it stands for, as a description given back does at the
- * root (see `rootOriginalHalves` in root); on another node or member the check stays (#1470).
- * @type {WeakMap<Function, {wrapper: object, prop: string|symbol, half: Function, taken: Function}>}
- * @private
- */
-const CHECKED_HALF_RECORDS = new WeakMap();
-
-/**
- * The half of a member accessor a node's description hands out, which decides at its call (#1470): the getter's
- * answer is the member read, held to the member's read rule for whoever ran the half, and the setter holds whoever
- * runs it to the member's write rule before it runs — the same decisions the read and the assignment through the node
- * are held to. The module's own half runs as the module the node belongs to (see {@link adoptAccessor}), and the
- * member's rule is decided for who ran the half, so a half an allowed reader keeps refuses a reader the rules refuse
- * and answers the host, as a read or an assignment each of them makes does.
- * @param {object} wrapper - The node's wrapper.
- * @param {Function} adopted - The adopted half (see {@link adoptAccessor}).
- * @param {"get"|"set"} kind - Which half it is.
- * @param {string|symbol} prop - The member's key.
- * @param {{wrapper: object, ceiling: object|null}|null} taker - The module the description is made for (see
- *   {@link capturedReader}), whose standing each half decides the access by, or null when the host took it and the
- *   half decides by whoever runs it.
- * @returns {Function} The half a description hands out.
- * @private
- *
- * @example
- * checkedAccessorHalf(wrapper, adopted.get, "get", "total", capturedReader(wrapper));
- */
-function checkedAccessorHalf(wrapper, adopted, kind, prop, taker) {
-	const table = kind === "get" ? CHECKED_ACCESSOR_GETS : CHECKED_ACCESSOR_SETS;
-	const takerKey = taker === null || taker === undefined ? HOST_TAKE_KEY : taker.wrapper;
-	let byTaker = WeakMapMethods.get(table, adopted);
-	if (byTaker === undefined) WeakMapMethods.set(table, adopted, (byTaker = new WeakMap()));
-	let byProp = WeakMapMethods.get(byTaker, takerKey);
-	if (byProp === undefined) WeakMapMethods.set(byTaker, takerKey, (byProp = new Map()));
-	let byCeiling = MapMethods.get(byProp, prop);
-	if (byCeiling === undefined) MapMethods.set(byProp, prop, (byCeiling = new WeakMap()));
-	// One checking half per take: the module the description was made for, and the calls its code ran inside. The
-	// answer belongs to the exact take (#1470), so one take's ceiling decides no other take's half, and a removed
-	// module's half is collected with the module. A take by the host has no ceiling: one key for all of them (see
-	// HOST_TAKE_KEY).
-	const ceilingKey =
-		taker === null || taker === undefined
-			? HOST_TAKE_KEY
-			: (Reflect.apply(combineCeilings, undefined, identityCeilings({ currentWrapper: taker.wrapper, ceiling: taker.ceiling })) ??
-				taker.wrapper);
-	let checked = WeakMapMethods.get(byCeiling, ceilingKey);
-	if (checked !== undefined) return checked;
-	// Whether the take the half decides by still stands (#1470): the module that took the description must be there.
-	// A removed module's own code is refused as whoever runs it (see PERMISSIONS.md, a removed node leaves what it
-	// made without standing), but a checking half is not that code - slothlet made it around the member's own half,
-	// and the member's module is still there. So a take by a module that is since removed decides nothing, and the
-	// half answers as if the host had taken it: held to whoever runs it.
-	const takerStands = () => Boolean(taker) && !wrapper.____slothlet.handlers.apiManager.isRemovedCaller(taker.wrapper);
-	// The answer held to the module that took the description, and the calls its code ran inside when it took it.
-	const takerReads = (answer) => (takerStands() ? readAsReader(wrapper, prop, answer, taker) : answer);
-	// The write held to the module that took the description, and the calls its code ran inside when it took it.
-	const takerWrites = () => {
-		if (!takerStands()) return;
-		const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), (segment) => segment !== "");
-		if (typeof prop === "string") listPush(parts, prop);
-		assertOwnedWriteAt(wrapper, parts, {
-			store: null,
-			identity: { currentWrapper: taker.wrapper, ceiling: taker.ceiling }
-		});
-	};
-	// The half as the take alone decides it: what a module's own Proxy holds (see proxyHalves).
-	const taken = !taker
-		? adopted
-		: kind === "get"
-			? function () {
-					const answer = Reflect.apply(adopted, this, arguments);
-					return takerReads(answer);
-				}
-			: function (value) {
-					takerWrites();
-					return Reflect.apply(adopted, this, [value]);
-				};
-	checked =
-		kind === "get"
-			? function () {
-					const answer = Reflect.apply(adopted, this, arguments);
-					// What the getter answered is the member read, held to the member's read rule for whoever ran the
-					// half (#1470), as a read of the member through the node is - and to the module that took the
-					// description, and the calls its code ran inside when it took it: both must be allowed, so a half a
-					// refused module took refuses whoever runs it, the host and an allowed module alike, and a half an
-					// allowed module keeps refuses a reader the rules refuse. A half the host took is held to whoever
-					// runs it.
-					enforceRead(wrapper, prop, answer);
-					return takerReads(answer);
-				}
-			: function (value) {
-					// The write the half stands for is held to whoever ran it (#1470), as an assignment to the member
-					// through the node is - and to the module that took the description, and the calls its code ran
-					// inside when it took it: both must be allowed (see the getter).
-					assertOwnedWrite(wrapper, prop);
-					takerWrites();
-					return Reflect.apply(adopted, this, [value]);
-				};
-	WeakMapMethods.set(byCeiling, ceilingKey, checked);
-	// The checking half stands for itself, as every half the node's adoptions hold does (see ADOPTED_ACCESSORS): an
-	// "is it ours?" test answers yes for it, so a definition naming it is adopted as it is — the check stays — and
-	// what the node holds of it is the half it stands for, which a definition given back names (#1470).
-	WeakMapMethods.set(ADOPTED_ACCESSORS, checked, checked);
-	// What this checking half stands for, by the node and member it was handed out for (see CHECKED_HALF_RECORDS): a
-	// definition that names it for the same node and member defines the half it stands for.
-	WeakMapMethods.set(CHECKED_HALF_RECORDS, checked, { wrapper, prop, half: adopted, taken });
-	return checked;
-}
-
-/**
- * The half a checking half stands for, when the half a definition names is one the node's descriptions handed out for
- * the same member (see {@link CHECKED_HALF_RECORDS}): a description given back defines the accessor it was handed out
- * for, as the same definition does at the root (see `rootOriginalHalves` in root), and on another node or member the
- * check stays (#1470).
- * @param {object} wrapper - The node's wrapper.
- * @param {string|symbol} prop - The member's key.
- * @param {Function} half - The half the definition names.
- * @returns {Function|null} The half it stands for, or `null` when it is no checking half of this node and member.
- * @private
- *
- * @example
- * nodeOriginalHalf(wrapper, "total", defined.get);
- */
-function nodeOriginalHalf(wrapper, prop, half) {
-	const record = WeakMapMethods.get(CHECKED_HALF_RECORDS, half);
-	return record !== undefined && record.wrapper === wrapper && record.prop === prop ? record.half : null;
-}
-
-/**
- * A half with its `self` view taken off and the half the node holds asked for (see {@link nodeOriginalHalf}): the
- * one turn every half a definition names, a description given back or a closing shell holds takes. What the node
- * does not hold stays exactly the half that was written, its view off (#1470).
- * @param {object} wrapper - The node's wrapper.
- * @param {string|symbol} prop - The member's key.
- * @param {Function} half - The half as the description holds it, maybe still in its view.
- * @returns {Function} The half to hold or run.
- * @private
- *
- * @example
- * given.get = unviewedHalf(wrapper, key, accessor.get);
- */
-function unviewedHalf(wrapper, prop, half) {
-	const bare = unwrapSelfView(half);
-	return nodeOriginalHalf(wrapper, prop, bare) ?? bare;
-}
-
-/**
- * An accessor definition as a module's own Proxy takes it (#1470). A read or a write of the Proxy runs as a call of the
- * node that fronts it, so a checking half held there would ask the rules of the Proxy's module, whoever makes it. The
- * Proxy takes halves that decide by the module that took the description alone, and by nobody when the host took it.
- * The node's own target keeps the halves a definition that is not configurable was given with, which is what the
- * engine compares (the proxy invariants).
- * @param {PropertyDescriptor} descriptor - The definition.
- * @returns {PropertyDescriptor} The definition for the Proxy.
- * @private
- *
- * @example
- * Reflect.defineProperty(defineProxy, prop, proxyHalves(raw));
- */
-function proxyHalves(descriptor) {
-	if ("value" in descriptor) return descriptor;
-	const held = { __proto__: null, ...descriptor };
-	const taken = (half) => (typeof half === "function" ? WeakMapMethods.get(CHECKED_HALF_RECORDS, unwrapSelfView(half))?.taken : undefined);
-	if ("get" in held) held.get = taken(held.get) ?? held.get;
-	if ("set" in held) held.set = taken(held.set) ?? held.set;
-	return held;
-}
-
-/**
- * An accessor as a closed or fixed member holds it for everyone (#1470): the one place that decides which halves
- * change. A half of slothlet's own (an adopted one or a checking one) goes back to the half the node holds and is
- * checked with no taker, so it decides for whoever runs it, never for who closed or fixed the member. A half that is
- * not slothlet's is one the run wrote itself, since what a module's object holds is adopted where it is read (see
- * {@link contentHalves}): it stays exactly the function that was written. With the permission system off, and where
- * no wrapper stands for the node, nothing changes.
- * @param {object|null} wrapper - The node's wrapper, or null when no wrapper stands for the value.
- * @param {string|symbol} prop - The member's key.
- * @param {PropertyDescriptor|undefined} described - The member as described, viewed or recorded.
- * @returns {PropertyDescriptor|undefined} The member to hold: the same object when no half changes.
- * @private
- *
- * @example
- * Reflect.defineProperty(shell, key, shellHalves(wrapper, key, described));
- */
-function shellHalves(wrapper, prop, described) {
-	if (!described || "value" in described || !checksHalves(wrapper)) return described;
-	const held = { __proto__: null, ...described };
-	if (ownHalf(held.get)) held.get = checkedAccessorHalf(wrapper, unviewedHalf(wrapper, prop, held.get), "get", prop, null);
-	if (ownHalf(held.set)) held.set = checkedAccessorHalf(wrapper, unviewedHalf(wrapper, prop, held.set), "set", prop, null);
-	return held;
-}
-
-/**
- * An accessor read off what a module's object holds, or held when a run started, with its halves adopted as the
- * node's (see {@link adoptAccessor}), so a run tells it from an accessor the run wrote itself (#1470). Two routes
- * stay raw, and "not ours = the run wrote it" is not always true there: a run opened inside a run has no wrapper
- * standing for the node (`nodeWrapperOf` is null), and a member closed
- * while the permission system is off keeps its raw half on the shell, which runs as its module once the system is
- * on again.
- * @param {object|null} wrapper - The node's wrapper, or null when no wrapper stands for the value.
- * @param {PropertyDescriptor|undefined} described - The member as the content holds it.
- * @returns {PropertyDescriptor|undefined} The member with its halves adopted.
- * @private
- *
- * @example
- * contentHalves(wrapper, Reflect.getOwnPropertyDescriptor(object, prop));
- */
-function contentHalves(wrapper, described) {
-	if (!described || "value" in described || !checksHalves(wrapper)) return described;
-	return { __proto__: null, ...described, ...adoptAccessor(wrapper, described) };
-}
-
-/**
- * Whether the halves of a node's accessors are checked: a wrapper stands for the node and permissions are on.
- * @param {object|null} wrapper - The node's wrapper.
- * @returns {boolean} Whether they are.
- * @private
- */
-function checksHalves(wrapper) {
-	return wrapper?.____slothlet.handlers?.permissionManager?.isEnabled() ?? false;
-}
-
-/**
- * Run a half a member holds, as part of an access the node already decided (#1470): the one place that decides how a
- * held half runs. Its `self` view comes off, and this member's own checking half goes back to the half the node
- * holds (see {@link unviewedHalf}). What is left is asked, not what was held: a checking half of another node or
- * member runs directly, for whoever makes the access, and any other half runs as the node's module.
- * @param {object} wrapper - The node's wrapper.
- * @param {string|symbol} prop - The member's key.
- * @param {Function} half - The half as it is held.
- * @param {*} receiver - Its `this`.
- * @param {Array<*>} args - Its arguments.
- * @param {boolean} [attribute=true] - Whether the answer is attributed to the node, as a call's result is.
- * @returns {*} What it returned.
- * @private
- *
- * @example
- * runHeldHalf(wrapper, "total", held.set, object, [value]);
- */
-function runHeldHalf(wrapper, prop, half, receiver, args, attribute = true) {
-	const held = unviewedHalf(wrapper, prop, half);
-	return isCheckedHalf(held) ? Reflect.apply(held, receiver, args) : wrapper.___runAccessor(held, receiver, args, attribute);
-}
-
-/**
- * Whether a half is a checking half one of the node's descriptions handed out (see {@link CHECKED_HALF_RECORDS}),
- * which a definition naming it for another node or member keeps, and which runs as whoever runs it (#1470). A half
- * in its `self` view is taken out of the view first, as {@link ownHalf} in nodes does — the view is where a module's
- * half is handed out, and the record is keyed by the bare half.
- * @param {Function} half - The half.
- * @returns {boolean} Whether it is a checking half.
- * @private
- *
- * @example
- * isCheckedHalf(held.set);
- */
-function isCheckedHalf(half) {
-	return typeof half === "function" && WeakMapMethods.has(CHECKED_HALF_RECORDS, unwrapSelfView(half));
-}
-
-/**
- * An accessor's description as a node hands it out (#1470): each half the description holds is one that decides at
- * its call (see {@link checkedAccessorHalf}), so a half a module takes from a description checks who runs it, and a
- * reader the member's rules refuse is refused at the call of what it is handed. A data descriptor, a member the
- * permission system holds no rules for, and an accessor the wrapper holds no half of, are returned as they are.
- * @param {object} wrapper - The node's wrapper.
- * @param {string|symbol} prop - The member's key.
- * @param {PropertyDescriptor|undefined} descriptor - The description the node reports.
- * @returns {PropertyDescriptor|undefined} The description to hand out.
- * @private
- *
- * @example
- * checkedAccessorHalves(wrapper, "total", described);
- */
-function checkedAccessorHalves(wrapper, prop, descriptor) {
-	if (!descriptor || (typeof descriptor.get !== "function" && typeof descriptor.set !== "function")) return descriptor;
-	const pm = wrapper.____slothlet.handlers?.permissionManager;
-	if (!pm || !pm.isEnabled()) return descriptor;
-	// The module the description is made for is the taker of its halves (#1470): each half decides the access it
-	// stands for as the taker's, whoever runs it. The setter's check is a write rule, so the halves are checked
-	// whenever the permission system is on, read gating on or off - a module refused only a write takes no setter
-	// that runs.
-	const taker = capturedReader(wrapper);
-	const adopted = adoptAccessor(wrapper, descriptor);
-	const out = { __proto__: null, ...descriptor };
-	// A half the member holds that is a checking half of another node or member runs as it is (#1470): the member
-	// keeps the check it was defined with, so the description's half runs it for whoever runs it, and this member's
-	// own rules gate the answer around it. It is never adopted as this node's own, which would run the check as this
-	// node's module and refuse readers the half it stands for allows.
-	if (typeof descriptor.get === "function") out.get = checkedAccessorHalf(wrapper, unwrapSelfView(adopted.get), "get", prop, taker);
-	if (typeof descriptor.set === "function") out.set = checkedAccessorHalf(wrapper, unwrapSelfView(adopted.set), "set", prop, taker);
-	return out;
-}
-
-/**
- * An accessor a run's record holds, as its reader is handed it (#1470): a half of slothlet's own decides at its call
- * as every described half does (see {@link checkedAccessorHalves}), and one the run wrote stays as it was written.
- * @param {object|null} wrapper - The node's wrapper, or null when no wrapper stands for the value.
- * @param {string|symbol} prop - The member's key.
- * @param {PropertyDescriptor} recorded - The member as the record holds it.
- * @returns {PropertyDescriptor} The member to describe.
- * @private
- *
- * @example
- * recordedHalves(wrapper, "total", entry.descriptor);
- */
-function recordedHalves(wrapper, prop, recorded) {
-	const ourGet = ownHalf(recorded.get);
-	const ourSet = ownHalf(recorded.set);
-	if (wrapper === null || (!ourGet && !ourSet)) return recorded;
-	const checked = checkedAccessorHalves(wrapper, prop, recorded);
-	return { __proto__: null, ...recorded, ...(ourGet ? { get: checked.get } : null), ...(ourSet ? { set: checked.set } : null) };
-}
 
 /**
  * A module's Proxy export as its node holds it (#597): its stand-in — under the layer the build laid over it, when it
@@ -777,7 +377,7 @@ function checkpointLoaded(wrapper) {
 		SetMethods.add(seen, node);
 		const internal = node.____slothletInternal;
 		if (internal.invalid || (internal.mode === "lazy" && !internal.state.materialized)) return;
-		beforeChange(domain, node, captureFile);
+		beforeChange(domain, node, captureNode);
 		checkpointNodeBuiltins(domain, node);
 		checkpointNodePrototypes(domain, node);
 		const keys = Reflect.ownKeys(node);
@@ -858,54 +458,6 @@ function discardLazyTree(top) {
  */
 function keepsItsObject(value, raw = value) {
 	return !Reflect.isExtensible(value) || (raw !== value && !Reflect.isExtensible(raw));
-}
-
-/**
- * Whether a value can stand in the set of values an adopt walk is beneath: an object or a function. A primitive,
- * `null` and `undefined` close no cycle, and a WeakSet takes none of them.
- * @param {*} value - The value met in the walk.
- * @returns {boolean} True when the walk records it.
- * @private
- *
- * @example
- * canStandInVisited(null); // false
- */
-function canStandInVisited(value) {
-	return value !== null && (typeof value === "object" || typeof value === "function");
-}
-
-/** What a member is, for a reload to tell whether the node there can take the fresh value: a node's shape is fixed. @private */
-function kindOf(value) {
-	if (typeof value === "function") return "callable";
-	if (value === null || value === undefined) return "none";
-	if (util.types.isProxy(value) && !Arrays.isArray(value)) return "proxy";
-	if (typeof value !== "object" || dataKind(value) !== null || isErrorValue(value)) return "value";
-	if (Arrays.isArray(value)) return "array";
-	if (typeof value.default === "function" && !isClassInstance(value)) return "callable";
-	return isClassInstance(value) || (EventEmitter && inherits(value, EventEmitter)) ? "instance" : "object";
-}
-
-/**
- * Whether a function's own `name` or `length` is the one the language gave it, by its attributes: read-only, hidden and
- * configurable. One the file provides (a static, an assignment by definition) has others, and is a member (#1132).
- * @private
- */
-function isBuiltinOf(impl, key, descriptor) {
-	return (
-		typeof impl === "function" &&
-		(key === "name" || key === "length") &&
-		descriptor !== undefined &&
-		"value" in descriptor &&
-		!descriptor.writable &&
-		!descriptor.enumerable &&
-		descriptor.configurable
-	);
-}
-
-/** The wrapper a node holds at a key, read off the descriptor so no accessor runs, or null. @private */
-function heldChild(wrapper, key) {
-	const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
-	return descriptor !== undefined && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
 }
 
 /**
@@ -1003,11 +555,6 @@ function repointWhenLoaded(top, topValue) {
 	const from = openJournal(slothlet).list.length;
 	return (carry = true) => {
 		try {
-			// A removal that ran while the load was in flight took the node's path: the reload's walk deferred it, so the
-			// removal neither retired it on the tree nor answers a held reference through the re-point record. The node
-			// takes the removal's retirement at the load end instead of the re-point — a held write must not come back
-			// with its load.
-			if (top.____slothlet.handlers?.apiManager?.retireDeferredTakenNode?.(top) === true) return false;
 			return repointTree(top, topValue, true, carry, from);
 		} finally {
 			closeJournal(slothlet);
@@ -1092,25 +639,6 @@ function refuseCarriedWrite(node, key, operation = "set", cause = undefined, bel
 		{ key: below === null ? "WARNING_LAZY_WRITE_REFUSED_CARRIED" : "WARNING_LAZY_WRITE_REFUSED_REPLAYED", path, operation },
 		cause === undefined ? {} : { cause }
 	);
-}
-
-/**
- * The module a member of an assigned object is built for when it is read. Such a node builds its members on their first
- * read, long after they were written, and the module the node itself was built for may have nothing at the path by then:
- * the ownership stack says whose the member is, or whose the object is that holds it.
- * @param {object} wrapper - The node holding the member.
- * @param {string|symbol} key - The member.
- * @returns {string|null} The module, or null for any other node and where nothing is on record.
- * @private
- *
- * @example
- * standingModule(made, "v"); // "K", which wrote `v`, though `made` was built for "C"
- */
-function standingModule(wrapper, key) {
-	const { deferChildAdopt, apiPath, unindexed } = wrapper.____slothletInternal;
-	const ownership = wrapper.____slothlet.handlers?.ownership;
-	if (deferChildAdopt !== true || unindexed === true || typeof key !== "string" || !apiPath || !ownership) return null;
-	return (ownership.getCurrentOwner(`${apiPath}.${key}`) ?? ownership.getCurrentOwner(apiPath))?.moduleID ?? null;
 }
 
 /**
@@ -1311,19 +839,12 @@ function replayWrites(node, ops) {
  * repointTree(childRaw, child);
  * repointTree(childRaw, child, true, true, from); // the load ended; carry what it left to the successor
  */
-function repointTree(top, topValue = top, afterLoad = false, carry = true, from = 0, kept = null) {
+function repointTree(top, topValue = top, afterLoad = false, carry = true, from = 0) {
 	if (keepsItsObject(topValue, top)) return false;
-	// The removals made from here on are the ones that can take the node (see ApiManager#tookPath). Noted before the node
-	// is left to finish a load, and kept by a later re-point.
-	top.____slothletInternal.repointedSeq ??= top.____slothlet._removalSeq;
 	// A node still loading is left alone while it does (#1486): the changes queued on it replay on it when its load ends, and
 	// the re-point follows then, so the refusals they leave stand and a reference held to the node follows the successor.
 	if (!afterLoad && top.____slothletInternal.state?.inFlight === true) {
 		top.____slothletInternal.repointAfterLoad = repointWhenLoaded(top, topValue);
-		// Registered so a removal that takes its path before the load ends can retire it right away
-		// (ApiManager#sweepDeferredRepoints).
-		const deferred = top.____slothlet._deferredRepoints;
-		if (deferred !== undefined) SetMethods.add(deferred, top);
 		return true;
 	}
 	releaseModuleObjectNodes(top);
@@ -1341,8 +862,7 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 	top.____slothletInternal.epoch = -1;
 	top.____slothletInternal.repointed = true;
 	top.____slothletInternal.repointedAt = top.____slothlet._liveEpoch ?? 0;
-	const seen = kept === null ? new Set() : setFrom(setToArray(kept));
-	SetMethods.add(seen, top);
+	const seen = setFrom([top]);
 	const walk = (wrapper) => {
 		for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
@@ -1355,14 +875,9 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 			SetMethods.add(seen, child);
 			// A node that keeps its object keeps what hangs below it too: nothing of that subtree is re-pointed.
 			if (keepsItsObject(descriptor.value, child)) continue;
-			child.____slothletInternal.repointedSeq ??= child.____slothlet._removalSeq;
 			// A node below that is still loading is re-pointed once its own load ends, as the top would be (#1486).
 			if (child.____slothletInternal.state?.inFlight === true) {
 				child.____slothletInternal.repointAfterLoad = repointWhenLoaded(child, descriptor.value);
-				// Registered so a removal that takes its path before the load ends can retire it right away: the load
-				// end then finds it retired and drops the re-point (ApiManager#sweepDeferredRepoints).
-				const deferred = child.____slothlet._deferredRepoints;
-				if (deferred !== undefined) SetMethods.add(deferred, child);
 				continue;
 			}
 			child.___trackLazyLoad("discard");
@@ -1380,35 +895,6 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 }
 
 /**
- * Whether anything reachable from a node is a getter, or a Proxy that could answer as one. It looks at each object once
- * and at property descriptors only, so no code of a module runs.
- * @param {object} root - The node's wrapper.
- * @returns {boolean} Whether there is one.
- * @private
- */
-function holdsGetter(root) {
-	const seen = new Set();
-	const pending = [root];
-	while (pending.length !== 0) {
-		const at = ArrayMethods.pop(pending);
-		if (at === null || typeof at !== "object" || SetMethods.has(seen, at)) continue;
-		SetMethods.add(seen, at);
-		// A node stands for the module's object where it has one. A namespace has none: its members are what it holds.
-		const node = resolveWrapper(at);
-		const held = node ? node.____slothletInternal.moduleObject : at;
-		if (!held) listPush(pending, node.____slothletInternal.impl);
-		else if (util.types.isProxy(held)) return true;
-		for (let index = 0, object = held || node, keys = Objects.keys(object); index < keys.length; index++) {
-			if (!held && SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, keys[index])) continue;
-			const described = Objects.getOwnPropertyDescriptor(object, keys[index]);
-			if (described.get !== undefined) return true;
-			listPush(pending, described.value);
-		}
-	}
-	return false;
-}
-
-/**
  * Build this layer of the wrapper class over `Base`, once (see `unified-wrapper.mjs`).
  * @param {Function} Base - The class below this layer.
  * @returns {Function} The layer's class.
@@ -1420,21 +906,7 @@ export function MaterializeLayer(Base) {
 	return Base.layer(
 		class Materialize extends Base {
 			static {
-				Base.define("materialize", {
-					defineAdoptedAccessor,
-					adoptAccessor,
-					checkedAccessorHalves,
-					checkedAccessorHalf,
-					unviewedHalf,
-					shellHalves,
-					proxyHalves,
-					contentHalves,
-					recordedHalves,
-					runHeldHalf,
-					adoptArrayIntegrity,
-					syncArrayIntegrity,
-					checkpointLoaded
-				});
+				Base.define("materialize", { defineAdoptedAccessor, adoptAccessor, adoptArrayIntegrity, syncArrayIntegrity, checkpointLoaded });
 				Base.define("impl", { toAdopt: implToAdopt });
 				Base.linkLayer(this, (methods, registered) => {
 					noteInstanceSource = methods.rules.noteInstanceSource;
@@ -1444,18 +916,11 @@ export function MaterializeLayer(Base) {
 					dataKind = methods.values.dataKind;
 					defineProxyInspect = methods.values.defineProxyInspect;
 					holdsAssignedData = methods.holds.assignedData;
-					dataLevels = methods.holds.dataLevels;
 					inherits = methods.values.inherits;
 					isErrorValue = methods.is.errorValue;
 					isModuleProxy = methods.is.moduleProxy;
-					moduleProxyMember = methods.membrane.isModuleProxyMember;
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
-					MODULE_ADOPTED_ACCESSORS = methods.nodes.MODULE_ADOPTED_ACCESSORS;
-					accessorHolderOf = methods.nodes.accessorHolderOf;
-					noteMergedAccessorNode = methods.nodes.noteMergedAccessorNode;
-					noteAccessorNode = methods.nodes.noteAccessorNode;
-					forgetMergedAnswers = methods.nodes.forgetMergedAnswers;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
@@ -1465,14 +930,7 @@ export function MaterializeLayer(Base) {
 					releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
 					registerModuleObject = methods.module.registerModuleObject;
 					originalAccessor = methods.nodes.originalAccessor;
-					ownHalf = methods.nodes.ownHalf;
-					unwrapSelfView = methods.views.unwrapSelfView;
 					forwardHandlerTo = methods.rules.forwardHandlerTo;
-					enforceRead = methods.rules.enforceRead;
-					assertOwnedWrite = methods.rules.assertOwnedWrite;
-					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
-					capturedReader = methods.captured.reader;
-					readAsReader = methods.read.asReader;
 					frameworkWrite = methods.framework.write;
 					registerLeafFunction = methods.rules.registerLeafFunction;
 					withRestartForwarding = methods.rules.withRestartForwarding;
@@ -1498,10 +956,8 @@ export function MaterializeLayer(Base) {
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					wrapperDebugEnabled = methods.wrapper.debugEnabled;
 					registerProxy = methods.values.registerProxy;
-					circular = methods.values.circular;
-					captureFile = methods.run.captureFile;
+					captureNode = methods.run.captureNode;
 					runTreeHides = methods.run.treeHides;
-					inRunTree = methods.run.inRunTree;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					memberUnchanged = methods.traps.memberUnchanged;
 					noteRuntimeChange = methods.traps.noteRuntimeChange;
@@ -1598,7 +1054,7 @@ export function MaterializeLayer(Base) {
 					descriptor &&
 					(WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.get) || WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.set))
 				) {
-					defineAdoptedAccessor(target, key, originalAccessor(descriptor), true, accessorHolderOf(source, key));
+					defineAdoptedAccessor(target, key, originalAccessor(descriptor));
 					return;
 				}
 				if (descriptor && (descriptor.get || descriptor.set)) {
@@ -1612,34 +1068,6 @@ export function MaterializeLayer(Base) {
 					return;
 				}
 				Objects.defineProperty(target, key, { __proto__: null, value: source[key], writable: false, enumerable: true, configurable: true });
-			}
-
-			/**
-			 * Copy a member onto another object as described, and take its record along: for an accessor, the object it
-			 * was taken from is recorded on the target, so the node that adopts it asks that object about it (see
-			 * `implAccessorAt`). A data member has no such record.
-			 *
-			 * @param {object} target - The plain object, or function, that will become a node's value.
-			 * @param {PropertyKey} key - The member's key.
-			 * @param {PropertyDescriptor} descriptor - How the member is to be defined on the target.
-			 * @param {object} source - The wrapper, or the plain object, the member is copied from.
-			 * @param {boolean} [fromImpl=false] - True when the member was read off the wrapper's value.
-			 * @returns {void}
-			 * @package
-			 *
-			 * @example
-			 * UnifiedWrapper._placeMember(impl, "total", UnifiedWrapper._memberDescriptor(fileWrapper, "total"), fileWrapper);
-			 */
-			static _placeMember(target, key, descriptor, source, fromImpl = false) {
-				Objects.defineProperty(target, key, descriptor);
-				const described = Reflect.getOwnPropertyDescriptor(target, key);
-				if (described === undefined || "value" in described) return;
-				const wrapper = source instanceof UnifiedWrapper ? source : resolveWrapper(source);
-				const holder =
-					wrapper !== null && wrapper !== undefined
-						? accessorHolderOf(wrapper, key, fromImpl)
-						: (carriedAccessorHolder(source, key) ?? copySourceOf(source) ?? source);
-				if (holder !== undefined) carryAccessorHolder(target, key, holder);
 			}
 
 			/**
@@ -1746,6 +1174,40 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
+			 * The impl a registered node's proxy stands for, when one arrives where an impl is adopted by
+			 * child reuse (#2196): a node's proxy must never become the impl itself — storing it puts the
+			 * node's own proxy in the impl slot, and every prototype walk then recurses through the node's
+			 * own traps. The node's current impl is taken, or the full impl is reconstructed from the wrapper
+			 * when the stored one is depleted (___adoptImplChildren moved the members onto the wrapper). Any
+			 * other value is held as it is.
+			 * @param {*} value - The value handed over as an impl.
+			 * @returns {*} The impl the value stands for, or the value itself when it is not a node's proxy.
+			 * @static
+			 * @private
+			 */
+			static _implBehindProxy(value) {
+				const holder = resolveWrapper(value);
+				if (!holder) return value;
+				const rawImpl = holder.____slothletInternal.impl;
+				// The stored impl may be depleted: ___adoptImplChildren moves children from it onto the wrapper
+				// and deletes them there. An empty impl under a wrapper with own members is rebuilt from them.
+				if (
+					rawImpl &&
+					typeof rawImpl === "object" &&
+					!Arrays.isArray(rawImpl) &&
+					typeof rawImpl !== "function" &&
+					filterList(Objects.keys(rawImpl), (key) => !isFrameworkReservedKey(key)).length === 0
+				) {
+					const wrapperOwnKeys = filterList(Objects.keys(holder), (key) => !isFrameworkReservedKey(key));
+					// A node over an empty object has no own keys either, and its impl is used as it is. The suite reuses no
+					// child over such a node.
+					/* v8 ignore else */
+					if (wrapperOwnKeys.length > 0) return UnifiedWrapper._extractFullImpl(holder);
+				}
+				return rawImpl;
+			}
+
+			/**
 			 * Reconstruct a full implementation object from a wrapper whose ____impl may have
 			 * been depleted by ___adoptImplChildren.
 			 *
@@ -1763,75 +1225,25 @@ export function MaterializeLayer(Base) {
 			 * @param {?function(Object, PropertyKey): {value: *, withheld: boolean}} [readMember=null] - Given when the
 			 *   result is serialized: reads an accessor member of a wrapper as its node answers it, or reports it withheld.
 			 *   The object is then built in the order its node lists its members (#747).
-			 * @param {?Array<object>} [open=null] - The nodes on the way down, for a cycle among a callable's members.
-			 * @param {boolean} [members=false] - Carry the members a callable node holds beside its function (a callable folder's
-			 *   other files) on a layer over it, as a reload puts a rebuilt node's value on the node it replaces. A build takes the
-			 *   function as it is.
-			 * @param {Map<object, object>|null} [building=null] - The objects being rebuilt for the wrappers above this one on
-			 *   the walk: a member that refers back to one of them (a node's own reference, an ancestor's) is the object
-			 *   rebuilt for it, so the result holds the cycle the value holds and JSON throws its own TypeError for it.
 			 * @returns {*} The reconstructed implementation mirroring original module exports
 			 * @static
 			 * @private
 			 */
-			static _extractFullImpl(wrapper, readMember = null, open = null, members = false, building = null) {
+			static _extractFullImpl(wrapper, readMember = null) {
 				if (!wrapper) return null;
 
 				const impl = wrapper.____slothletInternal.impl;
 
 				// Primitives and null/undefined: return directly (no depletion possible)
-				if (impl === null || impl === undefined)
-					return readMember === null && wrapper.____slothletInternal.nullish && wrapper.___holdsNullish()
-						? wrapper.____slothletInternal.nullish.value
-						: impl;
+				if (impl === null || impl === undefined) return impl;
 				if (typeof impl !== "object" && typeof impl !== "function") return impl;
 
-				// A function keeps its own members, so it is intact. Members the node holds beside it (a callable folder's other
-				// files) are held on a layer over it.
-				if (typeof impl === "function") {
-					// A node on the way down already is a cycle, which adoption serves (see nodeInCycle): it is not walked again.
-					const above = open ?? [];
-					const beside =
-						readMember || !members
-							? []
-							: filterList(Reflect.ownKeys(wrapper), (key) => {
-									if (isFrameworkReservedKey(key) || hasOwn(impl, key)) return false;
-									const child = heldChild(wrapper, key);
-									return child !== null && child !== wrapper && !ArrayMethods.includes(above, child);
-								});
-					if (beside.length === 0) return impl;
-					const layer = copyForComposition(impl, { addsMembers: true });
-					for (let index = 0; index < beside.length; index++) {
-						const child = heldChild(wrapper, beside[index]);
-						// A lazy node that has not loaded is carried as the node: it holds nothing to read yet.
-						const unloaded = child.____slothletInternal.mode === "lazy" && !child.____slothletInternal.state.materialized;
-						holdMember(
-							layer,
-							beside[index],
-							unloaded
-								? child.____slothletInternal.proxy
-								: UnifiedWrapper._extractFullImpl(child, null, concatLists(above, [wrapper]), members, building)
-						);
-					}
-					return layer;
-				}
+				// For functions, keepImplProperties=true means ____impl is intact - return as-is
+				if (typeof impl === "function") return impl;
 
 				// A class instance is not adopted (#589), so it is intact too. Rebuilding it as a plain object
 				// would drop its prototype, and with it the methods and getters the instance answers.
 				if (isClassInstance(impl)) return impl;
-
-				// A wrapper already on the walk is a member referring back to it: the object being rebuilt for it (#1951).
-				building ??= new Map();
-				const extractFullImpl_ring = (building.ring ??= { root: wrapper, getter: undefined, built: null });
-				const extractFullImpl_onWalk = MapMethods.get(building, wrapper);
-				if (extractFullImpl_onWalk !== undefined) {
-					// A getter in a ring runs once on every way round it. So a serialized ring with a getter anywhere in what it
-					// reaches is not rebuilt: it throws the circular TypeError JSON has for it, before any getter runs.
-					if (readMember && (extractFullImpl_ring.getter ??= holdsGetter(extractFullImpl_ring.root))) circular();
-					// From here on the objects of the ring are rebuilt once each, so what is written has the ring's own shape.
-					if (readMember) extractFullImpl_ring.built ??= new Map();
-					return extractFullImpl_onWalk;
-				}
 
 				// Arrays are never depleted (their indices aren't adopted as children), so the impl is the
 				// faithful array. It is copied with its own members and their descriptors, as an array export is
@@ -1861,7 +1273,6 @@ export function MaterializeLayer(Base) {
 					// not take its place in the serialization (#1554): the copy is held the member the node answers.
 					// An array keeps the older rule: a wrapper-own key beside its elements is a cache the copy already
 					// answers, not a member of the node's own.
-					MapMethods.set(building, wrapper, extractFullImpl_layer);
 					const extractFullImpl_layerHeld = Arrays.isArray(impl) ? null : setFrom(layerHeldKeys(extractFullImpl_layer));
 					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
@@ -1876,13 +1287,9 @@ export function MaterializeLayer(Base) {
 						holdMember(
 							extractFullImpl_layer,
 							key,
-							extractFullImpl_layerChildW
-								? UnifiedWrapper._extractFullImpl(extractFullImpl_layerChildW, null, null, members, building)
-								: wrapper[key]
+							extractFullImpl_layerChildW ? UnifiedWrapper._extractFullImpl(extractFullImpl_layerChildW) : wrapper[key]
 						);
 					}
-					// The entry is the walk's own: a member met again past this layer's subtree is no cycle.
-					MapMethods.delete(building, wrapper);
 					return extractFullImpl_layer;
 				}
 
@@ -1891,11 +1298,7 @@ export function MaterializeLayer(Base) {
 				// read through the node, so the module's getter runs as the node runs it (on the node, as the module, behind
 				// the node's checks), where reading it off the emptied impl ran it on an object missing every adopted member.
 				if (readMember) {
-					const object = wrapper.____slothletInternal.moduleObject;
-					const built = object && extractFullImpl_ring.built ? MapMethods.get(extractFullImpl_ring.built, object) : undefined;
-					if (built !== undefined) return built;
 					const serialized = {};
-					MapMethods.set(building, wrapper, serialized);
 					// An own `__proto__` key is data like any other (#1441): assigning it would set the result's prototype
 					// and drop the key, so it is defined instead, with the attributes it is held by.
 					const hold = (key, value, described) => {
@@ -1915,7 +1318,7 @@ export function MaterializeLayer(Base) {
 						const held = Objects.getOwnPropertyDescriptor(holder, key);
 						if ("value" in held && holder === wrapper) {
 							const child = resolveWrapper(held.value);
-							hold(key, child ? UnifiedWrapper._extractFullImpl(child, readMember, null, members, building) : held.value, held);
+							hold(key, child ? UnifiedWrapper._extractFullImpl(child, readMember) : held.value, held);
 							return;
 						}
 						if ("value" in held) {
@@ -1925,78 +1328,52 @@ export function MaterializeLayer(Base) {
 						const read = readMember(wrapper, key);
 						if (read.withheld) return;
 						const answered = resolveWrapper(read.value);
-						hold(key, answered ? UnifiedWrapper._extractFullImpl(answered, readMember, null, members, building) : read.value);
+						hold(key, answered ? UnifiedWrapper._extractFullImpl(answered, readMember) : read.value);
 					};
 					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
 						if (!SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key)) take(key, wrapper);
 					}
-					// A node whose impl is the module's own Proxy holds no keys of its own: its members are the Proxy's,
-					// answered as the node hands them out (#1994). They are taken through the node — each member read
-					// gated at its own path, the module's traps running as a plain read runs them — and a member the
-					// reader making the walk is refused is left out. Taking them from the impl's descriptors would copy
-					// what the target holds and skip the traps that answer, which is not what the node hands out.
-					const proxyImpl = moduleProxyMember(impl);
 					for (let ofIndex = 0, ofList = Objects.keys(impl); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
-						if (!isFrameworkReservedKey(key) && !hasOwn(serialized, key) && !hasOwn(wrapper, key)) take(key, proxyImpl ? wrapper : impl);
+						if (!isFrameworkReservedKey(key) && !hasOwn(serialized, key) && !hasOwn(wrapper, key)) take(key, impl);
 					}
-					// The entry is the walk's own: a member met again past this wrapper's subtree is no cycle.
-					MapMethods.delete(building, wrapper);
-					if (object && extractFullImpl_ring.built) MapMethods.set(extractFullImpl_ring.built, object, serialized);
 					return serialized;
 				}
 
 				// For objects, reconstruct by merging remaining ____impl keys with adopted children
 				const extractFullImpl_result = {};
-				MapMethods.set(building, wrapper, extractFullImpl_result);
 				// A node rebuilt from the reconstruction fronts the module's object this one does (#746).
 				if (wrapper.____slothletInternal.moduleObject)
 					WeakMapMethods.set(RECONSTRUCTED_FROM, extractFullImpl_result, wrapper.____slothletInternal.moduleObject);
 
-				// The node's members in the order it holds them, which is the order of the module's object, then what only the impl
-				// still holds; string and symbol keys, hidden ones too, each with its attributes. An accessor is carried as the
-				// module's own (adoption leaves it on the impl), never read.
-				const extractFullImpl_hold = (key, held, value) =>
-					Objects.defineProperty(extractFullImpl_result, key, {
-						__proto__: null,
-						value,
-						writable: true,
-						enumerable: held.enumerable,
-						configurable: true
-					});
-				for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
+				// Copy remaining ____impl keys (not adopted or metadata-protected)
+				for (let ofIndex = 0, ofList = Objects.keys(impl); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
+					// The same exact reserved set every other trap gates on — not an `__` prefix (a module's own
+					// `__x` export must survive extraction, or a chained lazy read of it resolves to undefined),
+					// and not just the metadata names (a module export NAMED `___materialize`/`____impl` sits on the
+					// impl because adoption skips it; copying it here would hand it to `toJSON` while `ownKeys`
+					// and `get` both withhold it).
 					if (isFrameworkReservedKey(key)) continue;
-					const onImpl = Objects.getOwnPropertyDescriptor(impl, key);
-					if (onImpl !== undefined) {
-						UnifiedWrapper._placeMember(extractFullImpl_result, key, onImpl, wrapper, true);
+					// An accessor the impl still holds (adoption leaves a module's getter and setter on it) is carried over as
+					// the accessor it is: reading it here would run the getter on the emptied impl and keep what that returned.
+					const extractFullImpl_held = Objects.getOwnPropertyDescriptor(impl, key);
+					if (extractFullImpl_held && !("value" in extractFullImpl_held)) {
+						Objects.defineProperty(extractFullImpl_result, key, extractFullImpl_held);
 						continue;
 					}
-					const held = Objects.getOwnPropertyDescriptor(wrapper, key);
-					if (!("value" in held)) {
-						UnifiedWrapper._placeMember(
-							extractFullImpl_result,
-							key,
-							{ __proto__: null, ...originalAccessor(held), enumerable: held.enumerable, configurable: true },
-							wrapper
-						);
-						continue;
-					}
-					const child = resolveWrapper(held.value);
-					extractFullImpl_hold(
-						key,
-						held,
-						child
-							? UnifiedWrapper._extractFullImpl(child, null, open === null ? null : concatLists(open, [wrapper]), members, building)
-							: held.value
-					);
-				}
-				for (let ofIndex = 0, ofList = Reflect.ownKeys(impl); ofIndex < ofList.length; ofIndex++) {
-					const key = ofList[ofIndex];
-					// Exactly the reserved set every trap gates on, not an `__` prefix: a module's own `__x` survives.
-					if (isFrameworkReservedKey(key) || hasOwn(extractFullImpl_result, key)) continue;
-					UnifiedWrapper._placeMember(extractFullImpl_result, key, Objects.getOwnPropertyDescriptor(impl, key), wrapper, true);
+					// An own `__proto__` key is data like any other (#1441): assigning it would set the result's prototype
+					// and drop the key, so it is defined instead.
+					if (key === "__proto__")
+						Objects.defineProperty(extractFullImpl_result, key, {
+							__proto__: null,
+							value: impl[key],
+							writable: extractFullImpl_held === undefined || extractFullImpl_held.writable !== false,
+							enumerable: extractFullImpl_held === undefined || extractFullImpl_held.enumerable !== false,
+							configurable: extractFullImpl_held === undefined || extractFullImpl_held.configurable !== false
+						});
+					else extractFullImpl_result[key] = impl[key];
 				}
 
 				// Preserve metadata keys needed by ___createChildWrapper for file path resolution: modes-processor puts
@@ -2008,8 +1385,26 @@ export function MaterializeLayer(Base) {
 					extractFullImpl_result.____childFilePathsPreMaterialize = impl.____childFilePathsPreMaterialize;
 				}
 
-				// The entry is the walk's own: a member met again past this wrapper's subtree is no cycle.
-				MapMethods.delete(building, wrapper);
+				// Add adopted children from wrapper's own enumerable keys.
+				// Skip all framework-reserved keys — user module properties with any prefix are fine.
+				for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
+					const key = ofList[ofIndex];
+					// Every INTERNAL_KEYS name carries the framework prefix, which adoption and the set trap refuse, so a wrapper's
+					// own enumerable keys hold none of them; the check is a guard against a future adoption path that lets one through.
+					/* v8 ignore if */
+					if (SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key)) continue;
+					if (key in extractFullImpl_result) continue; // Already from ____impl (not depleted for this key)
+
+					const extractFullImpl_child = wrapper[key];
+					const _extractChildW = resolveWrapper(extractFullImpl_child);
+					if (_extractChildW) {
+						// Recursively extract from child wrapper (handles nested depletion)
+						extractFullImpl_result[key] = UnifiedWrapper._extractFullImpl(_extractChildW);
+					} else {
+						extractFullImpl_result[key] = extractFullImpl_child;
+					}
+				}
+
 				return extractFullImpl_result;
 			}
 
@@ -2022,11 +1417,10 @@ export function MaterializeLayer(Base) {
 			 * @param {*} newImpl - The new implementation value.
 			 * @param {boolean} [forceReuseChildren=false] - When true, always reuse existing child
 			 *   wrappers regardless of mode (used by ___setImpl to preserve live references).
-			 * @param {{after: number}|null} [handed=null] - The record of a value the api is handed, written with the impl it is
-			 *   held as before the children are adopted; none ends the node's hold of a handed value (#1464).
+			 * @param {boolean} [rebuilt=false] - Whether a reload is placing its module's rebuild (see ___setImpl).
 			 * @private
 			 */
-			___applyNewImpl(newImpl, forceReuseChildren = false, reload = false, handed = null) {
+			___applyNewImpl(newImpl, forceReuseChildren = false, rebuilt = false) {
 				// What the node holds at its path changes: the host's fronts cache what they stand for by the tree and the
 				// structure version (see `pathPlace` in handlers/unified-wrapper/run).
 				this.____slothlet._bumpFrontEpoch();
@@ -2045,7 +1439,7 @@ export function MaterializeLayer(Base) {
 				}
 				// Clone to protect API cache from ___adoptImplChildren's delete operations.
 				// See static _cloneImpl() for full rationale.
-				holdImpl(this.____slothletInternal, UnifiedWrapper._cloneImpl(implToAdopt(this, newImpl)), handed);
+				this.____slothletInternal.impl = UnifiedWrapper._cloneImpl(implToAdopt(this, newImpl));
 				// Any value applied here replaces what the node held, a namespace's adopted function included: the
 				// adoption's provenance goes with it, so a removed or reloaded module's function is not kept alive
 				// by the marker (#1159). An adoption made right after this records its own again.
@@ -2053,7 +1447,6 @@ export function MaterializeLayer(Base) {
 				// A value arriving replaces a file's null or undefined (#792); null itself also passes through here for a node
 				// being cleared, which keeps what it was built from.
 				if (newImpl !== null && newImpl !== undefined) this.____slothletInternal.nullish = null;
-				else if (reload && this.____slothletInternal.nullish) this.____slothletInternal.nullish = { value: newImpl };
 				// The module's own object behind the new value, when its file exports it (#746); a member's is set by the
 				// node that hands it its value (see ___adoptImplChildren).
 				this.____slothletInternal.moduleObject = moduleObjectFor(this, newImpl, false, sourceFile ?? this.____slothletInternal.filePath);
@@ -2107,7 +1500,7 @@ export function MaterializeLayer(Base) {
 
 				// A node's file path is set by the loader when the node is built, never taken from its impl: what a module
 				// exports must not choose which file the node is attributed to.
-				this.___adoptImplChildren(forceReuseChildren, reload);
+				this.___adoptImplChildren(forceReuseChildren, rebuilt);
 			}
 
 			/**
@@ -2136,53 +1529,24 @@ export function MaterializeLayer(Base) {
 			 * are untouched: the incoming impl's own members were already adopted into child wrappers, which the
 			 * caller merges separately.
 			 *
-			 * Under `merge-replace` over a member the host wrote, the host object's members carry onto the
-			 * incoming function, as `Object.defineProperty` would define them on it (#1732, #1852): they are
-			 * held in a composition layer over the function, which becomes the node's impl, so the module's
-			 * function and the host's object are never written. The caller passes the incoming member keys in,
-			 * because the adoption runs before the incoming children merge, and a carried key must not sit
-			 * under an incoming child of the same name.
-			 *
 			 * @param {*} impl - The incoming contribution's impl at this node.
 			 * @param {boolean} [replaceExisting=false] - True under `merge-replace`: the incoming function
 			 *   replaces an existing one.
-			 * @param {string[]|null} [incomingKeys=null] - The incoming member's keys, when the caller merges
-			 *   them right after (the `merge-replace` path); null when it does not.
 			 * @returns {boolean} True when the namespace took the function.
 			 * @private
 			 *
 			 * @example
 			 * existingWrapper.___adoptCallableImpl(nextWrapper.____slothletInternal.impl, collisionMode === "merge-replace");
 			 */
-			___adoptCallableImpl(impl, replaceExisting = false, incomingKeys = null) {
+			___adoptCallableImpl(impl, replaceExisting = false) {
 				const internal = this.____slothletInternal;
-				// `adoptedCallableFrom` joins the guard because the boundApi mirror re-runs every merge (#1159)
-				// and a restore may hand the same function back (#1796): the node must not lay a second layer.
-				if (!UnifiedWrapper._isCallableImpl(impl) || impl === internal.impl || impl === internal.adoptedCallableFrom) return false;
+				if (!UnifiedWrapper._isCallableImpl(impl) || impl === internal.impl) return false;
 				if (!replaceExisting && UnifiedWrapper._isCallableImpl(internal.impl)) return false;
 				// The module(s) that built this namespace record the wrapper itself as their value; pin that to the
 				// impl they actually supplied (their function, or their plain namespace), so removing the incoming
 				// module reverts to it.
 				this.____slothlet.handlers.ownership.pinLiveEntries(internal.apiPath, this, internal.impl, resolveWrapper);
-				this.___takeCallable(impl, incomingKeys);
-				return true;
-			}
-
-			/**
-			 * Make a function the node's impl, carrying `source`'s members onto it where the node is the host's.
-			 *
-			 * @param {*} impl - The incoming contribution's impl at this node.
-			 * @param {string[]|null} incomingKeys - The incoming member's keys, or null when the caller merges none.
-			 * @param {*} [source] - What the carried members come from; the node's impl as it stands when left out.
-			 * @returns {void}
-			 * @private
-			 *
-			 * @example
-			 * this.___takeCallable(impl, incomingKeys);
-			 */
-			___takeCallable(impl, incomingKeys, source = this.____slothletInternal.impl) {
-				const internal = this.____slothletInternal;
-				internal.impl = implToAdopt(this, this.___carriedImpl(impl, incomingKeys, source));
+				internal.impl = implToAdopt(this, impl);
 				// The raw impl the namespace took, before any wrapping: a merge run over the same node a second
 				// time (the boundApi mirror re-runs every merge, #1159) recognizes the function it already
 				// adopted and must not treat the node as an untouched namespace the incoming slot replaces.
@@ -2192,152 +1556,7 @@ export function MaterializeLayer(Base) {
 				internal.isCallable = true;
 				internal.isCallableLocked = true;
 				if (internal.proxyTraps !== null) this.___upgradeToCallableProxy();
-			}
-
-			/**
-			 * Apply a module's rebuilt function to a node a merge-replace carries the host's members on (#1732): the
-			 * node takes the function as any reloaded node does, and the carry is laid over it again from the value
-			 * the host's write pinned. What the old layer held — the writes made through the node included — goes with
-			 * the old function, the node's caches of those members with it. A tree the host's write was never made
-			 * in (a run's own) pinned no value: there the node carries what its layer holds, and keeps what the run
-			 * made of those members. No ownership entry is rewritten: each still holds what its module supplied, for
-			 * a later remove to restore.
-			 *
-			 * @param {*} impl - The rebuilt function.
-			 * @param {string|null} moduleID - The module the set is attributed to.
-			 * @param {boolean} forceReuseChildren - As {@link ___setImpl} takes it.
-			 * @param {boolean} attributeChildren - As {@link ___setImpl} takes it.
-			 * @returns {void}
-			 * @private
-			 *
-			 * @example
-			 * wrapper.___resetCarry(implForReload, moduleID, false, true);
-			 */
-			___resetCarry(impl, moduleID, forceReuseChildren, attributeChildren) {
-				const internal = this.____slothletInternal;
-				const layer = internal.impl;
-				// The carry's source is the value the host's write pinned: the history's latest entry of the root
-				// module, which is the write's own even when the host wrote over a module's object (#1732). With no
-				// root module recorded, the history's first entry stands in.
-				const history = this.____slothlet.handlers.ownership?.getPathHistory(internal.apiPath) ?? [];
-				const baseModuleID = this.____slothlet.baseModuleID ?? null;
-				let pinned;
-				for (let ofIndex = history.length - 1; ofIndex >= 0; ofIndex--) {
-					if (history[ofIndex].moduleID === baseModuleID) {
-						pinned = history[ofIndex].value;
-						break;
-					}
-				}
-				if (pinned === undefined && history.length > 0) pinned = history[0].value;
-				const value = pinned === undefined ? undefined : (resolveWrapper(pinned)?.____slothletInternal?.impl ?? pinned);
-				const hostValue = isPlainHostObject(value) ? value : null;
-				for (let ofIndex = 0, ofList = layerHeldKeys(layer); ofIndex < ofList.length; ofIndex++) {
-					const key = ofList[ofIndex];
-					if (hostValue === null) {
-						if (Objects.hasOwn(this, key)) SetMethods.add((internal.userAssignedKeys ??= new Set()), key);
-						continue;
-					}
-					if (Objects.getOwnPropertyDescriptor(this, key)?.configurable) delete this[key];
-					if (internal.userAssignedKeys != null) SetMethods.delete(internal.userAssignedKeys, key);
-					if (internal.readOnlyKeys) SetMethods.delete(internal.readOnlyKeys, key);
-				}
-				this.___setImpl(impl, moduleID, forceReuseChildren, attributeChildren);
-				// The fresh carry comes from the value the host's write pinned, as it stands: the writes made
-				// through the node go with the old layer (#1732). What the old layer holds of a member another
-				// module MOUNTED BELOW the node since the add — a node whose own path is under this one's,
-				// which the host's object holds nothing of — is taken over from the old layer, so the mount
-				// under it stays (#1796). A write made through the node goes with the old function as the
-				// reset above says, one that holds another node's wrapper included: that wrapper stands
-				// elsewhere, not under this node, so only a real mount below passes the path check. In a tree
-				// the host's write was never made in, the whole layer carries on, writes included.
-				this.___takeCallable(internal.impl, Objects.keys(impl), hostValue ?? layer);
-				// moduleID is always a concrete supplier id here: ___resetCarry runs only when ownership says
-				// the module supplies the path's value, and a module that supplies nothing is never asked.
-				if (hostValue !== null && isCarryLayer(internal.impl)) {
-					for (let ofIndex = 0, ofList = layerHeldKeys(layer); ofIndex < ofList.length; ofIndex++) {
-						const key = ofList[ofIndex];
-						const descriptor = Reflect.getOwnPropertyDescriptor(layer, key);
-						const held = resolveWrapper(descriptor?.value);
-						const heldModuleID = held?.____slothletInternal?.moduleID;
-						const heldPath = held?.____slothletInternal?.apiPath;
-						if (
-							held === null ||
-							typeof heldModuleID !== "string" ||
-							heldModuleID === moduleID ||
-							typeof heldPath !== "string" ||
-							(internal.apiPath !== "" && !StringMethods.startsWith(heldPath, internal.apiPath + "."))
-						)
-							continue;
-						Reflect.defineProperty(internal.impl, key, descriptor);
-					}
-				}
-			}
-
-			/**
-			 * The impl a merge-replace adoption takes over a member the host wrote: the incoming function with
-			 * the host value's members carried onto it (#1732, #1852). The carry reads the host value's own
-			 * descriptors — a getter never runs while it composes — and holds them in a composition layer over
-			 * the incoming function, so the module's function and the host's object are never written. A key
-			 * the incoming side brings (its wrapper's children, its function's own enumerable members, the
-			 * members a composed default already holds) is not carried: the add's member wins. A key the
-			 * function holds non-configurable stays the function's own, and a function closed to new keys
-			 * carries nothing; in both the host's member stays hidden until the add is removed.
-			 *
-			 * When the node already carries (a second merge-replace over it), the members the layer holds carry
-			 * on, so the second function takes over the node's members as the first left them.
-			 *
-			 * @param {*} impl - The incoming contribution's impl at this node.
-			 * @param {string[]|null} incomingKeys - The incoming member's keys, or null when the caller merges
-			 *   none right after.
-			 * @param {*} prior - What the carried members come from: the node's impl before the function takes it,
-			 *   or the value the host's write pinned.
-			 * @returns {*} The impl to adopt.
-			 * @private
-			 *
-			 * @example
-			 * internal.impl = implToAdopt(this, this.___carriedImpl(impl, incomingKeys, internal.impl));
-			 */
-			___carriedImpl(impl, incomingKeys, prior) {
-				if (incomingKeys === null) return impl;
-				const internal = this.____slothletInternal;
-				// A node that already carries carries on: the host's own, or its copy in a run's tree.
-				if ((internal.userAssigned !== true && !isCarryLayer(prior)) || typeof impl !== "function") return impl;
-				const composed = isCompositionLayer(impl);
-				const fn = composed ? layerUnderlying(impl) : impl;
-				// A function closed to new keys (frozen, sealed, non-extensible) takes none of the host's
-				// members: plain JS cannot define one on it. Its carry layer is still laid, empty, so
-				// the node's writes and a remove's restore land on the layer, and the host's members come
-				// back when the add is removed.
-				if (!Reflect.isExtensible(fn)) return carryOver(impl, [], { force: true });
-				// What the incoming side brings: the caller's keys, the members a composed default holds, and
-				// the function's own enumerable members. Only descriptors are read; no getter runs.
-				const brought = setFrom(incomingKeys);
-				for (let ofIndex = 0, ofList = Reflect.ownKeys(fn); ofIndex < ofList.length; ofIndex++) {
-					const descriptor = Reflect.getOwnPropertyDescriptor(fn, ofList[ofIndex]);
-					if (descriptor !== undefined && descriptor.enumerable) SetMethods.add(brought, ofList[ofIndex]);
-				}
-				if (composed)
-					for (let ofIndex = 0, ofList = layerHeldKeys(impl); ofIndex < ofList.length; ofIndex++) SetMethods.add(brought, ofList[ofIndex]);
-				// The carry's source: the members the node holds. Over a layer (a second merge-replace over a
-				// node that already carries) those are the layer's held members; over the host's plain object
-				// they are its own. Anything else (an array, a Proxy, a function the host wrote) carries nothing.
-				const sourceEntries = isCompositionLayer(prior)
-					? mapList(layerHeldKeys(prior), (key) => [key, Reflect.getOwnPropertyDescriptor(prior, key)])
-					: isPlainHostObject(prior)
-						? mapList(Reflect.ownKeys(prior), (key) => [key, Reflect.getOwnPropertyDescriptor(prior, key)])
-						: null;
-				if (sourceEntries === null) return impl;
-				const entries = filterList(sourceEntries, (entry) => {
-					const key = entry[0];
-					const descriptor = entry[1];
-					if (descriptor === undefined) return false;
-					if (isFrameworkReservedKey(key) || SetMethods.has(brought, key)) return false;
-					// The function keeps a member it holds non-configurable; the host's member is hidden until
-					// the add is removed.
-					const own = Reflect.getOwnPropertyDescriptor(fn, key);
-					return !(own !== undefined && own.configurable === false);
-				});
-				return carryOver(impl, entries);
+				return true;
 			}
 
 			/**
@@ -2570,12 +1789,11 @@ export function MaterializeLayer(Base) {
 			 *   reused ones, all the way down) belong to `moduleID` rather than to this wrapper's own module. A
 			 *   reload passes it when it rebuilds one module's contribution to a namespace that another module
 			 *   created, so the rebuilt leaves stay attributed to the module that exports them (#525).
-			 * @param {{after: number}|null} [handed=null] - The record of a value the api is handed (see `handedNow`): it is
-			 *   written with the impl the node holds it as, before the children are adopted, so they take it. A set with none
-			 *   ends the node's hold of a handed value (#1464).
+			 * @param {boolean} [rebuilt=attributeChildren] - Whether this call places a reload's rebuild; handed down to every
+			 *   reused child's own call, never kept on the node, so nothing else running meanwhile reads it (#2196).
 			 * @private
 			 */
-			___setImpl(newImpl, moduleID = null, forceReuseChildren = false, attributeChildren = false, reload = false, handed = null) {
+			___setImpl(newImpl, moduleID = null, forceReuseChildren = false, attributeChildren = false, rebuilt = attributeChildren) {
 				// A run that started before this change reads the node as it was (see helpers/run-snapshot).
 				snapshotBarrier(this);
 				if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
@@ -2597,12 +1815,24 @@ export function MaterializeLayer(Base) {
 					this.____slothletInternal.runPrototype = undefined;
 				}
 
-				// The nodes the new impl builds register to the module it belongs to, through the same placing helper
-				// every write uses (ApiManager#placeAs, #1736) — not a hand-rolled adoptOwner pair beside it.
-				const apiManager = this.____slothlet.handlers?.apiManager ?? null;
-				if (attributeChildren && moduleID && apiManager !== null)
-					apiManager.placeAs(this, moduleID, () => this.___applyNewImpl(newImpl, forceReuseChildren, reload, handed));
-				else this.___applyNewImpl(newImpl, forceReuseChildren, reload, handed);
+				// An entry recording this node stands for what the node holds, so before another module's content takes the
+				// node over, the other modules' entries are pinned to theirs: a later restore reads it there (#2196).
+				const heldImpl = this.____slothletInternal.impl;
+				if (moduleID && heldImpl !== null && heldImpl !== undefined && heldImpl !== newImpl)
+					this.____slothlet.handlers?.ownership?.pinLiveEntries?.(
+						this.____slothletInternal.apiPath,
+						this,
+						heldImpl,
+						resolveWrapper,
+						moduleID
+					);
+				const priorAdoptOwner = this.____slothletInternal.adoptOwner;
+				if (attributeChildren && moduleID) this.____slothletInternal.adoptOwner = moduleID;
+				try {
+					this.___applyNewImpl(newImpl, forceReuseChildren, rebuilt);
+				} finally {
+					this.____slothletInternal.adoptOwner = priorAdoptOwner;
+				}
 
 				// Emit impl:changed event for lifecycle management
 				if (newImpl && this.____slothlet.handlers?.lifecycle) {
@@ -2621,6 +1851,7 @@ export function MaterializeLayer(Base) {
 						wrapper: Objects.freeze({ ____impl: this.____slothletInternal.impl }),
 						____wrapperRef: this,
 						source: "hot-reload",
+						rebuilt,
 						// The root's placement announces this member itself (see ApiManager#setOwnedProperty): the public
 						// re-emit of this change is left to it.
 						announced: this.____slothletInternal.announcedByPlacement === true,
@@ -2639,13 +1870,6 @@ export function MaterializeLayer(Base) {
 				// which indexes nothing, and the load that made it could not be told what its code runs as.
 				if (typeof this.____slothletInternal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, this))
 					registerLeafFile(this);
-				// What the load found sets the kind of the module's own entry, once, when its push left it without one (#1464): a
-				// lazy node has no kind until it loads, and the kind it has then stays with the entry.
-				this.____slothlet.handlers?.ownership?.settleKind(
-					this.____slothletInternal.apiPath,
-					this.____slothletInternal.moduleID,
-					closeKindOfInternal(this.____slothletInternal, this)
-				);
 
 				// Settle this wrapper's materialization count. Only a wrapper still counted as unloaded is
 				// uncounted, so setting the impl of an eager-mode child or an already-loaded wrapper no longer
@@ -2672,13 +1896,10 @@ export function MaterializeLayer(Base) {
 			 * @param {boolean} [selfFile=false] - Whether the rebuilt folder holds a self-named or `addapi` file,
 			 *   replacing what this wrapper was built with (#1293): such a folder lists the function form it
 			 *   stands in as before it loads.
-			 * @param {boolean} [joinedFile=false] - Whether a file's exports join the rebuilt folder's own beside
-			 *   what the scan lists (#2379), replacing what this wrapper was built with: a file named like the
-			 *   folder beside it, or a generically named file that is the folder's only entry.
 			 * @returns {void}
 			 * @private
 			 */
-			___resetLazy(newMaterializeFunc, memberNames = null, entryFolders = null, soleEntry = null, selfFile = false, joinedFile = false) {
+			___resetLazy(newMaterializeFunc, memberNames = null, entryFolders = null, soleEntry = null, selfFile = false) {
 				// The node is about to be another; the refusals of changes made on the old one are not its own (#653).
 				this.____slothletInternal.changeGeneration++;
 				dropRefusedChanges(this);
@@ -2756,7 +1977,6 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.entryFolders = entryFolders ?? null;
 				this.____slothletInternal.soleEntry = soleEntry ?? null;
 				this.____slothletInternal.selfFile = selfFile === true;
-				this.____slothletInternal.joinedFile = joinedFile === true;
 				this.____slothletInternal.userAssignedKeys = null;
 				// The notes of members a queued removal came before go with the queue they answered (#1249 review).
 				this.____slothletInternal.writtenAfterDelete = null;
@@ -2904,12 +2124,6 @@ export function MaterializeLayer(Base) {
 							// which indexes nothing, and the load that made it could not be told what its code runs as.
 							if (typeof this.____slothletInternal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, this))
 								registerLeafFile(this);
-							// What the load found sets the kind of the module's own entry, once, as the synchronous load does (#1464).
-							this.____slothlet.handlers?.ownership?.settleKind(
-								this.____slothletInternal.apiPath,
-								this.____slothletInternal.moduleID,
-								closeKindOfInternal(this.____slothletInternal, this)
-							);
 							// A module whose value is null loads as null; ___applyNewImpl() leaves null alone because a node
 							// being cleared passes through it too.
 							// So does one whose value is undefined, and its read answers that null or undefined, as the plain
@@ -2960,10 +2174,6 @@ export function MaterializeLayer(Base) {
 						// nothing to carry, so a reference held to the node still follows the node now at its path.
 						const waitingRepoint = this.____slothletInternal.repointAfterLoad ?? null;
 						this.____slothletInternal.repointAfterLoad = null;
-						// Off the deferral registry either way: the load ended (the re-point runs or was already retired by the
-						// removal sweep) or it failed.
-						const deferred = this.____slothlet._deferredRepoints;
-						if (deferred !== undefined) SetMethods.delete(deferred, this);
 						// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs
 						this.____slothletInternal.state.inFlight = false;
 						this.____slothletInternal.materializationPromise = null;
@@ -3185,15 +2395,10 @@ export function MaterializeLayer(Base) {
 			 * @description
 			 * Invalidates this wrapper when its parent removes the API path.
 			 *
-			 * @param {boolean} [keepContent=false] - Keep what the wrapper holds: a reference kept to a node a
-			 *   delete or a removal took off the tree answers through the wrapper under the read gate (the user
-			 *   ruling of 2026-12-28), so the retirement keeps the impl and the child members and drops only the
-			 *   standing the node had. Everything else that invalidates a wrapper — a rejected candidate, a
-			 *   replaced child, a torn-down tree — keeps dropping the content.
 			 * @example
 			 * wrapper.___invalidate();
 			 */
-			___invalidate(keepContent = false) {
+			___invalidate() {
 				// The module-object records the wrapper filled go with it (#1041): they are keyed by the module's own
 				// object, which the ESM loader keeps for the process, and would hold the discarded node — and the tree
 				// it still holds — reachable for the instance's whole life.
@@ -3213,18 +2418,22 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.changeGeneration++;
 				dropRefusedChanges(this);
 				this.____slothletInternal.invalid = true;
-				if (!keepContent) {
-					this.____slothletInternal.impl = null;
-					this.____slothletInternal.adoptedCallableFrom = null;
-					this.____slothletInternal.nullish = null;
-					// Clear all child properties from wrapper (filter internals)
-					for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
-						const key = ofList[ofIndex];
-						// A reserved name among the wrapper's own keys is framework state, not a member, and is left alone.
-						if (isFrameworkReservedKey(key)) {
-							continue;
-						}
-						dropMember(this, key);
+				this.____slothletInternal.impl = null;
+				this.____slothletInternal.adoptedCallableFrom = null;
+				this.____slothletInternal.nullish = null;
+				// Clear all child properties from wrapper (filter internals)
+				for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
+					const key = ofList[ofIndex];
+					// A reserved name among the wrapper's own keys is framework state, not a member, and is left alone.
+					if (isFrameworkReservedKey(key)) {
+						continue;
+					}
+					const descriptor = Objects.getOwnPropertyDescriptor(this, key);
+					// Adoption defines every child configurable. One that isn't is left in place rather than throwing; the suite
+					// invalidates no node holding one.
+					/* v8 ignore else */
+					if (descriptor?.configurable) {
+						delete this[key];
 					}
 				}
 			}
@@ -3319,23 +2528,18 @@ export function MaterializeLayer(Base) {
 				}
 				const runtimeKeys = this.____slothletInternal.runtimeKeys;
 				const runtimeBuilt = this.____slothletInternal.runtimeBuilt;
-				for (let index = 0, keys = ["name", "length"]; index < keys.length; index++) {
-					// A change to the function's own `name` or `length` is the function's, not a member's: the reloaded one has its own.
-					if (runtimeBuilt == null || !isBuiltinOf(this.____slothletInternal.impl, keys[index], MapMethods.get(runtimeBuilt, keys[index])))
-						continue;
-					unnoteRuntimeChange(this, keys[index]);
-					if (this.____slothletInternal.userAssignedKeys != null)
-						SetMethods.delete(this.____slothletInternal.userAssignedKeys, keys[index]);
-					MapMethods.delete(own, keys[index]);
-					MapMethods.delete(changed, keys[index]);
-				}
 				for (let index = 0, keys = runtimeKeys ? setToArray(runtimeKeys) : []; index < keys.length; index++) {
 					const key = keys[index];
 					if (MapMethods.has(own, key)) continue;
 					const member = this.___runtimeMember(key);
 					// A member back at the state the node was built with is no change to keep (#1132): the file's new value
 					// wins. A write that bypassed the noting (the framework's own, a run's) can leave one behind.
-					if (member !== undefined && this.___backAsBuilt(key, member)) {
+					if (
+						member !== undefined &&
+						runtimeBuilt != null &&
+						MapMethods.has(runtimeBuilt, key) &&
+						(member === null ? MapMethods.get(runtimeBuilt, key) === undefined : memberUnchanged(MapMethods.get(runtimeBuilt, key), member))
+					) {
 						unnoteRuntimeChange(this, key);
 						MapMethods.delete(changed, key);
 						continue;
@@ -3344,32 +2548,6 @@ export function MaterializeLayer(Base) {
 					else MapMethods.set(changed, key, member);
 				}
 				return own.size === 0 && changed.size === 0 && children.size === 0 ? null : { own, changed, children, after };
-			}
-
-			/**
-			 * Whether a noted member is again in the state the node was built with.
-			 * @param {string|symbol} key - The member.
-			 * @param {PropertyDescriptor|null} member - What the node keeps for it (see `___runtimeMember`).
-			 * @returns {boolean} True when nothing of the change is left.
-			 * @private
-			 */
-			___backAsBuilt(key, member) {
-				const built = this.____slothletInternal.runtimeBuilt;
-				if (built == null || !MapMethods.has(built, key)) return false;
-				return member === null ? MapMethods.get(built, key) === undefined : memberUnchanged(MapMethods.get(built, key), member);
-			}
-
-			/**
-			 * Whether code's write or delete of a member stands on this node now, as a reload would keep it.
-			 * @param {string|symbol} key - The member.
-			 * @returns {boolean} True for a member code wrote or deleted that is not back as it was built.
-			 * @private
-			 */
-			___changedByCode(key) {
-				const noted = this.____slothletInternal.runtimeKeys;
-				if (noted == null || !SetMethods.has(noted, key)) return false;
-				const member = this.___runtimeMember(key);
-				return member !== undefined && !this.___backAsBuilt(key, member);
 			}
 
 			/**
@@ -3407,108 +2585,6 @@ export function MaterializeLayer(Base) {
 					!util.types.isProxy(impl) &&
 					Objects.hasOwn(impl, key);
 				return holdsIt ? undefined : null;
-			}
-
-			/**
-			 * Put the members in the order given, when they do not stand in it already. A member can only move to the end, and
-			 * one that is not configurable cannot move, so it and every member of its kind (string or symbol) before it stay.
-			 * @private
-			 */
-			___orderMembers(order) {
-				const named = (key) => typeof key === "string" && !isPosition(key);
-				const differs = (pick) => {
-					const wanted = filterList(order, (key) => pick(key) && hasOwn(this, key));
-					const held = filterList(Reflect.ownKeys(this), (key) => pick(key) && !isFrameworkReservedKey(key));
-					return ArrayMethods.some(wanted, (key, index) => key !== held[index]);
-				};
-				if (!differs(named) && !differs((key) => typeof key === "symbol")) return;
-				const held = memberKeys(this);
-				const stays = new Set();
-				const fixedAfter = new Set();
-				for (let index = held.length - 1; index >= 0; index--) {
-					const key = held[index];
-					if (!Objects.getOwnPropertyDescriptor(this, key).configurable) SetMethods.add(fixedAfter, typeof key);
-					if (SetMethods.has(fixedAfter, typeof key)) SetMethods.add(stays, key);
-				}
-				for (let index = 0; index < order.length; index++) {
-					if (SetMethods.has(stays, order[index])) continue;
-					const descriptor = Objects.getOwnPropertyDescriptor(this, order[index]);
-					if (descriptor === undefined || !descriptor.configurable) continue;
-					Reflect.deleteProperty(this, order[index]);
-					Objects.defineProperty(this, order[index], descriptor);
-				}
-			}
-
-			/**
-			 * Note a member the node's own build put on it as the value it is (no node of its own). Adoption takes it off the
-			 * impl, so this is the record that the build held it.
-			 * @private
-			 */
-			___noteBuiltMember(key, value) {
-				MapMethods.set((this.____slothletInternal.builtMembers ??= new Map()), key, value);
-			}
-
-			/**
-			 * Whether the value a node holds at a key is the one its own build put there.
-			 * @private
-			 */
-			___builtMember(key, value) {
-				const built = this.____slothletInternal.builtMembers;
-				return built != null && MapMethods.has(built, key) && Objects.is(MapMethods.get(built, key), value);
-			}
-
-			/**
-			 * Whether what a node holds at a key is a runtime write the reload keeps, by the records the capture reads.
-			 * @private
-			 */
-			___holdsRuntimeWrite(key) {
-				const internal = this.____slothletInternal;
-				// The capture took the note off a changed built-in `name` or `length`: what stands there is not kept.
-				if (
-					typeof internal.impl === "function" &&
-					(key === "name" || key === "length") &&
-					!(internal.runtimeKeys != null && SetMethods.has(internal.runtimeKeys, key))
-				)
-					return false;
-				if (internal.userAssignedKeys != null && SetMethods.has(internal.userAssignedKeys, key)) return true;
-				if (heldChild(this, key)?.____slothletInternal.userAssigned === true) return true;
-				return internal.runtimeKeys != null && SetMethods.has(internal.runtimeKeys, key) && (this.___runtimeMember(key) ?? null) !== null;
-			}
-
-			/**
-			 * Whether a reload can put a fresh value on this node in place, so a reference held to it stays the node: the value is
-			 * of the kind the node was built for, and the node can take new members and give up every one it holds.
-			 * @private
-			 */
-			___takesInPlace(value, atRoot = false) {
-				const internal = this.____slothletInternal;
-				const fresh = resolveWrapper(value);
-				const proxy = internal.proxy ?? this;
-				if (keepsItsObject(proxy, this)) {
-					// A root node only closed to new members still takes a value that brings none.
-					if (!atRoot || fresh === null || Objects.isSealed(proxy)) return false;
-					const brings = (key) => !isFrameworkReservedKey(key) && !hasOwn(proxy, key);
-					if (ArrayMethods.some(Reflect.ownKeys(fresh.____slothletInternal.proxy ?? fresh), brings)) return false;
-				}
-				if (fresh !== null && fresh.____slothletInternal.mode === "lazy" && !fresh.____slothletInternal.state.materialized) return true;
-				const kind = kindOf(fresh === null ? value : fresh.____slothletInternal.impl);
-				// A file's `null` or `undefined` is a node too (#792), and stays one while the file holds either.
-				if (kind === "none") return this.___holdsNullish();
-				if (kind !== kindOf(internal.impl)) return false;
-				for (let index = 0, keys = Reflect.ownKeys(this); index < keys.length; index++) {
-					if (isFrameworkReservedKey(keys[index])) continue;
-					if (!Reflect.getOwnPropertyDescriptor(this, keys[index]).configurable && !this.___holdsRuntimeWrite(keys[index])) return false;
-				}
-				return true;
-			}
-
-			/**
-			 * Take this node off the tree a reload rebuilt: a reference held to it follows what stands at its path from here on, and
-			 * answers as a removed node while nothing does.
-			 * @private
-			 */
-			___leaveTree(kept = null) {
-				repointTree(this, this.____slothletInternal.proxy ?? this, false, true, 0, kept);
 			}
 
 			/**
@@ -3556,7 +2632,6 @@ export function MaterializeLayer(Base) {
 				for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++) {
 					const entry = list[index];
 					const key = entry[0];
-					if (isBuiltinOf(this.____slothletInternal.impl, key, heldMemberDescriptor(this, key))) continue;
 					const current = Reflect.getOwnPropertyDescriptor(this, key);
 					if (current !== undefined && !current.configurable) continue;
 					if (entry[1].configurable && (current === undefined || SetMethods.has(writes.after, key))) SetMethods.add(placeLast, key);
@@ -3607,23 +2682,6 @@ export function MaterializeLayer(Base) {
 				for (let index = 0, list = mapEntriesToArray(changed); index < list.length; index++) {
 					const key = list[index][0];
 					const member = list[index][1];
-					// A deletion the fresh value does not carry is spent (#1427): the file dropped the member, so nothing
-					// keeps it gone any more, and a later version of the file that has the key brings it back, as the
-					// file's own member. One the fresh value still holds is kept gone: it is applied below, and the note
-					// stays for the next reload.
-					if (
-						member === null &&
-						!hasOwn(this, key) &&
-						!(
-							impl !== null &&
-							(typeof impl === "object" || typeof impl === "function") &&
-							!util.types.isProxy(impl) &&
-							Objects.hasOwn(impl, key)
-						)
-					) {
-						unnoteRuntimeChange(this, key);
-						continue;
-					}
 					// The member's state as the node was built with, read before the kept one goes over it (#1132): a later
 					// write that leaves it there again takes the note off, and the file's new value wins at the next reload.
 					// On a node a reload reused (eager), a member the file does not hold is still there as it was kept, so the
@@ -3632,13 +2690,14 @@ export function MaterializeLayer(Base) {
 					// had before the reload there, which is the state it was built with, so that one stays. A member the
 					// rebuild put back (the file holds it) reads as the file has it, which is noted, as on a node built fresh.
 					const held = heldMemberDescriptor(this, key);
-					if (isBuiltinOf(impl, key, held)) continue;
 					const noted = internal.runtimeBuilt;
-					// A key the node already holds a note for keeps it: the note is the state the node was built
-					// with, and what the node reads now is the kept member, or the shell's stand-in for the
-					// function's own `name`/`length`, neither of which is that state (#1132, #1427). A key with no
-					// note takes the node's state as it stands, as on a node built fresh.
-					if (noted == null || !MapMethods.has(noted, key)) noteRuntimeChange(this, key, held);
+					noteRuntimeChange(
+						this,
+						key,
+						member !== null && noted != null && MapMethods.has(noted, key) && memberUnchanged(held, member)
+							? MapMethods.get(noted, key)
+							: held
+					);
 					if (array !== null && key === "length") {
 						length = member;
 						continue;
@@ -3656,36 +2715,18 @@ export function MaterializeLayer(Base) {
 						Reflect.defineProperty(this, key, member);
 						continue;
 					}
-					let takenOff = false;
 					if (current !== undefined) {
 						const child = "value" in current ? resolveWrapper(current.value) : null;
 						if (child !== null && child.____slothlet === this.____slothlet) child.___invalidate();
 						delete this[key];
-						takenOff = true;
 					}
 					if (
 						impl !== null &&
 						(typeof impl === "object" || typeof impl === "function") &&
 						!util.types.isProxy(impl) &&
 						Objects.hasOwn(impl, key)
-					) {
+					)
 						Reflect.deleteProperty(impl, key);
-						takenOff = true;
-					}
-					// A function node's shell holds a stand-in `name` and `length` of its own, which a deletion takes off too.
-					const shell = WeakMapMethods.get(NODE_TARGETS, this);
-					if (typeof shell === "function") Reflect.deleteProperty(shell, key);
-					// A kept delete that took the member off again is the host's delete made again (#1710): the absent
-					// entry (a tombstone) goes back on the member path's stack, above what the rebuild registered, so
-					// the member stays as the host left it and a later removal unwinds to the delete. The delete
-					// bypassed the node's own traps (the replay defines and deletes directly, as eager mode keeps kept
-					// writes on the reused nodes), so the record is made here. A node of a run's tree is the run's,
-					// and leaves the instance's stack alone. A kept delete that found the member already absent
-					// records nothing: the tombstone the delete first pushed is still on the stack.
-					if (takenOff && !inRunTree(this)) {
-						const absentPath = String(this.____slothletInternal.apiPath ?? "");
-						this.____slothlet.handlers?.ownership?.recordHostDelete?.(absentPath === "" ? String(key) : `${absentPath}.${String(key)}`);
-					}
 				}
 				if (length !== undefined && length !== null) Reflect.defineProperty(array, "length", length);
 			}
@@ -3701,7 +2742,7 @@ export function MaterializeLayer(Base) {
 			 * @example
 			 * wrapper.___adoptImplChildren();
 			 */
-			___adoptImplChildren(forceReuseChildren = false, reload = false) {
+			___adoptImplChildren(forceReuseChildren = false, rebuilt = false) {
 				const preExistingKeys = filterList(Objects.keys(this), (k) => !isFrameworkReservedKey(k));
 				this.____slothlet.debug("wrapper", {
 					key: "DEBUG_MODE_ADOPT_START",
@@ -3722,11 +2763,6 @@ export function MaterializeLayer(Base) {
 				// EVERY eager wrapper, so a primitive/opaque leaf must not pay a WeakSet allocation (#330). (#330 review)
 				const threadedVisited = this.____slothletInternal.adoptVisited;
 				this.____slothletInternal.adoptVisited = null;
-
-				// Whether the members made here are members of data: a question about this node, so it is asked once for the
-				// pass, at the first member, not once a member (#1464).
-				let inData = null;
-				const holderData = () => (inData ??= holdsData(this.____slothletInternal, this));
 
 				if (
 					!this.____slothletInternal.impl ||
@@ -3819,7 +2855,7 @@ export function MaterializeLayer(Base) {
 				// - For "merge" or "merge-replace": Keep existing properties and merge
 				const existingKeys = filterList(Objects.keys(this), (k) => !isFrameworkReservedKey(k));
 				const storedCollisionMode = this.____slothletInternal.state.collisionMode; // Set during collision in api-assignment.mjs
-				const isMergeScenario = !reload && storedCollisionMode !== "replace" && existingKeys.length > 0;
+				const isMergeScenario = storedCollisionMode !== "replace" && existingKeys.length > 0;
 
 				this.____slothlet.debug("wrapper", {
 					key: "DEBUG_MODE_ADOPT",
@@ -3837,10 +2873,7 @@ export function MaterializeLayer(Base) {
 				// Children this adopt displaces with a fresh node (a frozen or lazy-replace child, #609/#707): the
 				// module-object records they filled go with them (#1041).
 				const displacedChildren = [];
-				if (reload) {
-					// A reload compares the members with the fresh value's: the loop below keeps or replaces each one the value has, in
-					// place, and the sweep after it drops the rest. Nothing is taken off first.
-				} else if (storedCollisionMode === "replace" && existingKeys.length > 0) {
+				if (storedCollisionMode === "replace" && existingKeys.length > 0) {
 					this.____slothlet.debug("wrapper", {
 						key: "DEBUG_MODE_ADOPT_REPLACE_CLEARING",
 						count: existingKeys.length
@@ -3959,21 +2992,12 @@ export function MaterializeLayer(Base) {
 							(this.____slothletInternal.collisionMergedKeys
 								? SetMethods.has(this.____slothletInternal.collisionMergedKeys, key)
 								: false) &&
-							!forceReuseChildren &&
-							!reload
+							!forceReuseChildren
 						) {
 							delete this.____slothletInternal.impl[key];
 							continue;
 						}
-						if (reload) {
-							if (this.____slothletInternal.userAssignedKeys != null && SetMethods.has(this.____slothletInternal.userAssignedKeys, key)) {
-								delete this.____slothletInternal.impl[key];
-								continue;
-							}
-							const replaced = heldChild(this, key);
-							if (replaced !== null) listPush(displacedChildren, replaced);
-						}
-						defineAdoptedAccessor(this, key, descriptor, descriptor.enumerable, carriedAccessorHolder(this.____slothletInternal.impl, key));
+						defineAdoptedAccessor(this, key, descriptor, descriptor.enumerable);
 						continue;
 					}
 					const value = this.____slothletInternal.impl[key];
@@ -4014,7 +3038,7 @@ export function MaterializeLayer(Base) {
 						const isCollisionMerged =
 							this.____slothletInternal.collisionMergedKeys && SetMethods.has(this.____slothletInternal.collisionMergedKeys, key);
 
-						if (isCollisionMerged && !forceReuseChildren && !reload) {
+						if (isCollisionMerged && !forceReuseChildren) {
 							// Collision-merged means this key came from file exports that won during merge.
 							// The file's version takes precedence - do NOT update with the folder's version.
 							// Exception: when forceReuseChildren=true (explicit ___setImpl call), the caller
@@ -4040,9 +3064,7 @@ export function MaterializeLayer(Base) {
 						// A member defined as an accessor is read off its descriptor, never through the node: a read runs the getter.
 						const heldHere = Objects.getOwnPropertyDescriptor(this, key);
 						if (
-							(reload
-								? this.____slothletInternal.userAssignedKeys != null && SetMethods.has(this.____slothletInternal.userAssignedKeys, key)
-								: this.___isUserAssignedKey(key)) &&
+							this.___isUserAssignedKey(key) &&
 							((heldHere !== undefined && !("value" in heldHere)) || resolveWrapper(this[key]) === null)
 						) {
 							if (descriptor.configurable) delete this.____slothletInternal.impl[key];
@@ -4102,7 +3124,7 @@ export function MaterializeLayer(Base) {
 					// own properties, prototype getters (e.g. ComponentBase's '____config', 'debug')
 					// shadow the lookup - this[key] returns the prototype getter result (truthy
 					// but not a wrapper), preventing the || fallback from reaching savedChildren.
-					const existingChild = reload ? heldChild(this, key)?.____slothletInternal.proxy : MapMethods.get(savedChildren, key) || this[key];
+					const existingChild = MapMethods.get(savedChildren, key) || this[key];
 					let wrapped;
 
 					// LAZY REFERENCE CONTRACT: In lazy+replace mode (reload), do NOT reuse
@@ -4111,35 +3133,19 @@ export function MaterializeLayer(Base) {
 					// In merge mode (multi-cache subsequent modules), reuse children from
 					// the current reload cycle so keys from prior modules aren't lost.
 					const skipChildReuse =
-						(reload && existingChild !== undefined && !resolveWrapper(existingChild).___takesInPlace(value)) ||
-						(!forceReuseChildren && this.____slothletInternal.mode === "lazy" && (reload || storedCollisionMode === "replace")) ||
+						(!forceReuseChildren && this.____slothletInternal.mode === "lazy" && storedCollisionMode === "replace") ||
 						// A sealed or frozen child cannot take the reloaded value under its fixed shell; the api gets a new node,
 						// and a reference still held to the old one keeps the object it was, as it would in plain JS.
 						(existingChild !== undefined && resolveWrapper(existingChild) !== null && !Reflect.isExtensible(existingChild));
 
 					const existingChildUA = existingChild ? resolveWrapper(existingChild) : null;
-					if (existingChildUA?.____slothletInternal?.userAssigned || isCarryLayer(existingChildUA?.____slothletInternal?.impl)) {
+					if (existingChildUA?.____slothletInternal?.userAssigned) {
 						// A user-assigned wrap-on-set override at this key shadows the module path — preserve it
 						// verbatim across reload; do NOT merge the reloaded module's value into it (#329).
 						// The write stands where plain JS put it, as the primitive write above (#1257): over the
 						// member, at the member's own place — unless a deletion came before it, when it waits
 						// for the loop to end and goes after every member. A waiting one stays where the write
 						// put it, so the define below sees the node it kept standing.
-						// A node a merge-replace carries the host's members on (#1732) no longer holds the
-						// host's value: the module's function took the slot. A reload re-applies the module's
-						// function and the carry runs again, as the branch below resets it (#1796). Only the
-						// module that supplies the node's function resets it: another module of the path brings
-						// a function that is not live there.
-						const freshImpl = resolveWrapper(value) ?? value;
-						const childInternal = existingChildUA.____slothletInternal;
-						const freshOwner = this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID;
-						if (
-							isCarryLayer(childInternal.impl) &&
-							typeof freshImpl === "function" &&
-							(this.____slothlet.handlers.ownership?.suppliesValue(childInternal.apiPath, freshOwner) ?? true)
-						) {
-							existingChildUA.___resetCarry(freshImpl, freshOwner, true, this.____slothletInternal.adoptOwner != null);
-						}
 						if (userKeysAtAdopt !== null && SetMethods.has(userKeysAtAdopt, key)) {
 							const afterEveryMember =
 								this.____slothletInternal.writtenAfterDelete != null && SetMethods.has(this.____slothletInternal.writtenAfterDelete, key);
@@ -4157,144 +3163,84 @@ export function MaterializeLayer(Base) {
 						// Reuse existing wrapper - update its implementation to maintain live binding
 						// CRITICAL: If value is one of our wrapper proxies, extract its raw ____impl instead
 						// of passing the proxy to ___setImpl - doing so causes infinite recursion in getTrap.
-						// The descent's cycle guard, as the construction below keeps it (#330): a value already an
-						// ancestor of this walk meets the node it was placed at here, through the member it stands at
-						// — re-adopting that node walks its subtree again, forever on a ring (#2009, where the
-						// module-object records the cycle check above reads hold the object's slot at the other
-						// mount's path, so no cycle is answered there). The child kept stands as the tree holds it,
-						// as the cycle answer above defines it. The set rides onto the reused node and the value is
-						// marked for the descent, as the construction marks it, so a cycle spanning the reuse is
-						// detected too, and unmarked after.
-						const trackCycle = canStandInVisited(value);
-						if (trackCycle && WeakSetMethods.has(adoptVisited, value)) {
-							if (this[key] !== existingChild)
-								Objects.defineProperty(this, key, {
-									__proto__: null,
-									value: existingChild,
-									writable: false,
-									enumerable: descriptor.enumerable,
-									configurable: true
-								});
-							continue;
-						}
-						if (trackCycle) WeakSetMethods.add(adoptVisited, value);
-						resolveWrapper(existingChild).____slothletInternal.adoptVisited = adoptVisited;
-						// The kept node is a member of what this node holds now. A run reads it as it was before that is said (#1464).
-						const reused = resolveWrapper(existingChild);
-						snapshotBarrier(reused);
-						reused.____slothletInternal.belowData = holderData();
-						try {
-							if (resolveWrapper(value) !== null) {
-								// Extract the raw impl from the new wrapper proxy or raw wrapper instance.
-								const newWrapper = resolveWrapper(value);
-								// Unreachable null arm: the outer guard already resolved `value` to a wrapper. Kept as a guard.
-								let rawImpl = newWrapper ? newWrapper.____slothletInternal.impl : /* v8 ignore next */ null;
+						// _implBehindProxy answers it (#2196): a depleted impl is rebuilt from the wrapper there.
+						if (resolveWrapper(value) !== null) {
+							const newWrapper = resolveWrapper(value);
+							const rawImpl = UnifiedWrapper._implBehindProxy(value);
 
-								// CRITICAL: ____impl may be depleted - ___adoptImplChildren moves children from
-								// ____impl onto the wrapper as own properties and deletes them from ____impl.
-								// When ____impl is an empty object but the wrapper has own enumerable keys,
-								// use _extractFullImpl to reconstruct the complete impl from the wrapper tree.
-								if (
-									rawImpl &&
-									typeof rawImpl === "object" &&
-									!Arrays.isArray(rawImpl) &&
-									typeof rawImpl !== "function" &&
-									filterList(Objects.keys(rawImpl), (k) => !isFrameworkReservedKey(k)).length === 0
-								) {
-									const wrapperOwnKeys = filterList(Objects.keys(newWrapper), (k) => !isFrameworkReservedKey(k));
-									// A node over an empty object has no own keys either, and its impl is used as it is. The suite reuses no
-									// child over such a node.
-									/* v8 ignore else */
-									if (wrapperOwnKeys.length > 0) {
-										rawImpl = UnifiedWrapper._extractFullImpl(newWrapper);
-									}
-								}
-
-								if (rawImpl !== null && rawImpl !== undefined) {
-									// Same stale-signature fix as the sibling call below: pass the child's real owner
-									// (the parent's moduleID) and force child reuse, not `this.____slothlet` (which the
-									// guard coerced to "[object Object]", registering a garbage ownership entry on the
-									// namespace children of every reloaded module).
-									resolveWrapper(existingChild).___setImpl(
-										rawImpl,
-										this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
-										true,
-										this.____slothletInternal.adoptOwner != null,
-										reload
-									);
-									// The reused node fronts the module's object the new node did (#746), registered as such (#1041):
-									// what ___setImpl registered it under was the extracted impl's object, which a reconstructed impl
-									// need not be, and a record under an object the node does not front is one the node's later
-									// release cannot reach.
-									const reusedChild = resolveWrapper(existingChild);
-									releaseModuleObjectNodes(reusedChild);
-									reusedChild.____slothletInternal.moduleObject = newWrapper.____slothletInternal.moduleObject ?? null;
-									if (reusedChild.____slothletInternal.moduleObject !== null)
-										registerModuleObject(reusedChild, reusedChild.____slothletInternal.moduleObject);
-								} else if (newWrapper && newWrapper.____slothletInternal.materializeFunc) {
-									// Lazy wrapper not yet materialized - fully reset existing child to lazy
-									// state using ___resetLazy for proper cleanup (clears stale ____impl,
-									// children, caches, and inFlight flag before swapping materializeFunc).
-									const existingChildWrapper = resolveWrapper(existingChild);
-									// Unreachable else: this branch runs only once `existingChild` resolved to a wrapper. Kept as a guard.
-									/* v8 ignore else */
-									if (existingChildWrapper) {
-										existingChildWrapper.___resetLazy(
-											newWrapper.____slothletInternal.materializeFunc,
-											newWrapper.____slothletInternal.memberNames,
-											newWrapper.____slothletInternal.entryFolders,
-											newWrapper.____slothletInternal.soleEntry,
-											newWrapper.____slothletInternal.selfFile,
-											newWrapper.____slothletInternal.joinedFile
-										);
-									}
-								}
-								// The existing child is kept and the new wrapper is dropped: an unloaded new wrapper must stop
-								// counting toward the materialization total, or remaining never reaches 0 (#588).
-								newWrapper.___trackLazyLoad("discard");
-								// The rebuild's wrapper is off the tree from here on — the node it was built for keeps its
-								// place — so its file-index references go now (#1236). It never stood at its path, so this
-								// waits for no permission state: nothing the keep-gone rule answers (a removed node's code,
-								// #726) is lost, and the index stops carrying one duplicate of the live node per reload.
-								dropLeafFileRefsSubtree(newWrapper);
-								wrapped = existingChild;
-							} else {
-								// ___setImpl's signature is (newImpl, moduleID, forceReuseChildren) — this call was
-								// written against an older shape and passed `this.____slothlet` (the instance) as the
-								// moduleID, whose String() coercion in the guard below became "[object Object]" and
-								// registered a garbage ownership entry on every reload. Pass the child's real owner
-								// (the parent's moduleID) and force child reuse — reference preservation is the intent
-								// here (adopting existing children during a reload), matching the doc's guidance.
+							if (rawImpl !== null && rawImpl !== undefined) {
+								// Same stale-signature fix as the sibling call below: pass the child's real owner
+								// (the parent's moduleID) and force child reuse, not `this.____slothlet` (which the
+								// guard coerced to "[object Object]", registering a garbage ownership entry on the
+								// namespace children of every reloaded module).
 								resolveWrapper(existingChild).___setImpl(
-									value,
+									rawImpl,
 									this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
 									true,
 									this.____slothletInternal.adoptOwner != null,
-									reload,
-									holdsHanded(this.____slothletInternal) ? this.____slothletInternal.handed : null
+									rebuilt
 								);
-								// The reused node fronts the module's object its new value is, or was copied from (#746).
-								resolveWrapper(existingChild).____slothletInternal.moduleObject = moduleObjectFor(
-									resolveWrapper(existingChild),
-									value,
-									true
-								);
-								wrapped = existingChild;
+								// The reused node fronts the module's object the new node did (#746), registered as such (#1041):
+								// what ___setImpl registered it under was the extracted impl's object, which a reconstructed impl
+								// need not be, and a record under an object the node does not front is one the node's later
+								// release cannot reach.
+								const reusedChild = resolveWrapper(existingChild);
+								releaseModuleObjectNodes(reusedChild);
+								reusedChild.____slothletInternal.moduleObject = newWrapper.____slothletInternal.moduleObject ?? null;
+								if (reusedChild.____slothletInternal.moduleObject !== null)
+									registerModuleObject(reusedChild, reusedChild.____slothletInternal.moduleObject);
+							} else if (newWrapper && newWrapper.____slothletInternal.materializeFunc) {
+								// Lazy wrapper not yet materialized - fully reset existing child to lazy
+								// state using ___resetLazy for proper cleanup (clears stale ____impl,
+								// children, caches, and inFlight flag before swapping materializeFunc).
+								const existingChildWrapper = resolveWrapper(existingChild);
+								// Unreachable else: this branch runs only once `existingChild` resolved to a wrapper. Kept as a guard.
+								/* v8 ignore else */
+								if (existingChildWrapper) {
+									existingChildWrapper.___resetLazy(
+										newWrapper.____slothletInternal.materializeFunc,
+										newWrapper.____slothletInternal.memberNames,
+										newWrapper.____slothletInternal.entryFolders,
+										newWrapper.____slothletInternal.soleEntry,
+										newWrapper.____slothletInternal.selfFile
+									);
+								}
 							}
-							// A symbol key has no text for the log line. No test reuses a child under a symbol key.
-							/* v8 ignore else */
-							if (typeof key !== "symbol") {
-								this.____slothlet.debug("wrapper", {
-									key: "DEBUG_MODE_ADOPT_REUSE_CHILD_WRAPPER",
-									apiPath: this.____slothletInternal.apiPath,
-									propKey: key
-								});
-							}
-						} finally {
-							// The adopted read takes the set off the node first thing; clearing it here too keeps a
-							// throw before the adoption from leaving a stale set for a later one to consume.
-							resolveWrapper(existingChild).____slothletInternal.adoptVisited = null;
-							if (trackCycle) WeakSetMethods.delete(adoptVisited, value);
+							// The existing child is kept and the new wrapper is dropped: an unloaded new wrapper must stop
+							// counting toward the materialization total, or remaining never reaches 0 (#588).
+							newWrapper.___trackLazyLoad("discard");
+							// The rebuild's wrapper is off the tree from here on — the node it was built for keeps its
+							// place — so its file-index references go now (#1236). It never stood at its path, so this
+							// waits for no permission state: nothing the keep-gone rule answers (a removed node's code,
+							// #726) is lost, and the index stops carrying one duplicate of the live node per reload.
+							dropLeafFileRefsSubtree(newWrapper);
+							wrapped = resolveWrapper(existingChild).____slothletInternal.proxy ?? existingChild;
+						} else {
+							// ___setImpl's signature is (newImpl, moduleID, forceReuseChildren) — this call was
+							// written against an older shape and passed `this.____slothlet` (the instance) as the
+							// moduleID, whose String() coercion in the guard below became "[object Object]" and
+							// registered a garbage ownership entry on every reload. Pass the child's real owner
+							// (the parent's moduleID) and force child reuse — reference preservation is the intent
+							// here (adopting existing children during a reload), matching the doc's guidance.
+							resolveWrapper(existingChild).___setImpl(
+								value,
+								this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
+								true,
+								this.____slothletInternal.adoptOwner != null,
+								rebuilt
+							);
+							// The reused node fronts the module's object its new value is, or was copied from (#746).
+							resolveWrapper(existingChild).____slothletInternal.moduleObject = moduleObjectFor(resolveWrapper(existingChild), value, true);
+							wrapped = resolveWrapper(existingChild).____slothletInternal.proxy ?? existingChild;
+						}
+						// A symbol key has no text for the log line. No test reuses a child under a symbol key.
+						/* v8 ignore else */
+						if (typeof key !== "symbol") {
+							this.____slothlet.debug("wrapper", {
+								key: "DEBUG_MODE_ADOPT_REUSE_CHILD_WRAPPER",
+								apiPath: this.____slothletInternal.apiPath,
+								propKey: key
+							});
 						}
 					} else {
 						// No existing wrapper - create new one. Thread THIS wrapper's own deferChildAdopt
@@ -4311,9 +3257,9 @@ export function MaterializeLayer(Base) {
 							listPush(displacedChildren, displaced);
 							// A module's reload replaces its nodes whole (a mount's, here), so a kept reference to one follows the node at
 							// its path as a reload of a base module's does (#1302). A sealed or frozen node keeps the object it was.
-							if (!reload && this.____slothletInternal.adoptOwner != null) repointTree(displaced, existingChild);
+							if (this.____slothletInternal.adoptOwner != null) repointTree(displaced, existingChild);
 						}
-						wrapped = this.___createChildWrapper(key, value, adoptVisited, this.____slothletInternal.deferChildAdopt, null, holderData());
+						wrapped = this.___createChildWrapper(key, value, adoptVisited, this.____slothletInternal.deferChildAdopt);
 						// What was written onto the node it replaces at runtime goes onto it, as an eager reload keeps it (#707).
 						const replacing = wrapped && displaced && displaced.____slothlet === this.____slothlet ? resolveWrapper(wrapped) : null;
 						if (replacing !== null && replacing !== displaced) replacing.___keepRuntimeWrites(displaced.___runtimeWrites());
@@ -4331,8 +3277,8 @@ export function MaterializeLayer(Base) {
 					if (wrapped) {
 						// Store wrapper as property on wrapper itself (where proxy handlers can see it)
 						// Only define if property doesn't exist or is different wrapper
+						const existing = this[key];
 						const existingDescriptor = Objects.getOwnPropertyDescriptor(this, key);
-						const existing = reload ? existingDescriptor?.value : this[key];
 
 						// Skip if property exists with same wrapper, or if it's non-configurable (like 'slothlet' from ComponentBase)
 						if (existing === wrapped || (existingDescriptor && !existingDescriptor.configurable)) {
@@ -4438,7 +3384,6 @@ export function MaterializeLayer(Base) {
 							enumerable: descriptor.enumerable,
 							configurable: true
 						});
-						this.___noteBuiltMember(key, value);
 						// A function's impl keeps its members (keepImplProperties), as above; no test stores a builtin member of a
 						// function this way.
 						/* v8 ignore else */
@@ -4463,7 +3408,6 @@ export function MaterializeLayer(Base) {
 							enumerable: descriptor.enumerable,
 							configurable: true
 						});
-						this.___noteBuiltMember(key, value);
 						// A layer's hold keeps an adopted member: the hold is what the layer answers itself and what a
 						// later merge composes from, and taking the member out of it — a named export beside a Proxy
 						// default is not on the value under the layer — would leave the key forwarding to that value,
@@ -4499,54 +3443,6 @@ export function MaterializeLayer(Base) {
 				// value under it, so a named export beside a Proxy default stays off the module's Proxy before
 				// and after the node loaded), and a later merge reads the hold to compose over it (#1394).
 
-				if (reload) {
-					// Dropped: a member the fresh value does not have and nothing wrote at runtime.
-					const written = [];
-					for (let ofIndex = 0, ofList = memberKeys(this); ofIndex < ofList.length; ofIndex++) {
-						const key = ofList[ofIndex];
-						if (SetMethods.has(observedKeys, key)) continue;
-						if (this.___holdsRuntimeWrite(key)) {
-							listPush(written, key);
-							// The file has no member there now, which is the state a later write is compared with
-							// (#1132). A member the fresh value still holds — a function's own `name` or `length` the
-							// per-key loop skipped, or a hidden member it keeps — keeps the note it had: the file has
-							// the member, so the note is what the keep-gone rule reads at the next reload (#1427).
-							const runtimeBuilt = this.____slothletInternal.runtimeBuilt;
-							const freshImpl = this.____slothletInternal.impl;
-							// What stands here as the file built it is not a write: a member deleted at runtime that another module's
-							// rebuild of this node has just put back keeps its note, so it is taken off again (#1427).
-							const standing = Reflect.getOwnPropertyDescriptor(this, key);
-							if (
-								runtimeBuilt != null &&
-								MapMethods.has(runtimeBuilt, key) &&
-								!(standing !== undefined && "value" in standing && this.___builtMember(key, standing.value)) &&
-								!(
-									freshImpl !== null &&
-									(typeof freshImpl === "object" || typeof freshImpl === "function") &&
-									Objects.getOwnPropertyDescriptor(freshImpl, key) !== undefined
-								)
-							)
-								MapMethods.set(runtimeBuilt, key, undefined);
-							continue;
-						}
-						const dropped = heldChild(this, key);
-						if (dropped !== null && dropped.____slothletInternal.userAssigned !== true) listPush(displacedChildren, dropped);
-						// The walk's drop is the file's own answer (#1427): the member is gone because the fresh value
-						// lacks it, so it is not a host deletion for a later reload to keep. The delete would note it
-						// as one — take that note off again when the delete made it.
-						const noted = this.____slothletInternal.runtimeKeys;
-						const notedBefore = noted != null && SetMethods.has(noted, key);
-						Reflect.deleteProperty(this, key);
-						if (!notedBefore) unnoteRuntimeChange(this, key);
-					}
-					this.___orderMembers(
-						concatLists(
-							filterList(ownKeys, (key) => SetMethods.has(observedKeys, key)),
-							written
-						)
-					);
-				}
-
 				// A child saved before the replace-mode clearing that the adopt did not put back (its key is gone, or a
 				// fresh node took its place), and one the per-key loop displaced with a fresh node, is off the node from
 				// here on (#1041): its module-object records — keyed by objects the ESM loader keeps for as long as the
@@ -4580,14 +3476,12 @@ export function MaterializeLayer(Base) {
 						}
 						if (stillHeld) continue;
 						releaseReplacedSubtree(displaced, kept);
-						// A reference held to it follows what stands at its path now (#1427); a frozen or sealed node keeps its object.
-						if (reload && !SetMethods.has(kept, resolveWrapper(displaced))) resolveWrapper(displaced).___leaveTree(kept);
 					}
 				}
 
 				// Only clean up unobserved keys if this is NOT a merge scenario
 				// In merge mode (isMergeScenario=true), we want to keep ALL existing entries
-				if (!isMergeScenario && !reload) {
+				if (!isMergeScenario) {
 					const currentKeys = filterList(Objects.keys(this), (k) => !isFrameworkReservedKey(k));
 					for (let ofIndex = 0, ofList = currentKeys; ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
@@ -4656,7 +3550,7 @@ export function MaterializeLayer(Base) {
 				// still describe none for it.
 				if (descriptor === undefined) return;
 				if (!("value" in descriptor)) {
-					defineAdoptedAccessor(this, key, descriptor, true, carriedAccessorHolder(source, key) ?? layerUnderlying(source));
+					defineAdoptedAccessor(this, key, descriptor);
 					return;
 				}
 				const value = descriptor.value;
@@ -4686,10 +3580,6 @@ export function MaterializeLayer(Base) {
 			 *   traversal so a self-referential value cannot recurse forever (#330); null outside a traversal.
 			 * @param {boolean} [deferChildAdopt=false] - Defer the child's own eager adoption to first getTrap
 			 *   access, so a deep wrap-on-set graft is wrapped one level per access instead of recursively (#329).
-			 * @param {{after: number}|null} [handed=null] - The record of a value the api is handed now (see `handedNow`); a
-			 *   child of a node that holds a handed value takes that node's record when none is given (#1464).
-			 * @param {boolean|null} [inData=null] - `holdsData` of this node, from a caller that makes several members and asked
-			 *   once for all of them; asked here when none is given.
 			 * @returns {Object|Function|null|undefined} Wrapped child proxy, or null/undefined when the value is
 			 *   stored unwrapped (opaque built-ins, null, cycle bail-out) or is undefined.
 			 *
@@ -4699,7 +3589,7 @@ export function MaterializeLayer(Base) {
 			 * @example
 			 * const child = wrapper.___createChildWrapper("add", fn);
 			 */
-			___createChildWrapper(key, value, visited = null, deferChildAdopt = false, handed = null, inData = null) {
+			___createChildWrapper(key, value, visited = null, deferChildAdopt = false) {
 				if (value === undefined) {
 					return undefined;
 				}
@@ -4766,7 +3656,7 @@ export function MaterializeLayer(Base) {
 				// bailed, only a genuine cycle is. The guard set is allocated lazily and only when a value is
 				// actually descended into, so the getTrap caller (which omits `visited`) pays nothing for
 				// primitives / opaque values (#330).
-				const trackCycle = canStandInVisited(value);
+				const trackCycle = typeof value === "object" || typeof value === "function";
 				if (trackCycle) {
 					visited ??= new WeakSet();
 					if (WeakSetMethods.has(visited, value)) {
@@ -4870,18 +3760,9 @@ export function MaterializeLayer(Base) {
 				// code used the child VALUE's own moduleID whenever it carried its own metadata, which
 				// attributed re-mounted base leaves to base_slothlet and made api.remove() roll them back
 				// instead of deleting them (impl:removed never fired).
-				const standing = this.____slothletInternal.adoptOwner ? null : standingModule(this, key);
-				// A member nobody has on record (the host wrote it, or a removal is taking it off) on a node that is another
-				// module's by now: reading it records nothing.
-				const unrecorded =
-					standing !== null &&
-					standing !== parentMetadata?.baseModuleID &&
-					this.____slothlet.handlers.ownership.getCurrentOwner(`${this.____slothletInternal.apiPath}.${key}`) === null;
 				if (this.____slothletInternal.adoptOwner) {
 					// An in-flight ___setImpl named the module these children belong to (#525).
 					childModuleId = this.____slothletInternal.adoptOwner;
-				} else if (standing !== null) {
-					childModuleId = standing;
 				} else if (parentMetadata?.baseModuleID) {
 					// The raw base id, stored verbatim — read directly rather than recovered from the composite
 					// metadata tag. The composite joins the id and apiPath with the reserved MODULE_ID_SEPARATOR
@@ -4910,12 +3791,7 @@ export function MaterializeLayer(Base) {
 					// (`hasOwnProperty`, `toString`, …), which is no export path (#630).
 					const memberExportPaths = sameFileAsParent ? parentInternal.memberExportPaths : null;
 					const recordedMember = memberExportPaths && hasOwn(memberExportPaths, keyName) ? memberExportPaths[keyName] : undefined;
-					// A child under an inline add (#1951) is built under the `synthetic:` sentinel file: its path is the
-					// parent's export path extended by the key, the add's top-level named exports starting the chain, as a
-					// file's exports do.
-					if (typeof childFilePath === "string" && StringMethods.startsWith(childFilePath, "synthetic:")) {
-						childExportPath = concatLists(parentInternal.exportPath ?? [], [keyName]);
-					} else if (recordedMember) {
+					if (recordedMember) {
 						childExportPath = copyList(recordedMember);
 					} else if (sameFileAsParent && parentInternal.exportPath) {
 						childExportPath = originIndex?.resolveExportPath(childFilePath, value) ?? concatLists(parentInternal.exportPath, [keyName]);
@@ -4924,15 +3800,6 @@ export function MaterializeLayer(Base) {
 							originIndex?.resolveExportPath(childFilePath, value) ??
 							originIndex?.resolveExportPathByKey(childFilePath, keyName, value) ??
 							null;
-					}
-					// The file a value was first recorded under need not be the one this child was read from: a value two files
-					// hold (a re-export, a module instance a reload reused) is an export of the parent's file as well.
-					if (childExportPath === null && !sameFileAsParent && typeof value === "function") {
-						const fromParent = originIndex?.resolveExportPath(parentInternal.filePath, value) ?? null;
-						if (fromParent !== null) {
-							childFilePath = parentInternal.filePath;
-							childExportPath = fromParent;
-						}
 					}
 				}
 
@@ -4970,21 +3837,10 @@ export function MaterializeLayer(Base) {
 						__quiet: this.____slothletInternal.heldNode === true,
 						// Propagate lazy adoption down a wrap-on-set subtree so deep grafts never recurse (#329).
 						deferChildAdopt,
-						// A value the api was handed is data with everything in it: a child of a node that holds one holds it too, by
-						// the same record, and a value handed over now brings its own (#1464).
-						handed: handed ?? (holdsHanded(this.____slothletInternal) ? this.____slothletInternal.handed : null),
-						// A member of a value that is data is data with it (#1464).
-						// Not asked for a value handed over now: its record says it is data, and a later reuse of the node asks again.
-						belowData: handed === null && (inData ?? holdsData(this.____slothletInternal, this)),
 						__position: position,
 						// A node standing for what a getter answered is not indexed at its file, nor is any node below it (see
 						// answerNode in values).
-						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0,
-						// Whether the set building this child creates the member it places: the construction event carries
-						// it, so the ownership subscriber registers nothing beside the set path's own created record —
-						// one write, one record (#1736). Set by placeAs around a creating write, and by the run's own
-						// set sink when no own member stands at the key.
-						recordsCreation: this.____slothletInternal.createsMember === true || unrecorded
+						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0
 					});
 				} finally {
 					if (trackCycle) {
@@ -5017,10 +3873,7 @@ export function MaterializeLayer(Base) {
 						nestedWrapper.____slothletInternal.moduleID = this.____slothletInternal.moduleID;
 				}
 				// What an object assigned to the api after it was built holds is data, as the object is (#826).
-				if (WeakSetMethods.has(ASSIGNED_DATA, value) || holdsAssignedData(this)) {
-					nestedWrapper.____slothletInternal.assignedData = true;
-					nestedWrapper.____slothletInternal.dataDepth = dataLevels(this);
-				}
+				if (WeakSetMethods.has(ASSIGNED_DATA, value) || holdsAssignedData(this)) nestedWrapper.____slothletInternal.assignedData = true;
 				// The module's own object, when the child is built from a copy of it: writes through the node reach it (#746).
 				if (childImpl !== value) {
 					nestedWrapper.____slothletInternal.moduleObject = moduleObjectFor(nestedWrapper, value, true);

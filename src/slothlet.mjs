@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T18:35:47-08:00 (1798511747)
+ *	@Last modified time: 2026-12-23T19:59:28-08:00 (1798084768)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -87,8 +87,7 @@
 // enters the static-import graph a browser must parse (#123). Only the Node
 // component-init path (_initializeComponents) touches fs/path/url; browser mode uses
 // _initializeComponentsBrowser.
-import { isNode, fs, fsp, path, url, createRequire, AsyncLocalStorage, util } from "#helpers/platform";
-import { allowStructureClose, closeKindOfInternal } from "#helpers/structure-close";
+import { isNode, fs, fsp, path, url, createRequire, AsyncLocalStorage } from "#helpers/platform";
 import { internals as contextInternals } from "#factories/context";
 import { warnIfCoverageWithoutImporter } from "#processors/loader";
 import { SlothletError, SlothletWarning } from "#errors";
@@ -412,7 +411,6 @@ const RELOAD_COPY_FIELDS = [
 	"_ownBuiltins",
 	"_moduleIncarnations",
 	"_retiredIncarnations",
-	"_removals",
 	"_lazyTally",
 	"_totalLazyCount",
 	"_unmaterializedLazyCount",
@@ -1083,18 +1081,6 @@ class Slothlet {
 		// The last token of each id whose module was removed, until a module is mounted under the id again: what that
 		// module subscribed still hears about its own removal (#625).
 		this._retiredIncarnations = new Map();
-		// The paths removals took from the tree, each with the removals of it in the order of all of them: the removal's
-		// number, and `stayed`, the modules whose member stood beneath what it took and so is still there. A removal is
-		// written once, in the call that makes it (ApiManager#queuedTaking), and never updated. It says what that removal
-		// found then, and nothing may ask it who owns, wrote or comes next at a path now: that is ownership's to answer.
-		// Only ApiManager#firstRemoval, #isTaken and #stayedThrough look at `stayed`. Kept across a reload; a restart
-		// starts over.
-		this._removals = new Map();
-		this._removalSeq = 0;
-		// Lazy wrappers whose re-point was deferred behind an in-flight load (materialize.mjs's in-flight branch). The
-		// removal sweep retires them the moment their path is taken — a load that outlives the row must not carry a
-		// written node back with it — and the load end unregisters them.
-		this._deferredRepoints = new Set();
 		// In-flight restart() promise — concurrent calls share it.
 		this._restartPromise = null;
 		// True for the duration of restart() (tags the `shutdown` / `init` lifecycle events).
@@ -1437,10 +1423,6 @@ class Slothlet {
 				// `____wrapperRef` now carries that same reference (#398). Ownership's kind detection needs a
 				// non-null value here, or a lazy leaf registers with no recorded kind.
 				const implValue = data.wrapper?.____impl ?? data.____wrapperRef;
-				// The accessors recorded beside a registration are the module's own value's: read from the impl
-				// alone, never from the wrapper a missing impl falls back to, whose own members can hold another
-				// module's adopted accessor (#2186).
-				const accessorImpl = data.wrapper?.____impl ?? null;
 				// RoutineManager#rebuildStacks() installs a stacked callable directly onto the live
 				// tree (`target[key] = ...`), guarding only ITS OWN raw capture via `recording = false`
 				// — this subscriber has no equivalent guard, so without this check the write is
@@ -1451,47 +1433,25 @@ class Slothlet {
 				if (typeof implValue === "function" && implValue.____slothletRoutineStack === true) {
 					return;
 				}
-				// A set that creates the member records that one creation itself (the created record the set path makes,
-				// replay included) — the construction event registers nothing beside it: one write, one record (#1736).
-				// A write over what stands (recordsCreation false) registers here as before: the construction entry is
-				// what names the writer over another module's member, and what puts the replaced member back when the
-				// writer is removed. The event itself still fires and still announces the member either way.
-				let createdEntry = null;
-				if (data.recordsCreation !== true) {
-					createdEntry = ownership.register({
-						moduleID: data.moduleID,
-						apiPath: data.apiPath,
-						value: recordedValue(data, implValue),
-						source: data.source,
-						filePath: data.filePath,
-						// Where the value sits in its file's module namespace (#484), resolved by the wrapper.
-						exportPath: data.exportPath ?? null,
-						memberExportPaths: data.memberExportPaths ?? null,
-						// What an inline add holds has no file to read an export path from, so the raw value does not say what a
-						// function in it is: the node it was placed as does (#1464).
-						kind:
-							typeof data.filePath === "string" && StringMethods.startsWith(data.filePath, "synthetic:")
-								? closeKindOfInternal(resolveWrapper(data.____wrapperRef)?.____slothletInternal, data.____wrapperRef)
-								: null,
-						collisionMode: collisionMode
-					});
-				}
-				// What the value holds as accessors is the module's too, recorded beside it (#2132).
-				if (createdEntry !== null)
-					recordAccessorMembers(ownership, data.moduleID, data.apiPath, accessorImpl, collisionMode, data.source, data.filePath);
+				ownership.register({
+					moduleID: data.moduleID,
+					apiPath: data.apiPath,
+					value: recordedValue(data, implValue),
+					source: data.source,
+					filePath: data.filePath,
+					// Where the value sits in its file's module namespace (#484), resolved by the wrapper.
+					exportPath: data.exportPath ?? null,
+					memberExportPaths: data.memberExportPaths ?? null,
+					collisionMode: collisionMode
+				});
 				// #398: ownership has now decided placement — surface the PUBLIC, post-placement
 				// impl:created to consumers, but ONLY for the contribution that actually won this path.
 				// A merge-loser or a skipped/"warn" registration never becomes the current owner, so it
 				// never fires publicly (fixing "impl:created announces a leaf that merge then discards").
 				// The public payload carries the wrapped callable + metadata, never the raw impl.
 				// A member the root's placement announces itself (a node module code puts back at the top of the api after a
-				// delete, #1717) is not announced again here. A creation the set path records itself is announced from
-				// the construction event: the set path's record lands after the write, so the registry does not name
-				// the creator yet at this moment (#1736).
-				if (
-					data.announced !== true &&
-					(data.recordsCreation === true || ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID)
-				) {
+				// delete, #1717) is not announced again here.
+				if (data.announced !== true && ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID) {
 					// Fire-and-forget: keeps this handler synchronous (see the note above) — emit() isolates
 					// its own handler errors and never rejects, so no unhandled rejection can escape.
 					void this.handlers.lifecycle.emit(
@@ -1516,57 +1476,6 @@ class Slothlet {
 					);
 				}
 			});
-
-			/**
-			 * Register the accessor members a loaded value holds as its module's, read off its own descriptors
-			 * so no getter runs (#2132). A value's data members reach the registry through the node the load
-			 * constructs for each; an accessor is never a node — it stays on the value, answering through the
-			 * value's node — so without this its path is recorded by nobody, and a removal that takes the
-			 * module's data members back leaves the accessor on the node.
-			 *
-			 * @param {import("#handlers/ownership").OwnershipManager} ownership - The instance's ownership manager.
-			 * @param {string} moduleID - The module the value belongs to.
-			 * @param {string} apiPath - The value's api path.
-			 * @param {*} impl - The value.
-			 * @param {string} collisionMode - The collision mode the value was placed under.
-			 * @param {string} source - The registration source.
-			 * @param {string|null} filePath - The file the value came from.
-			 * @returns {void}
-			 */
-			const recordAccessorMembers = (ownership, moduleID, apiPath, impl, collisionMode, source, filePath) => {
-				if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return;
-				// A Proxy answers its members through its traps, which a descriptor read would run; its members are
-				// its own to answer, as in plain JavaScript (#1525).
-				if (util.types.isProxy(impl) || Arrays.isArray(impl)) return;
-				// Every own key is walked, a non-enumerable and a symbol-keyed one included: a removal must take
-				// back an accessor the module placed there, whatever key it sits under (#2186). A getter-only,
-				// a setter-only and a getter-and-setter member are all accessors of the module's own, recorded as
-				// their descriptor and no value, so nothing hands the getter out as a callable and a removal puts
-				// the member back by its descriptor (#2132).
-				const keys = Reflect.ownKeys(impl);
-				for (let keyIndex = 0; keyIndex < keys.length; keyIndex++) {
-					const key = keys[keyIndex];
-					if (isFrameworkReservedKey(key)) continue;
-					const descriptor = Objects.getOwnPropertyDescriptor(impl, key);
-					if (!descriptor || (typeof descriptor.get !== "function" && typeof descriptor.set !== "function")) continue;
-					// A member the add does not place is recorded by nobody: under a merge only the value's
-					// enumerable string keys land on the node (#2193), so recording the others would name an
-					// owner whose member is nowhere, and a reload would answer through the phantom (#2186).
-					// A replace places every member the value holds.
-					if (collisionMode !== "replace" && (typeof key !== "string" || !descriptor.enumerable)) continue;
-					// The path segment the member is recorded under comes from segmentOf, as every accessor
-					// path does: a key holding a dot joined as it is would put the member on a nested path
-					// that belongs to other members, and a symbol key's text form is no member's name (#2186).
-					ownership.register({
-						moduleID,
-						apiPath: `${apiPath}.${ownership.segmentOf(key)}`,
-						source,
-						filePath,
-						collisionMode,
-						accessor: descriptor
-					});
-				}
-			};
 
 			// Also subscribe (INTERNAL) to impl:changed for replacements (when wrapper already exists but
 			// impl changes) — handles a module replacing another module's impl on reload/reassignment.
@@ -1596,10 +1505,6 @@ class Slothlet {
 				// `?? data.____wrapperRef` fallback mirrors the impl:created subscriber (see its note) — the
 				// former `?? data.impl` referenced the wrapper `this`, now carried on `____wrapperRef` (#398).
 				const implValue = data.wrapper?.____impl ?? data.____wrapperRef;
-				// The accessors recorded beside a registration are the module's own value's: read from the impl
-				// alone, never from the wrapper a missing impl falls back to, whose own members can hold another
-				// module's adopted accessor (#2186).
-				const accessorImpl = data.wrapper?.____impl ?? null;
 				// See the identical guard in the impl:created subscriber above — rebuildStacks()'s own
 				// property write reaches THIS subscriber too (#372/#373 review, suppressed finding).
 				if (typeof implValue === "function" && implValue.____slothletRoutineStack === true) {
@@ -1610,7 +1515,7 @@ class Slothlet {
 				// This prevents duplicate registrations from multiple impl:changed events
 				const currentOwner = ownership.getCurrentOwner(data.apiPath);
 				if (currentOwner?.moduleID !== data.moduleID) {
-					const changedEntry = ownership.register({
+					ownership.register({
 						moduleID: data.moduleID,
 						apiPath: data.apiPath,
 						value: recordedValue(data, implValue),
@@ -1620,25 +1525,22 @@ class Slothlet {
 						memberExportPaths: data.memberExportPaths ?? null,
 						collisionMode: collisionMode
 					});
-					// What the value holds as accessors is the module's too, recorded beside it (#2132).
-					if (changedEntry !== null)
-						recordAccessorMembers(ownership, data.moduleID, data.apiPath, accessorImpl, collisionMode, data.source, data.filePath);
 				} else {
 					// Same owner, new impl (a lazy leaf materializing, a hot reload): the entry stays put, but
-					// its module origin follows the impl that actually arrived (#484). The accessors the new
-					// impl holds are recorded over the entries' descriptors too, so a later restore puts back
-					// the accessor the impl holds now, not one an earlier impl held (#2186).
-					// its module origin follows the impl that actually arrived (#484). Its kind is the one its push
-					// set (#1464); this event does not change it.
+					// its module origin follows the impl that actually arrived (#484).
 					ownership.refreshOrigin(data.moduleID, data.apiPath, {
 						filePath: data.filePath,
 						exportPath: data.exportPath ?? null,
 						memberExportPaths: data.memberExportPaths ?? null
 					});
-					// The impl the owner's own value holds now, recorded over the one before: a later removal
-					// puts back what the owner holds, not what an earlier impl held (#2186).
-					ownership.refreshEntryImpl(data.moduleID, data.apiPath, accessorImpl);
-					recordAccessorMembers(ownership, data.moduleID, data.apiPath, accessorImpl, collisionMode, data.source, data.filePath);
+					// So does what it records while a reload places its rebuild: the build before is no longer what it
+					// contributes (#2196). A removal putting content back leaves the record it reads from as it is.
+					if (data.rebuilt === true)
+						ownership.recordContribution(
+							data.moduleID,
+							data.apiPath,
+							resolveWrapper(currentOwner.value) ? (data.____wrapperRef?.____slothletInternal?.proxy ?? currentOwner.value) : implValue
+						);
 				}
 				// #398: surface the PUBLIC, post-placement impl:changed — only when this contribution is
 				// the placed owner of the path (a change to a shadowed/merge-lost contribution is not a
@@ -2136,8 +2038,6 @@ class Slothlet {
 				endpoint: ".",
 				moduleID: baseModuleId,
 				api: this.api, // Store complete API with builtins
-				// `api` is the live root, which writes and adds change: the keys the base's build made are kept beside it.
-				builtKeys: Objects.keys(this.api),
 				folderPath: this.config.base,
 				mode: this.config.mode,
 				sanitizeOptions: this.config.sanitize || {},
@@ -3557,15 +3457,7 @@ class Slothlet {
 			// A run reading a tree another run owns (the run it was opened in): the copy takes that tree as this run read
 			// it, as of its start on it (#1281).
 			const outer = asOf === null ? this.#outerStartOf(holder, view) : null;
-			const next = await this.#buildCopy(
-				view,
-				history,
-				kept?.instanceID,
-				asOf,
-				this.#builtinsOf(holder, view, asOf),
-				outer,
-				holder.removalHorizon
-			);
+			const next = await this.#buildCopy(view, history, kept?.instanceID, asOf, this.#builtinsOf(holder, view, asOf), outer);
 			if (holder.torn === true) {
 				this.#retireTree(next);
 				return;
@@ -3776,11 +3668,10 @@ class Slothlet {
 	 *   tree holds (see {@link Slothlet#builtinsOf}).
 	 * @param {{snap: object, owner: object, start: number}|null} [outer=null] - For a run's copy of a tree another run
 	 *   owns, what the copy is carried as of (see {@link Slothlet#outerStartOf}).
-	 * @param {number} [horizon=Infinity] - For a run's copy, the last of the copied set's removals the run reads.
 	 * @returns {Promise<object>} The new set.
 	 * @private
 	 */
-	async #buildCopy(view, history, loadID, asOf = null, builtinsOf = asOf, outer = null, horizon = Infinity) {
+	async #buildCopy(view, history, loadID, asOf = null, builtinsOf = asOf, outer = null) {
 		const next = this.#copyOfFields(view);
 		const epoch = --this.#copyEpochs;
 		next._buildEpoch = epoch;
@@ -3798,7 +3689,6 @@ class Slothlet {
 		next._materializeCallbackCalled = true;
 		next._moduleIncarnations = this.#copyMap(view._moduleIncarnations);
 		next._retiredIncarnations = this.#copyMap(view._retiredIncarnations);
-		next._removals = this.#copyRemovals(view._removals, horizon);
 		const mark = {
 			copyOf: this,
 			next,
@@ -3896,38 +3786,6 @@ class Slothlet {
 	}
 
 	/**
-	 * A copy of a set's record of removed paths, up to `horizon`, for a tree a run changes on its own.
-	 * @param {Map<string, Array<{seq: number, stayed: Array<object>}>>} removals - The record.
-	 * @param {number} horizon - The last removal taken.
-	 * @returns {Map<string, Array<{seq: number, stayed: Array<object>}>>} The copy.
-	 * @private
-	 */
-	#copyRemovals(removals, horizon) {
-		const copy = new Map();
-		for (const entry of mapEntries(removals))
-			MapMethods.set(
-				copy,
-				entry[0],
-				filterList(entry[1], (take) => take.seq <= horizon)
-			);
-		return copy;
-	}
-
-	/**
-	 * The last removal the calling code reads in the record its tree has: every one, except for a full-isolation run with
-	 * no tree of its own, which reads those made before it started.
-	 * @returns {number} The removal's place in the order of all of them.
-	 * @internal
-	 *
-	 * @example
-	 * const read = seq <= slothlet._removalHorizon();
-	 */
-	_removalHorizon() {
-		const record = this.#runRecord();
-		return record === null || record.ownsTree === true ? Infinity : (record.removalHorizon ?? Infinity);
-	}
-
-	/**
 	 * The body of {@link Slothlet#buildCopy}, run as the build: `this` reads and writes the new set.
 	 * @param {object} mark - The build's mark.
 	 * @param {Array<object>} history - The operation history the copied set has.
@@ -3968,7 +3826,6 @@ class Slothlet {
 				endpoint: ".",
 				moduleID: baseModuleId,
 				api: this.api,
-				builtKeys: Objects.keys(this.api),
 				folderPath: this.config.base,
 				mode: this.config.mode,
 				sanitizeOptions: this.config.sanitize || {},
@@ -3992,7 +3849,7 @@ class Slothlet {
 		}
 		for (let ofIndex = 0; ofIndex < history.length; ofIndex++) {
 			const operation = history[ofIndex];
-			if (operation.type === "add" || operation.type === "remove" || operation.type === "delete") {
+			if (operation.type === "add" || operation.type === "remove") {
 				countTreeCopy(this, 1);
 				await this.#replayOperation(operation);
 			}
@@ -4052,29 +3909,6 @@ class Slothlet {
 		const own = this.#fields ?? this;
 		if (epoch === own._treeEpoch) return own.processors?.loader ?? null;
 		return this.processors?.loader ?? null;
-	}
-
-	/**
-	 * Every loader the instance holds now: the instance's own, the one the running code reads, the one a full reload
-	 * under way builds with, and those of the trees built for runs (see {@link Slothlet#buildCopy}). A file a run's
-	 * reload loads is loaded by its tree's loader, which code that reads the instance's fields from outside that run
-	 * (the file's own top level, in its load's store) is not answered with.
-	 * @returns {Array<object>} The loaders, each once.
-	 * @internal
-	 *
-	 * @example
-	 * slothlet._loaders().some((loader) => loader.isLoading());
-	 */
-	_loaders() {
-		const loaders = new Set();
-		const add = (loader) => {
-			if (loader) SetMethods.add(loaders, loader);
-		};
-		add((this.#fields ?? this).processors?.loader);
-		add(this.processors?.loader);
-		add(this.#reloadWindow?.next?.processors?.loader);
-		for (const entry of mapEntries(this.#treeSets)) add(entry[1].values?.processors?.loader);
-		return setToArray(loaders);
 	}
 
 	/**
@@ -4402,7 +4236,7 @@ class Slothlet {
 	 * @private
 	 */
 	#keepRuntimeWrites(root, writes) {
-		keepTreeWrites(root, writes, this);
+		keepTreeWrites(root, writes);
 	}
 
 	/**
@@ -4544,57 +4378,29 @@ class Slothlet {
 		let operationHistory;
 		if (carried === null) {
 			operationHistory = [];
-		} else {
-			operationHistory = carried.history;
-		}
-		// The saved history is on the new manager's state before the first replayed operation runs: a replayed
-		// operation reads the history it stands in (a replayed remove scans it for the adds that mounted over
-		// deleted spots — see removeApiComponent), and the fresh load built an empty one. The replay records
-		// nothing (every replayed call passes recordHistory:false), and the window branch's array is filled as
-		// the loop reads, so a replayed remove sees exactly the operations recorded before it, as the live
-		// remove did (#1711). After the loops the same array stands as the carried history, so the next reload
-		// has it to replay.
-		// load() always registers apiManager, whose state always exists; the false arm is unreachable.
-		/* v8 ignore else */
-		if (this.handlers.apiManager?.state) {
-			this.handlers.apiManager.state.operationHistory = operationHistory;
-		}
-		if (carried === null) {
 			// oldApiState is always the old api manager's state, whose history is always an array; `?? []` is never taken.
 			/* v8 ignore next */
 			const recorded = () => oldApiState?.operationHistory ?? [];
-			// A recorded delete whose member the rebuild does not hold is spent (#1711): the file dropped the
-			// member, so nothing keeps the deletion holding and the record goes — a later version of the file
-			// that has the member again brings it back. It replays nothing and is not carried.
-			let readAt = 0;
-			while (readAt < recorded().length) {
-				const operation = recorded()[readAt++];
-				if (operation.type === "delete" && (await this.handlers.apiManager.spentDeleteReplay(operation.apiPath))) continue;
+			while (operationHistory.length < recorded().length) {
+				const operation = recorded()[operationHistory.length];
 				listPush(operationHistory, operation);
 				await this.#replayOperation(operation);
 			}
 		} else {
-			// A recorded delete whose member the rebuild does not hold is spent (#1711): the file dropped the
-			// member, so nothing keeps the deletion holding and the record goes — a later version of the file
-			// that has the member again brings it back. It replays nothing and is not carried.
-			for (let ofIndex = 0; ofIndex < operationHistory.length;) {
-				const operation = operationHistory[ofIndex];
-				if (operation.type === "delete" && (await this.handlers.apiManager.spentDeleteReplay(operation.apiPath))) {
-					listSplice(operationHistory, ofIndex, 1);
-					continue;
-				}
-				if (operation.type === "add" || operation.type === "remove" || operation.type === "delete") await this.#replayOperation(operation);
-				ofIndex++;
+			operationHistory = carried.history;
+			for (let ofIndex = 0, ofList = operationHistory; ofIndex < ofList.length; ofIndex++) {
+				const operation = ofList[ofIndex];
+				if (operation.type === "add" || operation.type === "remove") await this.#replayOperation(operation);
 			}
 		}
 
-		// The history the replay above kept stands on the new manager's state already (see the assignment
-		// before the loops): without it the next reload would have nothing to replay, and every add() and
-		// remove() would be lost from the second reload on. The add history is the old manager's, copied:
-		// the replay records nothing, so what stands is what was carried.
+		// The fresh api manager load() built starts with no history, and the replay above records nothing
+		// into it, so the saved history is carried over as it was: without it the next reload would have
+		// nothing to replay, and every add() and remove() would be lost from the second reload on.
 		// load() always registers apiManager, whose state always exists; the false arm is unreachable.
 		/* v8 ignore else */
 		if (this.handlers.apiManager?.state) {
+			this.handlers.apiManager.state.operationHistory = operationHistory;
 			// The old api manager's state always holds an addHistory array; the `: []` arm is never taken.
 			/* v8 ignore next */
 			this.handlers.apiManager.state.addHistory = oldApiState?.addHistory ? copyList(oldApiState.addHistory) : [];
@@ -4634,17 +4440,8 @@ class Slothlet {
 			if (now === undefined || seen === undefined || !Objects.is(now.value, seen.value) || now.get !== seen.get || now.set !== seen.set)
 				MapMethods.delete(runtimeWrites.nodes, key);
 		}
-		// A member a module created at runtime whose parent the reloaded tree lacks (the module that held the parent is
-		// gone) builds the parent, as an add builds one, so the write that keeps the member lands on it (#1736).
-		// The record of what modules created decides what comes back; the kept-write list is built from it, and a
-		// creation the kept writes no longer carry (the next reload) is put back from the record, off the old tree.
-		const keptWritePaths = this.#runtimeWritePaths(runtimeWrites);
-		const recordPaths = oldHandlers.ownership?.createdPaths?.() ?? [];
-		const putPaths = setToArray(setFrom(concatLists(keptWritePaths, recordPaths)));
-		this.handlers.apiManager?.buildCreatedParents?.(oldHandlers.ownership, this.api, putPaths, keptWritePaths);
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
-		this.handlers.apiManager?.putCreatedBack?.(oldHandlers.ownership, replacedApi, this.api, putPaths, keptWritePaths);
-		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, putPaths);
+		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
 		//    reload ran come along.
@@ -4768,17 +4565,13 @@ class Slothlet {
 		for (let ofIndex = 0, ofList = membersOf(replacedApi); ofIndex < ofList.length; ofIndex++) walk(ofList[ofIndex]);
 		for (const raw of setValues(replaced)) {
 			if (SetMethods.has(kept, raw)) continue;
-			// The seen-members record stays: a run still reading the replaced tree follows the module's object against
-			// what the node last saw, so its reads answer what the module and the run have made since, not the value
-			// the node was built with (#2287). What #1041 must drop (the node entry and the cycle record) still goes.
-			releaseModuleObjectNodes(raw, true);
+			releaseModuleObjectNodes(raw);
 			releaseFunctionRecords(raw);
 		}
 		pruneDeadLeafRefs(this);
 		pruneDeadFunctionNodes(this);
 	}
 
-	/**
 	/**
 	 * Replay one recorded operation onto the new copy's components (see {@link Slothlet#reloadOnto}).
 	 * @param {object} operation - The recorded operation.
@@ -4787,12 +4580,6 @@ class Slothlet {
 	 */
 	async #replayOperation(operation) {
 		if (operation.type === "add") {
-			// A delete that took a module's member off stands in the history before this add (see the api manager's
-			// `retireDeleted`), and its own replay has taken the rebuilt member off, so the add mounts where the
-			// delete left the spot empty and stands on its own, as the same steps give without the reload (#1711,
-			// #1851).
-			// Where the add took a member code had written or deleted, the rebuild's member is off before it runs (#1733).
-			await this.handlers.apiManager.takeOffForReplay(operation.emptyAt);
 			await this.handlers.apiManager.addApiComponent({
 				apiPath: operation.apiPath,
 				folderPath: operation.folderPath,
@@ -4805,12 +4592,6 @@ class Slothlet {
 				options: { ...(operation.options || {}), recordHistory: false },
 				versionConfig: operation.versionConfig || null
 			});
-		} else if (operation.type === "delete") {
-			// The replayed delete takes the member off the way the host's own delete left it — the node retired,
-			// the path's ownership entries kept, the delete noted (#1711, #1851). A delete of an ancestor takes
-			// the whole rebuilt subtree under it with it, so nothing beside a mount that went in later comes
-			// back either.
-			await this.handlers.apiManager.deletePathForReplay(operation.apiPath);
 		} else if (operation.type === "remove") {
 			// Route the replayed remove through the full removeApiComponent path so
 			// it performs the SAME cleanup a live remove does — api + boundApi tree,
@@ -5139,7 +4920,6 @@ class Slothlet {
 			// A restart mounts none of the modules added before it: a module added later under one of their ids is new.
 			this._moduleIncarnations = new Map();
 			this._retiredIncarnations = new Map();
-			this._removals = new Map();
 			// As the host too: the rebuild is framework work. A module's call that triggered the restart belongs to the
 			// instance it was made in, which is still this one, so without this the new copy would be built as that module
 			// — removed by the teardown above, and refused every read of the framework's own surface.
@@ -5636,10 +5416,6 @@ export async function slothlet(config) {
 	recordInstanceOwner(instance);
 	// Retain the config as passed, before anything reads it, so restart() can rebuild from it (#504).
 	instance._retainOriginalConfig(config);
-	// Whether this instance may close its api structure is read once, here, from the copy taken above and before anything
-	// awaits: a later change to the caller's options, a reload or a restart does not change it, and nothing a module can
-	// reach holds it. `transformConfig` validates the value later.
-	if (instance._originalConfig?.api?.mutations?.freeze === true) allowStructureClose(instance);
 	let api;
 	try {
 		api = await instance.load(config);
@@ -5725,8 +5501,8 @@ export default slothlet;
  *   Modes: `"merge"` (default), `"merge-replace"`, `"replace"`, `"skip"`, `"warn"`, `"error"`.
  *   Pass an object to use different strategies for the initial build vs. runtime `api.slothlet.api.add()` calls.
  * @property {boolean} [api.collision.override=false] - Must be `true` before `api.slothlet.api.add()` honors a per-call `collisionMode` / `mutateExisting` / `recordHistory`.
- * @property {object} [api.mutations={add:true,remove:true,reload:true,permissions:true,events:true,freeze:false}] - Enable or disable runtime mutation surfaces. `freeze: true` (experimental, off by default, read once when the instance is created) allows freezing, sealing and closing the api itself.
- *   Object with boolean keys: `add`, `remove`, `reload` (`api.slothlet.api.*`), `permissions` (`api.slothlet.permissions.*` rule changes), `events` (`api.slothlet.event.rules.*`) and `freeze` (the api's own structure), all default `true` except `freeze`.
+ * @property {object} [api.mutations={add:true,remove:true,reload:true,permissions:true,events:true}] - Enable or disable runtime mutation surfaces.
+ *   Object with boolean keys: `add`, `remove`, `reload` (`api.slothlet.api.*`), `permissions` (`api.slothlet.permissions.*` rule changes) and `events` (`api.slothlet.event.rules.*`), all default `true`.
  * @property {boolean|string|object} [hook=false] - Hook system configuration.
  *   - `false` — disabled (default).
  *   - `true` — enabled, all endpoints.
