@@ -3763,6 +3763,15 @@ export function MaterializeLayer(Base) {
 				for (let index = 0, list = mapEntriesToArray(changed); index < list.length; index++) {
 					const key = list[index][0];
 					const member = list[index][1];
+					// A lazy node answers a function's own `name` and `length` as the reloaded file's value holds them: the deletion of
+					// either is not carried onto the value the reload loaded, so the node lists what a fresh load lists.
+					if (
+						member === null &&
+						this.____slothlet.config?.mode === "lazy" &&
+						typeof impl === "function" &&
+						(key === "name" || key === "length")
+					)
+						continue;
 					// A deletion the fresh value does not carry is spent (#1427): the file dropped the member, so nothing
 					// keeps it gone any more, and a later version of the file that has the key brings it back, as the
 					// file's own member. One the fresh value still holds is kept gone: it is applied below, and the note
