@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T22:08:41-08:00 (1797833321)
+ *	@Last modified time: 2026-12-25T18:15:42-08:00 (1798251342)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -404,4 +404,52 @@ for (const { config, name } of CONFIGS) {
 			});
 		}
 	}
+}
+
+// #1902: the fault the reload-by-path rebuild caused, one row, asserting the answer next gives. The exported-`name`
+// case was checked against next and is wrong there too, so it is not this PR's fault and has no row here.
+for (const { config, name } of CONFIGS) {
+	describe(`a reload by path keeps what a lost function takes with it (#1902) - ${name}`, () => {
+		const instances = [];
+		const roots = [];
+
+		afterEach(async () => {
+			for (const instance of instances.splice(0)) await instance.shutdown();
+			for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+		});
+
+		/**
+		 * Build a root-shape instance over the files.
+		 * @param {Record<string, {esm?: string}|null>} files - The files.
+		 * @returns {Promise<{api: object, root: string}>} The instance and the files' folder.
+		 */
+		async function build(files) {
+			const root = makeTestTmpDirSync("reload-path-normal-load");
+			roots.push(root);
+			writeFiles(root, files);
+			const apiConfig = { ...config.api, mutations: { add: true, remove: true, reload: true } };
+			const api = await slothlet({ ...config, base: root, silent: true, api: apiConfig });
+			instances.push(api);
+			return { api, root };
+		}
+
+		it("reads a node rebuilt on an object shell as closed after a freeze, inside a run (B)", async () => {
+			const { api, root } = await build({
+				"d1/d2/d2.mjs": esm('export default function d2() { return 1; }\nexport function add() { return "a1"; }\n'),
+				"d1/d2/other.mjs": esm('export function o() { return "o"; }\n')
+			});
+			await api.d1;
+			await api.d1.d2;
+			await api.d1.d2.other.o();
+			writeFiles(root, { "d1/d2/d2.mjs": esm('export function add() { return "a2"; }\n') });
+			await api.slothlet.api.reload("d1.d2");
+			await api.d1.d2;
+			await api.d1.d2.other.o();
+			Object.freeze(api.d1.d2);
+			await api.slothlet.context.run.self({}, (view) => {
+				expect(Object.isExtensible(view.d1.d2)).toBe(false);
+				expect(Object.getOwnPropertyDescriptor(view.d1.d2, "add")?.configurable).toBe(false);
+			});
+		});
+	});
 }
