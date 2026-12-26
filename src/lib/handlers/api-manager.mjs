@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:03:52-08:00 (1798049032)
+ *	@Last modified time: 2026-12-25T17:35:53-08:00 (1798248953)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2460,6 +2460,36 @@ export class ApiManager extends ComponentBase {
 			const child = resolveWrapper(dataMemberOf(wrapper, key));
 			// Only nodes under the removed path: an alias stored there is another node, which stays (#625).
 			if (subtreeChildUnder(child, root)) this.#markRemovedSubtree(child, visited, root);
+		}
+	}
+
+	/**
+	 * Retire a node a removal took off the tree, and every node under it: each is invalid for good, counts as removed (see
+	 * {@link ApiManager#isRemovedCaller}), drops its value and members and counts as unloaded, so a reference held to any
+	 * of them answers alike whether the removal was by path or by module id. A node stored under it from another place (an
+	 * alias, whose own api path is another) is left whole (#625). Members are read by descriptor: no getter runs.
+	 * @param {object} wrapper - The node's wrapper.
+	 * @returns {void}
+	 * @private
+	 */
+	#retireNode(wrapper) {
+		wrapper.____slothletInternal.invalid = true;
+		this.#markRemovedSubtree(wrapper);
+		const root = `${wrapper.____slothletInternal.apiPath ?? ""}.`;
+		if (wrapper.____slothletInternal.impl !== undefined) {
+			wrapper.____slothletInternal.impl = null;
+			wrapper.____slothletInternal.adoptedCallableFrom = null;
+		}
+		const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
+		for (let ofIndex = 0; ofIndex < childKeys.length; ofIndex++) {
+			const child = resolveWrapper(dataMemberOf(wrapper, childKeys[ofIndex]));
+			// Taken off its parent first, so a member that leads back up is not walked again.
+			delete wrapper[childKeys[ofIndex]];
+			if (child && StringMethods.startsWith(String(child.____slothletInternal.apiPath ?? ""), root)) this.#retireNode(child);
+		}
+		if (wrapper.____slothletInternal.state) {
+			wrapper.____slothletInternal.state.materialized = false;
+			wrapper.____slothletInternal.state.inFlight = false;
 		}
 	}
 
