@@ -1914,10 +1914,12 @@ export function MaterializeLayer(Base) {
 					const take = (key, holder) => {
 						const held = Objects.getOwnPropertyDescriptor(holder, key);
 						// A data member from the wrapper or from the impl (an adopted child the impl still holds, #1519)
-						// is extracted when it fronts a node, so a cycle through it answers the node already built.
+						// is left as it is unless it points back at a node already being built, so a cycle through it
+						// answers the node already built and permission rules on other nodes still apply.
 						if ("value" in held) {
 							const child = resolveWrapper(held.value);
-							hold(key, child ? UnifiedWrapper._extractFullImpl(child, readMember, null, members, building) : held.value, held);
+							if (child && holder !== wrapper) hold(key, MapMethods.get(building, child) ?? held.value, held);
+							else hold(key, child ? UnifiedWrapper._extractFullImpl(child, readMember, null, members, building) : held.value, held);
 							return;
 						}
 						const read = readMember(wrapper, key);
