@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T12:39:43-08:00 (1798058383)
+ *	@Last modified time: 2026-12-26T01:43:17-08:00 (1798278197)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1046,6 +1046,10 @@ export class LiveContextManager {
 	 * @type {Array<object>|null}
 	 */
 	#runningMakers = null;
+	// Whether the job running is a callback Node runs that instance code registered (see the
+	// pinner's registration): it opens no run of the host's (#1979). Carried across the job's own
+	// `await`s through its promise records, as `makers` and `loose` are.
+	#runningHanded = false;
 
 	/**
 	 * Whether the flow whose promise reaction is running is one instance code nobody can name started (a load's or
@@ -1233,6 +1237,16 @@ export class LiveContextManager {
 				// synchronously is also that call's; one made in a reaction of a flow a call started is that flow's.
 				// Anything else (the host's own, with no call running) records no starter.
 				init(promise) {
+					// The record a promise is stamped with carries whether the job it is made in was handed on by
+					// instance code (see the pinner's registration): what that job opens is no run of the host's,
+					// and its own `await`s carry the mark the way they carry `makers` and `loose` (#1979).
+					const stampHeld = (stamped, record) => {
+						// Cloned, never mutated in place: some records are cached per store (a load's `__promiseRecord`),
+						// and a mark left on a cached record would outlive the job that carried it.
+						if (record !== null && typeof record === "object" && manager.#runningHanded && record.handed !== true)
+							record = { ...record, handed: true };
+						promiseFlow.stamp(stamped, record);
+					};
 					// Inside a resource scope whose code has read nothing yet, the scope is told now, as a read would tell it
 					// (see settleScope): the maker's own code keeps the pin, so its promise carries the maker's flow past an
 					// `await`; anyone else's code takes the pin back out, and its promise carries the flow the resource was
@@ -1291,7 +1305,7 @@ export class LiveContextManager {
 						// from the store's marker — a promise a module's code made in the run would otherwise share the
 						// host's standing (#1979). The record here says so for no store: a run a module opened is not the
 						// host's, and the hold to every module keeps applying to what its promises start.
-						promiseFlow.stamp(
+						stampHeld(
 							promise,
 							held !== undefined
 								? (held.__promiseRecord ??= { flow, starter: null, store: held, hostStarted: false })
@@ -1304,7 +1318,7 @@ export class LiveContextManager {
 					// Only a promise the host's own code makes carries the standing on: the code of a module's that called the
 					// host's code, and goes on in the scope once it has returned, runs as that module after its `await`.
 					if (host && manager.#hostCodeNow(hostFamily)) {
-						promiseFlow.stamp(promise, { flow, starter: null, store: held, generation: counted, host: true, family: hostFamily });
+						stampHeld(promise, { flow, starter: null, store: held, generation: counted, host: true, family: hostFamily });
 						return;
 					}
 					let starter = manager.#runningStarter;
@@ -1342,7 +1356,7 @@ export class LiveContextManager {
 					}
 					if (starter) {
 						const record = { flow, starter, store: held, generation: counted };
-						promiseFlow.stamp(promise, record);
+						stampHeld(promise, record);
 						// The record's starter is the call's record, whose wrapper leads back to the instance. The promise's
 						// own settled hook reduces the record to the flow once the promise settles, so a promise the engine
 						// keeps after that — the one a module was loaded with, in Node's load cache — carries the flow only.
@@ -1350,7 +1364,7 @@ export class LiveContextManager {
 						// The host's own flow, told apart from one code runs as no module in (a load's), whose work stays
 						// held to every module of the instance. A reaction of a promise whose record named makers keeps
 						// them: its flow is held to them past the run's end too, where no store carries it (#1979).
-						promiseFlow.stamp(
+						stampHeld(
 							promise,
 							manager.#runningMakers === null
 								? { flow, starter: null, hostStarted: true }
@@ -1365,7 +1379,7 @@ export class LiveContextManager {
 						// keeps the flow the host's, as it does outside a run. No record is shared by the run's promises,
 						// and none of them is stamped from the run's marker alone.
 						if (entryLoose || manager.#runningLoose) {
-							promiseFlow.stamp(promise, { flow, starter: null, store: held, loose: true });
+							stampHeld(promise, { flow, starter: null, store: held, loose: true });
 						} else {
 							let made;
 							try {
@@ -1376,7 +1390,7 @@ export class LiveContextManager {
 								made = { loose: true };
 							}
 							if (made !== null && made.loose === true) {
-								promiseFlow.stamp(promise, { flow, starter: null, store: held, loose: true });
+								stampHeld(promise, { flow, starter: null, store: held, loose: true });
 							} else {
 								let makers = made === null ? null : made.makers;
 								if (makers === null) makers = manager.#runningMakers === null ? null : copyList(manager.#runningMakers, 0);
@@ -1393,7 +1407,7 @@ export class LiveContextManager {
 								// while the flow runs), nothing says who did, and the flow stays held to every module as well as its
 								// makers.
 								const byHost = made !== null && made.cut !== true && (made.host === true || manager.#runningHostFlow);
-								promiseFlow.stamp(
+								stampHeld(
 									promise,
 									makers === null
 										? { flow, starter: null, store: held, hostStarted: byHost }
@@ -1402,13 +1416,18 @@ export class LiveContextManager {
 							}
 						}
 					} else
-						promiseFlow.stamp(
+						stampHeld(
 							promise,
 							held !== undefined
 								? (held.__promiseRecord ??= { flow, starter: null, store: held, hostStarted: held[HOST_RUN_STORE] === true })
 								: counted !== null
 									? { flow, starter: null, store: undefined, generation: counted }
-									: flow
+									: manager.#runningHanded
+										? // The job running is a callback Node runs that instance code registered (see the pinner's
+											// registration): the mark goes with the flow across the callback's own `await`s, as `makers`
+											// and `loose` do, and a bare flow carries no fields — the reaction's record does.
+											{ flow, starter: null, handed: true }
+										: flow
 						);
 				},
 				// Reactions run one at a time from the microtask queue, never inside one another.
@@ -1425,6 +1444,7 @@ export class LiveContextManager {
 						manager.#runningHostFlow = false;
 						manager.#runningMakers = null;
 						manager.#runningLoose = false;
+						manager.#runningHanded = false;
 						manager.#countingGeneration = null;
 						return;
 					}
@@ -1434,6 +1454,9 @@ export class LiveContextManager {
 							manager.#jobReopened[manager.#jobDepth - 1] = record.store;
 						manager.#activeID = manager.#flowIfOpen(record.flow);
 						manager.#runningStarter = record.starter;
+						// A reaction of a promise a handed-on job made is one of that job's: what it opens is no run
+						// of the host's, past the callback's own `await`s too (#1979).
+						manager.#runningHanded = record.handed === true;
 						// Code the host's own code ran in a resource's scope, carried on: the host's standing goes with it.
 						if (record.host === true) {
 							manager.#jobHost[manager.#jobDepth - 1] = manager.#enterHost();
@@ -1455,6 +1478,7 @@ export class LiveContextManager {
 						manager.#runningHostFlow = false;
 						manager.#runningMakers = null;
 						manager.#runningLoose = false;
+						manager.#runningHanded = false;
 						manager.#countingGeneration = null;
 					}
 				},
@@ -1465,6 +1489,7 @@ export class LiveContextManager {
 					manager.#runningHostFlow = false;
 					manager.#runningMakers = null;
 					manager.#runningLoose = false;
+					manager.#runningHanded = false;
 					if (manager.#jobDepth > 0) {
 						const host = manager.#jobHost[manager.#jobDepth - 1];
 						if (host !== null && host !== undefined) {
@@ -2822,12 +2847,34 @@ export class LiveContextManager {
 			// Registered by the host with nothing in flight: no identity to pin. Unattributable module code: not handed the
 			// host's standing either. Either way the callback still runs in the flow it was registered in, so it never
 			// sees the context of a run() / scope() flow open when it fires.
-			if (ambiguous || (!wrapper && !inFlight))
-				return mapList(listeners, (listener) =>
-					typeof listener === "function"
-						? carryFlow(ambiguous ? listener : setOffListener(listener, store.instanceID), store, !ambiguous)
-						: listener
-				);
+			if (ambiguous || (!wrapper && !inFlight)) {
+				// A callback Node runs that instance code registered opens no run of the host's (#1979): the
+				// stack says whose the registering code is while it is still running, and the mark travels with
+				// the job through its promise records. The host's own registrations read as none of the
+				// instance's and keep opening runs of the host's. Nothing is named and nobody's rules are
+				// carried: who the callback runs as stays as it was (#1809, #2309).
+				const handed =
+					!ambiguous && stackHoldsInstanceCode([{ family: this.#familyOf(store.instanceID), slothlet: store.slothlet ?? null, roots: [] }]);
+				return mapList(listeners, (listener) => {
+					if (typeof listener !== "function") return listener;
+					const inner = ambiguous ? listener : setOffListener(listener, store.instanceID);
+					if (!handed) return carryFlow(inner, store, !ambiguous);
+					return carryFlow(
+						function slothlet_handedListener(...args) {
+							const jobManager = liveContextManagerRef;
+							const previous = jobManager.#runningHanded;
+							jobManager.#runningHanded = true;
+							try {
+								return FunctionMethods.apply(inner, this, args);
+							} finally {
+								jobManager.#runningHanded = previous;
+							}
+						},
+						store,
+						!ambiguous
+					);
+				});
+			}
 			// A call one module's code made into another inside a run: what it pins is that call's alone, and the host's code
 			// does not keep it (#1524; see scopeSource).
 			const callOfAnother = !!store.parentInstanceID && store.currentWrapper === wrapper && !hostKeepsMadeIn(store);
@@ -3722,7 +3769,10 @@ export class LiveContextManager {
 	 * @internal
 	 */
 	hostOpensRun(parent) {
-		if (!parent.parentInstanceID || parent[INSTANCE_FLOW] === true) return true;
+		// A run opened outside every run is the host's, unless the job opening it is a callback Node runs that
+		// instance code registered (see the pinner's registration): a host function a module handed to a timer
+		// opens no run of the host's (#1979).
+		if (!parent.parentInstanceID || parent[INSTANCE_FLOW] === true) return !this.#runningHanded;
 		return parent[HOST_RUN_STORE] === true && (this.#runningHostFlow || hostStartedInRun(this.hostOpensRun));
 	}
 
