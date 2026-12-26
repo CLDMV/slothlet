@@ -901,10 +901,13 @@ function assertOwnedWriteAt(wrapper, parts, by = null) {
 	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597). Code no
 	// call of its own is running (above) is held to its makers and starter beside its writer as well: their rules have
 	// to allow the write, and the path is its writer's own to own, not theirs (#1979) — no rule of another module's
-	// makes a path that module's to write.
+	// makes a path that module's to write. The held writer's read is asked before the ownership rule answers its own
+	// check (there is no write without the read, on top of ownership, writes through a node or view a module holds
+	// included — docs/PERMISSIONS.md): a write the writer would be refused the read of is refused with
+	// PERMISSION_DENIED before the ownership rule says whose the path is.
 	for (let ofIndex = 0, ofList = concatLists([caller], identityCeilings(identity)); ofIndex < ofList.length; ofIndex++) {
 		const writer = ofList[ofIndex];
-		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, heldWrite && writer !== caller);
+		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, heldWrite && writer !== caller, heldWrite && writer === caller);
 	}
 	// A function another module handed over to run, which runs none of that module's code (a bound built-in), makes the
 	// write for that module too, which has to be allowed it.

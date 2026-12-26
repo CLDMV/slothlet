@@ -569,10 +569,13 @@ describe.each(COMBOS)(
 			return kept;
 		}
 
-		it("a module's write of another's node through the kept view is refused as not owned while the run's work is pending", async () => {
+		it("a module's write of another's node through the kept view is refused while the run's work is pending", async () => {
 			const kept = await keepView();
 			const starter = (await api.ga.outs()).d.sync;
-			expect(await codeOf(() => starter(kept, "cross", "kept"))).toBe("ERR:" + W);
+			// Live runtime: the write no call accounts for is judged by the writer's rules and the read — there is
+			// no write without the read, so the deny on `ga` refuses it with PERMISSION_DENIED. Async runtime: the
+			// write is a loose set by a writer that does not own the node.
+			expect(await codeOf(() => starter(kept, "cross", "kept"))).toBe("ERR:" + (runtime === "live" ? D : W));
 		});
 
 		it("a denied module's call through the kept view is refused while the run's work is pending", async () => {
@@ -581,10 +584,44 @@ describe.each(COMBOS)(
 			expect(await codeOf(() => starter(kept, "call", "kept"))).toBe("ERR:" + D);
 		});
 
-		it("a module's write of another's node through the kept view is refused as not owned after the run added a module", async () => {
+		it("a module's write of another's node through the kept view is refused after the run added a module", async () => {
 			const kept = await keepView(() => api.slothlet.api.add("ldk", path.join(LOADS, "ldk")));
 			const starter = (await api.ga.outs()).d.sync;
-			expect(await codeOf(() => starter(kept, "cross", "kept"))).toBe("ERR:" + W);
+			// The same hold as above: the deny answers on live, the loose set on async.
+			expect(await codeOf(() => starter(kept, "cross", "kept"))).toBe("ERR:" + (runtime === "live" ? D : W));
+		});
+
+		it("a write a write rule grants through the kept view lands while the run's work is pending", async () => {
+			// The write the deny refuses above, with a write rule granting `ga` the write: the grant answers the
+			// write, and with the read it grants the write lands — on the live runtime's held write as well, where
+			// the rules and the read alone are asked.
+			const granted = await slothlet({
+				base: BASE,
+				runtime,
+				mode,
+				silent: true,
+				permissions: {
+					mode: "on",
+					policy: "allow",
+					caller: { attribution },
+					rules: [
+						{ caller: "ga.**", target: "data.sec.**", effect: "deny" },
+						{ caller: "ga.**", target: "gb.**", effect: "deny" },
+						{ caller: "ga.**", target: "gb.**:write", effect: "allow" }
+					]
+				}
+			});
+			await granted.slothlet.api.add("ga", GA);
+			await granted.slothlet.api.add("gb", GB);
+			let kept = null;
+			await granted.slothlet.context.run.self({}, (v) => {
+				kept = v;
+				setTimeout(() => {}, 60);
+				return "ran";
+			});
+			const starter = (await granted.ga.outs()).d.sync;
+			expect(await codeOf(() => starter(kept, "cross", "kept"))).toBe(1);
+			await granted.slothlet.shutdown();
 		});
 
 		it("a denied module's write to its own node through the kept view lands while the run's work is pending", async () => {
