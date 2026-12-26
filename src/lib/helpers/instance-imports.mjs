@@ -64,7 +64,6 @@
  */
 
 import { commonJSExportNames } from "./cjs-export-names.mjs";
-import { makeScriptTable, mayOverrideScope } from "#helpers/script-source";
 import {
 	appendList,
 	ArrayBuffer,
@@ -479,20 +478,6 @@ const SCOPE_CURRENT = new Map();
  * @private
  */
 const SCOPE_RETIRED = new Map();
-
-/**
- * The replaced versions of each script key that still hold their text, oldest first (see {@link retireScopeText}).
- * @type {Map<string, Array<{body: object, state: object}>>}
- * @private
- */
-const SCOPE_KEPT = new Map();
-
-/**
- * The versions whose module is being loaded, by file path: its exports are noted once the require returns.
- * @type {Map<string, {body: object, state: object}>}
- * @private
- */
-const SCOPE_PENDING = new Map();
 
 /**
  * The random values the sources of one scope are sealed with, by instance ID and then by script key, mount and kind (see
@@ -1211,12 +1196,6 @@ const HOST = (() => {
  * @type {object|null}
  * @private
  */
-const IS_PROXY = (() => {
-	const util = typeof Processes.getBuiltinModule === "function" ? Processes.getBuiltinModule("node:util") : null;
-	const isProxy = util?.types?.isProxy;
-	return (value) => isProxy !== undefined && isProxy(value);
-})();
-
 const NODE_MODULE = typeof Processes.getBuiltinModule === "function" ? Processes.getBuiltinModule("node:module") : null;
 
 /**
@@ -3951,11 +3930,6 @@ function scopeRequire(filePath, instanceID, { fresh = false, importer = null, mo
 		for (let ofIndex = 0, ofList = concatLists(filterList(Objects.keys(cache), owned), served); ofIndex < ofList.length; ofIndex++) {
 			const file = ofList[ofIndex];
 			if (!(file in cache)) continue;
-			const loaded = MapMethods.get(SCOPE_PENDING, file);
-			if (loaded !== undefined) {
-				loaded.state.exports = cache[file].exports;
-				MapMethods.delete(SCOPE_PENDING, file);
-			}
 			if (keep(file)) MapMethods.set(scope, file, cache[file]);
 			delete cache[file];
 		}
@@ -4940,22 +4914,16 @@ function internScopeText(key, text) {
 		if (version !== undefined) {
 			// The file went back to this content: the version is the newest again.
 			MapMethods.delete(MapMethods.get(SCOPE_RETIRED, key), hash);
-			const kept = MapMethods.get(SCOPE_KEPT, key);
-			if (kept !== undefined && ArrayMethods.includes(kept, version)) listSplice(kept, ArrayMethods.indexOf(kept, version), 1);
 			version.state.text = text;
-			version.state.table = null;
 		}
 	}
 	if (version === undefined) {
-		const state = { text, table: null, exports: undefined };
+		const state = { text };
 		version = {
 			state,
 			body: Objects.freeze({
 				get text() {
 					return state.text;
-				},
-				get table() {
-					return state.table;
 				}
 			})
 		};
@@ -4965,10 +4933,9 @@ function internScopeText(key, text) {
 }
 
 /**
- * Let a version's text go, a different text having replaced it: the table frame placement reads a script by is made from
- * the text and what that version of the module exported, and the two are dropped. A version that may define a
- * `runInAsyncScope` or `bind` member keeps its text, which is how such a member is told; of those the newest
- * {@link SCRIPTS_PER_KEY} of a file do.
+ * A version's text having replaced it by another: the replaced version is kept whole, its text with it, recorded by the
+ * hash of the text it was. A file that goes back to an earlier content is answered by its version again (see
+ * {@link internScopeText}).
  * @param {string} key - The script key.
  * @param {{body: object, state: object}} version - The version replaced.
  * @returns {void}
@@ -4979,16 +4946,6 @@ function retireScopeText(key, version) {
 	let retired = MapMethods.get(SCOPE_RETIRED, key);
 	if (retired === undefined) MapMethods.set(SCOPE_RETIRED, key, (retired = new Map()));
 	MapMethods.set(retired, HOST.sha256(state.text), version);
-	const drop = (gone) => {
-		gone.state.table = makeScriptTable(gone.state.text, gone.state.exports, { hash: HOST.sha256, isProxy: IS_PROXY });
-		gone.state.text = null;
-		gone.state.exports = undefined;
-	};
-	if (!mayOverrideScope(state.text)) return drop(version);
-	let kept = MapMethods.get(SCOPE_KEPT, key);
-	if (kept === undefined) MapMethods.set(SCOPE_KEPT, key, (kept = []));
-	listPush(kept, version);
-	if (kept.length > SCRIPTS_PER_KEY) drop(listSplice(kept, 0, 1)[0]);
 }
 
 /**
@@ -5028,7 +4985,6 @@ function recordLoadedSource(url, result, helper = false, scope = null) {
 			helper,
 			body: version.body
 		});
-		if (NODE !== null) MapMethods.set(SCOPE_PENDING, NODE.url.fileURLToPath(splitQuery(url)[0]), version);
 		let hashes = MapMethods.get(SCOPED_BY_KEY, key);
 		if (hashes === undefined) MapMethods.set(SCOPED_BY_KEY, key, (hashes = new Set()));
 		SetMethods.add(hashes, hash);

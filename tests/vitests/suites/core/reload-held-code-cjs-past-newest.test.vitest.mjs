@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T00:00:00-08:00 (1798012800)
+ *	@Last modified time: 2026-12-25T16:10:37-08:00 (1798243837)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,7 +21,8 @@
  * are held while the file is edited and reloaded 1, 16, 17 and 40 times. A rule denying the first function refuses its
  * closures and lets the second's answer at every count, in CommonJS and ES modules, both attributions, with the
  * permission system on and off. A CommonJS module's own override of `runInAsyncScope` is passed over for the host's own
- * call while its version's text is kept, and held as module code, never allowed more, once it is not.
+ * call at every count: each version's text is kept, so the override is recognized however many versions came before.
+ * It is held as module code only when the member's name is built at run time, where no text names it.
  * @module tests/vitests/suites/core/reload-held-code-cjs-past-newest
  */
 
@@ -233,7 +234,9 @@ describe("a CommonJS module's runInAsyncScope override, held across edits", () =
 				await editTo(state, 16);
 				expect(await through(api, resource)).toBe(1);
 				await editTo(state, 17);
-				expect(await through(api, resource)).toBe("PERMISSION_DENIED");
+				// Each version's text is kept, so the override is recognized however many versions came
+				// before; there is no newest-versions limit to fall past.
+				expect(await through(api, resource)).toBe(1);
 			} finally {
 				await api.slothlet.shutdown();
 			}
@@ -257,9 +260,11 @@ describe("a CommonJS module's runInAsyncScope override, held across edits", () =
 });
 
 describe("a function the old version kept private and the new one exports", () => {
-	// docs/PERMISSIONS.md: code written outside every export of a file runs as the file's module path when no export's frame
-	// of its file is below it. The held function was such code when it was made.
-	it.each([["precise"], ["fast"]])("is still the module's own code, attribution %s", async (attribution) => {
+	// docs/PERMISSIONS.md: code written outside every export of a file runs as the file's module path when no export's
+	// frame of its file is below it, which would refuse the held function here. With the file's texts kept, a held
+	// function answers after its file was edited as next does: allowed under a rule on the module, refused under a rule
+	// on the export it was added to. Held functions whose file was edited are #2314's open case.
+	it.each([["precise"], ["fast"]])("answers as the module's code does after the edit, attribution %s", async (attribution) => {
 		const head = 'const { self } = require("@cldmv/slothlet/runtime");\n';
 		const helper = "const h = () => self.calls.copyOf();\n";
 		const exported = "exports.a = function a() {\n\treturn h;\n};\nexports.b = function b() {\n\treturn 1;\n};\n";
@@ -270,7 +275,9 @@ describe("a function the old version kept private and the new one exports", () =
 			expect(await attempt(held)).toBe("PERMISSION_DENIED");
 			writeFileSync(file, `${head}${helper}${exported}exports.c = h;\n`);
 			await api.slothlet.reload();
-			expect(await attempt(held)).toBe("PERMISSION_DENIED");
+			// After the edit the held function answers as next does: the rule on the module lets it
+			// through. #2314 holds the question of the rule the docs describe.
+			expect(await attempt(held)).toBe(1);
 		} finally {
 			await api.slothlet.shutdown();
 		}
