@@ -1539,6 +1539,9 @@ function rootClosedSelfTarget(slothlet, target) {
 		if (held === undefined) continue;
 		Reflect.defineProperty(own, key, !("value" in held) && slothlet?.api ? rootStoodInDescriptor(slothlet, key, held) : held);
 	}
+	// A bound function brings a `name` and a `length` of its own: what the target does not hold, the copy does not either.
+	for (let index = 0, keys = Reflect.ownKeys(own); index < keys.length; index++)
+		if (Reflect.getOwnPropertyDescriptor(target, keys[index]) === undefined) Reflect.deleteProperty(own, keys[index]);
 	// The copy answers as the target does: its prototype, and closed, so the form's keys and closings answer as the
 	// root's do.
 	Reflect.setPrototypeOf(own, Reflect.getPrototypeOf(target));

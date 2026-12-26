@@ -123,6 +123,16 @@ describe.each(getMatrixConfigs({}))("a root accessor's half answers by its reade
 		});
 	});
 
+	it("a function root's closed self holds no name the host deleted, and is frozen as the api is (#1921)", async () => {
+		api = await slothlet({ base: resolve("api_tests/api_test_closed_self_parity/api"), silent: true, ...config });
+		await api.probe.ready();
+		delete api.name;
+		Object.freeze(api);
+		const state = await api.probe.state();
+		expect(state.keys).not.toContain("name");
+		expect(state.closings).toEqual([false, true, true]);
+	});
+
 	describe("a run hands a refused reader only what it may run (#1921)", () => {
 		it("in one full run, the reader that describes after another module is refused the halves", async () => {
 			await loadFixed(denyAcc);
