@@ -4755,7 +4755,13 @@ export class ApiManager extends ComponentBase {
 		// the default "merge" recorded it as a merge loser wherever another module's function already sat
 		// (#524). Restored if the add is abandoned.
 		const priorPlacementMode = this.slothlet.handlers.ownership.setPlacementMode(moduleID, effectivePath, collisionMode);
-		const restorePlacementMode = () => this.slothlet.handlers.ownership.setPlacementMode(moduleID, effectivePath, priorPlacementMode);
+		// The mount takes its placement number here, as the add starts (#1464): what it pushes later, a lazy folder's load
+		// included, is not newer than a value written meanwhile.
+		const priorMountNumber = this.slothlet.handlers.ownership.takeMountNumber(moduleID, effectivePath);
+		const restorePlacementMode = () => {
+			this.slothlet.handlers.ownership.setPlacementMode(moduleID, effectivePath, priorPlacementMode);
+			this.slothlet.handlers.ownership.restoreMountNumber(moduleID, effectivePath, priorMountNumber);
+		};
 		// Revert whatever speculative ownership/raw state this candidate build has created for
 		// moduleID so far. Unlike the skip/warn cleanup calls elsewhere in this function (which walk
 		// a concrete apiToMerge value), this is also the recovery path for buildAPI()/setValueAtPath()
