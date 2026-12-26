@@ -1607,8 +1607,13 @@ export class OwnershipManager extends ComponentBase {
 		// A merge-replace that brings no function leaves the one held where it is; its members join it (O09).
 		if (collisionMode === "merge-replace") return isCallableValue(held) && isPlainContainer(value);
 		if (collisionMode !== "merge") return false;
-		if (isLeafValue(held) || isCallableValue(held)) return true;
-		if (typeof held !== "object" || held === null || calls || typeof value === "function") return false;
+		// What the held node answers is what a merge must not displace: an entry can record the node
+		// itself for a value it holds (a primitive, or a file's null or undefined), so the leaf and
+		// callable judgement reads the node's impl, not the wrapper (#1772).
+		const heldNode = resolveWrapper(held);
+		const heldValue = heldNode !== null && heldNode.___holdsValue() ? heldNode.____slothletInternal.impl : held;
+		if (isLeafValue(heldValue) || isCallableValue(heldValue)) return true;
+		if (typeof heldValue !== "object" || heldValue === null || calls || typeof value === "function") return false;
 		// A container: a primitive loses to it; another container joins it, unless only the base load is there.
 		// The one exception at a mount: the later mount IS the current owner of what it added there, as on
 		// next — the clause never takes a container the mount brought, at its endpoint or under it, away
