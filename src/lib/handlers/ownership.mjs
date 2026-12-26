@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:26:43-08:00 (1798252003)
+ *	@Last modified time: 2026-12-25T18:55:54-08:00 (1798253754)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1639,8 +1639,11 @@ export class OwnershipManager extends ComponentBase {
 		// is walked for its descriptor too: a removal must take back an accessor the module placed there,
 		// whatever key it sits under (#2186). The pass reads descriptors only, so it runs no member, and
 		// a data member outside the enumerable keys stays unregistered, as its reads are the walk's to take
-		// through the keys above.
-		if (inner !== null) {
+		// through the keys above. Only what the composition places is recorded: a merge and a merge-replace
+		// carry only the value's enumerable string keys (#2193), so under them the members outside them are
+		// recorded by nobody — a record naming an owner whose member is nowhere is what a reload answers
+		// through (#2186). A replace places every member the value holds.
+		if (inner !== null && collisionMode === "replace") {
 			const impl = inner.____slothletInternal?.impl;
 			const holders =
 				impl !== null && (typeof impl === "object" || typeof impl === "function") && !util.types.isProxy(impl) ? [inner, impl] : [inner];
