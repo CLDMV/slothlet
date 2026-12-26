@@ -165,3 +165,50 @@ export async function routes(shape) {
 		await at("readAfter", () => reference?.secret)
 	]);
 }
+
+/**
+ * Read the members of whatever is mounted at `syn.x`.
+ * @param {"array"|"fn"|"plain"|"inst"} shape - Which shape is mounted.
+ * @returns {string} The members read, as JSON, `"absent"` with nothing mounted, or how the read threw.
+ */
+export function members(shape) {
+	try {
+		const x = self.syn?.x;
+		if (x === undefined) return "absent";
+		return JSON.stringify(shape === "array" ? [x[0], x[1]?.v, x[2]?.[0]] : [x.k, x.n, x.inner?.v]);
+	} catch (error) {
+		return `throw: ${error?.code ?? error?.constructor?.name ?? String(error)}`;
+	}
+}
+
+/**
+ * Write one top-level and one nested member of whatever is mounted at `syn.x`.
+ * @param {"array"|"fn"|"plain"|"inst"} shape - Which shape is mounted.
+ * @returns {void}
+ */
+export function write(shape) {
+	const x = self.syn.x;
+	if (shape === "array") {
+		x[0] = "RUNTOP";
+		x[1].v = "RUN";
+	} else {
+		x.k = "RUNTOP";
+		x.inner.v = "RUN";
+	}
+}
+
+/**
+ * Open a run from this module and read the members at its start and again once `between` has settled.
+ * @param {"array"|"fn"|"plain"|"inst"} shape - Which shape is mounted.
+ * @param {Function} between - Resolves once the host has made its change.
+ * @param {boolean} [writes=false] - Whether the run writes to the members before the second read.
+ * @returns {Promise<{before: string, after: string}>} The two reads.
+ */
+export async function held(shape, between, writes = false) {
+	return self.slothlet.context.run({}, async () => {
+		const before = members(shape);
+		await between();
+		if (writes) write(shape);
+		return { before, after: members(shape) };
+	});
+}
