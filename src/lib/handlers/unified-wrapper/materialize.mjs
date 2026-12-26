@@ -2226,6 +2226,13 @@ export function MaterializeLayer(Base) {
 					return;
 				}
 
+				// A removed node starts no load: its path is gone, and whatever stands there later is another
+				// node (#1452). The node stays unloaded, so a read through it answers the absent-member form
+				// a removed eager node answers.
+				if (this.____slothletInternal.removed === true) {
+					return;
+				}
+
 				// If materialization is already in progress, return the existing promise
 				// This allows multiple callers to await the same materialization without polling
 				if (this.____slothletInternal.materializationPromise) {
