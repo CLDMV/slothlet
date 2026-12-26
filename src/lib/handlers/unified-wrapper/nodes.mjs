@@ -646,10 +646,19 @@ function moduleObjectFor(wrapper, value, asMember, filePath = wrapper.____slothl
 	if (prototype !== null && prototype !== Objects.prototype) return null;
 	const ownership = wrapper.____slothlet?.handlers?.ownership;
 	if (!ownership || !filePath) return null;
-	if (ownership.resolveExportPath(filePath, root) || (asMember && !ownership.resolveMemberExportPaths(filePath, root))) {
+	// An inline add (`api.add(path, { exports })`) is built under the `synthetic:` sentinel: what the host passed is no
+	// file's export, under a name or as the default one (#1951), so only a member read off its parent is a module's
+	// object. An object the node is built from directly is recorded for the cycle checks alone, which say nothing about
+	// writes, so a reference back to it is its node and what a run reads of the node is taken from the node.
+	const inline = typeof filePath === "string" && StringMethods.startsWith(filePath, "synthetic:");
+	const own = inline
+		? asMember
+		: ownership.resolveExportPath(filePath, root) || (asMember && !ownership.resolveMemberExportPaths(filePath, root));
+	if (own) {
 		registerModuleObject(wrapper, root);
 		return root;
 	}
+	if (inline) recordObjectCycleNode(wrapper, root, true);
 	return null;
 }
 
@@ -690,13 +699,15 @@ function releaseCycleNodeRecord(wrapper) {
  * and says nothing about writes (#746).
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
  * @param {*} value - The value the node is built from.
+ * @param {boolean} [plain=false] - Record a plain object too: one the host passed to an inline add, which no
+ *   module-object record answers for (#1951).
  * @returns {object|null} The object recorded, or null when `value` is no object a node can front.
  * @private
  *
  * @example
  * const root = recordObjectCycleNode(wrapper, value);
  */
-function recordObjectCycleNode(wrapper, value) {
+function recordObjectCycleNode(wrapper, value, plain = false) {
 	// The node fronts one object at a time: whatever it recorded before goes here, so a reload that gives the node a
 	// new value does not leave its record under the old object — which the ESM loader keeps for as long as the
 	// process runs — holding the node (#1375, the way {@link moduleObjectFor} releases #1041's records).
@@ -713,7 +724,7 @@ function recordObjectCycleNode(wrapper, value) {
 	// object no module owns, which an instance's self-reference and an array's need. A plain object's node answers
 	// the way it did before the record existed — the module-object records and the walk decide for it — so a plain
 	// object keeps no record and its member reads stay views at the paths they were read at.
-	if (!isClassInstance(root) && !Arrays.isArray(root)) return null;
+	if (!plain && !isClassInstance(root) && !Arrays.isArray(root)) return null;
 	// The record holds a set of the nodes the object was built into (see {@link OBJECT_CYCLE_NODES}): the same
 	// instance two files or mounts share is fronted by one node each, and a read under one of their paths answers
 	// that one (#1375).
@@ -1734,17 +1745,19 @@ function objectNodeInCycle(wrapper, member, walkUp) {
 	const path = String(wrapper.____slothletInternal.apiPath ?? "");
 	const nodes = moduleObjectNodesOf(wrapper.____slothlet, false);
 	let owner = nodes === undefined ? undefined : WeakMapMethods.get(nodes, member);
-	// The object no module owns — an instance of a class (#1375): the nodes it fronts are the ones the cycle record
-	// holds, and the answer is the node at the path asked — the same path, or the nearest ancestor's, since the same
-	// instance two files or mounts share is fronted by one node each and a read under one of their paths answers
-	// that one. An instance only: a plain object's node answers through the module-object records above, the way it
-	// did before the record existed, and a member read of it stays a view held to the path it was read at, so a
-	// write through it is checked at that path. An array joins the instance (#2072): the array a node fronts is never
-	// copied, so a member of it that is the array itself is the node — a new node below would open another level on
-	// every read, and no read, print or copy of the array would finish.
-	if (owner === undefined && (isClassInstance(member) || Arrays.isArray(member))) {
+	// The object no module owns — an instance of a class (#1375), or an object an inline add was given (#1951): the
+	// nodes it fronts are the ones the cycle record holds, and the answer is the node at the path asked — the same
+	// path, or the nearest ancestor's, since the same object two files or mounts share is fronted by one node each and
+	// a read under one of their paths answers that one. No other plain object has a cycle record: its node answers
+	// through the module-object records above, the way it did before the record existed, and a member read of it stays
+	// a view held to the path it was read at, so a write through it is checked at that path. An array joins the
+	// instance (#2072): the array a node fronts is never copied, so a member of it that is the array itself is the
+	// node — a new node below would open another level on every read, and no read, print or copy of the array would
+	// finish.
+	if (owner === undefined && member !== null && typeof member === "object") {
 		const internal = wrapper.____slothletInternal;
-		if (member === internal.impl || member === layerUnderlying(internal.impl)) return wrapper;
+		if ((isClassInstance(member) || Arrays.isArray(member)) && (member === internal.impl || member === layerUnderlying(internal.impl)))
+			return wrapper;
 		let key = member;
 		for (let depth = 0; depth < 8; depth++) {
 			const source =
