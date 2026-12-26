@@ -2030,6 +2030,8 @@ class Slothlet {
 				endpoint: ".",
 				moduleID: baseModuleId,
 				api: this.api, // Store complete API with builtins
+				// `api` is the live root, which writes and adds change: the keys the base's build made are kept beside it.
+				builtKeys: Objects.keys(this.api),
 				folderPath: this.config.base,
 				mode: this.config.mode,
 				sanitizeOptions: this.config.sanitize || {},
@@ -3818,6 +3820,7 @@ class Slothlet {
 				endpoint: ".",
 				moduleID: baseModuleId,
 				api: this.api,
+				builtKeys: Objects.keys(this.api),
 				folderPath: this.config.base,
 				mode: this.config.mode,
 				sanitizeOptions: this.config.sanitize || {},

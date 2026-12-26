@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-25T18:13:48-08:00 (1798251228)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,7 +33,7 @@ import {
 	holdMember
 } from "#helpers/composition";
 import { ownThen } from "#helpers/promise-context";
-import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
+import { isFrameworkName, isFrameworkReservedKey, memberKeys } from "#helpers/reserved-keys";
 import {
 	ArrayMethods,
 	Arrays,
@@ -2633,6 +2633,24 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
+			 * Note a member the node's own build put on it as the value it is (no node of its own). Adoption takes it off the
+			 * impl, so this is the record that the build held it.
+			 * @private
+			 */
+			___noteBuiltMember(key, value) {
+				MapMethods.set((this.____slothletInternal.builtMembers ??= new Map()), key, value);
+			}
+
+			/**
+			 * Whether the value a node holds at a key is the one its own build put there.
+			 * @private
+			 */
+			___builtMember(key, value) {
+				const built = this.____slothletInternal.builtMembers;
+				return built != null && MapMethods.has(built, key) && Objects.is(MapMethods.get(built, key), value);
+			}
+
+			/**
 			 * Whether what a node holds at a key is a runtime write the reload keeps, by the records the capture reads.
 			 * @private
 			 */
@@ -3539,6 +3557,7 @@ export function MaterializeLayer(Base) {
 							enumerable: descriptor.enumerable,
 							configurable: true
 						});
+						this.___noteBuiltMember(key, value);
 						// A function's impl keeps its members (keepImplProperties), as above; no test stores a builtin member of a
 						// function this way.
 						/* v8 ignore else */
@@ -3563,6 +3582,7 @@ export function MaterializeLayer(Base) {
 							enumerable: descriptor.enumerable,
 							configurable: true
 						});
+						this.___noteBuiltMember(key, value);
 						// A layer's hold keeps an adopted member: the hold is what the layer answers itself and what a
 						// later merge composes from, and taking the member out of it — a named export beside a Proxy
 						// default is not on the value under the layer — would leave the key forwarding to that value,
@@ -3601,9 +3621,9 @@ export function MaterializeLayer(Base) {
 				if (reload) {
 					// Dropped: a member the fresh value does not have and nothing wrote at runtime.
 					const written = [];
-					for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
+					for (let ofIndex = 0, ofList = memberKeys(this); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
-						if (isFrameworkReservedKey(key) || SetMethods.has(observedKeys, key)) continue;
+						if (SetMethods.has(observedKeys, key)) continue;
 						if (this.___holdsRuntimeWrite(key)) {
 							listPush(written, key);
 							// The file has no member there now, which is the state a later write is compared with

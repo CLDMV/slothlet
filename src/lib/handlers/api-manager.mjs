@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:52:13-08:00 (1798253533)
+ *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -49,7 +49,7 @@ import {
 	internals as unifiedWrapperInternals
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
-import { dataMemberOf, isFrameworkName } from "#helpers/reserved-keys";
+import { dataMemberOf, isFrameworkName, memberKeys } from "#helpers/reserved-keys";
 import { builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
@@ -5020,16 +5020,9 @@ export class ApiManager extends ComponentBase {
 						// folder as members: the mount holds it under `default` beside them, as the same folder in the base
 						// does (#1053).
 						const dupImpl = dupWrapper?.____slothletInternal?.impl;
-						const dupIsPrimitive =
-							dupImpl === null || (typeof dupImpl !== "object" && typeof dupImpl !== "function" && dupImpl !== undefined);
-						if (dupIsPrimitive && dupHasSiblings) {
-							const held = { default: dupImpl };
-							for (let ofIndex = 0, ofList = Objects.keys(apiToMerge); ofIndex < ofList.length; ofIndex++) {
-								const k = ofList[ofIndex];
-								if (k !== lastPart) held[k] = apiToMerge[k];
-							}
-							apiToMerge = held;
-						} else if (dupChildKeys.length === 0 || !dupHasSiblings) {
+						if (this.#isPrimitiveEntry(dupImpl) && dupHasSiblings) {
+							apiToMerge = this.#primitiveMount(dupImpl, apiToMerge, lastPart);
+						} else if (this.#mountsSelfNamed(dupWrapper, dupHasSiblings)) {
 							// The duplicate value is a leaf with nothing to hoist (e.g. a single self-named
 							// exported function) — it already IS what belongs at the mount path. Rebuilding it
 							// as a fresh plain object below would silently drop its callable nature and impl
@@ -7015,6 +7008,8 @@ export class ApiManager extends ComponentBase {
 		cacheManager.set(moduleID, {
 			...oldEntry,
 			api: inlineAtRoot ? freshMounted : freshApi,
+			// The rebuild is its own record of what it made.
+			builtKeys: undefined,
 			timestamp: this.clock.now()
 		});
 
@@ -7032,6 +7027,7 @@ export class ApiManager extends ComponentBase {
 		await this._restoreApiTree(freshMounted, oldEntry.endpoint, moduleID, oldEntry.collisionMode, forceReplace, {
 			reloadGroup: cycle,
 			previousApi: inlineAtRoot ? oldEntry.api : mounted(oldEntry.api),
+			previousKeys: oldEntry.builtKeys ?? null,
 			ownershipBefore,
 			placement
 		});
@@ -7825,31 +7821,36 @@ export class ApiManager extends ComponentBase {
 		// No fresh api means no api keys to tell custom members apart from.
 		const freshKeys = setFrom(freshApi ? Objects.keys(freshApi) : []);
 
-		// Get all enumerable own properties on the wrapper that are user-accessible.
-		// Use the single authoritative framework key list from ComponentBase — only skip
-		// known slothlet internals, never blanket-filter by underscore prefix.
-		const ownKeys = filterList(Objects.keys(wrapper), (k) => !SetMethods.has(ComponentBase.INTERNAL_KEYS, k));
-
-		for (let ofIndex = 0, ofList = ownKeys; ofIndex < ofList.length; ofIndex++) {
+		// Every member on the wrapper, the framework's own left out (see `memberKeys`).
+		const carry = (key, described) => {
+			let carried = WeakMapMethods.get(COLLECTED_ACCESSORS, customProps);
+			if (!carried) WeakMapMethods.set(COLLECTED_ACCESSORS, customProps, (carried = new Map()));
+			MapMethods.set(carried, key, described);
+		};
+		for (let ofIndex = 0, ofList = memberKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
 			try {
 				// An accessor member is the module's own, and is never read here: reading it runs module code.
 				const described = Objects.getOwnPropertyDescriptor(wrapper, key);
-				if (described !== undefined && !("value" in described)) {
+				if (described === undefined) continue;
+				// An enumerable string key is restored by assignment; a hidden or symbol-keyed member, and an
+				// accessor, by its descriptor.
+				const plain = typeof key === "string" && described.enumerable;
+				const provided =
+					SetMethods.has(freshKeys, key) || (!plain && !!freshApi && Reflect.getOwnPropertyDescriptor(freshApi, key) !== undefined);
+				if (!("value" in described)) {
 					// A member the reload's fresh content does not provide survives only through this carry,
 					// so its accessor must survive with it (#2138): the descriptor is taken without a read and
 					// the restore puts it back as an accessor. One the fresh content provides is left to that
 					// content's own adoption, as before — and so is one the reloading module itself
 					// contributed: its previous build at this node is the exact record of that, and the
-					// accessor goes with the module's new file (see `#accessorWasOurs`).
-					if (!SetMethods.has(freshKeys, key) && !(carryAccessors && this.#accessorWasOurs(previousHolder, key, described))) {
-						let carried = WeakMapMethods.get(COLLECTED_ACCESSORS, customProps);
-						if (!carried) WeakMapMethods.set(COLLECTED_ACCESSORS, customProps, (carried = new Map()));
-						MapMethods.set(carried, key, described);
-					}
+					// accessor goes with the module's new file (see `#accessorWasOurs`). An enumerable one is
+					// collected either way for a caller that reads only the collected keys.
+					if (!provided && !(carryAccessors && this.#accessorWasOurs(previousHolder, key, described)) && (carryAccessors || plain))
+						carry(key, described);
 					continue;
 				}
-				// Read value from wrapper
+				// Read value from the descriptor's holder
 				const val = wrapper[key];
 
 				// Skip wrapper-type values (API-built, not user-set custom props) — but NOT a
@@ -7860,50 +7861,15 @@ export class ApiManager extends ComponentBase {
 					if (!resolveWrapper(val).____slothletInternal?.userAssigned) continue;
 				}
 
-				// At this point, val is NOT a wrapper - it's either a user-set custom property
-				// or a user-overridden API key with a plain value
-				if (!SetMethods.has(freshKeys, key)) {
-					// A plain member the reloading module's own previous build held is the file's to decide,
-					// not the carry's: the reload answers each member against the fresh value, so one the
-					// fresh value no longer has goes as the file's rules say (#1427). The carry keeps only
-					// what no module of this reload contributed — a runtime write or another module's member.
-					if (this.#plainWasOurs(previousHolder, key)) continue;
-					// Key is NOT in fresh API - purely custom property
-					customProps[key] = val;
-				} else {
-					// Key IS in fresh API but value is plain (no __wrapper)
-					// User explicitly overwrote it with a plain value - preserve it.
-					customProps[key] = val;
-				}
+				// A member the reloading module's own build put there is the file's to decide, not the carry's:
+				// the reload answers each member against the fresh value, so one the fresh value no longer has
+				// goes, and one it has takes the fresh value (#1427). A runtime write is not the build's value,
+				// and the carry keeps it, as it keeps another module's member.
+				if (this.#plainWasOurs(previousHolder, key, val)) continue;
+				if (plain) customProps[key] = val;
+				else if (!provided) carry(key, described);
 			} catch {
 				// Skip properties that throw on access
-			}
-		}
-
-		// The walk above lists enumerable string keys only, so an accessor the host defined on the node
-		// with a non-enumerable or symbol key is invisible to it — and would be dropped by a reload like
-		// any other member the fresh content does not provide. Carry it the same way (#2138); merge-added
-		// ones never reach the node at all and are #2193's, not this walk's.
-		if (carryAccessors) {
-			for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
-				const key = ofList[ofIndex];
-				if (
-					typeof key === "string" &&
-					(SetMethods.has(freshKeys, key) || SetMethods.has(ComponentBase.INTERNAL_KEYS, key) || isFrameworkReservedKey(key))
-				)
-					continue;
-				try {
-					const described = Reflect.getOwnPropertyDescriptor(wrapper, key);
-					if (described === undefined || "value" in described) continue;
-					// The fresh content provides the member (by any key shape): its own adoption owns it.
-					if (freshApi && Reflect.getOwnPropertyDescriptor(freshApi, key) !== undefined) continue;
-					if (this.#accessorWasOurs(previousHolder, key, described)) continue;
-					let carried = WeakMapMethods.get(COLLECTED_ACCESSORS, customProps);
-					if (!carried) WeakMapMethods.set(COLLECTED_ACCESSORS, customProps, (carried = new Map()));
-					MapMethods.set(carried, key, described);
-				} catch {
-					// Skip properties that throw on access
-				}
 			}
 		}
 
@@ -7961,19 +7927,21 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether a plain member on a node being reloaded is the reloading module's own, read from its
-	 * previous build at that node (`previousHolder`): the build's descriptors are the exact record of
-	 * what the module's own files contributed there, so a key they hold as data is the file's to
-	 * decide, and the carry must not put it back once the file lets it go (#1427).
+	 * Whether a plain member on a node being reloaded is the reloading module's own, so the carry must
+	 * not put it back over what the file says now (#1427). Read from the module's previous build at that
+	 * node (`previousHolder`): its impl holds the members that stay on it, and its note the bare values
+	 * adoption took off it (`___builtMember`).
 	 * @param {?*} previousHolder - The module's previous build at this node, or null when unknown.
 	 * @param {string|symbol} key - The member key.
+	 * @param {*} value - The value the node holds.
 	 * @returns {boolean} Whether the reloading module contributed this member as data.
 	 * @private
 	 */
-	#plainWasOurs(previousHolder, key) {
+	#plainWasOurs(previousHolder, key, value) {
 		if (!previousHolder || (typeof previousHolder !== "object" && typeof previousHolder !== "function")) {
 			return false;
 		}
+		if (resolveWrapper(previousHolder)?.___builtMember(key, value)) return true;
 		const holder = resolveWrapper(previousHolder) ?? previousHolder;
 		const impl = holder?.____slothletInternal?.impl ?? holder;
 		if (!impl || (typeof impl !== "object" && typeof impl !== "function")) {
@@ -7981,6 +7949,67 @@ export class ApiManager extends ComponentBase {
 		}
 		const previous = Reflect.getOwnPropertyDescriptor(impl, key);
 		return previous !== undefined && "value" in previous;
+	}
+
+	/**
+	 * Whether a mount with a self-named entry is that entry's own node (with the other entries on it as members), not a
+	 * namespace the entry's members are hoisted into: it is when the entry is alone, and when it has no member to hoist and
+	 * is not a primitive, which holds no members (#1053).
+	 * @param {object} dupWrapper - The self-named entry's raw wrapper.
+	 * @param {boolean} hasSiblings - Whether the mount has other entries.
+	 * @returns {boolean} Whether the entry's node is what stands on the mount.
+	 * @private
+	 */
+	#mountsSelfNamed(dupWrapper, hasSiblings) {
+		if (!hasSiblings) return true;
+		if (this.#isPrimitiveEntry(dupWrapper.____slothletInternal.impl)) return false;
+		return filterList(Objects.keys(dupWrapper), (k) => !isFrameworkReservedKey(k)).length === 0;
+	}
+
+	/**
+	 * Whether a self-named entry's value is a primitive or `null`.
+	 * @param {*} impl - The entry's value.
+	 * @returns {boolean} Whether it holds no members.
+	 * @private
+	 */
+	#isPrimitiveEntry(impl) {
+		return impl === null || (typeof impl !== "object" && typeof impl !== "function" && impl !== undefined);
+	}
+
+	/**
+	 * A mount whose self-named entry is a primitive, which can't carry the other entries as members: it is held under
+	 * `default` beside them, as the same folder in the base holds it (#1053).
+	 * @param {*} value - The entry's value.
+	 * @param {object} built - The mount as built.
+	 * @param {string} entryKey - The self-named entry's key.
+	 * @returns {object} The mount.
+	 * @private
+	 */
+	#primitiveMount(value, built, entryKey) {
+		const held = { default: value };
+		for (let ofIndex = 0, ofList = Objects.keys(built); ofIndex < ofList.length; ofIndex++) {
+			const k = ofList[ofIndex];
+			if (k !== entryKey) held[k] = built[k];
+		}
+		return held;
+	}
+
+	/**
+	 * The nodes a set of runtime writes holds (see `___runtimeWrites` in `unified-wrapper/materialize`), which are written
+	 * values and keep answering as themselves when the node they were written on is replaced.
+	 * @param {?{own: Map<string|symbol, PropertyDescriptor>, children: Map<string|symbol, object>}} writes - The writes.
+	 * @param {Set<object>} [nodes] - The nodes found so far.
+	 * @returns {Set<object>} The raw wrappers written.
+	 * @private
+	 */
+	#writtenNodes(writes, nodes = new Set()) {
+		if (writes === null) return nodes;
+		for (const ofEntry of mapEntries(writes.own)) {
+			const node = resolveWrapper(ofEntry[1].value);
+			if (node !== null) SetMethods.add(nodes, node);
+		}
+		for (const ofEntry of mapEntries(writes.children)) this.#writtenNodes(ofEntry[1], nodes);
+		return nodes;
 	}
 
 	/**
@@ -8007,9 +8036,9 @@ export class ApiManager extends ComponentBase {
 				// Skip properties that can't be set
 			}
 		}
-		// The accessors the collect took by descriptor (#2138) go back as accessors: defined with their
-		// own halves and their own attributes, never read, so each keeps answering through its getter
-		// after the reload.
+		// The members the collect took by descriptor (accessors (#2138), and hidden or symbol-keyed ones) go back
+		// as they were: defined with their own descriptor, never read, so an accessor keeps answering through
+		// its getter after the reload.
 		const carried = WeakMapMethods.get(COLLECTED_ACCESSORS, customProps);
 		if (!carried) return;
 		for (const ofEntry of mapEntries(carried)) {
@@ -8017,13 +8046,7 @@ export class ApiManager extends ComponentBase {
 				described = ofEntry[1];
 			try {
 				frameworkWrite(proxy, () => {
-					Objects.defineProperty(proxy, key, {
-						__proto__: null,
-						get: described.get,
-						set: described.set,
-						enumerable: described.enumerable,
-						configurable: described.configurable
-					});
+					Objects.defineProperty(proxy, key, { __proto__: null, ...described });
 				});
 			} catch {
 				// Skip properties that can't be set
@@ -8031,6 +8054,33 @@ export class ApiManager extends ComponentBase {
 		}
 		// The stash is keyed by this carry object and is dead once the restore is done.
 		WeakMapMethods.delete(COLLECTED_ACCESSORS, customProps);
+	}
+
+	/**
+	 * Whether a module added before the one reloading contributes the node at a path, the one reloading having been
+	 * merged onto it.
+	 * @param {string} apiPath - The node's api path.
+	 * @param {string} moduleID - The module reloading.
+	 * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} ownershipBefore - Ownership stacks from before
+	 *   the rebuild.
+	 * @returns {boolean} False when unknown.
+	 * @private
+	 */
+	#addedLater(apiPath, moduleID, ownershipBefore) {
+		const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, apiPath);
+		const history = prior ? mapList(prior, ({ entry }) => entry) : (this.slothlet.handlers.ownership?.getPathHistory(apiPath) ?? []);
+		const added = this.#addOrder(moduleID);
+		return ArrayMethods.some(history, (entry) => entry.moduleID !== moduleID && this.#addOrder(entry.moduleID) < added);
+	}
+
+	/**
+	 * A module's place in the order the modules were added; the base, which no add records, comes before them all.
+	 * @param {string} moduleID - The module.
+	 * @returns {number} Its index in the add history, or -1.
+	 * @private
+	 */
+	#addOrder(moduleID) {
+		return ArrayMethods.findIndex(this.state.addHistory, (entry) => entry.moduleID === moduleID);
 	}
 
 	/**
@@ -8080,11 +8130,22 @@ export class ApiManager extends ComponentBase {
 		const freshContribution = implForReload;
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
 		// keys set aside (implForReload is never null here — the caller checked the build).
-		if (split && (MapMethods.size(split.foreign) > 0 || MapMethods.size(split.shared) > 0) && typeof implForReload === "object") {
+		// An add merges only the enumerable string keys of a later module onto the node, so a reload of one puts no other
+		// member there than the node holds.
+		const unmerged =
+			typeof implForReload === "object" && this.#addedLater(apiPath, moduleID, ownershipBefore)
+				? filterList(
+						memberKeys(implForReload),
+						(k) => !(typeof k === "string" && Objects.getOwnPropertyDescriptor(implForReload, k).enumerable) && !Objects.hasOwn(wrapper, k)
+					)
+				: [];
+		const setsAside = !!split && (MapMethods.size(split.foreign) > 0 || MapMethods.size(split.shared) > 0);
+		if ((setsAside || unmerged.length > 0) && typeof implForReload === "object") {
 			const withoutSetAside = {};
-			for (let ofIndex = 0, ofList = Objects.keys(implForReload); ofIndex < ofList.length; ofIndex++) {
+			for (let ofIndex = 0, ofList = memberKeys(implForReload); ofIndex < ofList.length; ofIndex++) {
 				const k = ofList[ofIndex];
-				if (!MapMethods.has(split.foreign, k) && !MapMethods.has(split.shared, k))
+				const setAside = !!split && (MapMethods.has(split.foreign, k) || MapMethods.has(split.shared, k));
+				if (!setAside && !ArrayMethods.includes(unmerged, k))
 					Objects.defineProperty(withoutSetAside, k, Objects.getOwnPropertyDescriptor(implForReload, k));
 			}
 			implForReload = withoutSetAside;
@@ -8158,7 +8219,7 @@ export class ApiManager extends ComponentBase {
 			// callable branch inside still gates on the child's own impl first.
 			const previousChild = this.#previousBuildAt(previousApi, key);
 			const customProps = this._collectCustomProperties(descriptor.value, freshChild, previousChild);
-			await this._applyScopedImpl(child, `${apiPath}.${key}`, freshChild, moduleID, {
+			await this._applyScopedImpl(child, `${apiPath}.${String(key)}`, freshChild, moduleID, {
 				forceReplace: true,
 				reloadGroup,
 				previousApi: previousChild,
@@ -8188,9 +8249,15 @@ export class ApiManager extends ComponentBase {
 		const impl = nodeWrapper.____slothletInternal.impl;
 		if (typeof impl === "function") return impl;
 		const children = {};
-		for (let ofIndex = 0, ofList = Objects.keys(nodeWrapper); ofIndex < ofList.length; ofIndex++) {
+		for (let ofIndex = 0, ofList = memberKeys(nodeWrapper); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
-			children[key] = nodeWrapper[key];
+			const described = Objects.getOwnPropertyDescriptor(nodeWrapper, key);
+			if (typeof key === "string" && described.enumerable) {
+				children[key] = nodeWrapper[key];
+				continue;
+			}
+			// A hidden or symbol-keyed member is held as the node holds it, unread.
+			Objects.defineProperty(children, key, described);
 		}
 		return children;
 	}
@@ -8217,7 +8284,7 @@ export class ApiManager extends ComponentBase {
 	_foreignPlacement(reloadGroup, ownershipBefore) {
 		const ownership = this.slothlet.handlers.ownership;
 		const cacheManager = this.slothlet.handlers.apiCacheManager;
-		const addOrder = (id) => ArrayMethods.findIndex(this.state.addHistory, (entry) => entry.moduleID === id);
+		const addOrder = (id) => this.#addOrder(id);
 		const covers = (outer, inner) => outer === "." || inner === outer || StringMethods.startsWith(inner, `${outer}.`);
 		const held = new Set();
 		const mounts = [];
@@ -8338,7 +8405,7 @@ export class ApiManager extends ComponentBase {
 		const foreign = new Map();
 		const shared = new Map();
 		const ownership = this.slothlet.handlers.ownership;
-		const keyOrder = Objects.keys(wrapper);
+		const keyOrder = memberKeys(wrapper);
 		for (let ofIndex = 0, ofList = keyOrder; ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
 			// Read the descriptor, not the property: a getter-backed child is not a module child and
@@ -8346,7 +8413,7 @@ export class ApiManager extends ComponentBase {
 			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
 			const child = resolveWrapper(descriptor.value);
 			if (!child || child.____slothletInternal.userAssigned) continue;
-			const childPath = `${apiPath}.${key}`;
+			const childPath = `${apiPath}.${String(key)}`;
 			if (placement == null ? undefined : SetMethods.has(placement.held, childPath)) {
 				// Another module replaced this child and still holds it: keep its content as that add left it.
 				MapMethods.set(foreign, key, descriptor);
@@ -8518,6 +8585,8 @@ export class ApiManager extends ComponentBase {
 	 *   whether a callable namespace's function came from this module or from a co-mounted one. Its
 	 *   descriptors are also the exact record of what the module contributed at each node, which the
 	 *   accessor carry reads to skip members the module's own new file dropped (#2138).
+	 * @param {?string[]} [scope.previousKeys=null] - The root keys the module's previous build made, where `previousApi`
+	 *   is the live root and so does not say.
 	 * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} [scope.ownershipBefore=null] -
 	 *   Ownership stacks from before the rebuild, which decide what the reload keeps.
 	 * @param {{ held: Set<string>, mounts: string[] }} [scope.placement=null] - Other modules' mounts, and the ones that replaced what was
@@ -8531,7 +8600,7 @@ export class ApiManager extends ComponentBase {
 		moduleID,
 		collisionMode,
 		forceReplace = true,
-		{ reloadGroup = setFrom([moduleID]), previousApi = null, ownershipBefore = null, placement = null } = {}
+		{ reloadGroup = setFrom([moduleID]), previousApi = null, previousKeys = null, ownershipBefore = null, placement = null } = {}
 	) {
 		// A null or primitive fresh api (a build that produced nothing to restore) leaves the tree as it is.
 		if (!freshApi || (typeof freshApi !== "object" && typeof freshApi !== "function")) {
@@ -8548,7 +8617,7 @@ export class ApiManager extends ComponentBase {
 			// A root member of this module the rebuilt files no longer make is gone too.
 			const rootKeys = setFrom(Objects.keys(freshApi));
 			if (forceReplace && previousApi) {
-				for (let ofIndex = 0, ofList = Objects.keys(previousApi); ofIndex < ofList.length; ofIndex++) {
+				for (let ofIndex = 0, ofList = previousKeys ?? Objects.keys(previousApi); ofIndex < ofList.length; ofIndex++) {
 					const held = resolveWrapper(this.#rawMember(this.slothlet.api, ofList[ofIndex]).value);
 					if (held && !held.____slothletInternal.userAssigned && held.____slothletInternal.moduleID === moduleID)
 						SetMethods.add(rootKeys, ofList[ofIndex]);
@@ -8782,6 +8851,9 @@ export class ApiManager extends ComponentBase {
 			// self-named file's function, array, Map or instance) reads as an object the standing node
 			// cannot take and is rebuilt below, losing its place (#1935).
 			let dupWrapperForDedup = null;
+			// What the files make at the mount: the self-named entry's node when the add mounted that, else the build as
+			// it stands here.
+			let mountsDup = false;
 			if (parts.length > 0 && implForReload && typeof implForReload === "object") {
 				const lastEndpointPart = parts[parts.length - 1];
 				if (lastEndpointPart && Objects.hasOwn(implForReload, lastEndpointPart)) {
@@ -8793,7 +8865,11 @@ export class ApiManager extends ComponentBase {
 						// before it (#1469).
 						const dupImpl = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(dupWrapperForDedup);
 						const dupHasSiblings = ArrayMethods.some(Objects.keys(implForReload), (k) => k !== lastEndpointPart);
-						if (!dupHasSiblings && dupImpl !== null && typeof dupImpl === "object") {
+						mountsDup = this.#mountsSelfNamed(dupWrapperForDedup, dupHasSiblings);
+						const dupValueHeld = dupWrapperForDedup.____slothletInternal.impl;
+						if (dupHasSiblings && this.#isPrimitiveEntry(dupValueHeld)) {
+							implForReload = this.#primitiveMount(dupValueHeld, implForReload, lastEndpointPart);
+						} else if (!dupHasSiblings && dupImpl !== null && typeof dupImpl === "object") {
 							// Alone at the mount, the duplicate is the whole mount, as the initial add uses it: the node rebuilt
 							// from it fronts the module's own object (#746), so what the module's code puts in its export later
 							// is what the node answers.
@@ -8828,9 +8904,8 @@ export class ApiManager extends ComponentBase {
 				}
 			}
 
-			// What the files make at the mount: the node the add hoisted onto it when they did, else the
-			// build as it stands here. The kind check reads that, not the raw build (#1935).
-			const mountValue = dupWrapperForDedup ?? implForReload;
+			// The kind check reads what will stand on the mount, not the raw build (#1935).
+			const mountValue = mountsDup ? dupWrapperForDedup : implForReload;
 			if (
 				forceReplace &&
 				standing !== null &&
@@ -8846,7 +8921,8 @@ export class ApiManager extends ComponentBase {
 				this.#beforeRootChange(holders[0]);
 				for (let index = 0; index < holders.length; index++)
 					if (holders[index]) frameworkWrite(holders[index], () => Reflect.deleteProperty(holders[index], parts[parts.length - 1]));
-				standing.___leaveTree();
+				// What was written at runtime onto the node keeps answering as written (#707).
+				standing.___leaveTree(this.#writtenNodes(standing.___runtimeWrites()));
 				existing = undefined;
 			}
 

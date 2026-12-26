@@ -642,3 +642,192 @@ describe.each(CONFIGS)("a reload keeps, replaces or drops each member against th
 		expect(await node.name()).toBe(1);
 	});
 });
+
+describe.each(CONFIGS)("a reload by path or id keeps what it has no reason to drop ($mode, $runtime)", ({ mode, runtime }) => {
+	let api = null;
+	let root = null;
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+		if (root) rmSync(root, { recursive: true, force: true });
+		root = null;
+	});
+
+	/**
+	 * Write files under a fresh folder.
+	 * @param {Record<string, string>} files - Path under the folder to source.
+	 * @returns {string} The folder.
+	 */
+	function put(files) {
+		root ??= makeTestTmpDirSync("reload-eager-member-diff-mount");
+		for (const [name, source] of Object.entries(files)) {
+			mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+			writeFileSync(path.join(root, name), source);
+		}
+		return root;
+	}
+
+	/**
+	 * Load the folder's `base`, with per-add collision modes on.
+	 * @returns {Promise<object>} The api.
+	 */
+	async function boot() {
+		put({ "base/zz.mjs": "export const z = 1;\n" });
+		api = await slothlet({
+			base: path.join(root, "base"),
+			mode,
+			runtime,
+			silent: true,
+			api: { collision: { mode: "merge", override: true } }
+		});
+		return api;
+	}
+
+	it.each([
+		["an array", [1, 2]],
+		["a Map", new Map([[1, 1]])]
+	])("%s a module wrote over an added root member is left as written by a reload of the base", async (_label, value) => {
+		const fixture = path.resolve("api_tests/api_test_root_placement");
+		api = await slothlet({ base: path.join(fixture, "base"), mode, runtime, silent: true });
+		await api.slothlet.api.add("box", path.join(fixture, "m1", "box.mjs"), { id: "m1" });
+		expect(api.act.change("assign", "box", value)).toBe("done");
+		await api.slothlet.api.reload(".");
+		expect(Array.isArray(value) ? [...api.box] : api.box.get(1)).toEqual(Array.isArray(value) ? value : 1);
+	});
+
+	it("a self-named default of null beside another file is still the mount's default after a reload", async () => {
+		const dir = put({ "B/t.mjs": "export default null;\n", "B/other.mjs": "export const w = 1;\n" });
+		await boot();
+		await api.slothlet.api.add("t", path.join(dir, "B"), { id: "B" });
+		await api.slothlet.api.reload("t");
+		await api.t;
+		expect([api.t.default, await api.t.other.w]).toEqual([null, 1]);
+	});
+
+	it.each([
+		["the path", "t"],
+		["the module id", "B"]
+	])("members written onto a hoisted mount answer after two reloads of %s", async (_label, target) => {
+		const dir = put({
+			"B/t/t.mjs": "function t() {\n\treturn 1;\n}\nt.st = 1;\nexport default t;\n",
+			"B/other.mjs": "export const w = 1;\n"
+		});
+		await boot();
+		await api.slothlet.api.add("t", path.join(dir, "B"), { id: "B" });
+		await api.t;
+		api.t.wfn = () => "wf";
+		api.t.wobj = { q: 1 };
+		for (let count = 0; count < 2; count++) {
+			await api.slothlet.api.reload(target);
+			await api.t;
+			expect([await api.t.wfn(), await api.t.wobj.q]).toEqual(["wf", 1]);
+		}
+	});
+
+	it("members written onto a mount two modules share by merge-replace answer after two reloads of its path", async () => {
+		const dir = put({
+			"B/t.mjs": "export default { b: 1 };\n",
+			"C/t.mjs": "export default function t() {\n\treturn 2;\n}\n"
+		});
+		await boot();
+		await api.slothlet.api.add("t", path.join(dir, "B", "t.mjs"), { id: "B" });
+		await api.slothlet.api.add("t", path.join(dir, "C", "t.mjs"), { id: "C", collision: { mode: "merge-replace" } });
+		await api.t;
+		api.t.wfn = () => "wf";
+		api.t.wobj = { q: 1 };
+		for (let count = 0; count < 2; count++) {
+			await api.slothlet.api.reload("t");
+			await api.t;
+			expect([await api.t.wfn(), await api.t.wobj.q]).toEqual(["wf", 1]);
+		}
+	});
+
+	it("members deleted from a mount two modules share by merge-replace stay deleted through two reloads of its path", async () => {
+		const dir = put({
+			"B/t.mjs": "export default { b: 1 };\n",
+			"C/t.mjs": "export default function t() {\n\treturn 2;\n}\n"
+		});
+		await boot();
+		await api.slothlet.api.add("t", path.join(dir, "B", "t.mjs"), { id: "B" });
+		await api.slothlet.api.add("t", path.join(dir, "C", "t.mjs"), { id: "C", collision: { mode: "merge-replace" } });
+		await api.t;
+		delete api.t.b;
+		for (let count = 0; count < 2; count++) {
+			await api.slothlet.api.reload("t");
+			await api.t;
+			expect([api.t.b, await api.t()]).toEqual([undefined, 2]);
+		}
+	});
+
+	/**
+	 * A default export with a hidden member, a hidden accessor and a symbol-keyed one, each named by `prefix`.
+	 * @param {string} prefix - The names' prefix.
+	 * @returns {string} The source.
+	 */
+	const hidden = (prefix) =>
+		`const o = { ${prefix}: 1 };\n` +
+		`Object.defineProperty(o, "${prefix}hid", { value: "h", enumerable: false, configurable: true });\n` +
+		`Object.defineProperty(o, "${prefix}map", { value: new Map([[1, "m"]]), enumerable: false, configurable: true });\n` +
+		`Object.defineProperty(o, "${prefix}acc", { get: () => "g", enumerable: false, configurable: true });\n` +
+		`o[Symbol.for("${prefix}")] = "s";\nexport default o;\n`;
+
+	it.each([
+		["the base", (a) => a.slothlet.api.reload(".")],
+		["the added module's id", (a) => a.slothlet.api.reload("B")],
+		["the shared path", (a) => a.slothlet.api.reload("h")]
+	])("hidden and symbol-keyed members of a node two modules share stay through a reload of %s", async (_label, reload) => {
+		const dir = put({ "base/h/box.mjs": hidden("a"), "B/box.mjs": hidden("b") });
+		await boot();
+		await api.slothlet.api.add("h", path.join(dir, "B"), { id: "B" });
+		await api.h.box;
+		const read = () =>
+			["a", "b"].map((p) => [
+				api.h.box[`${p}hid`],
+				api.h.box[`${p}map`]?.get(1),
+				api.h.box[`${p}acc`],
+				api.h.box[Symbol.for(p)],
+				Object.getOwnPropertyDescriptor(api.h.box, `${p}hid`)?.enumerable
+			]);
+		const before = read();
+		for (let count = 0; count < 2; count++) {
+			await reload(api);
+			await api.h.box;
+			expect(read()).toEqual(before);
+		}
+	});
+
+	const held = (n) =>
+		`export const num = ${n};\nexport const map = new Map([[1, ${n}]]);\nexport const date = new Date(${n});\nexport const nul = null;\nexport const und = undefined;\n`;
+
+	it("a Map, a Date, a null and an undefined member a root file no longer has are gone after a reload of its path", async () => {
+		put({ "base/m.mjs": `export const keep = 1;\n${held(1)}` });
+		await boot();
+		await api.m;
+		put({ "base/m.mjs": "export const keep = 1;\n" });
+		await api.slothlet.api.reload("m");
+		await api.m;
+		expect(Object.keys(api.m)).toEqual(["keep"]);
+	});
+
+	it("a changed Map and Date member of a root file answer the file's new value after a reload of its path", async () => {
+		put({ "base/m.mjs": held(1) });
+		await boot();
+		await api.m;
+		put({ "base/m.mjs": held(2) });
+		await api.slothlet.api.reload("m");
+		await api.m;
+		expect([api.m.map.get(1), api.m.date.getTime()]).toEqual([2, 2]);
+	});
+
+	it("a Map written over a root file's member at runtime stays through a reload of its path", async () => {
+		put({ "base/m.mjs": held(1) });
+		await boot();
+		await api.m;
+		api.m.map = new Map([[1, "w"]]);
+		put({ "base/m.mjs": held(2) });
+		await api.slothlet.api.reload("m");
+		await api.m;
+		expect(api.m.map.get(1)).toBe("w");
+	});
+});

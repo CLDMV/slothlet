@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T03:04:15-08:00 (1797937455)
+ *	@Last modified time: 2026-11-28T00:00:00-08:00 (1795852800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,7 +27,7 @@
  * - `setValueAtPath` with no collision mode;
  * - `addApiComponent` with no params, and with a forced add whose moduleID stringifies to "";
  * - `removeApiComponent` with ownership off and an id that is only the reserved separator prefix;
- * - `_collectCustomProperties` with missing or non-wrapper inputs;
+ * - `_collectCustomProperties` / `_restoreCustomProperties` with missing or non-wrapper inputs;
  * - `_restoreApiTree` with no fresh api;
  * - `_findAffectedCaches` lookups against stub cache and ownership handlers;
  * - a reload by path, of a path nothing provides and of the base path, with no cache to rebuild.
@@ -194,6 +194,16 @@ describe("ApiManager helpers — inputs their guards accept", () => {
 		const withoutFresh = mgr._collectCustomProperties(api.math, null);
 		expect(withoutFresh).toMatchObject({ note: "kept" });
 		expect(withoutFresh).toEqual(mgr._collectCustomProperties(api.math, {}));
+	});
+
+	it("_restoreCustomProperties: no target or no property map writes nothing", async () => {
+		api = await slothlet({ base: TEST_DIRS.API_TEST, mode: "eager", silent: true });
+		const mgr = instanceOf(api).handlers.apiManager;
+		const target = { a: 1 };
+		expect(mgr._restoreCustomProperties(null, { a: 2 })).toBeUndefined();
+		mgr._restoreCustomProperties(target, null);
+		mgr._restoreCustomProperties(target, "a=2");
+		expect(target).toEqual({ a: 1 });
 	});
 
 	it("_restoreApiTree: no fresh api leaves the tree as it is", async () => {
