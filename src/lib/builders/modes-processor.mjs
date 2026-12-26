@@ -987,17 +987,7 @@ export class ModesProcessor extends ComponentBase {
 			// Synthetic / in-memory leaf (#117): exports are supplied directly on the file
 			// entry, so skip the disk load + extractExports. Everything downstream (flatten,
 			// wrap, assign) operates on the same `{ default?, ...named }` shape a file produces.
-			if (file.synthetic) {
-				// The add's export map is this file's namespace, so it is indexed as a loaded file's is: what counts as the
-				// module's own object is then answered one way for both (#1951). Read as data only: no getter runs for it.
-				const bindings = Objects.create(null);
-				for (let ofIndex = 0, ofList = Objects.keys(file.exports); ofIndex < ofList.length; ofIndex++) {
-					const described = Objects.getOwnPropertyDescriptor(file.exports, ofList[ofIndex]);
-					if ("value" in described) bindings[ofList[ofIndex]] = described.value;
-				}
-				this.slothlet.handlers.ownership?.indexModuleExports(file.path, bindings);
-				return { exports: file.exports };
-			}
+			if (file.synthetic) return { exports: file.exports };
 			const loadedNamespace = await this.slothlet.processors.loader.loadModule(
 				file.path,
 				this.slothlet.loadID ?? this.slothlet.instanceID,
@@ -1232,8 +1222,11 @@ export class ModesProcessor extends ComponentBase {
 					moduleContent = { default: moduleContent };
 					moduleOrigins = { self: null, members: { default: ["default"] } };
 				}
-				// Where the composed content and each key it gathered came from (#484).
-				this.slothlet.handlers.ownership?.recordComposedContent(file.path, moduleContent, moduleOrigins.members, moduleOrigins.self);
+				// Where the composed content and each key it gathered came from (#484). A synthetic
+				// in-memory file has no module origin and is never indexed, so this is a no-op for it.
+				if (!file.synthetic) {
+					this.slothlet.handlers.ownership?.recordComposedContent(file.path, moduleContent, moduleOrigins.members, moduleOrigins.self);
+				}
 				// Special case: folder/folder.mjs pattern (only for nested, not root). Depth — not the
 				// presence of a prefix — is what scopes it: an api.add() build carries its mount prefix at
 				// EVERY level, and suppressing the hoist for all of them composed the same directory to a
