@@ -3072,12 +3072,23 @@ export class PermissionManager extends ComponentBase {
 		const follow = (rests, path) => ArrayMethods.reduce(filterList(splitText(path, "."), Boolean), runtime_patternAfter, rests);
 		const explore = (write, rules) => {
 			const start = [];
+			// A rule the walks leave with the same rests answers alike at both paths for good: what is left advances by the
+			// same names from equal rests, so it stays equal, and it can never tell the paths apart or make a plan entry. Its
+			// rests still name what to walk beneath, taken once from what they start with; it takes no part in the states, so
+			// any number of such rules costs none of the search.
+			const alike = [];
 			for (let i = 0; i < rules.length; i++) {
 				const { pathPattern, effect } = rules[i];
 				const pattern = write ? rules[i].writePathPattern : pathPattern;
 				const covering = !write && effect === "deny" && RegExpMethods.exec(/[*?{!]/, pattern) === null;
 				const rests = runtime_patternAlternatives(pattern, covering);
-				listPush(start, { rule: i, own: follow(rests, own), walked: follow(rests, walked) });
+				const here = follow(rests, own);
+				const there = follow(rests, walked);
+				if (runtime_restsKey(here) === runtime_restsKey(there)) {
+					if (here.length !== 0) listPush(alike, here);
+					continue;
+				}
+				listPush(start, { rule: i, own: here, walked: there });
 			}
 			// The member itself is no data and is only passed through: a deny naming it makes it another value than the object,
 			// whatever the object's own path says.
@@ -3105,6 +3116,13 @@ export class PermissionManager extends ComponentBase {
 						walked: this.#rulesAt(null, at(walked, beneath), write ? "write" : "read")
 					});
 				const names = setFrom([OTHER_NAME]);
+				for (let a = 0; a < alike.length; a++)
+					for (let r = 0; r < alike[a].length; r++) {
+						if (alike[a][r] === "**") continue;
+						const named = regExpReplace(/!\([^()]*\)/g, alike[a][r], OTHER_NAME);
+						SetMethods.add(names, regExpReplace(/\*+|\?/g, named, "\u0000"));
+						break;
+					}
 				for (let i = 0; i < states.length; i++)
 					for (let k = 0, rests = concatLists(states[i].own, states[i].walked); k < rests.length; k++)
 						for (let r = 0; r < rests[k].length; r++) {

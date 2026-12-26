@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T19:22:34-08:00 (1798255354)
+ *	@Last modified time: 2026-12-25T23:35:52-08:00 (1798270552)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -932,5 +932,47 @@ describe.each(MODES.filter((config) => config.mode === "lazy"))("the first read 
 	])("holds `this` of a method called first under a deny on %s (#2427)", async (target, path) => {
 		api = await boot(on([deny(target)]), mode, runtime, false);
 		expect(await api.reader.thisWay("direct", path)).toBe(D);
+	});
+});
+
+describe("reads through the way round beside rules that answer alike at both paths", () => {
+	it("answers a read beneath the way round with many such rules as it does with none of them", async () => {
+		const NAMES = [
+			"password",
+			"token",
+			"internal",
+			"private",
+			"secrets",
+			"credentials",
+			"apikey",
+			"session",
+			"billing",
+			"audit",
+			"hidden",
+			"keys",
+			"salt",
+			"cert",
+			"pin",
+			"ssn"
+		];
+		const deny = (target) => ({ caller: "nobody.**", target, effect: "deny" });
+		const api = await slothlet({
+			base: resolve("api_tests/api_test_2180_way_round_rules/api"),
+			mode: "eager",
+			runtime: "async",
+			silent: true,
+			permissions: {
+				mode: "on",
+				policy: "allow",
+				rules: [deny("things.b.small.self.f3:read"), ...NAMES.map((n) => deny(`**.${n}.**:read`))]
+			}
+		});
+		try {
+			await api.things;
+			await api.reader;
+			expect(await api.reader.read()).toBe(1);
+		} finally {
+			await api?.shutdown?.();
+		}
 	});
 });
