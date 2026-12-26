@@ -741,13 +741,33 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		}
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
-		if (writer === null) return FunctionMethods.apply(trap, undefined, args);
 		// An accessor defined on the node stores no value: it is read by running its getter, which no gate checks, and
 		// nothing is created for anyone to own.
 		const stored = valueOf(args);
 		if (stored === NO_STORED_VALUE) return FunctionMethods.apply(trap, undefined, args);
 		// The node loads first, as the trap would load it, so what it already holds is known and adopted as its own.
 		if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
+		if (writer === null) {
+			// A host write that creates the member is a placement (rule 2 of the #1710 order): the member shows
+			// again where the host's delete holds absent, so its registration is a real one — it stacks above the
+			// host-absent entry, and the base content a reload re-mounts there stays withheld. The registration
+			// itself comes from the write's own routes: the node the write builds for a function or object
+			// registers it through its construction, and ApiManager#recordCreated records what no node stands
+			// for. A write that does not create (the member is there, or the path is owned) records nothing, as
+			// before.
+			const placed = apiManager.hostWriteOwnerOf(parts);
+			if (placed === null) return FunctionMethods.apply(trap, undefined, args);
+			const ownership = slothlet.handlers.ownership;
+			ownership?.beginRealPlacement?.();
+			let written;
+			try {
+				written = FunctionMethods.apply(trap, undefined, args);
+				if (written) apiManager.recordCreated(parts, placed.owner, stored);
+			} finally {
+				ownership?.endRealPlacement?.();
+			}
+			return written;
+		}
 		const placed = apiManager.writeOwnerOf(parts, writer);
 		if (placed === null) return FunctionMethods.apply(trap, undefined, args);
 		const priorOwner = internal.adoptOwner;
