@@ -302,6 +302,9 @@ export class OwnershipManager extends ComponentBase {
 		// module's api.add() calls placed its content under (#524). See setPlacementMode().
 		/** @type {Map<string, Map<string, string>>} */
 		this.placementModes = new Map();
+		// moduleID → Map<endpoint, number>: the placement number of each of the module's mounts (#1464). See takeMountNumber().
+		/** @type {Map<string, Map<string, number>>} */
+		this.mountNumbers = new Map();
 		// filePath → { values: WeakMap<value, exportPath>, members: WeakMap<value, {key: exportPath}> } —
 		// where each value a loaded file exported sits inside that file's module namespace (#484).
 		this.exportIndex = new Map();
@@ -647,6 +650,8 @@ export class OwnershipManager extends ComponentBase {
 		const mounts = MapMethods.get(this.moduleMounts, moduleID);
 		if (!mounts) return 0;
 		SetMethods.delete(mounts, endpoint);
+		const numbers = MapMethods.get(this.mountNumbers, moduleID);
+		if (numbers) MapMethods.delete(numbers, endpoint);
 		if (SetMethods.size(mounts) === 0) {
 			MapMethods.delete(this.moduleMounts, moduleID);
 			return 0;
@@ -714,20 +719,86 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.getPlacementMode("shadow", "launcher.session.store.create"); // "replace"
 	 */
 	getPlacementMode(moduleID, apiPath) {
-		const modes = MapMethods.get(this.placementModes, moduleID);
-		if (!modes || typeof apiPath !== "string") return null;
-		let match = null;
+		if (typeof apiPath !== "string") return null;
+		return this.#atDeepestEndpoint(MapMethods.get(this.placementModes, moduleID), apiPath) ?? null;
+	}
+
+	/**
+	 * What a module's per-endpoint record holds for the deepest of its endpoints that lies at or above `apiPath`.
+	 * @param {Map<string, *>|undefined} byEndpoint - Endpoint to recorded value (`""` covers every path).
+	 * @param {string} apiPath - The dotted api path.
+	 * @returns {*} The value, or `undefined` when no endpoint covers the path.
+	 * @private
+	 */
+	#atDeepestEndpoint(byEndpoint, apiPath) {
+		if (!byEndpoint) return undefined;
+		let match;
 		let matchLength = -1;
-		for (const ofEntry of mapEntries(modes)) {
+		for (const ofEntry of mapEntries(byEndpoint)) {
 			const endpoint = ofEntry[0],
-				mode = ofEntry[1];
+				recorded = ofEntry[1];
 			const covers = endpoint === "" || apiPath === endpoint || StringMethods.startsWith(apiPath, `${endpoint}.`);
 			if (covers && endpoint.length > matchLength) {
-				match = mode;
+				match = recorded;
 				matchLength = endpoint.length;
 			}
 		}
 		return match;
+	}
+
+	/**
+	 * Give a module's mount at `endpoint` its placement number (#1464), as an add of it starts. Every entry the mount
+	 * pushes holds that number, the ones a lazy folder pushes when it loads later included, so a load never reads as
+	 * something placed after a value was written. A later add of the module at the same endpoint takes a new one.
+	 * @param {string} moduleID - Module identifier.
+	 * @param {string} endpoint - The mount path (`""` for a root-level add).
+	 * @returns {number|null} The number the mount held before, for {@link OwnershipManager#restoreMountNumber}.
+	 * @public
+	 *
+	 * @example
+	 * const previous = ownership.takeMountNumber("shadow", "launcher.session");
+	 */
+	takeMountNumber(moduleID, endpoint) {
+		const numbers = MapMethods.get(this.mountNumbers, moduleID);
+		const previous = (numbers == null ? undefined : MapMethods.get(numbers, endpoint)) ?? null;
+		if (numbers) MapMethods.set(numbers, endpoint, this.#nextRank++);
+		else MapMethods.set(this.mountNumbers, moduleID, mapFrom([[endpoint, this.#nextRank++]]));
+		return previous;
+	}
+
+	/**
+	 * Put a mount's placement number back when the add that took a new one is abandoned.
+	 * @param {string} moduleID - Module identifier.
+	 * @param {string} endpoint - The mount path.
+	 * @param {number|null} previous - What {@link OwnershipManager#takeMountNumber} returned.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.restoreMountNumber("shadow", "launcher.session", previous);
+	 */
+	restoreMountNumber(moduleID, endpoint, previous) {
+		const numbers = MapMethods.get(this.mountNumbers, moduleID);
+		if (!numbers) return;
+		if (previous === null) MapMethods.delete(numbers, endpoint);
+		else MapMethods.set(numbers, endpoint, previous);
+		if (MapMethods.size(numbers) === 0) MapMethods.delete(this.mountNumbers, moduleID);
+	}
+
+	/**
+	 * The placement number an entry of `moduleID` at `apiPath` holds: the number of the mount it lies in. A module
+	 * with no mount covering the path (the base module, and the parents made on the way to a mount) is given one at its
+	 * first entry there, and keeps it.
+	 * @param {string} moduleID - Module identifier.
+	 * @param {string} apiPath - The entry's api path.
+	 * @returns {number} The number.
+	 * @private
+	 */
+	#mountNumber(moduleID, apiPath) {
+		const found = this.#atDeepestEndpoint(MapMethods.get(this.mountNumbers, moduleID), apiPath);
+		if (found !== undefined) return found;
+		this.takeMountNumber(moduleID, "");
+		return MapMethods.get(MapMethods.get(this.mountNumbers, moduleID), "");
 	}
 
 	/**
@@ -858,6 +929,8 @@ export class OwnershipManager extends ComponentBase {
 			// generic re-announcement of a value already on the entry leave it as it is, and so does the registration a lazy
 			// node's own load makes for a node that had no kind: the load then sets it once, by what the node holds as a
 			// whole (see settleKind), which a folder's object default beside other files is not told by the value alone.
+			// An add of the module again took a new number for the mount (#1464): what it places now is placed by that add.
+			existingEntry.rank = this.#mountNumber(moduleID, apiPath);
 			if (kind === "structure" || kind === "data") {
 				existingEntry.kind = kind;
 			} else if (value !== undefined && existingEntry.kind !== null && source === REGISTRATION_SOURCE_AUTHORITATIVE) {
@@ -975,8 +1048,9 @@ export class OwnershipManager extends ComponentBase {
 
 		const entry = {
 			moduleID,
-			// The entry's placement number (#1464): read only to tell whether it was placed after a value was written.
-			rank: this.#nextRank++,
+			// The placement number of the mount the entry lies in (#1464): read only to tell whether it was placed after a
+			// value was written.
+			rank: this.#mountNumber(moduleID, apiPath),
 			// The kind of what the writer placed (#1464), set here once. `null` is a lazy node that has not loaded: its own
 			// load sets it, once (see settleKind).
 			kind: kind === "structure" || kind === "data" ? kind : this.#kindOfPlaced(value, exportPath),
@@ -1029,8 +1103,8 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
-	 * The counter the entries' placement numbers are given from: it only goes up, so an entry pushed later, a reload's
-	 * new entries included, has a higher number than one pushed before it (#1464).
+	 * The counter the mounts' placement numbers are given from: it only goes up, so a mount made later, a reload's
+	 * included, has a higher number than one made before it (#1464).
 	 * @type {number}
 	 */
 	#nextRank = 0;
@@ -1317,6 +1391,7 @@ export class OwnershipManager extends ComponentBase {
 		MapMethods.delete(this.moduleEndpoints, moduleID);
 		MapMethods.delete(this.moduleMounts, moduleID);
 		MapMethods.delete(this.placementModes, moduleID);
+		MapMethods.delete(this.mountNumbers, moduleID);
 		// The module is gone, so nothing it took off the api with a replace stays hidden: the removal puts
 		// those members back (rollback and shadow re-attach), and their modules own them again.
 		this.unshadowSubtree("", moduleID);
@@ -1355,6 +1430,7 @@ export class OwnershipManager extends ComponentBase {
 		MapMethods.delete(this.moduleEndpoints, moduleID);
 		MapMethods.delete(this.moduleMounts, moduleID);
 		MapMethods.delete(this.placementModes, moduleID);
+		MapMethods.delete(this.mountNumbers, moduleID);
 	}
 
 	/**
@@ -2119,6 +2195,7 @@ export class OwnershipManager extends ComponentBase {
 		MapMethods.clear(this.moduleEndpoints);
 		MapMethods.clear(this.moduleMounts);
 		MapMethods.clear(this.placementModes);
+		MapMethods.clear(this.mountNumbers);
 		MapMethods.clear(this.exportIndex);
 	}
 
