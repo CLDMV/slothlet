@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T06:47:06-08:00 (1797259626)
+ *	@Last modified time: 2026-12-25T23:56:27-08:00 (1798271787)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -193,9 +193,10 @@ describe.each(matrix)(
 			expect(getterRuns()).toBe(0);
 		});
 
-		it("a reader refused the node's calls and the getter's own is shown the accessor either way (#1400, #1994)", async () => {
-			// A `:call` deny decides running code, never the listing: the holder's own and the getter's own path
-			// alike leave the accessor shown, and the getter unrun by the listing.
+		it("a reader refused the getter's call is shown the members but not the accessor", async () => {
+			// PERMISSIONS.md 320: a getter is listed only to a caller whose rules allow both the read and the call of
+			// its path — the node's calls and the getter's own path alike leave the accessor out, and the listing
+			// runs nothing of it.
 			api = await slothlet({
 				base: FIXTURE,
 				mode,
@@ -211,7 +212,7 @@ describe.each(matrix)(
 				}
 			});
 			const shown = await api.guest.probe("box.tcls");
-			expect(shown).toBe("TC { pub: 1, secret: 'SECRET-TC', g: [Getter] }");
+			expect(shown).toBe("TC { pub: 1, secret: 'SECRET-TC' }");
 			expect(getterRuns()).toBe(0);
 		});
 

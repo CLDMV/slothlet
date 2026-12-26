@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T11:57:22-08:00 (1798142242)
+ *	@Last modified time: 2026-12-25T23:56:25-08:00 (1798271785)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2191,9 +2191,9 @@ export function TrapsLayer(Base) {
 										const arrayView = resultViews(wrapper, arrImpl, String(wrapper.____slothletInternal?.apiPath ?? ""), [undefined], null);
 										const record = viewRecordOf(arrayView);
 										if (record !== undefined) {
-											// The reader is the host (or no one can be named): next answers no `toJSON` of its own,
-											// and JSON reads the elements through the node, throwing on one such a reader is refused,
-											// as it always has. The scan is the module reader's alone.
+											// The reader is the host (or no one can be named): the node answers no `toJSON` of its
+											// own, and JSON reads the elements through the node, throwing on one such a reader
+											// is refused. The scan is the module reader's alone.
 											if (record.made.currentWrapper === null) return undefined;
 											// No rule of the reader's reaches this subtree, and the view was made with no ceiling:
 											// no index can be withheld, and JSON reads the elements through the node as it does
@@ -3061,8 +3061,10 @@ export function TrapsLayer(Base) {
 
 					// Return built-in objects that require proper 'this' binding directly without wrapping.
 					// A walk takes a module's own Proxy as the reference it is: no trap of it runs while the walk builds,
-					// and the view over what the walk builds decides each of its keys by path before Get runs.
-					if (extract && value !== null && typeof value === "object" && util.types.isProxy(value)) return value;
+					// and the view over what the walk builds decides each of its keys by path before Get runs. This decides
+					// alone, with reason: it is the walk's take, made before any view exists — the reader's hand-out is the
+					// view over the shape, which `handedAsItself` routes (see membrane), not this value.
+					if (extract && typeof value === "object" && util.types.isProxy(value)) return value;
 					if (dataKind(value) !== null || isErrorValue(value)) {
 						forgetAnswerNode(wrapper, prop);
 						return value;
