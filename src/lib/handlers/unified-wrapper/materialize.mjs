@@ -2118,7 +2118,18 @@ export function MaterializeLayer(Base) {
 							// and the node answers from the file the reload read (#1693).
 							if (this.____slothletInternal.invalid || this.____slothletInternal.changeGeneration !== changeGeneration) {
 								UnifiedWrapper._uncountUnappliedImpl(result);
-								return;
+								// A node the reload kept is loaded from the file the reload read: whoever awaited this load awaits
+								// that one, and settles on the node as the reload left it (#1693). A node taken off the tree, or
+								// re-pointed at another value, never loads again, and its awaits settle here.
+								if (this.____slothletInternal.invalid || this.____slothletInternal.repointed === true) return;
+								// This load's state goes first when no load took its place, so the next load starts afresh
+								// instead of handing back this one's promise.
+								if (this.____slothletInternal.loadMark === loadMark) {
+									this.____slothletInternal.loadMark = null;
+									this.____slothletInternal.state.inFlight = false;
+									this.____slothletInternal.materializationPromise = null;
+								}
+								return this.___materialize();
 							}
 
 							// If materializeFunc didn't call setter, set ____impl from return value
