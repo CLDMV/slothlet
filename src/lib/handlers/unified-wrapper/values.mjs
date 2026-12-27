@@ -2384,6 +2384,32 @@ function isModuleProxy(value) {
 }
 
 /**
+ * Whether a value a write, a definition or an adoption puts into the tree is wrapped as a node of its own: an object or
+ * function no node stands for yet. A Proxy of a module's own put there is one as well (#2300): reads through its node
+ * are gated at its path as any data member's are, and a change to it still goes through the Proxy's own traps (#1394).
+ * A Proxy of slothlet's own stays as it is — the machinery that made it answers for it (#936, #597, #1122) — and a
+ * built-in data object or an error stays the value itself (see {@link UnifiedWrapper#___createChildWrapper}).
+ * @param {*} value - The value put into the tree.
+ * @returns {boolean} Whether it is wrapped.
+ * @private
+ *
+ * @example
+ * wrapsAssignedChild({ n: 1 }); // true
+ * wrapsAssignedChild(new Proxy({}, {})); // true: its node gates what the value holds
+ * wrapsAssignedChild(node); // false: a node stands for it already
+ */
+function wrapsAssignedChild(value) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
+	if (resolveWrapper(value) !== null) return false;
+	// A Proxy of slothlet's own — a per-reader view, a run's instance view, a stand-in, the runtime's `self`, a version
+	// dispatcher — is already attributed and governed by the machinery that made it, and wrapping it again breaks what
+	// its consumers pin on it (#936's routing, #597's receivers, #1122's `#private` fields). Only a module's own Proxy,
+	// whose traps are that module's code (#597), is wrapped as a node of its own (#2300).
+	if (util.types.isProxy(value)) return isModuleProxy(value);
+	return true;
+}
+
+/**
  * The module's own Proxy a node's impl fronts, past every composition layer the build put over it, when a change to
  * `prop` through the node is the Proxy's to answer (#1394): the Proxy, or the stand-in the module's Proxy is handed
  * out as, when the impl fronts one and no layer on the way holds `prop` itself — a named export beside a Proxy
@@ -4756,6 +4782,7 @@ export function ValuesLayer(Base) {
 					slothletValue: isSlothletValue,
 					moduleStandIn: isModuleStandIn,
 					moduleProxy: isModuleProxy,
+					assignedChild: wrapsAssignedChild,
 					moduleProxyRoute,
 					moduleProxyShapeEntry,
 					nodeAbove: (wrapper, value) => shownNodeFor(memberShownContext(wrapper), value),
