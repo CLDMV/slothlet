@@ -318,3 +318,150 @@ describe.each(MATRIX)("a removal by path at a shared path ($name)", ({ mode, run
 		expect(ownerOf("h.shared.box.plain")).toBe("a");
 	});
 });
+
+/** What `h.t.k` of the base can be, its file text, and what it must answer once the replacing module is gone. */
+const FORMS = [
+	["an array", '["b", 1]', (k) => expect([Array.isArray(k), [...k]]).toEqual([true, ["b", 1]])],
+	["a class instance", "new C()", (k) => expect([k.constructor.name, k.who()]).toEqual(["C", "bwho"])],
+	["null", "null", (k) => expect(k).toBe(null)]
+];
+const BASE_T = (value) =>
+	`class C { constructor() { this.i = "b"; } who() { return "bwho"; } }\nexport default { plain: "b", k: ${value} };\n`;
+
+describe.each(MATRIX)("a removal that changes what a member is ($name)", ({ mode, runtime, permissions }) => {
+	let api;
+	let dir;
+	let restoreDebugOutput;
+
+	const write = (file, body) => {
+		const target = path.join(dir, file);
+		mkdirSync(path.dirname(target), { recursive: true });
+		writeFileSync(target, body);
+		return target;
+	};
+	const start = async (files) => {
+		write("base/core/alpha.mjs", 'export const alpha = () => "base";\n');
+		for (const [file, body] of Object.entries(files)) write(`base/${file}`, body);
+		api = await slothlet({
+			base: path.join(dir, "base"),
+			mode,
+			runtime,
+			silent: true,
+			api: { collision: { override: true } },
+			...(permissions ? { permissions } : {})
+		});
+	};
+	const add = (apiPath, target, id) => api.slothlet.api.add(apiPath, target, { id, collision: { mode: "replace" } });
+	const addT = (body) => add("h.t", write("x/t.mjs", `export default ${body};\n`), "x");
+	const load = async (apiPath) => {
+		let value = api;
+		for (const key of apiPath.split(".")) value = await value?.[key];
+		return value;
+	};
+	const REMOVALS = [
+		["by path", (apiPath, id) => api.slothlet.api.remove(apiPath, id)],
+		["by id", (apiPath, id) => api.slothlet.api.remove(id)]
+	];
+	// A lazy folder records nothing for a `null` member it was built with.
+	const RECORDED = FORMS.filter(([, text]) => mode === "eager" || text !== "null");
+
+	beforeEach(() => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		dir = path.join(ROOT, `form-${mode}-${runtime}-${permissions ? "on" : "off"}-${++seq}`);
+	});
+
+	afterEach(async () => {
+		if (api?.shutdown) await api.shutdown();
+		api = null;
+		restoreDebugOutput?.();
+	});
+
+	describe.each(REMOVALS)("removed %s", (_, remove) => {
+		it.each(RECORDED)("the base's %s comes back as what it was", async (__, text, check) => {
+			await start({ "h/t.mjs": BASE_T(text) });
+			await addT('{ plain: "x", k: "xk" }');
+			await load("h.t.k");
+			await remove("h.t", "x");
+			await load("h.t");
+
+			expect(await api.h.t.plain).toBe("b");
+			check(api.h.t.k);
+		});
+
+		it("an array taken before the add is the same array afterwards", async () => {
+			await start({ "h/box.mjs": 'export default ["b", 1];\n' });
+			await load("h.box");
+			const held = api.h.box;
+			await add("h.box", write("x/box.mjs", 'export default { k: "xk" };\n'), "x");
+			await load("h.box.k");
+			await remove("h.box", "x");
+			await load("h.box");
+
+			expect(api.h.box).toBe(held);
+			expect([Array.isArray(held), [...held]]).toEqual([true, ["b", 1]]);
+		});
+
+		it.each(RECORDED.filter(([, text]) => text !== "new C()"))(
+			"%s comes back while another module stays mounted below it",
+			async (__, text, check) => {
+				await start({ "h/t.mjs": BASE_T(text) });
+				await addT('{ plain: "x", k: { q: 1 } }');
+				write("d/v.mjs", 'export const v = () => "d";\n');
+				await add("h.t.k.sub", path.join(dir, "d"), "d");
+				await load("h.t.k.sub.v");
+				await remove("h.t", "x");
+				await load("h.t");
+
+				expect(await api.h.t.k.sub.v()).toBe("d");
+				if (text === "null") {
+					expect(await api.h.t.k.q).toBe(undefined);
+					await api.slothlet.api.remove("d");
+					await load("h.t");
+					expect(api.h.t.k).toBe(null);
+				} else check(api.h.t.k);
+			}
+		);
+
+		it("a member the host wrote stays on a node whose form changes", async () => {
+			await start({ "h/t.mjs": BASE_T('["b", 1]') });
+			await addT('{ plain: "x", k: { q: 1 } }');
+			await load("h.t.k");
+			api.h.t.k.mine = "host";
+			await remove("h.t", "x");
+			await load("h.t");
+
+			expect([Array.isArray(api.h.t.k), await api.h.t.k.mine]).toEqual([true, "host"]);
+		});
+
+		it("a reference to an object a primitive takes the place of runs none of its module's code", async () => {
+			await start({ "h/t.mjs": BASE_T('"b"') });
+			await addT('{ plain: "x", k: { run: () => "x-code" } }');
+			await load("h.t.k.run");
+			const held = api.h.t.k;
+			await remove("h.t", "x");
+			await load("h.t");
+
+			expect(api.h.t.k).toBe("b");
+			let answered;
+			try {
+				answered = await held.run?.();
+			} catch {
+				answered = undefined;
+			}
+			expect(answered).toBe(undefined);
+		});
+	});
+
+	it.skipIf(mode !== "eager")("a reference to a class instance is the same object after a reload of its module", async () => {
+		await start({});
+		const body = (answer) => `class Foo { who() { return "${answer}"; } }\nexport default new Foo();\n`;
+		write("x/inst.mjs", body("one"));
+		await add("h", path.join(dir, "x"), "x");
+		const held = api.h.inst;
+		write("x/inst.mjs", body("two"));
+		await api.slothlet.api.reload("x");
+
+		expect(api.h.inst).toBe(held);
+		expect(held.who()).toBe("two");
+	});
+});
