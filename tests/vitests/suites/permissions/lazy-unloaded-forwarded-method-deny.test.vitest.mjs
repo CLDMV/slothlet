@@ -203,3 +203,109 @@ describe.each(MODES)("a chain that goes on after .call / .apply runs what it nam
 		expect(await attempt(() => api.user[leaf]())).toEqual(denied);
 	});
 });
+
+/** The values `engine` reads an engine method of: `user.engine`'s shapes but `own`, the class's own method. */
+const ENGINE = ["array", "map", "set", "date", "instanceHas", "instanceText", "plainHas", "plainText"];
+
+/**
+ * The ways an engine method is forwarded, the last three going on after `.call` / `.apply` to run the method of a plain
+ * value. A rule naming an engine method refuses its direct call before the file has loaded, which these rows leave out.
+ */
+const FORWARDED = ["call", "apply", "bind", "callOn", "applyOn", "bindOn"];
+
+/** The ways the class's own method is called. */
+const OWN_FORMS = ["direct", "call", "apply", "bind"];
+
+/**
+ * The values whose engine method answers the same in every mode, with what it gives called directly and forwarded onto a
+ * receiver of its own.
+ */
+const PLAIN = [
+	{ shape: "array", direct: [2, 3], forwarded: [5, 6] },
+	{ shape: "instanceHas", direct: false, forwarded: true },
+	{ shape: "plainHas", direct: true, forwarded: false }
+];
+
+/** The paths the rules below name: every engine method above, and the class's own `m`. */
+const PATHS = [
+	"held.list.slice",
+	"held.table.get",
+	"held.bag.has",
+	"held.when.getUTCFullYear",
+	"alone.klass.hasOwnProperty",
+	"alone.klass.toString",
+	"held.plain.hasOwnProperty",
+	"held.plain.toString",
+	"alone.klass.m"
+];
+
+/** The rule sets each form is held to. */
+const RULE_SETS = [
+	{ name: "a deny on the method's path", rules: PATHS.map((target) => ({ caller: "user.**", target, effect: "deny" })) },
+	{ name: "a :call deny", rules: PATHS.map((target) => ({ caller: "user.**", target: `${target}:call`, effect: "deny" })) },
+	{
+		name: "a ** deny with the values allowed",
+		// Under this set lazy mode refuses an allowed method before the file has loaded, which is a fault of its own; only
+		// `toString`, which a stand-in answers itself, is let through there.
+		lazyShapes: ["instanceText", "plainText"],
+		rules: [
+			{ caller: "user.**", target: "**", effect: "deny" },
+			...["alone.klass", "held.list", "held.table", "held.bag", "held.when", "held.plain"].map((target) => ({
+				caller: "user.**",
+				target,
+				effect: "allow"
+			}))
+		]
+	}
+];
+
+describe.each(MODES)("a method inherited from the engine is handed out as a loaded read hands it > $name", ({ mode, runtime }) => {
+	/** The api under test, one per call, so every call is the one that loads the folders. */
+	let api;
+
+	afterEach(async () => {
+		if (api) await api.slothlet.shutdown();
+		api = null;
+	});
+
+	/**
+	 * Run each form of one shape, each on an instance of its own.
+	 * @param {string} shape - The value and method.
+	 * @param {string[]} forms - The forms to run.
+	 * @param {object} [permissions] - The permission config, when the system is on.
+	 * @returns {Promise<object>} Each form's outcome.
+	 */
+	async function everyForm(shape, forms, permissions) {
+		const outcomes = {};
+		for (const form of forms) {
+			api = await slothlet({ base: FIXTURE, mode, runtime, silent: true, ...(permissions && { permissions }) });
+			outcomes[form] = await attempt(() => api.user.engine(shape, form));
+			await api.slothlet.shutdown();
+			api = null;
+		}
+		return outcomes;
+	}
+
+	it.each(PLAIN)("$shape answers as plain JavaScript with permissions off", async ({ shape, direct, forwarded }) => {
+		expect(await everyForm(shape, ["direct", "call", "apply", "bind"])).toEqual({
+			direct: { value: direct },
+			call: { value: forwarded },
+			apply: { value: forwarded },
+			bind: { value: forwarded }
+		});
+	});
+
+	describe.each(RULE_SETS)("under $name", ({ rules, lazyShapes }) => {
+		const permissions = { mode: "on", policy: "allow", rules };
+
+		it.each((mode === "lazy" && lazyShapes) || ENGINE)("%s is forwarded as with permissions off", async (shape) => {
+			const open = await everyForm(shape, FORWARDED);
+			expect(Object.values(open).filter((outcome) => outcome.error)).toEqual([]);
+			expect(await everyForm(shape, FORWARDED, permissions)).toEqual(open);
+		});
+
+		it("refuses the method the class itself defines", async () => {
+			expect(await everyForm("own", OWN_FORMS, permissions)).toEqual(Object.fromEntries(OWN_FORMS.map((form) => [form, REFUSED])));
+		});
+	});
+});

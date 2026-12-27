@@ -118,6 +118,7 @@ let trustedRootOwn,
 	liveThis,
 	WAITING_CHAINS,
 	isFixedOnTarget,
+	isEngineHandout,
 	canDefine,
 	definitionBindsTarget,
 	isFixedReadOnly,
@@ -748,6 +749,7 @@ export function WaitingLayer(Base) {
 					inspectShown = methods.inspect.shown;
 					registerInspectHook = methods.values.registerInspectHook;
 					nodeAtPath = methods.node.atPath;
+					isEngineHandout = methods.is.engineHandout;
 					isFixedOnTarget = methods.is.fixedOnTarget;
 					isFixedReadOnly = methods.is.fixedReadOnly;
 					isTerminalData = methods.is.terminalData;
@@ -2420,12 +2422,14 @@ export function WaitingLayer(Base) {
 								// member's own node, as it is once the folder has loaded (#2380): the raw method carries no gate, so
 								// forwarding on it would run it unchecked. The walk goes on from that node, so every later hop of the
 								// chain is read off what the hop before it gave, and the invocation's receiver is what the last hop
-								// was read off. A member that is a node already keeps its own.
+								// was read off. A member that is a node already keeps its own, and one a loaded read hands out as the
+								// engine's own (an array's `slice`, `hasOwnProperty`) gets none here either.
 								if (
 									lastImplNode !== null &&
 									(prop === "call" || prop === "apply" || prop === "bind") &&
 									typeof current === "function" &&
-									resolveWrapper(current) === null
+									resolveWrapper(current) === null &&
+									!isEngineHandout(lastImplNode.____slothletInternal.impl, propChain[ofIndex - 1], current)
 								)
 									current =
 										lastImplNode.___createChildWrapper(

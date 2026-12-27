@@ -94,3 +94,35 @@ export const bound = async () => {
 	const method = await self.alone.klass.m.bind(null);
 	return method();
 };
+
+/** Each value `engine` reads a method of, the method, its arguments, and a receiver of the same kind. */
+const SHAPES = {
+	array: [() => self.held.list, "slice", [1], () => [4, 5, 6]],
+	map: [() => self.held.table, "get", ["a"], () => new Map([["a", 2]])],
+	set: [() => self.held.bag, "has", ["x"], () => new Set()],
+	date: [() => self.held.when, "getUTCFullYear", [], () => new Date(Date.UTC(2000, 0, 1))],
+	instanceHas: [() => self.alone.klass, "hasOwnProperty", ["q"], () => ({ q: 1 })],
+	instanceText: [() => self.alone.klass, "toString", [], () => []],
+	plainHas: [() => self.held.plain, "hasOwnProperty", ["a"], () => ({})],
+	plainText: [() => self.held.plain, "toString", [], () => []],
+	own: [() => self.alone.klass, "m", [], () => null]
+};
+
+/** The ways `engine` calls the method, each reading it off the api anew. */
+const FORMS = {
+	direct: (node, method, args) => node()[method](...args),
+	call: (node, method, args, receiver) => node()[method].call(receiver(), ...args),
+	apply: (node, method, args, receiver) => node()[method].apply(receiver(), args),
+	bind: async (node, method, args, receiver) => (await node()[method].bind(receiver()))(...args),
+	callOn: (node, method, args, receiver) => node()[method].call.call(receiver()[method], receiver(), ...args),
+	applyOn: (node, method, args, receiver) => node()[method].apply.call(receiver()[method], receiver(), args),
+	bindOn: async (node, method, args, receiver) => (await node()[method].call.bind(receiver()[method]))(receiver(), ...args)
+};
+
+/**
+ * Calls a method of a value another module exports, in one of the forms.
+ * @param {string} shape - The value and method, a key of `SHAPES`.
+ * @param {string} form - The way it is called, a key of `FORMS`.
+ * @returns {unknown} What the call gave, or throws the refusal.
+ */
+export const engine = (shape, form) => FORMS[form](...SHAPES[shape]);
