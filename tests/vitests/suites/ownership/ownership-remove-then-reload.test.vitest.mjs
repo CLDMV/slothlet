@@ -133,10 +133,10 @@ describe.each([["eager"], ["lazy"]])("a removal and a reload around a shared pat
 		for (const name of ["b", "c"]) write(name, "leaf", 2);
 		await api.slothlet.api.reload("h");
 
-		expect(await (await read("h.x"))()).toBe("c-x2");
-		expect(await read("h.shared.box.plain")).toBe("c2");
-		expect(ownerOf("h.x")).toBe("c");
-		expect(ownerOf("h.shared.box.plain")).toBe("c");
+		expect(await (await read("h.x"))()).toBe("b-x2");
+		expect(await read("h.shared.box.plain")).toBe("b2");
+		expect(ownerOf("h.x")).toBe("b");
+		expect(ownerOf("h.shared.box.plain")).toBe("b");
 	});
 
 	it("a full reload keeps a module removed whose mount path another module's function holds", async () => {
@@ -695,5 +695,281 @@ describe.each(MATRIX)("a removal or reload where modules share getters ($name)",
 
 		expect(await read("ageta")).toBe(undefined);
 		expect(await read("bgeta")).toBe("gb2");
+	});
+});
+
+// The files of the modules in the lazy rows below. `secret` reads another member of the shared box, so its answer says
+// which module the box's members belong to.
+const caller = (m) =>
+	`import { self } from "@cldmv/slothlet/runtime";\n` +
+	`export const act${m} = async () => { try { return String((await self.h.shared.box)._secret); } catch (e) { return e.code ?? e.message; } };\n`;
+const secretBox = (m, v) => `export const plain = "${m}${v}";\nexport const _secret = "s-${m}${v}";\n`;
+const only = (m, v) => `export const only${m} = () => "${m}${v}";\n`;
+const xLeaf = (m, v) => `export const x = () => "${m}-x${v}";\n`;
+const defaultFn = (m, v) => `export default () => "${m}-fn${v}";\nexport const two = () => "${m}-two${v}";\n`;
+const FORM = {
+	leaf: (m, v) => ({ "shared/box.mjs": secretBox(m, v), "x.mjs": xLeaf(m, v), [`only${m}.mjs`]: only(m, v), [`act${m}.mjs`]: caller(m) }),
+	acc: (m, v) => ({
+		"shared/box.mjs": `export default { plain: "${m}${v}", ao${m}: "${m}${v}", get aget${m}() { return "g" + this.ao${m}; }, get same() { return "same-${m}${v}"; } };\n`,
+		"x.mjs": xLeaf(m, v),
+		[`act${m}.mjs`]: caller(m)
+	}),
+	fn: (m, v) => ({ "main.mjs": defaultFn(m, v), "shared/box.mjs": secretBox(m, v), [`act${m}.mjs`]: caller(m) }),
+	main: (m, v) => ({ "main.mjs": `export const main = () => "${m}-main${v}";\n` }),
+	file: (m, v) => ({ [`${m}.mjs`]: `${xLeaf(m, v)}${only(m, v)}export const shared = { box: { plain: "${m}${v}" } };\n` })
+};
+const inlineModule = (m) => ({
+	x: () => `${m}-x1`,
+	[`only${m}`]: () => `${m}1`,
+	shared: {
+		box: {
+			plain: `${m}1`,
+			get [`iget${m}`]() {
+				return `i${m}`;
+			}
+		}
+	}
+});
+
+// Each row: [name, the form of each module, the adds as [module, path, mode], what happens then, the answers expected].
+// An answer is that of an instance which made the same adds, without the removed module, with the final files.
+const three = (forms, second, third) => [
+	Object.fromEntries(["a", "b", "c"].map((m, i) => [m, forms[i]])),
+	[
+		["a", "h"],
+		["b", "h", second],
+		["c", "h", third]
+	]
+];
+const SECRET_DENIED = "PERMISSION_DENIED";
+const LAZY_ROWS = [
+	[
+		"leaf,leaf,leaf merge,skip: read, remove a",
+		...three(["leaf", "leaf", "leaf"], "merge", "skip"),
+		["read", "rm a"],
+		{ "h.actb": "s-b1", "h.shared.box.plain": "b1", "own(h.shared.box.plain)": "b" }
+	],
+	[
+		"leaf,leaf,leaf skip,merge: remove a",
+		...three(["leaf", "leaf", "leaf"], "skip", "merge"),
+		["rm a"],
+		{ "h.actc": SECRET_DENIED, "own(h.shared.box.plain)": "b" }
+	],
+	[
+		"leaf,leaf,leaf skip,merge: reload a, remove a",
+		...three(["leaf", "leaf", "leaf"], "skip", "merge"),
+		["reload a", "rm a"],
+		{ "h.actc": SECRET_DENIED, "own(h.shared.box.plain)": "b" }
+	],
+	[
+		"leaf,leaf,leaf skip,merge: reload c, remove a",
+		...three(["leaf", "leaf", "leaf"], "skip", "merge"),
+		["reload c", "rm a"],
+		{ "h.actc": SECRET_DENIED, "own(h.shared.box.plain)": "b" }
+	],
+	[
+		"leaf,leaf,leaf skip,merge: remove a, reload b",
+		...three(["leaf", "leaf", "leaf"], "skip", "merge"),
+		["rm a", "reload b"],
+		{ "h.actc": SECRET_DENIED, "own(h.shared.box.plain)": "b" }
+	],
+	[
+		"leaf,leaf,leaf skip,merge: remove a twice",
+		...three(["leaf", "leaf", "leaf"], "skip", "merge"),
+		["rm a", "rm a"],
+		{ "h.actc": SECRET_DENIED, "own(h.shared.box.plain)": "b" }
+	],
+	[
+		"leaf,callable,leaf skip,merge: remove a",
+		...three(["leaf", "fn", "leaf"], "skip", "merge"),
+		["rm a"],
+		{ "h.actc": SECRET_DENIED, "own(h.shared.box.plain)": "b" }
+	],
+	[
+		"leaf,callable,leaf merge,skip: reload c, remove a",
+		...three(["leaf", "fn", "leaf"], "merge", "skip"),
+		["reload c", "rm a"],
+		{ "h.actb": "s-b1", "h.shared.box.plain": "b1", "own(h.shared.box.plain)": "b" }
+	],
+	[
+		"file,inline,leaf merge,skip: reload b, remove a",
+		...three(["file", "inline", "leaf"], "merge", "skip"),
+		["reload b", "rm a"],
+		{ "h.shared.box.plain": "b1", "own(h.shared.box.plain)": "b" }
+	],
+	[
+		"leaf,callable,leaf merge,skip: remove c, remove a",
+		...three(["leaf", "fn", "leaf"], "merge", "skip"),
+		["rm c", "rm a"],
+		{ "h.shared.box.plain": "b1" }
+	],
+	[
+		"callable,leaf,getters merge,skip: remove c, remove a",
+		...three(["fn", "leaf", "acc"], "merge", "skip"),
+		["rm c", "rm a"],
+		{ "h.shared.box.plain": "b1" }
+	],
+	["leaf,callable,leaf replace,merge: reload c", ...three(["leaf", "fn", "leaf"], "replace", "merge"), ["reload c"], { "h.onlyc": "c2" }],
+	[
+		"leaf,callable,leaf replace,merge: reload the path",
+		...three(["leaf", "fn", "leaf"], "replace", "merge"),
+		["reload h"],
+		{ "h.onlyc": "c2" }
+	],
+	[
+		"leaf,callable,leaf replace,merge: remove a, reload all, reload the path",
+		...three(["leaf", "fn", "leaf"], "replace", "merge"),
+		["rm a", "full", "reload h"],
+		{ "h.onlyc": "c3", "h.x": "c-x3" }
+	],
+	[
+		"leaf,callable,leaf replace,merge: reload b, remove c",
+		...three(["leaf", "fn", "leaf"], "replace", "merge"),
+		["reload b", "rm c"],
+		{ "h.actb": "s-b2", "h.shared.box.plain": "b2" }
+	],
+	[
+		"one module mounted twice: remove a, reload b",
+		{ a: "leaf", b: "leaf" },
+		[
+			["a", "h"],
+			["b", "g"],
+			["b", "h", "replace"]
+		],
+		["rm a", "reload b"],
+		{ "g.shared.box.plain": "b2" }
+	],
+	[
+		"one module mounted twice: remove a twice, reload the first mount",
+		{ a: "leaf", b: "leaf" },
+		[
+			["a", "h"],
+			["b", "g"],
+			["b", "h", "replace"]
+		],
+		["rm a", "rm a", "reload g"],
+		{ "g.shared.box.plain": "b2" }
+	],
+	[
+		"a namespace below a namespace: reload the path below, reload the outer, remove the inner",
+		{ a: "main", b: "acc" },
+		[
+			["a", "h.x"],
+			["b", "h", "merge"]
+		],
+		["reload h.x", "reload a", "rm b"],
+		{ "h.x.main": "a-main3" }
+	]
+];
+
+describe.each([["async"], ["live"]])("a removal and a reload in lazy mode, under the owner rule (%s)", (runtime) => {
+	let api;
+	let dir;
+	let restoreDebugOutput;
+
+	beforeEach(() => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		dir = path.join(ROOT, `lazy-rows-${seq++}`);
+	});
+	afterEach(async () => {
+		await api?.shutdown();
+		api = null;
+		restoreDebugOutput();
+	});
+
+	const write = (file, body) => {
+		const target = path.join(dir, file);
+		mkdirSync(path.dirname(target), { recursive: true });
+		writeFileSync(target, body);
+	};
+	const answer = async (apiPath) => {
+		try {
+			let value = api;
+			for (const key of apiPath.split(".")) {
+				value = await value?.[key];
+				if (value === undefined || value === null) break;
+			}
+			if (typeof value === "function") return String(await value());
+			return value !== null && typeof value === "object" ? "{}" : String(value);
+		} catch (error) {
+			return error.code ?? error.message;
+		}
+	};
+	const token = async (name) => {
+		const [, kind, apiPath] = /^(own|keys)?\(?([^)]*)\)?$/.exec(name);
+		if (kind === "own") return resolveWrapper(api.core).____slothlet.handlers.ownership.getCurrentOwner(apiPath)?.moduleID ?? null;
+		if (kind === "keys") {
+			let value = api;
+			for (const key of apiPath.split(".")) value = await value?.[key];
+			return Object.keys(value ?? {})
+				.sort()
+				.join(",");
+		}
+		return answer(apiPath);
+	};
+
+	it.each(LAZY_ROWS)("%s", async (__, forms, adds, steps, expected) => {
+		const versions = Object.fromEntries(Object.keys(forms).map((m) => [m, 1]));
+		const files = (m) => {
+			for (const [file, body] of Object.entries(FORM[forms[m]](m, versions[m]))) write(`${m}/${file}`, body);
+		};
+		write("base/core/alpha.mjs", 'export const alpha = () => "base";\n');
+		for (const m of Object.keys(forms)) if (forms[m] !== "inline") files(m);
+		api = await slothlet({
+			base: path.join(dir, "base"),
+			mode: "lazy",
+			runtime,
+			silent: true,
+			api: { collision: { override: true } },
+			permissions: { policy: "deny", owner: true }
+		});
+		for (const [m, at, collision] of adds) {
+			const source = forms[m] === "inline" ? inlineModule(m) : forms[m] === "file" ? path.join(dir, m, `${m}.mjs`) : path.join(dir, m);
+			await api.slothlet.api.add(at, source, { id: m, ...(collision ? { collision: { mode: collision } } : {}) });
+		}
+		for (const step of steps) {
+			const [verb, target] = step.split(" ");
+			// A module that took no path has nothing to reload or remove; the call says so and the flow goes on.
+			const call = (made) => made.catch((error) => expect(error.code).toBe("API_PATH_NOT_FOUND"));
+			if (verb === "read") await answer("h.shared.box.plain");
+			else if (verb === "rm") await call(api.slothlet.api.remove(target));
+			else {
+				// A reload reads the files as they are now: those of every module it reaches are edited first.
+				const reached = adds.filter(([m, at]) => verb === "full" || m === target || at === target).map(([m]) => m);
+				for (const m of new Set(reached)) {
+					if (forms[m] === "inline") continue;
+					versions[m]++;
+					files(m);
+				}
+				if (verb === "full") await api.slothlet.reload();
+				else await call(api.slothlet.api.reload(target));
+			}
+		}
+
+		const got = {};
+		for (const name of Object.keys(expected)) got[name] = await token(name);
+		expect(got).toEqual(expected);
+	});
+
+	it("removing a module that is not standing loads no other module's files", async () => {
+		write("base/core/alpha.mjs", 'export const alpha = () => "base";\n');
+		for (const m of ["a", "b"]) write(`${m}/shared/box.mjs`, `globalThis.__slothletLoaded?.push("${m}");\nexport const plain = "${m}1";\n`);
+		api = await slothlet({
+			base: path.join(dir, "base"),
+			mode: "lazy",
+			runtime,
+			silent: true,
+			api: { collision: { override: true } }
+		});
+		await api.slothlet.api.add("h", path.join(dir, "a"), { id: "a" });
+		await api.slothlet.api.add("h", path.join(dir, "b"), { id: "b", collision: { mode: "replace" } });
+		globalThis.__slothletLoaded = [];
+		try {
+			await api.slothlet.api.remove("a");
+			expect(globalThis.__slothletLoaded).toEqual([]);
+		} finally {
+			delete globalThis.__slothletLoaded;
+		}
+		expect(await answer("h.shared.box.plain")).toBe("b1");
 	});
 });
