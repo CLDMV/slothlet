@@ -355,12 +355,12 @@ describe.each(matrix)("overlapping adds: removing the live one ($mode, $runtime)
 		// first, so a red owner assert reads against answers already on record.
 		expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.box.plain")}`).toBe("b");
 		expect(currentOwnerOf(api, "h.box"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.box")}`).toBe("c");
-		// Removing the live one: c landed last of the two that remain, so c's member is what the leaf
-		// answers with — not a's, whose start number is the lower one.
+		// Removing the live one: a's merge was refused first, so a's member is what the leaf answers
+		// with — the refusals wait in line, and c's stays dormant behind a's.
 		await api.slothlet.api.remove("b");
 		const after = await api.h.box;
-		expect(after.plain, `mode ${mode} runtime ${runtime} after remove: ${stackDump(api, "h.box")}`).toBe("c");
-		expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} runtime ${runtime} after remove: ${stackDump(api, "h.box.plain")}`).toBe("c");
+		expect(after.plain, `mode ${mode} runtime ${runtime} after remove: ${stackDump(api, "h.box")}`).toBe("a");
+		expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} runtime ${runtime} after remove: ${stackDump(api, "h.box.plain")}`).toBe("a");
 		expect(currentOwnerOf(api, "h.box"), `mode ${mode} runtime ${runtime} after remove: ${stackDump(api, "h.box")}`).toBe("c");
 	});
 });

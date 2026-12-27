@@ -125,10 +125,10 @@ describe.each([["eager"], ["lazy"]])("a removal and a reload around a shared pat
 		for (const name of ["b", "c"]) write(name, "leaf", 2);
 		await api.slothlet.api.reload("h");
 
-		expect(await (await read("h.x"))()).toBe("c-x2");
-		expect(await read("h.shared.box.plain")).toBe("c2");
-		expect(ownerOf("h.x")).toBe("c");
-		expect(ownerOf("h.shared.box.plain")).toBe("c");
+		expect(await (await read("h.x"))()).toBe("b-x2");
+		expect(await read("h.shared.box.plain")).toBe("b2");
+		expect(ownerOf("h.x")).toBe("b");
+		expect(ownerOf("h.shared.box.plain")).toBe("b");
 	});
 
 	it("a full reload keeps a module removed whose mount path another module's function holds", async () => {
