@@ -824,6 +824,41 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether another value can be put on a member where it stands, keeping its place and its attributes: a data member that
+	 * is writable or can be redefined.
+	 * @param {function|object|null} holder - What holds the member.
+	 * @param {string} key - The member.
+	 * @returns {boolean} Whether it can.
+	 * @private
+	 */
+	#keepsPlace(holder, key) {
+		const member = holder ? Reflect.getOwnPropertyDescriptor(holder, key) : undefined;
+		return member !== undefined && "value" in member && (member.writable === true || member.configurable === true);
+	}
+
+	/**
+	 * Take the node at a member off the tree a reload rebuilt, and put the rebuilt value on the standing member, which keeps
+	 * its place among the holder's keys and its attributes (see {@link ApiManager#keepsPlace}). With no value the member is
+	 * deleted.
+	 * @param {Array<function|object|null>} holders - What holds the member; past the first, fronts that read through to it.
+	 * @param {string} key - The member.
+	 * @param {object} standing - The raw wrapper of the node that leaves.
+	 * @param {*} value - The rebuilt value, or undefined where there is none.
+	 * @param {?Set<object>} [kept=null] - Nodes below the leaving one that stay as they are (see `___leaveTree`).
+	 * @returns {void}
+	 * @private
+	 */
+	#swapNode(holders, key, standing, value, kept = null) {
+		this.#beforeRootChange(holders[0]);
+		if (value === undefined) {
+			for (let index = 0; index < holders.length; index++)
+				if (holders[index]) frameworkWrite(holders[index], () => Reflect.deleteProperty(holders[index], key));
+		}
+		standing.___leaveTree(kept);
+		if (value !== undefined) frameworkWrite(holders[0], () => Reflect.defineProperty(holders[0], key, { __proto__: null, value }));
+	}
+
+	/**
 	 * Ensure parent path exists and return the parent object.
 	 * @param {function|object} root - API root object.
 	 * @param {string[]} parts - Path segments.
@@ -8772,21 +8807,6 @@ export class ApiManager extends ComponentBase {
 						SetMethods.add(rootKeys, ofList[ofIndex]);
 				}
 			}
-			// Takes the node at a root key off the tree. With a fresh value for a member that can be written, that value goes onto
-			// the standing key, so the key keeps its place among the root keys (`boundApi` reads through to `api`); otherwise the
-			// key is deleted.
-			const takeOff = (key, wrapper, freshValue) => {
-				const member = Reflect.getOwnPropertyDescriptor(this.slothlet.api, key);
-				const stays = freshValue !== undefined && member?.writable === true && member.configurable;
-				this.#beforeRootChange(this.slothlet.api);
-				if (!stays) {
-					frameworkWrite(this.slothlet.api, () => Reflect.deleteProperty(this.slothlet.api, key));
-					if (this.slothlet.boundApi) frameworkWrite(this.slothlet.boundApi, () => Reflect.deleteProperty(this.slothlet.boundApi, key));
-				}
-				wrapper.___leaveTree();
-				if (stays) frameworkWrite(this.slothlet.api, () => (this.slothlet.api[key] = freshValue));
-				return stays;
-			};
 			for (let ofIndex = 0, ofList = setToArray(rootKeys); ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
 				// Defensive: files, folders and exports named with the framework's prefix are refused at load (the loader's
@@ -8813,8 +8833,15 @@ export class ApiManager extends ComponentBase {
 				if (contribution === "own" && forceReplace && existingAtKey && resolveWrapper(existingAtKey) !== null) {
 					const wrapper = resolveWrapper(existingAtKey);
 					if (!wrapper.____slothletInternal.userAssigned && (freshValue === undefined || !wrapper.___takesInPlace(freshValue, true))) {
-						if (takeOff(key, wrapper, freshValue)) continue;
-						existingAtKey = undefined;
+						const holders = [this.slothlet.api, this.slothlet.boundApi];
+						if (freshValue === undefined) {
+							this.#swapNode(holders, key, wrapper, undefined);
+							existingAtKey = undefined;
+						} else if (this.#keepsPlace(this.slothlet.api, key)) {
+							this.#swapNode(holders, key, wrapper, freshValue);
+							continue;
+						}
+						// A member nothing can be put on keeps its node, which takes the fresh value below.
 					}
 				}
 				if (freshValue === undefined && contribution === "own") continue;
@@ -9064,23 +9091,22 @@ export class ApiManager extends ComponentBase {
 
 			// The kind check reads what will stand on the mount, not the raw build (#1935).
 			const mountValue = mountsDup ? dupWrapperForDedup : implForReload;
+			// The node the rebuilt one takes the place of, where it cannot become what the files make now.
+			let swap = null;
+			const mountHolders =
+				parts.length === 1
+					? [this.slothlet.api, this.slothlet.boundApi]
+					: [resolveWrapper(this.getValueAtPath(this.slothlet.api, copyList(parts, 0, -1)))];
 			if (
 				forceReplace &&
 				standing !== null &&
 				!standing.____slothletInternal.userAssigned &&
 				!standing.___takesInPlace(mountValue) &&
+				this.#keepsPlace(mountHolders[0], parts[parts.length - 1]) &&
 				this._rootKeyContribution(standing, endpoint, reloadGroup, ownershipBefore, placement) === "own"
 			) {
-				// The node at the mount cannot become what the files make now: the rebuilt node takes its place below.
-				const holders =
-					parts.length === 1
-						? [this.slothlet.api, this.slothlet.boundApi]
-						: [resolveWrapper(this.getValueAtPath(this.slothlet.api, copyList(parts, 0, -1)))];
-				this.#beforeRootChange(holders[0]);
-				for (let index = 0; index < holders.length; index++)
-					if (holders[index]) frameworkWrite(holders[index], () => Reflect.deleteProperty(holders[index], parts[parts.length - 1]));
 				// What was written at runtime onto the node keeps answering as written (#707).
-				standing.___leaveTree(this.#writtenNodes(standing.___runtimeWrites()));
+				swap = { kept: this.#writtenNodes(standing.___runtimeWrites()) };
 				existing = undefined;
 			}
 
@@ -9172,23 +9198,27 @@ export class ApiManager extends ComponentBase {
 					apiToSet = containerWrapper.___createProxy();
 				}
 
-				// Set at endpoint path
-				await this.setValueAtPath(this.slothlet.api, parts, apiToSet, {
-					mutateExisting: true,
-					collisionMode,
-					moduleID,
-					sourceFolder: resolvedFolderPath
-				});
-
-				// boundApi is always initialized before any reload — falsy branch never reached.
-				/* v8 ignore else */
-				if (this.slothlet.boundApi) {
-					await this.setValueAtPath(this.slothlet.boundApi, parts, apiToSet, {
+				if (swap !== null) {
+					this.#swapNode(mountHolders, parts[parts.length - 1], standing, apiToSet, swap.kept);
+				} else {
+					// Set at endpoint path
+					await this.setValueAtPath(this.slothlet.api, parts, apiToSet, {
 						mutateExisting: true,
 						collisionMode,
 						moduleID,
 						sourceFolder: resolvedFolderPath
 					});
+
+					// boundApi is always initialized before any reload — falsy branch never reached.
+					/* v8 ignore else */
+					if (this.slothlet.boundApi) {
+						await this.setValueAtPath(this.slothlet.boundApi, parts, apiToSet, {
+							mutateExisting: true,
+							collisionMode,
+							moduleID,
+							sourceFolder: resolvedFolderPath
+						});
+					}
 				}
 
 				this.slothlet.debug("reload", {
