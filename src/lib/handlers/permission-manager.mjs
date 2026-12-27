@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
+ *	@Last modified time: 2026-12-27T15:39:49-08:00 (1798414789)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -422,6 +422,13 @@ const PREFIX_CACHE_LIMIT = 1024;
 const SEGMENT_MATCHERS = new Map();
 
 /**
+ * The one-segment pattern a scan walk uses to ask whether a level holds any path beneath it.
+ * @type {string[]}
+ * @private
+ */
+const REACH_ALL = ["**"];
+
+/**
  * Whether one segment of a write pattern matches a path segment.
  * @param {string} segment - The pattern's segment (`*`, `?`, `!(a|b)` and literals).
  * @param {string} name - The path's segment.
@@ -436,7 +443,8 @@ function runtime_segmentMatches(segment, name) {
 
 /**
  * Whether a write pattern can match the path `target` or one beneath it (#667). It answers for what a pattern could
- * reach, so it errs toward yes: a segment holding `**` stands for any number of segments, and a pattern negated whole
+ * reach, so it errs toward yes: a `**` segment stands for any number of segments, and a `**` beside other characters
+ * in one segment (`x**`) matches the segment it sits at and spans the ones after — and a pattern negated whole
  * (`!pattern`) reaches everything.
  * @param {string} pattern - The write pattern, without `:write`.
  * @param {string[]} target - The path's segments.
@@ -464,7 +472,16 @@ function runtime_patternReaches(pattern, target, beneath = false) {
 			/* v8 ignore if */
 			if (SetMethods.has(seen, key)) return false;
 			SetMethods.add(seen, key);
-			if (StringMethods.includes(segments[i], "**")) return reaches(i + 1, j) || reaches(i, j + 1);
+			if (segments[i] === "**") return reaches(i + 1, j) || reaches(i, j + 1);
+			// A `**` beside other characters in one segment (`x**`) matches the segment it sits at first, the way the
+			// compiled matcher reads it, and the span it opens then reaches over any number of segments — the rest of
+			// the pattern matches from any later segment on, and a span with nothing left of the pattern covers the
+			// rest of the path (#2379). It never matches a segment its own text does not.
+			if (StringMethods.includes(segments[i], "**")) {
+				if (!runtime_segmentMatches(segments[i], target[j])) return false;
+				for (let at = j + 1; at <= target.length; at++) if (reaches(i + 1, at)) return true;
+				return i === segments.length - 1;
+			}
 			return runtime_segmentMatches(segments[i], target[j]) && reaches(i + 1, j + 1);
 		};
 		if (reaches(0, 0)) return true;
@@ -2975,6 +2992,426 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether a write taking over the node at `targetPath` before it has loaded has to wait for the load (#2379), and
+	 * which refusal answers it: the write is held to the reads it takes over, and what the node will hold is unknown
+	 * until its module loads, so the question is decided from the rule set with the scan the api manager passes (the
+	 * folder entries the start-up scan listed for the node, `null` when even those are unknown — a file's exports are
+	 * its module's, a file whose exports join a folder makes the folder's own members unknown, and the members code
+	 * wrote onto the node while it waited are known — the waiting changes' own record answers for them). A deny that
+	 * covers reads, whose condition holds now and whose pattern reaches beneath the target through that scan, refuses
+	 * — an allow that holds now and outranks it answers for it instead, the order the read gate decides one path with.
+	 * A deny whose reach the scan cannot settle (a file's exports, a folder a file's exports join) is in doubt, and so
+	 * is the policy: under a `deny` policy what no allow covers is refused, and whether the file holds a member no
+	 * allow covers is the file's to answer. Both refuse only until the node has loaded, then eager's answer stands —
+	 * the load answers them as `"await"`, and a refusal that is certain now (`"rules"`, the target's own read under a
+	 * deny policy among them) is one eager refuses at the write as well. What no rule refuses and the policy leaves
+	 * open, a takeover of ANOTHER module's node still waits for: whether a private member of that module sits beneath
+	 * depends on the file (`mayReachPrivate` answers whether privacy would refuse one), and that is asked for a delete
+	 * or replace, not for the stand-in freeze's own ask — a freeze through a stand-in lands on the view (#625, #672),
+	 * and the node's own traps hold the takeover when the freeze reaches them. So a write answers as eager does
+	 * whenever nothing of that can refuse — the owner's own folder, allows that cover the whole folder, no rule that
+	 * could apply beneath, the permission system off — and is refused where eager refuses it. The answer is `null`
+	 * when nothing refuses, `"rules"` when a rule refuses it now (its answer does not depend on the file, and the
+	 * caller reports its normal denial), and `"await"` when the answer depends on the node's content — the caller
+	 * names the paths to await ({@link unloadedWriteAwaitPaths} collects them from the same scan), and after those
+	 * have loaded the same write answers as eager does. Silent: a query, not an enforcement, so no audit event is
+	 * emitted for one.
+	 *
+	 * @param {string} callerPath - Api path of the module writing.
+	 * @param {string} targetPath - Api path of the node the write takes over.
+	 * @param {string|null} [callerFilePath=null] - The caller's source file.
+	 * @param {object|null} [runtimeContext=null] - Per-request context for condition evaluation.
+	 * @param {object|null} [options=null] - The write's own shape: `scan`, the target's scan level (see
+	 *   {@link ApiManager#unloadedScanLevel}); `takesOverNode`, whether the write takes the node itself over (a delete
+	 *   or a replace — false for the stand-in freeze's own ask, which takes no node over); `holderFilePath`, the
+	 *   node's own source file, for the privacy question; and `holderFolder`, what the node's own scan says about the
+	 *   files of a folder the write takes over (whether the folder's tree lists any file, and whether every file it
+	 *   lists sits in the caller's own folder), for the folder privacy scope.
+	 * @returns {string|null} `"rules"` or `"await"`, or null when nothing refuses; null while the system is off.
+	 * @example
+	 * pm.unloadedWriteRefuses("mod.mod", "ns.deep"); // "rules" under a deny on ns.deep.inner.label
+	 */
+	unloadedWriteRefuses(callerPath, targetPath, callerFilePath = null, runtimeContext = null, options = null) {
+		if (!this.#enabled) return null;
+		const scan = options?.scan ?? null;
+		const takesOverNode = options?.takesOverNode !== false;
+		const target = filterList(splitText(targetPath, "."), Boolean);
+		const contenders = [];
+		const coveringAllows = [];
+		for (const entry of mapValues(this.#callRules)) {
+			if (entry.hookType != null || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
+			if (!entry.read || !this.#getCompiledPattern(entry.caller)(callerPath)) continue;
+			if (!this.#conditionMatches(entry, runtimeContext, null)) continue;
+			if (entry.effect === "deny") {
+				const reach = this.#patternReachesBeneath(entry.pathPattern, target, scan);
+				if (reach !== false) listPush(contenders, { entry, reach });
+			} else if (entry.effect === "allow") {
+				if (this.#patternCoversBeneath(entry.pathPattern, target)) {
+					listPush(coveringAllows, entry);
+					listPush(contenders, { entry, reach: "match" });
+				}
+			}
+		}
+		if (contenders.length > 0) {
+			// The contenders sorted the way the read gate sorts one decision, so an allow that outranks a deny answers
+			// for it, as it answers for every path beneath the target the deny would refuse.
+			this.#sortBySpecificity(
+				contenders,
+				(contender) => this.#computeSpecificity(contender.entry, callerPath, targetPath),
+				(contender) => this.#literalSegments(contender.entry.caller) + this.#literalSegments(contender.entry.pathPattern)
+			);
+			const top = contenders[0];
+			if (top.entry.effect === "deny") return top.reach === "match" ? "rules" : "await";
+		}
+		if (
+			this.#defaultPolicy === "deny" &&
+			coveringAllows.length === 0 &&
+			!(this.#owner && this.#sharedOwner(callerPath, targetPath) !== null)
+		) {
+			// The policy refuses what no allow covers, and the read gate answers the target's own read now — the write
+			// is held to it, as eager's write check holds the write to the read of the node it takes over. What the
+			// members beneath it need is the file's to answer: the file may hold a member no allow covers, so the write
+			// waits for the load when the gate allows the read, and refuses as eager does when it does not.
+			const read = this.#resolveAccess(
+				callerPath,
+				targetPath,
+				callerFilePath,
+				options?.holderFilePath ?? null,
+				runtimeContext,
+				true,
+				null,
+				true,
+				null,
+				false,
+				false,
+				"read"
+			);
+			return read.allowed ? "await" : "rules";
+		}
+		// Another module's node: whether a private member of its module sits beneath is the file's to answer, so the
+		// takeover waits for the load — eager refuses the takeover that reaches one, and answers as eager does after.
+		if (
+			takesOverNode &&
+			!this.mayReachPrivate(callerPath, targetPath, callerFilePath, options?.holderFilePath ?? null, options?.holderFolder ?? null)
+		)
+			return "await";
+		return null;
+	}
+
+	/**
+	 * The unloaded paths a refused write names, the ones its answer waits for ({@link unloadedWriteRefuses}): read
+	 * off the same scan the refusal was decided from, so the message lists what to await in one go and following it
+	 * literally is enough. A level whose members are unknown names the node it belongs to; a known folder's file
+	 * entries are named, and its subfolders are walked into — a deep path loads the folders above it on the way, so
+	 * only the leaves are listed, and a folder whose tree lists no file anywhere is named by none (nothing beneath it
+	 * is unknown). A loaded path is never listed.
+	 *
+	 * @param {string} targetPath - Api path of the node the write takes over.
+	 * @param {object|null} scan - The target's scan level, as {@link unloadedWriteRefuses} was handed it.
+	 * @returns {string[]} The dotted paths to await, empty when the answer waits for none.
+	 * @example
+	 * pm.unloadedWriteAwaitPaths("ext.nest", scan); // ["ext.nest.s1.t", "ext.nest.s2"]
+	 */
+	unloadedWriteAwaitPaths(targetPath, scan) {
+		const target = filterList(splitText(targetPath, "."), Boolean);
+		const paths = [];
+		const collect = (level, path) => {
+			if (level == null || level.unknown === true) {
+				listPush(paths, ArrayMethods.join(path, "."));
+				return;
+			}
+			const files = [];
+			if (level.names != null) {
+				for (const name of setValues(level.names)) {
+					if (level.folders != null && MapMethods.has(level.folders, name)) continue;
+					listPush(files, name);
+				}
+			}
+			if (level.sole != null && !ArrayMethods.includes(files, level.sole)) listPush(files, level.sole);
+			if (level.known != null) {
+				// A member code wrote onto the node while it waited is one of its members whose own members are
+				// unknown, so it is named like a file entry — awaiting it loads the node and replays the change (#2379).
+				for (let at = 0, names = mapKeysToArray(level.known); at < names.length; at++) {
+					if (level.folders != null && MapMethods.has(level.folders, names[at])) continue;
+					if (!ArrayMethods.includes(files, names[at])) listPush(files, names[at]);
+				}
+			}
+			if (files.length === 0 && (level.folders == null || MapMethods.size(level.folders) === 0)) {
+				// Nothing beneath the level is unknown — a folder whose tree lists no file anywhere, and no file's
+				// exports join it. Nothing waits, so nothing is named; the same scan tells the privacy question so.
+				if (level.joined === true) listPush(paths, ArrayMethods.join(path, "."));
+				return;
+			}
+			for (let at = 0; at < files.length; at++) listPush(paths, ArrayMethods.join(concatLists(path, [files[at]]), "."));
+			if (level.folders != null) {
+				for (let at = 0, names = mapKeysToArray(level.folders); at < names.length; at++)
+					collect(MapMethods.get(level.folders, names[at]), concatLists(path, [names[at]]));
+			}
+		};
+		collect(scan, target);
+		return paths;
+	}
+
+	/**
+	 * Whether a pattern reaches beneath the target's scan, and how surely: one of its brace alternatives can match a
+	 * path strictly below the target, the scan saying what the target's own folders list and hold. The answer is
+	 * `"match"` when the pattern certainly covers a path beneath the target, `"doubt"` when it may — the scan cannot
+	 * settle it (a file's exports, a folder a file's exports join, an unknown member code wrote there) — and `false`
+	 * when no path beneath it can match. A known folder level is walked: a segment naming one of its file entries
+	 * reaches (the file's members are unknown), one naming a subfolder is followed into it, and `**` spans the levels
+	 * both ways. Over the target's own segments the prefix is matched the way `runtime_patternReaches` matches one: a
+	 * `**` may consume them or stop there, a `**` beside other characters in one segment (`x**`) matches the segment
+	 * it sits at and spans the ones after, and a literal, `*`, `?` or `!(…)` segment matches the segment it sits at. A
+	 * pattern negated whole (`!…`) reaches everything.
+	 *
+	 * @param {string} pattern - The rule's path pattern, level or hook suffix left off.
+	 * @param {string[]} target - The target path's segments.
+	 * @param {object|null} scan - The target's scan level, or null when the members are unknown.
+	 * @returns {string|boolean} `"match"`, `"doubt"`, or false.
+	 * @private
+	 */
+	#patternReachesBeneath(pattern, target, scan) {
+		if (StringMethods.startsWith(pattern, "!") && !StringMethods.startsWith(pattern, "!(")) return "match";
+		const alternatives = expandBraces(pattern);
+		let best = false;
+		for (let at = 0; at < alternatives.length; at++) {
+			const reach = this.#alternativeReachesBeneath(splitText(alternatives[at], "."), target, scan);
+			if (reach === "match") return "match";
+			if (reach === "doubt") best = "doubt";
+		}
+		return best;
+	}
+
+	/**
+	 * Whether one brace alternative of a pattern reaches beneath the target's scan, and how surely: which of the
+	 * pattern's segments can sit at the boundary the target's own segments end at, and what each can reach below it.
+	 * @param {string[]} segments - The alternative's segments.
+	 * @param {string[]} target - The target path's segments.
+	 * @param {object|null} scan - The target's scan level, or null when the members are unknown.
+	 * @returns {string|boolean} `"match"`, `"doubt"`, or false.
+	 * @private
+	 */
+	#alternativeReachesBeneath(segments, target, scan) {
+		if (scan == null) return runtime_patternReaches(ArrayMethods.join(segments, "."), target, true) ? "doubt" : false;
+		// Which pattern indices can sit at the boundary, having matched exactly the target's own segments: a `**`
+		// consumes one and stays, or stops here; a `**` beside other characters matches the segment it sits at and
+		// opens a span that eats the rest; any other segment matches the segment it sits at. A negative state is the
+		// span a `x**` segment opened: it eats whatever comes, so the pattern's segments after it match from any
+		// segment on, the way the compiled matcher reads it (#2379).
+		let states = [0];
+		for (let at = 0; at < target.length; at++) {
+			const next = [];
+			const offer = (index) => {
+				if (!ArrayMethods.includes(next, index)) listPush(next, index);
+			};
+			for (let atState = 0; atState < states.length; atState++) {
+				const index = states[atState];
+				if (index < 0) {
+					offer(index);
+					offer(-index);
+					continue;
+				}
+				const segment = segments[index];
+				if (segment === undefined) continue;
+				if (segment === "**") {
+					offer(index);
+					offer(index + 1);
+				} else if (StringMethods.includes(segment, "**")) {
+					if (runtime_segmentMatches(segment, target[at])) {
+						offer(index + 1);
+						offer(-(index + 1));
+					}
+				} else if (runtime_segmentMatches(segment, target[at])) {
+					offer(index + 1);
+				}
+			}
+			if (next.length === 0) return false;
+			states = next;
+		}
+		let best = false;
+		for (let atState = 0; atState < states.length; atState++) {
+			const state = states[atState];
+			const reach = state < 0 ? this.#scanReaches(segments, -state, scan, true) : this.#scanReaches(segments, state, scan, false);
+			if (reach === "match") return "match";
+			if (reach === "doubt") best = "doubt";
+		}
+		return best;
+	}
+
+	/**
+	 * Whether the pattern's segments from `index` on can match a path below the scan level they sit at, and how
+	 * surely: a level whose members are unknown is reached by any segment left, in doubt; a known one is walked as
+	 * {@link #patternReachesBeneath} describes, with a segment naming a file entry reaching it (its members are
+	 * unknown) and one naming a subfolder followed into. `span` says a `x**` segment before `index` is still
+	 * spanning: it has matched and eats whatever comes, so the segments from `index` on match beneath whichever
+	 * entry the span stops above, at this level or any level below it.
+	 * @param {string[]} segments - The alternative's segments.
+	 * @param {number} index - The segment the walk sits at.
+	 * @param {object|null} scan - The scan level: `unknown`, or `names`, `sole`, `joined` and `folders`.
+	 * @param {boolean} [span=false] - Whether a `x**` span is open.
+	 * @returns {string|boolean} `"match"`, `"doubt"`, or false.
+	 * @private
+	 */
+	#scanReaches(segments, index, scan, span = false) {
+		if (index >= segments.length) return span ? this.#scanReaches(REACH_ALL, 0, scan, false) : false;
+		if (scan == null) return "doubt";
+		if (scan.unknown === true) {
+			// A level whose members are unknown still holds the ones code wrote onto it while it waited (#2379): a
+			// segment naming one of them reaches, the member there to stay once the load replays the change, and the
+			// segments after it match beneath it — its own members unknown past what the change queued.
+			const known = scan.known;
+			if (known == null) return "doubt";
+			const segment = segments[index];
+			const last = index === segments.length - 1;
+			let best = false;
+			for (let at = 0, names = mapKeysToArray(known); at < names.length; at++) {
+				if (!runtime_segmentMatches(segment, names[at])) continue;
+				if (last) return "match";
+				best = "doubt";
+				const reach = this.#scanReaches(segments, index + 1, MapMethods.get(known, names[at]), false);
+				if (reach === "match") return "match";
+			}
+			return best;
+		}
+		const segment = segments[index];
+		const spans = segment !== "**" && StringMethods.includes(segment, "**");
+		if (span) {
+			// The span eats this level's entries: the segments from `index` on match beneath whichever it stops above,
+			// or deeper still when it goes on into a subfolder — and a file entry eaten leaves the rest to its
+			// unknown exports.
+			let best = this.#scanReaches(segments, index, scan, false);
+			if (best === "match") return "match";
+			if ((scan.names != null && SetMethods.size(scan.names) > 0) || scan.sole != null) best = "doubt";
+			const folders = scan.folders;
+			if (folders != null) {
+				for (let at = 0, names = mapKeysToArray(folders); at < names.length; at++) {
+					const child = MapMethods.get(folders, names[at]);
+					const reach = this.#betterReach(
+						this.#scanReaches(segments, index, child, false),
+						this.#scanReaches(segments, index, child, true)
+					);
+					if (reach === "match") return "match";
+					if (reach === "doubt") best = "doubt";
+				}
+			}
+			return best;
+		}
+		const next = index + 1;
+		const last = index === segments.length - 1;
+		let best = false;
+		if (segment === "**") {
+			// `**` spans the levels below too: it may stop here and let the rest of the pattern match the entries, or
+			// consume them — a file entry's members are unknown, so reaching one reaches beneath it.
+			const rest = this.#scanReaches(segments, next, scan, false);
+			if (rest === "match") return "match";
+			if (rest === "doubt") best = "doubt";
+			const hasEntries =
+				(scan.names != null && SetMethods.size(scan.names) > 0) ||
+				scan.sole != null ||
+				(scan.known != null && MapMethods.size(scan.known) > 0);
+			if (last) {
+				// `**` alone covers every path the level holds beneath it: an entry exists, so some path beneath does.
+				if (hasEntries) return "match";
+			} else if (hasEntries) {
+				// The rest of the pattern matches beneath a file entry's unknown exports, when the level lists one.
+				best = "doubt";
+			}
+		} else if (spans) {
+			// A `x**` segment matches an entry it names and opens its span there: the rest of the pattern matches
+			// beneath the entry, or the span goes on eating beneath it.
+			const match = (childReach) => {
+				const reach = last ? "match" : childReach;
+				if (reach === "match") return "match";
+				return reach === "doubt" ? "doubt" : false;
+			};
+			if (scan.names != null) {
+				for (const name of setValues(scan.names)) {
+					if (!runtime_segmentMatches(segment, name)) continue;
+					const reach = match("doubt");
+					if (reach === "match") return "match";
+					if (reach === "doubt") best = "doubt";
+				}
+			}
+			if (scan.sole != null && runtime_segmentMatches(segment, scan.sole)) {
+				const reach = match("doubt");
+				if (reach === "match") return "match";
+				if (reach === "doubt") best = "doubt";
+			}
+			if (scan.known != null) {
+				for (let at = 0, names = mapKeysToArray(scan.known); at < names.length; at++) {
+					if (!runtime_segmentMatches(segment, names[at])) continue;
+					const reach = match("doubt");
+					if (reach === "match") return "match";
+					if (reach === "doubt") best = "doubt";
+				}
+			}
+		} else {
+			if (scan.names != null) {
+				for (const name of setValues(scan.names)) {
+					// A file entry the segment names: the deny covers the file's own path when the segment is the
+					// pattern's last, and only may cover one of the file's exports when it is not — unknown either way
+					// past the file's own path.
+					if (runtime_segmentMatches(segment, name)) return last ? "match" : "doubt";
+				}
+			}
+			if (scan.sole != null && runtime_segmentMatches(segment, scan.sole)) return last ? "match" : "doubt";
+			const known = scan.known;
+			if (known != null) {
+				// A member code wrote onto the node while it waited is one the load replays, so a segment naming it
+				// reaches it certainly; the segments after it match beneath it, past what the change queued (#2379).
+				for (let at = 0, names = mapKeysToArray(known); at < names.length; at++) {
+					if (!runtime_segmentMatches(segment, names[at])) continue;
+					if (last) return "match";
+					best = "doubt";
+					const reach = this.#scanReaches(segments, next, MapMethods.get(known, names[at]), false);
+					if (reach === "match") return "match";
+				}
+			}
+		}
+		const folders = scan.folders;
+		if (folders != null) {
+			for (let at = 0, names = mapKeysToArray(folders); at < names.length; at++) {
+				if (!runtime_segmentMatches(segment, names[at])) continue;
+				const child = MapMethods.get(folders, names[at]);
+				const reach = spans
+					? this.#betterReach(this.#scanReaches(segments, next, child, false), this.#scanReaches(segments, index, child, true))
+					: this.#scanReaches(segments, next, child, false);
+				if (reach === "match") return "match";
+				if (reach === "doubt") best = "doubt";
+			}
+		}
+		if (best === false && scan.joined === true) return "doubt";
+		return best;
+	}
+
+	/**
+	 * The better of two reach answers: `"match"` over `"doubt"` over false.
+	 * @param {string|boolean} one - One answer.
+	 * @param {string|boolean} other - The other answer.
+	 * @returns {string|boolean} The better one.
+	 * @private
+	 */
+	#betterReach(one, other) {
+		if (one === "match" || other === "match") return "match";
+		if (one === "doubt" || other === "doubt") return "doubt";
+		return false;
+	}
+
+	/**
+	 * Whether an allow pattern covers every path beneath the target: one of its alternatives ends in `.**` (or is
+	 * `**`) over what comes before the target, or over the target itself — `runtime_patternCovers` answers for the
+	 * target and everything beneath it, and the read gate at the target's own path has decided that part already, so
+	 * the question here is asked of a member of the target's own the pattern cannot name.
+	 * @param {string} pattern - The rule's path pattern, level or hook suffix left off.
+	 * @param {string[]} target - The target path's segments.
+	 * @returns {boolean} Whether the pattern covers the whole subtree beneath the target.
+	 * @private
+	 */
+	#patternCoversBeneath(pattern, target) {
+		return runtime_patternCovers(pattern, concatLists(target, ["\u0000member"]), (p) => this.#getCompiledPattern(p));
+	}
+
+	/**
 	 * Whether any rule, for any caller, could refuse an unread getter's answer (#1606), read from the rule set alone:
 	 * a deny `policy`, or a deny or conditional rule whose target pattern reaches some path. The cheap first question
 	 * of a resolution: no rule of the kind means no getter of any module is ever run for one, and the caller is never
@@ -3708,17 +4145,30 @@ export class PermissionManager extends ComponentBase {
 	 * @param {string} holderPath - The api path of the value holding the members.
 	 * @param {string|null} callerFilePath - The module's source file.
 	 * @param {string|null} holderFilePath - The source file of the node the value is beneath.
+	 * @param {object|null} [holderFolder=null] - What the node's own scan says about the files a FOLDER node holds:
+	 *   whether its tree lists any file, and whether every file it lists sits in the caller's own folder. Under the
+	 *   folder scope a folder node is judged by the folder itself, not its parent, so a takeover of it waits for the
+	 *   load when a file of another folder sits beneath.
 	 * @returns {boolean} True when privacy would refuse none of them.
 	 * @public
 	 * @example
 	 * pm.mayReachPrivate("creator.read", "owned.Box.prototype", "/m/creator.mjs", "/m/owned.mjs"); // false
 	 */
-	mayReachPrivate(callerPath, holderPath, callerFilePath, holderFilePath) {
+	mayReachPrivate(callerPath, holderPath, callerFilePath, holderFilePath, holderFolder = null) {
 		if (!this.#enabled || callerPath === null) return true;
 		if (holderPath === "slothlet" || StringMethods.startsWith(holderPath, "slothlet.")) return true;
-		// No same-file shortcut: one file composed by two modules holds two modules' members, so the owners decide.
-		if (this.#privateScope === "folder")
+		if (this.#privateScope === "folder") {
+			if (holderFolder != null) {
+				// A folder node is judged by the folder itself, not its parent (#2379): the private members a takeover
+				// of it would reach live in the files its tree holds, and a file in another folder may hold one the
+				// caller cannot read. A tree that lists no file anywhere, or lists only files of the caller's own
+				// folder, leaves nothing for the load to settle.
+				if (!holderFolder.any) return true;
+				return holderFolder.onlyCaller;
+			}
+			// No same-file shortcut: one file composed by two modules holds two modules' members, so the owners decide.
 			return Boolean(callerFilePath && holderFilePath && runtime_sameModuleDir(callerFilePath, holderFilePath));
+		}
 		return this.#privateHolderOwner(callerPath, `${holderPath}._`) !== null;
 	}
 
