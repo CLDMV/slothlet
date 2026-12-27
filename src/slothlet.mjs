@@ -4557,7 +4557,10 @@ class Slothlet {
 		for (let ofIndex = 0, ofList = membersOf(replacedApi); ofIndex < ofList.length; ofIndex++) walk(ofList[ofIndex]);
 		for (const raw of setValues(replaced)) {
 			if (SetMethods.has(kept, raw)) continue;
-			releaseModuleObjectNodes(raw);
+			// The seen-members record stays: a run still reading the replaced tree follows the module's object against
+			// what the node last saw, so its reads answer what the module and the run have made since, not the value
+			// the node was built with (#2287). What #1041 must drop (the node entry and the cycle record) still goes.
+			releaseModuleObjectNodes(raw, true);
 			releaseFunctionRecords(raw);
 		}
 		pruneDeadLeafRefs(this);

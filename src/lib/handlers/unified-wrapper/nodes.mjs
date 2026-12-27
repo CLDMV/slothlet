@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T20:38:22-08:00 (1798000702)
+ *	@Last modified time: 2026-12-27T13:07:09-08:00 (1798405629)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -750,13 +750,17 @@ function registerModuleObject(wrapper, object) {
  * the instance's whole life. The records are only ever read back through the wrapper that filled them or for a node
  * still at its path (see {@link objectNodeInCycle}), so a wrapper the reload replaced loses nothing it still answers.
  * @param {UnifiedWrapper} wrapper - The wrapper the reload replaced.
+ * @param {boolean} [keepSeen] - Keep the seen-members record: a run still reading the replaced tree follows the
+ *   module's object against what the node last saw, and dropping the record there makes the next read rebuild it from
+ *   the object as it stands and answer the value the node was built with. A full reload keeps it for that; what
+ *   #1041 must drop (the node entry and the cycle record) still goes.
  * @returns {void}
  * @internal
  *
  * @example
  * releaseModuleObjectNodes(wrapper);
  */
-function releaseModuleObjectNodes(wrapper) {
+function releaseModuleObjectNodes(wrapper, keepSeen = false) {
 	const nodes = moduleObjectNodesOf(wrapper.____slothlet, false);
 	const moduleObject = wrapper.____slothletInternal?.moduleObject;
 	// Only the wrapper the object's entry still holds gives it up: a reuse or a re-registration may have given the
@@ -766,12 +770,15 @@ function releaseModuleObjectNodes(wrapper) {
 	}
 	// The cycle record goes with them, the same way (#1375).
 	releaseCycleNodeRecord(wrapper);
-	// The seen-members record goes with it unconditionally. A member the module changes on its object between this
-	// release and the record's next read is then not followed as a change (the retained record would have compared it
-	// against what the node last saw): a node a reload replaced answers nothing of its own, and where the node keeps
-	// answering (a value change, which releases here and registers again just below) the record is rebuilt at once;
+	// The seen-members record goes with it, unless it is kept: a run still reading the replaced tree follows the
+	// module's object against what the node last saw, and dropping the record there makes the next read rebuild it
+	// from the object as it stands and answer the value the node was built with (a later change then differs from the
+	// new record). A member the module changes on its object between this release and the record's next read is not
+	// followed as a change where the record goes (the retained record would have compared it against what the node
+	// last saw): a node a reload replaced answers nothing of its own, and where the node keeps answering (a value
+	// change, which releases here and registers again just below) the record is rebuilt at once;
 	// {@link objectNodeInCycle} still finds the object itself through the node's own record and walks up.
-	WeakMapMethods.delete(MODULE_OBJECT_SEEN, wrapper);
+	if (!keepSeen) WeakMapMethods.delete(MODULE_OBJECT_SEEN, wrapper);
 }
 
 /**

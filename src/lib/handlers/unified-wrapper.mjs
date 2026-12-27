@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-27T13:07:11-08:00 (1798405631)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2193,11 +2193,13 @@ function settleQueuedStandInCalls(slothlet) {
  * taken from the method table at call time, so a consumer that takes this binding before the chain registers still
  * calls the real one (#1041).
  * @param {object} wrapper - The wrapper the reload replaced.
+ * @param {boolean} [keepSeen] - Keep the seen-members record; a full reload passes it for the runs still reading the
+ *   replaced tree.
  * @returns {void}
  * @internal
  */
-function releaseReplacedModuleObjectNodes(wrapper) {
-	return releaseModuleObjectNodes(wrapper);
+function releaseReplacedModuleObjectNodes(wrapper, keepSeen = false) {
+	return releaseModuleObjectNodes(wrapper, keepSeen);
 }
 
 /**
