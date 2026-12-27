@@ -600,11 +600,12 @@ describe("a definition that changes nothing on a getter held fixed is taken, as 
 const ARRAY_CHANGES = [
 	{ change: "an array it never touched", make: (node) => (node.cfg.a = 9), expected: [1, { c: 1 }] },
 	{ change: "a push", make: (node) => node.l.push(3), expected: [1, { c: 1 }, 3] },
-	{ change: "an element write", make: (node) => (node.l[0] = 5), expected: [5, { c: 1 }] }
+	{ change: "an element write", make: (node) => (node.l[0] = 5), expected: [5, { c: 1 }] },
+	{ change: "a deep write", make: (node) => (node.l[1].c = 9), expected: [1, { c: 9 }], places: ["at a path of its own"] }
 ];
 
-for (const { change, make: act, expected } of ARRAY_CHANGES) {
-	for (const at of ["mounted over a host object", "at a path of its own"]) {
+for (const { change, make: act, expected, places = ["mounted over a host object", "at a path of its own"] } of ARRAY_CHANGES) {
+	for (const at of places) {
 		describe(`a reload the run makes keeps ${change} of a module ${at}`, () => {
 			it.each(FULL)("$mode/$runtime/$permissions: reloaded by module and by path", async (cfg) => {
 				for (const by of ["module", "path"]) {
