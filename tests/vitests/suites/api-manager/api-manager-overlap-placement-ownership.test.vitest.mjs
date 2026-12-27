@@ -14,13 +14,13 @@
  */
 
 /**
- * @fileoverview Overlapping adds: ownership follows who LANDS, not who starts (#2139). Two adds
- * called in one order can land in the other — the second one called finishes loading and places its
- * content first — and the live tree is composed in landing order. The live value and the module a
- * path answers as follow who placed first; who comes back after a removal follows who started
- * first. Each module's own leaf reads the shared leaf's private member (`_secret`), so the rows
- * also pin the module-private answer under permissions: the module whose content is live at the
- * member's path reads it, the other is refused (docs/PERMISSIONS.md, "Module-private exports").
+ * @fileoverview Overlapping adds: ownership follows who LANDS, not who starts (#2139). Two adds called in one order
+ * can land in the other — the second one called finishes loading and places its content first — and the live tree is
+ * composed in landing order. The live value and the module a path answers as follow who placed first; when the live
+ * one is removed and others had lost the merge to it, the one whose add landed first takes the leaf. Each module's
+ * own leaf reads the shared leaf's private member (`_secret`), so the rows also pin the module-private answer under
+ * permissions: the module whose content is live at the member's path reads it, the other is refused
+ * (docs/PERMISSIONS.md, "Module-private exports").
  *
  * The owner is asked at the leaf and at the folder that holds it, and the two can differ. Only a leaf has one winner: a
  * "container/namespace instead merges children (no single winner)" (docs/API-RULES/API-COLLISION-CONDITIONS.md, O08), so
