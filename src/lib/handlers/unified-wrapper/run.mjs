@@ -6711,41 +6711,38 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			// The run keeps the member whole (#2057): a definition that names only some fields is completed from the member it
 			// changes, and a write leaves the member the shape it had.
-			let sink =
-				delegatedRunSink ??
-				((made) => {
-					if (made.op === "define") {
-						// One that names every field of its kind completes itself, so the member is not read for it.
-						const { descriptor } = made;
-						const kind = "get" in descriptor && "set" in descriptor ? true : "value" in descriptor && "writable" in descriptor;
-						if (kind && "enumerable" in descriptor && "configurable" in descriptor) return keep(parts, prop, made);
-						return keep(parts, prop, { ...made, descriptor: completeDefinition(descriptor, found()) });
-					}
-					// A write through the root names its whole path: it is this member unless the name itself holds a path.
-					const here = made.parts === undefined || (made.parts.length === parts.length + 1 && made.parts[parts.length] === prop);
-					const member = made.op === "set" && here && !madeNew() ? found() : undefined;
-					return keep(
-						parts,
-						prop,
-						member === undefined
-							? made
-							: { __proto__: null, ...made, enumerable: member.enumerable === true, configurable: member.configurable === true }
-					);
-				});
+			const whole = (made) => {
+				if (made.op === "define") {
+					// One that names every field of its kind completes itself, so the member is not read for it.
+					const { descriptor } = made;
+					const kind = "get" in descriptor && "set" in descriptor ? true : "value" in descriptor && "writable" in descriptor;
+					if (kind && "enumerable" in descriptor && "configurable" in descriptor) return made;
+					return { ...made, descriptor: completeDefinition(descriptor, found()) };
+				}
+				// A write through the root names its whole path: it is this member unless the name itself holds a path.
+				const here = made.parts === undefined || (made.parts.length === parts.length + 1 && made.parts[parts.length] === prop);
+				const member = made.op === "set" && here && !madeNew() ? found() : undefined;
+				return member === undefined
+					? made
+					: { __proto__: null, ...made, enumerable: member.enumerable === true, configurable: member.configurable === true };
+			};
+			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, whole(made)));
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
 			if (arrayView && delegatedRunSink === null) {
 				const copy = takeArrayCopy();
-				const kept = sink;
 				sink = (made) => {
 					// A run opened in this one reads the copy as it was when it opened.
 					if (snap !== null) beforeChange(snap, copy, shallowCopy);
+					// Completed before the copy takes it: the copy holds the array's elements only, so a definition made on it
+					// as given would create the member there with the fields it leaves out off.
+					const completed = whole(made);
 					const done =
-						made.op === "set"
-							? Reflect.set(copy, prop, made.value)
-							: made.op === "define"
-								? Reflect.defineProperty(copy, prop, made.descriptor)
+						completed.op === "set"
+							? Reflect.set(copy, prop, completed.value)
+							: completed.op === "define"
+								? Reflect.defineProperty(copy, prop, completed.descriptor)
 								: Reflect.deleteProperty(copy, prop);
-					if (done) kept(made);
+					if (done) keep(parts, prop, completed);
 					return done;
 				};
 			}
