@@ -8378,7 +8378,12 @@ export class ApiManager extends ComponentBase {
 		// Another module replaced this whole namespace (forceOverwrite / a "replace" add) and still holds it:
 		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
 		if (placement == null ? undefined : SetMethods.has(placement.held, apiPath)) return;
-		const split = forceReplace ? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) : null;
+		// An array is one value, replaced whole: set apart member by member it would be rebuilt as a plain object with no
+		// length, and read as an empty array.
+		const split =
+			forceReplace && !Arrays.isArray(wrapper.____slothletInternal.impl)
+				? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement)
+				: null;
 		const freshContribution = implForReload;
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
 		// keys set aside (implForReload is never null here — the caller checked the build).
