@@ -870,9 +870,19 @@ export class OwnershipManager extends ComponentBase {
 		let live;
 		let fallback;
 		const placed = this.#byPlacement(filterList(stack, (held) => !held.shadowedBy));
+		// A merge refusal waits in line: when every entry is a loss, the earliest-placed merge loss
+		// takes the path and the later merge losses stay dormant behind it (#1772). Losses recorded
+		// under other modes keep the latest-placed fallback (#2196).
+		for (let i = 0; i < placed.length && fallback === undefined; i++) {
+			const held = placed[i];
+			if (held.isMergeLoss && held.collisionMode === "merge") fallback = held;
+		}
+		for (let i = placed.length - 1; i >= 0 && fallback === undefined; i--) {
+			const held = placed[i];
+			if (held.isMergeLoss) fallback = held;
+		}
 		for (let i = 0; i < placed.length; i++) {
 			const held = placed[i];
-			if (held.isMergeLoss && (fallback === undefined || (held.placed ?? -1) > (fallback.placed ?? -1))) fallback = held;
 			// A loss stands only while what it lost to is there; a merge-replace takes no function's place without one.
 			if (
 				live === undefined
