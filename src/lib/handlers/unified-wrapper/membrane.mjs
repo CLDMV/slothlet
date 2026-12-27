@@ -194,6 +194,9 @@ let runtime_unwrapClassInstance,
 	TYPED_ARRAY_BYTE_LENGTH,
 	TYPED_ARRAY_LENGTH,
 	readerHoldsPrototype,
+	isRefusal,
+	runViewReals,
+	frameworkViewTargets,
 	isWrapper;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
@@ -769,24 +772,72 @@ function resultCodeAllowed(record, key) {
  * @private
  */
 function isModuleProxyMember(value) {
-	if (isModuleProxy(value)) return true;
-	const crossing = WeakMapMethods.get(CROSSINGS, value);
-	if (crossing !== undefined) return isModuleProxyMember(crossing.original);
-	const standIn = WeakMapMethods.get(STAND_IN_RECORDS, value);
-	if (standIn !== undefined) return isModuleProxyMember(standIn.original);
 	// A shape a walk built for a node whose impl is the module's own Proxy stands where the node stands: its view
 	// answers the Proxy's members by path, as the node handed out does (#1994) — never as code the holder's call
 	// covers, which would hide the whole Proxy behind an exact deny on its own path (#2418).
 	const walked = WeakMapMethods.get(WALK_SHAPES, value);
 	if (walked !== undefined && walked.proxy === true) return true;
-	if (isCompositionLayer(value)) return isModuleProxyMember(layerUnderlying(value));
+	return moduleProxyUnderlying(value) !== undefined;
+}
+
+/**
+ * The module's own Proxy a member handed out through the build's machinery stands for, down through every wrapper,
+ * crossing, stand-in, composition layer and view the build put over it on the way out, or undefined: what the
+ * member's reads answer through, where the view standing over it decides its members by path (see
+ * {@link isModuleProxyMember}). The plain {@link isModuleProxy} answers for the bare form; a member the build handed
+ * out through its own machinery — a node whose impl fronts one, a crossing or stand-in of one, a layer laid over
+ * either, a run's view of one — is the same member handed out, and stays excluded where it is slothlet's own value
+ * over anything else.
+ * @param {*} value - The member.
+ * @returns {object|Function|undefined} The module's own Proxy the member stands for, or undefined.
+ * @private
+ */
+function moduleProxyUnderlying(value) {
+	if (value === null || value === undefined) return undefined;
+	if (isModuleProxy(value)) return value;
+	const crossing = WeakMapMethods.get(CROSSINGS, value);
+	if (crossing !== undefined) return moduleProxyUnderlying(crossing.original);
+	const standIn = WeakMapMethods.get(STAND_IN_RECORDS, value);
+	if (standIn !== undefined) return moduleProxyUnderlying(standIn.original);
+	if (isCompositionLayer(value)) return moduleProxyUnderlying(layerUnderlying(value));
 	// A view of a serialized value standing for one stands where the value it was handed out for stands: what it
 	// stands over decides. A walk inside a run meets a member of the data a run holds as the view the run was handed
 	// it as (#1994) — the same member, so it is decided as the Proxy is.
-	if (isResultView(value)) return isModuleProxyMember(behindResultView(value));
+	if (isResultView(value)) return moduleProxyUnderlying(behindResultView(value));
+	// A run's view of one is the same member handed out through the run's own machinery: what the view reads through
+	// decides, down to the instance's own value (a nested run's view reads through its parent's). The view's own traps
+	// stay the framework's — isModuleProxy keeps answering false for the view itself — but the member is the Proxy,
+	// and its members are decided by path like the Proxy's own are.
+	if (WeakMapMethods.has(runViewReals, value)) return moduleProxyUnderlying(unwrapSelfView(WeakMapMethods.get(runViewReals, value)));
 	const wrapper = resolveWrapper(value);
-	const impl = wrapper === null || wrapper === undefined ? undefined : wrapper.____slothletInternal?.impl;
-	return impl !== null && impl !== undefined && isModuleProxy(impl);
+	let impl = wrapper === null || wrapper === undefined ? undefined : wrapper.____slothletInternal?.impl;
+	// A node the run handed the member out as can hold the member as a view the framework made of it — the run's view
+	// of it, a framework view standing over one, or a view of its own standing over either (#1994), under a layer the
+	// run laid over any of them: what the view stands for decides, as the member itself does, down through every view
+	// and layer the build put over it, to the member itself.
+	for (;;) {
+		if (impl === null || impl === undefined) return undefined;
+		if (isCompositionLayer(impl)) {
+			impl = layerUnderlying(impl);
+			continue;
+		}
+		let next = rawBehind(impl);
+		if (next === impl) {
+			// A stand-in the membrane made of the member hands the module's own value out as the module's (#726): what it
+			// stands for is the value itself, whose own Proxy the member is — the same member a read outside the run sees.
+			const standIn = WeakMapMethods.get(STAND_IN_RECORDS, impl);
+			if (standIn !== undefined) next = standIn.original;
+		}
+		if (next === impl && WeakMapMethods.has(runViewReals, impl)) next = unwrapSelfView(WeakMapMethods.get(runViewReals, impl));
+		if (next === impl && WeakMapMethods.has(frameworkViewTargets, impl)) next = WeakMapMethods.get(frameworkViewTargets, impl);
+		if (next === impl && isSlothletValue(impl)) next = unwrapSelfView(impl);
+		if (next !== impl) {
+			impl = next;
+			continue;
+		}
+		break;
+	}
+	return isModuleProxy(impl) ? impl : undefined;
 }
 
 /**
@@ -1317,7 +1368,15 @@ function resultShown(view, shown) {
 	const keys = Reflect.ownKeys(view);
 	for (let index = 0; index < keys.length; index++) {
 		if (keys[index] === INSPECT_CUSTOM) continue;
-		const described = Reflect.getOwnPropertyDescriptor(view, keys[index]);
+		// A member the view refuses to describe is left out of the print, as the view leaves it out of itself: the
+		// refused key is not read again, and what the print gives is what the reader may read (see the view's get).
+		let described;
+		try {
+			described = Reflect.getOwnPropertyDescriptor(view, keys[index]);
+		} catch (error) {
+			if (!isRefusal(error)) throw error;
+			continue;
+		}
 		if (described === undefined) continue;
 		if ("value" in described && isResultView(described.value)) described.value = resultShown(described.value, shown);
 		Reflect.defineProperty(plain, keys[index], described);
@@ -5117,6 +5176,9 @@ export function MembraneLayer(Base) {
 					isCodeObject = methods.is.codeObject;
 					isConstructor = methods.is.constructor;
 					isModuleProxy = methods.is.moduleProxy;
+					isRefusal = methods.is.refusal;
+					runViewReals = methods.run.runViewReals;
+					frameworkViewTargets = methods.rules.FRAMEWORK_VIEW_TARGETS;
 					isNativeIterator = methods.is.nativeIterator;
 					isOwnOrigin = methods.is.ownOrigin;
 					isPrototypeHandle = methods.is.prototypeHandle;
