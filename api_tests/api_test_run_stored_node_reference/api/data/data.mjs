@@ -27,6 +27,19 @@ const values = makeValues();
  */
 export const box = values.box;
 
+/** A class whose instance the tree holds at a node of its own, with nested data of its own. */
+class Held {
+	constructor() {
+		this.inner = { n: 1 };
+	}
+}
+
+/**
+ * A class instance the tree holds as a node.
+ * @type {Held}
+ */
+export const inst = new Held();
+
 /**
  * The instance's real state of the node.
  * @returns {string} The state.

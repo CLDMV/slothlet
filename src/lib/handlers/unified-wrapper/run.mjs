@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-27T13:31:44-08:00 (1798407104)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5068,6 +5068,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const wrapper = nodeWrapperOf(real);
 		// A node of another instance is stored as any other value is: a change made through it is that instance's.
 		if (wrapper === null || wrapper === undefined || wrapper.____slothlet !== slothlet) return undefined;
+		// A key holds a reference only to a node of the instance, never to an object a run made (#1970, #2027, #2028): an
+		// object this run made, or one a run above it made, is that run's own, and its node sits in no run's tree, so the
+		// tree check alone would keep it as a reference to a path of the instance it does not sit at — the key then reads
+		// and writes as the object's path does, where an inner run's write is lost to the run that made the object.
+		for (let at = run; at !== null && at !== undefined; at = at.parent)
+			if (WeakSetMethods.has(at.local, real) || WeakSetMethods.has(at.local, value)) return undefined;
 		return inRunTree(wrapper) && !ofTreeAbove(wrapper) ? undefined : real;
 	};
 	/**
@@ -5393,7 +5399,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			decision?.replaced ? { wrapper: accessor.wrapper, get: decision.get, set: decision.set } : accessor;
 		const below = (prop) => {
 			const names = typeof prop === "string" ? MapMethods.get(run.below, key) : undefined;
-			return names !== undefined && SetMethods.has(names, prop);
+			// A view that reads through a run above does not count a name below its key: the run above deleted the path, and
+			// a write made beneath this view must not bring it back (#2242).
+			return names !== undefined && !WeakMapMethods.has(RUN_OF_VIEW, real) && SetMethods.has(names, prop);
 		};
 		/**
 		 * The member as it stands beneath the run's record: what the view this one reads through reports for one of
@@ -6082,19 +6090,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// stays the run's own: the node an object of the run's own made of what it holds stands at the key's own path,
 				// where the instance holds none, and it is handed out as itself. An alias of the instance itself (the api holds
 				// one node at two paths) keeps the path it was read at: the view was made at this key's path.
-				const onKey = concatLists(parts, [String(prop)]);
-				const at = ArrayMethods.join(onKey, ".");
-				const wrapper = nodeWrapperOf(unwrapSelfView(value));
-				const ownNode = wrapper?.____slothletInternal?.apiPath === at && instanceNodeAt(slothlet, at) !== wrapper;
-				const referenceHeld =
-					!ownNode &&
-					((childLocal && !WeakSetMethods.has(run.local, value)) ||
-						(WeakMapMethods.has(RUN_OF_VIEW, value) &&
-							WeakMapMethods.get(RUN_OF_VIEW, value) !== run &&
-							WeakMapMethods.get(VIEW_PATH_OF, value) !== keyOf(onKey)));
-				if (referenceHeld) {
-					const node = referenceNodeOf(value);
-					if (node !== undefined) return referenceView(node, host) ?? viewAt(onKey, node, false, host);
+				// The cheap tells decide first, so an ordinary read in a run that is not nested builds no key and looks no node
+				// up: the key's path and the node are asked only when a reference may be held at all.
+				const childHeld = childLocal && !WeakSetMethods.has(run.local, value);
+				const aboveHeld = WeakMapMethods.has(RUN_OF_VIEW, value) && WeakMapMethods.get(RUN_OF_VIEW, value) !== run;
+				if (childHeld || aboveHeld) {
+					const onKey = concatLists(parts, [String(prop)]);
+					const at = ArrayMethods.join(onKey, ".");
+					const wrapper = nodeWrapperOf(unwrapSelfView(value));
+					const ownNode = wrapper?.____slothletInternal?.apiPath === at && instanceNodeAt(slothlet, at) !== wrapper;
+					const referenceHeld = !ownNode && (childHeld || WeakMapMethods.get(VIEW_PATH_OF, value) !== keyOf(onKey));
+					if (referenceHeld) {
+						const node = referenceNodeOf(value);
+						if (node !== undefined) return referenceView(node, host) ?? viewAt(onKey, node, false, host);
+					}
 				}
 				// A member that is the node itself, or a node above it, answers the view the reader came through (#1304).
 				const onPath = viewOnPath(parts, value, host);
@@ -8321,7 +8330,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									}
 								}
 								const names = MapMethods.get(run.below, key);
-								if (names !== undefined) for (const name of setValues(names)) SetMethods.add(keys, name);
+								// A view that reads through a run above does not list a name below its key: the run above deleted
+								// the path, and the listing must not bring it back (see `below`).
+								if (names !== undefined && !WeakMapMethods.has(RUN_OF_VIEW, real))
+									for (const name of setValues(names)) SetMethods.add(keys, name);
 							}
 							// The shell's own fixed keys stay listed (proxy invariant).
 							for (let index = 0, held = Reflect.ownKeys(shell); index < held.length; index++) {
