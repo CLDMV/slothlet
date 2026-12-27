@@ -663,12 +663,22 @@ describe.each(configs)("a run's partial definition completes from what the membe
 		["naming configurable: false", (value) => ({ value, configurable: false })]
 	];
 
-	describe.each(fixing)("a member a run without a tree of its own defines on a node, %s", (_how, shape) => {
-		it.each(values)("holds %s as on a plain object", async (_name, make) => {
+	// With the permission system on, a member fixed in one step holding a function or a class is refused, as on the api
+	// outside a run. The definition naming `configurable: false` is not asked of those two there.
+	const guarded = config.name.endsWith("permissions on");
+
+	describe.each(fixing)("a member a run without a tree of its own defines on a node, %s", (how, shape) => {
+		const asked = values.filter(([name]) => !(guarded && how === "naming configurable: false" && name !== "an api node"));
+		it.each(asked)("holds %s as on a plain object", async (name, make) => {
 			await load();
 			await inSelfRun(async (view) => {
 				const node = (await view.data).obj;
 				const value = make(view);
+				if (guarded && name !== "an api node") {
+					expect(() => Object.defineProperty(node, "pn", shape(value))).toThrow(/PERMISSION_MEMBER_FIXED_OBJECT/);
+					expect(Object.getOwnPropertyDescriptor(node, "pn")).toBe(undefined);
+					return;
+				}
 				const plain = Object.defineProperty({}, "pn", shape(value));
 				Object.defineProperty(node, "pn", shape(value));
 				const expected = Object.getOwnPropertyDescriptor(plain, "pn");
@@ -1216,7 +1226,7 @@ describe.each(DENY_CONFIGS)(
 				permissions: { policy: "allow", caller: { attribution }, rules: [] }
 			});
 			await api.slothlet.api.add("data.fr", { arr: [{ secret: "S3", ok: 1 }] }, { id: "denied2057" });
-			api.slothlet.permissions.addRule({ caller: "writer.**", target: "data.fr.arr.*.secret", effect: "deny" });
+			api.slothlet.permissions.rules.add({ caller: "writer.**", target: "data.fr.arr.*.secret", effect: "deny" });
 			const seen = await api.slothlet.context.run.self({}, async (view) => {
 				Object.defineProperty((await view.data).fr.arr[0], "secret", definition);
 				return api.writer.listing();
