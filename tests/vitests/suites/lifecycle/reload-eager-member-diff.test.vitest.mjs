@@ -914,3 +914,130 @@ describe.each(CONFIGS)(
 		});
 	}
 );
+
+describe.each(["eager", "lazy"])("a reload puts the rebuilt value where the old one stood (%s)", (mode) => {
+	const open = [];
+	let root = null;
+
+	afterEach(async () => {
+		for (const instance of open.splice(0)) await instance.slothlet.shutdown();
+		if (root) rmSync(root, { recursive: true, force: true });
+		root = null;
+	});
+
+	const KINDS = {
+		object: "export default { x: 1 };\n",
+		instance: "class K {\n\tx = 3;\n}\nexport default new K();\n",
+		array: "export default [1, 2];\n"
+	};
+	const CHANGES = [
+		["object", "instance"],
+		["instance", "array"],
+		["array", "object"]
+	];
+	const ATTRIBUTES = {
+		"no attribute": null,
+		"enumerable off": { enumerable: false },
+		"writable off": { writable: false },
+		"configurable off": { configurable: false },
+		"writable and configurable off": { writable: false, configurable: false }
+	};
+	// Where `b` stands: a root file, or the first of two modules added, at the root or one level down.
+	const PLACES = {
+		"a root file": { at: null, holder: (api) => api, sibling: (api) => api.c, target: "b" },
+		"a mount": { at: "", holder: (api) => api, sibling: (api) => api.last, target: "b" },
+		"a mount one level down": { at: "x.", holder: (api) => api.x, sibling: (api) => api.x.last, target: "x.b" }
+	};
+	const RELOADS_OF = {
+		"its path": (api, target) => api.slothlet.api.reload(target),
+		"the base": (api) => api.slothlet.api.reload("."),
+		everything: (api) => api.slothlet.reload()
+	};
+	const CELLS = [
+		["a root file", "its path", Object.keys(ATTRIBUTES)],
+		["a root file", "the base", Object.keys(ATTRIBUTES)],
+		["a mount", "its path", ["no attribute", "enumerable off", "writable and configurable off"]],
+		["a mount", "everything", ["no attribute", "enumerable off"]],
+		["a mount one level down", "its path", ["no attribute", "enumerable off", "writable and configurable off"]],
+		["a mount one level down", "everything", ["no attribute"]]
+	].flatMap(([place, reload, names]) => names.map((name) => [place, reload, name]));
+	const beside = "export const v = 1;\nexport const gone = 2;\n";
+
+	/**
+	 * Write a file under the run's folder.
+	 * @param {string} name - Path under the folder.
+	 * @param {string} source - Its source.
+	 * @returns {void}
+	 */
+	function write(name, source) {
+		mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+		writeFileSync(path.join(root, name), source);
+	}
+
+	/**
+	 * Load the folder's files, `b` at the place asked for.
+	 * @param {?string} at - Null for a root file, otherwise what the added modules' paths start with.
+	 * @returns {Promise<object>} The api.
+	 */
+	async function load(at) {
+		const api = await slothlet({ base: path.join(root, "base"), mode, runtime: "async", silent: true });
+		open.push(api);
+		if (at !== null) {
+			await api.slothlet.api.add(`${at}b`, path.join(root, "B"), { id: "B" });
+			await api.slothlet.api.add(`${at}last`, path.join(root, "C"), { id: "C" });
+		}
+		return api;
+	}
+
+	/**
+	 * What a member answers, in a form two instances compare by.
+	 * @param {object} holder - What holds `b`.
+	 * @returns {Promise<Array<*>>} The holder's member names, and the value's shape.
+	 */
+	async function shape(holder) {
+		const value = await holder.b;
+		const keys = Object.keys(value);
+		return [
+			Object.getOwnPropertyNames(holder).filter((key) => ["a", "b", "c", "last"].includes(key)),
+			typeof value,
+			keys,
+			keys.map((key) => value[key])
+		];
+	}
+
+	const attributesOf = (holder) => {
+		const { enumerable, writable, configurable } = Object.getOwnPropertyDescriptor(holder, "b");
+		return { enumerable, writable, configurable };
+	};
+
+	describe.each(CELLS)("%s after a reload of %s, with %s", (place, label, name) => {
+		it.each(CHANGES)("%s to %s", async (from, to) => {
+			const { at, holder, sibling, target } = PLACES[place];
+			root = makeTestTmpDirSync("reload-eager-member-diff-place");
+			const changed = at === null ? "base/b.mjs" : "B/b.mjs";
+			write("base/a.mjs", beside);
+			write(at === null ? "base/c.mjs" : "C/last.mjs", beside);
+			write(changed, KINDS[from]);
+			const api = await load(at);
+			await api.a.v;
+			await sibling(api).v;
+			await holder(api).b;
+			if (ATTRIBUTES[name]) Reflect.defineProperty(holder(api), "b", ATTRIBUTES[name]);
+			const set = attributesOf(holder(api));
+			api.a.written = 5;
+			delete sibling(api).gone;
+			write(changed, KINDS[to]);
+			await RELOADS_OF[label](api, target);
+			const found = await shape(holder(api));
+			const after = attributesOf(holder(api));
+			// A reload of the base reads no added module's file again.
+			if (at !== null && label === "the base") write(changed, KINDS[from]);
+			expect(found).toEqual(await shape(holder(await load(at))));
+			expect(after).toEqual(set);
+			if (label !== "everything") {
+				expect(api.a.written).toBe(5);
+				expect(Object.keys(sibling(api))).not.toContain("gone");
+			}
+		});
+	});
+});
