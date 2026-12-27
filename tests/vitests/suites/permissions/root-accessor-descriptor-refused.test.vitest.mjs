@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
+ *	@Last modified time: 2026-12-27T07:49:27-08:00 (1798386567)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -136,7 +136,7 @@ describe.each(getMatrixConfigs({}))("a root accessor's halves refuse the reader 
 			// (docs/PERMISSIONS.md, Read-Level Gating: on by default whenever a permissions block is configured); a boot
 			// with no section at all leaves it off, and mode("on") does not switch it. Without it the getter half could
 			// not be decided for a reader the read refuses, which these rows hold it to.
-			api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions: { mode: "off" } });
+			api = await slothlet({ base: BASE, mode, runtime, silent: true, api: { mutations: { freeze: true } }, permissions: { mode: "off" } });
 			await api.reader;
 			await api.other;
 			Object.defineProperty(api, "acc", { get: getter, set: setter, configurable: false, enumerable });
@@ -144,7 +144,14 @@ describe.each(getMatrixConfigs({}))("a root accessor's halves refuse the reader 
 			for (const rule of rules) api.slothlet.permissions.rules.add(rule);
 			return;
 		}
-		api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions: { mode: "on", policy: "allow", rules } });
+		api = await slothlet({
+			base: BASE,
+			mode,
+			runtime,
+			silent: true,
+			api: { mutations: { freeze: true } },
+			permissions: { mode: "on", policy: "allow", rules }
+		});
 		await api.reader;
 		await api.other;
 		STATES.find(([name]) => name === state)[1](api, { get: getter, set: setter, configurable: true, enumerable });
@@ -344,7 +351,14 @@ describe.each(getMatrixConfigs({}))("a root accessor's halves refuse the reader 
 	});
 
 	it("a non-configurable accessor names the same getter before and after the root is sealed", async () => {
-		api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions: { mode: "on", policy: "allow", rules: denyAcc } });
+		api = await slothlet({
+			base: BASE,
+			mode,
+			runtime,
+			silent: true,
+			api: { mutations: { freeze: true } },
+			permissions: { mode: "on", policy: "allow", rules: denyAcc }
+		});
 		await api.reader;
 		Object.defineProperty(api, "acc", {
 			get: function () {
@@ -523,7 +537,14 @@ describe.each(getMatrixConfigs({}))("a root accessor's halves refuse the reader 
 	});
 
 	it("redefining the descriptor the sealed root reports stays a no-op, as in plain JS", async () => {
-		api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions: { mode: "on", policy: "allow", rules: denyAcc } });
+		api = await slothlet({
+			base: BASE,
+			mode,
+			runtime,
+			silent: true,
+			api: { mutations: { freeze: true } },
+			permissions: { mode: "on", policy: "allow", rules: denyAcc }
+		});
 		await api.reader;
 		Object.defineProperty(api, "acc", {
 			get: function () {
