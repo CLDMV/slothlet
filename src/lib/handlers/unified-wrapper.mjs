@@ -1621,8 +1621,6 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.settledFrom = null;
 		// The proxy a reset node settled on, kept for its next load of the same kind (#1446).
 		internal.settledKept = null;
-		// Children a reload of their folder parked, by key, as weak references to what something outside the tree holds (#1446).
-		internal.parkedChildren = null;
 		// The handler and installed traps of whichever proxy the node holds now, for ___downgradeToObjectProxy() (#1449).
 		internal.shellHandler = null;
 		internal.shellTraps = null;
