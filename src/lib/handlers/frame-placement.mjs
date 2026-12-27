@@ -344,7 +344,13 @@ function runtime_realComparablePath(filePath) {
 function runtime_entryNames(apiPath, currentWrapper) {
 	const names = setFrom([StringMethods.slice(apiPath, StringMethods.lastIndexOf(apiPath, ".") + 1)]);
 	const impl = currentWrapper?.____slothletInternal?.impl;
-	if (typeof impl === "function" && typeof impl.name === "string" && impl.name && impl.name !== "anonymous")
+	// A function's own name is read off it directly; a proxy's is not (#2370): the read runs the proxy's
+	// traps, and naming the frame is done while a gate resolves who is calling — the gate of that read
+	// names the frame again. A stand-in the frame calls answers its name by a gated walk of the node it
+	// stands for, whose gate names the frame again: the two answer each other for as long as the stack
+	// holds, and the call dies with `RangeError: Maximum call stack size exceeded` instead of the answer
+	// the gate gives. The frame goes by the name its api path gives it, as a function without one does.
+	if (typeof impl === "function" && !util.types.isProxy(impl) && typeof impl.name === "string" && impl.name && impl.name !== "anonymous")
 		SetMethods.add(names, impl.name);
 	return filterList(setToArray(names), Boolean);
 }
