@@ -11,6 +11,7 @@
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
+ */
 
 /**
  * @fileoverview A reload of a path puts to sleep only the principals registered by the files it reads again (#1449).
