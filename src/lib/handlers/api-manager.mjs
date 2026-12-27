@@ -115,6 +115,7 @@ const {
 	resolveWrapper,
 	nodeBehind,
 	settleStandInChanges,
+	queuedTakes,
 	frameworkWrite,
 	selfModuleCeilings,
 	selfModuleReader,
@@ -418,9 +419,6 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	#heldByArray = new WeakMap();
-
-	/** The record of the queued delete being made at a node's load (see {@link ApiManager#replayTaken}). */
-	#replayed = null;
 
 	/**
 	 * The ids of the modules built under the current instance ID.
@@ -2470,7 +2468,7 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	#retireTaken(wrapper, atPath) {
-		if (atPath !== null) this.recordTaken(atPath);
+		if (atPath !== null) this.#recordRemoval(atPath);
 		if (wrapper === null) return;
 		releaseReplacedSubtree(wrapper);
 		this.#retireNode(wrapper);
@@ -2616,54 +2614,33 @@ export class ApiManager extends ComponentBase {
 	/**
 	 * Record that a path was removed from the tree the calling code reads: the instance's, or a run's own. A node a reload
 	 * re-pointed is off that tree, where no removal can walk to it, so it asks this record (see {@link ApiManager#tookPath}).
-	 * The one record `api.remove()`, a delete by code and a delete queued for a node's load make. A build replays removals
-	 * already recorded on the tree it copies or rebuilds, so it records none; the replay of a queued delete (see
-	 * {@link ApiManager#replayTaken}) has its record already.
+	 * The one record `api.remove()` and a delete by code make, once they take the member off. A build replays removals
+	 * already recorded on the tree it copies or rebuilds, so it records none.
 	 * @param {string} apiPath - The removed path.
-	 * @returns {{path: string, undo: function(): void}|null} The record, which `undo` takes back; null in a build.
-	 * @public
-	 *
-	 * @example
-	 * const record = apiManager.recordTaken("plugins.tools");
+	 * @returns {void}
+	 * @private
 	 */
-	recordTaken(apiPath) {
-		if (this.#replayed?.path === apiPath) return this.#replayed;
-		if (this.slothlet[IN_BUILD]() === true) return null;
+	#recordRemoval(apiPath) {
+		if (this.slothlet[IN_BUILD]() === true) return;
 		const removals = this.slothlet._removals;
 		const seqs = MapMethods.get(removals, apiPath) ?? [];
-		const seq = ++this.slothlet._removalSeq;
-		listPush(seqs, seq);
+		listPush(seqs, ++this.slothlet._removalSeq);
 		MapMethods.set(removals, apiPath, seqs);
-		return {
-			path: apiPath,
-			undo: () =>
-				MapMethods.set(
-					removals,
-					apiPath,
-					filterList(MapMethods.get(removals, apiPath), (other) => other !== seq)
-				)
-		};
 	}
 
 	/**
-	 * Make a queued delete at its node's load: its path was recorded when the delete was accepted, so it is not recorded
-	 * again.
-	 * @param {{path: string, undo: function(): void}} record - What {@link ApiManager#recordTaken} gave for it.
-	 * @param {function(): *} replay - Makes the delete.
-	 * @returns {*} What `replay` returns.
+	 * What a delete by code takes while it waits for its node to load: the path, numbered in the order of the removals.
+	 * It stays with the queued change, and counts for as long as that is queued (see {@link ApiManager#removedSince}), so
+	 * a change that is dropped, refused or replaced leaves nothing behind.
+	 * @param {string} apiPath - The path the delete names.
+	 * @returns {{path: string, seq: number}} What it takes.
 	 * @public
 	 *
 	 * @example
-	 * apiManager.replayTaken(record, () => Reflect.deleteProperty(node, "tools"));
+	 * const taken = apiManager.queuedTaking("plugins.tools");
 	 */
-	replayTaken(record, replay) {
-		const outer = this.#replayed;
-		this.#replayed = record;
-		try {
-			return replay();
-		} finally {
-			this.#replayed = outer;
-		}
+	queuedTaking(apiPath) {
+		return { path: apiPath, seq: ++this.slothlet._removalSeq };
 	}
 
 	/**
@@ -2695,13 +2672,17 @@ export class ApiManager extends ComponentBase {
 	 */
 	removedSince(apiPath, since) {
 		const removals = this.slothlet._removals;
-		if (MapMethods.size(removals) === 0) return false;
+		// The removals made, and the deletes waiting for a node to load.
+		const queued = queuedTakes(this.slothlet);
+		if (MapMethods.size(removals) === 0 && queued.length === 0) return false;
 		const horizon = this.slothlet._removalHorizon();
 		const taken = (seq) => seq > since && seq <= horizon;
 		const segments = splitText(String(apiPath ?? ""), ".");
 		for (let length = 1; length <= segments.length; length++) {
-			const seqs = MapMethods.get(removals, ArrayMethods.join(copyList(segments, 0, length), "."));
+			const prefix = ArrayMethods.join(copyList(segments, 0, length), ".");
+			const seqs = MapMethods.get(removals, prefix);
 			if (seqs !== undefined && ArrayMethods.some(seqs, taken)) return true;
+			if (ArrayMethods.some(queued, (change) => change.path === prefix && taken(change.seq))) return true;
 		}
 		return false;
 	}
