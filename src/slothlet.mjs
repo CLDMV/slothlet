@@ -1445,7 +1445,7 @@ class Slothlet {
 				// The public payload carries the wrapped callable + metadata, never the raw impl.
 				// A member the root's placement announces itself (a node module code puts back at the top of the api after a
 				// delete, #1717) is not announced again here.
-				if (data.announced !== true && ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID) {
+				if (data.announced !== true && ownership.takesPath(data.apiPath, data.moduleID)) {
 					// Fire-and-forget: keeps this handler synchronous (see the note above) — emit() isolates
 					// its own handler errors and never rejects, so no unhandled rejection can escape.
 					void this.handlers.lifecycle.emit(
@@ -1534,7 +1534,7 @@ class Slothlet {
 				// public change). Wrapped callable + metadata, never the raw impl.
 				// A member the root's placement announces itself (a module's write at the top of the api, #1717) is not
 				// announced again here.
-				if (data.announced !== true && ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID) {
+				if (data.announced !== true && ownership.takesPath(data.apiPath, data.moduleID)) {
 					// Fire-and-forget — see the impl:created subscriber's note.
 					void this.handlers.lifecycle.emit(
 						"impl:changed",
