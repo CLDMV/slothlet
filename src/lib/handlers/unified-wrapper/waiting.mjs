@@ -2811,7 +2811,7 @@ export function WaitingLayer(Base) {
 				// A change moved down from a node above keeps the nodes it was queued on before: one replaced while it loaded
 				// makes the refusal no longer anyone's.
 				const holders = concatLists(change.holders ?? [], [{ owner: wrapper, generation }]);
-				const apply = () =>
+				const make = () =>
 					contextManager.runInContext(
 						instanceID,
 						() => wrapper.___applyStandInChange(change, true, holders),
@@ -2822,14 +2822,10 @@ export function WaitingLayer(Base) {
 						change.writer === null,
 						change.ceiling
 					);
-				const make = () => (change.flow ? contextManager.runInSnapshotFlowSync(instanceID, change.flow, apply) : apply());
 				try {
-					// A delete whose path was recorded when it was accepted is made without recording it again.
-					if (change.taken) wrapper.____slothlet.handlers.apiManager.replayTaken(change.taken, make);
+					if (change.flow) contextManager.runInSnapshotFlowSync(instanceID, change.flow, make);
 					else make();
 				} catch (error) {
-					// A delete the node refuses took nothing, so its record goes.
-					change.taken?.undo();
 					const apiPath = standInPath(wrapper, change.chain);
 					const operation = change.op === "lock" ? "preventExtensions" : change.op;
 					new wrapper.____SlothletWarning("WARNING_LAZY_WRITE_REFUSED", { path: segmentsOf(apiPath), operation }, { cause: error });
@@ -2855,10 +2851,10 @@ export function WaitingLayer(Base) {
 				const wrapper = this;
 				if (!wrapper.____slothletInternal.pendingChanges) wrapper.____slothletInternal.pendingChanges = [];
 				const captured = wrapper.___captureChange(change);
-				// A delete by code is accepted here and made when the node loads: its path is recorded now, so the nodes under it
-				// are removed from this moment, as after a delete made at once.
+				// A delete by code is accepted here and made when the node loads: what it takes goes with it, so the nodes under
+				// that path are removed while it waits, as after a delete made at once.
 				if (captured.op === "deleteProperty" && captured.taken === undefined && deletedByCode(wrapper, captured.prop))
-					captured.taken = wrapper.____slothlet.handlers.apiManager.recordTaken(
+					captured.taken = wrapper.____slothlet.handlers.apiManager.queuedTaking(
 						standInPath(wrapper, concatLists(captured.chain, [captured.prop]))
 					);
 				// A replayed change that moves down to a node further down keeps the nodes it was queued on before.

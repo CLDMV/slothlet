@@ -41,6 +41,14 @@ const ROOT = path.join(process.cwd(), "tmp", "lazy-removed-node-call");
 const BASE = path.join(ROOT, "base");
 const ADD = path.join(ROOT, "add");
 const OVER = path.join(ROOT, "over");
+const BACK = path.join(ROOT, "back");
+const BACK_LEAF = path.join(BACK, "d1", "d2", "leaf.mjs");
+/** A file of `d1` itself: broken, the folder `d1` does not load. */
+const BACK_SIDE = path.join(BACK, "d1", "br.mjs");
+const BACK_SIDE_SOURCE = `export function bf() {\n\treturn "bf";\n}\n`;
+
+/** The source of the fixture file whose members a queued delete names and which is broken and repaired again. */
+const BACK_SOURCE = `import { self } from "@cldmv/slothlet/runtime";\nexport function f() {\n\treturn "leaf";\n}\nexport function make() {\n\treturn () => self.vault.secret();\n}\nexport const box = Object.defineProperty({}, "kept", { value: { k: () => "kept" }, enumerable: true });\n`;
 
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
@@ -63,6 +71,13 @@ beforeAll(() => {
 	writeFileSync(path.join(ADD, "sub", "x.mjs"), `export function x() {\n\treturn "x";\n}\n`);
 	mkdirSync(OVER, { recursive: true });
 	writeFileSync(path.join(OVER, "leaf.mjs"), `export function f() {\n\treturn "over";\n}\n`);
+});
+
+beforeAll(() => {
+	mkdirSync(path.join(BACK, "d1", "d2"), { recursive: true });
+	writeFileSync(BACK_LEAF, BACK_SOURCE);
+	writeFileSync(BACK_SIDE, BACK_SIDE_SOURCE);
+	writeFileSync(path.join(BACK, "vault.mjs"), `export function secret() {\n\treturn "SECRET";\n}\n`);
 });
 
 afterAll(() => {
@@ -108,9 +123,9 @@ async function heldAnswers(held, fn) {
  * @param {function(object): Promise<void>} run - The case.
  * @returns {Promise<void>}
  */
-async function withApi({ mode, runtime, perms, override = false }, run) {
+async function withApi({ mode, runtime, perms, override = false, base = BASE }, run) {
 	const api = await slothlet({
-		base: BASE,
+		base,
 		mode,
 		runtime,
 		silent: true,
@@ -480,4 +495,85 @@ describe.each(configs)("a delete in a folder that has not loaded again (#1528) $
 			expect(await answered(() => held.f())).toBe("kept");
 		});
 	});
+});
+
+describe.each(configs.filter(({ mode }) => mode === "lazy"))(
+	"a queued delete dropped by a failed load takes nothing (#1528) $name",
+	({ mode, runtime }) => {
+		for (const at of ["d1.d2", "d1.d2.leaf"]) {
+			for (const perms of [false, true]) {
+				it(`answers as before once the files are repaired (delete ${at}, perms ${perms})`, async () => {
+					await withApi({ mode, runtime, perms, base: BACK }, async (api) => {
+						await api.d1.d2.leaf.f();
+						const held = api.d1.d2.leaf;
+						writeFileSync(BACK_LEAF, "export function f( {\n");
+						writeFileSync(BACK_SIDE, "export function bf( {\n");
+						try {
+							await api.slothlet.api.reload("d1");
+							await takeOff(api, "delete", at);
+							// The load that would make the delete fails. It is asked through a file of `d1`, which no delete names.
+							expect(await answered(() => api.d1.br.bf())).toMatch(/^ERR:/);
+						} finally {
+							writeFileSync(BACK_LEAF, BACK_SOURCE);
+							writeFileSync(BACK_SIDE, BACK_SIDE_SOURCE);
+						}
+						await api.slothlet.api.reload("d1");
+						expect(await answered(() => api.d1.d2.leaf.f())).toBe("leaf");
+						expect(await answered(() => held.f())).toBe("leaf");
+						const made = await api.d1.d2.leaf.make();
+						expect(await answered(() => made())).toBe("SECRET");
+					});
+				});
+			}
+		}
+	}
+);
+
+describe.each(configs)("a delete the member refuses takes nothing across a full reload (#1528) $name", ({ mode, runtime }) => {
+	it("keeps a held node answering", async () => {
+		await withApi({ mode, runtime, perms: false, base: BACK }, async (api) => {
+			await api.d1.d2.leaf.f();
+			const kept = api.d1.d2.leaf.box.kept;
+			await api.slothlet.api.reload("d1");
+			await answered(() => takeOff(api, "delete", "d1.d2.leaf.box.kept"));
+			await api.slothlet.api.reload();
+			expect(await answered(() => kept.k())).toBe("kept");
+		});
+	});
+});
+
+describe.each(configs)("a delete inside a run, then a reload that brings the member back (#1528) $name", ({ mode, runtime }) => {
+	for (const at of ["d1.d2.leaf", "d1.d2"]) {
+		for (const load of [true, false])
+			it(`lets the module's own function answer again (delete ${at}, loaded between ${load})`, async () => {
+				await withApi({ mode, runtime, perms: true, base: BACK }, async (api) => {
+					// A call made before the first reload, and the folder loaded again between the delete and the second one.
+					await api.d1.d2.leaf.make();
+					await api.slothlet.api.reload("d1");
+					await api.slothlet.context.run({ a: 1 }, async () => takeOff(api, "delete", at));
+					if (load) await answered(() => api.d1.d2.leaf.f());
+					await api.slothlet.api.reload("d1");
+					const made = await api.d1.d2.leaf.make();
+					expect(await answered(() => made())).toBe("SECRET");
+				});
+			});
+	}
+});
+
+describe.each(configs)("a delete with no module being added refuses what the module made (#1528) $name", ({ mode, runtime }) => {
+	for (const added of [false, true]) {
+		for (const at of ["d1", "d1.d2"]) {
+			it(`refuses with no read of the held node (delete ${at}, after an add ${added})`, async () => {
+				await withApi({ mode, runtime, perms: true }, async (api) => {
+					const made = await api.d1.d2.maker.make();
+					const own = globalThis.__slothletRemovedNodeCall;
+					await api.slothlet.api.reload("d1");
+					if (added) await api.slothlet.api.add("mounted", ADD);
+					await takeOff(api, "delete", at);
+					expect(await answered(() => own())).toMatch(/^ERR:/);
+					expect(await answered(() => made())).toMatch(/^ERR:/);
+				});
+			});
+		}
+	}
 });

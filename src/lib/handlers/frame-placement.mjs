@@ -7754,6 +7754,35 @@ function runtime_sameRun(built, instance) {
 }
 
 /**
+ * Leave out a node a removal took where another node of the same module stands at its path: code of the file is that
+ * one's, as it is once a removal has retired a node on the tree. A node a reload re-pointed is off the tree, where the
+ * removal could not reach it, so it is told by the removals made since (see ApiManager#tookPath). One with no node in
+ * its place stays, and the code it stands for is refused through it.
+ * @param {object} slothlet - The instance.
+ * @param {Array<object>} leaves - The nodes built from the file.
+ * @returns {Array<object>} The nodes code of the file is placed on.
+ * @private
+ */
+function runtime_withoutSupplanted(slothlet, leaves) {
+	const apiManager = slothlet.handlers?.apiManager;
+	if (leaves.length < 2 || !apiManager?.tookPath) return leaves;
+	const taken = filterList(leaves, (leaf) => apiManager.tookPath(leaf) === true);
+	if (!taken.length) return leaves;
+	return filterList(
+		leaves,
+		(leaf) =>
+			!ArrayMethods.includes(taken, leaf) ||
+			!ArrayMethods.some(
+				leaves,
+				(other) =>
+					!ArrayMethods.includes(taken, other) &&
+					other.____slothletInternal.apiPath === leaf.____slothletInternal.apiPath &&
+					other.____slothletInternal.moduleID === leaf.____slothletInternal.moduleID
+			)
+	);
+}
+
+/**
  * The leaves of an instance built from a file, of the instance and mount given when they are (see
  * {@link runtime_leavesAt}): with its permission system on, only those still in the tree.
  * @param {object} slothlet - The instance.
@@ -7803,7 +7832,7 @@ function runtime_leavesAtFile(slothlet, path, instance, mount, restartReplaced =
 		if (instance && !mount && wrapper.____slothletInternal.moduleID) continue;
 		listPush(leaves, wrapper);
 	}
-	return leaves;
+	return keepGone ? leaves : runtime_withoutSupplanted(slothlet, leaves);
 }
 
 /**
