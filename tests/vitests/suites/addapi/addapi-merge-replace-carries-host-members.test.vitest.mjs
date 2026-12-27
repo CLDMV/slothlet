@@ -57,8 +57,8 @@
  * ```
  *
  * Built-ins the carry does not take (`name` when the object has none, `prototype` of a plain
- * function or a class) compare with next, not with the twin: the node's own `name` is the api path
- * by design, and a `prototype` the function holds non-configurable is the function's own.
+ * function or a class) do not follow the twin: the node's own `name` is the api path by design, and
+ * a `prototype` the function holds non-configurable is the function's own.
  *
  * Fixture (written at run time): `api/tree/first/deep.mjs`, a member of `tree.first` answering "y";
  * `api/g/read.mjs`, a leaf reading `tree.first.hns.x`; `api/f/hns.mjs`, the incoming function; and
@@ -120,6 +120,26 @@ beforeAll(() => {
 afterAll(() => {
 	if (root) rmSync(root, { recursive: true, force: true });
 });
+
+/** The file of the rows over a file's own function: a member the host's object has too, and one it has not. */
+const toolFile = (text) => `export default Object.assign(function tool() {\n\treturn "${text}";\n}, { own: "${text}", x: "${text}" });\n`;
+
+/**
+ * Write the base of the rows over a file's own function: `tree.tool` is a file's function, and `w.put`
+ * is a module writing an object over it.
+ * @returns {string} The base folder.
+ */
+function toolBase() {
+	const dir = path.join(root, "over-file");
+	mkdirSync(path.join(dir, "tree"), { recursive: true });
+	writeFileSync(path.join(dir, "tree", "tool.mjs"), toolFile("file1"));
+	writeFileSync(path.join(dir, "tree", "other.mjs"), 'export function o() {\n\treturn "o";\n}\n');
+	writeFileSync(
+		path.join(dir, "w.mjs"),
+		'import { self } from "@cldmv/slothlet/runtime";\nexport function put() {\n\tself.tree.tool = { x: 1, y: 2 };\n}\n'
+	);
+	return dir;
+}
 
 /** The symbol the symbol rows key a member by. */
 const SYM = Symbol("s");
@@ -866,8 +886,8 @@ for (const { config, name } of getMatrixConfigs()) {
 			void api.tree.first.hns.g;
 			const readsBefore = reads;
 			await api.slothlet.api.remove(level === "mount" ? "tree.first.hns" : "tree.first", "F");
-			// Next runs the host getter twice over the whole remove and its setter never; the restore
-			// here reads no member value and writes none.
+			// The whole remove runs the host getter at most twice and its setter never: the restore
+			// reads no member value and writes none.
 			expect(writes).toBe(0);
 			expect(obj.held).toBe(undefined);
 			expect(reads).toBeLessThanOrEqual(readsBefore + 2);
@@ -1081,6 +1101,53 @@ for (const { config, name } of getMatrixConfigs()) {
 				expect(view.tree.first.hns.z).toBe(9);
 			});
 		});
+
+		const OVER_FILE = ["host", "a module"].flatMap((writer) =>
+			LEVELS.flatMap((level) =>
+				["path", "id", "parent", "full"].flatMap((reload) => [false, true].map((edited) => [writer, level, reload, edited]))
+			)
+		);
+
+		it.each(OVER_FILE)(
+			"over a file function, written by %s, added at the %s: a %s reload (file edited: %s) keeps every carried member",
+			async (writer, level, reload, edited) => {
+				const dir = toolBase();
+				api = await slothlet({
+					...config,
+					base: dir,
+					silent: true,
+					api: {
+						...config.api,
+						collision: { mode: { initial: "merge", api: "merge-replace" }, override: true },
+						mutations: { add: true, remove: true, reload: true }
+					}
+				});
+				await api.tree.tool();
+				if (writer === "host") api.tree.tool = { x: 1, y: 2 };
+				else await api.w.put();
+				const added = function added() {
+					return "added";
+				};
+				if (level === "mount")
+					await api.slothlet.api.add("tree.tool", { default: added }, { id: "F", collision: { mode: "merge-replace" } });
+				else await api.slothlet.api.add("tree", { exports: { tool: added } }, { id: "F", collision: { mode: "merge-replace" } });
+				if (edited) writeFileSync(path.join(dir, "tree", "tool.mjs"), toolFile("file2"));
+				const check = async () => {
+					expect(await api.tree.tool()).toBe("added");
+					expect(api.tree.tool.x).toBe(1);
+					expect(api.tree.tool.y).toBe(2);
+					expect(api.tree.tool.own).toBe(undefined);
+					expect(Object.keys(api.tree.tool)).toEqual(["x", "y"]);
+				};
+				await check();
+				const run = () =>
+					reload === "full" ? api.slothlet.reload() : api.slothlet.api.reload({ path: "tree.tool", id: "F", parent: "tree" }[reload]);
+				await run();
+				await check();
+				await run();
+				await check();
+			}
+		);
 
 		it("carries to a module proxy over a function", async () => {
 			const obj = { x: 1 };

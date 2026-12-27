@@ -31,6 +31,7 @@ import {
 	copySourceOf,
 	carryOver,
 	isCarryLayer,
+	isPlainHostObject,
 	isCompositionLayer,
 	layerHeldKeys,
 	layerMethodOriginal,
@@ -2205,8 +2206,7 @@ export function MaterializeLayer(Base) {
 				}
 				if (pinned === undefined && history.length > 0) pinned = history[0].value;
 				const value = pinned === undefined ? undefined : (resolveWrapper(pinned)?.____slothletInternal?.impl ?? pinned);
-				const hostValue =
-					value !== null && typeof value === "object" && !Arrays.isArray(value) && !util.types.isProxy(value) ? value : null;
+				const hostValue = isPlainHostObject(value) ? value : null;
 				for (let ofIndex = 0, ofList = layerHeldKeys(layer); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
 					if (hostValue === null) {
@@ -2228,8 +2228,8 @@ export function MaterializeLayer(Base) {
 			 * the incoming function, so the module's function and the host's object are never written. A key
 			 * the incoming side brings (its wrapper's children, its function's own enumerable members, the
 			 * members a composed default already holds) is not carried: the add's member wins. A key the
-			 * function holds non-configurable stays the function's own (Q1), and a function closed to new keys
-			 * carries nothing (Q2); in both the host's member stays hidden until the add is removed.
+			 * function holds non-configurable stays the function's own, and a function closed to new keys
+			 * carries nothing; in both the host's member stays hidden until the add is removed.
 			 *
 			 * When the node already carries (a second merge-replace over it), the members the layer holds carry
 			 * on, so the second function takes over the node's members as the first left them.
@@ -2253,7 +2253,7 @@ export function MaterializeLayer(Base) {
 				const composed = isCompositionLayer(impl);
 				const fn = composed ? layerUnderlying(impl) : impl;
 				// A function closed to new keys (frozen, sealed, non-extensible) takes none of the host's
-				// members: plain JS cannot define one on it (Q2). Its carry layer is still laid, empty, so
+				// members: plain JS cannot define one on it. Its carry layer is still laid, empty, so
 				// the node's writes and a remove's restore land on the layer, and the host's members come
 				// back when the add is removed.
 				if (!Reflect.isExtensible(fn)) return carryOver(impl, [], { force: true });
@@ -2271,7 +2271,7 @@ export function MaterializeLayer(Base) {
 				// they are its own. Anything else (an array, a Proxy, a function the host wrote) carries nothing.
 				const sourceEntries = isCompositionLayer(prior)
 					? mapList(layerHeldKeys(prior), (key) => [key, Reflect.getOwnPropertyDescriptor(prior, key)])
-					: prior !== null && typeof prior === "object" && !Arrays.isArray(prior) && !util.types.isProxy(prior)
+					: isPlainHostObject(prior)
 						? mapList(Reflect.ownKeys(prior), (key) => [key, Reflect.getOwnPropertyDescriptor(prior, key)])
 						: null;
 				if (sourceEntries === null) return impl;
@@ -2281,7 +2281,7 @@ export function MaterializeLayer(Base) {
 					if (descriptor === undefined) return false;
 					if (isFrameworkReservedKey(key) || SetMethods.has(brought, key)) return false;
 					// The function keeps a member it holds non-configurable; the host's member is hidden until
-					// the add is removed (Q1).
+					// the add is removed.
 					const own = Reflect.getOwnPropertyDescriptor(fn, key);
 					return !(own !== undefined && own.configurable === false);
 				});
@@ -4040,16 +4040,18 @@ export function MaterializeLayer(Base) {
 						// put it, so the define below sees the node it kept standing.
 						// A node a merge-replace carries the host's members on (#1732) no longer holds the
 						// host's value: the module's function took the slot. A reload re-applies the module's
-						// function and the carry runs again, as the branch below resets it (#1796).
+						// function and the carry runs again, as the branch below resets it (#1796). Only the
+						// module that supplies the node's function resets it: another module of the path brings
+						// a function that is not live there.
 						const freshImpl = resolveWrapper(value) ?? value;
 						const childInternal = existingChildUA.____slothletInternal;
-						if (isCarryLayer(childInternal.impl) && typeof freshImpl === "function") {
-							existingChildUA.___resetCarry(
-								freshImpl,
-								this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
-								true,
-								this.____slothletInternal.adoptOwner != null
-							);
+						const freshOwner = this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID;
+						if (
+							isCarryLayer(childInternal.impl) &&
+							typeof freshImpl === "function" &&
+							(this.____slothlet.handlers.ownership?.suppliesValue(childInternal.apiPath, freshOwner) ?? true)
+						) {
+							existingChildUA.___resetCarry(freshImpl, freshOwner, true, this.____slothletInternal.adoptOwner != null);
 						}
 						if (userKeysAtAdopt !== null && SetMethods.has(userKeysAtAdopt, key)) {
 							const afterEveryMember =

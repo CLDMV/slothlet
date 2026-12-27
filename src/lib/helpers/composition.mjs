@@ -193,6 +193,20 @@ export function isCarryLayer(value) {
 }
 
 /**
+ * Whether a value is a plain object a write can carry members from: an object that is neither an
+ * array nor a Proxy.
+ * @param {unknown} value - The value.
+ * @returns {boolean} True for such an object.
+ * @package
+ *
+ * @example
+ * isPlainHostObject({ x: 1 }); // true
+ */
+export function isPlainHostObject(value) {
+	return value !== null && typeof value === "object" && !Arrays.isArray(value) && !util.types.isProxy(value);
+}
+
+/**
  * Put a member on a value being composed. A layer holds it itself, by definition, so it never reaches the
  * value under the layer (a write to a member that value has would). Anything else takes an assignment.
  * @param {object|Function} target - The value being composed (a layer, or a copy the build owns).
@@ -902,7 +916,7 @@ export function relayer(layered, members) {
  *   the host's object holds them.
  * @param {object} [options={}] - Options.
  * @param {boolean} [options.force=false] - Lay the layer even when there is nothing to carry: a
- *   function closed to new keys takes none of the host's members (Q2), and its carry layer is still
+ *   function closed to new keys takes none of the host's members, and its carry layer is still
  *   what the node's writes and a remove's restore land on.
  * @returns {object|Function} The carry layer, or `underlying` when there is nothing to carry.
  * @package

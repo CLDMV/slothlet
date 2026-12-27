@@ -1437,6 +1437,21 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether a module supplies the value live at a path. A path nothing is recorded at is any module's.
+	 * @param {string} apiPath - API path to check.
+	 * @param {string} moduleID - Module asked about.
+	 * @returns {boolean} True when the path's current entry is that module's, or there is none.
+	 * @public
+	 *
+	 * @example
+	 * ownership.suppliesValue("tree.tool", "F"); // true once F's function took the slot
+	 */
+	suppliesValue(apiPath, moduleID) {
+		const owner = this.getCurrentOwner(apiPath);
+		return owner === null || owner.moduleID === moduleID;
+	}
+
+	/**
 	 * Get current value for API path
 	 * @param {string} apiPath - API path to check
 	 * @returns {*} Current value or undefined
