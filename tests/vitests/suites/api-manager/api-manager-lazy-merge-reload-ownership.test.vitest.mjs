@@ -193,10 +193,10 @@ describe.each([
 
 		await api.slothlet.api.add("h", XDIR, { id: "x" });
 
-		// Lazy used to fire twice here: the added module's build-phase registration was transiently
-		// current, and the base's late materialization became current under it. With the existing
-		// nodes loaded before the build, the base registers first — as eager has it — so the added
-		// module's leaf lands as the merge loss and never fires publicly (#398, #433, #2139).
+		// One event, as eager: the existing nodes are loaded before the build, so the base registers
+		// first and the added module's leaf lands as the merge loss, which never fires publicly
+		// (#398, #433, #2139). Registered the other way round, the added module's build-phase entry
+		// would be current until the base's materialization landed under it, and would fire too.
 		expect(events).toHaveLength(1);
 		expect(typeof events[0].impl).toBe("function");
 		expect(events[0].wrapper).toBeUndefined();
