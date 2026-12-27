@@ -606,6 +606,43 @@ describe.each(configs)("a run's partial definition completes from what the membe
 		Object.defineProperty(twinHolder, "ax", { configurable: false });
 		expect(Object.getOwnPropertyDescriptor(hostNode, "ax")).toEqual(Object.getOwnPropertyDescriptor(twinHolder, "ax"));
 	});
+
+	/** Where the member of the array is first written: in the run with the tree, or in the run opened in it. */
+	const writers = [
+		["the outer run wrote", "outer"],
+		["the nested run wrote", "inner"]
+	];
+
+	it.each(writers)(
+		"a member of an array %s, fixed by a nested run without a tree of its own, keeps its enumerability",
+		async (_name, writer) => {
+			await load();
+			await api.slothlet.api.add("data.fr", { arr: [1, 2] }, { id: "frozen2057" });
+			const definitions = [{ value: 2, configurable: false, writable: false }, { enumerable: false }];
+			const attempt = (target) =>
+				definitions.map((definition) => {
+					let answer = "defined";
+					try {
+						Object.defineProperty(target, "m", definition);
+					} catch (error) {
+						answer = error instanceof TypeError ? "TypeError" : "threw";
+					}
+					return { answer, descriptor: Object.getOwnPropertyDescriptor(target, "m") };
+				});
+			const plain = [1, 2];
+			plain.m = 1;
+			const expected = attempt(plain);
+			const seen = await inTreeRun(async (view) => {
+				if (writer === "outer") view.data.fr.arr.m = 1;
+				return api.slothlet.context.run.self({}, (inner) => {
+					if (writer === "inner") inner.data.fr.arr.m = 1;
+					return attempt(inner.data.fr.arr);
+				});
+			});
+			expect(seen).toEqual(expected);
+			expect(Object.getOwnPropertyDescriptor((await api.data).fr.arr, "m")).toBe(undefined);
+		}
+	);
 });
 
 /** The write rows' configs: every mode and runtime under each of the four permission modes. */
