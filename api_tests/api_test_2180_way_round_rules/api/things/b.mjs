@@ -25,4 +25,14 @@ const small = {
 };
 small.self = small;
 small.child.up = small;
-export default { small };
+const looped = { f0: 0, f1: 1 };
+looped.self = looped;
+looped.list = [looped];
+const listed = { f0: 0, f1: 1 };
+listed.list = [listed];
+const fz = { child: { kid: { secret: "s" } } };
+fz.self = fz;
+Object.freeze(fz.child.kid);
+Object.freeze(fz.child);
+Object.freeze(fz);
+export default { small, looped, listed, fz };

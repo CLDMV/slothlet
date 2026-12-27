@@ -51,3 +51,34 @@ export const childBeneath = () => {
 		return error?.code ?? error?.name ?? "threw";
 	}
 };
+
+/**
+ * The JSON of the value at a path below `things`, or the name of what making it threw.
+ * @param {string} path - The path below `things`.
+ * @returns {string} The JSON, or the name.
+ */
+export const json = (path) => {
+	try {
+		return JSON.stringify(at(path));
+	} catch (error) {
+		return error?.name ?? "threw";
+	}
+};
+
+/**
+ * Whether the values at two paths below `things` are one value, as the reader sees them.
+ * @param {string} a - A path below `things`.
+ * @param {string} b - Another.
+ * @returns {boolean} Whether they are.
+ */
+export const same = (a, b) => at(a) === at(b);
+
+/**
+ * What `toJSON` builds for the value at a path below `things`: its keys, and whether its `self` is the result itself.
+ * @param {string} path - The path below `things`.
+ * @returns {{keys: string, ring: boolean}} What was built.
+ */
+export const built = (path) => {
+	const result = at(path).toJSON();
+	return { keys: Object.keys(result).join(), ring: result.self === result };
+};
