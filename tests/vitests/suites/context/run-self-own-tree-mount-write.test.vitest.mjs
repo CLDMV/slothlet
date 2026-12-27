@@ -21,7 +21,7 @@
  *
  * The rows take the issue's shape at the mount (the add at the written member's own path), one level down (the add at
  * the member's parent), and with an object instead of a function as the add's export. Each row first writes through a
- * node the host held, from a run without a tree of its own, which reaches the instance — next's own answer for a held
+ * node the host held, from a run without a tree of its own, which reaches the instance, as documented for a held
  * node — so the value the instance holds when the run starts is the row's own, and then reads, writes, defines and
  * deletes through the run's view: the run reads its own change inside, and after the run the instance answers what it
  * answered before — once the run has a tree of its own, its change lands there under either isolation.
@@ -591,6 +591,83 @@ describe("a definition that changes nothing on a getter held fixed is taken, as 
 			expect(Object.getOwnPropertyDescriptor(node, "g")).toMatchObject({ enumerable: false, configurable: false });
 			expect(Reflect.defineProperty(node, "g", { get: () => 9 })).toBe(false);
 			expect(node.g).toBe(8);
+		});
+		await api.slothlet.shutdown();
+	});
+});
+
+/** The changes a run makes to the array an add brings, or beside it, and what the plain value holds after them. */
+const ARRAY_CHANGES = [
+	{ change: "an array it never touched", make: (node) => (node.cfg.a = 9), expected: [1, { c: 1 }] },
+	{ change: "a push", make: (node) => node.l.push(3), expected: [1, { c: 1 }, 3] },
+	{ change: "an element write", make: (node) => (node.l[0] = 5), expected: [5, { c: 1 }] },
+	{ change: "a deep write", make: (node) => (node.l[1].c = 9), expected: [1, { c: 9 }] }
+];
+
+for (const { change, make: act, expected } of ARRAY_CHANGES) {
+	// A deep write is asked of a module at a path of its own only.
+	for (const at of change === "a deep write" ? ["at a path of its own"] : ["mounted over a host object", "at a path of its own"]) {
+		describe(`a reload the run makes keeps ${change} of a module ${at}`, () => {
+			it.each(FULL)("$mode/$runtime/$permissions: reloaded by module and by path", async (cfg) => {
+				for (const by of ["module", "path"]) {
+					const api = await slothlet({
+						base: BASE,
+						mode: cfg.mode,
+						runtime: cfg.runtime,
+						silent: true,
+						scope: { isolation: "full" },
+						...(PERMISSIONS[cfg.permissions] ? { permissions: PERMISSIONS[cfg.permissions] } : {}),
+						api: { collision: { mode: { initial: "merge", api: "merge-replace" } } }
+					});
+					await api.tree.first;
+					const mounted = at === "mounted over a host object";
+					const mount = mounted ? "tree.first.hns" : "tree.first.fr";
+					if (mounted) api.tree.first.hns = { x: 1 };
+					await api.slothlet.api.add(mount, { default: () => 1, l: [1, { c: 1 }], cfg: { a: 1 } }, { id: "M" });
+					const key = mount.split(".").pop();
+					await api.slothlet.context.run.self({}, async (view) => {
+						await view.slothlet.api.add("runOwn", OTHER);
+						// The array is read before the change and the reload, whether or not the change writes it.
+						expect(view.tree.first[key].l.length).toBe(2);
+						act(view.tree.first[key]);
+						await view.slothlet.api.reload(by === "module" ? "M" : mount);
+						const read = view.tree.first[key].l;
+						expect(read.length).toBe(expected.length);
+						expect(read[0]).toBe(expected[0]);
+						expect(read[1].c).toBe(expected[1].c);
+						expect(JSON.stringify(read)).toBe(JSON.stringify(expected));
+					});
+					await api.slothlet.shutdown();
+				}
+			});
+		});
+	}
+}
+
+describe("a member a run fixes on an object it made, held from before the run had a tree of its own, reads as a plain one does", () => {
+	it.each(CONFIGS)("$mode/$runtime/$permissions/$isolation", async (cfg) => {
+		const api = await slothlet({
+			base: BASE,
+			mode: cfg.mode,
+			runtime: cfg.runtime,
+			silent: true,
+			scope: { isolation: cfg.isolation },
+			...(PERMISSIONS[cfg.permissions] ? { permissions: PERMISSIONS[cfg.permissions] } : {}),
+			api: { collision: { mode: { initial: "merge", api: "merge-replace" } } }
+		});
+		await api.tree.first;
+		await api.slothlet.api.add("tree.first.fr", { default: () => 1, l: [1] }, { id: "M" });
+		const plain = {};
+		Object.defineProperty(plain, "x", { value: 1, configurable: true });
+		Object.defineProperty(plain, "x", { configurable: false });
+		await api.slothlet.context.run.self({}, async (view) => {
+			view.tree.first.fr.m = {};
+			const node = view.tree.first.fr.m;
+			Object.defineProperty(node, "x", { value: 1, configurable: true });
+			await view.slothlet.api.add("runOwn", OTHER);
+			Object.defineProperty(node, "x", { configurable: false });
+			expect(node.x).toBe(plain.x);
+			expect(Object.getOwnPropertyDescriptor(node, "x")).toEqual(Object.getOwnPropertyDescriptor(plain, "x"));
 		});
 		await api.slothlet.shutdown();
 	});
