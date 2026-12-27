@@ -633,21 +633,121 @@ export class OwnershipManager extends ComponentBase {
 	pinLiveEntries(apiPath, wrapper, impl, resolve, incoming = null) {
 		for (let ofIndex = 0, ofList = MapMethods.get(this.pathToModule, apiPath) ?? []; ofIndex < ofList.length; ofIndex++) {
 			const entry = ofList[ofIndex];
-			if (entry.moduleID !== incoming && resolve(entry.value) === wrapper) this.#recordValue(entry, impl);
+			if (entry.moduleID !== incoming && resolve(entry.value) === wrapper) this.#setContent(entry, { value: impl });
 		}
 	}
 
 	/**
-	 * Set what an entry records. The Proxy mark follows the value (#1627), as it follows every value overwrite in
-	 * register() and restoreEntry().
+	 * Set what an entry records, from a property descriptor: an accessor's two halves, or a value. Kind, value and
+	 * descriptor change together (#2196), and the Proxy mark follows the value (#1627).
 	 * @param {Object} entry - The entry.
-	 * @param {*} value - The value.
+	 * @param {PropertyDescriptor} descriptor - `{ value }`, or `{ get, set }` as the module wrote them.
 	 * @returns {void}
 	 * @private
 	 */
-	#recordValue(entry, value) {
+	#setContent(entry, descriptor) {
+		const accessor = !("value" in descriptor);
+		const value = accessor ? undefined : descriptor.value;
+		entry.kind = accessor ? "accessor" : resolveWrapper(value) !== null ? "node" : "value";
 		entry.value = value;
+		entry.descriptor = accessor
+			? { __proto__: null, get: descriptor.get, set: descriptor.set, enumerable: descriptor.enumerable !== false }
+			: { __proto__: null, enumerable: descriptor.enumerable !== false };
 		entry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
+	}
+
+	/**
+	 * The mode a module's content at a path is recorded with when no add's own decision reaches the record: the mode of
+	 * the add that placed it (#524), else the instance's `replace`/`merge-replace`, else `merge`.
+	 * @param {string} moduleID - The module.
+	 * @param {string} apiPath - The path.
+	 * @returns {string} The mode.
+	 * @public
+	 *
+	 * @example
+	 * ownership.recordingMode("plugins-core", "plugins.tools");
+	 */
+	recordingMode(moduleID, apiPath) {
+		const configured = this.slothlet.config?.api?.collision?.mode?.api;
+		return this.getPlacementMode(moduleID, apiPath) ?? (configured === "replace" || configured === "merge-replace" ? configured : "merge");
+	}
+
+	/**
+	 * Record one member a module's own build holds that no api node stands for: a getter or setter, or a `null` (#2196).
+	 * @param {string} moduleID - The module.
+	 * @param {string} apiPath - The member's path.
+	 * @param {PropertyDescriptor} descriptor - The member as the module wrote it.
+	 * @param {object|null} [home=null] - The node of the module's own build that holds it.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.recordMember("plugins-core", "plugins.tools.total", Object.getOwnPropertyDescriptor(exported, "total"));
+	 */
+	recordMember(moduleID, apiPath, descriptor, home = null) {
+		if (!moduleID || !apiPath) return;
+		const entry = this.register({ moduleID, apiPath, descriptor, collisionMode: this.recordingMode(moduleID, apiPath) });
+		// The node of the module's own build the member was taken from: a getter or setter runs as that module (#2196).
+		if (entry && home !== null) entry.home = home;
+	}
+
+	/**
+	 * The keys any module records directly below a path.
+	 * @param {string} apiPath - The namespace's path.
+	 * @returns {string[]} The keys.
+	 * @public
+	 *
+	 * @example
+	 * ownership.keysBelow("plugins.tools");
+	 */
+	keysBelow(apiPath) {
+		const prefix = `${apiPath}.`;
+		const keys = [];
+		for (let ofIndex = 0, ofList = mapEntriesToArray(this.pathToModule); ofIndex < ofList.length; ofIndex++) {
+			const path = ofList[ofIndex][0];
+			if (!StringMethods.startsWith(path, prefix)) continue;
+			const key = StringMethods.slice(path, prefix.length);
+			if (!StringMethods.includes(key, ".")) listPush(keys, key);
+		}
+		return keys;
+	}
+
+	/**
+	 * Drop a rebuilt module's entries at the members of a namespace its new build no longer has, with everything below
+	 * them (#2196). A member written at runtime stays, so does another mount of the module, and nothing a `replace`
+	 * of the module hid comes back.
+	 * @param {string} moduleID - The rebuilt module.
+	 * @param {string} apiPath - The namespace's path.
+	 * @param {string[]} freshKeys - The members the new build has there.
+	 * @param {string[]} previousKeys - The members the build before it had there: only one of these can be gone.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.dropMissing("plugins-core", "plugins.tools", Object.keys(fresh), Object.keys(previous));
+	 */
+	dropMissing(moduleID, apiPath, freshKeys, previousKeys) {
+		const prefix = `${apiPath}.`;
+		const fresh = setFrom(freshKeys);
+		const previous = setFrom(previousKeys);
+		const paths = MapMethods.get(this.moduleToPath, moduleID);
+		const mounts = filterList(this.getModuleMounts(moduleID), (mount) => StringMethods.startsWith(mount, prefix));
+		for (let ofIndex = 0, ofList = setToArray(paths ?? new Set()); ofIndex < ofList.length; ofIndex++) {
+			const path = ofList[ofIndex];
+			if (!StringMethods.startsWith(path, prefix)) continue;
+			const rest = StringMethods.slice(path, prefix.length);
+			const dot = StringMethods.indexOf(rest, ".");
+			const member = dot === -1 ? rest : StringMethods.slice(rest, 0, dot);
+			if (!SetMethods.has(previous, member) || SetMethods.has(fresh, member)) continue;
+			if (ArrayMethods.some(mounts, (mount) => this.#underEndpoint(path, mount) || this.#underEndpoint(mount, path))) continue;
+			const stack = MapMethods.get(this.pathToModule, path);
+			const index = stack ? ArrayMethods.findIndex(stack, (entry) => entry.moduleID === moduleID) : -1;
+			if (index === -1 || stack[index].created) continue;
+			listSplice(stack, index, 1);
+			if (stack.length === 0) MapMethods.delete(this.pathToModule, path);
+			SetMethods.delete(paths, path);
+		}
+		if (paths && SetMethods.size(paths) === 0) MapMethods.delete(this.moduleToPath, moduleID);
 	}
 
 	/**
@@ -661,7 +761,7 @@ export class OwnershipManager extends ComponentBase {
 	 */
 	recordContribution(moduleID, apiPath, value) {
 		const entry = ArrayMethods.find(this.getPathHistory(apiPath), (held) => held.moduleID === moduleID);
-		if (entry) this.#recordValue(entry, value);
+		if (entry) this.#setContent(entry, { value });
 	}
 
 	/**
@@ -775,8 +875,7 @@ export class OwnershipManager extends ComponentBase {
 					if (standing === undefined && landedOthers.length > 0) continue;
 					// Others that are all losses lost to this module: added again, it is still the one live.
 					entry.isMergeLoss =
-						!standing?.isMergeLoss &&
-						this.#losesMerge(standing, moduleID, entry.value, REGISTRATION_SOURCE_AUTHORITATIVE, entry.collisionMode, apiPath);
+						!standing?.isMergeLoss && this.#losesMerge(standing, entry, REGISTRATION_SOURCE_AUTHORITATIVE, entry.collisionMode, apiPath);
 				}
 			}
 		}
@@ -881,7 +980,7 @@ export class OwnershipManager extends ComponentBase {
 				live === undefined
 					? held.isMergeLoss
 					: (held.isMergeLoss || held.collisionMode === "merge-replace") &&
-						this.#losesMerge(live, held.moduleID, held.value, REGISTRATION_SOURCE_AUTHORITATIVE, held.collisionMode, held.apiPath)
+						this.#losesMerge(live, held, REGISTRATION_SOURCE_AUTHORITATIVE, held.collisionMode, held.apiPath)
 			)
 				continue;
 			live = held;
@@ -965,8 +1064,8 @@ export class OwnershipManager extends ComponentBase {
 	 * @param {string} apiPath - The api path.
 	 * @param {{moduleID: string, value: *}} [incoming] - Content a rebuild of that module is about to place here, read in
 	 *   place of what its entry records.
-	 * @returns {{moduleID: string, filePath: (string|null), node: (object|null), content: *, call: *, callFrom: (string|null), placed: Array<Object>}|null} The live
-	 *   entry's module and file, the raw node it records (null for a plain value), its content, and the function that
+	 * @returns {{moduleID: string, filePath: (string|null), kind: string, descriptor: (object|undefined), node: (object|null), content: *, call: *, callFrom: (string|null), placed: Array<Object>}|null} The live
+	 *   entry's module and file, what it records (`node`, `value` or `accessor`, with its descriptor), the raw node it records (null for a plain value), its content, and the function that
 	 *   fills the slot (undefined when none does) with the module it comes from, and every entry in the order it was placed, which is the order the
 	 *   node lists its members in; null when nothing owns the path.
 	 * @public
@@ -980,7 +1079,12 @@ export class OwnershipManager extends ComponentBase {
 		const order = this.#orderOf(
 			incoming === undefined
 				? held
-				: mapList(held, (entry) => (entry.moduleID === incoming.moduleID ? { __proto__: null, ...entry, value: incoming.value } : entry))
+				: mapList(held, (entry) => {
+						if (entry.moduleID !== incoming.moduleID) return entry;
+						const swapped = { __proto__: null, ...entry };
+						this.#setContent(swapped, { value: incoming.value });
+						return swapped;
+					})
 		);
 		// Nothing stands where every entry is held off the api by a replace.
 		const entry = this.#liveEntry(order);
@@ -991,6 +1095,9 @@ export class OwnershipManager extends ComponentBase {
 		return {
 			moduleID: entry.moduleID,
 			filePath: entry.filePath ?? null,
+			kind: entry.kind,
+			descriptor: entry.descriptor,
+			home: entry.home ?? null,
 			node,
 			content: node ? node.____impl : entry.value,
 			call: supplierNode ? supplierNode.____impl : supplier?.value,
@@ -1216,6 +1323,8 @@ export class OwnershipManager extends ComponentBase {
 	 * @param {string} options.moduleID - Module identifier
 	 * @param {string} options.apiPath - API path being registered
 	 * @param {*} options.value - The actual function/object being registered
+	 * @param {PropertyDescriptor} [options.descriptor] - The member's descriptor, in place of `value`, for a getter,
+	 *   a setter or a `null`.
 	 * @param {string} [options.source="core"] - Source of registration
 	 * @param {string} [options.collisionMode="error"] - Collision mode: skip, warn, error, merge, replace
 	 * @param {string} [options.filePath=null] - File path of the module source (for metadata tracking)
@@ -1231,6 +1340,7 @@ export class OwnershipManager extends ComponentBase {
 		moduleID,
 		apiPath,
 		value,
+		descriptor,
 		source = "core",
 		collisionMode = "error",
 		filePath = null,
@@ -1281,6 +1391,9 @@ export class OwnershipManager extends ComponentBase {
 			}
 		}
 
+		// What the registration brings: a value, a member's descriptor, or nothing (a marker touch).
+		const content = descriptor ?? (value !== undefined ? { value } : undefined);
+
 		// Add to moduleToPath
 		if (!MapMethods.has(this.moduleToPath, moduleID)) {
 			MapMethods.set(this.moduleToPath, moduleID, new Set());
@@ -1299,14 +1412,11 @@ export class OwnershipManager extends ComponentBase {
 			// Update existing entry instead of creating duplicate
 			existingEntry.source = source;
 			existingEntry.timestamp = this.clock.now();
-			// Do not downgrade a known value to `undefined`: the same path is registered more than
-			// once for a leaf (a namespace/marker registration omits the value while the leaf's own
-			// registration carries the callable), and under lazy the value-less one can arrive last.
-			// Overwriting unconditionally erased the function value, so kindOf misclassified the leaf
-			// as data and leaves() dropped it. Guard it exactly as filePath below already is.
-			if (value !== undefined) {
-				existingEntry.value = value;
-			}
+			// Do not downgrade known content to nothing: the same path is registered more than once for a leaf (a
+			// namespace/marker registration omits the value while the leaf's own registration carries the callable),
+			// and under lazy the value-less one can arrive last.
+			if (content !== undefined) this.#setContent(existingEntry, content);
+			if (source === CREATED_SOURCE) existingEntry.created = true;
 			// The origin (#484) is a (filePath, exportPath) pair: a registration from a DIFFERENT file
 			// replaces both together (a stale exportPath must never pair with a new file), while a
 			// same-file registration that carries no exportPath — a value-less namespace/marker touch —
@@ -1320,15 +1430,6 @@ export class OwnershipManager extends ComponentBase {
 			}
 			if (filePath !== null) {
 				existingEntry.filePath = filePath;
-			}
-			// A node fronting a module's own Proxy keeps that mark on its entry (#1627): the walks register the node
-			// and nothing under it (#1525), so a write to one of the Proxy's members climbs to this path, and the climb
-			// must answer only the module that contributed the Proxy — never a module merged onto the node. A
-			// value-less registration (a namespace/marker touch) leaves an established mark alone, as the known
-			// `value` above is left alone; any new value replaces it, so a rebuild that stops exporting the Proxy
-			// clears it.
-			if (value !== undefined) {
-				existingEntry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
 			}
 			// A later, more-authoritative registration for the SAME (moduleID, apiPath) pair can
 			// correct an earlier call's `isMergeLoss` determination. The framework's generic
@@ -1417,8 +1518,7 @@ export class OwnershipManager extends ComponentBase {
 								? filterList(stack, (entry) => entry !== existingEntry)
 								: this.#landedBefore(stack, MapMethods.get(this.#activePlacements, moduleID)?.placed ?? existingEntry.placed, existingEntry)
 						),
-						moduleID,
-						existingEntry.value,
+						existingEntry,
 						source,
 						collisionMode,
 						apiPath
@@ -1490,35 +1590,32 @@ export class OwnershipManager extends ComponentBase {
 		// Another mount's build entries carry none yet — they land when that mount places — and this
 		// mount's own build entries are settled on its number when it places.
 		const landed = this.#landedBefore(stack, placed);
-		const isMergeLoss = this.#losesMerge(
-			landed.length === stack.length ? currentOwner : this.#liveEntry(landed),
-			moduleID,
-			value,
-			source,
-			collisionMode,
-			apiPath
-		);
-
 		const entry = {
 			moduleID,
 			rank,
 			placed,
 			source,
 			timestamp: this.clock.now(),
-			value,
+			value: undefined,
+			kind: undefined,
+			descriptor: undefined,
 			apiPath,
 			filePath,
 			exportPath,
 			memberExportPaths,
-			isMergeLoss,
+			isMergeLoss: false,
 			collisionMode
 		};
-		// The same mark the duplicate branch keeps current (#1627): whatever site recorded the node — the load's
-		// confirming walk, the generic impl:created subscriber a lazy materialization fires, a merge — an entry whose
-		// value fronts a module's own Proxy answers only that module from a deeper path's climb.
-		if (value !== undefined) {
-			entry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
-		}
+		if (source === CREATED_SOURCE) entry.created = true;
+		// The content carries the Proxy mark with it (#1627), whatever site recorded the node.
+		if (content !== undefined) this.#setContent(entry, content);
+		entry.isMergeLoss = this.#losesMerge(
+			landed.length === stack.length ? currentOwner : this.#liveEntry(landed),
+			entry,
+			source,
+			collisionMode,
+			apiPath
+		);
 
 		// Stacked in start order — who comes back after a removal — and the merges stacked above a
 		// member arriving late are decided against it again, by placement now: an entry whose content
@@ -1536,9 +1633,7 @@ export class OwnershipManager extends ComponentBase {
 				// Decided as the placement's own, like the settle: `above`'s `source` may be the
 				// confirming re-touch that carried its value, and a confirm source is excluded from
 				// every loss decision (#372).
-				if (
-					this.#losesMerge(this.#liveEntry(landedBefore), above.moduleID, above.value, REGISTRATION_SOURCE_AUTHORITATIVE, "merge", apiPath)
-				)
+				if (this.#losesMerge(this.#liveEntry(landedBefore), above, REGISTRATION_SOURCE_AUTHORITATIVE, "merge", apiPath))
 					above.isMergeLoss = true;
 			}
 		}
@@ -1608,14 +1703,18 @@ export class OwnershipManager extends ComponentBase {
 	 * @returns {boolean} True when the earlier entry stays the live one.
 	 * @private
 	 */
-	#losesMerge(currentOwner, moduleID, value, source, collisionMode, apiPath = null) {
-		if (source === REGISTRATION_SOURCE_CONFIRM || !currentOwner || currentOwner.moduleID === moduleID || value === undefined) return false;
+	#losesMerge(currentOwner, incoming, source, collisionMode, apiPath = null) {
+		const { moduleID, value } = incoming;
+		// An accessor is a leaf, like a function or a primitive (#2196). An entry without content decides nothing.
+		const accessor = incoming.kind === "accessor";
+		if (source === REGISTRATION_SOURCE_CONFIRM || !currentOwner || currentOwner.moduleID === moduleID) return false;
+		if (value === undefined && !accessor) return false;
 		const held = currentOwner.value;
 		const calls = isCallableValue(value);
 		// A merge-replace that brings no function leaves the one held where it is; its members join it (O09).
 		if (collisionMode === "merge-replace") return isCallableValue(held) && isPlainContainer(value);
 		if (collisionMode !== "merge") return false;
-		if (isLeafValue(held) || isCallableValue(held)) return true;
+		if (currentOwner.kind === "accessor" || isLeafValue(held) || isCallableValue(held)) return true;
 		if (typeof held !== "object" || held === null || calls || typeof value === "function") return false;
 		// A container: a primitive loses to it; another container joins it, unless only the base load is there.
 		// The one exception at a mount: the later mount IS the current owner of what it added there, as on
@@ -1624,7 +1723,7 @@ export class OwnershipManager extends ComponentBase {
 		// module alone provides has no entry of the later module's to displace it) (#2139). The mount's
 		// endpoint is read from its open placement too: the walk registers before the endpoint is recorded,
 		// and a reader during the add (the re-emit gate) must see the same answer the settle makes.
-		if (isLeafValue(value)) return true;
+		if (accessor || isLeafValue(value)) return true;
 		// The base-load entries carry counter numbers no mount recorded, and an add merging onto the
 		// base takes the path over — the base is the fallback the removal restores, never a competitor
 		// the add loses to (the `return false` below). The exemption covers freshly base-loaded
@@ -2159,8 +2258,6 @@ export class OwnershipManager extends ComponentBase {
 		}
 		WeakSetMethods.add(visited, api);
 
-		const claims = collisionMode === "replace" || collisionMode === "merge-replace";
-
 		// Register this level if path exists. A wrapper holding a primitive — a file at the top of its module exporting a
 		// string or number, which an add at the api root hands over wrapped — records the primitive, as the walk below
 		// records one a level down and as the module's load-time registration does, so a primitive never reads as
@@ -2171,7 +2268,7 @@ export class OwnershipManager extends ComponentBase {
 				moduleID,
 				path,
 				held !== null && held !== undefined && typeof held !== "object" && typeof held !== "function" ? held : api,
-				claims
+				collisionMode
 			);
 		}
 
@@ -2194,10 +2291,15 @@ export class OwnershipManager extends ComponentBase {
 			}
 
 			const childPath = path ? `${path}.${key}` : key;
+			// A getter is recorded as the node was built (see recordMember); the walk claims it, unread.
+			if (value === undefined && inner && this.getPathHistory(childPath).length > 0) {
+				const held = Objects.getOwnPropertyDescriptor(inner, key);
+				if (held !== undefined && !("value" in held)) this.#confirm(moduleID, childPath, undefined, collisionMode);
+			}
 			// Every member is the module's: an exported string or number is registered and claimed exactly like
 			// an exported function (load-time registration already records primitives; this walk must agree).
 			if (value !== undefined) {
-				this.#confirm(moduleID, childPath, value, claims);
+				this.#confirm(moduleID, childPath, value, collisionMode);
 
 				// Recurse for objects (not functions with properties), but not into a node that fronts a module's own
 				// Proxy: its members are the Proxy's to answer, and they are read only when the program reads them, as in
@@ -2245,20 +2347,21 @@ export class OwnershipManager extends ComponentBase {
 	 * @param {string} moduleID - Module identifier (owner).
 	 * @param {string} apiPath - API path to register.
 	 * @param {*} value - The value at the path.
-	 * @param {boolean} claim - Whether `moduleID`'s content is what is live at the path, so its entry must
-	 *   become the path's current owner.
+	 * @param {string} collisionMode - The mode of the add. Under `replace` and `merge-replace` `moduleID`'s content is
+	 *   what is live at the path, so its entry becomes the path's current owner.
 	 * @returns {void}
 	 * @private
 	 */
-	#confirm(moduleID, apiPath, value, claim) {
+	#confirm(moduleID, apiPath, value, collisionMode) {
+		const claim = collisionMode === "replace" || collisionMode === "merge-replace";
 		const entry = this.register({
 			moduleID,
 			apiPath,
 			value,
 			source: REGISTRATION_SOURCE_CONFIRM,
-			collisionMode: "merge",
+			collisionMode: claim ? collisionMode : "merge",
 			filePath: null,
-			claimPlacement: claim === true
+			claimPlacement: claim
 		});
 		if (!claim || !entry) return;
 		entry.isMergeLoss = false;
@@ -2309,6 +2412,10 @@ export class OwnershipManager extends ComponentBase {
 			if (!entry) continue;
 			MapMethods.set(snapshot, path, {
 				value: entry.value,
+				kind: entry.kind,
+				descriptor: entry.descriptor,
+				home: entry.home,
+				created: entry.created,
 				filePath: entry.filePath,
 				exportPath: entry.exportPath ?? null,
 				memberExportPaths: entry.memberExportPaths ?? null,
@@ -2342,6 +2449,10 @@ export class OwnershipManager extends ComponentBase {
 				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID);
 		if (!entry) return;
 		entry.value = snapshot.value;
+		entry.kind = snapshot.kind;
+		entry.descriptor = snapshot.descriptor;
+		entry.created = snapshot.created;
+		entry.home = snapshot.home;
 		// The restored value is what is live at the path again, so the Proxy mark follows it (#1627): a candidate's
 		// overwrite could have set or cleared it, and the restore puts both back together. Unlike register()'s
 		// duplicate branch there is no value-less touch to respect — the restore overwrites the value outright, and
@@ -2399,6 +2510,10 @@ export class OwnershipManager extends ComponentBase {
 		if (!entry) return undefined;
 		return {
 			value: entry.value,
+			kind: entry.kind,
+			descriptor: entry.descriptor,
+			home: entry.home,
+			created: entry.created,
 			filePath: entry.filePath,
 			exportPath: entry.exportPath ?? null,
 			memberExportPaths: entry.memberExportPaths ?? null,
@@ -2489,6 +2604,7 @@ export class OwnershipManager extends ComponentBase {
 			const value = descriptor.value;
 
 			const childPath = path ? `${path}.${key}` : key;
+			if (!("value" in descriptor)) revert(childPath);
 			// Primitive members included, as registerSubtree() registers them.
 			if (value !== undefined) {
 				revert(childPath);
