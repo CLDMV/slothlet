@@ -6364,9 +6364,11 @@ export function TrapsLayer(Base) {
 				const sealShell = (target) => {
 					if (target !== wrapper && Reflect.isExtensible(target)) {
 						// A lazy node not loaded yet has no members to fix in place, and loading it would have to add
-						// them; it is sealed once loaded.
+						// them; it is sealed once loaded. A node a delete or a removal retired (#1795) never loads —
+						// its members were taken off and its materialization is refused — so its shell closes as the
+						// empty object the reference held still names, as the plain object does.
 						const lazyState = wrapper.____slothletInternal;
-						if (lazyState.mode === "lazy" && !lazyState.state.materialized) return false;
+						if (lazyState.mode === "lazy" && !lazyState.state.materialized && lazyState.removed !== true) return false;
 						// Each reported member, the shell's own `name` / `length` included, is fixed on the shell as the node
 						// reports it, so the sealed node describes, seals and freezes as an object of its own would. Every
 						// member is fixed, whoever seals the node: a sealed node lists one set of keys to every reader (proxy
