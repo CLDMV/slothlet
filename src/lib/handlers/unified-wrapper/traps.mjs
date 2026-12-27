@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-26T19:54:56-08:00 (1798343696)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -345,6 +345,7 @@ let reservedKeysOwn,
 	resolveWrapper,
 	registerProxy,
 	adoptAccessor,
+	checkedAccessorHalves,
 	frameworkWrite,
 	givenAsIs,
 	givenViewOn,
@@ -1911,6 +1912,7 @@ export function TrapsLayer(Base) {
 					WRAPPER_ANSWERED_PROPS = methods.uw.WRAPPER_ANSWERED_PROPS;
 					registerProxy = methods.values.registerProxy;
 					adoptAccessor = methods.materialize.adoptAccessor;
+					checkedAccessorHalves = methods.materialize.checkedAccessorHalves;
 					frameworkWrite = methods.framework.write;
 					givenAsIs = methods.given.asIs;
 					givenViewOn = methods.given.viewOn;
@@ -4250,7 +4252,11 @@ export function TrapsLayer(Base) {
 							!(redact && isReadRedacted(wrapper, prop, kept, access))
 						)
 							return { __proto__: null, ...ownDesc, value: readNode() };
-						return ownDesc;
+						// A member the invariants bind the description of (a non-configurable accessor's) is described with
+						// halves that decide at their call (#1470), as a read or an assignment of it is decided: the engine's
+						// own check of a definition is answered the member as the target holds it, so a description given back
+						// stays the definition it was.
+						return engineCheck ? ownDesc : checkedAccessorHalves(wrapper, prop, ownDesc);
 					}
 
 					// #446 (general form of #443): the branches below surface a property from the wrapper or the
@@ -4291,7 +4297,9 @@ export function TrapsLayer(Base) {
 							// The node keeps a member read-only on its own store, which only its traps write. What it reports is
 							// whether a write through the node is taken, as the module's object reports it (#749).
 							const described = virtualizeDescriptor(desc);
-							if (!("value" in described)) return described;
+							// The halves the description holds are the ones that decide at their call (#1470): a half a module takes
+							// from it checks who runs it, as the read and the assignment of the member are held to whoever makes them.
+							if (!("value" in described)) return checkedAccessorHalves(wrapper, prop, described);
 							// A primitive member is held as a node of its own; its description holds the primitive, as a read of
 							// the member answers it.
 							const heldNode = resolveWrapper(described.value);
@@ -4416,7 +4424,8 @@ export function TrapsLayer(Base) {
 						// A member that is the node's own function, or an ancestor's, is described holding that node, as reading it gives.
 						const cycle = implDescriptor && "value" in implDescriptor ? nodeInCycle(wrapper, implDescriptor.value) : null;
 						if (cycle !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: cycle.___createProxy() });
-						if (implDescriptor !== null) return virtualizeDescriptor(describeImplMember(wrapper, implDescriptor));
+						if (implDescriptor !== null)
+							return virtualizeDescriptor(checkedAccessorHalves(wrapper, prop, describeImplMember(wrapper, implDescriptor)));
 					}
 
 					return undefined;

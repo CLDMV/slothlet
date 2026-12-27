@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T19:11:50-08:00 (1798427510)
+ *	@Last modified time: 2026-12-26T19:54:56-08:00 (1798343696)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3019,7 +3019,9 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// A getter is listed only to a caller that may read its path (#747): what it answers is not known without running
 	// it, and a read of it is refused to a caller the rules deny, so `Object.keys` and a spread leave it out as
 	// `JSON.stringify` and `toJSON` do. Its description is still given, and running the getter it holds is refused.
-	const isAccessor = listing && !("value" in desc) && typeof desc.get === "function";
+	// The single description holds it out to such a reader too (#1470): the halves a description holds run for whoever
+	// calls them, so a reader the read refuses is handed none of them, as a denied data member is handed no value.
+	const isAccessor = !("value" in desc) && typeof desc.get === "function";
 	// A lazy folder that has not loaded holds nothing yet, and is no data: it is listed and described as the folder it
 	// is once loaded, whatever the rules on its path say. What it holds is gated when it is read.
 	if ("value" in desc && isUnloadedLazyNode(desc.value)) return false;
