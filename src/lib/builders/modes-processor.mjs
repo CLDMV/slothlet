@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T03:07:16-08:00 (1797073636)
+ *	@Last modified time: 2026-12-27T15:39:46-08:00 (1798414786)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -681,14 +681,40 @@ export class ModesProcessor extends ComponentBase {
 	}
 
 	/**
+	 * Whether a file's exports join the folder's own members (#2379): a file named like the folder beside it in the
+	 * folder's parent, or a generically named file (`index`, `main`, `default`, `singlefile`) that is the folder's
+	 * only entry — the folder takes the file as its module the way it takes a self-named one, so the file's exports
+	 * are the folder's members, known only once the folder loads. The scan cannot list them, so a folder that holds
+	 * one answers unknown for the members it will hold.
+	 * @param {{name: string, children: {files: Array<{name: string}>, directories: Array<object>}}} sub - The folder's scan node.
+	 * @param {{children: {files: Array<{name: string}>}}} parent - The folder's parent scan node, whose files sit beside it.
+	 * @returns {boolean} True when a file's exports join the folder's own.
+	 * @private
+	 */
+	#folderJoinedFile(sub, parent) {
+		const sanitize = this.slothlet.helpers.sanitize;
+		const ownName = sanitize.sanitizePropertyName(sub.name);
+		const parentFiles = parent.children.files;
+		for (let index = 0; index < parentFiles.length; index++) {
+			if (sanitize.sanitizePropertyName(parentFiles[index].name) === ownName) return true;
+		}
+		const files = sub.children.files;
+		if (files.length === 1 && sub.children.directories.length === 0) {
+			const name = sanitize.sanitizePropertyName(files[0].name);
+			if (SetMethods.has(GENERIC_FOLDER_FILE_NAMES, StringMethods.toLowerCase(name))) return true;
+		}
+		return false;
+	}
+
+	/**
 	 * The folder entries a folder's scan gives it, for listing a member of a folder that has not loaded
 	 * yet (#1248): each subdirectory's member names, and its own subdirectory entries the same way, so a
 	 * member of a folder nothing has loaded lists what eager lists of it. A file's exports are its
 	 * module's, known only once the module loads, so files record nothing.
 	 * @param {{children: {files: Array<{name: string}>, directories: Array<{name: string, children: object}>}}} directory -
 	 *   The folder's scan node.
-	 * @returns {Map<string, {names: Set<string>, sole: string|null, self: boolean, folders: Map<string, object>}>} Each
-	 *   subdirectory's entry record, by its sanitized name.
+	 * @returns {Map<string, {names: Set<string>, sole: string|null, self: boolean, joined: boolean, folders: Map<string, object>, path: string|null}>} Each
+	 *   subdirectory's entry record, by its sanitized name, with the directory the record's folder sits in.
 	 * @private
 	 */
 	#folderEntryScan(directory) {
@@ -701,7 +727,9 @@ export class ModesProcessor extends ComponentBase {
 				names: setFrom(this.#folderMemberNames(sub)),
 				sole: this.#folderSoleEntry(sub),
 				self: this.#folderSelfFile(sub),
-				folders: this.#folderEntryScan(sub)
+				joined: this.#folderJoinedFile(sub, directory),
+				folders: this.#folderEntryScan(sub),
+				path: sub.path ?? null
 			});
 		}
 		return folders;
@@ -2759,7 +2787,8 @@ export class ModesProcessor extends ComponentBase {
 							cacheBust,
 							modes_fileFolderImpl,
 							modes_initialCollisionMode,
-							collisionContext
+							collisionContext,
+							this.#folderJoinedFile(subDir, directory)
 						);
 						registerWrapper(resolveWrapper(lazySubDirProxy));
 						return this.slothlet.builders.apiAssignment.assignToApiPath(targetApi, subDirName, lazySubDirProxy, {
@@ -2964,7 +2993,8 @@ export class ModesProcessor extends ComponentBase {
 		cacheBust = null,
 		fileFolderCollisionImpl = null,
 		collisionMode = "merge",
-		collisionContext = "initial"
+		collisionContext = "initial",
+		joinedFile = false
 	) {
 		// Create materialization function (POC pattern: returns implementation, doesn't take wrapper param)
 		/**
@@ -3488,7 +3518,8 @@ export class ModesProcessor extends ComponentBase {
 			memberNames: this.#folderMemberNames(dir),
 			entryFolders: this.#folderEntryScan(dir),
 			soleEntry: this.#folderSoleEntry(dir),
-			selfFile: this.#folderSelfFile(dir)
+			selfFile: this.#folderSelfFile(dir),
+			joinedFile: joinedFile === true
 		});
 
 		// Set collision mode from parent (api.add config or parent wrapper's collision mode)
