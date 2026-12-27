@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T23:56:24-08:00 (1798271784)
+ *	@Last modified time: 2026-12-27T14:44:36-08:00 (1798411476)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -625,7 +625,7 @@ function resultNodeOf(value) {
  */
 function standsAlone(value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return true;
-	// A function is handed on as itself, as next's redaction answers it: the reader's JSON leaves a function member
+	// A function is handed on as itself: the reader's JSON leaves a function member
 	// out, and a module's own `toJSON` that answers a function reaches the reader as the function it is.
 	if (typeof value === "function") return true;
 	return isTerminalData(value) || resultNodeOf(value) !== null;
@@ -673,8 +673,8 @@ function readGatingOn(pm) {
  * may run between two reads of one view and a changed rule answers differently the moment it is made.
  * @param {object} record - The view's record.
  * @param {string} key - The member's key.
- * @param {{operation?: "read"|"call", beneath?: boolean}} [how] - The operation, and whether the path asked is the probe
- *   beneath the member.
+ * @param {{operation?: "read"|"call", holder?: boolean}} [how] - The operation, and whether the path asked is the
+ *   holding object's own.
  * @returns {{allowed: boolean, caller: string|null}} The verdict.
  * @private
  */
@@ -682,7 +682,7 @@ function resultDecision(record, key, how = {}) {
 	// The root's own path is the empty string, and a member of it is named by its key alone. A symbol key names its
 	// path as its string does, as the read gate names a member's path (see memberPathOf).
 	const joined = record.path === "" ? String(key) : `${record.path}.${String(key)}`;
-	const path = how.holder === true ? record.path : how.beneath === true ? `${joined}.${ANY_MEMBER_SEGMENT}` : joined;
+	const path = how.holder === true ? record.path : joined;
 	return resultDecisionPath(record, path, how);
 }
 
@@ -962,8 +962,9 @@ function resultWithheld(record, key, inherited = false) {
 				!record.wrapper.____slothlet.handlers.permissionManager.ruleRefusesRead(decision.caller, memberPath)
 			)
 				return false;
-			if (!decision.allowed) return true;
-			const live = record.origin;
+			// A member the rules refuse at its own path is dropped only where the copy of it holds nothing the reader may
+			// read, so there the copy's own members are asked: the functions beneath it are no part of a copy.
+			const live = decision.allowed ? record.origin : null;
 			const held = live !== null && typeof live === "object" ? Reflect.getOwnPropertyDescriptor(live, key) : undefined;
 			return !selfFormReadable(record.wrapper, memberPath, held && "value" in held ? held.value : member, record.kept);
 		}

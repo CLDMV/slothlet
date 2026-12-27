@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T23:56:27-08:00 (1798271787)
+ *	@Last modified time: 2026-12-27T14:49:46-08:00 (1798411786)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -54,7 +54,7 @@ const offMatrix = MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => OFF_MODE
 
 const CYCLIC = ["owner.cfg", "owner.inst", "owner.cycled", "owner.ring", "owner.boxedValue"];
 // `boxedValue`'s array member serializes through its node, which answers in two laps where plain JavaScript gives
-// one — next's own answering, with nothing the reader may not read shown in either — so its keys are held to the
+// one, with nothing the reader may not read shown in either, so its keys are held to the
 // plain-JS twin only through `JSON.stringify` and the cutting replacer.
 const KEYED = ["owner.cfg", "owner.inst", "owner.cycled", "owner.ring"];
 const PATHS = [...CYCLIC, "owner.holder"];
@@ -860,7 +860,7 @@ describe.each(matrix)(
 
 		it("leaves a getter out of the listing when a deny refuses the call of its own path", async () => {
 			await build([deny("moda.**", "owner.counted.g:call")]);
-			// PERMISSIONS.md 320: a getter is listed only to a caller whose rules allow both the read and the call of
+			// PERMISSIONS.md, "Code a caller hands to a leaf runs as the caller": a getter is listed only to a caller whose rules allow both the read and the call of
 			// its path — a level with the read and not the call leaves it out, and the listing runs nothing of it.
 			const before = await api.moda.count();
 			expect(await api.moda.keys("owner.counted")).toEqual(["pub", "hidden"]);
@@ -893,8 +893,8 @@ describe.each(matrix)(
 		it("decides a Proxy's keys by path before Get runs, so a refused reader runs no trap of it", async () => {
 			await build([deny("moda.**", "owner.virtual.virt.0")]);
 			// Outside a run, the element the rules refuse is absent, and JSON writes null for it, as it writes null for
-			// an element that reads undefined. Inside a run the walk raises the refusal instead — the same as next
-			// does there — which is its own issue.
+			// an element that reads undefined. Inside a run the walk raises the refusal instead, which is its own
+			// issue.
 			expect(await api.moda.json("owner.virtual")).toBe('{"virt":[null]}');
 			// A module the rules do not name, and the host, are shown what the get trap answers.
 			expect(await api.modb.json("owner.virtual")).toBe('{"virt":["SECRET"]}');
@@ -973,7 +973,7 @@ describe.each(matrix)(
 
 		it("hides everything under a Proxy a path.** deny names", async () => {
 			await build([deny("moda.**", "owner.pxnode.p.**")]);
-			// Nothing beneath the Proxy may be read, so the member that holds it is left out (PERMISSIONS.md 1494).
+			// Nothing beneath the Proxy may be read, so the member that holds it is left out (PERMISSIONS.md, "Read-Level Gating").
 			expect(await api.moda.json("owner.pxnode")).toBe('{"a":1}');
 			expect(await run(async () => api.moda.json("owner.pxnode"))).toBe('{"a":1}');
 		});

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
+ *	@Last modified time: 2026-12-27T14:44:34-08:00 (1798411474)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -914,7 +914,7 @@ export class PermissionManager extends ComponentBase {
 	#readSubtreeCache = new Map();
 
 	/**
-	 * Whether any rule, for any caller, could refuse a read beneath a path ({@link readMayRefuseBeneathAnyCaller}),
+	 * Whether any rule, for any caller, could refuse a read beneath a path ({@link PermissionManager#callerMatters}),
 	 * keyed by the path alone. Cleared on every rule change.
 	 * @type {Map<string, boolean>}
 	 * @private
@@ -2191,13 +2191,14 @@ export class PermissionManager extends ComponentBase {
 	 * @param {string|null} callerPath - The reading module's API path.
 	 * @param {string} targetPath - The target API path the read is decided at.
 	 * @param {object|null} [runtimeContext=null] - Per-request ALS context for condition evaluation.
-	 * @returns {boolean} True when a rule, or module privacy, refuses the read.
+	 * @param {"read"|"call"} [operation="read"] - The operation asked about.
+	 * @returns {boolean} True when a rule, or module privacy, refuses it.
 	 * @example
 	 * pm.ruleRefusesRead("probe", "config"); // false under { policy: "deny" } with no rule
 	 * pm.ruleRefusesRead("probe", "slothlet"); // true under a deny rule on slothlet.**
 	 */
-	ruleRefusesRead(callerPath, targetPath, runtimeContext = null) {
-		const entry = this.#resolveAccess(callerPath, targetPath, null, null, runtimeContext, true, null, false, null, false, false, "read");
+	ruleRefusesRead(callerPath, targetPath, runtimeContext = null, operation = "read") {
+		const entry = this.#resolveAccess(callerPath, targetPath, null, null, runtimeContext, true, null, false, null, false, false, operation);
 		return !entry.allowed && entry.event !== "permission:default";
 	}
 
@@ -2347,7 +2348,9 @@ export class PermissionManager extends ComponentBase {
 		} finally {
 			this.#principalGrace = priorGrace;
 		}
-		if (result.event) {
+		// `report` is for a decision that is only one step of a read reported elsewhere: "none" sends nothing, "refusal"
+		// sends a refusal alone.
+		if (result.event && options?.report !== "none" && !(options?.report === "refusal" && result.allowed)) {
 			// The decision record may be the cached entry itself — spread rather than mutate it.
 			const via = Arrays.isArray(options?.via) ? copyList(options.via) : null;
 			this.#emitAuditEvent(result.event, via ? { ...result.payload, via } : result.payload);
@@ -3030,34 +3033,6 @@ export class PermissionManager extends ComponentBase {
 		const target = filterList(splitText(targetPath, "."), Boolean);
 		const refuses = this.#callRulesMayRefuseSubtree(target, callerPath);
 		MapMethods.set(this.#readSubtreeCache, cacheKey, refuses);
-		return refuses;
-	}
-
-	/**
-	 * Whether any rule, for any caller, could refuse a read at `targetPath`, on any ancestor of it, or anywhere
-	 * beneath it, read from the rule set alone: a deny `policy`, or a deny or conditional rule whose target pattern
-	 * can reach the subtree or one of its ancestors (a deny on the subtree's parent refuses every read beneath it),
-	 * whoever it names. The callerless question of a per-read fast path: a read no rule of any caller can refuse is
-	 * allowed without resolving who reads it or walking the rules for it, so serializing a long array to a module
-	 * reader costs no per-index rule walk. A rule for one caller alone still answers true, so a caller the rules name
-	 * takes the ordinary decision. Hook-target rules decide no read.
-	 *
-	 * @param {string} targetPath - Api path of the subtree's root (`""` for the api root).
-	 * @returns {boolean} True when some read there, beneath it, or of an ancestor-covering rule could be refused for
-	 *   some caller; false while the system is off.
-	 * @example
-	 * pm.readMayRefuseBeneathAnyCaller("zz"); // true under { caller: "other.**", target: "zz.tag", effect: "deny" }
-	 * pm.readMayRefuseBeneathAnyCaller("zz.deep"); // also true under { target: "zz", effect: "deny" }
-	 */
-	readMayRefuseBeneathAnyCaller(targetPath) {
-		if (!this.#enabled) return false;
-		if (this.#defaultPolicy !== "allow") return true;
-		const cached = MapMethods.get(this.#readSubtreeCacheAny, targetPath);
-		if (cached !== undefined) return cached;
-		const target = filterList(splitText(targetPath, "."), Boolean);
-		const refuses = this.#callRulesMayRefuseSubtree(target, null);
-		if (MapMethods.size(this.#readSubtreeCacheAny) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#readSubtreeCacheAny);
-		MapMethods.set(this.#readSubtreeCacheAny, targetPath, refuses);
 		return refuses;
 	}
 
@@ -5104,16 +5079,28 @@ export class PermissionManager extends ComponentBase {
 	 * allow for every module opens it under a deny policy). Not for a private or framework target, nor while the audit is
 	 * verbose (every decision is reported). Kept per path until the rules or the mode change.
 	 *
-	 * @param {string} targetPath - The called path.
-	 * @returns {boolean} True when a caller could be refused, or the answer is not known to be no.
+	 * Asked of a read (`read` given), the question covers the path, its ancestors and everything beneath it: whether a
+	 * deny `policy`, or a deny or conditional rule, could refuse a read there to `read.caller` (any caller when none
+	 * is named). A decision that is reported must be made even where nothing refuses: every read under a verbose audit,
+	 * and a module's read of its own file (`read.ownFile`), which is always reported. Module-private paths are always
+	 * decided. While the system is off nothing is.
+	 *
+	 * @param {string} targetPath - The called path, or the path read (`""` for the api root).
+	 * @param {{caller?: string|null, ownFile?: boolean}|null} [read=null] - Ask about a read rather than a call.
+	 * @returns {boolean} True when a caller could be refused or the decision is reported, or the answer is not known
+	 *   to be no.
 	 * @internal
 	 *
 	 * @example
 	 * // policy "allow", a deny for `guest.**` on `probe.vault`
 	 * pm.callerMatters("probe.vault"); // true
 	 * pm.callerMatters("probe.open"); // false
+	 * // { caller: "other.**", target: "zz.tag", effect: "deny" }
+	 * pm.callerMatters("zz", {}); // true
+	 * pm.callerMatters("zz", { caller: "reader" }); // false
 	 */
-	callerMatters(targetPath) {
+	callerMatters(targetPath, read = null) {
+		if (read !== null) return this.#readMatters(targetPath, read.caller ?? null, read.ownFile === true);
 		let matters = MapMethods.get(this.#callerMatters, targetPath);
 		if (matters !== undefined) return matters;
 		matters = this.#callerCanBeRefused(targetPath);
@@ -5121,6 +5108,42 @@ export class PermissionManager extends ComponentBase {
 		if (MapMethods.size(this.#callerMatters) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#callerMatters);
 		MapMethods.set(this.#callerMatters, targetPath, matters);
 		return matters;
+	}
+
+	/**
+	 * The answer {@link PermissionManager#callerMatters} gives for a read.
+	 * @param {string} targetPath - The path read.
+	 * @param {string|null} callerPath - The reader, or null for any caller.
+	 * @param {boolean} ownFile - The reader reads a value of its own file.
+	 * @returns {boolean} True when the read has to be decided.
+	 * @private
+	 */
+	#readMatters(targetPath, callerPath, ownFile) {
+		if (!this.#enabled) return false;
+		if (ownFile || this.#audit === "verbose" || runtime_isPrivateName(targetPath)) return true;
+		if (callerPath !== null) return this.readMayRefuseBeneath(callerPath, targetPath);
+		if (this.#defaultPolicy !== "allow") return true;
+		// A rule that refuses a path reaches the object holding it, so where none reaches the holder the path is settled
+		// by the holder's one answer: the many elements of an array cost a lookup each, not a walk over the rules each.
+		const cut = StringMethods.lastIndexOf(targetPath, ".");
+		if (cut !== -1 && !this.#anyCallerRuleReaches(StringMethods.slice(targetPath, 0, cut))) return false;
+		return this.#anyCallerRuleReaches(targetPath);
+	}
+
+	/**
+	 * Whether a deny or conditional call rule, for any caller, reaches `path`, an ancestor of it or anything beneath
+	 * it. Kept until the rules change.
+	 * @param {string} path - The api path.
+	 * @returns {boolean} True when some such rule does.
+	 * @private
+	 */
+	#anyCallerRuleReaches(path) {
+		const cached = MapMethods.get(this.#readSubtreeCacheAny, path);
+		if (cached !== undefined) return cached;
+		const refuses = this.#callRulesMayRefuseSubtree(filterList(splitText(path, "."), Boolean), null);
+		if (MapMethods.size(this.#readSubtreeCacheAny) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#readSubtreeCacheAny);
+		MapMethods.set(this.#readSubtreeCacheAny, path, refuses);
+		return refuses;
 	}
 
 	/**

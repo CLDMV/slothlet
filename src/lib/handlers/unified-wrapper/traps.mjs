@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T23:56:25-08:00 (1798271785)
+ *	@Last modified time: 2026-12-27T14:44:38-08:00 (1798411478)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2204,10 +2204,9 @@ export function TrapsLayer(Base) {
 											// (the long-array guard row).
 											if (
 												record.made.ceiling == null &&
-												!permissionManager.readMayRefuseBeneath(
-													String(record.made.currentWrapper.____slothletInternal?.apiPath ?? ""),
-													String(wrapper.____slothletInternal?.apiPath ?? "")
-												)
+												!permissionManager.callerMatters(String(wrapper.____slothletInternal?.apiPath ?? ""), {
+													caller: String(record.made.currentWrapper.____slothletInternal?.apiPath ?? "")
+												})
 											)
 												return undefined;
 											const length = arrImpl.length;
@@ -3049,25 +3048,7 @@ export function TrapsLayer(Base) {
 
 					// Read-level permission gating: enforce before any terminal value is
 					// returned below. No-op for child namespace/callable wrappers.
-					// An element no rule of any caller can refuse, and nobody's private member, is handed out without
-					// the per-element decision: the rule set already answered for every reader (one rule-set question
-					// per node, asked of the node's own path). A rule refusing an element matches the element's path
-					// or an ancestor of it — the element's path is the node's path with the index on, so a question
-					// that covers the node's path, its ancestors, and everything beneath it covers every element —
-					// and a long array serialized to a module reader then costs no per-index decision (the long-array
-					// guard row). A member read is still decided as it was, and the walk's reads read no gate at all.
-					if (
-						arrayElement === null ||
-						extract ||
-						wrapper.____slothlet.handlers?.permissionManager?.isPrivateTarget?.(
-							wrapper.____slothletInternal?.apiPath ? `${wrapper.____slothletInternal.apiPath}.${String(prop)}` : String(prop)
-						) === true ||
-						wrapper.____slothlet.handlers?.permissionManager?.readMayRefuseBeneathAnyCaller?.(
-							String(wrapper.____slothletInternal?.apiPath ?? "")
-						) !== false
-					) {
-						enforceReadGate(wrapper, prop, value, kept, access, extract);
-					}
+					enforceReadGate(wrapper, prop, value, kept, access, extract);
 
 					// Return primitives directly without wrapping
 					// Primitives: string, number, boolean, bigint, symbol, null

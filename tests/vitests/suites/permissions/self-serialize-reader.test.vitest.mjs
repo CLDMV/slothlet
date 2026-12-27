@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:04:51-08:00 (1798236291)
+ *	@Last modified time: 2026-12-27T14:49:30-08:00 (1798411770)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,10 +17,10 @@
  * @fileoverview What a module's `self` serializes, lists, spreads and inspects to, outside a run as in one, under the
  * reader's own rules (docs/PERMISSIONS.md, "The api root is no exception").
  *
- * Expectations come from docs/PERMISSIONS.md 1461: `JSON.stringify(self)` gives what `JSON.stringify(api)` gives the
+ * Expectations come from docs/PERMISSIONS.md, "Read-Level Gating": `JSON.stringify(self)` gives what `JSON.stringify(api)` gives the
  * host less the members this reader may not read, the framework's own `slothlet` namespace included, and never throws
  * for a member the reader did not name. A getter of a root member the host defines is listed only to a caller whose
- * rules allow both the read and the call of its path (line 320), and deciding whether to walk a value runs none of a
+ * rules allow both the read and the call of its path, and deciding whether to walk a value runs none of a
  * module's own Proxy's traps.
  */
 import { describe, it, expect, afterEach } from "vitest";
@@ -85,7 +85,7 @@ describe.each(matrix)("what a module's self serializes ($mode, $runtime, $attrib
 				const text = await api.reader.json();
 				expect(typeof text, where).toBe("string");
 				const parsed = JSON.parse(text);
-				// PERMISSIONS.md 1461: what JSON.stringify(api) gives the host, less the members this reader may not read,
+				// PERMISSIONS.md, "Read-Level Gating": what JSON.stringify(api) gives the host, less the members this reader may not read,
 				// the framework's own slothlet namespace included, and never a throw for a member the reader did not name.
 				expect(parsed.slothlet, where).toBeTruthy();
 				const hostKeys = Object.keys(JSON.parse(JSON.stringify(api)).slothlet ?? {});
@@ -122,7 +122,7 @@ describe.each(matrix)("what a module's self serializes ($mode, $runtime, $attrib
 			expect(parsed.settings, where).toEqual({ a: 1 });
 			expect(parsed.late, where).toBeUndefined();
 			expect(getterRuns, where).toBe(0);
-			// a read by name is refused, as running it is (line 320: the reader has to be allowed to call its holder)
+			// a read by name is refused, as running it is (the reader has to be allowed to call its holder)
 			expect(await api.reader.read("late.g"), where).toBe("PERMISSION_DENIED");
 			expect(getterRuns, where).toBe(0);
 		});
@@ -178,7 +178,7 @@ describe.each(matrix)("what a module's self serializes ($mode, $runtime, $attrib
 		await load([...allowAll, { caller: "**", target: "**:write", effect: "allow" }], "deny");
 		// The write goes through the owner module's self: a write the host makes through api inside a run goes to
 		// the instance, which module code in the run does not see until the run has a tree of its own
-		// (docs/CONTEXT-PROPAGATION.md 356, 535). A write a run made stays in that run, and module code in the run
+		// (docs/CONTEXT-PROPAGATION.md, "What a run's snapshot covers, and what it doesn't"). A write a run made stays in that run, and module code in the run
 		// sees its own write and the writes of the runs above it. The keys are written down: the members the
 		// reader's form holds, the walk leaving the function members (plant, unplant) out and ownProxy answered
 		// where it is named, plus the writes that have landed by then.
@@ -253,10 +253,9 @@ describe.each(matrix)("what a module's self serializes ($mode, $runtime, $attrib
 	it("a function root lists to a reader, its data members read as any member's read", async () => {
 		for (const withCall of [true, false]) {
 			await load(withCall ? [{ caller: "**", target: "**", effect: "allow" }] : allowAll, "deny", true);
-			// In a run the listing of a function root throws (TypeError) on next as well, so the row decides where
-			// both trees answer: outside a run. name and length are non-enumerable own properties of a function, so
-			// a listing of Object.keys never holds them; the root's own data member reads with or without the call
-			// of the root.
+			// In a run the listing of a function root throws (TypeError), so the row decides outside a run.
+			// name and length are non-enumerable own properties of a function, so a listing of Object.keys never holds
+			// them; the root's own data member reads with or without the call of the root.
 			const listed = await api.reader.keys();
 			const direct = await api.reader.read("tag");
 			expect(listed, "outside a run").not.toContain("name");
@@ -272,8 +271,7 @@ describe.each(matrix)("what a module's self serializes ($mode, $runtime, $attrib
 		// object costs comes from the membrane stand-in's own getPrototypeOf trap, the same trap at the same place
 		// the plain value answers. In a run opened in another, the outer view's member is the module's own Proxy
 		// behind the forms the build hands it out as, and the walk's decision stops at it (#1994) — its members are
-		// decided by path like the Proxy's own are, so the chain is never walked and no read of it is made. Next
-		// answers the same 0 there: its descriptor read is refused and the member is skipped.
+		// decided by path like the Proxy's own are, so the chain is never walked and no read of it is made.
 		const reads = { "outside a run": 1, "full run": 1, "partial run": 1, "nested run": 0 };
 		await everywhere(async (where) => {
 			const before = await api.reader.reads();
@@ -323,7 +321,7 @@ describe.each(matrix)("what a module's self serializes ($mode, $runtime, $attrib
 		});
 	});
 
-	it("the framework's own view of a namespace member, planted where a node's data holds it, answers as next does", async () => {
+	it("the framework's own view of a namespace member, planted where a node's data holds it, answers as the member does", async () => {
 		await load(
 			[...allowAll, { caller: "**", target: "**:call", effect: "allow" }, { caller: "**", target: "**:write", effect: "allow" }],
 			"deny"
