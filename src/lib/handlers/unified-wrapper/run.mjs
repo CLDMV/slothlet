@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-26T00:56:30-08:00 (1798275390)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,6 @@
 import {
 	refuseStructureClose,
 	refusesStructureClose,
-	closeKindOfInternal,
 	closeKindIsStructure,
 	handedNow,
 	holdsHanded,
@@ -545,7 +544,7 @@ function captureNode(wrapper) {
 	const open = nodeOpen(wrapper);
 	// What a closing of the node touches as it is now, for a run that reads this content after the node changed. An
 	// instance that may close its structure is never asked.
-	const kind = refusesStructureClose(wrapper.____slothlet) ? closeKindOfInternal(wrapper.____slothletInternal, wrapper) : null;
+	const kind = refusesStructureClose(wrapper.____slothlet) ? wrapper.____slothlet.handlers.ownership.ownKind(wrapper) : null;
 	const prototype = snapshotPrototype(wrapper);
 	if (object !== null) {
 		const keys = Reflect.ownKeys(object);
@@ -5945,11 +5944,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					: (node) => (node.____slothletInternal.heldNode === true ? null : nodeVersion(startNodeOf(node, snap), snap));
 			const saved = readAs === null ? null : readAs(wrapper);
 			const held = wrapper.____slothletInternal;
-			// A node that has not loaded is structure to the run as to the instance when the view reads THAT node itself:
-			// what it turns out to be does not let a closing or a fixed definition through, exactly as a loaded folder's
-			// does not. A chain below it reaches what is not known yet: the change is the load's to judge, not the run's —
-			// the stand-in queues it and the load takes it where it lands, as outside a run (the lazy await-first rule).
-			if (saved === null && held.mode === "lazy" && !held.state?.materialized) return ArrayMethods.join(parts, ".") === held.apiPath;
+			// A chain below a node that has not loaded reaches what is not known yet: the change is the load's to judge, not
+			// the run's — the stand-in queues it and the load takes it where it lands, as outside a run (the lazy await-first
+			// rule).
+			if (saved === null && held.mode === "lazy" && !held.state?.materialized && ArrayMethods.join(parts, ".") !== held.apiPath)
+				return false;
 			return closeKindIsStructure(slothlet, wrapper, readAs);
 		};
 		/**
