@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-26T19:36:57-08:00 (1798342617)
+ *	@Last modified time: 2026-12-27T12:48:52-08:00 (1798404532)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,4 +24,39 @@ const write = () => {
 export function plant(api) {
 	api.viaHanded = write;
 	self.viaSelf = write;
+}
+
+/** Assigns the write to a root member the host made read-only, through the api the host passed. */
+export function putRefused(api) {
+	api.ro = write;
+}
+
+/** Assigns the write to a root member the host made read-only, through `self`. */
+export function putSelfRefused() {
+	self.ro = write;
+}
+
+/** Places a function at the root by assignment through the api the host passed. */
+export function putHanded(api) {
+	api.m = () => "guest";
+}
+
+/** Places a function at the root by assignment through `self`. */
+export function putSelf() {
+	self.m = () => "guest";
+}
+
+/** Places a function at the root by definition through the api the host passed. */
+export function defineHanded(api) {
+	Object.defineProperty(api, "mdef", { value: () => "guest", writable: true, enumerable: true, configurable: true });
+}
+
+/** Places a function at the root by definition on `self`. */
+export function defineSelf() {
+	Object.defineProperty(self, "mself", { value: () => "guest", writable: true, enumerable: true, configurable: true });
+}
+
+/** Places a function at the root by definition on `self` inside a full-isolation run. */
+export function defineSelfRun() {
+	Object.defineProperty(self, "mrun", { value: () => "guest", writable: true, enumerable: true, configurable: true });
 }

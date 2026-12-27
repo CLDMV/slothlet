@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T10:35:34-08:00 (1798396534)
+ *	@Last modified time: 2026-12-27T13:54:29-08:00 (1798408469)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -988,6 +988,9 @@ export class ApiManager extends ComponentBase {
 		// they get the same hook / permission / lifecycle treatment that
 		// `api.slothlet.api.add()`-loaded modules get. Primitives stored verbatim.
 		let stored = value;
+		// The node the write built, when it built one: its owner contribution is re-fired once the write stands (see
+		// below).
+		let builtWrapper = null;
 		// A node written back to its own path is that node, as the same object is on an object: wrapping it in a node of its own
 		// would nest it one level deeper for every such write, and the write meets what a write of any other value meets (a
 		// member that cannot be written, a closed parent, the record of a run).
@@ -1003,6 +1006,7 @@ export class ApiManager extends ComponentBase {
 				isCallable: typeof value === "function",
 				sourceFolder: callerSourceFolder
 			});
+			builtWrapper = wrapper;
 			// A member at the top of the api is announced by the root's placement once it stands (see
 			// ApiManager#placeRootMember), and not at all when the write stays in a full-isolation run or is refused: the
 			// node built for it announces nothing of its own, so the member is announced once.
@@ -1041,6 +1045,10 @@ export class ApiManager extends ComponentBase {
 			priorStood = held === null ? Objects.hasOwn(this.slothlet.api, finalKey) : held.found || held.accessor;
 		}
 		const priorHeld = priorStood ? resolveWrapper(Reflect.get(parent, finalKey)) : null;
+		// Whether the member stands before the write, read before it is made: the owner rule reads the member's
+		// absence (#2281). Only a top-level write re-fires the node's owner contribution or records a created member
+		// here; a deeper write's owner is the one `writeOwnerOf` answered for it.
+		const memberAbsent = parts.length === 1 && !Objects.hasOwn(parent, finalKey);
 		// A write at the top of the api reaches the root's placement (see ApiManager#placeRootMember), which leaves the owner
 		// of what it creates to this write: the writing module, recorded below, or no one for host code.
 		const previous = this.#ownedWrite;
@@ -1071,7 +1079,29 @@ export class ApiManager extends ComponentBase {
 				sourceFolder: metadata?.sourceFolder
 			});
 		}
+		// The node the write built announced nothing of its own (#2281): its owner contribution is re-fired here,
+		// once the write stands, so a write that was refused or one a full-isolation run keeps registers nothing.
+		// Only a write that REPLACES a standing member re-fires, and only module code's: one that creates the member
+		// records its owner through the created-member record below, whose entry a later delete drops — an ordinary
+		// registration here would survive that delete and keep the path the writer's (#2281). A host write names no
+		// module of its own; the owner a host replacement keeps is the one recorded at the key. The record below is
+		// made after the re-fire, so a member it creates is the owner the later reads and the reload see.
+		if (
+			written &&
+			builtWrapper !== null &&
+			parts.length === 1 &&
+			!memberAbsent &&
+			callerModuleID !== null &&
+			this.slothlet.handlers?.lifecycle
+		)
+			this.slothlet.handlers.lifecycle.emitInternal("impl:changed", builtWrapper.___contribution(true));
 		if (written && placed?.created) this.recordCreated(parts, placed.owner, value);
+		else if (written && placed === null && memberAbsent && callerModuleID !== null)
+			// A member the write creates that no owner rule answered for is the writing module's, recorded as created
+			// so a later delete and a reload treat it as its creator's (#2281). An added module does not own the root,
+			// so its write at the top of the api answers null from `writeOwnerOf` — before this record its build
+			// registered it as an ordinary entry, which a host delete kept, and the host could not take the path back.
+			this.recordCreated(parts, callerModuleID, value);
 		return written;
 	}
 

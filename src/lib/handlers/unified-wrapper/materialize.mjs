@@ -1740,6 +1740,34 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
+			 * The internal `impl:changed` contribution this node's own impl application carries (see the emit in
+			 * `___setImpl`): the root's placement re-fires it once the change it made stands, so the owner the node
+			 * was built with is registered then — and never for a write that was refused or one a full-isolation run
+			 * keeps (#2281).
+			 * @param {boolean} announced - Whether the placement announces the member itself; the public re-emit of
+			 *   this contribution is left to it when it does (#1717).
+			 * @param {string|null} [moduleID] - The module the contribution names; the node's own when not given, or
+			 *   the base module's when the node carries none (a host write's node).
+			 * @returns {object} The contribution.
+			 * @private
+			 */
+			___contribution(announced, moduleID) {
+				const metadata = this.____slothlet.handlers.metadata.getSystemMetadata(this);
+				return {
+					apiPath: this.____slothletInternal.apiPath,
+					wrapper: Objects.freeze({ ____impl: this.____slothletInternal.impl }),
+					____wrapperRef: this,
+					source: "hot-reload",
+					announced,
+					moduleID: moduleID || this.____slothletInternal.moduleID || metadata?.baseModuleID || null,
+					filePath: metadata?.filePath,
+					exportPath: this.____slothletInternal.exportPath ?? null,
+					memberExportPaths: this.____slothletInternal.memberExportPaths ?? null,
+					sourceFolder: metadata?.sourceFolder
+				};
+			}
+
+			/**
 			 * Set new implementation and adopt children.
 			 * Delegates core impl work to ___applyNewImpl, then emits lifecycle events
 			 * and updates materialization state.
@@ -1786,32 +1814,23 @@ export function MaterializeLayer(Base) {
 					this.____slothletInternal.adoptOwner = priorAdoptOwner;
 				}
 
-				// Emit impl:changed event for lifecycle management
-				if (newImpl && this.____slothlet.handlers?.lifecycle) {
-					const wrapperMetadata = this.____slothlet.handlers.metadata.getSystemMetadata(this);
-					// Use provided moduleID (for replacements) or extract from metadata. Every ___setImpl
+				// Emit impl:changed event for lifecycle management. A node the root's placement built (see
+				// `announcedByPlacement`) emits nothing here: its owner contribution is re-fired by the placement once
+				// the change it made stands, so a write that was refused or one a full-isolation run keeps registers
+				// nothing (#2281).
+				if (newImpl && this.____slothlet.handlers?.lifecycle && this.____slothletInternal.announcedByPlacement !== true) {
+					// Use the provided moduleID (for replacements) or extract from metadata. Every ___setImpl
 					// caller now passes a string moduleID (or null) — the stale-signature caller that passed
 					// the slothlet instance was fixed in #274 (a7a711f), so the former object-coercion guard
 					// here is dead and was removed with it.
-					const extractedModuleId = moduleID || wrapperMetadata?.baseModuleID || null;
-
+					const wrapperMetadata = this.____slothlet.handlers.metadata.getSystemMetadata(this);
 					// INTERNAL impl:changed contribution event (#398) — see the impl:created emit above and
 					// slothlet.mjs's ownership subscriber, which re-emits the public post-placement impl:changed
 					// (wrapped callable, no raw impl) once the reassignment is placed. No raw `impl` here.
-					this.____slothlet.handlers.lifecycle.emitInternal("impl:changed", {
-						apiPath: this.____slothletInternal.apiPath,
-						wrapper: Objects.freeze({ ____impl: this.____slothletInternal.impl }),
-						____wrapperRef: this,
-						source: "hot-reload",
-						// The root's placement announces this member itself (see ApiManager#setOwnedProperty): the public
-						// re-emit of this change is left to it.
-						announced: this.____slothletInternal.announcedByPlacement === true,
-						moduleID: extractedModuleId,
-						filePath: wrapperMetadata?.filePath,
-						exportPath: this.____slothletInternal.exportPath ?? null,
-						memberExportPaths: this.____slothletInternal.memberExportPaths ?? null,
-						sourceFolder: wrapperMetadata?.sourceFolder
-					});
+					this.____slothlet.handlers.lifecycle.emitInternal(
+						"impl:changed",
+						this.___contribution(false, moduleID || wrapperMetadata?.baseModuleID || null)
+					);
 				}
 
 				this.____slothletInternal.state.materialized = true;
