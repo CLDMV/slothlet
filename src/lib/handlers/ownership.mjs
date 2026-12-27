@@ -2127,6 +2127,29 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether a module's registration at a path is the one consumers are told about: its content stands there, or will
+	 * once the add that is building it places it. A build registers before its mount places, so its entry has no placement
+	 * number yet and is read as the one landing last.
+	 * @param {string} apiPath - The api path.
+	 * @param {string} moduleID - The registering module.
+	 * @returns {boolean} True when the registration takes the path.
+	 * @public
+	 *
+	 * @example
+	 * if (ownership.takesPath("tools.run", "module-a")) announce();
+	 */
+	takesPath(apiPath, moduleID) {
+		const stack = MapMethods.get(this.pathToModule, apiPath) ?? [];
+		const entry = ArrayMethods.find(stack, (held) => held.moduleID === moduleID);
+		if (entry === undefined || entry.placed !== undefined || entry.shadowedBy) return this.getCurrentOwner(apiPath)?.moduleID === moduleID;
+		const live = this.#liveEntry(this.#landedBefore(stack, Infinity, entry));
+		if (live === undefined) return true;
+		// Two containers join, whichever mount holds the path: the one landing last takes it.
+		const joins = isPlainContainer(entry.value) && isPlainContainer(live.value) && entry.collisionMode === "merge";
+		return joins || !this.#losesMerge(live, entry, REGISTRATION_SOURCE_AUTHORITATIVE, entry.collisionMode, apiPath);
+	}
+
+	/**
 	 * Get current value for API path
 	 * @param {string} apiPath - API path to check
 	 * @returns {*} Current value or undefined
