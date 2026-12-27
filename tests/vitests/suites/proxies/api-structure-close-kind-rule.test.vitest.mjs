@@ -783,3 +783,125 @@ describe.each(CONFIGS)("a closing in a full run is judged by what the run reads 
 		expect(seen).toBe("API_STRUCTURE_CLOSE_REFUSED");
 	});
 });
+
+describe.each(CONFIGS)(
+	"a path that changed hands is judged alike by the instance and by a full run ($mode, $runtime)",
+	({ mode, runtime }) => {
+		let api;
+		let dir;
+
+		afterEach(async () => {
+			await api?.slothlet?.shutdown?.();
+			api = null;
+			if (dir) rmSync(dir, { recursive: true, force: true });
+			dir = null;
+		});
+
+		const OBJECT = { "q.mjs": "export default { a: { p: 1 } };\n" };
+		const FIRST = {
+			"a plain object": OBJECT,
+			"a function": { "q.mjs": "export default function q() {}\n" },
+			"a folder": { "one.mjs": "export const first = () => 1;\n", "two.mjs": "export const second = () => 2;\n" }
+		};
+		const OUTSIDE = {
+			"nothing changes": async () => {},
+			"the host writes a member": async (host) => {
+				host.q.extra = 1;
+			},
+			"the host reloads the module underneath": async (host) => {
+				await host.slothlet.api.reload("m0");
+			}
+		};
+		const CLOSINGS = {
+			freeze: (node) => Object.freeze(node),
+			defineProperty: (node) => Object.defineProperty(node, "fixed", { value: 1 })
+		};
+		const CASES = Object.keys(FIRST).flatMap((first) =>
+			Object.keys(OUTSIDE).flatMap((outside) => Object.keys(CLOSINGS).map((closing) => [first, outside, closing]))
+		);
+
+		it.each(CASES)("a plain object in place of %s, then %s: %s of the run's view closes it", async (first, outside, closing) => {
+			dir = mkdtempSync(join(tmpdir(), "slothlet-1464-hands-"));
+			for (const [folder, files] of [
+				["m0", FIRST[first]],
+				["m1", OBJECT]
+			]) {
+				mkdirSync(join(dir, folder));
+				for (const [name, source] of Object.entries(files)) writeFileSync(join(dir, folder, name), source);
+			}
+			api = await slothlet({ base: BASE, mode, runtime, silent: true, ...OVERRIDE });
+			await api.slothlet.api.add("q", join(dir, "m0"), { id: "m0" });
+			await api.slothlet.api.add("q", join(dir, "m1"), { id: "m1", collision: { mode: "replace" } });
+			expect((await api.q.a).p).toBe(1);
+
+			let go;
+			let read;
+			const gate = new Promise((done) => (go = done));
+			const opened = new Promise((done) => (read = done));
+			const run = api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				self: true,
+				fn: async (view) => {
+					await view.q;
+					Reflect.ownKeys(view.q);
+					read();
+					await gate;
+					CLOSINGS[closing](view.q);
+					return "closed";
+				}
+			});
+			await opened;
+			await OUTSIDE[outside](api);
+			go();
+			expect(await run).toBe("closed");
+		});
+	}
+);
+
+describe.each(["async", "live"])("what a lazy reload leaves closes as it did before it (%s)", (runtime) => {
+	let api;
+	let dir;
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+		if (dir) rmSync(dir, { recursive: true, force: true });
+		dir = null;
+	});
+
+	/**
+	 * A lazy instance over a folder `grp` of two files and a root file `cfg` with a plain object, both loaded and then reloaded.
+	 * @param {boolean} freeze - The freeze option.
+	 * @returns {Promise<void>} Resolves once reloaded.
+	 */
+	const reloaded = async (freeze) => {
+		dir = mkdtempSync(join(tmpdir(), "slothlet-1464-reload-"));
+		mkdirSync(join(dir, "grp"));
+		writeFileSync(join(dir, "grp", "one.mjs"), "export const a = 1;\n");
+		writeFileSync(join(dir, "grp", "two.mjs"), "export const b = 2;\n");
+		writeFileSync(join(dir, "cfg.mjs"), "export default { a: 1 };\n");
+		api = await slothlet({ base: dir, mode: "lazy", runtime, silent: true, api: { mutations: { freeze } } });
+		expect(await api.grp.one.a).toBe(1);
+		await api.slothlet.api.reload("grp");
+		await api.slothlet.api.reload("cfg");
+		expect(api.slothlet.node(api.grp).materialized).toBe(false);
+		expect(api.slothlet.node(api.cfg).materialized).toBe(true);
+	};
+
+	it("with the freeze option off, the unloaded folder is refused and the file's object closes", async () => {
+		await reloaded(false);
+		expect(() => Object.preventExtensions(api.grp)).toThrow(REFUSED);
+		Object.preventExtensions(api.cfg);
+		expect(Object.isExtensible(api.cfg)).toBe(false);
+	});
+
+	it("with the freeze option on, the folder closes once loaded again and the file's object closes", async () => {
+		await reloaded(true);
+		expect(await api.grp.one.a).toBe(1);
+		Object.preventExtensions(await api.grp);
+		expect(Object.isExtensible(api.grp)).toBe(false);
+		Object.preventExtensions(api.cfg);
+		expect(Object.isExtensible(api.cfg)).toBe(false);
+	});
+});
