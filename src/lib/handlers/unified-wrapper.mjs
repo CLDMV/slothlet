@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-26T17:52:39-08:00 (1798336359)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -764,6 +764,7 @@ let isPrototypeHandle,
 	functionOf,
 	hasOwnMember,
 	registerLeafFunction,
+	registerDataImpl,
 	capturedViewTargets,
 	capturedViewSet,
 	nodeHarborsCode,
@@ -1309,6 +1310,7 @@ class UnifiedWrapper extends TrapsLayer(
 			viewedNodeWrapper = methods.nodes.viewedNodeWrapper;
 			hasOwnMember = methods.has.ownMember;
 			registerLeafFunction = methods.rules.registerLeafFunction;
+			registerDataImpl = methods.rules.registerDataImpl;
 			fillPrototype = methods.run.fillPrototype;
 			capturedViewTargets = methods.captured.viewTargets;
 			RUN_VIEWS = methods.views.RUN_VIEWS;
@@ -1646,6 +1648,10 @@ class UnifiedWrapper extends TrapsLayer(
 		const adoptedImpl = implToAdopt(this, initialImpl);
 		const isRootLiveIdentity = deferChildAdopt || (EventEmitter && inherits(adoptedImpl, EventEmitter));
 		internal.impl = isRootLiveIdentity ? adoptedImpl : UnifiedWrapper._cloneImpl(adoptedImpl);
+		// A built-in data member the node holds is registered with the registry here, where a value becomes what the
+		// node holds (#2367): every route that reads the member off the impl — the node's own, and a queued call's
+		// chain applying once the node has loaded — reaches the bridge that decides a write-class member.
+		registerDataImpl(this, internal.impl);
 		// The module's own object, when this node is built from a copy of one its file exports (#746).
 		internal.moduleObject = isRootLiveIdentity ? null : moduleObjectFor(this, initialImpl, false);
 		noteInstanceSource(this, initialImpl);
