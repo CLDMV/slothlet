@@ -5018,12 +5018,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const wrapper = nodeWrapperOf(real);
 		// A node of another instance is stored as any other value is: a change made through it is that instance's.
 		if (wrapper === null || wrapper === undefined || wrapper.____slothlet !== slothlet) return undefined;
-		// A key holds a reference only to a node of the instance, never to an object a run made (#1970, #2027, #2028): an
-		// object this run made, or one a run above it made, is that run's own, and its node sits in no run's tree, so the
-		// tree check alone would keep it as a reference to a path of the instance it does not sit at — the key then reads
-		// and writes as the object's path does, where an inner run's write is lost to the run that made the object.
-		for (let at = run; at !== null && at !== undefined; at = at.parent)
-			if (WeakSetMethods.has(at.local, real) || WeakSetMethods.has(at.local, value)) return undefined;
+		// An object this run made is a node like any other: the key reads it at its own path (see referenceView).
+		if (WeakSetMethods.has(run.local, real)) return real;
 		return inRunTree(wrapper) && !ofTreeAbove(wrapper) ? undefined : real;
 	};
 	/**
@@ -5993,27 +5989,31 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				isApiNode(value) ||
 				(snap !== null && !childLocal && isLazyStandIn(unwrapSelfView(value)))
 			) {
-				// A node of the instance, or a view of one, that an object of the run's own holds is a reference to the node, as
-				// the run stored it there (#1577, #1580): the run's view of the node at its own path, never one the run holds. So
-				// is a view of a run above the key holds when the run above made it at another path: the run above holds a
-				// reference there, and the key reads the node at the node's own path, so what this run wrote at the node's path
-				// reads through the key (#2242). A node the run made itself (a value it wrote at the root, taken in as a node)
-				// stays the run's own: the node an object of the run's own made of what it holds stands at the key's own path,
-				// where the instance holds none, and it is handed out as itself. An alias of the instance itself (the api holds
-				// one node at two paths) keeps the path it was read at: the view was made at this key's path.
-				// The cheap tells decide first, so an ordinary read in a run that is not nested builds no key and looks no node
-				// up: the key's path and the node are asked only when a reference may be held at all.
-				const childHeld = childLocal && !WeakSetMethods.has(run.local, value);
+				// A node an object of the run's own holds, or a view of one, reads as the run's view of the node at the node's own
+				// path, whoever made the node (#1577, #1580): the key and the path are one object, with the same changes. So does a
+				// view of a run above the key holds when the run above made it at another path: the run above holds a reference
+				// there, and what this run wrote at the node's path reads through the key (#2242). Where the key's own path is the
+				// node's, the node is handed out at the key: a node the run made, and what lies below one (noted as the run's as
+				// it is read, so every later way to it finds the run made it), or one the instance does not hold at that path. An
+				// alias of the instance itself (the api holds one node at two paths) keeps the path it was read at: the view was
+				// made at this key's path.
+				// An ordinary read of the instance in a run that is not nested asks none of this: a reference may be held only
+				// where the run's own object, or a run above, holds the key.
 				const aboveHeld = WeakMapMethods.has(RUN_OF_VIEW, value) && WeakMapMethods.get(RUN_OF_VIEW, value) !== run;
-				if (childHeld || aboveHeld) {
+				if (childLocal || aboveHeld) {
 					const onKey = concatLists(parts, [String(prop)]);
 					const at = ArrayMethods.join(onKey, ".");
-					const wrapper = nodeWrapperOf(unwrapSelfView(value));
-					const ownNode = wrapper?.____slothletInternal?.apiPath === at && instanceNodeAt(slothlet, at) !== wrapper;
-					const referenceHeld = !ownNode && (childHeld || WeakMapMethods.get(VIEW_PATH_OF, value) !== keyOf(onKey));
-					if (referenceHeld) {
+					const held = unwrapSelfView(value);
+					const wrapper = nodeWrapperOf(held);
+					const ownNode =
+						wrapper?.____slothletInternal?.apiPath === at &&
+						(WeakSetMethods.has(run.local, held) || instanceNodeAt(slothlet, at) !== wrapper);
+					if (ownNode) {
+						// What lies below an object the run made is the run's own as well, wherever it is read from next.
+						if (childLocal && !aboveHeld) WeakSetMethods.add(run.local, held);
+					} else if (childLocal || WeakMapMethods.get(VIEW_PATH_OF, value) !== keyOf(onKey)) {
 						const node = referenceNodeOf(value);
-						if (node !== undefined) return referenceView(node, host) ?? viewAt(onKey, node, false, host);
+						if (node !== undefined) return referenceView(node, host) ?? viewAt(onKey, node, WeakSetMethods.has(run.local, node), host);
 					}
 				}
 				// A member that is the node itself, or a node above it, answers the view the reader came through (#1304).
@@ -6971,7 +6971,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						: op === "define" && payload !== null && typeof payload === "object" && "value" in payload
 							? payload.value
 							: undefined;
-				if (held !== null && (typeof held === "object" || typeof held === "function")) {
+				// The run that stores the value answers it, never a run above the change only passes through.
+				if (delegatedRunSink === null && held !== null && (typeof held === "object" || typeof held === "function")) {
 					const stored = referenceNodeOf(held);
 					if (stored !== undefined) {
 						const passed = sinkMemo;
@@ -7003,7 +7004,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// A node the run wrote is the run's own: the change is made on it, by its own checks.
 			if (local && real !== undefined) {
 				refuseRunProxyChange(real);
-				return apply(real);
+				// A run opened in this one keeps the change in its own record: the node checks it and makes none (see runWrite).
+				if (delegatedRunSink === null || nodeWrapperOf(real) === null) return apply(real);
 			}
 			const sink = sinkOf();
 			// An outer run's view: the change goes through it, kept by this run. A change the host made on the instance already
