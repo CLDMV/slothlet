@@ -1387,6 +1387,17 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether anything is registered beneath a path.
+	 * @param {string} apiPath - The path.
+	 * @returns {boolean} True when a path below it is registered.
+	 * @public
+	 */
+	holdsBeneath(apiPath) {
+		const under = `${apiPath}.`;
+		return ArrayMethods.some(mapEntriesToArray(this.pathToModule), (entry) => StringMethods.startsWith(entry[0], under));
+	}
+
+	/**
 	 * Get ownership history for path
 	 * @param {string} apiPath - API path to query
 	 * @returns {Array<Object>} Ownership history stack

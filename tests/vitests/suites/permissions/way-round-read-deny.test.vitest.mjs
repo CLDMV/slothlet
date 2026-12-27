@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-26T01:55:23-08:00 (1798278923)
+ *	@Last modified time: 2026-12-27T14:58:50-08:00 (1798412330)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1210,5 +1210,227 @@ describe.each(MODES)("reads through the way round once read gating is switched (
 		api.slothlet.permissions.control.gating.read(true);
 		expect(await api.reader.get("b.small.self.f1")).toBe(D);
 		expect(await api.reader.get("b.fz.self.child.kid.secret")).toBe(D);
+	});
+});
+
+const RULED_CONTEXTS = MODES.flatMap((config) => ["outside", "full", "nested"].map((context) => ({ ...config, context })));
+
+/** The deny on `secret` through each member that points back, at any depth. */
+const PARENTS = (name) => ({ caller: "reader.**", target: `things.fam.${name}.**.parent.secret:read`, effect: "deny" });
+
+/**
+ * Boot the rules fixture and its folders.
+ * @param {string} mode - The mode.
+ * @param {string} runtime - The runtime.
+ * @param {object[]} rules - The rules.
+ * @returns {Promise<object>} The api.
+ */
+async function bootRules(mode, runtime, rules) {
+	const api = await slothlet({
+		base: resolve("api_tests/api_test_2180_way_round_rules/api"),
+		mode,
+		runtime,
+		silent: true,
+		permissions: { mode: "on", policy: "allow", rules }
+	});
+	await api.things;
+	await api.things.fam;
+	await api.things.vault;
+	await api.reader;
+	await api.free;
+	await api.strict;
+	return api;
+}
+
+/**
+ * Run `fn` outside a run, in a full run, or in a full run inside a full run.
+ * @param {object} api - The api.
+ * @param {string} context - `outside`, `full` or `nested`.
+ * @param {function(): Promise<*>} fn - What to run.
+ * @returns {Promise<*>} What `fn` gave.
+ */
+function inContext(api, context, fn) {
+	if (context === "outside") return fn();
+	const scope = (inner) => api.slothlet.context.scope({ context: {}, isolation: "full", fn: inner });
+	return context === "nested" ? scope(() => scope(fn)) : scope(fn);
+}
+
+/**
+ * The object a shape of the fixture holds, without its members that point back.
+ * @param {number} n - How many members point back.
+ * @returns {object} The object, without `secret`.
+ */
+function plain(n) {
+	const object = { pub: "p" };
+	for (let i = 0; i < 6; i++) object[`n${i}`] = i;
+	for (let i = 0; i < n; i++) object[`k${i}`] = { v: i };
+	return object;
+}
+
+describe.each(RULED_CONTEXTS)("objects whose members point back to them ($mode, $runtime, $context)", ({ mode, runtime, context }) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.shutdown?.();
+		api = null;
+	});
+
+	/**
+	 * Boot and run a row in this context.
+	 * @param {object[]} rules - The rules.
+	 * @param {function(): Promise<void>} fn - The row.
+	 * @returns {Promise<void>} Resolves once run.
+	 */
+	async function row(rules, fn) {
+		api = await bootRules(mode, runtime, rules);
+		await inContext(api, context, fn);
+	}
+
+	const deny = (target, caller = "reader.**") => ({ caller, target: `things.fam.${target}`, effect: "deny" });
+	const get = (path) => api.reader.get(`fam.${path}`);
+
+	describe("large shapes", () => {
+		it.each(["star16", "star40", "web4"])("throws the circular TypeError for the JSON of %s", async (name) => {
+			await row([PARENTS(name)], async () => {
+				expect(await api.reader.json(`fam.${name}.k0.parent`)).toBe("TypeError");
+			});
+		});
+
+		it("meets no more than two views for each member of a star, walking it with a set of what it met", async () => {
+			await row([PARENTS("star12")], async () => {
+				const walked = await api.reader.walk("fam.star12.k0.parent");
+				expect(walked.objects).toBeLessThanOrEqual(2 * 12 + 2);
+				expect(walked.secrets).toBe(0);
+			});
+		});
+	});
+
+	it("prints under a replacer what plain JS prints for the object less what is refused", async () => {
+		await row([PARENTS("star4")], async () => {
+			expect(await api.reader.jsonWith("fam.star4.k0.parent", ["pub", "k0", "v"])).toBe('{"pub":"p","k0":{"v":0}}');
+			expect(await api.reader.jsonWith("fam.star4.k0.parent", null)).toBe(JSON.stringify(plain(4)));
+		});
+	});
+
+	it.each([
+		["one first", ["n3", "n2"]],
+		["the other first", ["n2", "n3"]]
+	])("answers two denies on two ways back each for its own path, %s", async (_, order) => {
+		await row([deny("star8.k0.parent.n2:read"), deny("star8.k1.parent.n3:read")], async () => {
+			const expected = { n3: D, n2: 2 };
+			expect(await get("star8.k0.parent.k5.v")).toBe(5);
+			for (const name of order) expect(await get(`star8.k1.parent.k5.parent.${name}`)).toBe(expected[name]);
+			expect(await get("star8.k0.parent.k5.parent.n2")).toBe(D);
+			expect(await get("star8.k0.parent.k5.parent.n3")).toBe(3);
+		});
+	});
+
+	it("refuses beneath a later way back what a rule on an earlier one names", async () => {
+		await row([deny("star8.k3.parent.n3:read")], async () => {
+			expect(await get("star8.k0.parent.k3.parent.k5.parent.n3")).toBe(D);
+		});
+	});
+
+	it("refuses through a `**` in the middle of a target", async () => {
+		await row([deny("star8.k0.**.n3:read")], async () => {
+			expect(await get("star8.k0.parent.k1.parent.n3")).toBe(D);
+			expect(await get("star8.k1.parent.n3")).toBe(3);
+		});
+	});
+
+	it("holds an allow inside a deny, a lap counting at the earlier path", async () => {
+		const allowed = { caller: "reader.**", target: "things.fam.star8.k0.parent.k1.**", effect: "allow" };
+		await row([deny("star8.k0.parent.**"), allowed], async () => {
+			expect(await get("star8.k0.parent.k1.v")).toBe(1);
+			expect(await get("star8.k0.parent.k1.parent.n1")).toBe(D);
+		});
+	});
+
+	it("leaves out of the JSON of a list what is refused of its member that holds it", async () => {
+		await row([deny("lst.list.0.secret:read"), deny("lst.list.0.list:read")], async () => {
+			expect(await api.reader.json("fam.lst.list")).toBe('[{"pub":"p"},{"z":1}]');
+		});
+	});
+
+	it("holds a view kept from beneath a way back to every way it stands for, once a rule is added", async () => {
+		await row([PARENTS("star8")], async () => {
+			expect(await get("star8.k1.parent.k5.parent.pub")).toBe("p");
+			await api.reader.keep("fam.star8.k0.parent.k5.parent");
+			expect(await api.reader.keptGet("pub")).toBe("p");
+			api.slothlet.permissions.rules.add(deny("star8.k0.parent.pub:read"));
+			expect(await api.reader.keptGet("pub")).toBe(D);
+			expect(await api.reader.keptGet("k2.parent.pub")).toBe(D);
+			expect(await get("star8.k1.parent.k5.parent.pub")).toBe("p");
+		});
+	});
+
+	it("refuses through a view kept, once a rule is added that names its own way", async () => {
+		await row([PARENTS("star8")], async () => {
+			await api.reader.keep("fam.star8.k0.parent");
+			expect(await api.reader.keptGet("n1")).toBe(1);
+			api.slothlet.permissions.rules.add(deny("star8.k0.parent.n1:read"));
+			expect(await api.reader.keptGet("n1")).toBe(D);
+		});
+	});
+
+	it("answers by the rules once a module is added beneath a way back", async () => {
+		await row([PARENTS("star8")], async () => {
+			expect(await get("star8.k0.parent.k5.parent.pub")).toBe("p");
+			await api.slothlet.api.add("things.fam.star8.k1.parent.extra", resolve("api_tests/api_test_2180_way_round_rules/extra"));
+			expect(await get("star8.k1.parent.k5.parent.pub")).toBe("p");
+			expect(await get("star8.k1.parent.k5.parent.secret")).toBe(D);
+			expect(await get("star8.k0.parent.k5.parent.secret")).toBe(D);
+		});
+	});
+
+	it.each([
+		["a module reads what the reader may not", [], "s"],
+		[
+			"the getter's own module may not read it",
+			[{ caller: "things.**", target: "things.vault.box.secret:read", effect: "deny" }],
+			undefined
+		]
+	])("runs a getter met in the walk as its module: %s", async (_, rules, peek) => {
+		const reader = [deny("got.k0.parent.v:read"), { caller: "reader.**", target: "things.vault.box.secret:read", effect: "deny" }];
+		await row([...reader, ...rules], async () => {
+			expect(await api.reader.jsonWith("fam.got.k0.parent", null)).toBe(JSON.stringify({ peek, k0: {} }));
+		});
+	});
+
+	it.each(["host", "free", "strict"])("gives a result made for the reader, whoever reads it first: %s", async (first) => {
+		const rules = [PARENTS("star4"), deny("star4.**.pub:read", "strict.**")];
+		api = await bootRules(mode, runtime, rules);
+		const expected = JSON.stringify(plain(4));
+		await inContext(api, context, async () => {
+			await api.reader.make("fam.star4.k0.parent");
+			if (first === "host") {
+				const given = await api.reader.give();
+				expect(given.k1.parent.secret).toBe(undefined);
+				expect(given.k1.parent.pub).toBe("p");
+			} else {
+				expect(await api.reader.hand(first)).toBe("undefined p");
+			}
+			expect(await api.reader.seen()).toBe(expected);
+		});
+		expect((await api.reader.give()).k2.parent.secret).toBe(undefined);
+		expect(await api.reader.hand("free")).toBe("undefined p");
+		expect(await api.reader.seen()).toBe(expected);
+	});
+});
+
+describe.each(MODES)("two ways back to one object in a nested run ($mode, $runtime)", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.shutdown?.();
+		api = null;
+	});
+
+	it("walks each way for itself in the JSON", async () => {
+		const deny = (target) => ({ caller: "reader.**", target: `things.fam.two.k0.${target}:read`, effect: "deny" });
+		api = await bootRules(mode, runtime, [deny("up.secret"), deny("parent.k0"), deny("up.k0")]);
+		await inContext(api, "nested", async () => {
+			expect(await api.reader.json("fam.two.k0")).toBe('{"v":0,"parent":{"secret":"s","pub":"p"},"up":{"pub":"p"}}');
+		});
 	});
 });
