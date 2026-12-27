@@ -1291,9 +1291,11 @@ export class OwnershipManager extends ComponentBase {
 	 * Whether closing a node is closing api structure (#1464): the node itself is judged, or for an alias the node it stands
 	 * for, never the path it was reached on.
 	 * 1. A node whose impl is another node (see `frontedNodeOf` in `#helpers/structure-close`) is that node.
-	 * 2. The node's own answer: a node that holds a value the api was handed is judged by the entries mounted after the
-	 *    value was written (`entry.rank` above `handed.after`); any other node by the live entries at its own path; a path
-	 *    with no entry is data, unless slothlet made the node to hold a mount.
+	 * 2. The node's own answer: a node a delete or a removal took off the api is judged by what stands at its path now
+	 *    (nothing standing there is data); a node that holds a value the api was handed by the entries mounted after the
+	 *    value was written (`entry.rank` above `handed.after`); a node that has not loaded is structure; any other node
+	 *    by the live entries at its own path, where a path with no entry is data unless slothlet made the node to hold a
+	 *    mount.
 	 * 3. Whatever that answer is, a node with structure standing below it can't be closed. The walk reads each member by its
 	 *    descriptor, so no getter runs, and takes only nodes that stand at this node's path plus the key, not the ones stored there from elsewhere.
 	 * A node a reader holds as it was (`readAs` gives its saved content) is judged by that content: the kind it had and
@@ -1321,11 +1323,39 @@ export class OwnershipManager extends ComponentBase {
 	ownKind(wrapper) {
 		const internal = wrapper.____slothletInternal;
 		const path = internal.apiPath;
+		// A delete leaves the module's entries in place (a reload brings the member back): they describe the path, not a
+		// node that was taken off it.
+		if (internal.removed === true) return this.#standingKind(path);
 		if (holdsHanded(internal)) return this.closeKindAt(path, internal.handed.after);
-		// A node that has not loaded is structure until it does. A retired node never loads: its path's entries answer.
+		// A node that has not loaded is structure until it does. A node a reload replaced never loads: its path's entries
+		// answer.
 		if (internal.invalid !== true && internal.mode === "lazy" && !internal.state?.materialized) return "structure";
 		if (this.#closingOwner(path) !== null) return this.closeKindAt(path);
 		return internal.holdsMounts === true && internal.invalid !== true ? "structure" : "data";
+	}
+
+	/**
+	 * The kind of what stands at a path in the api now, for a node that was taken off it. Each step reads a member by its
+	 * descriptor, so no getter runs and nothing loads.
+	 * @param {string} apiPath - The dotted api path the node stood at.
+	 * @returns {"structure"|"data"} The kind of the node standing there; `"data"` when no node does; `"structure"` when a
+	 *   node on the way has not loaded, so what stands below it is not known.
+	 * @private
+	 */
+	#standingKind(apiPath) {
+		const segments = segmentsOf(apiPath);
+		let holder = this.slothlet.api;
+		let node = null;
+		for (let index = 0; index < segments.length; index++) {
+			if (node !== null && node.____slothletInternal.mode === "lazy" && !node.____slothletInternal.state?.materialized) return "structure";
+			const descriptor = Reflect.getOwnPropertyDescriptor(holder, segments[index]);
+			const value = descriptor?.value;
+			if (value === null || (typeof value !== "object" && typeof value !== "function")) return "data";
+			node = resolveWrapper(value);
+			holder = node ?? value;
+		}
+		// A node taken off the api stands nowhere, wherever it may still be held.
+		return node === null || node.____slothletInternal.removed === true ? "data" : this.ownKind(node);
 	}
 
 	/**
