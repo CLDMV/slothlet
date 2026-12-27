@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-26T19:44:07-08:00 (1798343047)
+ *	@Last modified time: 2026-12-27T09:52:33-08:00 (1798393953)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -811,7 +811,16 @@ function rootMemberNode(slothlet, prop, value, writer = null) {
 	});
 	// What the host assigns to the root is data, as an object assigned on any node is (#826).
 	node.____slothletInternal.assignedData = true;
-	node.___setImpl(value, moduleID);
+	// The node announces nothing of its own (see ApiManager#setOwnedProperty): the placement that built it announces
+	// the member once it stands, as the root's own event with the writer named (#1717). Without this, the
+	// `impl:changed` the impl application fires carries the module's moduleID and the framework's own subscriber
+	// re-emits it publicly as one a reload left (#1632's guard only skips a contribution with no module).
+	node.____slothletInternal.announcedByPlacement = true;
+	try {
+		node.___setImpl(value, moduleID);
+	} finally {
+		node.____slothletInternal.announcedByPlacement = false;
+	}
 	return node.___createProxy();
 }
 
