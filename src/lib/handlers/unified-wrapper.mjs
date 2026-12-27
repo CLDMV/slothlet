@@ -44,6 +44,7 @@ import {
 	filterList,
 	FunctionMethods,
 	Map,
+	listPush,
 	mapList,
 	MapMethods,
 	Math,
@@ -213,6 +214,25 @@ function releaseStandInChanges(slothlet) {
 	for (const holder of setValues(WeakMapMethods.get(PENDING_CHANGES, slothlet))) holder.____slothletInternal.pendingChanges = null;
 	WeakMapMethods.delete(PENDING_CHANGES, slothlet);
 	WeakMapMethods.delete(REFUSED_CHANGES, slothlet);
+}
+
+/**
+ * What the deletes an instance has queued for nodes that have not loaded take (see {@link ApiManager#queuedTaking}).
+ * @param {object} slothlet - The instance.
+ * @returns {Array<{path: string, seq: number}>} One for each delete waiting.
+ * @internal
+ * @example
+ * queuedTakes(slothlet); // [{ path: "a.x", seq: 1 }]
+ */
+function queuedTakes(slothlet) {
+	const takes = [];
+	const pending = WeakMapMethods.get(PENDING_CHANGES, slothlet);
+	const holders = pending === undefined ? [] : setToArray(pending);
+	for (let index = 0; index < holders.length; index++) {
+		const changes = holders[index].____slothletInternal.pendingChanges ?? [];
+		for (let at = 0; at < changes.length; at++) if (changes[at].taken) listPush(takes, changes[at].taken);
+	}
+	return takes;
 }
 
 /**
@@ -2389,6 +2409,7 @@ export function internals(consumer) {
 				unwrapSelfView,
 				unwrapStoredView,
 				settleStandInChanges,
+				queuedTakes,
 				treeWrites,
 				keepTreeWrites,
 				nodeVersion,
