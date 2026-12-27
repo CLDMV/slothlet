@@ -1,0 +1,161 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/api-manager/reload-kept-touch.test.vitest.mjs
+ *	@Date: 2026-12-22T21:07:23-08:00 (1798002443)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-22T21:07:23-08:00 (1798002443)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A reload keeps the writes the host made on a lazy node, and the node stays unloaded: the kept write
+ * replays on the node's first touch, and the touch loads the node (#1937). The rows cover each first-touch kind — a
+ * read, an `in`, a listing, a write of another member, a call, an await — across eager and lazy mode, both runtimes
+ * and every permission mode, and pin what the host writes after the reload and the second reload do. An eager reload
+ * is unchanged: it materializes its nodes and puts the kept writes on them there.
+ * @module tests/vitests/suites/api-manager/reload-kept-touch
+ */
+
+import { describe, it, expect, afterEach } from "vitest";
+import { fileURLToPath } from "node:url";
+import slothlet from "@cldmv/slothlet";
+
+const BASE = fileURLToPath(new URL("../../../../api_tests/api_test_2018_kept_touch/", import.meta.url));
+
+const PERMISSIONS = {
+	none: null,
+	off: false,
+	on: { mode: "on", policy: "allow", rules: [] },
+	disabled: { mode: "disabled" }
+};
+
+const CONFIGS = ["eager", "lazy"].flatMap((mode) =>
+	["async", "live"].flatMap((runtime) =>
+		Object.keys(PERMISSIONS).map((permissions) => ({
+			mode,
+			runtime,
+			permissions,
+			name: `${mode} / ${runtime} / permissions ${permissions}`
+		}))
+	)
+);
+
+/** The materialized state a reloaded node answers right after the reload: a lazy node the reload reset is unloaded, an eager one is built. */
+const unloadedWhenLazy = (mode) => (mode === "lazy" ? false : true);
+
+for (const { mode, runtime, permissions, name } of CONFIGS) {
+	describe(`a kept write replays on the node's first touch > ${name}`, () => {
+		let api;
+
+		afterEach(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		it("the reload loads nothing, and the kept member reads back on the first touch", async () => {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
+			await api.math;
+			api.math.customFlag = "preserved";
+			await api.slothlet.api.reload(".");
+			expect(api.slothlet.node(api.math).materialized, "the node right after the reload").toBe(unloadedWhenLazy(mode));
+			// The read is the node's first touch: it answers the kept value, and a lazy node loads for what follows.
+			expect(api.math.customFlag, "the kept member read back").toBe("preserved");
+			expect(await api.math.add(1, 1), "the module's function answers").toBe(2);
+		});
+
+		it.each([
+			["an `in` of the kept member", (api) => "customFlag" in api.math, true],
+			["a listing of the node", (api) => Object.keys(api.math).includes("customFlag"), true],
+			[
+				"a write of another member",
+				(api) => {
+					api.math.other = 5;
+					return api.math.other;
+				},
+				5
+			],
+			["a call of the module's function", (api) => api.math.add(1, 1), 2],
+			["an await of the node", async (api) => (await api.math).label, "math"]
+		])("%s replays the kept write first", async (_kind, touch, answer) => {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
+			await api.math;
+			api.math.customFlag = "preserved";
+			await api.slothlet.api.reload(".");
+			// The touch is the node's first: it answers as the loaded node does, with the kept write back before it.
+			expect(await touch(api), "the touch answers").toBe(answer);
+			expect(api.math.customFlag, "the kept member after the touch").toBe("preserved");
+		});
+
+		it("a kept write is replayed once, and a write made after it stands", async () => {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
+			await api.math;
+			api.math.customFlag = "preserved";
+			await api.slothlet.api.reload(".");
+			// The first touch replays the kept write; the host's later write goes over it, and the load puts nothing
+			// back over what the host wrote.
+			expect(api.math.customFlag, "the kept member on the first touch").toBe("preserved");
+			api.math.customFlag = "later";
+			await api.math;
+			expect(api.math.customFlag, "the host's write after the replay").toBe("later");
+		});
+
+		it("a host write after the reload, before the first touch, wins over the kept value", async () => {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
+			await api.math;
+			api.math.customFlag = "preserved";
+			await api.slothlet.api.reload(".");
+			// Plain-JS order: the host's write is the later one, and the kept write replays under it.
+			api.math.customFlag = "host";
+			expect(api.math.customFlag, "the host's write").toBe("host");
+			await api.math;
+			expect(api.math.customFlag, "the host's write after the node loaded").toBe("host");
+		});
+
+		it("two reloads before the first touch keep the write held once", async () => {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
+			await api.math;
+			api.math.customFlag = "preserved";
+			await api.slothlet.api.reload(".");
+			await api.slothlet.api.reload(".");
+			expect(api.slothlet.node(api.math).materialized, "the node after the second reload").toBe(unloadedWhenLazy(mode));
+			expect(api.math.customFlag, "the kept member on the first touch").toBe("preserved");
+			expect(await api.math.add(1, 1), "the module's function answers").toBe(2);
+		});
+	});
+}

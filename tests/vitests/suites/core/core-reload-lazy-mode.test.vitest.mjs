@@ -304,14 +304,16 @@ for (const { config, name } of lazyConfigs) {
 				await api.math.add(1, 1);
 				api.math.customFlag = "preserved";
 
-				// Reload - resets to lazy, custom props on impl are replaced
+				// Reload - the member the host set is kept, and math stays unloaded until it is touched
 				await api.slothlet.api.reload(".");
 
-				// Materialized state should be reset
+				// The reload doesn't load math early
 				expect(getWrapperState(api.math).materialized).toBe(false);
 
-				// After reload + re-materialization, custom prop is gone
-				// (lazy reset replaces the impl, so user-set props don't survive)
+				// The kept write answers when math is first touched
+				expect(api.math.customFlag).toBe("preserved");
+
+				// The reloaded module still answers
 				const mathResult = await api.math.add(1, 1);
 				expect(mathResult).toBe(2);
 			});
