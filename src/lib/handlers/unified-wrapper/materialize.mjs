@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:13:48-08:00 (1798251228)
+ *	@Last modified time: 2026-12-27T14:43:02-08:00 (1798411382)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1996,10 +1996,13 @@ export function MaterializeLayer(Base) {
 			 * @param {boolean} [selfFile=false] - Whether the rebuilt folder holds a self-named or `addapi` file,
 			 *   replacing what this wrapper was built with (#1293): such a folder lists the function form it
 			 *   stands in as before it loads.
+			 * @param {boolean} [joinedFile=false] - Whether a file's exports join the rebuilt folder's own beside
+			 *   what the scan lists (#2379), replacing what this wrapper was built with: a file named like the
+			 *   folder beside it, or a generically named file that is the folder's only entry.
 			 * @returns {void}
 			 * @private
 			 */
-			___resetLazy(newMaterializeFunc, memberNames = null, entryFolders = null, soleEntry = null, selfFile = false) {
+			___resetLazy(newMaterializeFunc, memberNames = null, entryFolders = null, soleEntry = null, selfFile = false, joinedFile = false) {
 				// The node is about to be another; the refusals of changes made on the old one are not its own (#653).
 				this.____slothletInternal.changeGeneration++;
 				dropRefusedChanges(this);
@@ -2077,6 +2080,7 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.entryFolders = entryFolders ?? null;
 				this.____slothletInternal.soleEntry = soleEntry ?? null;
 				this.____slothletInternal.selfFile = selfFile === true;
+				this.____slothletInternal.joinedFile = joinedFile === true;
 				this.____slothletInternal.userAssignedKeys = null;
 				// The notes of members a queued removal came before go with the queue they answered (#1249 review).
 				this.____slothletInternal.writtenAfterDelete = null;
@@ -3508,7 +3512,8 @@ export function MaterializeLayer(Base) {
 											newWrapper.____slothletInternal.memberNames,
 											newWrapper.____slothletInternal.entryFolders,
 											newWrapper.____slothletInternal.soleEntry,
-											newWrapper.____slothletInternal.selfFile
+											newWrapper.____slothletInternal.selfFile,
+											newWrapper.____slothletInternal.joinedFile
 										);
 									}
 								}
