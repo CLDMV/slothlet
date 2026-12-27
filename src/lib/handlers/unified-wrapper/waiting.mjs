@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T05:44:54+00:00 (1798091094)
+ *	@Last modified time: 2026-12-27T14:52:46-08:00 (1798411966)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -247,6 +247,26 @@ function flushDeferredChanges(deferred) {
  */
 function standInPath(wrapper, chain) {
 	return ArrayMethods.join(filterList(concatLists([wrapper.____slothletInternal.apiPath], mapList(chain, String)), Boolean), ".");
+}
+
+/**
+ * Whether the member a queued delete names holds a value written over it by the time the delete is made: the last change
+ * queued for it writes or defines it, or a write has already landed on the node.
+ * @param {object} wrapper - The wrapper the delete is queued on.
+ * @param {{chain: Array<string|symbol>, prop: string|symbol}} change - The delete.
+ * @returns {boolean} Whether it takes a written value off.
+ * @private
+ */
+function writtenOver(wrapper, change) {
+	const pending = wrapper.____slothletInternal.pendingChanges ?? [];
+	for (let index = pending.length - 1; index >= 0; index--) {
+		const earlier = pending[index];
+		if (earlier.prop !== change.prop || earlier.chain.length !== change.chain.length) continue;
+		if (ArrayMethods.some(earlier.chain, (key, at) => key !== change.chain[at])) continue;
+		return earlier.op === "set" || earlier.op === "defineProperty";
+	}
+	const assigned = wrapper.____slothletInternal.userAssignedKeys;
+	return change.chain.length === 0 && assigned != null && SetMethods.has(assigned, change.prop);
 }
 
 /**
@@ -712,6 +732,9 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 		else if (op === "defineProperty") Objects.defineProperty(node, prop, payload);
 		else if (op === "deleteProperty") delete node[prop];
 		else Objects.setPrototypeOf(node, payload);
+		// A queued delete that went through is recorded here, under the number it was queued with, so it stands whatever
+		// the node's trap recorded: a load inside a build records nothing there. One handed to a stand-in is queued again.
+		if (change.taken && !standIn) wrapper.____slothlet.handlers.apiManager.recordQueuedTakes([change]);
 		// The change is noted with the state the node was built with, read before it lands (#1132).
 		if (noted && changed(before, memberState())) noteRuntimeChange(holder, prop, before ?? undefined);
 		return true;
@@ -2849,7 +2872,13 @@ export function WaitingLayer(Base) {
 				const captured = wrapper.___captureChange(change);
 				// A delete by code is accepted here and made when the node loads: what it takes goes with it, so the nodes under
 				// that path are removed while it waits, as after a delete made at once.
-				if (captured.op === "deleteProperty" && captured.taken === undefined && deletedByCode(wrapper, captured.prop))
+				// A delete behind a write of the same member takes the written value off, not what the module put there.
+				if (
+					captured.op === "deleteProperty" &&
+					captured.taken === undefined &&
+					deletedByCode(wrapper, captured.prop) &&
+					!writtenOver(wrapper, captured)
+				)
 					captured.taken = wrapper.____slothlet.handlers.apiManager.queuedTaking(
 						standInPath(wrapper, concatLists(captured.chain, [captured.prop]))
 					);
@@ -2888,6 +2917,8 @@ export function WaitingLayer(Base) {
 				if (!pending) return;
 				const kept = filterList(pending, (change) => !(change.op === op && change.prop === prop && (change.chain ?? []).length === 0));
 				if (kept.length === pending.length) return;
+				// A delete a write lands over was made before the write: what it takes is recorded as it leaves the queue.
+				wrapper.____slothlet.handlers.apiManager.recordQueuedTakes(filterList(pending, (change) => !ArrayMethods.includes(kept, change)));
 				if (kept.length > 0) wrapper.____slothletInternal.pendingChanges = kept;
 				else {
 					wrapper.____slothletInternal.pendingChanges = null;
