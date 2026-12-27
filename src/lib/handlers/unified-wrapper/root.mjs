@@ -1239,12 +1239,14 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// Who owns what the change creates, asked before the node is built, as `ApiManager#setOwnedProperty` asks it: a
 	// node's build used to register the writing module as the owner of the path, so this ask found an owner and
 	// answered `created: false`, and the created-member record a later delete and a reload read was never made (#2281).
+	// The one ask for who owns what the change makes (see ApiManager#writeOwnerOf), before the node is built so the
+	// build's silence is not mistaken for an answer: a member the change creates is the writing module's, or the root
+	// module's for the host's, and a member it replaces becomes the writing module's, the same both ways in (#2281).
+	// Its answer is what settles once the change stands. A write through `setOwnedProperty` asked already; the
+	// placement takes its answer.
 	let placed = null;
-	if (writerRead && caller !== null && (op === "define" || ownedWrite === null)) placed = apiManager.writeOwnerOf([prop], caller);
-	else if (writerRead && caller === null && slothlet.____buildDepth === 0 && ownedWrite === null)
-		placed = apiManager.hostWriteOwnerOf([prop]);
-	// Whether the member stands before the change, read before it is made: the owner rule reads the member's absence.
-	const wasAbsent = named && op !== "delete" && !hasOwn(api, prop);
+	if (writerRead && op !== "delete" && (op === "define" || ownedWrite === null) && (caller !== null || slothlet.____buildDepth === 0))
+		placed = apiManager.writeOwnerOf([prop], caller);
 	// 4. The node an object or function is held as, built once. A definition that fixes the value (read-only and
 	// non-configurable) is not wrapped: the language requires the root to hand that value out as defined. A fixed
 	// accessor is refused above while the permission system is on (#1793). A member module code places carries the
@@ -1315,7 +1317,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// the member the assignment creates is the module's (#2281). A write setOwnedProperty is making names its writer
 	// itself (see ApiManager#takeOwnedWrite), so it is not recorded twice here. A definition the root view's reader
 	// itself made while no module executes records the reader (see `rootChangeWriter`). A member the host creates is
-	// the root module's, as the members the root module loads are (see ApiManager#hostWriteOwnerOf). The ask ran
+	// the root module's, as the members the root module loads are (see ApiManager#writeOwnerOf). The ask ran
 	// before the node was built (see above), so a record the build used to make — one that made this ask answer
 	// `created: false`, and made a refused write or one a run keeps an owner — is not in the way (#2281); the record
 	// itself is made once the change stands, at step 8.
@@ -1357,25 +1359,14 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 			}
 		}
 	}
-	// The node the placement built announced nothing of its own (#2281): its owner contribution is re-fired here,
-	// once the change stands, so the owner the build used to register stands only for a change that stands — never
-	// for a write that was refused or one a full-isolation run keeps. Only a change that REPLACES a standing member
-	// re-fires: one that creates the member records its owner through the created-member record below, whose entry a
-	// later delete drops — an ordinary registration here would survive that delete and keep the path the writer's
-	// (#2281). A host write names no module of its own: the owner a host replacement keeps is the one recorded at the
-	// key, and a member the host creates is recorded below.
+	// The node the placement built announced nothing of its own (#2281): the placement settles once the change stands
+	// (see ApiManager#settlePlacement) — the owner the ask decided is recorded and the node's contribution emitted,
+	// with the real value, for a member the change creates and for one it replaces alike. A write that was refused,
+	// one a full-isolation run keeps, and one that only ran a host accessor's setter (the member still stands as the
+	// accessor it was, so nothing was placed) settle nothing.
 	const built = placedNode === null ? null : resolveWrapper(placedNode);
-	if (built !== null && held !== undefined && !wasAbsent && caller !== null && slothlet.handlers?.lifecycle)
-		slothlet.handlers.lifecycle.emitInternal("impl:changed", built.___contribution(true));
-	// 8. The created-member record and the reload record. Both records are made once the change stands, so a refused
-	// write and one a full-isolation run keeps record nothing (#2281).
-	if (placed?.created) apiManager.recordCreated([prop], placed.owner, value);
-	else if (writerRead && ownedWrite === null && placed === null && wasAbsent && caller !== null)
-		// A member a module's write creates that no owner rule answered for is the writing module's, recorded as
-		// created so a later delete and a reload treat it as its creator's (#2281). An added module does not own the
-		// root, so its write at the top of the api answers null from `writeOwnerOf` — before this record it got its
-		// owner only from the build's own registration, which a refused write and a run-kept write kept anyway.
-		apiManager.recordCreated([prop], caller.____slothletInternal?.moduleID, value);
+	if (placed !== null && held !== undefined && !(op === "set" && held !== null && !("value" in held)))
+		apiManager.settlePlacement(built, [prop], placed.owner, placed.created, value, true);
 	// A write that left no member the api holds (a `__proto__` set, answered by the inherited setter) notes no record:
 	// there is no member for a reload to keep or a later write to replace (#1717).
 	if (held !== undefined) noteRootWrite(slothlet, api, prop, true);
@@ -1512,7 +1503,7 @@ function emitRootMember(slothlet, event, prop, value, writerModule) {
  * reader's own — the reader passed the view's write check while no module executes (see {@link selfRootView}) — is
  * recorded as that reader, as a set through the view records it (see ApiManager#setOwnedProperty): the view hands
  * the reader down here while its definition runs. A definition made outside any view context finds none: it is the
- * host's, which the root module owns (see ApiManager#hostWriteOwnerOf).
+ * host's, which the root module owns (see ApiManager#writeOwnerOf).
  * @param {object} slothlet - The instance.
  * @returns {object|null} The executing module's wrapper, the root view's defining reader, or null for the host.
  * @private

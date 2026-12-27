@@ -1768,6 +1768,26 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
+			 * Settles a placement once the write that made it stands (see {@link ApiManager#settlePlacement}): the
+			 * owner contribution the node kept silent at its build is emitted here with the owner the placement's ask
+			 * decided and the real impl — `impl:created` with the created source for a member the write creates (a
+			 * later delete drops the entry and a reload keeps it), `impl:changed` for one it
+			 * replaces, whose ordinary entry a delete leaves and a removal takes the member back past (#2281).
+			 * @param {string} owner - The owner the placement's ask decided.
+			 * @param {boolean} created - Whether the write created the member.
+			 * @param {boolean} [announced=false] - Whether the placement announces the public event itself, leaving the
+			 *   public re-emit of this contribution out.
+			 * @returns {void}
+			 * @private
+			 */
+			___settlePlacement(owner, created, announced = false) {
+				if (owner == null || !this.____slothlet.handlers?.lifecycle) return;
+				const contribution = this.___contribution(announced, owner);
+				contribution.source = created ? "created" : "hot-reload";
+				this.____slothlet.handlers.lifecycle.emitInternal(created ? "impl:created" : "impl:changed", contribution);
+			}
+
+			/**
 			 * Set new implementation and adopt children.
 			 * Delegates core impl work to ___applyNewImpl, then emits lifecycle events
 			 * and updates materialization state.

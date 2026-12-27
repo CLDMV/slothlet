@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T12:48:51-08:00 (1798404531)
+ *	@Last modified time: 2026-12-27T15:15:14-08:00 (1798413314)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -40,4 +40,35 @@ export function readM() {
 	} catch (e) {
 		return e?.code ?? String(e);
 	}
+}
+
+/** Assigns a Proxy of its own on `self`, for the row that reads it under the deny policy. */
+export function putProxySelf() {
+	self.p = new Proxy({ v: 7 }, {});
+}
+
+/** Reads the member the Proxy definition placed, through `self`, reporting a refusal by its code. */
+export function readProxy() {
+	try {
+		return self.p.v;
+	} catch (e) {
+		return e?.code ?? String(e);
+	}
+}
+
+/** Assigns a function of its own on `self`, for the `leaves()` row. */
+export function putRjobSelf() {
+	self.rjob = () => "root";
+}
+
+/** Writes a plain object over the root member `box` through the api the host passed. */
+export function assignBox(api) {
+	api.box = { first: 1 };
+}
+
+/** Assigns the sweep routine after the module loaded, creating the member. The routine reports through globalThis, which survives the shutdown. */
+export function putSweepSelf() {
+	self.sweep = () => {
+		globalThis.__sweep2281Ran = true;
+	};
 }

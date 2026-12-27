@@ -1045,10 +1045,10 @@ export class ApiManager extends ComponentBase {
 			priorStood = held === null ? Objects.hasOwn(this.slothlet.api, finalKey) : held.found || held.accessor;
 		}
 		const priorHeld = priorStood ? resolveWrapper(Reflect.get(parent, finalKey)) : null;
-		// Whether the member stands before the write, read before it is made: the owner rule reads the member's
-		// absence (#2281). Only a top-level write re-fires the node's owner contribution or records a created member
-		// here; a deeper write's owner is the one `writeOwnerOf` answered for it.
-		const memberAbsent = parts.length === 1 && !Objects.hasOwn(parent, finalKey);
+		// What the member stood as before the write, read before it is made: a write that only runs a host accessor's
+		// setter places nothing, so it settles nothing (#2281). The write settles at every depth; only a top-level one
+		// leaves the public event to the root's placement.
+		const priorDescriptor = parts.length === 1 ? Reflect.getOwnPropertyDescriptor(parent, finalKey) : undefined;
 		// A write at the top of the api reaches the root's placement (see ApiManager#placeRootMember), which leaves the owner
 		// of what it creates to this write: the writing module, recorded below, or no one for host code.
 		const previous = this.#ownedWrite;
@@ -1060,48 +1060,19 @@ export class ApiManager extends ComponentBase {
 		} finally {
 			this.#ownedWrite = previous;
 		}
-		// A node put back where another value stood changes what the path holds, as a new value stored there does; put back
-		// where a delete left nothing, it creates the member again, as on a plain object.
-		if (written && isOwnNode && (!priorStood || priorHeld !== own) && this.slothlet.handlers?.lifecycle) {
-			const metadata = this.slothlet.handlers.metadata.getSystemMetadata(own);
-			this.slothlet.handlers.lifecycle.emitInternal(priorStood ? "impl:changed" : "impl:created", {
-				apiPath: own.____slothletInternal.apiPath,
-				wrapper: Objects.freeze({ ____impl: own.____slothletInternal.impl }),
-				____wrapperRef: own,
-				source: "hot-reload",
-				// At the top of the api the root's placement announces the put-back (see placeRootMember): the public
-				// re-emit of this change or creation is left to it.
-				announced: parts.length === 1,
-				moduleID: callerModuleID || metadata?.baseModuleID || null,
-				filePath: metadata?.filePath,
-				exportPath: own.____slothletInternal.exportPath ?? null,
-				memberExportPaths: own.____slothletInternal.memberExportPaths ?? null,
-				sourceFolder: metadata?.sourceFolder
-			});
-		}
-		// The node the write built announced nothing of its own (#2281): its owner contribution is re-fired here,
-		// once the write stands, so a write that was refused or one a full-isolation run keeps registers nothing.
-		// Only a write that REPLACES a standing member re-fires, and only module code's: one that creates the member
-		// records its owner through the created-member record below, whose entry a later delete drops — an ordinary
-		// registration here would survive that delete and keep the path the writer's (#2281). A host write names no
-		// module of its own; the owner a host replacement keeps is the one recorded at the key. The record below is
-		// made after the re-fire, so a member it creates is the owner the later reads and the reload see.
+		// The write settles once it stands (see {@link ApiManager#settlePlacement}): the owner the ask decided is
+		// recorded and the node's contribution emitted, with the real value, for a member the write creates and for
+		// one it replaces alike, at the top of the api and below it. A write that was refused, one a full-isolation
+		// run keeps (the sink above returned first), one that only ran a host accessor's setter (the member stood as
+		// the accessor it was), and one that put a node back over itself (nothing changed, as on a plain object)
+		// settle nothing.
 		if (
 			written &&
-			builtWrapper !== null &&
-			parts.length === 1 &&
-			!memberAbsent &&
-			callerModuleID !== null &&
-			this.slothlet.handlers?.lifecycle
+			placed !== null &&
+			!(priorStood && priorHeld === own) &&
+			!(priorDescriptor !== undefined && !("value" in priorDescriptor))
 		)
-			this.slothlet.handlers.lifecycle.emitInternal("impl:changed", builtWrapper.___contribution(true));
-		if (written && placed?.created) this.recordCreated(parts, placed.owner, value);
-		else if (written && placed === null && memberAbsent && callerModuleID !== null)
-			// A member the write creates that no owner rule answered for is the writing module's, recorded as created
-			// so a later delete and a reload treat it as its creator's (#2281). An added module does not own the root,
-			// so its write at the top of the api answers null from `writeOwnerOf` — before this record its build
-			// registered it as an ordinary entry, which a host delete kept, and the host could not take the path back.
-			this.recordCreated(parts, callerModuleID, value);
+			this.settlePlacement(builtWrapper, parts, placed.owner, placed.created, value, parts.length === 1);
 		return written;
 	}
 
@@ -1754,35 +1725,78 @@ export class ApiManager extends ComponentBase {
 	 */
 	writeOwnerOf(parts, writer) {
 		const ownership = this.slothlet.handlers.ownership;
-		if (!writer || !ownership || parts.length === 0 || SetMethods.has(FRAMEWORK_ROOT_SEGMENTS, parts[0])) return null;
+		if (!ownership || parts.length === 0 || SetMethods.has(FRAMEWORK_ROOT_SEGMENTS, parts[0])) return null;
 		const existing = ownership.getCurrentOwner(ArrayMethods.join(parts, "."));
-		if (existing !== null) return { owner: existing.moduleID, created: false };
+		const moduleID = writer?.____slothletInternal?.moduleID ?? null;
+		if (existing !== null) {
+			// The module the write comes from becomes the member's owner, the same answer for a write through the
+			// handed api and one through `self` (#2281): its entry is an ordinary one, so a delete leaves it and a
+			// removal takes the member back to what the module below it holds. The node the write builds keeps the
+			// writer's identity, so its code still runs as the writer. The host's and the framework's own write names
+			// no module: nothing to register, the member keeps the owner it has.
+			return moduleID === null ? null : { owner: moduleID, created: false };
+		}
+		if (writer == null) {
+			// The host creates the member: the root module's, as the members the root module loads are (#2064).
+			const owner = this.slothlet.baseModuleID ?? null;
+			return owner === null ? null : { owner, created: true };
+		}
 		// Only where the module writes by its own standing: a member created through a write grant into another module's
 		// subtree becomes part of that subtree, as what the grant lets it place there does.
-		if (this.#memberAt(parts).exists || !this.ownsPath(parts, writer)) return null;
-		const callerPath = String(writer.____slothletInternal?.apiPath ?? "");
-		const owner = callerPath ? (ownership.getCurrentOwner(callerPath)?.moduleID ?? null) : null;
-		return owner === null ? null : { owner, created: true };
+		if (this.ownsPath(parts, writer)) {
+			const callerPath = String(writer.____slothletInternal?.apiPath ?? "");
+			const owner = callerPath ? (ownership.getCurrentOwner(callerPath)?.moduleID ?? null) : null;
+			if (owner !== null) return { owner, created: true };
+		}
+		// No rule answered: the writing module owns what it wrote (#2281) — a member it created as a created member,
+		// whose entry a later delete drops and a reload keeps, and one that stood with no owner as an ordinary one. An
+		// added module does not own the root, so its write at the top of the api answers here.
+		const stands = this.#memberAt(parts).exists;
+		return moduleID === null ? null : { owner: moduleID, created: !stands };
 	}
 
 	/**
-	 * Who owns a member the host creates at `parts`: the root module, as it owns the members it loads, when nothing
-	 * owns the path yet and the member does not exist. Null for the framework's own roots, a member that exists or has an
-	 * owner, and an instance with no ownership registry.
-	 *
-	 * @param {string[]} parts - Segments of the api path written.
-	 * @returns {{owner: string, created: boolean}|null} The root module and `created: true`, or null.
+	 * Settle a placement once the write that made it stands (#2281): the owner contribution the node kept silent at
+	 * its build is emitted here, with the owner the placement's ask decided — for a member the write creates, the
+	 * writing module (or the root module for the host's) with the created source, so a later delete drops it and a
+	 * reload keeps it, and for a member the write replaces, the writing module, whose ordinary entry a delete leaves
+	 * and a removal takes the member back past. The real value rides the payload, so the metadata tag, the recorded
+	 * value and a node or Proxy alias follow the member as they do on next. A write that was refused, one that only
+	 * ran a host accessor's setter, and one a full-isolation run keeps never reach here. A member no node stands for
+	 * (a primitive, or a Proxy the module made, which no node is held for) is recorded as created.
+	 * @param {object|null} node - The node the placement built, or null.
+	 * @param {string[]} parts - Segments of the api path placed.
+	 * @param {string|null} owner - The owner the placement's ask decided.
+	 * @param {boolean} created - Whether the write created the member.
+	 * @param {*} value - The value the write placed.
+	 * @param {boolean} [announced=false] - Whether the placement announces the public event itself, leaving the
+	 *   public re-emit of this contribution out.
+	 * @returns {void}
 	 * @public
 	 *
 	 * @example
-	 * const placed = apiManager.hostWriteOwnerOf(["hostFn"]); // { owner: "base_…", created: true }
+	 * apiManager.settlePlacement(node, ["m"], "guest", true, value, true);
 	 */
-	hostWriteOwnerOf(parts) {
-		const ownership = this.slothlet.handlers.ownership;
-		const owner = this.slothlet.baseModuleID ?? null;
-		if (!ownership || owner === null || parts.length === 0 || SetMethods.has(FRAMEWORK_ROOT_SEGMENTS, parts[0])) return null;
-		if (ownership.getCurrentOwner(ArrayMethods.join(parts, ".")) !== null || this.#memberAt(parts).exists) return null;
-		return { owner, created: true };
+	settlePlacement(node, parts, owner, created, value, announced = false) {
+		if (owner == null) return;
+		const apiPath = ArrayMethods.join(parts, ".");
+		// The member the write placed stands as a node of its own when the write built one, or when the value written
+		// is a node of this very path put back (a node re-placed after a delete): the contribution comes from the
+		// node, which carries the real value. A node of another path is an alias: nothing to settle, its own owner
+		// stands (#625).
+		const own =
+			node ?? (value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(unwrapSelfView(value)) : null);
+		if (own !== null && own?.____slothletInternal?.apiPath === apiPath && own.____slothlet === this.slothlet) {
+			own.___settlePlacement(owner, created, announced);
+			// What a created object holds is created with it, as what a loaded object holds is loaded with it: the
+			// contribution's registration carries the member itself, its members are recorded here.
+			if (created && value !== null && typeof value === "object" && !Arrays.isArray(value))
+				this.#recordCreatedMembers(value, owner, apiPath, new WeakSet());
+			return;
+		}
+		// A member no node stands for (a primitive, a Proxy the module made, a value the api holds as it is) is
+		// recorded as created when the write created it; a write that replaced what stood records nothing here.
+		if (created) this.recordCreated(parts, owner, value);
 	}
 
 	/**
@@ -1806,10 +1820,12 @@ export class ApiManager extends ComponentBase {
 		const ownership = this.slothlet.handlers.ownership;
 		const apiPath = ArrayMethods.join(parts, ".");
 		if (!ownership || !this.#memberAt(parts).exists) return;
-		// A node stored at a new key is an alias of that node, which keeps its own owner: nothing new is created (#625).
+		// A node stored at a new key is an alias of that node, which keeps its own owner: nothing new is created
+		// (#625). A Proxy the module made is not an alias of anything: its creator owns it, as any object's creator
+		// does (#2281).
 		if (value !== null && (typeof value === "object" || typeof value === "function")) {
 			const stored = unwrapSelfView(value);
-			if (resolveWrapper(stored) !== null || versionDispatcherRecord(stored) !== null || util.types.isProxy(stored)) return;
+			if (resolveWrapper(stored) !== null || versionDispatcherRecord(stored) !== null) return;
 		}
 		const wrapped = value !== null && (typeof value === "object" || typeof value === "function");
 		ownership.register({
