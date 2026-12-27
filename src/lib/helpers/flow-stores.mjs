@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-23T02:18:08-08:00 (1798021088)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -87,6 +87,18 @@ export const RUN_COPY = Symbol("slothlet.runCopy");
  * @internal
  */
 export const CURRENT_COPY = Symbol("slothlet.currentCopy");
+
+/**
+ * Marks a `run()` / `scope()` store the host opened: it descends from the trusted base store and nothing of a
+ * module's seeded it (no caller, no record). The flow's promise jobs stay the host's past the callback's `await`s —
+ * each promise of the flow carries its own host-started stamp, so code picking up in the
+ * flow is told by its frames, the way the async runtime's store tells it, instead of being held to every module of
+ * the instance when the frames cannot name the flow's owner (see `runtime_jobLetGo` in `handlers/frame-placement`).
+ * A run a module opened inside it carries the module as its caller and is not marked.
+ * @type {symbol}
+ * @internal
+ */
+export const HOST_RUN_STORE = Symbol("slothlet.hostRunStore");
 
 /**
  * The key of the instance's method that makes the record of a run opened in a run that holds a fork: the new run
