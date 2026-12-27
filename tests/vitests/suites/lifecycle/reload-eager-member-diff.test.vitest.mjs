@@ -760,6 +760,29 @@ describe.each(CONFIGS)("a reload by path or id keeps what it has no reason to dr
 		}
 	});
 
+	it.each([
+		["the shared path", "h.box"],
+		["the added module's id", "B"],
+		["the base", "."]
+	])(
+		"a Map, a null, an accessor, a value and an object deleted from a shared mount stay deleted through reloads of %s",
+		async (_label, target) => {
+			const dir = put({
+				"base/h/box.mjs": 'export default { m: new Map([[1, 1]]), n: null, v: 1, o: { y: 1 }, get g() { return "g"; } };\n',
+				"B/box.mjs": "export default { b: 2 };\n"
+			});
+			await boot();
+			await api.slothlet.api.add("h", path.join(dir, "B"), { id: "B" });
+			await api.h.box;
+			for (const key of ["m", "n", "v", "o", "g"]) delete api.h.box[key];
+			for (let count = 0; count < 3; count++) {
+				await api.slothlet.api.reload(target);
+				await api.h.box;
+				expect(Object.keys(api.h.box)).toEqual(["b"]);
+			}
+		}
+	);
+
 	/**
 	 * A default export with a hidden member, a hidden accessor and a symbol-keyed one, each named by `prefix`.
 	 * @param {string} prefix - The names' prefix.

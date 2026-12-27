@@ -3653,9 +3653,13 @@ export function MaterializeLayer(Base) {
 							// the member, so the note is what the keep-gone rule reads at the next reload (#1427).
 							const runtimeBuilt = this.____slothletInternal.runtimeBuilt;
 							const freshImpl = this.____slothletInternal.impl;
+							// What stands here as the file built it is not a write: a member deleted at runtime that another module's
+							// rebuild of this node has just put back keeps its note, so it is taken off again (#1427).
+							const standing = Reflect.getOwnPropertyDescriptor(this, key);
 							if (
 								runtimeBuilt != null &&
 								MapMethods.has(runtimeBuilt, key) &&
+								!(standing !== undefined && "value" in standing && this.___builtMember(key, standing.value)) &&
 								!(
 									freshImpl !== null &&
 									(typeof freshImpl === "object" || typeof freshImpl === "function") &&
