@@ -1348,15 +1348,16 @@ const unusedTranslations = translationKeys.filter((key) => !usedErrorCodes.has(k
 console.log("\n📋 Placeholder Consistency Check:\n");
 const placeholderIssues = [];
 
-for (const error of allErrors) {
-	const translation = translations[error.messageKey];
-	if (!translation) continue;
-
-	// Extract placeholders from translation (e.g., {apiPath}, {error})
-	// `{name.N}` (one element of an array) and `{name|list}` (an array as a list) read the detail `name`.
-	const translationPlaceholders = [
+/**
+ * The placeholders a message or hint template reads (e.g., `{apiPath}`, `{error}`).
+ * `{name.N}` (one element of an array) and `{name|list}` (an array as a list) read the detail `name`.
+ * @param {string} template - The sentence the error system renders.
+ * @returns {string[]} The detail names the template interpolates, sorted.
+ */
+const placeholdersOf = (template) =>
+	[
 		...new Set(
-			(translation.match(/\{([^}]+)\}/g) || []).map((p) =>
+			(template.match(/\{([^}]+)\}/g) || []).map((p) =>
 				p
 					.slice(1, -1)
 					.replace(/\.\d+$/, "")
@@ -1364,6 +1365,12 @@ for (const error of allErrors) {
 			)
 		)
 	].sort();
+
+for (const error of allErrors) {
+	const translation = translations[error.messageKey];
+	if (!translation) continue;
+
+	const translationPlaceholders = placeholdersOf(translation);
 
 	// Extract context keys from error usage
 	// SlothletError signature: new SlothletError(code, details = {}, { cause })
@@ -1503,7 +1510,12 @@ for (const error of allErrors) {
 	const missingInUsage = translationPlaceholders.filter((p) => !usedSet.has(p) && p !== "error");
 	const validationErrorIssue = null;
 
-	const extraInUsage = usedPlaceholders.filter((p) => !translationSet.has(p));
+	// A throw that names its own hint (#1358) renders that sentence from the same details the message reads, so a
+	// placeholder only the named hint consumes is supplied by the site even though the code's shared message does
+	// not use it (the message cannot carry a variant's extras).
+	const hintPlaceholders =
+		typeof error.hintOptionKey === "string" && translations[error.hintOptionKey] ? placeholdersOf(translations[error.hintOptionKey]) : [];
+	const extraInUsage = usedPlaceholders.filter((p) => !translationSet.has(p) && !hintPlaceholders.includes(p));
 
 	// Check for forbidden placeholders (error/message come from the { cause } option, not the details)
 	const forbiddenInContext = usedPlaceholders.filter((p) => p === "error" || p === "message");
