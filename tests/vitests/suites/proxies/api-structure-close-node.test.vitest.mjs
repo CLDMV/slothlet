@@ -236,8 +236,11 @@ const CASES = [
 			api.held = { x: { y: 1 } };
 			held = api.held;
 			delete api.held;
+			// A delete retires the node and takes its members with it (#1795): a read of the reference's member answers
+			// undefined, and the node the reference names — judged by the handed record it keeps — is what is left to close.
+			expect(held.x).toBeUndefined();
 		},
-		target: () => held.x,
+		target: () => held,
 		want: CLOSED,
 		closings: SHORT
 	},
