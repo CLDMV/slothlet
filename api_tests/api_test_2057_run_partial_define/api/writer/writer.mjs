@@ -52,3 +52,16 @@ export async function define(place, name, descriptor) {
 		return error instanceof TypeError ? "TypeError" : (error?.code ?? error?.name ?? "threw");
 	}
 }
+
+/**
+ * List and clone the first element of the array at `data.fr.arr`, and report what that gave.
+ * @returns {Promise<{keys: string[], clone: object}|string>} The keys and the clone, or the code of the error it gave.
+ */
+export async function listing() {
+	const element = (await self.data).fr.arr[0];
+	try {
+		return { keys: Object.keys(element), clone: structuredClone(element) };
+	} catch (error) {
+		return error?.code ?? error?.name ?? "threw";
+	}
+}
