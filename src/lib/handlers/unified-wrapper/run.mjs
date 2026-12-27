@@ -6404,7 +6404,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {string|symbol} prop - The member.
 		 * @returns {object|Function|null|undefined} The node.
 		 */
-		const holderOf = (prop) => {
+		const memberNodeOf = (prop) => {
 			if (viewForked()) return current();
 			if (own(prop) !== undefined) return null;
 			const outer = WeakMapMethods.get(VIEW_CHANGES, real);
@@ -6419,7 +6419,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {object|undefined|null} The descriptor to keep.
 		 */
 		const withOwnHalves = (prop, shown) => {
-			const node = shown === undefined || shown === null || "value" in shown || atInstanceRoot ? null : holderOf(prop);
+			const node = shown === undefined || shown === null || "value" in shown || atInstanceRoot ? null : memberNodeOf(prop);
 			const wrapper = node === null || node === undefined ? null : nodeWrapperOf(node);
 			if (wrapper === null || Reflect.getOwnPropertyDescriptor(wrapper, prop) !== undefined) return shown;
 			const impl = wrapper.____slothletInternal.impl;
@@ -6461,6 +6461,27 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {object} full - Its complete descriptor, a value in it as the view hands it out.
 		 * @returns {void}
 		 */
+		const pinnedOnShell = (prop) => {
+			const held = Reflect.getOwnPropertyDescriptor(shell, prop);
+			return held !== undefined && !held.configurable && "value" in held && !held.writable ? held : undefined;
+		};
+		/**
+		 * A member described with the value the view's reader reads for it.
+		 * @param {string|symbol} prop - The member.
+		 * @param {object} shape - The descriptor's other fields.
+		 * @returns {object|undefined} The descriptor, or undefined when the reader may not read the member: it is not
+		 * described to that reader, as a node does not describe it.
+		 */
+		const describedAs = (prop, shape) => {
+			let value;
+			try {
+				value = readMember(prop, view);
+			} catch (error) {
+				if (error?.code === "PERMISSION_DENIED") return undefined;
+				throw error;
+			}
+			return { __proto__: null, ...shape, value };
+		};
 		const fixOnShell = (prop, full) => {
 			const { enumerable } = full;
 			Reflect.defineProperty(
@@ -7435,8 +7456,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								const node = current();
 								if (node === null || node === undefined) return undefined;
 								// A member the run fixed read-only is read as the shell holds it (proxy invariant).
-								const pinned = Reflect.getOwnPropertyDescriptor(shell, prop);
-								if (pinned !== undefined && !pinned.configurable && "value" in pinned && !pinned.writable) return pinned.value;
+								const pinned = pinnedOnShell(prop);
+								if (pinned !== undefined) return pinned.value;
 								// A run opened in this one reads this run's root as of its start on it.
 								const atOuterStart = parts.length === 0 && typeof prop === "string" ? ownRootAtOuterRead() : null;
 								const held = atOuterStart === null ? undefined : Reflect.getOwnPropertyDescriptor(atOuterStart, prop);
@@ -7507,6 +7528,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								if (typeof raw === "function" && WeakSetMethods.has(FRAMEWORK_SERIALIZERS, raw)) return viewToJSON;
 								return answer;
 							}
+							const pinned = pinnedOnShell(prop);
+							if (pinned !== undefined) return pinned.value;
 							return readMember(prop, receiver);
 						},
 						set(_t, prop, value, receiver) {
@@ -7579,7 +7602,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									: undefined;
 							if (entry !== undefined && entry.op === "define") full = entry.descriptor;
 							if (full !== undefined && !full.configurable)
-								fixOnShell(prop, "value" in full && !forked() ? { __proto__: null, ...full, value: readMember(prop, view) } : full);
+								// The shell holds the value the caller passed, which the engine compares the definition with; a definition that
+								// names none keeps the value the view reads.
+								fixOnShell(
+									prop,
+									"value" in full && !forked()
+										? { __proto__: null, ...full, value: "value" in descriptor ? descriptor.value : readMember(prop, view) }
+										: full
+								);
 							return made;
 						},
 						deleteProperty(_t, prop) {
@@ -7705,7 +7735,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									const held = Reflect.getOwnPropertyDescriptor(copy, prop);
 									if (held === undefined) return undefined;
 									if (!("value" in held)) return { __proto__: null, ...held, configurable: true };
-									return { __proto__: null, ...held, value: readMember(prop, view), configurable: true };
+									return describedAs(prop, { __proto__: null, ...held, configurable: true });
 								}
 								const entry = own(prop);
 								if (entry !== undefined) {
@@ -7717,33 +7747,25 @@ function makeRunSelf(slothlet, parentSelf, record) {
 											? readerDescriptor(slothlet, prop, entry.descriptor, false)
 											: entry.descriptor;
 										const described = { __proto__: null, ...defined, configurable: true };
-										if ("value" in described) described.value = readMember(prop, view);
-										return described;
+										return "value" in described ? describedAs(prop, described) : described;
 									}
 									// A write keeps the member's enumerable (#2057, #2146): the record carries the one the member held.
-									return {
-										__proto__: null,
-										value: readMember(prop, view),
-										writable: true,
-										enumerable: entry.enumerable ?? true,
-										configurable: true
-									};
+									return describedAs(prop, { __proto__: null, writable: true, enumerable: entry.enumerable ?? true, configurable: true });
 								}
 								if ((real === undefined || real === null) && below(prop))
-									return { __proto__: null, value: readMember(prop, view), writable: true, enumerable: true, configurable: true };
+									return describedAs(prop, { __proto__: null, writable: true, enumerable: true, configurable: true });
 								const atStart = rootMember(prop) ? rootVersion() : null;
 								if (atStart !== null) {
 									const held = Reflect.getOwnPropertyDescriptor(atStart, prop);
 									if (held === undefined) {
 										if (Objects.hasOwn(slothlet.api, prop)) return undefined;
 									} else if ("value" in held) {
-										return {
+										return describedAs(prop, {
 											__proto__: null,
-											value: readMember(prop, view),
 											writable: held.writable !== false,
 											enumerable: held.enumerable === true,
 											configurable: true
-										};
+										});
 									} else
 										return {
 											__proto__: null,
@@ -7765,21 +7787,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 										const { get, set, enumerable } = held.accessor;
 										return { __proto__: null, get, set, enumerable, configurable: true };
 									} else if (!held.live) {
-										// A member the reader may not read is not described, as the node does not describe it.
-										let read;
-										try {
-											read = readMember(prop, view);
-										} catch (error) {
-											if (error?.code === "PERMISSION_DENIED") return undefined;
-											throw error;
-										}
-										return {
-											__proto__: null,
-											value: read,
-											writable: held.writable,
-											enumerable: held.enumerable,
-											configurable: true
-										};
+										return describedAs(prop, { __proto__: null, writable: held.writable, enumerable: held.enumerable, configurable: true });
 									}
 								}
 							}
@@ -7791,7 +7799,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							if (!desc) {
 								// A namespace only the run wrote below the node (`self["ns.child"] = …`) is a member it lists, as it reads it.
 								if (!forked() && below(prop))
-									return { __proto__: null, value: readMember(prop, view), writable: true, enumerable: true, configurable: true };
+									return describedAs(prop, { __proto__: null, writable: true, enumerable: true, configurable: true });
 								return undefined;
 							}
 							// A member the node holds non-configurable is described so by the view too: the view's shell holds it fixed, the
@@ -7844,13 +7852,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								const decided = !desc.configurable && rootAccessor(prop, desc) ? readerDescriptor(slothlet, prop, desc, true) : desc;
 								return { __proto__: null, ...decided, configurable: true };
 							}
+							if (!forked()) return describedAs(prop, { __proto__: null, ...desc, configurable: true });
 							return {
 								__proto__: null,
 								...desc,
 								// An object or a function is read again, as the run's node of it: described, it may be the module's own.
-								value: !forked()
-									? readMember(prop, view)
-									: desc.value !== null && (typeof desc.value === "object" || typeof desc.value === "function")
+								value:
+									desc.value !== null && (typeof desc.value === "object" || typeof desc.value === "function")
 										? forkedHandOut(prop, Reflect.get(node, prop, node))
 										: desc.value,
 								configurable: true
@@ -8242,7 +8250,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		WeakMapMethods.set(VIEW_CHANGES, view, {
 			__proto__: null,
 			change,
-			holder: holderOf,
+			holder: memberNodeOf,
 			fixes: (prop) => {
 				const held = heldNow(prop);
 				return held !== undefined && held !== null && !held.configurable;
