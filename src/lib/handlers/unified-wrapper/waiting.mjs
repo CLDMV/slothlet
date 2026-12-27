@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T03:51:39-08:00 (1797940299)
+ *	@Last modified time: 2026-12-22T20:18:57-08:00 (1797999537)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -710,6 +710,19 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 		else Objects.setPrototypeOf(node, payload);
 		// The change is noted with the state the node was built with, read before it lands (#1132).
 		if (noted && changed(before, memberState())) noteRuntimeChange(holder, prop, before ?? undefined);
+		// A change that created the member records it as its writer's creation (#2014): it was made through a
+		// stand-in whose node had not loaded, so it lands inside the load, where the placing trap's own recording
+		// does not run. One that only changed or removed an existing member creates nothing, and a change that was
+		// never captured (one the node's own traps recorded as it was made) reaches the placing trap instead.
+		if (noted && before === null && change.writer !== undefined && (op === "set" || op === "defineProperty")) {
+			const apiManager = wrapper.____slothlet.handlers.apiManager;
+			apiManager?.recordStandInCreation?.(
+				filterList(concatLists([holder.____slothletInternal.apiPath], [String(prop)]), Boolean),
+				change.writer,
+				payload,
+				change.heldBy
+			);
+		}
 		return true;
 	}
 	if (op === "set") return Reflect.set(node, prop, payload);
@@ -2735,7 +2748,22 @@ export function WaitingLayer(Base) {
 				const writer = identity?.unresolved ? null : (identity?.currentWrapper ?? null);
 				// The flow it was made in goes with it, so a setter it runs reads that flow's context, not the loader's.
 				const flow = contextManager.snapshotFlow(instanceID);
-				return { ...change, writer, ceiling: writer ? (identity.ceiling ?? null) : null, flow, by: changeAuthor(identity) };
+				// A write that can create a member carries the node holder read now (#2014): the write lands inside
+				// whatever load the node gets, an add at the node among them, and the holder is who held it when the
+				// write was made, not who loads it.
+				let heldBy;
+				if (change.op === "set" || change.op === "defineProperty") {
+					const apiManager = wrapper.____slothlet.handlers.apiManager;
+					const at = filterList(
+						concatLists(
+							[splitText(String(wrapper.____slothletInternal.apiPath ?? ""), ".")],
+							[mapList(concatLists(change.chain ?? [], [change.prop]), String)]
+						),
+						Boolean
+					);
+					heldBy = apiManager?.nodeHolderOf ? apiManager.nodeHolderOf(at) : undefined;
+				}
+				return { ...change, writer, heldBy, ceiling: writer ? (identity.ceiling ?? null) : null, flow, by: changeAuthor(identity) };
 			}
 
 			/**

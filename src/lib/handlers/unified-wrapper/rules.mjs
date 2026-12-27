@@ -6,8 +6,8 @@
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
- *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified by: Nate Corcoran (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-27T01:27:16-08:00 (1798363636)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -741,14 +741,15 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		}
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
-		if (writer === null) return FunctionMethods.apply(trap, undefined, args);
 		// An accessor defined on the node stores no value: it is read by running its getter, which no gate checks, and
 		// nothing is created for anyone to own.
 		const stored = valueOf(args);
 		if (stored === NO_STORED_VALUE) return FunctionMethods.apply(trap, undefined, args);
 		// The node loads first, as the trap would load it, so what it already holds is known and adopted as its own.
 		if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
-		const placed = apiManager.writeOwnerOf(parts, writer);
+		// A host write creates for the root module, as one at the root does (see `rootAssign`): what it stores at a
+		// member that nothing owns yet is recorded as its creation, so a reload carries it (#2014).
+		const placed = writer === null ? apiManager.hostWriteOwnerOf(parts) : apiManager.writeOwnerOf(parts, writer);
 		if (placed === null) return FunctionMethods.apply(trap, undefined, args);
 		const priorOwner = internal.adoptOwner;
 		internal.adoptOwner = placed.owner;
@@ -758,7 +759,7 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		} finally {
 			internal.adoptOwner = priorOwner;
 		}
-		if (written && placed.created) apiManager.recordCreated(parts, placed.owner, stored);
+		if (written && placed.created) apiManager.recordCreated(parts, placed.owner, stored, placed.at, placed.held);
 		return written;
 	};
 }

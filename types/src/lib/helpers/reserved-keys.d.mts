@@ -72,7 +72,7 @@ export function isFrameworkWriteTarget(pattern: string): boolean;
 /**
  * A member's value when the member holds data, read from its descriptor; `undefined` for an accessor.
  *
- * Walks over the api tree that look for wrappers still loading (draining loads on mount and on shutdown) read
+ * Walks over the api tree that look for wrappers still loading (draining loads on mount) read
  * members this way: a getter holds no load in flight, and it is the module's own code, which runs when something
  * reads it, as that reader — never as a side effect of the framework walking the tree (#597).
  *
