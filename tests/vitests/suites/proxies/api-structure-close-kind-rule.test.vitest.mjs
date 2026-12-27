@@ -905,3 +905,59 @@ describe.each(["async", "live"])("what a lazy reload leaves closes as it did bef
 		expect(Object.isExtensible(api.cfg)).toBe(false);
 	});
 });
+
+describe.each(["eager", "lazy"])("a reference kept to what was taken off the api closes alike after a remove and a delete (%s)", (mode) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+	});
+
+	const TAKEN = {
+		"api.remove": (host) => host.slothlet.api.remove("gone"),
+		delete: (host) => delete host.gone
+	};
+	const CASES = Object.keys(TAKEN).flatMap((how) => ["the folder", "a folder below it"].map((what) => [how, what]));
+
+	const mounted = async () => {
+		api = await slothlet({ base: BASE, mode, silent: true });
+		await api.slothlet.api.add("gone", resolve(BASE, "ns"), { id: "gone" });
+		await reach(api, "gone.sub.two");
+	};
+
+	it.each(CASES)("after %s, %s freezes: nothing stands at its path", async (how, what) => {
+		await mounted();
+		const kept = what === "the folder" ? api.gone : api.gone.sub;
+		await TAKEN[how](api);
+		Object.freeze(kept);
+		expect(Object.isFrozen(kept)).toBe(true);
+	});
+
+	it.each(CASES)("after %s and a value written at the path, %s freezes: data stands there", async (how, what) => {
+		await mounted();
+		const kept = what === "the folder" ? api.gone : api.gone.sub;
+		await TAKEN[how](api);
+		api.gone = { sub: { a: 1 } };
+		Object.freeze(kept);
+		expect(Object.isFrozen(kept)).toBe(true);
+	});
+
+	it.each(CASES)("after %s and the folder added there again, %s is refused: structure stands there", async (how, what) => {
+		await mounted();
+		const kept = what === "the folder" ? api.gone : api.gone.sub;
+		await TAKEN[how](api);
+		await api.slothlet.api.add("gone", resolve(BASE, "ns"), { id: "again" });
+		await reach(api, "gone.sub.two");
+		expect(() => Object.freeze(kept)).toThrow(REFUSED);
+		expect(Object.isExtensible(kept)).toBe(true);
+	});
+
+	it("a delete below a folder leaves the folder standing, and it is still refused", async () => {
+		await mounted();
+		const kept = api.gone;
+		delete api.gone.sub;
+		expect(() => Object.freeze(kept)).toThrow(REFUSED);
+		expect(Object.isExtensible(kept)).toBe(true);
+	});
+});
