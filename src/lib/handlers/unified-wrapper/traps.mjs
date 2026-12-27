@@ -331,7 +331,7 @@ let reservedKeysOwn,
 	definitionBindsTarget,
 	isFixedReadOnly,
 	shellValue,
-	refuseFixedObjectDefinition,
+	refuseFixingDefinition,
 	syncArrayIntegrity,
 	standInMember,
 	withRestartForwarding,
@@ -1933,7 +1933,7 @@ export function TrapsLayer(Base) {
 					onImpl = methods.rules.onImpl;
 					placingTrap = methods.rules.placingTrap;
 					readAsReader = methods.read.asReader;
-					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
+					refuseFixingDefinition = methods.rules.refuseFixingDefinition;
 					shellValue = methods.rules.shellValue;
 					takeAccess = methods.rules.takeAccess;
 					beginAccess = methods.rules.beginAccess;
@@ -6144,13 +6144,7 @@ export function TrapsLayer(Base) {
 							// A framework-reserved key never reads through the node, so it stays off the wrapper's own state.
 							if (isFrameworkReservedKey(prop)) return Reflect.defineProperty(target, prop, descriptor);
 							// A member fixed in one step holding an object would be handed out as it is: refused while permissions are on.
-							if (
-								"value" in descriptor &&
-								!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
-								wrapper.___definitionFixes(target, prop, descriptor)
-							) {
-								refuseFixedObjectDefinition(wrapper.____slothlet, wrapper.____slothletInternal.apiPath, prop, descriptor.value);
-							}
+							refuseFixingDefinition(wrapper, target, prop, descriptor);
 							// An object or function defined on the node is held as a node of its own, as one assigned to it is: what is
 							// read through it is gated at its own path and a write through it is held to its owner. The module's own
 							// object keeps the value itself.

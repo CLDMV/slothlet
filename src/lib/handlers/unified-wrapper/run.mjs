@@ -166,6 +166,7 @@ let adoptDefinedAccessor,
 	assertOwnedWrite,
 	assertOwnedWriteAt,
 	refuseFixedAccessorDefinition,
+	refuseFixingDefinition,
 	enforceCallAtPath,
 	nodeWrapperOf,
 	nodeOpen,
@@ -6849,11 +6850,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const nodeFixes = onNode !== undefined && !onNode.configurable;
 			// A definition that fixes the member is checked by the node, at the root of the run's tree as at its nodes (#2057).
 			if (op === "define" && payload.configurable === false && !nodeFixes) {
+				// The node is handed the definition without its fixing, so what it would leave fixed is asked of the node's rule here,
+				// with the member as the run holds it, once the node's checks have let the write through.
+				const fixing = "value" in payload && typeof node?.___definitionFixes === "function" ? completeDefinition(payload, found()) : null;
 				return runWrite(
 					node,
 					prop,
-					(made) =>
-						sink(made.op === "define" ? { ...made, descriptor: { __proto__: null, ...made.descriptor, configurable: false } } : made),
+					(made) => {
+						if (made.op !== "define") return sink(made);
+						if (fixing !== null) refuseFixingDefinition(node, node, prop, fixing);
+						return sink({ ...made, descriptor: { __proto__: null, ...made.descriptor, configurable: false } });
+					},
 					() => Reflect.defineProperty(real, prop, { __proto__: null, ...payload, configurable: true })
 				);
 			}
@@ -8984,6 +8991,7 @@ export function RunLayer(Base) {
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
 					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
+					refuseFixingDefinition = methods.rules.refuseFixingDefinition;
 					enforceCallAtPath = methods.rules.enforceCallAtPath;
 					readOnBehalf = methods.read.onBehalf;
 					gateDecision = methods.read.gateDecision;
