@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
+ *	@Last modified time: 2026-12-27T15:39:47-08:00 (1798414787)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1192,12 +1192,15 @@ export class ApiManager extends ComponentBase {
 	 *   being checked (see {@link ApiManager#ownsPath}).
 	 * @param {object|null} [on=null] - The node the write is made on, when it answers for the paths around it: an object a run
 	 *   stored holds members the instance's api holds no node for (see `dataReadOptions`).
+	 * @param {boolean} [takesOverNode=true] - Whether the write takes the node at the path itself over (a delete or a
+	 *   replace does, a member set through one does, and a freeze does not: it lands on the view, #625), which decides
+	 *   whether an unloaded target waits for the load on the private member the file may hold beneath it (#2379).
 	 * @returns {void}
 	 * @throws {SlothletError} `PERMISSION_DENIED` when a write rule denies the write or the module would be refused a read
 	 *   of the member it changes, and `LOOSE_SET_NOT_OWNED` when the path is outside the caller's mount point.
 	 * @public
 	 */
-	assertOwnedWrite(parts, callerWrapper, inFlight = null, on = null) {
+	assertOwnedWrite(parts, callerWrapper, inFlight = null, on = null, takesOverNode = true) {
 		if (!this.frameworkProtected()) return;
 		if (callerWrapper) {
 			const callerPath = String(callerWrapper.____slothletInternal?.apiPath ?? "");
@@ -1208,10 +1211,11 @@ export class ApiManager extends ComponentBase {
 				throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(`${targetPath}:write`) });
 			}
 			// An allowing write rule grants the write, whatever the module owns — to a module that is still there.
-			if (decision === "grant" && !this.isRemovedCaller(callerWrapper)) return this.#assertWriteAccess(parts, callerWrapper, inFlight, on);
+			if (decision === "grant" && !this.isRemovedCaller(callerWrapper))
+				return this.#assertWriteAccess(parts, callerWrapper, inFlight, on, takesOverNode);
 		}
 		if (!this.ownershipEnforced() || this.ownsPath(parts, callerWrapper, inFlight)) {
-			if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight, on);
+			if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight, on, takesOverNode);
 			return;
 		}
 		// The caller has a recorded mount point (or it would own the whole tree), so it has a module; its
@@ -1221,6 +1225,34 @@ export class ApiManager extends ComponentBase {
 			path: segmentsOf(ArrayMethods.join(parts, ".")),
 			caller: callerApiPath
 		});
+	}
+
+	/**
+	 * Ask the read gate whether a write at `parts` on a node that has not loaded yet is refused, the whole question in
+	 * one call (#2379): the node the write lands on, the scan it holds — the waiting changes folded in, the file's
+	 * exports and every file's exports whose joins the scan knows of beside them — and the refusal the gate answers,
+	 * thrown for the caller. The write check asks the same question where the walk reaches the node (see
+	 * {@link #assertWriteAccess}); this is the same ask for a caller outside it.
+	 *
+	 * @param {string[]} parts - Segments of the api path being written.
+	 * @param {object} callerWrapper - The executing module's wrapper.
+	 * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight, as {@link #memberAt} takes it.
+	 * @param {boolean} [takesOverNode=true] - Whether the write takes the node itself over.
+	 * @returns {void}
+	 * @throws {SlothletError} `PERMISSION_DENIED` when the gate refuses.
+	 * @public
+	 */
+	unloadedWriteGate(parts, callerWrapper, inFlight = null, takesOverNode = true) {
+		if (!this.frameworkProtected()) return;
+		const permissionManager = this.slothlet.handlers.permissionManager;
+		if (!permissionManager.isEnabled() || parts.length === 0) return;
+		const internal = callerWrapper.____slothletInternal;
+		const callerPath = String(internal?.apiPath ?? "");
+		const targetPath = ArrayMethods.join(parts, ".");
+		const runtimeContext = this.slothlet.contextManager?.tryGetContext?.(this.slothlet.instanceID)?.context ?? null;
+		const unloaded = this.#unloadedWriteScan(parts, inFlight, internal?.filePath ?? null);
+		if (unloaded === null) return;
+		this.#refuseUnloadedWrite(targetPath, callerPath, internal?.filePath ?? null, runtimeContext, unloaded, takesOverNode);
 	}
 
 	/**
@@ -1239,11 +1271,14 @@ export class ApiManager extends ComponentBase {
 	 * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight whose content is being
 	 *   checked: what it registered already is new, not a member it takes over (see {@link ApiManager#ownsPath}).
 	 * @param {object|null} [on=null] - The node the write is made on (see {@link ApiManager#assertOwnedWrite}).
+	 * @param {boolean} [takesOverNode=true] - Whether the write takes the node at the path itself over (a delete or a
+	 *   replace does, a member set through one does, and a freeze does not: it lands on the view, #625), which decides
+	 *   whether an unloaded target waits for the load on the private member the file may hold beneath it (#2379).
 	 * @returns {void}
 	 * @throws {SlothletError} `PERMISSION_DENIED` when the module would be refused a read of the target.
 	 * @private
 	 */
-	#assertWriteAccess(parts, callerWrapper, inFlight = null, on = null) {
+	#assertWriteAccess(parts, callerWrapper, inFlight = null, on = null, takesOverNode = true) {
 		const permissionManager = this.slothlet.handlers.permissionManager;
 		if (!permissionManager.isEnabled() || parts.length === 0) return;
 		const internal = callerWrapper.____slothletInternal;
@@ -1325,8 +1360,495 @@ export class ApiManager extends ComponentBase {
 		// takeover of a member that exists, which it would refuse: one answer for every form of creating the same new
 		// member, as PERMISSIONS.md promises ("a member that does not exist yet takes over nothing").
 		check(targetPath, filePath, !held, held && typeof value !== "function");
-		// Replacing, redefining or deleting a node takes over every member it holds: each is held to its own access.
-		if (held) this.#assertMembersBeneath(targetPath, value, filePath, check, inFlight);
+		// Replacing, redefining or deleting a node takes over every member it holds: each is held to its own access. A
+		// node that has not loaded yet holds members no walk can see — a file's exports are its module's, known only
+		// once the module loads (#1248) — so the read question is asked the gate the read rules answer it with (see
+		// {@link #refuseUnloadedWrite}): the write is refused only where the gate refuses (#2379), so eager's answer
+		// stands wherever it does not depend on what the file lists — the owner grant with nothing denied beneath,
+		// allows that cover the whole folder, no rule that could apply beneath, the system off — and a write that does
+		// depend on it waits for the load, then answers as eager does. The write is refused at the write, as eager
+		// refuses it, whatever the state the node is in when the check runs. What the gate lets through is still held
+		// to what the ownership registry records beneath the node: a member written onto it at runtime takes its own
+		// refusal there, before the load included.
+		const unloaded = this.#unloadedWriteScan(parts, inFlight, callerFilePath);
+		if (unloaded !== null) {
+			this.#refuseUnloadedWrite(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode);
+			this.#assertRecordedBeneath(targetPath, check, inFlight, new Set());
+		} else if (held) {
+			// A child of the node that has not loaded yet takes the same question the target does: the walk asks it for
+			// the node itself, with the scan the node's wrapper holds and the file the privacy question reads (#2379).
+			this.#assertMembersBeneath(targetPath, value, filePath, check, inFlight, (path, childWrapper) => {
+				this.#refuseUnloadedWrite(
+					path,
+					callerPath,
+					callerFilePath,
+					runtimeContext,
+					this.#unloadedWriteScanOf(childWrapper, callerFilePath),
+					takesOverNode
+				);
+			});
+		}
+	}
+
+	/**
+	 * Which scan a write at `parts` takes over, when it takes over a node that has not loaded rather than creating a
+	 * member: the node the write lands on is one the live tree holds and has not loaded (`held`), or one the holder's
+	 * own scan lists before the load (#1248) — see {@link #unloadedEntry}. Null when the write creates a member, or
+	 * takes a loaded node over.
+	 *
+	 * @param {string[]} parts - Segments of the api path written.
+	 * @param {{moduleID: string, prior: Map<string, *>}|null} inFlight - An add in flight, as {@link #memberAt} takes it.
+	 * @param {string|null} callerFilePath - The caller's source file, for the privacy question.
+	 * @returns {object|null} The write's scan — the level, the node's own file, and what its scan says about the
+	 *   files a folder it takes over holds — or null.
+	 * @private
+	 */
+	#unloadedWriteScan(parts, inFlight, callerFilePath) {
+		const { held, value, filePath, stoppedAt } = this.#memberAt(parts, inFlight);
+		if (held) {
+			const holderWrapper = this.#holdsUnloadedNode(value) ? resolveWrapper(value) : null;
+			if (holderWrapper === null) return null;
+			return {
+				scan: this.#unloadedScanLevel(holderWrapper),
+				holderWrapper,
+				holderFilePath: holderWrapper.____slothletInternal?.filePath ?? filePath ?? null,
+				folderPrivacy: this.#folderPrivacyOfWrapper(holderWrapper, callerFilePath)
+			};
+		}
+		// The tree's raw view of a node that has not loaded is empty, so the walk may stop short of a member the
+		// node's scan lists (#2379): the scan starts at the deepest ancestor the tree holds — its own wrapper, whose
+		// scan answers for the entries beneath — and the entry walk decides from there. An ancestor that has loaded
+		// ends it: its raw view is complete, so a member it does not hold is one coming into being.
+		for (let at = Math.min(stoppedAt, parts.length - 1); at >= 1; at--) {
+			const ancestor = this.#memberAt(copyList(parts, 0, at), inFlight);
+			const wrapper = resolveWrapper(ancestor.value);
+			if (wrapper === null) continue;
+			if (!this.#isUnloadedWrapper(wrapper)) break;
+			const level = this.#unloadedEntry(wrapper, parts, at, callerFilePath);
+			if (level === false) return null;
+			return {
+				scan: level,
+				holderWrapper: null,
+				holderFilePath: ancestor.filePath ?? filePath ?? null,
+				folderPrivacy: level.folderPrivacy ?? null
+			};
+		}
+		return null;
+	}
+
+	/**
+	 * The write's scan for a node's own wrapper, as {@link #unloadedWriteScan} answers for the target: the wrapper is
+	 * the node, so the scan is its own and the file and folder scan beside it come from it.
+	 *
+	 * @param {object} wrapper - The node's wrapper.
+	 * @param {string|null} callerFilePath - The caller's source file, for the privacy question.
+	 * @returns {object} The write's scan.
+	 * @private
+	 */
+	#unloadedWriteScanOf(wrapper, callerFilePath) {
+		return {
+			scan: this.#unloadedScanLevel(wrapper),
+			holderWrapper: wrapper,
+			holderFilePath: wrapper?.____slothletInternal?.filePath ?? null,
+			folderPrivacy: this.#folderPrivacyOfWrapper(wrapper, callerFilePath)
+		};
+	}
+
+	/**
+	 * Ask the read gate whether a write on a node that has not loaded yet is refused (#2379), and throw the refusal it
+	 * answers (#2264): one place builds it, for the node the write takes over and for every member of it the member
+	 * walk reaches. A refusal the gate answers `"rules"` is the normal denial, as eager's write check throws it; one
+	 * it answers `"await"` carries the hint, and names the paths to await
+	 * ({@link PermissionManager#unloadedWriteAwaitPaths}) — after those have loaded the same write answers as eager
+	 * does.
+	 *
+	 * @param {string} targetPath - Api path of the node the write lands on.
+	 * @param {string} callerPath - Api path of the module writing.
+	 * @param {string|null} callerFilePath - The caller's source file.
+	 * @param {object|null} runtimeContext - Per-request context for condition evaluation.
+	 * @param {object} unloaded - The write's scan, as {@link #unloadedWriteScan} answers it.
+	 * @param {boolean} takesOverNode - Whether the write takes the node itself over.
+	 * @returns {void}
+	 * @throws {SlothletError} `PERMISSION_DENIED` when the gate refuses.
+	 * @private
+	 */
+	#refuseUnloadedWrite(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode) {
+		const permissionManager = this.slothlet.handlers.permissionManager;
+		const verdict = permissionManager.unloadedWriteRefuses(callerPath, targetPath, callerFilePath, runtimeContext, {
+			takesOverNode,
+			scan: unloaded.scan,
+			holderFilePath: unloaded.holderFilePath,
+			holderFolder: unloaded.folderPrivacy
+		});
+		if (verdict == null) return;
+		if (verdict === "await") {
+			throw new this.SlothletError(
+				"PERMISSION_DENIED",
+				{
+					caller: callerPath,
+					target: segmentsOf(targetPath),
+					paths: permissionManager.unloadedWriteAwaitPaths(unloaded.scan.node ?? targetPath, unloaded.scan)
+				},
+				{ hint: "HINT_PERMISSION_DENIED_UNLOADED" }
+			);
+		}
+		throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(targetPath) });
+	}
+
+	/**
+	 * Whether a wrapper stands for a node that has not loaded yet — a lazy node whose load has not finished — and was
+	 * not removed (#2379). One answer for the value a write takes over ({@link #holdsUnloadedNode}) and for an entry
+	 * of a holder's scan ({@link #unloadedEntry}): a removed node's scan answers nothing (#1539), as eager's removed
+	 * node holds none, so a member gone from the tree stops counting as an unloaded entry.
+	 *
+	 * @param {object} wrapper - The wrapper.
+	 * @returns {boolean} True when the node has not loaded and is not removed.
+	 * @private
+	 */
+	#isUnloadedWrapper(wrapper) {
+		const internal = wrapper?.____slothletInternal;
+		return internal?.mode === "lazy" && !internal.state.materialized && !internal.invalid;
+	}
+
+	/**
+	 * Whether a value the write takes over is a node that has not loaded yet, so the members beneath it are nothing the
+	 * member walk can see (#2379): a lazy node whose load has not finished. The tree holds a node's own proxy or its
+	 * raw value, never a waiting stand-in (one is handed out by a read, never stored), so the wrapper the value
+	 * resolves to is the node the write takes over. Nothing else is held against the rules here.
+	 *
+	 * @param {*} value - The value at the path written, as the live tree holds it.
+	 * @returns {boolean} True when the value is an unloaded node or a stand-in for one.
+	 * @private
+	 *
+	 * @example
+	 * this.#holdsUnloadedNode(await api.ns.deep); // false once the node has loaded
+	 */
+	#holdsUnloadedNode(value) {
+		const wrapper = resolveWrapper(value);
+		if (wrapper === null) return false;
+		return this.#isUnloadedWrapper(wrapper);
+	}
+
+	/**
+	 * Which scan a write to a member the live tree does not hold yet takes over, when it takes over a node that has
+	 * not loaded rather than creating a new member (#2379): the member's name is one the holder's own scan lists
+	 * before the load (#1248) — a file or subfolder the holder's module tree holds, at the depth the write names — so
+	 * the write takes over a node whose members are unknown, not a member of the writer's own coming into being. The
+	 * walk follows the holder's scanned folders down through the segments the member sits under, as a stand-in's
+	 * listing does (see {@link waiting.mjs}'s `standInEntry`): a file entry stops it — the file's exports, and
+	 * everything written beneath them, are its module's, unknown until the file loads (#1248) — a subfolder entry is
+	 * followed into, and the name the walk sits at when the segments end is the node the write takes over. A name the
+	 * scan does not list is a member coming into being, which takes over nothing: a creation keeps the judgment the
+	 * write check gives it ("a member that does not exist yet takes over nothing"), and a holder that has loaded (or
+	 * was removed, #1539) lists nothing — its own members are the truth, and a member gone from the tree takes
+	 * refusals from the scan no more.
+	 *
+	 * @param {*} holder - The node the write's walk stopped above, as {@link #memberAt} reached it (its `holder`, or
+	 *   its `stopNode` when the walk stopped before the last segment).
+	 * @param {string[]} parts - Segments of the api path written.
+	 * @param {number} stoppedAt - The segment the walk stopped above: the first one it did not find.
+	 * @param {string|null} [callerFilePath=null] - The caller's source file, for the privacy question a folder entry
+	 *   the write takes over asks under the folder scope.
+	 * @returns {object|false} The scan level the write takes over — `{ unknown: true, node }` for a file entry and the
+	 *   members written beneath one, the folder's `{ unknown: false, names, folders, sole, joined, node, folderPrivacy }`
+	 *   for a subfolder entry — or false when the write creates a member.
+	 * @private
+	 *
+	 * @example
+	 * this.#unloadedEntry(nsNode, ["ns", "deep"], 1); // deep's scan while ns/deep has not loaded
+	 */
+	#unloadedEntry(holder, parts, stoppedAt, callerFilePath = null) {
+		if (holder === undefined || holder === null || stoppedAt < 1 || stoppedAt >= parts.length) return false;
+		const wrapper = resolveWrapper(holder);
+		if (wrapper === null || !this.#isUnloadedWrapper(wrapper)) return false;
+		const folders = wrapper.____slothletInternal.entryFolders;
+		if (folders == null) return false;
+		let level = this.#unloadedScanLevel(wrapper);
+		for (let index = stoppedAt; index < parts.length; index++) {
+			const name = parts[index];
+			if (typeof name !== "string") return false;
+			const entryPath = ArrayMethods.join(copyList(parts, 0, index + 1), ".");
+			if (level.unknown === true) {
+				// A level whose members are unknown holds the ones code wrote onto it while it waited (see
+				// {@link #unloadedScanLevel}): a name among them is followed into, any other is one of the file's
+				// unknown exports.
+				const known = level.known;
+				const child = known != null ? MapMethods.get(known, name) : undefined;
+				if (child !== undefined && child !== null) {
+					if (index === parts.length - 1) return this.#foldWaitingWrites({ ...child, node: entryPath }, this.#waitingChangesFor(entryPath));
+					level = { ...child, node: child.node ?? entryPath };
+					continue;
+				}
+				// Everything below the level that has not loaded is decided once it does, so the path the message
+				// names is the level's own node — a member that may not exist is never named (#2379).
+				return this.#foldWaitingWrites({ unknown: true, node: level.node ?? entryPath }, this.#waitingChangesFor(entryPath));
+			}
+			// A scanned subfolder first: its entry record is the scan itself, not a wrapper, so its level is built from
+			// its own fields — the last segment returns the level the write takes over, an earlier one is followed into.
+			const entry = level.folders != null ? MapMethods.get(level.folders, name) : undefined;
+			if (entry !== undefined && entry !== null) {
+				// The members code wrote onto the entry while it waited are its members too: the changes waiting on it
+				// fold in the same way the node's own scan folds them (#2379).
+				const entryLevel = this.#foldWaitingWrites(this.#levelOfRecord(entry, entryPath), this.#waitingChangesFor(entryPath));
+				if (index === parts.length - 1) {
+					entryLevel.folderPrivacy = this.#folderPrivacyOfRecord(entry, callerFilePath);
+					return entryLevel;
+				}
+				level = entryLevel;
+				continue;
+			}
+			// A member code wrote onto the level while it waited is followed into the same way.
+			const known = level.known;
+			if (known != null && MapMethods.has(known, name)) {
+				const child = MapMethods.get(known, name);
+				if (index === parts.length - 1) return { ...child, node: entryPath };
+				level = { ...child, node: child.node ?? entryPath };
+				continue;
+			}
+			// A file entry: the last segment is the file node the write takes over, and a segment before the last is a
+			// member written through the file — the file's exports, and everything beneath them, are unknown either way.
+			if ((level.names != null && SetMethods.has(level.names, name)) || (level.sole != null && level.sole === name))
+				return this.#foldWaitingWrites({ unknown: true, node: entryPath }, this.#waitingChangesFor(entryPath));
+			// A name the scan does not list is a member coming into being, which takes over nothing — unless a file's
+			// exports join the level, in which case the name may be one of theirs (#2379): unknown either way.
+			// A name the scan does not list is a member coming into being, which takes over nothing — unless a file's
+			// exports join the level, in which case the name may be one of theirs (#2379): unknown either way, and the
+			// node the load decides is the level's own, so the message never names a member that may not exist.
+			if (level.joined === true)
+				return this.#foldWaitingWrites({ unknown: true, node: level.node ?? entryPath }, this.#waitingChangesFor(entryPath));
+			return false;
+		}
+		// Unreachable: every iteration of the walk above returns. Defensive for a caller that hands an empty path in.
+		/* v8 ignore next */
+		return false;
+	}
+
+	/**
+	 * The scan a wrapper holds for the members it will list once it loads (#1248): a folder's scanned file and
+	 * subfolder entries, with the file the folder composes as itself (`sole`), and `joined` when a file's exports
+	 * join the folder's own — a self-named or `addapi` file, or one named like the folder beside it — unknown until
+	 * it loads (#2379). The members code wrote onto the node while it waited are folded in from the waiting changes'
+	 * own record, so the read question sees them as the members they are (#2379). A file's exports are its module's,
+	 * and a wrapper that holds no scan lists nothing it can promise — both are answered as unknown, which the read
+	 * question errs on.
+	 *
+	 * @param {*} value - The node, as the tree holds it (its wrapper or the raw value).
+	 * @returns {object} The scan level: `{ unknown: true }`, or `{ unknown: false, names, folders, sole, joined, node }`.
+	 * @private
+	 */
+	#unloadedScanLevel(value) {
+		const wrapper = resolveWrapper(value);
+		const internal = wrapper?.____slothletInternal;
+		if (internal == null || internal.entryFolders == null) return { unknown: true };
+		const level = {
+			unknown: false,
+			names: internal.memberNames,
+			folders: internal.entryFolders,
+			sole: internal.soleEntry ?? null,
+			joined: internal.selfFile === true || internal.joinedFile === true,
+			node: internal.apiPath ?? null
+		};
+		// The members code wrote onto the node while it waited: the node's own record holds them, and so does the
+		// stand-in a read handed out for it — a write through the stand-in queues there, not here (#2379).
+		const changes =
+			internal.pendingChanges != null && internal.pendingChanges.length > 0
+				? internal.pendingChanges
+				: this.#waitingChangesFor(internal.apiPath ?? "");
+		return this.#foldWaitingWrites(level, changes);
+	}
+
+	/**
+	 * The scan level one entry record of a folder's scan stands for: the same shape {@link #unloadedScanLevel}
+	 * answers for a wrapper, built from the record's own fields — `joined` when a file's exports join the folder the
+	 * record names, and the node's api path with it, which the refusal's message names when the write lands beneath.
+	 *
+	 * @param {object|null} record - The entry record: `names`, `sole`, `self`, `joined` and `folders`.
+	 * @param {string|null} [node=null] - The entry's api path.
+	 * @returns {object} The scan level.
+	 * @private
+	 */
+	#levelOfRecord(record, node = null) {
+		if (record == null) return { unknown: true, node };
+		return {
+			unknown: false,
+			names: record.names,
+			folders: record.folders,
+			sole: record.sole ?? null,
+			joined: record.self === true || record.joined === true,
+			node
+		};
+	}
+
+	/**
+	 * Fold the changes waiting on a node into the scan level the read question reads (#2379): a member code wrote onto
+	 * the node while it waited is one of its members, and one it removed is gone — the waiting changes' own record is
+	 * what says so, so the question asks no second list. The level is copied; the scan the build handed the wrapper is
+	 * not touched.
+	 *
+	 * @param {object} level - The scan level to fold into.
+	 * @param {Array<object>|null} pendingChanges - The changes waiting on the node, as its wrapper queues them.
+	 * @returns {object} The level with the waiting changes folded in.
+	 * @private
+	 */
+	#foldWaitingWrites(level, pendingChanges) {
+		if (pendingChanges == null || pendingChanges.length === 0) return level;
+		let folded = level;
+		for (let at = 0; at < pendingChanges.length; at++) {
+			const change = pendingChanges[at];
+			if (change == null || typeof change.prop !== "string") continue;
+			folded = this.#foldWaitingChange(folded, change.chain ?? [], change.prop, change.op === "deleteProperty");
+		}
+		return folded;
+	}
+
+	/**
+	 * Fold one waiting change into one scan level: the change's chain walks down the levels the scan already knows
+	 * (a subfolder entry, or a member code wrote there), and the member it names is added to the level it lands on,
+	 * or taken off it when the change removes one.
+	 *
+	 * @param {object} level - The scan level to fold into.
+	 * @param {Array<string>} chain - The member's path below the node, as the change queued it.
+	 * @param {string} prop - The member the change names.
+	 * @param {boolean} removed - Whether the change removes the member.
+	 * @returns {object} The level with the change folded in.
+	 * @private
+	 */
+	#foldWaitingChange(level, chain, prop, removed) {
+		if (chain.length > 0) {
+			const name = chain[0];
+			const rest = copyList(chain, 1);
+			if (level.unknown === true) {
+				const known = mapFrom(level.known ?? []);
+				const child = MapMethods.get(known, name) ?? { unknown: true, node: null };
+				MapMethods.set(known, name, this.#foldWaitingChange(child, rest, prop, removed));
+				return { unknown: true, known, node: level.node ?? null };
+			}
+			const folders = mapFrom(level.folders ?? []);
+			const known = mapFrom(level.known ?? []);
+			if (MapMethods.has(folders, name)) {
+				const child = this.#levelOfRecord(MapMethods.get(folders, name), null);
+				MapMethods.set(folders, name, this.#foldWaitingChange(child, rest, prop, removed));
+			} else {
+				const child = MapMethods.get(known, name) ?? { unknown: true, node: null };
+				MapMethods.set(known, name, this.#foldWaitingChange(child, rest, prop, removed));
+			}
+			return { ...level, folders, known };
+		}
+		if (level.unknown === true) {
+			const known = mapFrom(level.known ?? []);
+			if (removed) MapMethods.delete(known, prop);
+			else MapMethods.set(known, prop, MapMethods.get(known, prop) ?? { unknown: true, node: null });
+			return { unknown: true, known, node: level.node ?? null };
+		}
+		const names = setFrom(level.names ?? []);
+		const folders = mapFrom(level.folders ?? []);
+		const known = mapFrom(level.known ?? []);
+		if (removed) {
+			SetMethods.delete(names, prop);
+			MapMethods.delete(folders, prop);
+			MapMethods.delete(known, prop);
+		} else if (!MapMethods.has(folders, prop)) {
+			MapMethods.set(known, prop, MapMethods.get(known, prop) ?? { unknown: true, node: null });
+		}
+		return { ...level, names, folders, known };
+	}
+
+	/**
+	 * The changes waiting on the node at an api path, from the stand-ins the reads handed out: a write through a
+	 * stand-in of a node that has not loaded queues there, and the read question reads the node's members from the
+	 * same record (#2379). Null when nothing waits on the node.
+	 *
+	 * @param {string} apiPath - The node's api path.
+	 * @returns {Array<object>|null} The waiting changes, or null.
+	 * @private
+	 */
+	#waitingChangesFor(apiPath) {
+		return unifiedWrapperOwn.waitingChangesAt(this.slothlet, apiPath);
+	}
+
+	/**
+	 * What a folder node's own scan says about the files its tree holds, for the privacy question a takeover of it
+	 * asks under the folder scope (#2379): whether the tree lists any file at all, and whether every file it lists
+	 * sits in the caller's own folder. A file in another folder may hold a private member of that folder, which the
+	 * takeover would take over unseen, so the question waits for the load unless nothing of the kind can be there.
+	 *
+	 * @param {object} wrapper - The node's wrapper.
+	 * @param {string|null} callerFilePath - The caller's source file.
+	 * @returns {object|null} `{ any, onlyCaller }`, or null when the node holds no folder scan.
+	 * @private
+	 */
+	#folderPrivacyOfWrapper(wrapper, callerFilePath) {
+		const internal = wrapper?.____slothletInternal;
+		if (internal == null || internal.entryFolders == null) return null;
+		const dir = internal.filePath ?? null;
+		const files = [];
+		if (internal.memberNames != null) {
+			for (const name of setValues(internal.memberNames)) {
+				if (MapMethods.has(internal.entryFolders, name)) continue;
+				listPush(files, name);
+			}
+		}
+		if (internal.soleEntry != null) listPush(files, internal.soleEntry);
+		const beside = internal.selfFile === true || internal.joinedFile === true;
+		return this.#folderPrivacyOfScan(files, internal.entryFolders, dir, beside, callerFilePath);
+	}
+
+	/**
+	 * What one entry record of a folder's scan says about the files the folder it names holds, for the privacy
+	 * question a takeover of it asks under the folder scope (#2379) — the same answer {@link #folderPrivacyOfWrapper}
+	 * gives for a wrapper, built from the record's own fields. The record's directory comes with the scan; a record
+	 * the scan was handed without one answers a tree whose files may sit outside the caller's own folder.
+	 *
+	 * @param {object} record - The entry record: `names`, `sole`, `self`, `joined`, `folders` and `path`.
+	 * @param {string|null} callerFilePath - The caller's source file.
+	 * @returns {object} `{ any, onlyCaller }`.
+	 * @private
+	 */
+	#folderPrivacyOfRecord(record, callerFilePath) {
+		if (record == null) return { any: true, onlyCaller: false };
+		const dir = record.path ?? null;
+		const files = [];
+		if (record.names != null) {
+			for (const recordName of setValues(record.names)) {
+				if (record.folders != null && MapMethods.has(record.folders, recordName)) continue;
+				listPush(files, recordName);
+			}
+		}
+		if (record.sole != null) listPush(files, record.sole);
+		const beside = record.self === true || record.joined === true;
+		return this.#folderPrivacyOfScan(files, record.folders, dir, beside, callerFilePath);
+	}
+
+	/**
+	 * The privacy answer for one folder's own scan: the files the folder itself holds, the files its tree holds, and
+	 * the folders they sit in. A folder's own files sit in the folder's directory; a file beside it (the folder's own
+	 * module, or one whose exports join it) sits in the folder's parent; a subfolder's files sit in that subfolder's
+	 * own directory, which its record carries.
+	 *
+	 * @param {string[]} files - The file names the folder itself holds.
+	 * @param {Map<string, object>|null} folders - The folder's own subfolder records.
+	 * @param {string|null} dir - The directory the folder's own files sit in.
+	 * @param {boolean} beside - Whether a file's exports join the folder from beside it.
+	 * @param {string|null} callerFilePath - The caller's source file.
+	 * @returns {object} `{ any, onlyCaller }`.
+	 * @private
+	 */
+	#folderPrivacyOfScan(files, folders, dir, beside, callerFilePath) {
+		const callerDir = callerFilePath != null ? fileParts(callerFilePath).dir : null;
+		const besideDir = dir != null ? fileParts(dir).dir : null;
+		let any = files.length > 0 || beside === true;
+		// A file the caller's own folder cannot see into is one the question may turn on; a file whose folder is
+		// unknown may sit anywhere, so it counts against the caller's own too.
+		let onlyCaller =
+			(files.length === 0 || (dir != null && dir === callerDir)) && (!beside || (besideDir != null && besideDir === callerDir));
+		if (folders != null) {
+			for (const record of mapValues(folders)) {
+				const child = this.#folderPrivacyOfRecord(record, callerFilePath);
+				any = any || child.any;
+				onlyCaller = onlyCaller && child.onlyCaller;
+			}
+		}
+		return { any, onlyCaller };
 	}
 
 	/**
@@ -1345,11 +1867,15 @@ export class ApiManager extends ComponentBase {
 	 *   it is new, and whether it is data (held to the read rules only while read gating is on).
 	 * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight: what it registered for
 	 *   itself is new, not a member the write takes over (see {@link ApiManager#ownsPath}).
+	 * @param {function(string, object): void} [refuseUnloaded=null] - Refuses a node of the walk that has not loaded
+	 *   yet, by its api path and its wrapper: the walk cannot see its members, so the change takes them over without
+	 *   seeing them (#2379). The write check hands one that asks the read gate the same question the target is asked,
+	 *   with the scan the wrapper holds and the file the privacy question reads.
 	 * @returns {void}
 	 * @throws {SlothletError} `PERMISSION_DENIED` for the first member the module would be refused.
 	 * @private
 	 */
-	#assertMembersBeneath(targetPath, node, filePath, check, inFlight = null) {
+	#assertMembersBeneath(targetPath, node, filePath, check, inFlight = null, refuseUnloaded = null) {
 		if (node === null || (typeof node !== "object" && typeof node !== "function")) return;
 		if (typeof node !== "function") {
 			const nodeWrapper = resolveWrapper(node);
@@ -1378,6 +1904,15 @@ export class ApiManager extends ComponentBase {
 			const holder = raw ?? current;
 			if (WeakSetMethods.has(visited, holder)) return;
 			WeakSetMethods.add(visited, holder);
+			// A node that has not loaded yet holds members no walk can see, and the change takes every one of them over:
+			// the unloaded question the write check asks for its target is asked for the node itself (#2379). The walk
+			// returns: nothing of the node is visible to walk, and the gate decides from the rules alone. A name a node
+			// that HAS loaded scans but does not hold is a member gone from the tree (#1539) — the scan stands in for a
+			// load that can never happen, and it takes over nothing.
+			if (raw !== null && refuseUnloaded !== null && this.#isUnloadedWrapper(raw)) {
+				refuseUnloaded(path, raw);
+				return;
+			}
 			if (raw) currentFile = raw.____slothletInternal.filePath ?? currentFile;
 			const holders = raw ? [raw, raw.____slothletInternal.impl] : [current];
 			const isFunction = typeof current === "function";
@@ -1428,6 +1963,26 @@ export class ApiManager extends ComponentBase {
 			}
 		};
 		walk(targetPath, node, filePath);
+		this.#assertRecordedBeneath(targetPath, check, inFlight, seen);
+	}
+
+	/**
+	 * Hold a write to the access of every function or data value the ownership registry records beneath the path: the
+	 * members the walk cannot see — a node that has not loaded yet holds members no walk can see (#2379), and a
+	 * member written onto one at runtime is nowhere its scan lists — take their refusal from what the registry
+	 * recorded, before the load included. A member the walk already checked is not checked twice.
+	 *
+	 * @param {string} targetPath - The node's api path.
+	 * @param {function(string, ?string, boolean=, boolean=): void} check - Refuses one member, by its path, source file, whether
+	 *   it is new, and whether it is data (held to the read rules only while read gating is on).
+	 * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight: what it registered for
+	 *   itself is new, not a member the write takes over (see {@link ApiManager#ownsPath}).
+	 * @param {Set<string>} seen - The paths the walk checked already.
+	 * @returns {void}
+	 * @throws {SlothletError} `PERMISSION_DENIED` for the first recorded member the module would be refused.
+	 * @private
+	 */
+	#assertRecordedBeneath(targetPath, check, inFlight = null, seen) {
 		const ownership = this.slothlet.handlers.ownership;
 		if (!ownership?.pathToModule) return;
 		const prefix = `${targetPath}.`;
@@ -1678,11 +2233,15 @@ export class ApiManager extends ComponentBase {
 		let filePath = null;
 		let exists = true;
 		let holder;
+		let stoppedAt = parts.length;
+		let stopNode;
 		for (let index = 0; index < parts.length; index++) {
 			const { found, value, accessor } = this.#rawMember(node, parts[index]);
 			if (accessor) return { exists: true, held: true, accessor: index === parts.length - 1, filePath, value: undefined, inherited: false };
 			if (!found) {
 				exists = false;
+				stoppedAt = index;
+				stopNode = node;
 				if (index === parts.length - 1 && index > 0) {
 					const raw = resolveWrapper(node);
 					const holder = raw ? raw.____slothletInternal.impl : node;
@@ -1718,7 +2277,17 @@ export class ApiManager extends ComponentBase {
 		// Whether the live tree holds the member, apart from the registry: a member only the registry records is one
 		// coming into being — the write that creates it stores its node after the registry already knows it — and is
 		// judged as a creation, not a takeover, by the write check that asks (see {@link #assertWriteAccess}) (#1631).
-		return { exists, held: reached, accessor: false, filePath, value: reached ? node : undefined, inherited: false, holder };
+		return {
+			exists,
+			held: reached,
+			accessor: false,
+			filePath,
+			value: reached ? node : undefined,
+			inherited: false,
+			holder,
+			stoppedAt,
+			stopNode
+		};
 	}
 
 	/**
@@ -8599,7 +9168,8 @@ export class ApiManager extends ComponentBase {
 						freshWrapper.____slothletInternal.memberNames,
 						freshWrapper.____slothletInternal.entryFolders,
 						freshWrapper.____slothletInternal.soleEntry,
-						freshWrapper.____slothletInternal.selfFile
+						freshWrapper.____slothletInternal.selfFile,
+						freshWrapper.____slothletInternal.joinedFile
 					);
 					// The shadowed member now loads through the rebuilt folder's loader, so the rebuilt folder is
 					// dropped. Invalidate it, as the root reload path does: it stops counting toward the
@@ -8956,7 +9526,8 @@ export class ApiManager extends ComponentBase {
 							freshWrapper.____slothletInternal.memberNames,
 							freshWrapper.____slothletInternal.entryFolders,
 							freshWrapper.____slothletInternal.soleEntry,
-							freshWrapper.____slothletInternal.selfFile
+							freshWrapper.____slothletInternal.selfFile,
+							freshWrapper.____slothletInternal.joinedFile
 						);
 						// The existing wrapper now loads through the fresh shell's loader, so the fresh shell is
 						// dropped. Invalidate it: a load it already started then never applies, and its result's

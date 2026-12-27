@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-27T14:43:03-08:00 (1798411383)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -865,12 +865,16 @@ function enforceUnloadedCall(wrapper, targetPath, args) {
  * @param {{store: object|null|undefined, identity: object}|null} [by=null] - The module making the change, when the
  *   same synchronous call has resolved it already; `null` to resolve it here.
  * @param {object|null} [on=null] - The node the change is made on, when it answers for the paths around it (see `dataReadOptions`).
+ * @param {boolean} [takesOverNode=true] - Whether the change takes the node at the path itself over (a delete or a
+ *   replace does, and a member set through one does), which decides whether an unloaded target waits for the load on
+ *   the private member the file may hold beneath it (#2379). The stand-in freeze's own ask takes none over — it lands
+ *   on the view (#625) — and the node's own traps answer the takeover when the freeze reaches them.
  * @returns {void}
  * @throws {SlothletError} `LOOSE_SET_NOT_OWNED`, `LOOSE_SET_UNATTRIBUTED`, or `PERMISSION_DENIED`, as
  *   {@link assertOwnedWrite}.
  * @private
  */
-function assertOwnedWriteAt(wrapper, parts, by = null, on = null) {
+function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode = true) {
 	const slothlet = wrapper.____slothlet;
 	if (!slothlet.handlers.apiManager.writeChecked(parts)) return;
 	// The executing call's identity, never the store's own caller field: under the live runtime that field
@@ -891,7 +895,7 @@ function assertOwnedWriteAt(wrapper, parts, by = null, on = null) {
 	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597).
 	for (let ofIndex = 0, ofList = concatLists([caller], identityCeilings(identity)); ofIndex < ofList.length; ofIndex++) {
 		const writer = ofList[ofIndex];
-		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on);
+		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on, takesOverNode);
 	}
 	// A function another module handed over to run, which runs none of that module's code (a bound built-in), makes the
 	// write for that module too, which has to be allowed it.

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T05:44:54+00:00 (1798091094)
+ *	@Last modified time: 2026-12-27T14:43:04-08:00 (1798411384)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -975,10 +975,10 @@ export function WaitingLayer(Base) {
 				// loaded node applies, then made on the node through its own traps — at once when it has loaded, and as it loads,
 				// as whoever made it, when it has not (see replayStandInChanges).
 				const nodePath = () => standInPath(wrapper, propChain);
-				const assertChange = (prop) => {
+				const assertChange = (prop, takesOverNode = true) => {
 					const parts = filterList(splitText(nodePath(), "."), Boolean);
 					if (typeof prop === "string") listPush(parts, prop);
-					assertOwnedWriteAt(wrapper, parts);
+					assertOwnedWriteAt(wrapper, parts, null, takesOverNode);
 				};
 				// What the code reading now (its module, or the host) last did to `prop` through a stand-in for this node while it
 				// has not loaded: the member it assigned or defined, as a descriptor, or that it deleted — the last change it made
@@ -1274,7 +1274,11 @@ export function WaitingLayer(Base) {
 						return changeThroughStandIn("setPrototypeOf", null, proto);
 					},
 					preventExtensions(target) {
-						assertChange(null);
+						// The stand-in's own ask: a freeze through it lands on the view that hands the members out (#625,
+						// #672), so it takes no node over here — no private member waits for the load on this ask. The
+						// node's own traps answer the takeover when the freeze reaches them: there it waits for the load,
+						// as eager refuses a takeover that reaches one (#2379).
+						assertChange(null, false);
 						// Freeze, seal, and preventExtensions all reach a proxy as this one operation, then define its members. The
 						// stand-in is closed as the engine closes it, and the node is closed the same way after the changes made
 						// before it: what the stand-in's target reads as once the operation is done (see lockAsStandIn).
