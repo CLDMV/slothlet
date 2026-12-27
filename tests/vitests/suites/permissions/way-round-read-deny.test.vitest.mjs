@@ -1162,3 +1162,53 @@ describe.each(MODES)("a ring and a frozen object read through the way round ($mo
 		expect(await api.reader.get("b.fz.child.kid.secret")).toBe("s");
 	});
 });
+
+describe.each(MODES)("reads through the way round once read gating is switched ($mode, $runtime)", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.shutdown?.();
+		api = null;
+	});
+
+	/**
+	 * Boot the rules fixture with its folders loaded, with a deny through the member and one through the frozen member.
+	 * @param {boolean} gated - Whether reads are gated.
+	 * @returns {Promise<void>} Resolves once booted.
+	 */
+	async function start(gated) {
+		const rules = ["small.self.f1:read", "fz.self.child.kid.secret:read"].map((target) => ({
+			caller: "reader.**",
+			target: `things.b.${target}`,
+			effect: "deny"
+		}));
+		api = await slothlet({
+			base: resolve("api_tests/api_test_2180_way_round_rules/api"),
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", gating: { read: gated }, rules }
+		});
+		await api.things;
+		await api.things.b;
+		await api.reader;
+	}
+
+	it("leaves the object itself and its frozen member once read gating is switched off", async () => {
+		await start(true);
+		expect(await api.reader.same("b.small.self", "b.small")).toBe(false);
+		expect(await api.reader.get("b.fz.self.child.kid.secret")).toBe(D);
+		api.slothlet.permissions.control.gating.read(false);
+		expect(await api.reader.same("b.small.self", "b.small")).toBe(true);
+		expect(await api.reader.get("b.fz.self.child.kid.secret")).toBe("s");
+	});
+
+	it("refuses through the member and the frozen member once read gating is switched on", async () => {
+		await start(false);
+		expect(await api.reader.get("b.small.self.f1")).toBe(1);
+		expect(await api.reader.get("b.fz.self.child.kid.secret")).toBe("s");
+		api.slothlet.permissions.control.gating.read(true);
+		expect(await api.reader.get("b.small.self.f1")).toBe(D);
+		expect(await api.reader.get("b.fz.self.child.kid.secret")).toBe(D);
+	});
+});
