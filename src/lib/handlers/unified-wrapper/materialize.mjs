@@ -116,6 +116,8 @@ let trustedRootOwn,
 	isPosition,
 	withRestartForwarding,
 	forwardHandlerTo,
+	enforceRead,
+	assertOwnedWrite,
 	defineProxyInspect,
 	UnifiedWrapper,
 	isClassInstance,
@@ -237,6 +239,91 @@ function adoptAccessor(wrapper, { get, set }) {
  * @private
  */
 const ADOPTIONS = new WeakMap();
+
+/**
+ * The checking halves a node's descriptions hand out, by the adopted half each checks and the member's key (#1470).
+ * One checking half per adopted half and member, so a member the invariants bind a description to (a
+ * non-configurable accessor's) names the same half on every description, to every reader, and the host's description
+ * names it too.
+ * @type {WeakMap<Function, Map<PropertyKey, Function>>}
+ * @private
+ */
+const CHECKED_ACCESSOR_GETS = new WeakMap();
+
+/**
+ * The checking setters a node's descriptions hand out, by the adopted half each checks and the member's key (see
+ * {@link CHECKED_ACCESSOR_GETS}).
+ * @type {WeakMap<Function, Map<PropertyKey, Function>>}
+ * @private
+ */
+const CHECKED_ACCESSOR_SETS = new WeakMap();
+
+/**
+ * The half of a member accessor a node's description hands out, which decides at its call (#1470): the getter's
+ * answer is the member read, held to the member's read rule for whoever ran the half, and the setter holds whoever
+ * runs it to the member's write rule before it runs — the same decisions the read and the assignment through the node
+ * are held to. The module's own half runs as the module the node belongs to (see {@link adoptAccessor}), and the
+ * member's rule is decided for who ran the half, so a half an allowed reader keeps refuses a reader the rules refuse
+ * and answers the host, as a read or an assignment each of them makes does.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {Function} adopted - The adopted half (see {@link adoptAccessor}).
+ * @param {"get"|"set"} kind - Which half it is.
+ * @param {string|symbol} prop - The member's key.
+ * @returns {Function} The half a description hands out.
+ * @private
+ *
+ * @example
+ * checkedAccessorHalf(wrapper, adopted.get, "get", "total");
+ */
+function checkedAccessorHalf(wrapper, adopted, kind, prop) {
+	const table = kind === "get" ? CHECKED_ACCESSOR_GETS : CHECKED_ACCESSOR_SETS;
+	let byProp = WeakMapMethods.get(table, adopted);
+	if (byProp === undefined) WeakMapMethods.set(table, adopted, (byProp = new Map()));
+	let checked = MapMethods.get(byProp, prop);
+	if (checked !== undefined) return checked;
+	checked =
+		kind === "get"
+			? function () {
+					const answer = Reflect.apply(adopted, this, arguments);
+					// What the getter answered is the member read: held to the member's read rule for whoever ran the
+					// half (#1470), as a read of the member through the node is.
+					enforceRead(wrapper, prop, answer);
+					return answer;
+				}
+			: function (value) {
+					// The write the half stands for is held to the member's write rule for whoever ran it (#1470), as an
+					// assignment to the member through the node is.
+					assertOwnedWrite(wrapper, prop);
+					return Reflect.apply(adopted, this, [value]);
+				};
+	MapMethods.set(byProp, prop, checked);
+	return checked;
+}
+
+/**
+ * An accessor's description as a node hands it out (#1470): each half the description holds is one that decides at
+ * its call (see {@link checkedAccessorHalf}), so a half a module takes from a description checks who runs it, and a
+ * reader the member's rules refuse is refused at the call of what it is handed. A data descriptor, a member the
+ * permission system holds no rules for, and an accessor the wrapper holds no half of, are returned as they are.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member's key.
+ * @param {PropertyDescriptor|undefined} descriptor - The description the node reports.
+ * @returns {PropertyDescriptor|undefined} The description to hand out.
+ * @private
+ *
+ * @example
+ * checkedAccessorHalves(wrapper, "total", described);
+ */
+function checkedAccessorHalves(wrapper, prop, descriptor) {
+	if (!descriptor || (typeof descriptor.get !== "function" && typeof descriptor.set !== "function")) return descriptor;
+	const pm = wrapper.____slothlet.handlers?.permissionManager;
+	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return descriptor;
+	const adopted = adoptAccessor(wrapper, descriptor);
+	const out = { __proto__: null, ...descriptor };
+	if (typeof descriptor.get === "function") out.get = checkedAccessorHalf(wrapper, adopted.get, "get", prop);
+	if (typeof descriptor.set === "function") out.set = checkedAccessorHalf(wrapper, adopted.set, "set", prop);
+	return out;
+}
 
 /**
  * A module's Proxy export as its node holds it (#597): its stand-in — under the layer the build laid over it, when it
@@ -942,7 +1029,14 @@ export function MaterializeLayer(Base) {
 	return Base.layer(
 		class Materialize extends Base {
 			static {
-				Base.define("materialize", { defineAdoptedAccessor, adoptAccessor, adoptArrayIntegrity, syncArrayIntegrity, checkpointLoaded });
+				Base.define("materialize", {
+					defineAdoptedAccessor,
+					adoptAccessor,
+					checkedAccessorHalves,
+					adoptArrayIntegrity,
+					syncArrayIntegrity,
+					checkpointLoaded
+				});
 				Base.define("impl", { toAdopt: implToAdopt });
 				Base.linkLayer(this, (methods, registered) => {
 					noteInstanceSource = methods.rules.noteInstanceSource;
@@ -968,6 +1062,8 @@ export function MaterializeLayer(Base) {
 					registerModuleObject = methods.module.registerModuleObject;
 					originalAccessor = methods.nodes.originalAccessor;
 					forwardHandlerTo = methods.rules.forwardHandlerTo;
+					enforceRead = methods.rules.enforceRead;
+					assertOwnedWrite = methods.rules.assertOwnedWrite;
 					frameworkWrite = methods.framework.write;
 					registerLeafFunction = methods.rules.registerLeafFunction;
 					withRestartForwarding = methods.rules.withRestartForwarding;
