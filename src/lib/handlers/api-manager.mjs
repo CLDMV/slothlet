@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
+ *	@Last modified time: 2026-12-27T14:52:46-08:00 (1798411966)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -98,6 +98,8 @@ import {
 	Symbol,
 	WeakMap,
 	WeakMapMethods,
+	WeakRef,
+	WeakRefMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
@@ -116,6 +118,7 @@ const {
 	nodeBehind,
 	settleStandInChanges,
 	queuedTakes,
+	nodeAtPath,
 	frameworkWrite,
 	selfModuleCeilings,
 	selfModuleReader,
@@ -2495,7 +2498,8 @@ export class ApiManager extends ComponentBase {
 	 *
 	 * @param {object} wrapper - The deleted node's wrapper.
 	 * @param {string} atPath - The api path the member was deleted from.
-	 * @returns {boolean} Whether the node was retired (false for an alias).
+	 * @returns {boolean} Whether the node was retired (false for an alias). A value written by code is retired with no
+	 *   record: taking it off takes nothing of what the module put at the path.
 	 * @internal
 	 *
 	 * @example
@@ -2508,7 +2512,7 @@ export class ApiManager extends ComponentBase {
 		const owner = this.slothlet.handlers.ownership?.getCurrentOwner(atPath)?.moduleID;
 		if (owner !== undefined) this.slothlet.handlers.routineManager?.pruneSubtree?.(atPath, owner);
 		// As the removal retires it, first: the members under it are still on it, so they are marked with it.
-		this.#retireTaken(wrapper, atPath);
+		this.#retireTaken(wrapper, wrapper.____slothletInternal.userAssigned === true ? null : atPath);
 		// Then what a delete has always let go of: its file references, its lazy count and the changes queued for it.
 		wrapper.___invalidate();
 		return true;
@@ -2628,21 +2632,44 @@ export class ApiManager extends ComponentBase {
 	 * The one record `api.remove()` and a delete by code make, once they take the member off. A build replays removals
 	 * already recorded on the tree it copies or rebuilds, so it records none.
 	 * @param {string} apiPath - The removed path.
+	 * @param {number} [queuedAs] - The number a delete took when it was queued (see {@link ApiManager#queuedTaking}),
+	 *   which it is recorded under whoever carries it out, a build included.
 	 * @returns {void}
 	 * @private
 	 */
-	#recordRemoval(apiPath) {
-		if (this.slothlet[IN_BUILD]() === true) return;
+	#recordRemoval(apiPath, queuedAs) {
+		if (queuedAs === undefined && this.slothlet[IN_BUILD]() === true) return;
 		const removals = this.slothlet._removals;
 		const seqs = MapMethods.get(removals, apiPath) ?? [];
-		listPush(seqs, ++this.slothlet._removalSeq);
+		// The count moves with every record, a queued delete's included, so what nodes keep of the record is asked anew.
+		const seq = ++this.slothlet._removalSeq;
+		listPush(seqs, queuedAs ?? seq);
 		MapMethods.set(removals, apiPath, seqs);
 	}
 
 	/**
+	 * Record what the deletes among changes leaving a node's queue unmade take, where what takes them off the queue
+	 * carries their delete out all the same: a write of the member landing over it, or a reload putting another node in
+	 * the node's place.
+	 * @param {Array<object>} changes - The changes leaving the queue.
+	 * @returns {void}
+	 * @internal
+	 *
+	 * @example
+	 * apiManager.recordQueuedTakes(dropped);
+	 */
+	recordQueuedTakes(changes) {
+		for (let index = 0; index < changes.length; index++) {
+			const taken = changes[index].taken;
+			if (taken) this.#recordRemoval(taken.path, taken.seq);
+		}
+	}
+
+	/**
 	 * What a delete by code takes while it waits for its node to load: the path, numbered in the order of the removals.
-	 * It stays with the queued change, and counts for as long as that is queued (see {@link ApiManager#removedSince}), so
-	 * a change that is dropped, refused or replaced leaves nothing behind.
+	 * It stays with the queued change, and counts for as long as that is queued (see {@link ApiManager#removedSince}). A
+	 * change dropped with a failed load or refused by its member leaves nothing behind; one carried out by a write over it
+	 * or by a reload is recorded (see {@link ApiManager#recordQueuedTakes}).
 	 * @param {string} apiPath - The path the delete names.
 	 * @returns {{path: string, seq: number}} What it takes.
 	 * @public
@@ -2668,7 +2695,99 @@ export class ApiManager extends ComponentBase {
 	 */
 	tookPath(wrapper) {
 		const internal = wrapper.____slothletInternal;
-		return internal.repointed === true && this.removedSince(internal.apiPath, internal.repointedSeq);
+		if (internal.repointed !== true) return false;
+		const slothlet = this.slothlet;
+		// Asked on every call of code of the node's file, so what the record of removals says of the node is kept on it
+		// until another removal is made or queued. Which of them the calling code reads is asked each time.
+		// A run's own tree has its own record of removals.
+		if (internal.takenAsked !== slothlet._removalSeq || internal.takenOf !== slothlet._removals) {
+			internal.takenFirst = this.#firstRemoval(internal.apiPath, internal.repointedSeq);
+			internal.takenAsked = slothlet._removalSeq;
+			internal.takenOf = slothlet._removals;
+		}
+		if (internal.takenFirst !== undefined && internal.takenFirst <= slothlet._removalHorizon()) return true;
+		// A delete still waiting for its node to load counts too.
+		const queued = queuedTakes(slothlet);
+		if (queued.length === 0) return false;
+		const horizon = slothlet._removalHorizon();
+		const path = String(internal.apiPath ?? "");
+		return ArrayMethods.some(
+			queued,
+			(take) =>
+				take.seq > internal.repointedSeq && take.seq <= horizon && (path === take.path || StringMethods.startsWith(path, `${take.path}.`))
+		);
+	}
+
+	/**
+	 * The number of the first removal made after the one numbered `since` of a path, or of one above it.
+	 * @param {string} apiPath - The path.
+	 * @param {number} since - The last removal not asked about.
+	 * @returns {number|undefined} The number, or undefined when none was made.
+	 * @private
+	 */
+	#firstRemoval(apiPath, since) {
+		const removals = this.slothlet._removals;
+		let first;
+		if (MapMethods.size(removals) === 0) return first;
+		const segments = splitText(String(apiPath ?? ""), ".");
+		for (let length = 1; length <= segments.length; length++) {
+			const seqs = MapMethods.get(removals, ArrayMethods.join(copyList(segments, 0, length), "."));
+			for (let index = 0; seqs !== undefined && index < seqs.length; index++)
+				if (seqs[index] > since && (first === undefined || seqs[index] < first)) first = seqs[index];
+		}
+		return first;
+	}
+
+	/**
+	 * Whether one of `candidates` stands in for `taken` (see {@link ApiManager#standsInFor}). The one found is kept on the
+	 * taken node, and answers again while it is still on the tree and no removal has been made or queued since.
+	 * @param {object} taken - The wrapper of the node a removal took.
+	 * @param {Array<object>} candidates - Wrappers of nodes at the same path that no removal took.
+	 * @returns {boolean} Whether one does.
+	 * @public
+	 *
+	 * @example
+	 * apiManager.stoodFor(removed, others);
+	 */
+	stoodFor(taken, candidates) {
+		const internal = taken.____slothletInternal;
+		const seq = this.slothlet._removalSeq;
+		const held = internal.standIn;
+		if (held !== null && held.seq === seq && held.of === this.slothlet._removals) {
+			const node = WeakRefMethods.deref(held.node);
+			const state = node?.____slothletInternal;
+			if (state && state.repointed !== true && state.removed !== true && state.invalid !== true && ArrayMethods.includes(candidates, node))
+				return true;
+		}
+		const found = ArrayMethods.find(candidates, (node) => this.standsInFor(node, taken));
+		internal.standIn = found === undefined ? null : { node: new WeakRef(found), seq, of: this.slothlet._removals };
+		return found !== undefined;
+	}
+
+	/**
+	 * Whether `node` stands in for `taken`, a node a removal took: it is the node on the tree at the same path, of the
+	 * same mount of the same module, and no delete waits to take it. Code of their file is then that node's (see
+	 * `runtime_withoutSupplanted` in frame-placement). A node built in a taken one's place and left off the tree stands
+	 * in for nothing, and neither does one of the module mounted again under its id (see
+	 * {@link ApiManager#incarnationOf}).
+	 * @param {object} node - A node's wrapper.
+	 * @param {object} taken - The wrapper of the node a removal took.
+	 * @returns {boolean} Whether it does.
+	 * @public
+	 *
+	 * @example
+	 * apiManager.standsInFor(current, removed);
+	 */
+	standsInFor(node, taken) {
+		const internal = node.____slothletInternal;
+		const gone = taken.____slothletInternal;
+		if (internal.apiPath !== gone.apiPath || internal.moduleID !== gone.moduleID || internal.incarnation !== gone.incarnation) return false;
+		if (nodeAtPath(this.slothlet, internal.apiPath) !== node) return false;
+		const path = String(internal.apiPath);
+		return !ArrayMethods.some(
+			queuedTakes(this.slothlet, true),
+			(take) => path === take.path || StringMethods.startsWith(path, `${take.path}.`)
+		);
 	}
 
 	/**
