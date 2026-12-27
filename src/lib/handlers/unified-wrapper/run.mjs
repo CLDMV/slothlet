@@ -192,6 +192,9 @@ let trustedRootOwn,
 	isLazyStandIn,
 	isModuleProxy,
 	isModuleProxyMember,
+	wrapsAssignedChild,
+	assignedChildNode,
+	assignedProxyOf,
 	isModuleStandIn,
 	rootGate,
 	readerDescriptor,
@@ -2324,6 +2327,19 @@ function heldInstance(slothlet) {
 }
 
 /**
+ * What the host is handed in a run for a node over a Proxy that was put into the tree after load (#2300): the Proxy itself, so its
+ * own traps take the host's change. Asked wherever a run hands the host a member, of its own tree and of a borrowed key alike;
+ * module code keeps the node, whose reads are held to the rules.
+ * @param {*} value - What the read answered.
+ * @returns {*} The Proxy, or `value`.
+ * @private
+ */
+function hostsProxy(value) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+	return assignedProxyOf(nodeWrapperOf(value)) ?? value;
+}
+
+/**
  * What the host reads through `api` at a path, in a run: a built-in data object (a `Map`, `Set`, `WeakMap`, `WeakSet`,
  * `Date`, typed array, `ArrayBuffer`, `DataView` or `RegExp`) comes back as a front (see {@link makeHostFront}), so the
  * host's changes to it reach the instance as its other changes through `api` do (see {@link hostChange}), and it answers
@@ -2332,7 +2348,8 @@ function heldInstance(slothlet) {
  * built-in the instance's tree holds, read while a run is open (#1142), is a front over the instance's object, which
  * follows the run's tree once the run has one, as a node of the instance's tree forwards to the tree of the code reading
  * it, and answers the instance's object otherwise — outside runs, and while the run has no tree of its own. The run's
- * view (`run.self()`) and module code through `self` get what the tree holds, unchanged.
+ * view (`run.self()`) and module code through `self` get what the tree holds, unchanged. A Proxy put into the tree comes
+ * back from a run's own tree as itself (see {@link hostsProxy}).
  * @param {object} slothlet - The instance.
  * @param {boolean} runTree - Whether that node is of a run's tree.
  * @param {Array<string|symbol>|string} path - The node's path, or its api path.
@@ -2345,6 +2362,10 @@ function hostFront(slothlet, runTree, path, prop, value) {
 	if (typeof prop !== "string") return value;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 	if (WeakMapMethods.has(HOST_FRONTS, value)) return value;
+	if (runTree && slothlet._treeCopies !== 0) {
+		const proxy = hostsProxy(value);
+		if (proxy !== value) return hostOnInstance(slothlet, rootGate(slothlet)) ? proxy : value;
+	}
 	const copy = builtinBehind(value);
 	if (copy === null || !SetMethods.has(HOST_FRONT_KINDS, registryKind(copy) ?? "")) return value;
 	if (!runTree) {
@@ -5543,6 +5564,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				? keyBorrowed(slothlet, run, prop) && borrowHostGate(slothlet, rootGate(slothlet))
 				: !forked() && borrowedHere() && hostWritesHere();
 		const handOut = (prop, value, childLocal) => {
+			if (host && typeof prop === "string") value = hostsProxy(value);
 			const member = value !== null && (typeof value === "object" || typeof value === "function");
 			// The framework's own root members (the namespace, `shutdown`, `destroy`) are handed out as the run's views of
 			// them, so a change made to one, or below one, stays in the run.
@@ -6758,6 +6780,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {*} The value handed out.
 		 */
 		const forkedHandOut = (prop, value) => {
+			if (host && typeof prop === "string") value = hostsProxy(value);
 			// A run opened in this one reads through this view and hands out its own views of what it reads (as of its start).
 			if (outerReadAt !== null && outerReadAt.run === run) return value;
 			// A symbol-keyed method runs for the view's run, whoever calls it (see actingFunction).
@@ -8921,6 +8944,9 @@ export function RunLayer(Base) {
 					isLazyStandIn = methods.is.lazyStandIn;
 					isModuleProxy = methods.is.moduleProxy;
 					isModuleProxyMember = methods.membrane.isModuleProxyMember;
+					wrapsAssignedChild = methods.is.assignedChild;
+					assignedChildNode = methods.is.assignedChildNode;
+					assignedProxyOf = methods.is.assignedProxyOf;
 					isModuleStandIn = methods.is.moduleStandIn;
 					rootGate = methods.root.gate;
 					readerDescriptor = methods.root.readerDescriptor;
@@ -8957,16 +8983,13 @@ export function RunLayer(Base) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/run", import.meta.url);
 				const wrapper = this;
 				let stored = value;
-				if (
-					value !== null &&
-					(typeof value === "object" || typeof value === "function") &&
-					!util.types.isProxy(value) &&
-					resolveWrapper(value) === null
-				) {
+				// A Proxy a write puts in the tree is wrapped as a node of its own too (#2300): reads through it are
+				// gated at its path, and a change to it still goes through the Proxy's own traps (#1394).
+				if (wrapsAssignedChild(value)) {
 					// deferChildAdopt: a user-assigned object is wrapped lazily so an arbitrarily deep
 					// grafted chain is not adopted recursively at assignment (#329 / #247 unbounded depth).
-					const wrapped = wrapper.___createChildWrapper(prop, value, null, true);
-					if (wrapped !== null && wrapped !== undefined) {
+					const wrapped = assignedChildNode(wrapper, prop, value, true);
+					if (wrapped !== null) {
 						const wrappedInternal = resolveWrapper(wrapped);
 						// `wrapped` is guarded non-null/undefined above, and `___createChildWrapper` only ever
 						// returns a resolvable UnifiedWrapper here (a nested wrapper proxy, or the value itself

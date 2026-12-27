@@ -923,7 +923,7 @@ A target can end in a suffix naming the access level the rule governs: which of 
 A target with no suffix is `:access`: it decides calls and reads, and grants no write. Hook rules (`pattern:before`, …, see [Hook Permission Gating](#hook-permission-gating)) and [event rules](#event-rules) are separate and keep their own forms.
 
 - **An allow grants exactly its row.** `cache.**:read` lets the caller read values under `cache` and call nothing there; `cache.key:write` lets it read `cache.key` and write it, so a module can be given a variable to read and change without being able to call anything beside it.
-- **A deny takes its row away.** There is no write without the read, so a deny that takes the read away (`:read`, `:access`, `:full`, or no suffix) refuses the write too. A `:write` deny refuses the write alone and leaves the read; a `:call` deny refuses calls alone.
+- **A deny takes its row away.** There is no write without the read, so a deny that takes the read away (`:read`, `:access`, `:full`, or no suffix) refuses the write too. A `:write` deny refuses the write alone and leaves the read; a `:call` deny refuses calls alone, except that a read through a Proxy counts as a call of it, as it runs the Proxy's traps (see the line on Proxies in [Code a caller hands to a leaf](#code-a-caller-hands-to-a-leaf-runs-as-the-caller)).
 - **Each operation is decided on its own.** For a call, a read or a write, the rules whose level covers that operation are weighed as usual ([Evaluation Order](#evaluation-order)): most specific first, then the higher layer, then the last registered. A write is then allowed only if the read is too.
 
 ```javascript

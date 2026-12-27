@@ -347,8 +347,17 @@ function runtime_entryNames(apiPath, currentWrapper) {
 	// A stand-in's own name is not read off it (#2370): it answers the read by a gated walk of the node it stands
 	// for, whose gate names the frame again, and the two answer each other until the stack runs out. The frame goes
 	// by the name its api path gives it. Every other function answers its own, a Proxy included: a function default
-	// with named exports is composed behind one, and its frame is on the stack under the function's name.
-	if (typeof impl === "function" && !isStandIn(impl) && typeof impl.name === "string" && impl.name && impl.name !== "anonymous")
+	// with named exports is composed behind one, and its frame is on the stack under the function's name. A Proxy
+	// assigned into the tree (#2300) is not asked either, for the stand-in's reason: read while the permission system is
+	// on, its name can pass through a node that has not loaded, whose gate describes this same call again.
+	if (
+		typeof impl === "function" &&
+		!isStandIn(impl) &&
+		!currentWrapper.____slothletInternal.assignedProxy &&
+		typeof impl.name === "string" &&
+		impl.name &&
+		impl.name !== "anonymous"
+	)
 		SetMethods.add(names, impl.name);
 	return filterList(setToArray(names), Boolean);
 }
