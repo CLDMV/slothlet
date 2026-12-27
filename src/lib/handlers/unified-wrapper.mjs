@@ -930,6 +930,17 @@ function originalAccessorOf(descriptor) {
 }
 
 /**
+ * Forwards to the Materialize layer's `adoptAccessor`.
+ * @param {object} wrapper - The node the halves run on.
+ * @param {{get?: Function, set?: Function}} accessor - The module's own getter and setter.
+ * @returns {{get: Function|undefined, set: Function|undefined}} The adopted halves.
+ * @internal
+ */
+function adoptAccessorOf(wrapper, accessor) {
+	return M.materialize.adoptAccessor(wrapper, accessor);
+}
+
+/**
  * Forwards to the Run layer's `sameSnapshotMember`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2373,6 +2384,7 @@ export function internals(consumer) {
 				builtinBehind,
 				reportsWritable,
 				originalAccessor: originalAccessorOf,
+				adoptAccessor: adoptAccessorOf,
 				repointTree: repointTreeOf
 			};
 		case "lib/handlers/event-manager":

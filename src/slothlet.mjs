@@ -1397,15 +1397,11 @@ class Slothlet {
 				// instance whose ownership tracking was taken away), and then there is nothing to register with.
 				const ownership = this.handlers.ownership;
 				if (!ownership) return;
-				// Get collision mode from config or use default
-				// config.api.collision.mode.api is always set after normalization; "merge" fallback never reached.
-				/* v8 ignore next */
-				const configCollisionMode = this.config?.api?.collision?.mode?.api || "merge";
 				// This subscriber fires synchronously during wrapper construction — BEFORE a caller's
 				// own per-call override (e.g. api.add()'s forceOverwrite → "replace") has a chance to
 				// reach this registration, since that override isn't threaded through UnifiedWrapper's
-				// constructor/impl:created payload. Clamp to "replace"/"merge-replace" only, exactly
-				// like ModesProcessor#resolveOwnershipCollisionMode already does for its own leaf
+				// constructor/impl:created payload. Ownership's answer clamps to "replace"/"merge-replace" only,
+				// exactly like ModesProcessor#resolveOwnershipCollisionMode does for its own leaf
 				// registrations: "error"/"skip"/"warn" must never throw/reject HERE, or a
 				// forceOverwrite-driven build throws OWNERSHIP_CONFLICT before its own override is
 				// ever applied. The authoritative "error" enforcement point is the top-level
@@ -1414,9 +1410,7 @@ class Slothlet {
 				// registers with that mode instead: its content is what is live at the paths it provides,
 				// and without the real mode it was recorded as a merge loser wherever another module's
 				// function already sat — including a lazy leaf materializing after the add returned (#524).
-				const collisionMode =
-					ownership.getPlacementMode(data.moduleID, data.apiPath) ??
-					(configCollisionMode === "replace" || configCollisionMode === "merge-replace" ? configCollisionMode : "merge");
+				const collisionMode = ownership.recordingMode(data.moduleID, data.apiPath);
 				// The leaf's impl. On a LAZY construction event `wrapper.____impl` is still null (the leaf
 				// hasn't materialized), so fall back to the real wrapper (`____wrapperRef`) exactly as the
 				// former `?? data.impl` did — `data.impl` used to be `this` on the construction emit, and
@@ -1492,15 +1486,8 @@ class Slothlet {
 				// contribution with no module neither registers nor fires the public event. The same holds for a full-isolation
 				// run's tree write, whose copied nodes carry no module metadata, so a run leaves no warning behind.
 				if (!data.moduleID) return;
-				// Get collision mode from config or use default
-				// config.api.collision.mode.api is always set after normalization; "merge" fallback never reached.
-				/* v8 ignore next */
-				const configCollisionMode = this.config?.api?.collision?.mode?.api || "merge";
-				// Same placement lookup and clamp as the impl:created subscriber above, and for the same
-				// reasons — see its comments.
-				const collisionMode =
-					ownership.getPlacementMode(data.moduleID, data.apiPath) ??
-					(configCollisionMode === "replace" || configCollisionMode === "merge-replace" ? configCollisionMode : "merge");
+				// Same answer as the impl:created subscriber above, and for the same reasons — see its comments.
+				const collisionMode = ownership.recordingMode(data.moduleID, data.apiPath);
 				// The leaf's impl. data.wrapper.____impl is normally set for impl:changed events; the
 				// `?? data.____wrapperRef` fallback mirrors the impl:created subscriber (see its note) — the
 				// former `?? data.impl` referenced the wrapper `this`, now carried on `____wrapperRef` (#398).
