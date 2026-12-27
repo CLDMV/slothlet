@@ -58,3 +58,39 @@ export const handedCall = (method) => method.call(null);
  * @returns {string} The method's answer, or throws the refusal.
  */
 export const handedApply = (method) => method.apply(null, []);
+
+/**
+ * Calls another method through `.call()` of the method's `.apply`.
+ * @returns {string} The method's answer.
+ */
+export const applyThroughCall = () => self.alone.klass.args.apply.call(self.alone.klass.args, null, ["x", "y"]);
+
+/**
+ * Calls the denied method through `.call()` of another method's `.call`.
+ * @returns {string} The method's answer, or throws the refusal.
+ */
+export const callThroughCall = () => self.alone.klass.args.call.call(self.alone.klass.m, null, 1);
+
+/**
+ * Calls another method through `.apply()` of its `.call`.
+ * @returns {string} The method's answer.
+ */
+export const callThroughApply = () => self.alone.klass.args.call.apply(self.alone.klass.args, [null, "x"]);
+
+/**
+ * Binds another method's `.call` to the denied method, then calls what that gave.
+ * @returns {Promise<string>} The method's answer, or rejects with the refusal.
+ */
+export const callThroughBind = async () => {
+	const bound = await self.alone.klass.args.call.bind(self.alone.klass.m);
+	return bound(null, 7);
+};
+
+/**
+ * Binds the denied method, then calls what that gave.
+ * @returns {Promise<string>} The method's answer, or rejects with the refusal.
+ */
+export const bound = async () => {
+	const method = await self.alone.klass.m.bind(null);
+	return method();
+};

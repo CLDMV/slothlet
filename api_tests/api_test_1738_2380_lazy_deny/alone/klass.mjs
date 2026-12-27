@@ -27,6 +27,15 @@ class K {
 	}
 
 	/**
+	 * Answers what it was given, and is not denied, so a shifted or dropped argument shows in the answer.
+	 * @param {...unknown} values - The arguments.
+	 * @returns {string} The arguments it was given.
+	 */
+	args(...values) {
+		return "args:" + values.map(String).join();
+	}
+
+	/**
 	 * Answers a fixed string, and is not denied: calling it loads the folder for the loaded controls.
 	 * @returns {string} The fixed answer.
 	 */

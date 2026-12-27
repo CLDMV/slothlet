@@ -166,3 +166,40 @@ describe.each(MODES)("a :call deny on a method of a value a folder exports > $na
 		expect(await attempt(() => api.writer.runSelf())).toEqual(REFUSED);
 	});
 });
+
+/** The forwarded forms that go on after `.call` / `.apply`, and what each answers: as plain JavaScript, or refused. */
+const CHAINED = [
+	{ form: ".apply.call()", leaf: "applyThroughCall", open: "args:x,y", denied: { value: "args:x,y" } },
+	{ form: ".call.call()", leaf: "callThroughCall", open: "k", denied: REFUSED },
+	{ form: ".call.apply()", leaf: "callThroughApply", open: "args:x", denied: { value: "args:x" } },
+	{ form: ".call.bind()", leaf: "callThroughBind", open: "k", denied: REFUSED },
+	{ form: ".bind()", leaf: "bound", open: "k", denied: REFUSED }
+];
+
+describe.each(MODES)("a chain that goes on after .call / .apply runs what it names > $name", ({ mode, runtime }) => {
+	/** The api under test, one per row, so every first call is the one that loads the folder. */
+	let api;
+
+	afterEach(async () => {
+		if (api) await api.slothlet.shutdown();
+		api = null;
+	});
+
+	it.each(CHAINED)("$form with permissions off", async ({ leaf, open }) => {
+		api = await slothlet({ base: FIXTURE, mode, runtime, silent: true });
+		expect(await attempt(() => api.user[leaf]())).toEqual({ value: open });
+		expect(await attempt(() => api.user[leaf]())).toEqual({ value: open });
+	});
+
+	it.each(CHAINED)("$form under a deny on one method", async ({ leaf, denied }) => {
+		api = await slothlet({
+			base: FIXTURE,
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", rules: DENY_METHOD }
+		});
+		expect(await attempt(() => api.user[leaf]())).toEqual(denied);
+		expect(await attempt(() => api.user[leaf]())).toEqual(denied);
+	});
+});
