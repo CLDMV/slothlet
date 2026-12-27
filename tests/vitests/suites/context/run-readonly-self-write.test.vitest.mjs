@@ -178,7 +178,7 @@ describe.each(CONFIGS)("Context > a member of a frozen api refuses its own node 
 	let api;
 
 	beforeAll(async () => {
-		api = await slothlet({ ...config, base: BASE, silent: true });
+		api = await slothlet({ ...config, base: BASE, silent: true, api: { mutations: { freeze: true } } });
 		await api.writer.seed();
 		Object.freeze(api);
 	});

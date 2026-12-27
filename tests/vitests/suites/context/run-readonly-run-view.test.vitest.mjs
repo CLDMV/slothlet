@@ -1159,7 +1159,7 @@ describe.each(CONFIGS)("Context > a definition naming no value or accessor half 
 	let api;
 
 	beforeAll(async () => {
-		api = await slothlet({ ...config, base: BASE, silent: true });
+		api = await slothlet({ ...config, base: BASE, silent: true, api: { mutations: { freeze: true } } });
 		await api.m.seed();
 	});
 
@@ -1492,7 +1492,7 @@ describe.each(CONFIGS)("Context > an assignment changes only the value (#1601) �
 	let api;
 
 	beforeAll(async () => {
-		api = await slothlet({ ...config, base: BASE, silent: true });
+		api = await slothlet({ ...config, base: BASE, silent: true, api: { mutations: { freeze: true } } });
 		await api.m.seed();
 	});
 
@@ -1608,7 +1608,7 @@ describe.each(CONFIGS)("Context > a definition's omitted attributes come from th
 	let api;
 
 	beforeAll(async () => {
-		api = await slothlet({ ...config, base: BASE, silent: true });
+		api = await slothlet({ ...config, base: BASE, silent: true, api: { mutations: { freeze: true } } });
 		await api.m.seed();
 	});
 
@@ -2927,7 +2927,7 @@ describe.each(CONFIGS)("Context > a deletion of a member the run made fixed is r
 	let api;
 
 	beforeAll(async () => {
-		api = await slothlet({ ...config, base: BASE, silent: true });
+		api = await slothlet({ ...config, base: BASE, silent: true, api: { mutations: { freeze: true } } });
 		await api.m.seed();
 	});
 
@@ -2985,7 +2985,7 @@ describe.each(CONFIGS)("Context > a closing the run makes reports its members as
 	let api;
 
 	beforeAll(async () => {
-		api = await slothlet({ ...config, base: BASE, silent: true });
+		api = await slothlet({ ...config, base: BASE, silent: true, api: { mutations: { freeze: true } } });
 		await api.m.seed();
 	});
 
@@ -3052,7 +3052,7 @@ describe.each(CONFIGS)(
 		let api;
 
 		beforeAll(async () => {
-			api = await slothlet({ ...config, base: BASE, silent: true });
+			api = await slothlet({ ...config, base: BASE, silent: true, api: { mutations: { freeze: true } } });
 			await api.m.seed();
 			// The namespace holds its fixed members from its content (see seedFixed): a node's wrapper takes no fixed
 			// definition of the host's after it stands — an accessor's least of all — so the members the host holds
@@ -3304,6 +3304,7 @@ describe.each(CONFIGS)(
 				...CONFIGS[0].config,
 				base: BASE,
 				silent: true,
+				api: { mutations: { freeze: true } },
 				permissions: {
 					mode: "on",
 					policy: "allow",
