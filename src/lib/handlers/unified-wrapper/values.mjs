@@ -1112,36 +1112,6 @@ function holdsDataKind(value) {
 }
 
 /**
- * Whether a node's value answers `prop` as data of a built-in kind does (a `Map`'s `get`): a member the language defines
- * for the kind, held up the value's prototype chain below `Object.prototype` (see {@link frontedDataMember}).
- * @param {*} impl - The node's value.
- * @param {PropertyKey} prop - The member's key.
- * @returns {boolean} Whether it is one.
- * @private
- */
-function isFrontedDataMember(impl, prop) {
-	if (prop === "then" || prop === "constructor" || !holdsDataKind(impl)) return false;
-	let holder = impl;
-	while (holder !== null && !hasOwn(holder, prop)) holder = Reflect.getPrototypeOf(holder);
-	return holder !== null && holder !== impl && holder !== Objects.prototype && isEngineMember(impl, prop);
-}
-
-/**
- * Whether a read of the member `prop` of a loaded node answers the engine's own member, handed out as it is, with no
- * node of its own: an array's intrinsic, a member a built-in data object's kind defines, or one inherited from
- * `Object.prototype` / `Function.prototype`. Each is told by the test the node's read makes it by.
- * @param {object|Function} impl - The node's value.
- * @param {PropertyKey} prop - The member's key.
- * @param {*} value - What the value answered for `prop`.
- * @returns {boolean} Whether no node is made for it.
- * @private
- */
-function isEngineHandout(impl, prop, value) {
-	if (Arrays.isArray(impl)) return !isArrayMember(impl, prop);
-	return isFrontedDataMember(impl, prop) || inheritedEngineMember(impl, prop, value) !== null;
-}
-
-/**
  * The member a node of a built-in data object (a file's default export that is a `Map`, a `Set`, a `Date`, …) answers
  * from the object, as the object does: the node fronts the value as data, so a member its kind defines (`get`, `size`,
  * `entries`, `Symbol.iterator`, a date's `getTime`) is the object's, read on it and, for a method, run on it, never an
@@ -1159,8 +1129,12 @@ function isEngineHandout(impl, prop, value) {
  * api.single.dmap.get("one"); // { n: 1 }, run on the map: `single.dmap.get` is no api path
  */
 function frontedDataMember(wrapper, prop) {
+	if (prop === "then" || prop === "constructor") return NODE_MEMBER;
 	const impl = wrapper.____slothletInternal.impl;
-	if (!isFrontedDataMember(impl, prop)) return NODE_MEMBER;
+	if (!holdsDataKind(impl)) return NODE_MEMBER;
+	let holder = impl;
+	while (holder !== null && !hasOwn(holder, prop)) holder = Reflect.getPrototypeOf(holder);
+	if (holder === null || holder === impl || holder === Objects.prototype || !isEngineMember(impl, prop)) return NODE_MEMBER;
 	const member = engineMemberValue(impl, prop);
 	if (typeof member !== "function") return member;
 	let byObject = WeakMapMethods.get(SELF_DATA_METHODS, impl);
@@ -4321,7 +4295,6 @@ export function ValuesLayer(Base) {
 					enginePromise: isEnginePromise,
 					errorValue: isErrorValue,
 					engineMember: isEngineMember,
-					engineHandout: isEngineHandout,
 					engineMemberValue,
 					engineDescriptor,
 					otherRealmViewReceivers: OTHER_REALM_VIEW_RECEIVERS,

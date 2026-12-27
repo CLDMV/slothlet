@@ -105,7 +105,15 @@ const SHAPES = {
 	instanceText: [() => self.alone.klass, "toString", [], () => []],
 	plainHas: [() => self.held.plain, "hasOwnProperty", ["a"], () => ({})],
 	plainText: [() => self.held.plain, "toString", [], () => []],
-	own: [() => self.alone.klass, "m", [], () => null]
+	own: [() => self.alone.klass, "m", [], () => null],
+	mapNamed: [() => self.held.mapNamed, "get", ["a"], () => new Map([["a", 1]])],
+	instanceNamed: [() => self.held.instanceNamed, "m", [], () => null],
+	proxyObject: [() => self.held.proxyObject, "m", [], () => null],
+	proxyInstance: [() => self.held.proxyInstance, "m", [], () => null],
+	sameMap: [() => self.held.table, "get", ["a"], () => new Map([["a", 1]])],
+	sameSet: [() => self.held.bag, "has", ["x"], () => new Set(["x"])],
+	sameDate: [() => self.held.when, "getUTCFullYear", [], () => new Date(0)],
+	sameList: [() => self.held.sub, "indexOf", [2], () => [1, 2]]
 };
 
 /** The ways `engine` calls the method, each reading it off the api anew. */
@@ -116,7 +124,8 @@ const FORMS = {
 	bind: async (node, method, args, receiver) => (await node()[method].bind(receiver()))(...args),
 	callOn: (node, method, args, receiver) => node()[method].call.call(receiver()[method], receiver(), ...args),
 	applyOn: (node, method, args, receiver) => node()[method].apply.call(receiver()[method], receiver(), args),
-	bindOn: async (node, method, args, receiver) => (await node()[method].call.bind(receiver()[method]))(receiver(), ...args)
+	bindOn: async (node, method, args, receiver) => (await node()[method].call.bind(receiver()[method]))(receiver(), ...args),
+	callItself: (node, method, args, receiver) => node()[method].call.call(node()[method], receiver(), ...args)
 };
 
 /**
@@ -126,3 +135,77 @@ const FORMS = {
  * @returns {unknown} What the call gave, or throws the refusal.
  */
 export const engine = (shape, form) => FORMS[form](...SHAPES[shape]);
+
+/**
+ * Calls a method after its folder has loaded, so what `engine` then gives is what the loaded node gives.
+ * @param {string} shape - The value and method, a key of `SHAPES`.
+ * @param {string} form - The way it is called, a key of `FORMS`.
+ * @returns {Promise<unknown>} What the call gave, or rejects with the refusal.
+ */
+export const engineLoaded = async (shape, form) => {
+	await self.held.list.slice(1);
+	await self.alone.klass.ok();
+	return FORMS[form](...SHAPES[shape]);
+};
+
+/**
+ * Takes a method before its folder has loaded and calls it once it has.
+ * @param {string} shape - The value and method, a key of `SHAPES`.
+ * @returns {Promise<unknown>} What the call gave, or rejects with the refusal.
+ */
+export const engineKept = async (shape) => {
+	const [node, method, args, receiver] = SHAPES[shape];
+	const kept = node()[method];
+	await self.held.list.slice(1);
+	await self.alone.klass.ok();
+	return Reflect.apply(kept, receiver(), args);
+};
+
+/** Calls whose chain reads a getter, or finds a primitive or nothing on the way. */
+const CHAINS = {
+	got: () => self.held.getters.f(),
+	gotCall: () => self.held.getters.f.call(null),
+	gotApply: () => self.held.getters.f.apply(null, []),
+	gotBind: async () => (await self.held.getters.f.bind(null))(),
+	deep: () => self.held.getters.g.m(),
+	deepCall: () => self.held.getters.g.m.call(null),
+	deepApply: () => self.held.getters.g.m.apply(null, []),
+	deepBind: async () => (await self.held.getters.g.m.bind(null))(),
+	number: () => self.held.getters.number.m(),
+	numberCall: () => self.held.getters.number.m.call(null),
+	nothing: () => self.held.getters.nothing.m()
+};
+
+/** The methods {@link chainKept} takes before the folder has loaded. */
+const KEPT = {
+	got: () => self.held.getters.f,
+	deep: () => self.held.getters.g.m,
+	number: () => self.held.getters.number.m,
+	nothing: () => self.held.getters.nothing.m
+};
+
+/**
+ * Makes one of the chain calls, the folder loaded first when asked, counting the getter runs the call itself makes.
+ * @param {string} name - A key of `CHAINS`.
+ * @param {boolean} loaded - Whether the folder is loaded before the count starts.
+ * @returns {Promise<number>} The runs, once the call has given its answer; rejects as the call does.
+ */
+export const chainRuns = async (name, loaded) => {
+	if (loaded) await self.held.list.slice(1);
+	globalThis.__slothletGetterRuns = 0;
+	await CHAINS[name]();
+	return globalThis.__slothletGetterRuns;
+};
+
+/**
+ * Takes a method before the folder has loaded and calls it once it has, counting the getter runs of both.
+ * @param {string} name - A key of `KEPT`.
+ * @returns {Promise<number>} The runs, once the call has given its answer; rejects as the call does.
+ */
+export const chainKept = async (name) => {
+	globalThis.__slothletGetterRuns = 0;
+	const kept = KEPT[name]();
+	await self.held.list.slice(1);
+	await kept();
+	return globalThis.__slothletGetterRuns;
+};

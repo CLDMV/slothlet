@@ -256,6 +256,10 @@ const RULE_SETS = [
 				effect: "allow"
 			}))
 		]
+	},
+	{
+		name: "a deny on every member of the value",
+		rules: PATHS.map((target) => ({ caller: "user.**", target: target.replace(/[^.]+$/, "*"), effect: "deny" }))
 	}
 ];
 
@@ -309,3 +313,165 @@ describe.each(MODES)("a method inherited from the engine is handed out as a load
 		});
 	});
 });
+
+/** Methods read off a value the loaded node's read may hand out with no node of its own, and the path naming each. */
+const HELD = [
+	{ shape: "mapNamed", path: "held.mapNamed.get" },
+	{ shape: "instanceNamed", path: "held.instanceNamed.m" },
+	{ shape: "proxyObject", path: "held.proxyObject.m" },
+	{ shape: "proxyInstance", path: "held.proxyInstance.m" }
+];
+
+/** Engine methods a stand-in of is called once the file has loaded, each on a receiver holding what the export holds. */
+const LATE = [
+	{ shape: "sameMap", path: "held.table.get" },
+	{ shape: "sameSet", path: "held.bag.has" },
+	{ shape: "sameDate", path: "held.when.getUTCFullYear" },
+	{ shape: "sameList", path: "held.sub.indexOf" }
+];
+
+/** The targets a rule names a method by. */
+const NAMED = [
+	{ name: "a deny on the method's path", target: (path) => path },
+	{ name: "a :call deny", target: (path) => `${path}:call` }
+];
+
+describe.each(MODES.filter(({ mode }) => mode === "lazy"))(
+	"a rule decides a method before the file has loaded as eager and the loaded node do > $name",
+	({ runtime }) => {
+		/** The api under test, one per call. */
+		let api;
+
+		afterEach(async () => {
+			if (api) await api.slothlet.shutdown();
+			api = null;
+		});
+
+		/**
+		 * Run one call on an instance of its own, under a deny on one target.
+		 * @param {string} mode - The loading mode.
+		 * @param {string} target - The rule's target.
+		 * @param {Function} call - Takes the api, makes the call.
+		 * @returns {Promise<object>} The outcome.
+		 */
+		async function outcome(mode, target, call) {
+			const permissions = { mode: "on", policy: "allow", rules: [{ caller: "user.**", target, effect: "deny" }] };
+			api = await slothlet({ base: FIXTURE, mode, runtime, silent: true, permissions });
+			const result = await attempt(() => call(api));
+			await api.slothlet.shutdown();
+			api = null;
+			return result;
+		}
+
+		describe.each(NAMED)("under $name", ({ target }) => {
+			it.each(HELD)("$shape forwarded through .call(), .apply() and .bind()", async ({ shape, path }) => {
+				for (const form of ["call", "apply", "bind"]) {
+					const eager = await outcome("eager", target(path), (held) => held.user.engine(shape, form));
+					expect(await outcome("lazy", target(path), (held) => held.user.engine(shape, form)), form).toEqual(eager);
+					expect(await outcome("lazy", target(path), (held) => held.user.engineLoaded(shape, form)), form).toEqual(eager);
+				}
+			});
+
+			it.each(LATE)("$shape handed to its own .call.call()", async ({ shape, path }) => {
+				const eager = await outcome("eager", target(path), (held) => held.user.engine(shape, "callItself"));
+				expect(eager.error).toBeUndefined();
+				expect(await outcome("lazy", target(path), (held) => held.user.engine(shape, "callItself"))).toEqual(eager);
+			});
+
+			it.each(LATE)("$shape kept from before the load and called after it", async ({ shape, path }) => {
+				const eager = await outcome("eager", target(path), (held) => held.user.engineKept(shape));
+				expect(eager.error).toBeUndefined();
+				expect(await outcome("lazy", target(path), (held) => held.user.engineKept(shape))).toEqual(eager);
+			});
+
+			it("refuses the class's own method kept from before the load and called after it", async () => {
+				expect(await outcome("lazy", target("alone.klass.m"), (held) => held.user.engineKept("own"))).toEqual(REFUSED);
+			});
+		});
+	}
+);
+
+describe.each(MODES.filter(({ mode }) => mode === "lazy"))(
+	"a chain reads each member on the way once, as eager does > $name",
+	({ runtime }) => {
+		/** The api under test, one per call. */
+		let api;
+
+		afterEach(async () => {
+			if (api) await api.slothlet.shutdown();
+			api = null;
+			delete globalThis.__slothletGetterRuns;
+		});
+
+		/**
+		 * Run one call on an instance of its own.
+		 * @param {string} mode - The loading mode.
+		 * @param {Function} call - Takes the api, makes the call.
+		 * @returns {Promise<object>} The outcome.
+		 */
+		async function outcome(mode, call) {
+			api = await slothlet({ base: FIXTURE, mode, runtime, silent: true, permissions: { mode: "on", policy: "allow", rules: [] } });
+			const result = await attempt(() => call(api));
+			await api.slothlet.shutdown();
+			api = null;
+			return result;
+		}
+
+		it.each(["got", "gotCall", "gotApply", "gotBind", "deep", "deepCall", "deepApply", "deepBind"])(
+			"%s once the folder has loaded",
+			async (name) => {
+				const eager = await outcome("eager", (held) => held.user.chainRuns(name, true));
+				expect(eager).toEqual({ value: 1 });
+				expect(await outcome("lazy", (held) => held.user.chainRuns(name, true))).toEqual(eager);
+			}
+		);
+
+		it.each(["gotCall", "gotApply", "gotBind", "deepCall", "deepApply", "deepBind"])("%s before the folder has loaded", async (name) => {
+			expect(await outcome("lazy", (held) => held.user.chainRuns(name, false))).toEqual({ value: 1 });
+		});
+
+		it.each(["got", "deep"])("%s kept from before the load and called after it", async (name) => {
+			const eager = await outcome("eager", (held) => held.user.chainKept(name));
+			expect(eager).toEqual({ value: 1 });
+			expect(await outcome("lazy", (held) => held.user.chainKept(name))).toEqual(eager);
+		});
+
+		it.each(["number"])("%s, a primitive on the way, fails as in eager", async (name) => {
+			const eager = await outcome("eager", (held) => held.user.chainRuns(name, true));
+			expect(eager).toEqual({ error: "TypeError" });
+			expect(await outcome("lazy", (held) => held.user.chainRuns(name, false))).toEqual(eager);
+			expect(await outcome("lazy", (held) => held.user.chainRuns(name, true))).toEqual(eager);
+		});
+
+		it("number kept from before the load fails as in eager", async () => {
+			const eager = await outcome("eager", (held) => held.user.chainKept("number"));
+			expect(await outcome("lazy", (held) => held.user.chainKept("number"))).toEqual(eager);
+		});
+
+		it("nothing on the way is a TypeError in eager and the walk's own error through a stand-in", async () => {
+			for (const name of ["nothing", "numberCall"])
+				expect(await outcome("eager", (held) => held.user.chainRuns(name, true)), name).toEqual({ error: "TypeError" });
+			for (const call of [
+				(held) => held.user.chainRuns("nothing", false),
+				(held) => held.user.chainRuns("numberCall", false),
+				(held) => held.user.chainKept("nothing")
+			])
+				expect((await outcome("lazy", call)).error).toBe("CHAIN_ACCESS_UNDEFINED");
+		});
+
+		it("decides a method behind a getter as eager does under a deny on its path, forwarded and kept", async () => {
+			const permissions = { mode: "on", policy: "allow", rules: [{ caller: "user.**", target: "held.getters.g.m", effect: "deny" }] };
+			const calls = { forwarded: (held) => held.user.chainRuns("deepCall", false), kept: (held) => held.user.chainKept("deep") };
+			for (const [name, call] of Object.entries(calls)) {
+				const outcomes = {};
+				for (const mode of ["eager", "lazy"]) {
+					api = await slothlet({ base: FIXTURE, mode, runtime, silent: true, permissions });
+					outcomes[mode] = await attempt(() => call(api));
+					await api.slothlet.shutdown();
+					api = null;
+				}
+				expect(outcomes.lazy, name).toEqual(outcomes.eager);
+			}
+		});
+	}
+);

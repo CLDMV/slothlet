@@ -118,7 +118,6 @@ let trustedRootOwn,
 	liveThis,
 	WAITING_CHAINS,
 	isFixedOnTarget,
-	isEngineHandout,
 	canDefine,
 	definitionBindsTarget,
 	isFixedReadOnly,
@@ -749,7 +748,6 @@ export function WaitingLayer(Base) {
 					inspectShown = methods.inspect.shown;
 					registerInspectHook = methods.values.registerInspectHook;
 					nodeAtPath = methods.node.atPath;
-					isEngineHandout = methods.is.engineHandout;
 					isFixedOnTarget = methods.is.fixedOnTarget;
 					isFixedReadOnly = methods.is.fixedReadOnly;
 					isTerminalData = methods.is.terminalData;
@@ -1919,12 +1917,9 @@ export function WaitingLayer(Base) {
 					// The call's promise is handed back through `handBack`, never returned from the `async` body as it is: the job the
 					// engine runs to adopt it would read as the caller handling it (#745). The body's promise joins the call's class.
 					apply(___target, ___thisArg, args, invoke) {
-						// A call the rules refuse by the path it names throws here, whether or not the node has loaded — a
-						// stand-in the reader took before the load, or one a read while the load was in flight handed out,
-						// calls through this trap once the node has loaded too, and the walk it runs through answers the
-						// members a loaded read hands out gated as raw ones (#2380). The checks that need the loaded node
-						// (private names, handed leaf functions, removed callers, crossed arguments) follow the load.
-						if (propChain.length !== 0 && wrapper.____slothletInternal.mode === "lazy")
+						// A call the rules refuse by the path it names throws here, whether or not the node has loaded.
+						// The checks that need the loaded node (private names, handed leaf functions, removed callers, crossed arguments) follow the load.
+						if (propChain.length !== 0 && wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized)
 							enforceUnloadedCall(wrapper, standInPath(wrapper, propChain), args);
 						const ___cell = { outer: undefined };
 						// A call whose node has not loaded applies once it has; the continuation its application awaits can run
@@ -2072,6 +2067,14 @@ export function WaitingLayer(Base) {
 						// A construction's application is made with the AS_CONSTRUCT-marked invoke (see `construct`): read
 						// here, before the queued call's own wrapper replaces `invoke` and would drop the marker.
 						const ___asConstructCall = invoke[AS_CONSTRUCT] === true;
+						// A call made once the node has loaded — a stand-in the reader took before the load, or one a read while the
+						// load was in flight handed out — and a chain that forwards (`.call()`, `.apply()`, `.bind()`) read each
+						// member of a node through the node's own read (#2380): it gives the node or the value a loaded read does,
+						// gated as that read is, so a forwarded or late call runs nothing a loaded one would not. Read off the
+						// value behind the node instead, the member carries no gate.
+						const ___readAsNode =
+							(wrapper.____slothletInternal.mode === "lazy" && wrapper.____slothletInternal.state.materialized) ||
+							ArrayMethods.some(propChain, (prop) => prop === "call" || prop === "apply" || prop === "bind");
 						try {
 							const ___handBack = (value) => handBack(value, () => ___cell.outer);
 							// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
@@ -2296,6 +2299,15 @@ export function WaitingLayer(Base) {
 								apiPath: wrapper.____slothletInternal.apiPath,
 								propChain: ArrayMethods.join(propChain, ",")
 							});
+							// A node's own read of a member, made as the caller. The value is kept out of what the context hands
+							// back: the context looks into a result, and looking into a node is a read its gate decides.
+							const ___readOnNode = (node, prop) => {
+								let value;
+								___underCaller(() => {
+									value = node.___createProxy()[prop];
+								});
+								return value;
+							};
 							let current = wrapper.___createProxy();
 							let lastWrapper = wrapper;
 							let lastObject = null; // Track the parent object for `this` binding
@@ -2305,11 +2317,11 @@ export function WaitingLayer(Base) {
 
 							for (let ofIndex = 0, ofList = propChain; ofIndex < ofList.length; ofIndex++) {
 								const prop = ofList[ofIndex];
+								// The entry names no member of what the walk reached: reading one off a node is a read its gate decides.
 								wrapper.____slothlet.debug("wrapper", {
 									key: "DEBUG_MODE_WAITING_APPLY_WALK",
 									prop: String(prop),
-									typeOf: typeof current,
-									constructorName: current?.constructor?.name
+									typeOf: typeof current
 								});
 								if (!current) {
 									// PRIORITY 1: If the chain involves ANY symbol access (like util.inspect.custom), silently return undefined
@@ -2393,7 +2405,7 @@ export function WaitingLayer(Base) {
 									if (!isInternal && hasOwn(currentWrapper, prop)) {
 										lastObject = current; // Track parent before moving to next property
 										lastImplNode = null;
-										current = currentWrapper[prop];
+										current = ___readAsNode ? ___readOnNode(currentWrapper, prop) : currentWrapper[prop];
 										continue;
 									}
 									// Check if ____impl is an object before using 'in' operator
@@ -2409,8 +2421,9 @@ export function WaitingLayer(Base) {
 										// one handed out as itself is (see helpers/run-snapshot).
 										if (anyRunOpen() && typeof lastObject === "object" && builtinKind(lastObject) !== null)
 											checkpointHandout(wrapper.____slothlet, lastObject);
-										// An accessor or a Proxy of the module's runs as that module (#597).
-										current = currentWrapper.___readImplMember(prop);
+										// Read once, as the node's own read or off the value behind it: an accessor or a Proxy of the
+										// module's runs as that module (#597).
+										current = ___readAsNode ? ___readOnNode(currentWrapper, prop) : currentWrapper.___readImplMember(prop);
 										// A built-in handed out as itself is saved first for the runs open (see helpers/run-snapshot).
 										if (anyRunOpen() && current !== null && typeof current === "object" && builtinKind(current) !== null)
 											checkpointHandout(wrapper.____slothlet, current);
@@ -2418,26 +2431,6 @@ export function WaitingLayer(Base) {
 									}
 								}
 
-								// A method read off a node's value and then forwarded (`.call()`, `.apply()`, `.bind()`) is read off the
-								// member's own node, as it is once the folder has loaded (#2380): the raw method carries no gate, so
-								// forwarding on it would run it unchecked. The walk goes on from that node, so every later hop of the
-								// chain is read off what the hop before it gave, and the invocation's receiver is what the last hop
-								// was read off. A member that is a node already keeps its own, and one a loaded read hands out as the
-								// engine's own (an array's `slice`, `hasOwnProperty`) gets none here either.
-								if (
-									lastImplNode !== null &&
-									(prop === "call" || prop === "apply" || prop === "bind") &&
-									typeof current === "function" &&
-									resolveWrapper(current) === null &&
-									!isEngineHandout(lastImplNode.____slothletInternal.impl, propChain[ofIndex - 1], current)
-								)
-									current =
-										lastImplNode.___createChildWrapper(
-											propChain[ofIndex - 1],
-											current,
-											null,
-											lastImplNode.____slothletInternal.deferChildAdopt
-										) ?? current;
 								lastObject = current; // Track parent before moving to next property
 								lastImplNode = null;
 								current = current[prop];
@@ -2452,7 +2445,6 @@ export function WaitingLayer(Base) {
 								apiPath: wrapper.____slothletInternal.apiPath,
 								propChain: ArrayMethods.join(propChain, ","),
 								typeOf: typeof current,
-								currentName: current?.name,
 								isFunction: typeof current === "function"
 							});
 
