@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-26T19:44:07-08:00 (1798343047)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -782,13 +782,16 @@ function rootTakesKey(target, prop) {
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The member's key.
  * @param {*} value - The value assigned.
+ * @param {object|null} [writer=null] - The module the change is made as (see `rootChangeWriter`): a member a module
+ *   places carries the module's identity, as the member a top-level assignment through ApiManager#setOwnedProperty
+ *   builds does, so what the host runs of it later runs as that module (#2281). Null for the host's own.
  * @returns {object|null} The node's proxy, or `null`.
  * @private
  *
  * @example
  * api.ownNothing = { a: 1 }; // the root holds a node at `ownNothing`; a module reads `self.ownNothing.a` under its rules
  */
-function rootMemberNode(slothlet, prop, value) {
+function rootMemberNode(slothlet, prop, value, writer = null) {
 	if (typeof prop !== "string" || SetMethods.has(SELF_FRAMEWORK_ROOTS, prop) || isFrameworkReservedKey(prop)) return null;
 	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return null;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
@@ -797,15 +800,18 @@ function rootMemberNode(slothlet, prop, value) {
 	if (!(util.types.isProxy(value) && resolveWrapper(value) !== null)) {
 		if (util.types.isProxy(value) || resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value)) return null;
 	}
+	const moduleID = writer?.____slothletInternal?.moduleID ?? null;
+	const sourceFolder = writer?.____slothletInternal?.sourceFolder ?? null;
 	const node = new UnifiedWrapper(slothlet, {
 		mode: slothlet.config?.mode ?? "eager",
 		apiPath: prop,
-		moduleID: null,
-		isCallable: typeof value === "function"
+		moduleID,
+		isCallable: typeof value === "function",
+		sourceFolder
 	});
 	// What the host assigns to the root is data, as an object assigned on any node is (#826).
 	node.____slothletInternal.assignedData = true;
-	node.___setImpl(value, null);
+	node.___setImpl(value, moduleID);
 	return node.___createProxy();
 }
 
@@ -1210,9 +1216,18 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		return placed;
 	}
 	if (!rootTakesKey(target, prop)) return false;
+	// Who the change is made as, read before anything of it is made, and used for the node the change holds the value
+	// as and for the owner it records: the module executing now, a root view's reader defining while no module does, or
+	// no one (the host). Nothing of a module's runs between this read and the writes, so the answer is the write's own.
+	const own = isOwnRootWrite(slothlet);
+	const named = typeof prop === "string" && !SetMethods.has(SELF_FRAMEWORK_ROOTS, prop);
+	const writerRead = named && !own;
+	const caller = writerRead ? rootChangeWriter(slothlet) : null;
 	// 4. The node an object or function is held as, built once. A definition that fixes the value (read-only and
 	// non-configurable) is not wrapped: the language requires the root to hand that value out as defined. A fixed
-	// accessor is refused above while the permission system is on (#1793).
+	// accessor is refused above while the permission system is on (#1793). A member module code places carries the
+	// module's identity, as the member a top-level assignment through ApiManager#setOwnedProperty builds does, so what
+	// the host runs of it later runs as that module (#2281).
 	let stored = value;
 	if (op === "set") {
 		// A node's proxy a write hands in that was made for this very path (the api manager stores a member it
@@ -1220,7 +1235,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		// path (`api.held = api.m.def`) is held as a node fronting it (#1394).
 		const arriving = resolveWrapper(value);
 		const ownNode = arriving !== null && typeof prop === "string" && arriving.____slothletInternal.apiPath === prop;
-		stored = ownNode ? value : (rootMemberNode(slothlet, prop, value) ?? value);
+		stored = ownNode ? value : (rootMemberNode(slothlet, prop, value, caller) ?? value);
 	} else if ("value" in descriptor) {
 		// A fixed member takes no definition that would change it, as on a plain object: answered before the rule below,
 		// which judges only a definition the member could take (#1737).
@@ -1237,17 +1252,15 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		// A node's proxy a definition hands in that was made for this very path is the member's own node: held as
 		// it is. A node's proxy of another path is held as a node fronting it (#1394).
 		const arriving = resolveWrapper(value);
-		const own = arriving !== null && typeof prop === "string" && arriving.____slothletInternal.apiPath === prop;
-		const node = (configurable || writable) && !own ? rootMemberNode(slothlet, prop, value) : null;
+		const arrivingOwn = arriving !== null && typeof prop === "string" && arriving.____slothletInternal.apiPath === prop;
+		const node = (configurable || writable) && !arrivingOwn ? rootMemberNode(slothlet, prop, value, caller) : null;
 		if (node !== null) descriptor = { __proto__: null, ...descriptor, value: node };
 		stored = descriptor.value;
 	}
 	// 5. A full-isolation run's `self` keeps what it changes on the root in its own record (see runWrite).
 	const runSink = takeRunWrite(slothlet.boundApi, prop);
 	if (runSink !== null) return runSink(op === "set" ? { op: "set", value: stored } : { op: "define", descriptor });
-	const own = isOwnRootWrite(slothlet);
 	const apiManager = slothlet.handlers.apiManager;
-	const named = typeof prop === "string" && !SetMethods.has(SELF_FRAMEWORK_ROOTS, prop);
 	// Taken here, so a write a setter or a listener makes at the same member while this one runs is not named its writer.
 	const ownedWrite = named ? apiManager.takeOwnedWrite(prop) : null;
 	// Whether the change is announced (#1717), decided before it is made: a member's own descriptor before the change says
@@ -1270,18 +1283,19 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		(op === "set"
 			? before === undefined || "value" in before
 			: before === undefined || "value" in descriptor || "get" in descriptor || "set" in descriptor);
-	// 6. The owner. A member module code defines at the top of the api is its own once the definition stands (#1483): a
+	// 6. The owner. A member module code places at the top of the api is its own once the change stands (#1483): a
 	// definition through the runtime `self` or a root view lands here, its write checks already run (see
 	// `selfChangeTarget`), and records the creating module as its owner the way a top-level assignment through
-	// ApiManager#setOwnedProperty does. A definition the root view's reader itself made while no module executes records
-	// the reader (see `rootChangeWriter`). An assignment module code makes is recorded by setOwnedProperty, which it goes
-	// through. A member the host creates is the root module's, as the members the root module loads are (see
-	// ApiManager#hostWriteOwnerOf). Whether the change creates the member is read before it is made (the owner rule
-	// reads the member's absence); the record is made once the change stands.
-	const writerRead = named && !own;
-	const caller = writerRead ? rootChangeWriter(slothlet) : null;
+	// ApiManager#setOwnedProperty does. An assignment module code makes through the api the host handed it lands here
+	// too — setOwnedProperty is the runtime `self`'s route, not this one — so its writer is recorded the same way, as
+	// the member the assignment creates is the module's (#2281). A write setOwnedProperty is making names its writer
+	// itself (see ApiManager#takeOwnedWrite), so it is not recorded twice here. A definition the root view's reader
+	// itself made while no module executes records the reader (see `rootChangeWriter`). A member the host creates is
+	// the root module's, as the members the root module loads are (see ApiManager#hostWriteOwnerOf). Whether the
+	// change creates the member is read before it is made (the owner rule reads the member's absence); the record is
+	// made once the change stands.
 	let placed = null;
-	if (writerRead && caller !== null && op === "define") placed = apiManager.writeOwnerOf([prop], caller);
+	if (writerRead && caller !== null && (op === "define" || ownedWrite === null)) placed = apiManager.writeOwnerOf([prop], caller);
 	else if (writerRead && caller === null && slothlet.____buildDepth === 0 && ownedWrite === null)
 		placed = apiManager.hostWriteOwnerOf([prop]);
 	// 7. The api object, and the root's target where the invariants bind it (a member made non-configurable, every member
