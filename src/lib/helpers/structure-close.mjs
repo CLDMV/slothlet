@@ -410,7 +410,7 @@ export function inlineAddHoldsExports(exports) {
  * close its structure is never asked.
  * @param {object} slothlet - The instance the node belongs to.
  * @param {object} wrapper - The node's wrapper.
- * @param {(function(object): (object|null))|null} [readAs=null] - For a reader that holds nodes as they were (a run): the
+ * @param {((function(object): (object|null))|null)} [readAs=null] - For a reader that holds nodes as they were (a run): the
  *   saved content of a node, or null to read the node as it is.
  * @returns {boolean} Whether the node is api structure.
  * @package
