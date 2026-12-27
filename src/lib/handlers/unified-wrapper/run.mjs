@@ -5756,7 +5756,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// the run changes in the object stays in the run. An object with no member surface of its own (a plain
 					// `Map`, a `Date`) keeps the copy itself, as it read before. The host keeps what it read before: its
 					// member surface reaches the instance's node, which its writes through `api` reach anyway.
-					if (!host && isApiNode(value) && hasMemberSurface(builtin))
+					// A typed array or `DataView` the tree holds keeps the handed value itself: the engine's surface of a
+					// view is not one a front can answer — every `%TypedArray%` method, a `DataView`'s, and
+					// `util.inspect`'s own classification of the value need the internal slots the value holds, and a
+					// front over it has none, so inspecting the member printed as the plain copy does and a `subarray()`
+					// call ran on the copy before this. A `Buffer` the tree holds (a `Uint8Array` whose class defines
+					// members of its own) would take the view and throw on the first inspect of it.
+					if (!host && isApiNode(value) && hasMemberSurface(builtin) && !util.types.isArrayBufferView(builtin))
 						return builtinMemberView(slothlet, snap, copy, handed, builtin, value, concatLists(parts, [String(prop)]));
 					return handed;
 				}
