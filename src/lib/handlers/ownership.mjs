@@ -1521,7 +1521,7 @@ export class OwnershipManager extends ComponentBase {
 					// others. A callable re-land over a kept namespace takes the place (O09), a leaf
 					// re-land over a held leaf or primitive goes beneath, and an A-wins/B-loses stack's
 					// own re-registration stays non-loss because the live scan skips B's loss flag
-					// (#372 review, #2196).
+					// (#372, #2196).
 					existingEntry.isMergeLoss = this.#losesMerge(
 						this.#liveEntry(
 							existingEntry.placed === undefined
