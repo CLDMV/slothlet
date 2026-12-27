@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T03:51:39-08:00 (1797940299)
+ *	@Last modified time: 2026-12-23T10:48:28-08:00 (1798051708)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -708,8 +708,15 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 		else if (op === "defineProperty") Objects.defineProperty(node, prop, payload);
 		else if (op === "deleteProperty") delete node[prop];
 		else Objects.setPrototypeOf(node, payload);
-		// The change is noted with the state the node was built with, read before it lands (#1132).
-		if (noted && changed(before, memberState())) noteRuntimeChange(holder, prop, before ?? undefined);
+		// The change is noted with the state the node was built with, read before it lands (#1132). A member already
+		// noted stays a change: its note carries the state it was built with, which a write that puts the member back
+		// is judged against — the stand-in's own before is the member as the node holds it now, which for a kept
+		// member is the kept one, not the module's.
+		if (noted && changed(before, memberState())) {
+			const notedAlready =
+				holder.____slothletInternal.runtimeBuilt != null && MapMethods.has(holder.____slothletInternal.runtimeBuilt, prop);
+			if (!notedAlready) noteRuntimeChange(holder, prop, before ?? undefined);
+		}
 		return true;
 	}
 	if (op === "set") return Reflect.set(node, prop, payload);
@@ -1955,6 +1962,14 @@ export function WaitingLayer(Base) {
 									const ___waiting = ___entry.deferred;
 									___entry.deferred = [];
 									if (___skipFlush !== true) flushDeferredChanges(___waiting);
+									// A settled call drops the one before it once that one has settled too (#1937): the
+									// link a settled entry keeps through `prev` would otherwise chain every call ever
+									// queued — each holding the proxy of the node its call went through — for the
+									// instance's whole life. Calls apply in order, each awaiting the one before it, so
+									// a predecessor that has settled stands for everything before it as well;
+									// `settleQueuedStandInCalls` walks tail → prev settling as it goes, so a
+									// predecessor still unsettled keeps its link.
+									if (___entry.prev !== null && ___entry.prev.settled) ___entry.prev = null;
 									___settle();
 								}
 							};
