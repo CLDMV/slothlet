@@ -84,7 +84,7 @@ const baseID = (api) => resolveWrapper(api.root)?.____slothletInternal?.moduleID
 
 describe.each(MATRIX)("Permissions > the owner a root placement records > $name (#2281)", (config) => {
 	it("a refused assignment over a read-only member makes no one an owner, by the handed api", async () => {
-		const api = await boot(config);
+		const api = await boot(config, undefined, { api: { mutations: { freeze: true } } });
 		Object.defineProperty(api, "ro", { value: 1, writable: false, configurable: false, enumerable: true });
 		await settle(() => api.guest.x.putRefused(api));
 		expect([...api.slothlet.owner.get("ro")]).toEqual([baseID(api)]);
