@@ -159,7 +159,7 @@ describe.each(configs)(
 				["class node", (api) => api.klass, classTwin, true]
 			]) {
 				it(`${label}: own keys`, async () => {
-					const api = await slothlet({ base: BASE, mode, runtime, silent: true });
+					const api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode, runtime, silent: true });
 					try {
 						await pick(api).extra;
 						const node = pick(api);
@@ -172,7 +172,7 @@ describe.each(configs)(
 					}
 				});
 				it.each(members)(`${label}: a member (%s) defined non-configurable and writable`, async (member) => {
-					const api = await slothlet({ base: BASE, mode, runtime, silent: true });
+					const api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode, runtime, silent: true });
 					try {
 						await pick(api).extra;
 						const node = pick(api);
@@ -244,7 +244,7 @@ describe.each(configs)(
 					["redefine", prototypeRedefine]
 				]) {
 					it(`${name}: ${opName} with no describe first`, async () => {
-						const api = await slothlet({ base: BASE, mode, runtime, silent: true, ...extra });
+						const api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode, runtime, silent: true, ...extra });
 						try {
 							const twin = prototypeTwins[name]();
 							expect(op(api[name])).toEqual(op(twin));

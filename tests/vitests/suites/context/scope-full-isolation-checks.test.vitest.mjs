@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:34-08:00 (1795869094)
+ *	@Last modified time: 2026-12-19T09:57:50-08:00 (1797703070)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -177,7 +177,14 @@ describe.each([
 	 * @returns {Promise<object>} The api.
 	 */
 	async function make(permissions) {
-		api = await slothlet({ base: BASE, runtime, mode, silent: true, ...(permissions ? { permissions: PERMISSIONS } : {}) });
+		api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: BASE,
+			runtime,
+			mode,
+			silent: true,
+			...(permissions ? { permissions: PERMISSIONS } : {})
+		});
 		await api.slothlet.api.add(["plug"], PLUG);
 		return api;
 	}

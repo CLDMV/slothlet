@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:58:32-08:00 (1797044312)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -105,7 +105,7 @@ function memberKeys(listing) {
  * @returns {Promise<object>} The listing.
  */
 async function eagerListing(options, path, names, sort = true) {
-	const api = await slothlet({ ...options, mode: "eager" });
+	const api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 	try {
 		return hostListing(api, path, names, sort);
 	} finally {
@@ -123,7 +123,7 @@ async function eagerListing(options, path, names, sort = true) {
  * @returns {Promise<object>} The listing.
  */
 async function eagerAfter(options, path, names, act, sort = true) {
-	const api = await slothlet({ ...options, mode: "eager" });
+	const api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 	try {
 		await act(api);
 		return hostListing(api, path, names, sort);
@@ -139,7 +139,7 @@ async function eagerAfter(options, path, names, act, sort = true) {
  * @returns {Promise<object>} The listing.
  */
 async function eagerReaderListing(options, path) {
-	const api = await slothlet({ ...options, mode: "eager" });
+	const api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 	try {
 		return await api.reader.list(path, NAMES);
 	} finally {
@@ -157,7 +157,7 @@ describe.each(configs)("a lazy folder not loaded yet is listed as eager lists it
 
 	it("the host lists the folder and its nested folder before either loads, from the scan alone", async () => {
 		const options = { base: FIXTURE, runtime, silent: true };
-		api = await slothlet({ ...options, mode });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 		const ns = hostListing(api, "ns");
 		// The listing answered from the scan alone: right after it, before anything could finish a
 		// load, the folder has not loaded.
@@ -183,7 +183,7 @@ describe.each(configs)("a lazy folder not loaded yet is listed as eager lists it
 
 	it("the host lists the nested folder once its parent has loaded, and a listed member reads as usual", async () => {
 		const options = { base: FIXTURE, runtime, silent: true };
-		api = await slothlet({ ...options, mode });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 		await api.ns;
 		const deep = hostListing(api, "ns.deep", DEEP_NAMES);
 		if (mode === "lazy") {
@@ -200,7 +200,7 @@ describe.each(configs)("a lazy folder not loaded yet is listed as eager lists it
 
 	it("a module leaf lists the folder through self before it loads", async () => {
 		const options = { base: FIXTURE, runtime, silent: true };
-		api = await slothlet({ ...options, mode });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 		const ns = await api.reader.list("ns", NAMES);
 		const deep = await api.reader.list("ns.deep", DEEP_NAMES);
 		expect({ keys: ns.keys, spreadKeys: ns.spreadKeys, forIn: ns.forIn, has: ns.has }).toEqual({
@@ -230,7 +230,7 @@ describe.each(configs)("a lazy folder not loaded yet is listed as eager lists it
 
 	it("Reflect.ownKeys answers the members, eager or not yet loaded (#1293)", async () => {
 		const options = { base: FIXTURE, runtime, silent: true };
-		api = await slothlet({ ...options, mode });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 		let node = api;
 		for (const key of "ns".split(".")) node = node[key];
 		// A folder that has not loaded yet lists the members the scan knows, and nothing of the
@@ -240,7 +240,7 @@ describe.each(configs)("a lazy folder not loaded yet is listed as eager lists it
 
 	it("a member removed before the load is gone from the listing, and one written again sorts as eager writes it", async () => {
 		const options = { base: FIXTURE, runtime, silent: true };
-		api = await slothlet({ ...options, mode });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 		delete api.ns.free;
 		let ns = hostListing(api, "ns", NAMES, false);
 		if (mode === "lazy") {
@@ -282,7 +282,7 @@ describe.each(configs)("a lazy folder not loaded yet is listed as eager lists it
 
 	it("a reload keeps the scan's listing on the nodes it resets", async () => {
 		const options = { base: FIXTURE, runtime, silent: true };
-		api = await slothlet({ ...options, mode });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 		await api.ns;
 		await api.slothlet.reload();
 		const ns = hostListing(api, "ns", NAMES, false);
@@ -292,7 +292,7 @@ describe.each(configs)("a lazy folder not loaded yet is listed as eager lists it
 
 	it("a scoped reload resets the folder with the scan's listing", async () => {
 		const options = { base: FIXTURE, runtime, silent: true };
-		api = await slothlet({ ...options, mode });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 		await api.ns;
 		await api.slothlet.api.reload("ns");
 		const ns = hostListing(api, "ns", NAMES, false);
@@ -315,7 +315,7 @@ describe.each(configs)(
 
 		it("the listing keeps the scan's order for the members and the folder's own function names", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const ns = hostListing(api, "ns", ORDER_NAMES, false);
 			if (mode === "lazy") {
 				expect(api.slothlet.node(api.ns).materialized).toBe(false);
@@ -332,7 +332,7 @@ describe.each(configs)(
 
 		it("a folder's single other file is not listed before the load", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const e = hostListing(api, "ns.e", ["x", "helper"], false);
 			if (mode === "lazy") {
 				// `e` composes its single file as itself (Rule 8, F05): the file's exports are the folder's
@@ -351,7 +351,7 @@ describe.each(configs)(
 
 		it("a member written before the load sorts after the scan's members", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			api.ns.added = 1;
 			const ns = hostListing(api, "ns", ORDER_NAMES, false);
 			expect(memberKeys(ns)).toEqual(
@@ -371,10 +371,10 @@ describe.each(configs)(
 
 		it("Object.entries, the descriptors and the symbols answer as eager does", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			let eagerNames;
 			let eagerSymbols;
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			try {
 				eagerNames = Object.entries(eagerApi.ns).map(([key]) => key);
 				eagerSymbols = Object.getOwnPropertySymbols(eagerApi.ns).map(String);
@@ -395,7 +395,7 @@ describe.each(configs)(
 
 		it("a stand-in lists the scan's names in the scan's order", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const inner = hostListing(api, "ns.inner", ["alpha", "name", "zeta"], false);
 			if (mode === "lazy") {
 				// The listing answered through the stand-in for the folder: right after it, nothing has loaded.
@@ -412,7 +412,7 @@ describe.each(configs)(
 
 		it("a member deleted and written again before the load is there as eager leaves it", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			// Both changes queued through the stand-in before the folder loads: the last one made is the
 			// member's state, so the write's member is there, not the removal's absence.
 			const standIn = api.ns.sub;
@@ -442,7 +442,7 @@ describe.each(configs)(
 
 		it("a member deleted and written again through a stand-in held from before the load is there as eager leaves it", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const standIn = api.ns.sub;
 			await api.ns;
 			delete standIn.b;
@@ -467,7 +467,7 @@ describe.each(configs)(
 
 		it("a member written and deleted before the load is gone, scanned or not", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			api.ns.alpha = 5;
 			delete api.ns.alpha;
 			api.ns.extra = 5;
@@ -494,7 +494,7 @@ describe.each(configs)(
 
 		it("a member removed through a stand-in is gone from its listing", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const beta = api.ns.sub;
 			delete beta.b;
 			if (mode === "lazy") {
@@ -519,7 +519,7 @@ describe.each(configs)(
 
 		it("a member deleted and written again lists where the write put it, listed straight after the changes", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			// Listed straight after the changes, with nothing read in between: the write's member is there,
 			// at the place the write gave it — after the scan's members, as on the loaded folder — not where
 			// the scan had it.
@@ -548,7 +548,7 @@ describe.each(configs)(
 
 		it("a member deleted and defined again is there, listed straight after the changes", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			// The definition is behind the queued removal as it is behind one made through a stand-in
 			// (#653): the member ends as the defined one, and the load does not replay the removal over it.
 			delete api.ns.alpha;
@@ -584,7 +584,7 @@ describe.each(configs)(
 
 		it("a member a stand-in's reader deleted is gone even when the stand-in's target holds the name", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const standIn = api.ns.inner;
 			delete standIn.name;
 			if (mode === "lazy") {
@@ -618,7 +618,7 @@ describe.each(configs)(
 
 		it("a member a stand-in's reader wrote before the load lists after the scan's members", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			// A member beside the scan's ones lists after them, as the loaded folder lists a member written
 			// before it loads. Listed straight after the change, with nothing read in between.
 			api.ns.sub.c = 3;
@@ -645,7 +645,7 @@ describe.each(configs)(
 
 		it("a member a stand-in's reader deleted and wrote again lists where the write put it", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			// Listed straight after the changes, with nothing read in between: the write's member is there,
 			// at the place the write gave it — after the scan's members, as on the loaded folder.
 			const standIn = api.ns.sub;
@@ -674,7 +674,7 @@ describe.each(configs)(
 
 		it("a write to a member the folder already has keeps the scan's place, listed straight after the change", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			// Listed straight after the change, with nothing read in between: the member was there before
 			// the write and no deletion came before it, so it lists where the scan put it, as on the
 			// loaded folder — only a deletion moves a member.
@@ -697,7 +697,7 @@ describe.each(configs)(
 			// The member reads and describes as the written one, as eager's does.
 			let eagerRead;
 			let eagerDescriptor;
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			try {
 				eagerApi.ns.alpha = 5;
 				eagerRead = eagerApi.ns.alpha;
@@ -711,7 +711,7 @@ describe.each(configs)(
 
 		it("a definition to a member the folder already has keeps the scan's place, listed straight after the change", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			Object.defineProperty(api.ns, "alpha", { value: 5, enumerable: true, configurable: true, writable: true });
 			if (mode === "lazy") {
 				expect(api.slothlet.node(api.ns).materialized).toBe(false);
@@ -735,7 +735,7 @@ describe.each(configs)(
 
 		it("a write to a member a stand-in's folder already has keeps the scan's place, listed straight after the change", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const standIn = api.ns.sub;
 			standIn.a = 1;
 			if (mode === "lazy") {
@@ -760,7 +760,7 @@ describe.each(configs)(
 
 		it("a definition to a member a stand-in's folder already has keeps the scan's place, listed straight after the change", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const standIn = api.ns.sub;
 			Object.defineProperty(standIn, "a", { value: 1, enumerable: true, configurable: true, writable: true });
 			if (mode === "lazy") {
@@ -785,7 +785,7 @@ describe.each(configs)(
 
 		it("a definition with enumerable false is described and listed as the loaded folder's is, listed straight after the change", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			Object.defineProperty(api.ns, "alpha", { value: 5, enumerable: false, configurable: true, writable: true });
 			if (mode === "lazy") {
 				expect(api.slothlet.node(api.ns).materialized).toBe(false);
@@ -814,7 +814,7 @@ describe.each(configs)(
 
 		it("a member deleted and defined with enumerable false lists where the definition put it, listed straight after the change", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			delete api.ns.alpha;
 			Object.defineProperty(api.ns, "alpha", { value: 5, enumerable: false, configurable: true, writable: true });
 			if (mode === "lazy") {
@@ -843,7 +843,7 @@ describe.each(configs)(
 
 		it("a member a stand-in's reader wrote over its own name or length is there as the written one", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			// `sub` scans no `name` or `length`: the names the stand-in's own target holds. A member the
 			// reader wrote over one of them is there as the written one — listed, described and answered
 			// by `in` — as the loaded folder's member is.
@@ -872,7 +872,7 @@ describe.each(configs)(
 
 		it("a member a stand-in's reader wrote over a scanned name keeps the scan's place", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			// `inner` scans a `name`: the member written over it lists where the scan put it, as a write
 			// to a member the folder already has does, and describes as the written one.
 			const standIn = api.ns.inner;
@@ -900,7 +900,7 @@ describe.each(configs)(
 
 		it("a member written and deleted before the load reads as nothing, as eager's does", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			api.ns.alpha = 5;
 			delete api.ns.alpha;
 			api.ns.sub = 5;
@@ -913,7 +913,7 @@ describe.each(configs)(
 			let eagerRead;
 			let eagerSubRead;
 			let eagerSubListThrows = false;
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			try {
 				eagerApi.ns.alpha = 5;
 				delete eagerApi.ns.alpha;
@@ -944,7 +944,7 @@ describe.each(configs)(
 
 		it("a member a stand-in's reader wrote and defined fixed is described as the node will hold it", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const standIn = api.ns.sub;
 			standIn.length = 6;
 			Reflect.defineProperty(standIn, "length", { configurable: false });
@@ -954,7 +954,7 @@ describe.each(configs)(
 			// The definition fixed the member: the description carries the member's own attributes with the
 			// fix, as the loaded folder's does, and the engine throws nothing describing it.
 			const descriptor = Object.getOwnPropertyDescriptor(standIn, "length");
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			let eagerDescriptor;
 			try {
 				eagerApi.ns.sub.length = 6;
@@ -968,7 +968,7 @@ describe.each(configs)(
 
 		it("a member a stand-in's reader defined fixed takes no write after it and reads as the defined one", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const standIn = api.ns.sub;
 			Reflect.defineProperty(standIn, "name", { value: "x", configurable: false, writable: true });
 			let writeThrew = false;
@@ -980,7 +980,7 @@ describe.each(configs)(
 			// The write is refused as the loaded folder's is, and the member reads as the defined one —
 			// described as the target holds it, which the proxy invariants require.
 			const descriptor = Object.getOwnPropertyDescriptor(standIn, "name");
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			let eagerWriteThrew = false;
 			let eagerDescriptor;
 			try {
@@ -1000,7 +1000,7 @@ describe.each(configs)(
 
 		it("a member deleted whose name the wrapper answers for itself reads as the wrapper's own", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			delete api.ns.name;
 			delete api.ns.length;
 			if (mode === "lazy") {
@@ -1012,7 +1012,7 @@ describe.each(configs)(
 			let eagerLength;
 			let eagerNameIn;
 			let eagerLengthIn;
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			try {
 				delete eagerApi.ns.name;
 				delete eagerApi.ns.length;
@@ -1032,7 +1032,7 @@ describe.each(configs)(
 
 		it("a definition with data fields over an accessor member takes the definition's kind", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const standIn = api.ns.sub;
 			Reflect.defineProperty(standIn, "neu", { get: () => 1, configurable: true });
 			let defined;
@@ -1046,7 +1046,7 @@ describe.each(configs)(
 			// member the definition names, completed the way defineProperty completes one — never a mix of
 			// accessor and data fields (#1249 review).
 			const descriptor = Object.getOwnPropertyDescriptor(standIn, "neu");
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			let eagerDefined;
 			let eagerDescriptor;
 			try {
@@ -1090,9 +1090,9 @@ describe.each(configs)(
 				const innerLengthAfterRemoval = described(inner, "length");
 				return { subLength, subPrototype, subName, innerName, innerLengthAfterRemoval };
 			};
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const results = act(api);
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			let eagerResults;
 			try {
 				eagerResults = act(eagerApi);
@@ -1147,9 +1147,9 @@ describe.each(configs)(
 					keys: Object.keys(inner)
 				};
 			};
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const results = act(api);
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			let eagerResults;
 			try {
 				eagerResults = act(eagerApi);
@@ -1161,7 +1161,7 @@ describe.each(configs)(
 
 		it("a member whose name the reader defined fixed reads as the defined one after a refused removal", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const standIn = api.ns.sub;
 			Reflect.defineProperty(standIn, "name", { value: "x", configurable: false, writable: true });
 			let removed;
@@ -1175,7 +1175,7 @@ describe.each(configs)(
 			// the member stands, so the wrapper does not answer its own name over it (#1249 review).
 			const read = standIn.name;
 			const descriptor = Object.getOwnPropertyDescriptor(standIn, "name");
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			let eagerRemoved;
 			let eagerRead;
 			let eagerDescriptor;
@@ -1199,7 +1199,7 @@ describe.each(configs)(
 
 		it("a member the reader wrote and defined fixed reads as the written one", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const standIn = api.ns.sub;
 			standIn.length = 6;
 			Reflect.defineProperty(standIn, "length", { configurable: false });
@@ -1207,7 +1207,7 @@ describe.each(configs)(
 			// review).
 			const read = standIn.length;
 			const descriptor = Object.getOwnPropertyDescriptor(standIn, "length");
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			let eagerRead;
 			let eagerDescriptor;
 			try {
@@ -1224,7 +1224,7 @@ describe.each(configs)(
 
 		it("a definition that would change a member the reader's queue leaves fixed is refused", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const standIn = api.ns.sub;
 			// A definition that fixes nothing on the target still fixes the member to its reader: `neu`
 			// is created fixed (value undefined, writable false, configurable false), and a definition
@@ -1245,7 +1245,7 @@ describe.each(configs)(
 			} catch (error) {
 				accessor = `THROWS ${error.message}`;
 			}
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			let eagerRedefined;
 			let eagerAccessor;
 			try {
@@ -1272,7 +1272,7 @@ describe.each(configs)(
 
 		it("a definition whose value reads through the queue is judged against the queue's member", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const standIn = api.ns.sub;
 			// The first definition creates the member (value 0, writable false, configurable false) in the
 			// reader's queue without landing it, so the second definition's value — read through the
@@ -1287,7 +1287,7 @@ describe.each(configs)(
 			} catch (error) {
 				second = `THROWS ${error.message}`;
 			}
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			let eagerRead;
 			let eagerSecond;
 			try {
@@ -1309,7 +1309,7 @@ describe.each(configs)(
 
 		it("a write to a member the reader's queue leaves not writable is refused", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const standIn = api.ns.sub;
 			// The definition queues the member fixed (value 0, writable false) without landing it, so the
 			// write is refused and nothing is queued — and the member the queue leaves takes no definition
@@ -1329,7 +1329,7 @@ describe.each(configs)(
 			} catch (error) {
 				redefined = `THROWS ${error.message}`;
 			}
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			let eagerWrite;
 			let eagerRedefined;
 			try {
@@ -1356,7 +1356,7 @@ describe.each(configs)(
 
 		it("a fixed accessor answers through its getter, or as undefined with none", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode });
 			const standIn = api.ns.sub;
 			const getter = () => "got";
 			// A member the queue leaves a fixed accessor reads through its getter with the read's
@@ -1382,7 +1382,7 @@ describe.each(configs)(
 			} catch {
 				spreadKeys = "THROWS";
 			}
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			const eagerApi = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "eager" });
 			let eagerGot;
 			let eagerNone;
 			try {
@@ -1422,7 +1422,7 @@ describe.each(["off", "disabled"])("a lazy folder not loaded yet is listed as ea
 
 	it("the host and a module leaf list every member", async () => {
 		const options = { base: FIXTURE, silent: true, permissions: { mode: permissionsMode } };
-		api = await slothlet({ ...options, mode: "lazy" });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "lazy" });
 		const ns = hostListing(api, "ns");
 		expect(memberKeys(ns)).toEqual(memberKeys(await eagerListing(options, "ns")));
 		expect(ns.has).toEqual([true, true, true, true, false]);
@@ -1453,7 +1453,7 @@ describe.each(Object.keys(RULE_SETS))("a lazy folder not loaded yet is listed as
 		};
 		const eagerHost = await eagerListing(options, "ns");
 		const eagerReader = await eagerReaderListing(options, "ns");
-		api = await slothlet({ ...options, mode: "lazy" });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...options, mode: "lazy" });
 		const ns = hostListing(api, "ns");
 		expect(memberKeys(ns)).toEqual(memberKeys(eagerHost));
 		const listed = await api.reader.list("ns", NAMES);

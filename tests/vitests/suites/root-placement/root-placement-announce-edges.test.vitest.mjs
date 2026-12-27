@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T13:05:55-08:00 (1797714355)
+ *	@Last modified time: 2026-12-23T15:56:14-08:00 (1798070174)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -92,7 +92,7 @@ describe.each(MATRIX)("root member event edges — $mode / $runtime / permission
 	 * @returns {Promise<Array<{event: string, path: Array<string>, source: string, impl: *}>>} The record.
 	 */
 	async function load(base = path.join(FIXTURE, "base")) {
-		const config = { base, mode, runtime, silent: true };
+		const config = { base, mode, runtime, silent: true, api: { mutations: { freeze: true } } };
 		if (permissions === "on") config.permissions = { mode: "on", policy: "allow" };
 		api = await slothlet(config);
 		const events = [];

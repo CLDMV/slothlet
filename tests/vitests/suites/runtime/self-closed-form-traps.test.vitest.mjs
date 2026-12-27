@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:01-08:00 (1795869181)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,7 +33,7 @@ const CLOSES = ["preventExtensions", "seal", "freeze"];
 
 describe.each(CONFIGS)("self is closed as the api root is: every operation > $mode / $runtime", ({ mode, runtime }) => {
 	it.each(CLOSES)("%s: each operation on the closed self answers as on api", async (how) => {
-		const api = await slothlet({ base: path.join(FIXTURE, "api"), mode, runtime, silent: true });
+		const api = await slothlet({ api: { mutations: { freeze: true } }, base: path.join(FIXTURE, "api"), mode, runtime, silent: true });
 		try {
 			await api.math.add(1, 2);
 			expect(await api.probe.ready()).toBe("function");

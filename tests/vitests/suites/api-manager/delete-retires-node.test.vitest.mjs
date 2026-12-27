@@ -45,11 +45,19 @@ afterEach(async () => {
  * Compose the fixture: the root's data module, a module mounted at `m` and one at `act` that writes into it.
  * @param {object} config - The config.
  * @param {object} [permissions] - Permissions that replace the config's.
+ * @param {object} [apiOptions] - The `api` options, for a row that fixes or closes something as its setup.
  * @returns {Promise<object>} The api.
  */
-async function make({ mode, runtime, permissions }, override) {
+async function make({ mode, runtime, permissions }, override, apiOptions) {
 	const rules = override ?? permissions;
-	const api = await slothlet({ base: resolve(ROOT, "base"), mode, runtime, silent: true, ...(rules ? { permissions: rules } : {}) });
+	const api = await slothlet({
+		base: resolve(ROOT, "base"),
+		mode,
+		runtime,
+		silent: true,
+		...(rules ? { permissions: rules } : {}),
+		...(apiOptions ? { api: apiOptions } : {})
+	});
 	open.push(api);
 	await api.slothlet.api.add("m", resolve(ROOT, "m"), { id: "gone" });
 	await api.slothlet.api.add("act", resolve(ROOT, "act"), { id: "act" });
@@ -327,7 +335,7 @@ describe.each(CONFIGS)("a delete retires the node as remove() does > $mode / $ru
 	});
 
 	it("retires nothing when the delete is refused", async () => {
-		const api = await make(config);
+		const api = await make(config, undefined, { mutations: { freeze: true } });
 		const node = api.m.data;
 		await node.f();
 		Object.defineProperty(api.m, "data", { configurable: false });
@@ -415,7 +423,7 @@ describe.each(CONFIGS)("a delete retires the node as remove() does > $mode / $ru
 });
 
 it.each(CONFIGS)("deletes a node that holds a non-configurable member ($mode, $runtime, $name)", async (config) => {
-	const api = await make(config);
+	const api = await make(config, undefined, { mutations: { freeze: true } });
 	await api.m.data.f();
 	Object.defineProperty(api.m.data, "fixed", { value: 1, enumerable: true, configurable: false });
 	expect(await answer(() => delete api.m.data)).toBe("true");

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T06:47:15-08:00 (1796050035)
+ *	@Last modified time: 2026-12-26T00:56:30-08:00 (1798275390)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -35,7 +35,7 @@ const BASE = TEST_DIRS.API_TEST_VERSIONED;
  * @returns {Promise<object>} The api.
  */
 async function makeApi(config) {
-	const api = await slothlet({ ...config, base: `${BASE}/callers` });
+	const api = await slothlet({ ...config, base: `${BASE}/callers`, api: { mutations: { freeze: true } } });
 	await api.slothlet.api.add("auth", `${BASE}/v1`, { version: { tag: "v1", default: true } });
 	await api.slothlet.api.add("auth", `${BASE}/v2`, { version: { tag: "v2" } });
 	return api;

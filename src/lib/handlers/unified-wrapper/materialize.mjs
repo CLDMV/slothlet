@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-25T18:13:48-08:00 (1798251228)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,7 @@
  */
 
 import { util, EventEmitter } from "#helpers/platform";
+import { closeKindOfInternal, holdsData, holdsHanded, holdImpl } from "#helpers/structure-close";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	copyForComposition,
@@ -1383,9 +1384,11 @@ export function MaterializeLayer(Base) {
 			 * @param {*} newImpl - The new implementation value.
 			 * @param {boolean} [forceReuseChildren=false] - When true, always reuse existing child
 			 *   wrappers regardless of mode (used by ___setImpl to preserve live references).
+			 * @param {{after: number}|null} [handed=null] - The record of a value the api is handed, written with the impl it is
+			 *   held as before the children are adopted; none ends the node's hold of a handed value (#1464).
 			 * @private
 			 */
-			___applyNewImpl(newImpl, forceReuseChildren = false) {
+			___applyNewImpl(newImpl, forceReuseChildren = false, handed = null) {
 				// What the node holds at its path changes: the host's fronts cache what they stand for by the tree and the
 				// structure version (see `pathPlace` in handlers/unified-wrapper/run).
 				this.____slothlet._bumpFrontEpoch();
@@ -1404,7 +1407,7 @@ export function MaterializeLayer(Base) {
 				}
 				// Clone to protect API cache from ___adoptImplChildren's delete operations.
 				// See static _cloneImpl() for full rationale.
-				this.____slothletInternal.impl = UnifiedWrapper._cloneImpl(implToAdopt(this, newImpl));
+				holdImpl(this.____slothletInternal, UnifiedWrapper._cloneImpl(implToAdopt(this, newImpl)), handed);
 				// Any value applied here replaces what the node held, a namespace's adopted function included: the
 				// adoption's provenance goes with it, so a removed or reloaded module's function is not kept alive
 				// by the marker (#1159). An adoption made right after this records its own again.
@@ -1754,9 +1757,12 @@ export function MaterializeLayer(Base) {
 			 *   reused ones, all the way down) belong to `moduleID` rather than to this wrapper's own module. A
 			 *   reload passes it when it rebuilds one module's contribution to a namespace that another module
 			 *   created, so the rebuilt leaves stay attributed to the module that exports them (#525).
+			 * @param {{after: number}|null} [handed=null] - The record of a value the api is handed (see `handedNow`): it is
+			 *   written with the impl the node holds it as, before the children are adopted, so they take it. A set with none
+			 *   ends the node's hold of a handed value (#1464).
 			 * @private
 			 */
-			___setImpl(newImpl, moduleID = null, forceReuseChildren = false, attributeChildren = false) {
+			___setImpl(newImpl, moduleID = null, forceReuseChildren = false, attributeChildren = false, handed = null) {
 				// A run that started before this change reads the node as it was (see helpers/run-snapshot).
 				snapshotBarrier(this);
 				if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
@@ -1781,7 +1787,7 @@ export function MaterializeLayer(Base) {
 				const priorAdoptOwner = this.____slothletInternal.adoptOwner;
 				if (attributeChildren && moduleID) this.____slothletInternal.adoptOwner = moduleID;
 				try {
-					this.___applyNewImpl(newImpl, forceReuseChildren);
+					this.___applyNewImpl(newImpl, forceReuseChildren, handed);
 				} finally {
 					this.____slothletInternal.adoptOwner = priorAdoptOwner;
 				}
@@ -1821,6 +1827,13 @@ export function MaterializeLayer(Base) {
 				// which indexes nothing, and the load that made it could not be told what its code runs as.
 				if (typeof this.____slothletInternal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, this))
 					registerLeafFile(this);
+				// What the load found sets the kind of the module's own entry, once, when its push left it without one (#1464): a
+				// lazy node has no kind until it loads, and the kind it has then stays with the entry.
+				this.____slothlet.handlers?.ownership?.settleKind(
+					this.____slothletInternal.apiPath,
+					this.____slothletInternal.moduleID,
+					closeKindOfInternal(this.____slothletInternal, this)
+				);
 
 				// Settle this wrapper's materialization count. Only a wrapper still counted as unloaded is
 				// uncounted, so setting the impl of an eager-mode child or an already-loaded wrapper no longer
@@ -2075,6 +2088,12 @@ export function MaterializeLayer(Base) {
 							// which indexes nothing, and the load that made it could not be told what its code runs as.
 							if (typeof this.____slothletInternal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, this))
 								registerLeafFile(this);
+							// What the load found sets the kind of the module's own entry, once, as the synchronous load does (#1464).
+							this.____slothlet.handlers?.ownership?.settleKind(
+								this.____slothletInternal.apiPath,
+								this.____slothletInternal.moduleID,
+								closeKindOfInternal(this.____slothletInternal, this)
+							);
 							// A module whose value is null loads as null; ___applyNewImpl() leaves null alone because a node
 							// being cleared passes through it too.
 							// So does one whose value is undefined, and its read answers that null or undefined, as the plain
@@ -2735,6 +2754,11 @@ export function MaterializeLayer(Base) {
 				const threadedVisited = this.____slothletInternal.adoptVisited;
 				this.____slothletInternal.adoptVisited = null;
 
+				// Whether the members made here are members of data: a question about this node, so it is asked once for the
+				// pass, at the first member, not once a member (#1464).
+				let inData = null;
+				const holderData = () => (inData ??= holdsData(this.____slothletInternal, this));
+
 				if (
 					!this.____slothletInternal.impl ||
 					(typeof this.____slothletInternal.impl !== "object" && typeof this.____slothletInternal.impl !== "function")
@@ -3134,6 +3158,10 @@ export function MaterializeLayer(Base) {
 						// Reuse existing wrapper - update its implementation to maintain live binding
 						// CRITICAL: If value is one of our wrapper proxies, extract its raw ____impl instead
 						// of passing the proxy to ___setImpl - doing so causes infinite recursion in getTrap.
+						// The kept node is a member of what this node holds now. A run reads it as it was before that is said (#1464).
+						const reused = resolveWrapper(existingChild);
+						snapshotBarrier(reused);
+						reused.____slothletInternal.belowData = holderData();
 						if (resolveWrapper(value) !== null) {
 							// Extract the raw impl from the new wrapper proxy or raw wrapper instance.
 							const newWrapper = resolveWrapper(value);
@@ -3169,7 +3197,8 @@ export function MaterializeLayer(Base) {
 									rawImpl,
 									this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
 									true,
-									this.____slothletInternal.adoptOwner != null
+									this.____slothletInternal.adoptOwner != null,
+									holdsHanded(this.____slothletInternal) ? this.____slothletInternal.handed : null
 								);
 								// The reused node fronts the module's object the new node did (#746), registered as such (#1041):
 								// what ___setImpl registered it under was the extracted impl's object, which a reconstructed impl
@@ -3217,7 +3246,8 @@ export function MaterializeLayer(Base) {
 								value,
 								this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
 								true,
-								this.____slothletInternal.adoptOwner != null
+								this.____slothletInternal.adoptOwner != null,
+								holdsHanded(this.____slothletInternal) ? this.____slothletInternal.handed : null
 							);
 							// The reused node fronts the module's object its new value is, or was copied from (#746).
 							resolveWrapper(existingChild).____slothletInternal.moduleObject = moduleObjectFor(resolveWrapper(existingChild), value, true);
@@ -3249,7 +3279,7 @@ export function MaterializeLayer(Base) {
 							// its path as a reload of a base module's does (#1302). A sealed or frozen node keeps the object it was.
 							if (this.____slothletInternal.adoptOwner != null) repointTree(displaced, existingChild);
 						}
-						wrapped = this.___createChildWrapper(key, value, adoptVisited, this.____slothletInternal.deferChildAdopt);
+						wrapped = this.___createChildWrapper(key, value, adoptVisited, this.____slothletInternal.deferChildAdopt, null, holderData());
 						// What was written onto the node it replaces at runtime goes onto it, as an eager reload keeps it (#707).
 						const replacing = wrapped && displaced && displaced.____slothlet === this.____slothlet ? resolveWrapper(wrapped) : null;
 						if (replacing !== null && replacing !== displaced) replacing.___keepRuntimeWrites(displaced.___runtimeWrites());
@@ -3570,6 +3600,10 @@ export function MaterializeLayer(Base) {
 			 *   traversal so a self-referential value cannot recurse forever (#330); null outside a traversal.
 			 * @param {boolean} [deferChildAdopt=false] - Defer the child's own eager adoption to first getTrap
 			 *   access, so a deep wrap-on-set graft is wrapped one level per access instead of recursively (#329).
+			 * @param {{after: number}|null} [handed=null] - The record of a value the api is handed now (see `handedNow`); a
+			 *   child of a node that holds a handed value takes that node's record when none is given (#1464).
+			 * @param {boolean|null} [inData=null] - `holdsData` of this node, from a caller that makes several members and asked
+			 *   once for all of them; asked here when none is given.
 			 * @returns {Object|Function|null|undefined} Wrapped child proxy, or null/undefined when the value is
 			 *   stored unwrapped (opaque built-ins, null, cycle bail-out) or is undefined.
 			 *
@@ -3579,7 +3613,7 @@ export function MaterializeLayer(Base) {
 			 * @example
 			 * const child = wrapper.___createChildWrapper("add", fn);
 			 */
-			___createChildWrapper(key, value, visited = null, deferChildAdopt = false) {
+			___createChildWrapper(key, value, visited = null, deferChildAdopt = false, handed = null, inData = null) {
 				if (value === undefined) {
 					return undefined;
 				}
@@ -3791,6 +3825,15 @@ export function MaterializeLayer(Base) {
 							originIndex?.resolveExportPathByKey(childFilePath, keyName, value) ??
 							null;
 					}
+					// The file a value was first recorded under need not be the one this child was read from: a value two files
+					// hold (a re-export, a module instance a reload reused) is an export of the parent's file as well.
+					if (childExportPath === null && !sameFileAsParent && typeof value === "function") {
+						const fromParent = originIndex?.resolveExportPath(parentInternal.filePath, value) ?? null;
+						if (fromParent !== null) {
+							childFilePath = parentInternal.filePath;
+							childExportPath = fromParent;
+						}
+					}
 				}
 
 				// Mark this value as on the descent path while its subtree is built, then unmark — so the
@@ -3827,6 +3870,12 @@ export function MaterializeLayer(Base) {
 						__quiet: this.____slothletInternal.heldNode === true,
 						// Propagate lazy adoption down a wrap-on-set subtree so deep grafts never recurse (#329).
 						deferChildAdopt,
+						// A value the api was handed is data with everything in it: a child of a node that holds one holds it too, by
+						// the same record, and a value handed over now brings its own (#1464).
+						handed: handed ?? (holdsHanded(this.____slothletInternal) ? this.____slothletInternal.handed : null),
+						// A member of a value that is data is data with it (#1464).
+						// Not asked for a value handed over now: its record says it is data, and a later reuse of the node asks again.
+						belowData: handed === null && (inData ?? holdsData(this.____slothletInternal, this)),
 						__position: position,
 						// A node standing for what a getter answered is not indexed at its file, nor is any node below it (see
 						// answerNode in values).

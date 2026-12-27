@@ -6,6 +6,12 @@
  *   to a previous owner; `wasCurrent` says whether the removed module's value was the live one there.
  */
 /**
+ * The ownership source of a member module code created at runtime: the module that wrote it owns it, as a module owns
+ * what it loads, until it is deleted, its module is removed, or the api is rebuilt.
+ * @type {string}
+ */
+export const CREATED_SOURCE: string;
+/**
  * Tracks which modules own which API paths for hot reload and rollback
  * @class OwnershipManager
  * @extends ComponentBase
@@ -28,6 +34,8 @@ export class OwnershipManager extends ComponentBase {
     moduleMounts: Map<string, Set<string>>;
     /** @type {Map<string, Map<string, string>>} */
     placementModes: Map<string, Map<string, string>>;
+    /** @type {Map<string, Map<string, number>>} */
+    mountNumbers: Map<string, Map<string, number>>;
     exportIndex: Map<any, any>;
     cloneSources: WeakMap<object, any>;
     /**
@@ -266,6 +274,31 @@ export class OwnershipManager extends ComponentBase {
      */
     public getPlacementMode(moduleID: string, apiPath: string): string | null;
     /**
+     * Give a module's mount at `endpoint` its placement number (#1464), as an add of it starts. Every entry the mount
+     * pushes holds that number, the ones a lazy folder pushes when it loads later included, so a load never reads as
+     * something placed after a value was written. A later add of the module at the same endpoint takes a new one.
+     * @param {string} moduleID - Module identifier.
+     * @param {string} endpoint - The mount path (`""` for a root-level add).
+     * @returns {number|null} The number the mount held before, for {@link OwnershipManager#restoreMountNumber}.
+     * @public
+     *
+     * @example
+     * const previous = ownership.takeMountNumber("shadow", "launcher.session");
+     */
+    public takeMountNumber(moduleID: string, endpoint: string): number | null;
+    /**
+     * Put a mount's placement number back when the add that took a new one is abandoned.
+     * @param {string} moduleID - Module identifier.
+     * @param {string} endpoint - The mount path.
+     * @param {number|null} previous - What {@link OwnershipManager#takeMountNumber} returned.
+     * @returns {void}
+     * @public
+     *
+     * @example
+     * ownership.restoreMountNumber("shadow", "launcher.session", previous);
+     */
+    public restoreMountNumber(moduleID: string, endpoint: string, previous: number | null): void;
+    /**
      * Register module ownership of API path with its value
      * @param {Object} options - Registration options
      * @param {string} options.moduleID - Module identifier
@@ -279,10 +312,13 @@ export class OwnershipManager extends ComponentBase {
      *   has no module origin (#484).
      * @param {Object<string, string[]>|null} [options.memberExportPaths=null] - Per-key exportPaths for a
      *   value composed from several exports (#484).
+     * @param {"structure"|"data"|null} [options.kind=null] - The kind of the value a writer places that the entry's own
+     *   `value` does not carry (#1464): a value a write stores is data of that value, and its entry keeps no value of
+     *   its own. Worked out from `value` when the caller does not name it.
      * @returns {Object|null} Registration entry or null if skipped
      * @public
      */
-    public register({ moduleID, apiPath, value, source, collisionMode, filePath, exportPath, memberExportPaths }: {
+    public register({ moduleID, apiPath, value, source, collisionMode, filePath, exportPath, memberExportPaths, kind }: {
         moduleID: string;
         apiPath: string;
         value: any;
@@ -293,7 +329,76 @@ export class OwnershipManager extends ComponentBase {
         memberExportPaths?: {
             [x: string]: string[];
         } | null | undefined;
+        kind?: "structure" | "data" | null | undefined;
     }): Object | null;
+    /**
+     * Take the kinds of a module's entries from what a reload of the module places (#1464): a file may hold another kind
+     * of value than it did. Each node of the fresh build says the kind of its path, as the value the module placed there,
+     * before anything is composed onto it. A node that has not loaded says none: the module's entries there and below
+     * have no kind until a load places their values.
+     * @param {string} moduleID - The reloaded module.
+     * @param {string} endpoint - Its mount path (`""` or `"."` for the root).
+     * @param {*} fresh - What the reload built for the mount.
+     * @returns {void}
+     * @public
+     *
+     * @example
+     * ownership.placeReloadedKinds("plugins", "plugins", freshApi); // t.mjs now exports a function: structure
+     */
+    public placeReloadedKinds(moduleID: string, endpoint: string, fresh: any): void;
+    /**
+     * What a closing of the node at `apiPath` touches (#1464): read from the kinds on the path's stack, which each entry
+     * took from the value its writer placed and keeps until the entry goes. The top live entry decides when it replaced
+     * what lies beneath it (an add under `replace`); entries that were merged are all live, so the node is structure when
+     * any of them is. An entry that has no kind yet (a lazy node not loaded) counts as structure, as the stand-in does. An
+     * entry a replace took off the api is not live, and one a merge lost counts only when it is all that is left, as the
+     * owner of the path. A path with no live entry holds plain data.
+     *
+     * This does not ask which module owns the path ({@link OwnershipManager#getCurrentOwner} does): it asks whether any
+     * module whose content is on the node, the owner or one merged beside it, put structure there.
+     * @param {string} apiPath - The dotted api path the closing is at.
+     * @param {number|null} [after=null] - For a node holding a value written at runtime: count only entries placed after
+     *   the write (see {@link OwnershipManager#lastRank}).
+     * @returns {"structure"|"data"} The node's kind.
+     * @public
+     *
+     * @example
+     * ownership.closeKindAt("data.cfg"); // "data": an object default closes as plain data does
+     * ownership.closeKindAt("math"); // "structure": the folder, or the function a module exports, closes only with the option
+     * ownership.closeKindAt("assigned.value"); // "data": no entry, a plain value
+     */
+    public closeKindAt(apiPath: string, after?: number | null): "structure" | "data";
+    /**
+     * The last placement number given (-1 before any entry): a value written now stands above every entry that has it or less.
+     * @returns {number} The number.
+     * @public
+     */
+    public lastRank(): number;
+    /**
+     * Whether closing a node is closing api structure (#1464): the node itself is judged, or for an alias the node it stands
+     * for, never the path it was reached on.
+     * 1. A node whose impl is another node (see `frontedNodeOf` in `#helpers/structure-close`) is that node.
+     * 2. The node's own answer: a node that holds a value the api was handed is judged by the entries mounted after the
+     *    value was written (`entry.rank` above `handed.after`); any other node by the live entries at its own path; a path
+     *    with no entry is data, unless slothlet made the node to hold a mount.
+     * 3. Whatever that answer is, a node with structure standing below it can't be closed. The walk reads each member by its
+     *    descriptor, so no getter runs, and takes only nodes that stand at this node's path plus the key, not the ones stored there from elsewhere.
+     * @param {object} wrapper - The node's wrapper.
+     * @returns {boolean} Whether the node is api structure.
+     * @public
+     */
+    public nodeIsStructure(wrapper: object): boolean;
+    /**
+     * Set the kind of a module's entry at `apiPath` once the node it stands for has loaded (#1464): the only change an
+     * entry's kind meets after it is pushed, and only for an entry that had none (a lazy node not loaded when its entry
+     * was pushed).
+     * @param {string} apiPath - The dotted api path the node stands at.
+     * @param {string} moduleID - The module whose entry holds the kind.
+     * @param {"structure"|"data"|null} kind - The kind of what the load found.
+     * @returns {void}
+     * @public
+     */
+    public settleKind(apiPath: string, moduleID: string, kind: "structure" | "data" | null): void;
     /**
      * Mark every entry at `apiPath` and below as taken off the api by a cross-module `replace`.
      * @param {string} apiPath - The member the replace removed from the live api; `""` for every path.

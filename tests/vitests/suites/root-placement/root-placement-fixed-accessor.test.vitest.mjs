@@ -44,7 +44,14 @@ describe.each(MATRIX)("a fixed accessor on the api root — $mode / $runtime", (
 	});
 
 	async function load(permissions) {
-		api = await slothlet({ base: path.join(FIXTURE, "base"), mode, runtime, silent: true, permissions });
+		api = await slothlet({
+			base: path.join(FIXTURE, "base"),
+			mode,
+			runtime,
+			silent: true,
+			api: { mutations: { freeze: true } },
+			permissions
+		});
 		return api;
 	}
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T09:01:48-08:00 (1796058108)
+ *	@Last modified time: 2026-12-19T10:01:48-08:00 (1797703308)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,7 +45,14 @@ afterEach(async () => {
 
 describe.each(matrix)("closing self on a closed root ($mode, $runtime, $name)", ({ mode, runtime, permissions }) => {
 	it.each(["preventExtensions", "seal", "freeze"])("Object.%s(self) after the host did the same to api", async (method) => {
-		api = await slothlet({ base: API, mode, runtime, silent: true, ...(permissions ? { permissions } : {}) });
+		api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: API,
+			mode,
+			runtime,
+			silent: true,
+			...(permissions ? { permissions } : {})
+		});
 		await api.closer;
 		expect(Object[method](api)).toBe(api);
 		const before = await api.closer.state();
