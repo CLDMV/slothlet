@@ -120,6 +120,25 @@ describe.each(CONFIGS)("a reload at a top-level key two modules merged at — $m
 		});
 	});
 
+	describe.each(PERMISSIONS)("a null first, a function and a string merged second — permissions %s", (_label, permissions) => {
+		it("keeps the null the key's leaf, and the freed leaf goes to the first dormant loss", async () => {
+			await load(permissions, [
+				["A", "nul"],
+				["B", "fn"],
+				["C", "str"]
+			]);
+			expect(api.wn).toBe(null);
+			expect(ownership().getCurrentOwner("wn")?.moduleID).toBe("A");
+			await api.slothlet.api.reload("wn");
+			expect(api.wn).toBe(null);
+			expect(ownership().getCurrentOwner("wn")?.moduleID).toBe("A");
+			await api.slothlet.api.remove("A");
+			expect(typeof api.wn).toBe("function");
+			expect(api.wn()).toBe("fn");
+			expect(ownership().getCurrentOwner("wn")?.moduleID).toBe("B");
+		});
+	});
+
 	describe.each(PERMISSIONS)("a null first and a string merged second — permissions %s", (_label, permissions) => {
 		it.each(RELOADS("A"))("keeps the null the key's leaf, and the freed leaf takes the string, reloaded %s", async (_how, reload) => {
 			await load(permissions, [
