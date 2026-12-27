@@ -3132,8 +3132,25 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Retire the node a delete by code took off the tree, as `remove()` retires the node it takes off: its records are
-	 * released, it is marked removed with the nodes under it and then invalidated, so a reference held to it reads as
+	 * Retire what a removal or a delete by code took off the tree, the one place both do it: the path is recorded for the
+	 * nodes a reload left off the tree (see {@link ApiManager#tookPath}), and the node on the tree gives up the records it
+	 * filled (#1375, #1041) and is retired with the nodes under it.
+	 * @param {object|null} wrapper - The node's wrapper, or null when what was taken off is not a node.
+	 * @param {string|null} atPath - The path to record, or null to record none.
+	 * @returns {void}
+	 * @private
+	 */
+	#retireTaken(wrapper, atPath) {
+		// A build replays removals already recorded on the tree it copies or rebuilds, so it records none.
+		if (atPath !== null && this.slothlet[IN_BUILD]() !== true) this.#noteRemovedPath(atPath);
+		if (wrapper === null) return;
+		releaseReplacedSubtree(wrapper);
+		this.#retireNode(wrapper);
+	}
+
+	/**
+	 * Retire the node a delete by code took off the tree, as `remove()` retires the node it takes off: its path is
+	 * recorded and its records are released, it is marked removed with the nodes under it and then invalidated, so a reference held to it reads as
 	 * after a removal and storing it back is refused. Called once the delete has succeeded, for a delete that is neither
 	 * the framework's nor a build's nor a run's own. A node stored at the path from another one (an alias, whose own api
 	 * path is another) is left whole: the delete took only the member that held it.
@@ -3153,9 +3170,8 @@ export class ApiManager extends ComponentBase {
 		// one taken off the node earlier answers as it does after a removal.
 		const owner = this.slothlet.handlers.ownership?.getCurrentOwner(atPath)?.moduleID;
 		if (owner !== undefined) this.slothlet.handlers.routineManager?.pruneSubtree?.(atPath, owner);
-		releaseReplacedSubtree(wrapper);
 		// As the removal retires it, first: the members under it are still on it, so they are marked with it.
-		this.#retireNode(wrapper);
+		this.#retireTaken(wrapper, atPath);
 		// Then what a delete has always let go of: its file references, its lazy count and the changes queued for it.
 		wrapper.___invalidate();
 		return true;
@@ -4600,18 +4616,6 @@ export class ApiManager extends ComponentBase {
 			});
 		}
 
-		// A build replays removals already recorded on the tree it copies or rebuilds, so it records none.
-		if (root === this.slothlet.api && !removesAlias && this.slothlet[IN_BUILD]() !== true) this.#noteRemovedPath(apiPath);
-
-		// The records the removed node filled go with it (#1375): they are keyed by the objects and functions the
-		// ESM loader keeps for as long as the process runs, so leaving them holds the node — and the tree it still
-		// has — reachable for the instance's whole life. The walk gives up what it held, the way a reload's replace
-		// does (#1041). An alias removed is only the member holding it: the node it stands for stays whole (#625).
-		if (!removesAlias && removedImpl && (typeof removedImpl === "object" || typeof removedImpl === "function")) {
-			const removedWrapper = resolveWrapper(removedImpl);
-			if (removedWrapper !== null) releaseReplacedSubtree(removedWrapper);
-		}
-
 		// CRITICAL: Delete from wrapper's child properties AND ____impl if current is a proxy
 		// Properties are stored in wrapper and ____impl, not on the proxy itself
 		if (resolveWrapper(current)) {
@@ -4642,15 +4646,13 @@ export class ApiManager extends ComponentBase {
 		this.#beforeRootChange(current);
 		frameworkWrite(current, () => Reflect.deleteProperty(current, finalKey));
 
-		// AFTER deletion, clean up wrapper state for removed proxy
-		// An alias removal leaves the target's wrapper alone.
-		if (!removesAlias && removedImpl && (typeof removedImpl === "object" || typeof removedImpl === "function")) {
-			// If this is a proxy with a wrapper, clean it up
-			// A version dispatcher removed with the last version is not a wrapper.
-			if (resolveWrapper(removedImpl)) {
-				const wrapper = resolveWrapper(removedImpl);
-				this.#retireNode(wrapper);
-			}
+		// AFTER deletion, retire what was removed. An alias removed is only the member holding it: the node it stands for
+		// stays whole (#625). The removal runs for the api and for its bound root, and records the path once. A version
+		// dispatcher removed with the last version is not a wrapper.
+		if (!removesAlias) {
+			const removedNode =
+				removedImpl && (typeof removedImpl === "object" || typeof removedImpl === "function") ? resolveWrapper(removedImpl) : null;
+			this.#retireTaken(removedNode, root === this.slothlet.api ? apiPath : null);
 		}
 
 		// Clean up user metadata for removed impl using root segment; an alias removed takes none with it.
