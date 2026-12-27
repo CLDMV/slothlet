@@ -133,3 +133,93 @@ for (const runtime of ["async", "live"]) {
 		});
 	});
 }
+
+const BASE_NAMES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_2370_frame_names");
+
+/**
+ * A gate the host holds: the call that reaches it waits until the host releases it.
+ * @returns {{arrived: Promise<void>, release: Function, wait: Function}} The gate.
+ */
+function gate() {
+	let arrive;
+	let release;
+	const arrived = new Promise((resolve) => (arrive = resolve));
+	const released = new Promise((resolve) => (release = resolve));
+	return {
+		arrived,
+		release,
+		wait: () => {
+			arrive();
+			return released;
+		}
+	};
+}
+
+const PAIRS = [
+	{ name: "a function default", caller: "p", calls: { a: (api) => api.p(), b: (api) => api.p.other() } },
+	{ name: "its named export", caller: "p.other", calls: { a: (api) => api.p(), b: (api) => api.p.other() } },
+	{ name: "a callable Proxy export", caller: "x.a", calls: { a: (api) => api.x.a(), b: (api) => api.x.b() } },
+	{ name: "the other callable Proxy export", caller: "x.b", calls: { a: (api) => api.x.a(), b: (api) => api.x.b() } }
+];
+
+/** The key of the call each caller's rule names; the other one is the permitted call. */
+const DENIED_KEY = { p: "a", "p.other": "b", "x.a": "a", "x.b": "b" };
+
+const WAITING = [];
+for (const mode of ["eager", "lazy"]) for (const runtime of ["async", "live"]) WAITING.push({ name: `${mode}/${runtime}`, mode, runtime });
+
+describe.each(WAITING)("two calls of one file waiting at once > $name", ({ mode, runtime }) => {
+	/** @type {any} */
+	let api = null;
+	afterEach(async () => {
+		await api?.shutdown();
+		api = null;
+		delete globalThis.slothletFrameGates;
+	});
+
+	/**
+	 * Make both calls, let both reach their gates, then release them one after the other.
+	 * @param {{caller: string, calls: object}} pair - The two calls, and the caller the rule denies.
+	 * @param {string[]} order - The keys of the calls in the order their gates are released.
+	 * @returns {Promise<{a: string, b: string}>} What each call answered, or the code it was refused with.
+	 */
+	async function overlap({ caller, calls }, order) {
+		api = await slothlet({
+			base: BASE_NAMES,
+			runtime,
+			mode,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", rules: [{ caller, target: "data.get", effect: "deny" }] }
+		});
+		const answer = (call) => Promise.resolve(call(api)).catch((error) => error.code ?? error.name);
+		// Both files are loaded before the calls that overlap are made.
+		globalThis.slothletFrameGates = { a: gate(), b: gate() };
+		for (const key of ["a", "b"]) globalThis.slothletFrameGates[key].release();
+		for (const key of ["a", "b"]) await answer(calls[key]);
+
+		const gates = (globalThis.slothletFrameGates = { a: gate(), b: gate() });
+		const pending = { a: answer(calls.a), b: answer(calls.b) };
+		await Promise.all([gates.a.arrived, gates.b.arrived]);
+		const answers = {};
+		for (const key of order) {
+			gates[key].release();
+			answers[key] = await pending[key];
+		}
+		return answers;
+	}
+
+	for (const pair of PAIRS) {
+		const denied = DENIED_KEY[pair.caller];
+		const permitted = denied === "a" ? "b" : "a";
+
+		it.each([
+			["first", [permitted, denied]],
+			["second", [denied, permitted]]
+		])(`answers the call that is not denied, a deny on ${pair.name}, released %s`, async (_position, order) => {
+			const answers = await overlap(pair, order);
+			expect(answers[permitted]).toBe("got");
+			// A rule naming a leaf that is a callable Proxy does not apply to it, so only the other pairs' denied call is pinned.
+			if (pair.caller.startsWith("p")) expect(answers[denied]).toBe("PERMISSION_DENIED");
+		});
+	}
+});

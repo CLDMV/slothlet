@@ -1827,7 +1827,12 @@ setHandedArguments((args) => handedArgumentsOf(args));
 setModuleNodeResolver(nodeAtPath);
 
 // An api node or a per-reader view handed to a leaf carries no code of its caller's (#597).
-setApiValueCheck((value) => isRegisteredProxy(value) || WeakSetMethods.has(capturedViewSet, value), nodeHarborsCode);
+setApiValueCheck(
+	(value) => isRegisteredProxy(value) || WeakSetMethods.has(capturedViewSet, value),
+	nodeHarborsCode,
+	// A stand-in stored under a key is held behind a composition layer, which hands a read of its name on to it (#2370).
+	(value) => isLazyStandIn(layerUnderlying(value))
+);
 
 // Wire Node's `util.inspect.custom` hook to the (internal) `____inspectCustom`
 // method. Keeping the symbol off the class body prevents tsc from emitting a
