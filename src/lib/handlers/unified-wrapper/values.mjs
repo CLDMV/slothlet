@@ -195,8 +195,6 @@ let trustedRootOwn,
 	WAITING_CHAINS,
 	resolveWrapper,
 	snapshotBarrier,
-	rawFront,
-	rawMemberBridge,
 	definesOnInstance,
 	liveReceiver,
 	runStoredViewFor,
@@ -1165,12 +1163,12 @@ function frontedDataMember(wrapper, prop, access = null) {
 	let method = MapMethods.get(byObject, prop);
 	if (method?.fn !== member || method.wrapper !== wrapper) {
 		// A method running on the object can change it: while a run is open, the node and the object are saved first, as
-		// before any other change to the node (see snapshotBarrier). The object the method runs on is registered raw with
-		// the builtins registry (#2367), and the member applied is the wrapper the registry put on the prototype when it
-		// holds one — its dispatch reaches the record's call on the object, which decides a write-class call the way the
-		// plain write of the node's path is decided. Otherwise the captured member runs (see `ENGINE_MEMBERS`): a member a
-		// module put on the prototype never runs on the object, and with no registry nothing dispatches.
-		rawFront(impl, { call: rawMemberBridge(wrapper, null, impl) });
+		// before any other change to the node (see snapshotBarrier). The object itself is registered raw with the builtins
+		// registry where it became the node's value (see registerDataImpl), and the member applied is the wrapper the
+		// registry put on the prototype when it holds one — its dispatch reaches the record's call on the object, which
+		// decides a write-class call the way the plain write of the node's path is decided. Otherwise the captured member
+		// runs (see `ENGINE_MEMBERS`): a member a module put on the prototype never runs on the object, and with no
+		// registry nothing dispatches.
 		const live = Reflect.getOwnPropertyDescriptor(holder, prop)?.value;
 		const applied = typeof live === "function" && BUILTINS !== null && BUILTINS.isWrapper(live) ? live : member;
 		const call = (...args) => {
@@ -4825,8 +4823,6 @@ export function ValuesLayer(Base) {
 					liveReceiver = methods.traps.liveReceiver;
 					isClassInstance = methods.is.classInstance;
 					snapshotBarrier = methods.run.snapshotBarrier;
-					rawFront = methods.rules.rawFront;
-					rawMemberBridge = methods.rules.rawMemberBridge;
 					runStoredViewFor = methods.run.runStoredViewFor;
 					runStoredAt = methods.run.runStoredAt;
 					runSelfDelegated = methods.run.runSelfDelegated;

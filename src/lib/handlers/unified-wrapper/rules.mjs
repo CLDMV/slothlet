@@ -123,6 +123,8 @@ let trustedRootOwn,
 	runHeldHalf,
 	isWriteAccess,
 	dataReader,
+	dataKind,
+	isErrorValue,
 	PINNED_CODE_MEMBERS,
 	checkedStandIn,
 	behindPinnedCode,
@@ -869,6 +871,23 @@ function rawMemberBridge(wrapper, key, value) {
 		if (member === undefined || !dataReader(value, member)) assertOwnedWrite(wrapper, key);
 		return UNHANDLED;
 	};
+}
+
+/**
+ * Register a node's implementation with the builtins registry when it is built-in data or an error value (#2367): the
+ * node fronts it as data and hands it out raw, so its brand calls reach the bridge that decides a write-class member
+ * the way the plain write of the node's own path is decided — whichever route applies it, a member read through the
+ * node or one a queued call's chain applies once it has loaded. Taken once, where a value becomes what a node holds:
+ * the constructor's adoption and {@link UnifiedWrapper#___applyNewImpl}.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {*} impl - The implementation the node now holds.
+ * @returns {void}
+ * @private
+ */
+function registerDataImpl(wrapper, impl) {
+	if (impl === null || typeof impl !== "object") return;
+	if (dataKind(impl) === null && !isErrorValue(impl)) return;
+	rawFront(impl, { call: rawMemberBridge(wrapper, null, impl) });
 }
 
 /**
@@ -3767,6 +3786,7 @@ export function RulesLayer(Base) {
 					assertOwnedWriteRunning,
 					rawMemberBridge,
 					rawFront,
+					registerDataImpl,
 					ownMethodRun,
 					enforceCallAtPath,
 					enforceUnloadedCall,
@@ -3865,6 +3885,8 @@ export function RulesLayer(Base) {
 					runAsMaker = methods.run.asMaker;
 					isWriteAccess = methods.run.isWriteAccess;
 					dataReader = methods.views.dataReader;
+					dataKind = methods.values.dataKind;
+					isErrorValue = methods.is.errorValue;
 					hostOnInstance = methods.run.hostOnInstance;
 					runShared = methods.run.shared;
 					hostChange = methods.run.hostChange;
