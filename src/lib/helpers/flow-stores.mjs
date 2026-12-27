@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-23T11:08:20-08:00 (1798052900)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -127,6 +127,21 @@ export const FORK = Symbol("slothlet.fork");
  * @internal
  */
 export const RUN_DONE = Symbol("slothlet.runDone");
+
+/**
+ * The key a run's member map holds a prototype the run gave the object under: one map per object holds everything
+ * the run changed on it, the prototype among the members.
+ * @type {symbol}
+ * @internal
+ */
+export const RUN_PROTOTYPE = Symbol("slothlet.runPrototype");
+
+/**
+ * The key a run's member map holds the view that closed the object under, beside the members.
+ * @type {symbol}
+ * @internal
+ */
+export const RUN_CLOSED = Symbol("slothlet.runClosed");
 
 /**
  * The key a module load's record is held under on the load's own objects: the loading object `createModuleLoad`
