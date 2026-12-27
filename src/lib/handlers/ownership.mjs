@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-26T00:56:30-08:00 (1798275390)
+ *	@Last modified time: 2026-12-25T18:55:54-08:00 (1798253754)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1308,9 +1308,31 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * The node's own kind, apart from what stands below it: the answer of point 2 of
+	 * {@link OwnershipManager#nodeIsStructure}. A closing made now reads it, and so does what is saved of a node for a
+	 * reader that holds it as it was.
+	 * @param {object} wrapper - The node's wrapper.
+	 * @returns {"structure"|"data"} The node's kind.
+	 * @public
+	 *
+	 * @example
+	 * ownership.ownKind(resolveWrapper(api.data.cfg)); // "data": an object default closes as plain data does
+	 */
+	ownKind(wrapper) {
+		const internal = wrapper.____slothletInternal;
+		const path = internal.apiPath;
+		if (holdsHanded(internal)) return this.closeKindAt(path, internal.handed.after);
+		// A node that has not loaded is structure until it does. A retired node never loads: its path's entries answer.
+		if (internal.invalid !== true && internal.mode === "lazy" && !internal.state?.materialized) return "structure";
+		if (this.#closingOwner(path) !== null) return this.closeKindAt(path);
+		return internal.holdsMounts === true && internal.invalid !== true ? "structure" : "data";
+	}
+
+	/**
 	 * One node's answer for {@link OwnershipManager#nodeIsStructure}.
 	 * @param {object} wrapper - The node's wrapper.
 	 * @param {WeakSet<object>} seen - The nodes on the way down.
+	 * @param {((function(object): (object|null))|null)} readAs - The saved content of a node, or null to read it as it is.
 	 * @returns {boolean} Whether it is structure.
 	 * @private
 	 */
@@ -1321,12 +1343,7 @@ export class OwnershipManager extends ComponentBase {
 		WeakSetMethods.add(seen, node);
 		const path = internal.apiPath;
 		const saved = readAs === null ? null : readAs(node);
-		let own;
-		if (saved !== null) own = saved.kind !== "data";
-		else if (holdsHanded(internal)) own = this.closeKindAt(path, internal.handed.after) === "structure";
-		else if (this.#closingOwner(path) !== null) own = this.closeKindAt(path) === "structure";
-		else own = internal.holdsMounts === true && internal.invalid !== true;
-		if (own) return true;
+		if ((saved === null ? this.ownKind(node) : saved.kind) !== "data") return true;
 		const keys = saved === null ? Reflect.ownKeys(node) : mapKeysToArray(saved.members);
 		for (let index = 0; index < keys.length; index++) {
 			const key = keys[index];
@@ -1338,8 +1355,6 @@ export class OwnershipManager extends ComponentBase {
 			if (child.____slothletInternal.apiPath !== `${path}.${key}`) continue;
 			// A node stored here stands elsewhere: it is not below this one.
 			if (frontedNodeOf(child.____slothletInternal.impl) !== null) continue;
-			// A member that has not loaded is structure until it does.
-			if (child.____slothletInternal.mode === "lazy" && !child.____slothletInternal.state?.materialized) return true;
 			if (this.#nodeIsStructure(child, seen, readAs)) return true;
 		}
 		return false;
