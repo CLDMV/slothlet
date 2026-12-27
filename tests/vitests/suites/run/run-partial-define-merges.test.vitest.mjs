@@ -643,6 +643,47 @@ describe.each(configs)("a run's partial definition completes from what the membe
 			expect(Object.getOwnPropertyDescriptor((await api.data).fr.arr, "m")).toBe(undefined);
 		}
 	);
+
+	/** The values a definition that names only the value may hand a node: a function, a class and an api node. */
+	const values = [
+		["a function", () => () => 3],
+		[
+			"a class",
+			() =>
+				class Made {
+					static n = 1;
+				}
+		],
+		["an api node", (view) => view.writer]
+	];
+
+	/** The definitions that fix the member as they make it, one naming only the value. */
+	const fixing = [
+		["naming only the value", (value) => ({ value })],
+		["naming configurable: false", (value) => ({ value, configurable: false })]
+	];
+
+	describe.each(fixing)("a member a run without a tree of its own defines on a node, %s", (_how, shape) => {
+		it.each(values)("holds %s as on a plain object", async (_name, make) => {
+			await load();
+			await inSelfRun(async (view) => {
+				const node = (await view.data).obj;
+				const value = make(view);
+				const plain = Object.defineProperty({}, "pn", shape(value));
+				Object.defineProperty(node, "pn", shape(value));
+				const expected = Object.getOwnPropertyDescriptor(plain, "pn");
+				const described = Object.getOwnPropertyDescriptor(node, "pn");
+				expect(node.pn === value).toBe(true);
+				expect(described.value === value).toBe(true);
+				expect([described.writable, described.enumerable, described.configurable]).toEqual([
+					expected.writable,
+					expected.enumerable,
+					expected.configurable
+				]);
+				expect(Object.keys(node)).toEqual(Object.keys(plain));
+			});
+		});
+	});
 });
 
 /** The write rows' configs: every mode and runtime under each of the four permission modes. */
@@ -1152,3 +1193,35 @@ describe.each(configs)("a node a run held from before it got a tree of its own i
 		}
 	);
 });
+
+describe.each(DENY_CONFIGS)(
+	"a definition a run makes on a member a module may not read leaves it out of that module's listing — $mode / $runtime / $attribution attribution",
+	({ mode, runtime, attribution }) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.slothlet?.shutdown?.();
+			api = null;
+		});
+
+		it.each([
+			["{ enumerable: false }", { enumerable: false }],
+			["{}", {}]
+		])("after the host's %s in the run", async (_name, definition) => {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				permissions: { policy: "allow", caller: { attribution }, rules: [] }
+			});
+			await api.slothlet.api.add("data.fr", { arr: [{ secret: "S3", ok: 1 }] }, { id: "denied2057" });
+			api.slothlet.permissions.addRule({ caller: "writer.**", target: "data.fr.arr.*.secret", effect: "deny" });
+			const seen = await api.slothlet.context.run.self({}, async (view) => {
+				Object.defineProperty((await view.data).fr.arr[0], "secret", definition);
+				return api.writer.listing();
+			});
+			expect(seen).toEqual({ keys: ["ok"], clone: { ok: 1 } });
+		});
+	}
+);
