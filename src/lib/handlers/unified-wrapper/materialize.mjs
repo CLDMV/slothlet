@@ -2953,6 +2953,11 @@ export function MaterializeLayer(Base) {
 				const threadedVisited = this.____slothletInternal.adoptVisited;
 				this.____slothletInternal.adoptVisited = null;
 
+				// Whether the members made here are members of data: a question about this node, so it is asked once for the
+				// pass, at the first member, not once a member (#1464).
+				let inData = null;
+				const holderData = () => (inData ??= holdsData(this.____slothletInternal, this));
+
 				if (
 					!this.____slothletInternal.impl ||
 					(typeof this.____slothletInternal.impl !== "object" && typeof this.____slothletInternal.impl !== "function")
@@ -3370,7 +3375,7 @@ export function MaterializeLayer(Base) {
 						// The kept node is a member of what this node holds now. A run reads it as it was before that is said (#1464).
 						const reused = resolveWrapper(existingChild);
 						snapshotBarrier(reused);
-						reused.____slothletInternal.belowData = holdsData(this.____slothletInternal, this);
+						reused.____slothletInternal.belowData = holderData();
 						if (resolveWrapper(value) !== null) {
 							// Extract the raw impl from the new wrapper proxy or raw wrapper instance.
 							const newWrapper = resolveWrapper(value);
@@ -3490,7 +3495,7 @@ export function MaterializeLayer(Base) {
 							// its path as a reload of a base module's does (#1302). A sealed or frozen node keeps the object it was.
 							if (!reload && this.____slothletInternal.adoptOwner != null) repointTree(displaced, existingChild);
 						}
-						wrapped = this.___createChildWrapper(key, value, adoptVisited, this.____slothletInternal.deferChildAdopt);
+						wrapped = this.___createChildWrapper(key, value, adoptVisited, this.____slothletInternal.deferChildAdopt, null, holderData());
 						// What was written onto the node it replaces at runtime goes onto it, as an eager reload keeps it (#707).
 						const replacing = wrapped && displaced && displaced.____slothlet === this.____slothlet ? resolveWrapper(wrapped) : null;
 						if (replacing !== null && replacing !== displaced) replacing.___keepRuntimeWrites(displaced.___runtimeWrites());
@@ -3865,6 +3870,8 @@ export function MaterializeLayer(Base) {
 			 *   access, so a deep wrap-on-set graft is wrapped one level per access instead of recursively (#329).
 			 * @param {{after: number}|null} [handed=null] - The record of a value the api is handed now (see `handedNow`); a
 			 *   child of a node that holds a handed value takes that node's record when none is given (#1464).
+			 * @param {boolean|null} [inData=null] - `holdsData` of this node, from a caller that makes several members and asked
+			 *   once for all of them; asked here when none is given.
 			 * @returns {Object|Function|null|undefined} Wrapped child proxy, or null/undefined when the value is
 			 *   stored unwrapped (opaque built-ins, null, cycle bail-out) or is undefined.
 			 *
@@ -3874,7 +3881,7 @@ export function MaterializeLayer(Base) {
 			 * @example
 			 * const child = wrapper.___createChildWrapper("add", fn);
 			 */
-			___createChildWrapper(key, value, visited = null, deferChildAdopt = false, handed = null) {
+			___createChildWrapper(key, value, visited = null, deferChildAdopt = false, handed = null, inData = null) {
 				if (value === undefined) {
 					return undefined;
 				}
@@ -4135,7 +4142,8 @@ export function MaterializeLayer(Base) {
 						// the same record, and a value handed over now brings its own (#1464).
 						handed: handed ?? (holdsHanded(this.____slothletInternal) ? this.____slothletInternal.handed : null),
 						// A member of a value that is data is data with it (#1464).
-						belowData: holdsData(this.____slothletInternal, this),
+						// Not asked for a value handed over now: its record says it is data, and a later reuse of the node asks again.
+						belowData: handed === null && (inData ?? holdsData(this.____slothletInternal, this)),
 						__position: position,
 						// A node standing for what a getter answered is not indexed at its file, nor is any node below it (see
 						// answerNode in values).
