@@ -1693,6 +1693,10 @@ class UnifiedWrapper extends TrapsLayer(
 			initialImpl !== null &&
 			(typeof initialImpl === "object" || typeof initialImpl === "function") &&
 			resolveWrapper(initialImpl) === null &&
+			// A Proxy's `then` is its traps' to answer (#1546): the descriptor ask here would run them, and
+			// the wrapped value stays as awaitable as the raw one was — an await of it reads `then` through
+			// the Proxy, as an await of the value itself does.
+			!util.types.isProxy(initialImpl) &&
 			hasThenMember(initialImpl)
 		) {
 			throw thenableExportError(this.____SlothletError, apiPath);

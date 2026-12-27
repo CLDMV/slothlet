@@ -190,6 +190,7 @@ let trustedRootOwn,
 	registerRunView,
 	isLazyStandIn,
 	isModuleProxy,
+	wrapsAssignedChild,
 	isModuleStandIn,
 	rootGate,
 	readerDescriptor,
@@ -8652,6 +8653,7 @@ export function RunLayer(Base) {
 					registerRunView = methods.rules.registerRunView;
 					isLazyStandIn = methods.is.lazyStandIn;
 					isModuleProxy = methods.is.moduleProxy;
+					wrapsAssignedChild = methods.is.assignedChild;
 					isModuleStandIn = methods.is.moduleStandIn;
 					rootGate = methods.root.gate;
 					readerDescriptor = methods.root.readerDescriptor;
@@ -8688,12 +8690,9 @@ export function RunLayer(Base) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/run", import.meta.url);
 				const wrapper = this;
 				let stored = value;
-				if (
-					value !== null &&
-					(typeof value === "object" || typeof value === "function") &&
-					!util.types.isProxy(value) &&
-					resolveWrapper(value) === null
-				) {
+				// A Proxy a write puts in the tree is wrapped as a node of its own too (#2300): reads through it are
+				// gated at its path, and a change to it still goes through the Proxy's own traps (#1394).
+				if (wrapsAssignedChild(value)) {
 					// deferChildAdopt: a user-assigned object is wrapped lazily so an arbitrarily deep
 					// grafted chain is not adopted recursively at assignment (#329 / #247 unbounded depth).
 					const wrapped = wrapper.___createChildWrapper(prop, value, null, true);
