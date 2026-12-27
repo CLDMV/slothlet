@@ -326,7 +326,7 @@ describe.each(matrix)("overlapping adds: removing the live one ($mode, $runtime)
 		restoreDebugOutput = undefined;
 	});
 
-	it("(c) merge: the member that landed last takes the leaf when the first lander goes", async () => {
+	it("(c) merge: the first of the members that lost takes the leaf when the live one is removed", async () => {
 		restoreDebugOutput = suppressSlothletDebugOutput();
 		const dir = caseDir("remove-live-overlap", {
 			"base/idx.mjs": "export const baseValue = 1;\n",
@@ -355,12 +355,12 @@ describe.each(matrix)("overlapping adds: removing the live one ($mode, $runtime)
 		// first, so a red owner assert reads against answers already on record.
 		expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.box.plain")}`).toBe("b");
 		expect(currentOwnerOf(api, "h.box"), `mode ${mode} runtime ${runtime}: ${stackDump(api, "h.box")}`).toBe("c");
-		// Removing the live one: c landed last of the two that remain, so c's member is what the leaf
-		// answers with — not a's, whose start number is the lower one.
+		// Removing the live one: a and c both lost the merge to it. a comes before c, by start and by
+		// landing, so a's member takes the freed leaf. The removal takes nothing from c at h.box.
 		await api.slothlet.api.remove("b");
 		const after = await api.h.box;
-		expect(after.plain, `mode ${mode} runtime ${runtime} after remove: ${stackDump(api, "h.box")}`).toBe("c");
-		expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} runtime ${runtime} after remove: ${stackDump(api, "h.box.plain")}`).toBe("c");
+		expect(after.plain, `mode ${mode} runtime ${runtime} after remove: ${stackDump(api, "h.box")}`).toBe("a");
+		expect(currentOwnerOf(api, "h.box.plain"), `mode ${mode} runtime ${runtime} after remove: ${stackDump(api, "h.box.plain")}`).toBe("a");
 		expect(currentOwnerOf(api, "h.box"), `mode ${mode} runtime ${runtime} after remove: ${stackDump(api, "h.box")}`).toBe("c");
 	});
 });
