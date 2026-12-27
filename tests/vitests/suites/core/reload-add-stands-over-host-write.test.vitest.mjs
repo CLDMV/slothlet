@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T09:33:11-08:00 (1798392791)
+ *	@Last modified time: 2026-12-27T10:35:34-08:00 (1798396534)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -116,7 +116,7 @@ const gated = (source) => `const gate = globalThis.__reloadGate;\nif (gate) {\n\
 const NEWCOMER = `import { self } from "@cldmv/slothlet/runtime";
 export function initialize() {
 	const gate = globalThis.__reloadGate;
-	if (gate) gate.newcomer = gate.reached.then(() => self.slothlet.api.add("tree.first.deep", { late: () => "late" }, { id: "late" })).finally(gate.release);
+	if (gate) gate.newcomer = gate.reached.then(() => (gate.act ? gate.act(self) : self.slothlet.api.add("tree.first.deep", { late: () => "late" }, { id: "late" }))).finally(gate.release);
 }
 `;
 
@@ -242,6 +242,57 @@ for (const apiMode of ["merge", "merge-replace"]) {
 					}
 				);
 			}
+
+			it("an add made and removed again while the reload replays an earlier add doesn't bring the deleted member back", async () => {
+				api = await withNewcomer(true);
+				const other = freshBase({ "slow.mjs": gated(answering("slow", "slow")) });
+				await api.slothlet.api.add("other", other, { id: "m0" });
+				await api.slothlet.api.add("tree.first", { exports: { deep: { v: () => "v" } } }, { id: "m1" });
+
+				const gate = armGate();
+				gate.act = async (self) => {
+					// Read before the first await, which the live runtime's `self` doesn't carry across.
+					const mounts = self.slothlet.api;
+					await mounts.add("tree.first.deep", { late: () => "late" }, { id: "gone" });
+					await mounts.remove("gone");
+				};
+				await api.slothlet.reload();
+				await gate.newcomer;
+
+				expect(await deepKeys()).toEqual(["v"]);
+			});
+
+			it("a deleted member whose name holds a dot leaves the member its name spells out alone, after a reload", async () => {
+				const dir = freshBase({
+					"mod.mjs": 'const f = () => "dotted";\nexport { f as "x.y" };\nexport const x = { y: () => "plain", k: () => "k" };\n'
+				});
+				api = await createInstance(dir);
+				await api.mod.x.k();
+				delete api.mod["x.y"];
+				await api.slothlet.api.add("mod", { exports: { "x.y": { v: () => "v" } } }, { id: "m1" });
+
+				await api.slothlet.reload();
+
+				expect(await api.mod.x.y()).toBe("plain");
+				expect(await api.mod["x.y"].v()).toBe("v");
+				expect(typeof api.mod["x.y"]).toBe("object");
+			});
+
+			it("a deleted member below a name that holds a dot leaves the member its path spells out alone, after a reload", async () => {
+				const dir = freshBase({
+					"mod.mjs":
+						'const dotted = { z: () => "dotted", w: () => "w" };\nexport { dotted as "a.b" };\nexport const a = { b: { z: () => "plain" } };\n'
+				});
+				api = await createInstance(dir);
+				await api.mod.a.b.z();
+				delete api.mod["a.b"].z;
+				await api.slothlet.api.add("mod", { exports: { "a.b": { z: () => "added" } } }, { id: "m1" });
+
+				await api.slothlet.reload();
+
+				expect(await api.mod.a.b.z()).toBe("plain");
+				expect(await api.mod["a.b"].z()).toBe("added");
+			});
 
 			it("a member the host wrote over stays written over through a merge-replace add and a reload", async () => {
 				api = await createInstance();
