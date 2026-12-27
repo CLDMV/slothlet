@@ -115,6 +115,7 @@ const {
 	resolveWrapper,
 	isCompositionLayer,
 	isCarryLayer,
+	isPlainHostObject,
 	nodeBehind,
 	settleStandInChanges,
 	frameworkWrite,
@@ -6501,10 +6502,7 @@ export class ApiManager extends ComponentBase {
 							// reading an accessor and writing the value read back onto the node, which runs the
 							// host's setter (and refuses on a getter-only one) where the object's own set runs
 							// none.
-							const hostValue =
-								revertValue !== null && typeof revertValue === "object" && !Arrays.isArray(revertValue) && !util.types.isProxy(revertValue)
-									? revertValue
-									: undefined;
+							const hostValue = isPlainHostObject(revertValue) ? revertValue : undefined;
 							const trees = [this.slothlet.api, this.slothlet.boundApi];
 							for (let treeIndex = 0; treeIndex < trees.length; treeIndex++) {
 								const tree = trees[treeIndex];
@@ -8476,8 +8474,14 @@ export class ApiManager extends ComponentBase {
 		// module's function took the slot. The reload re-applies the module's function and the carry runs again
 		// from the host's pinned value.
 		const carriedReset = isCarryLayer(previousImpl) && unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(implForReload);
-		if (carriedReset) wrapper.___resetCarry(implForReload, moduleID, false, true);
-		else wrapper.___setImpl(implForReload, moduleID, false, true, forceReplace);
+		// Only the module that supplies the node's function resets it; a reload of another module of the
+		// path leaves the node as it stands.
+		if (!carriedReset) wrapper.___setImpl(implForReload, moduleID, false, true, forceReplace);
+		else if (
+			this.slothlet.handlers.ownership?.suppliesValue(wrapper.____slothletInternal.apiPath, moduleID, previousImpl, previousApi) ??
+			true
+		)
+			wrapper.___resetCarry(implForReload, moduleID, false, true);
 
 		if (split && MapMethods.size(split.foreign) + MapMethods.size(split.shared) > 0) this._reattachSetAsideChildren(wrapper, split);
 		if (keepForeignCallable) {

@@ -22,14 +22,16 @@ export class OwnershipManager extends ComponentBase {
     moduleToPath: Map<string, Set<string>>;
     /** @type {Map<string, Array<object>>} */
     pathToModule: Map<string, Array<object>>;
-    _unregisteredModules: Set<any>;
-    moduleEndpoints: Map<any, any>;
+    /** @type {Map<string, number>} */
+    moduleLoads: Map<string, number>;
+    _unregisteredModules: any;
+    moduleEndpoints: any;
     /** @type {Map<string, Set<string>>} */
     moduleMounts: Map<string, Set<string>>;
     /** @type {Map<string, Map<string, string>>} */
     placementModes: Map<string, Map<string, string>>;
-    exportIndex: Map<any, any>;
-    cloneSources: WeakMap<object, any>;
+    exportIndex: any;
+    cloneSources: any;
     /**
      * Index where each value of a freshly loaded module sits in that module's namespace (#484).
      * @param {string} filePath - Absolute path of the loaded file.
@@ -295,6 +297,28 @@ export class OwnershipManager extends ComponentBase {
         } | null | undefined;
     }): Object | null;
     /**
+     * The count of the loads of a module's own registrations (#1606): bumped when the module's own registration is
+     * replaced — a reload, a cross-module `replace` taking its entries off the api, or a removal — and never when
+     * another module merges onto its paths. What a getter of the module ran, and what a caller was told about its
+     * unread getters, hold for the load they were decided in: the getter the node holds after the next load has not
+     * run, whatever its predecessor did.
+     * @param {string} moduleID - The module's id.
+     * @returns {number} The load count, 0 before the module's first replacement.
+     * @public
+     *
+     * @example
+     * ownership.moduleLoadCount("module-a"); // 2 after two reloads
+     */
+    public moduleLoadCount(moduleID: string): number;
+    /**
+     * Count one more load of a module's own registrations (#1606), as a reload of it does
+     * (see {@link OwnershipManager#moduleLoadCount}).
+     * @param {string} moduleID - The module's id.
+     * @returns {void}
+     * @public
+     */
+    public noteModuleLoad(moduleID: string): void;
+    /**
      * Mark every entry at `apiPath` and below as taken off the api by a cross-module `replace`.
      * @param {string} apiPath - The member the replace removed from the live api; `""` for every path.
      * @param {string} byModuleID - The module whose `replace` removed it.
@@ -444,6 +468,17 @@ export class OwnershipManager extends ComponentBase {
      * @public
      */
     public getCurrentOwner(apiPath: string): Object | null;
+    /**
+     * Whether a module supplies the value live at a path. A path nothing is recorded at is any module's.
+     * @param {string} apiPath - API path to check.
+     * @param {string} moduleID - Module asked about.
+     * @returns {boolean} True when the path's current entry is that module's, or there is none.
+     * @public
+     *
+     * @example
+     * ownership.suppliesValue("tree.tool", "F"); // true once F's function took the slot
+     */
+    public suppliesValue(apiPath: string, moduleID: string): boolean;
     /**
      * Get current value for API path
      * @param {string} apiPath - API path to check
