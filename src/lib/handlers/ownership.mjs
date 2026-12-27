@@ -6,8 +6,8 @@
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
- *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T07:43:57-08:00 (1798213437)
+ *	@Last modified by: Nate Corcoran (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-27T01:27:16-08:00 (1798363636)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1218,6 +1218,10 @@ export class OwnershipManager extends ComponentBase {
 	 *   has no module origin (#484).
 	 * @param {Object<string, string[]>|null} [options.memberExportPaths=null] - Per-key exportPaths for a
 	 *   value composed from several exports (#484).
+	 * @param {boolean} [options.held=false] - For a `created` record: whether the owner is the member's node's
+	 *   holder rather than the creating module's own standing (#2014) — the member belongs to the node it landed
+	 *   in, so a removal re-homes its record to the node's next holder instead of taking it with the module. A
+	 *   record of a creation by a module's own standing stays unmarked, and the member goes with its creator.
 	 * @returns {Object|null} Registration entry or null if skipped
 	 * @public
 	 */
@@ -1230,7 +1234,8 @@ export class OwnershipManager extends ComponentBase {
 		filePath = null,
 		exportPath = null,
 		memberExportPaths = null,
-		claimPlacement = false
+		claimPlacement = false,
+		held = false
 	}) {
 		// Validate inputs
 		if (!moduleID || typeof moduleID !== "string") {
@@ -1324,6 +1329,9 @@ export class OwnershipManager extends ComponentBase {
 			if (value !== undefined) {
 				existingEntry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
 			}
+			// A re-registration that says the creation is the node holder's (#2014) raises the mark on the record it
+			// updates; one that does not say so leaves an established mark alone, as the `value` above is.
+			if (held) existingEntry.held = true;
 			// A later, more-authoritative registration for the SAME (moduleID, apiPath) pair can
 			// correct an earlier call's `isMergeLoss` determination. The framework's generic
 			// `impl:created` listener (slothlet.mjs) registers every construction with the
@@ -1507,6 +1515,9 @@ export class OwnershipManager extends ComponentBase {
 			isMergeLoss,
 			collisionMode
 		};
+		// A holder-rule creation is the node's (#2014): the mark tells a removal to re-home the record to the node's
+		// next holder instead of taking it with the module.
+		if (held) entry.held = true;
 		// The same mark the duplicate branch keeps current (#1627): whatever site recorded the node — the load's
 		// confirming walk, the generic impl:created subscriber a lazy materialization fires, a merge — an entry whose
 		// value fronts a module's own Proxy answers only that module from a deeper path's climb.
@@ -1746,12 +1757,15 @@ export class OwnershipManager extends ComponentBase {
 		SetMethods.add(this._unregisteredModules, moduleID);
 
 		// The created records the removal may re-home, read before any of the module's entries goes: what the
-		// removal leaves of them is decided by the stacks once the module's own entries are all gone.
+		// removal leaves of them is decided by the stacks once the module's own entries are all gone. Only a
+		// holder-rule creation (`held`, #2014) is re-homed — the member belongs to the node it landed in, whoever
+		// wrote into it. A creation a module's own standing recorded is plain JavaScript's: the creator owns what it
+		// creates, and the member goes with its creator even where the node keeps another holder.
 		const created = [];
 		for (const apiPath of setValues(paths)) {
 			const stack = MapMethods.get(this.pathToModule, apiPath);
 			const entry = stack && ArrayMethods.find(stack, (ofEntry) => ofEntry.moduleID === moduleID);
-			if (entry && entry.source === CREATED_SOURCE) listPush(created, [apiPath, entry.value]);
+			if (entry && entry.source === CREATED_SOURCE && entry.held === true) listPush(created, [apiPath, entry.value]);
 		}
 
 		const removed = [];
@@ -1782,10 +1796,11 @@ export class OwnershipManager extends ComponentBase {
 
 		// A created record whose node keeps another holder moves to it: the node that existed first, unless a
 		// replace took it off, is what holds the member the write landed in. One whose node keeps none goes with
-		// the module, as a creation inside the module's own subtree does.
+		// the module, as a creation inside the module's own subtree does. The re-homed record keeps its mark: the
+		// member still belongs to the node, so the next holder's removal answers the same way.
 		for (let index = 0; index < created.length; index++) {
 			const holder = this.#holderAfterRemoval(splitText(created[index][0], "."));
-			if (holder !== null) this.seatCreated(holder, created[index][0], created[index][1]);
+			if (holder !== null) this.seatCreated(holder, created[index][0], created[index][1], true);
 		}
 
 		return { removed, rolledBack };
@@ -1901,13 +1916,16 @@ export class OwnershipManager extends ComponentBase {
 	 * @param {string} moduleID - The module the creation is recorded for.
 	 * @param {string} apiPath - The api path of the created member.
 	 * @param {*} value - The value the record held: the primitive it stored, or nothing for a node.
+	 * @param {boolean} [held=false] - Whether the record was a holder-rule creation (#2014): the member belongs to
+	 *   the node it landed in, so a later removal of the module re-homes the record to the node's next holder. A
+	 *   record of a creation by a module's own standing carries no mark, and the member goes with its creator.
 	 * @returns {void}
 	 * @public
 	 *
 	 * @example
 	 * ownership.seatCreated("module-a", "p.counter", 1);
 	 */
-	seatCreated(moduleID, apiPath, value) {
+	seatCreated(moduleID, apiPath, value, held = false) {
 		if (SetMethods.has(this._unregisteredModules, moduleID)) return;
 		if (!MapMethods.has(this.pathToModule, apiPath)) MapMethods.set(this.pathToModule, apiPath, []);
 		const stack = MapMethods.get(this.pathToModule, apiPath);
@@ -1915,6 +1933,7 @@ export class OwnershipManager extends ComponentBase {
 		if (own) {
 			own.source = CREATED_SOURCE;
 			own.value = value;
+			if (held) own.held = true;
 			return;
 		}
 		let at = 0;
@@ -1929,6 +1948,7 @@ export class OwnershipManager extends ComponentBase {
 			memberExportPaths: null,
 			isMergeLoss: false
 		};
+		if (held) entry.held = true;
 		listSplice(stack, at, 0, entry);
 		if (!MapMethods.has(this.moduleToPath, moduleID)) MapMethods.set(this.moduleToPath, moduleID, new Set());
 		SetMethods.add(MapMethods.get(this.moduleToPath, moduleID), apiPath);
@@ -2392,7 +2412,8 @@ export class OwnershipManager extends ComponentBase {
 				isMergeLoss: entry.isMergeLoss,
 				rank: entry.rank,
 				placed: entry.placed,
-				collisionMode: entry.collisionMode
+				collisionMode: entry.collisionMode,
+				held: entry.held === true
 			});
 		}
 		return snapshot;
@@ -2436,6 +2457,10 @@ export class OwnershipManager extends ComponentBase {
 		// content landed, which merge loss and who is live read (#2139).
 		entry.placed = snapshot.placed;
 		entry.collisionMode = snapshot.collisionMode;
+		// The holder-rule mark rides the snapshot too (#2014): a reverted record is the record it was, and a
+		// later removal answers it the same way. Raised only, never cleared — as register()'s duplicate branch
+		// keeps an established mark.
+		if (snapshot.held) entry.held = true;
 	}
 
 	/**
@@ -2482,7 +2507,8 @@ export class OwnershipManager extends ComponentBase {
 			isMergeLoss: entry.isMergeLoss,
 			rank: entry.rank,
 			placed: entry.placed,
-			collisionMode: entry.collisionMode
+			collisionMode: entry.collisionMode,
+			held: entry.held === true
 		};
 	}
 

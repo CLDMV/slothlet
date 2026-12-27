@@ -40,6 +40,16 @@ export function stackBudget(): number | undefined;
  */
 export function unreadError(limit: number): Error | null;
 /**
+ * The call sites of the stack below a function, all of them, for a reader that places each frame by the script it runs in
+ * (see `hostStartedByNames` in `handlers/frame-placement`). The frames of the function and of everything it called are not
+ * captured (`Error.captureStackTrace`'s second argument), so none of slothlet's own innermost frames is read.
+ * @param {Function} skip - The function to read the stack below: the innermost of its name on the stack.
+ * @returns {Array<object>|null} The call sites, innermost first; null when the stack cannot be read with slothlet's own
+ *   formatter, is cut off at the budget, or is empty, and on an engine without call sites.
+ * @internal
+ */
+export function readSitesFrom(skip: Function): Array<object> | null;
+/**
  * Whether an error's `stack` is still the engine's own getter, unread: of the global realm's errors or of slothlet's
  * own realm's (see {@link unreadError}).
  * @param {unknown} error - The error.
@@ -85,6 +95,15 @@ export function runUnformatted(run: Function): {
  * stackReadCount() - before; // the reads the call made
  */
 export function stackReadCount(): number;
+/**
+ * Whether the engine hands a formatter set as `Error.prepareStackTrace` its call sites (V8), so a stack
+ * read is structured rather than text — the choice {@link runtime_captureFrames} makes per capture,
+ * settled once, when slothlet loads. A reader that stages its captures reads it up front, so it takes
+ * one capture on the structured path and the stages' own captures on the text path.
+ * @returns {boolean} Whether the stacks are structured.
+ * @internal
+ */
+export function hasFormatterHook(): boolean;
 /**
  * The stack as V8 formats an error with no message, from its call sites, with each site's own `toString` (fixed on its
  * prototype): the `name` and `message` an `Error.prototype` getter might report are not read.

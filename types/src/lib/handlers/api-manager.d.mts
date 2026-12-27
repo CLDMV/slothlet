@@ -249,15 +249,19 @@ export class ApiManager extends ComponentBase {
     } | null): void;
     /**
      * Who owns what a module's write at `parts` stores: the module that owns the member already there, or, for a member
-     * that does not exist yet where the module writes by its own mount, the writing module, which creates it. Replacing
-     * another module's member transfers nothing, and neither does creating one through a write grant.
+     * that does not exist yet, the writing module where it writes by its own mount — which creates it — and the module
+     * that holds the member's node otherwise, whose subtree the write lands in (#2014). Replacing another module's
+     * member transfers nothing.
      * A node built for an object or function the write stores is attributed to that owner, and a member it creates is
      * recorded for it once written ({@link ApiManager#recordCreated}).
      *
      * @param {string[]} parts - Segments of the api path written.
      * @param {object|null} writer - The executing module's wrapper, or null for host code.
-     * @returns {{owner: string, created: boolean}|null} The owning moduleID and whether the write creates the member;
-     *   null for host code, a writer with no recorded owner, the framework's own roots, and an unowned member.
+     * @returns {{owner: string, created: boolean, at: object, held?: boolean}|null} The owning moduleID, whether the
+     *   write creates the member, the member's pre-write read ({@link #memberAt}, for {@link ApiManager#recordCreated}),
+     *   and, when the owner is the member's node's holder rather than the writing module's own standing — a write into
+     *   another module's subtree, whose member belongs to the node it lands in (#2014) — `held: true`; null for host
+     *   code, a writer with no recorded owner, the framework's own roots, and an owned member.
      * @public
      *
      * @example
@@ -266,14 +270,20 @@ export class ApiManager extends ComponentBase {
     public writeOwnerOf(parts: string[], writer: object | null): {
         owner: string;
         created: boolean;
+        at: object;
+        held?: boolean;
     } | null;
     /**
-     * Who owns a member the host creates at `parts`: the root module, as it owns the members it loads, when nothing
-     * owns the path yet and the member does not exist. Null for the framework's own roots, a member that exists or has an
-     * owner, and an instance with no ownership registry.
+     * Who owns a member the host creates at `parts`: the module that holds the member's node — the node that existed
+     * first, unless a replace took it off, which {@link ApiManager#nodeHolderOf} answers from the stack (#2014) — and
+     * the root module for a top-level member, as it owns the members it loads. Null for the framework's own roots, a
+     * member that exists or has an owner, and an instance with no ownership registry.
      *
      * @param {string[]} parts - Segments of the api path written.
-     * @returns {{owner: string, created: boolean}|null} The root module and `created: true`, or null.
+     * @returns {{owner: string, created: boolean, at: object, held: boolean}|null} The owning moduleID, `created: true`,
+     *   the member's pre-write read ({@link #memberAt}, for {@link ApiManager#recordCreated}), and `held: true` — the
+     *   owner is the node's holder, not a writing module's own standing, so the member belongs to the node (#2014) —
+     *   or null.
      * @public
      *
      * @example
@@ -282,37 +292,90 @@ export class ApiManager extends ComponentBase {
     public hostWriteOwnerOf(parts: string[]): {
         owner: string;
         created: boolean;
+        at: object;
+        held: boolean;
     } | null;
+    /**
+     * The module that holds the node a member at `parts` is written into: walking up from the member's parent, the
+     * nearest path with an ownership stack, and there the first entry from the bottom that neither a replace shadows
+     * nor a merge loss marks (#2014). That is the node that existed first, unless a replace took it off — then the
+     * replacing module, whose entry is the first live one. It is the stack form of what the node's adoption answers,
+     * with no history read.
+     *
+     * @param {string[]} parts - Segments of the api path written.
+     * @returns {string|null} The holding module's id, or null for a top-level member: the root module's.
+     * @public
+     *
+     * @example
+     * const holder = apiManager.nodeHolderOf(["ext", "n", "hp"]); // "ext_…"
+     */
+    public nodeHolderOf(parts: string[]): string | null;
     /**
      * Record the module that created a member at `parts` as its owner, once the write that created it stood: plain
      * JavaScript's creator owns what it creates. The entry is an ordinary ownership entry, so removing the module
      * removes the member with its other paths, and the owner grant, module privacy, and the write rules read it as they
      * read a loaded member's. A node the write built for an object or function registered it already, for the same
-     * module ({@link ApiManager#writeOwnerOf}); the entry is marked as created either way. A reload keeps the member
-     * and this entry with it (see {@link ApiManager#keepCreatedOwners}).
+     * module ({@link ApiManager#writeOwnerOf}); the entry is marked as created either way. A reload seats this entry
+     * back into the fresh records (see {@link ApiManager#carryCreatedOwners}).
      *
      * @param {string[]} parts - Segments of the api path created.
      * @param {string} moduleID - The creating module.
      * @param {*} value - The value written: recorded for a primitive, which no node stands for.
+     * @param {object} [at] - The member's pre-write read the owner decision made ({@link #memberAt}); when it is
+     *   handed, the member not standing before the write is what says the write created it, and no read of the tree
+     *   runs here.
+     * @param {boolean} [held] - Whether the owner is the member's node's holder rather than the creating module's own
+     *   standing ({@link ApiManager#writeOwnerOf}, {@link ApiManager#hostWriteOwnerOf}): the member belongs to the
+     *   node it landed in (#2014), so a removal re-homes its record to the node's next holder instead of taking it
+     *   with the module. A creation by a module's own standing — plain JavaScript's creator owns what it creates —
+     *   leaves the record unmarked, and the member goes with its creator.
      * @returns {void}
      * @public
      *
      * @example
      * apiManager.recordCreated(["p", "counter"], "B", 1);
      */
-    public recordCreated(parts: string[], moduleID: string, value: any): void;
+    public recordCreated(parts: string[], moduleID: string, value: any, at?: object, held?: boolean): void;
     /**
-     * Keep, after a full reload, the owner a module had for the members it created at runtime that the reload keeps
-     * (#707): each `created` ownership entry the replaced tree's ownership held at one of `paths`, or below one, is
-     * registered again, so the member stays its creator's as it was before the reload. A lazy node that has not loaded
-     * yet holds its kept members until it does, and their owner is recorded now.
+     * Record the member a write through a stand-in created, once the write lands on the node it waited for (#2014).
+     * The write was made while the node had not loaded, so it lands inside the load, where the write path's own
+     * recording (the placing trap, {@link ApiManager#recordCreated}) does not run; the writer is the one the change
+     * was captured with, so the member is the writer's creation whoever loaded the node. The module that owns a
+     * created member is its writer's own mount, as {@link ApiManager#writeOwnerOf} reads it; a write into another
+     * module's subtree and a host write are the node holder's, read when the write was made — the capture stored the
+     * holder, so a module loading the node later, an add among them, does not take the member's standing over.
+     *
+     * @param {string[]} parts - Segments of the api path the write created.
+     * @param {object|null|undefined} writer - The module's wrapper the change was captured with, or null for a
+     *   host write; undefined for a change that was never captured (one the node's own traps recorded instead).
+     * @param {*} value - The value the write stored.
+     * @param {string|undefined} heldBy - The node holder the capture read ({@link ApiManager#nodeHolderOf}), or
+     *   undefined to read it here.
+     * @returns {void}
+     * @public
+     *
+     * @example
+     * apiManager.recordStandInCreation(["p", "counter"], null, 1);
+     */
+    public recordStandInCreation(parts: string[], writer: object | null | undefined, value: any, heldBy?: string | undefined): void;
+    /**
+     * Carry, after a full reload, every record the replaced tree's ownership held of a member a module or the host
+     * created at runtime (#2014): the replay of the history's add() and remove() operations has put the modules back,
+     * and each of those records is seated at its path in the fresh records, at the bottom of its stack, where the
+     * entry stood when it was made — nothing owns the path a creation is recorded at, and later adds stack above it.
+     * A module the reload no longer holds — one removed while the reload ran — takes its creations with it; the root
+     * module is never gone. Where the module's own entry already stands at the path (its file exports the key again),
+     * that entry takes the carried value and the `created` mark, so the kept write stands over the file. A member a
+     * remove() took off has no record left to carry.
      *
      * @param {object|null} fromOwnership - The replaced tree's ownership records.
-     * @param {string[]} paths - The api paths of the members the reload kept.
      * @returns {void}
      * @internal
+     *
+     * @example
+     * apiManager.carryCreatedOwners(oldOwnership);
      */
-    keepCreatedOwners(fromOwnership: object | null, paths: string[]): void;
+    carryCreatedOwners(fromOwnership: object | null): void;
     /**
      * Drop the record of a member module code created at runtime once it is deleted: nothing is left to own, and a module
      * that creates the member anew creates it as its own. A member anything else contributed to keeps its record, as a
@@ -407,6 +470,55 @@ export class ApiManager extends ComponentBase {
      * apiManager.incarnationOf("guest");
      */
     public incarnationOf(moduleID: string | null | undefined): object | undefined;
+    /**
+     * Retire the node a delete by code took off the tree, as `remove()` retires the node it takes off: its records are
+     * released, it is marked removed with the nodes under it and then invalidated, so a reference held to it reads as
+     * after a removal and storing it back is refused. Called once the delete has succeeded, for a delete that is neither
+     * the framework's nor a build's nor a run's own. A node stored at the path from another one (an alias, whose own api
+     * path is another) is left whole: the delete took only the member that held it.
+     * Does not emit `impl:removed`, clear user metadata or prune parents: those are the removal's own.
+     *
+     * @param {object} wrapper - The deleted node's wrapper.
+     * @param {string} atPath - The api path the member was deleted from.
+     * @returns {boolean} Whether the node was retired (false for an alias).
+     * @internal
+     *
+     * @example
+     * apiManager.retireDeleted(resolveWrapper(removedMember), "a.x");
+     */
+    retireDeleted(wrapper: object, atPath: string): boolean;
+    /**
+     * Refuse storing a node a delete or a removal took off the tree: it stands for nothing, so no member of the api may
+     * hold it as its own. A fresh value at the key is stored as any value is, and a node a reload replaced is not a
+     * removed one. Anything stored inside a new container is not looked into: it reads as the removed node reads. A
+     * node an array of the api already held is let through: its own methods move their members, which is not a
+     * put-back (#1795).
+     *
+     * @param {*} value - The value about to be stored, a view `self` handed out already unwrapped to its node.
+     * @param {object|null} [holder] - The node the value is stored on, which may hold itself.
+     * @returns {void}
+     * @throws {SlothletError} RETIRED_NODE_PUT_BACK when the value is a removed node.
+     * @internal
+     *
+     * @example
+     * apiManager.refuseRetiredPutBack(value, wrapper);
+     */
+    refuseRetiredPutBack(value: any, holder?: object | null): void;
+    /**
+     * Note a retired node standing at an array position about to be overwritten or taken off: the array's own
+     * methods (`reverse`, `sort`, a swap) may have put it there by a move this write follows, and what the array
+     * held it may keep moving once the write lands (#1795). Asked with the position still standing, so the read is
+     * the descriptor's own and no getter runs.
+     *
+     * @param {object} holder - The array node of the api the position stands on.
+     * @param {string|symbol} prop - The position about to be written or deleted.
+     * @returns {void}
+     * @internal
+     *
+     * @example
+     * apiManager.noteOverwritten(wrapper, prop);
+     */
+    noteOverwritten(holder: object, prop: string | symbol): void;
     /**
      * Record that a module has been removed from the instance: from now on code of a module that is gone may be calling, and
      * is refused whatever the rules say (see {@link ApiManager#isRemovedCaller}). Never lowered.

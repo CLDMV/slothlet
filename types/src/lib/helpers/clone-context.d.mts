@@ -20,7 +20,7 @@ export function isBoxedPrimitive(value: object): boolean;
  */
 export function cloneTakingViews(value: any): any;
 /**
- * Whether a function is a clone wrapper of any copy of slothlet's.
+ * Whether a function is a clone wrapper this copy of slothlet installed: told by identity, for diagnostics and tests.
  * @param {*} fn - A function.
  * @returns {boolean} True for one.
  * @internal

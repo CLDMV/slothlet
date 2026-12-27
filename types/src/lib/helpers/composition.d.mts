@@ -78,6 +78,24 @@ export function layerForwards(layer: object | Function, key: PropertyKey): boole
  */
 export function layerUnderlying(layer: object | Function): object | Function;
 /**
+ * Whether a value is, or fronts through the build's own layers, a Proxy that was revoked after it was held,
+ * decided in a way a live Proxy's own traps can neither answer nor refuse (#2001): `Array.isArray` runs no
+ * trap of a live Proxy — it reads the target through, as the language's own `IsArray` does — so a trap's own
+ * throw can never stand in for a refusal, and a Proxy revoked after it was held refuses it as it refuses
+ * every ask. It is the one ask of a Proxy that only a revoked one refuses, so a throw here is revocation,
+ * and no throw is not. The layers the build put over the value come off first: their targets are the
+ * framework's own shells, which answer, so the ask is of the value itself as far as it is reachable.
+ * @param {*} value - The value asked.
+ * @returns {boolean} True when the value is a Proxy revoked after it was held.
+ * @package
+ *
+ * @example
+ * const { proxy, revoke } = Proxy.revocable({}, {}); revoke();
+ * isRevokedProxy(proxy); // true
+ * isRevokedProxy(layerOver(proxy)); // true
+ */
+export function isRevokedProxy(value: any): boolean;
+/**
  * The version of a module's value the build may change, without the change reaching the module's
  * export (see the module description for the rule).
  * @param {unknown} value - The module's value.
@@ -139,6 +157,14 @@ export function relayer(layered: object, members: Array<[PropertyKey, PropertyDe
  * @internal
  */
 export function internals(consumer: string): object;
+/**
+ * What {@link module:@cldmv/slothlet/helpers/composition} answers when a node's hook ask proved its value a
+ * Proxy revoked after it was held (#2001): the node holds no hook, and its print is the text plain JavaScript
+ * shows for the value a plain object holds.
+ * @type {symbol}
+ * @package
+ */
+export const VALUE_REVOKED: symbol;
 export { guarded_setApiNodeCheck as setApiNodeCheck };
 /** @type {typeof setApiNodeCheck} */
 declare const guarded_setApiNodeCheck: typeof setApiNodeCheck;

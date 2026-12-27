@@ -448,10 +448,14 @@ export class OwnershipManager extends ComponentBase {
      *   has no module origin (#484).
      * @param {Object<string, string[]>|null} [options.memberExportPaths=null] - Per-key exportPaths for a
      *   value composed from several exports (#484).
+     * @param {boolean} [options.held=false] - For a `created` record: whether the owner is the member's node's
+     *   holder rather than the creating module's own standing (#2014) — the member belongs to the node it landed
+     *   in, so a removal re-homes its record to the node's next holder instead of taking it with the module. A
+     *   record of a creation by a module's own standing stays unmarked, and the member goes with its creator.
      * @returns {Object|null} Registration entry or null if skipped
      * @public
      */
-    public register({ moduleID, apiPath, value, source, collisionMode, filePath, exportPath, memberExportPaths, claimPlacement }: {
+    public register({ moduleID, apiPath, value, source, collisionMode, filePath, exportPath, memberExportPaths, claimPlacement, held }: {
         moduleID: string;
         apiPath: string;
         value: any;
@@ -462,6 +466,7 @@ export class OwnershipManager extends ComponentBase {
         memberExportPaths?: {
             [x: string]: string[];
         } | null | undefined;
+        held?: boolean | undefined;
     }): Object | null;
     /**
      * The count of the loads of a module's own registrations (#1606): bumped when the module's own registration is
@@ -520,7 +525,10 @@ export class OwnershipManager extends ComponentBase {
      * @public
      *
      * @description
-     * Removes all paths owned by the provided moduleID and reports removals and rollbacks.
+     * Removes all paths owned by the provided moduleID and reports removals and rollbacks. A record of a member a
+     * write created at runtime (`created`) whose node keeps another holder after the removal moves to that holder,
+     * so the member stays with the node and leaves with the node's last holder, as plain JavaScript keeps it: the
+     * object the write landed on is still there (#2014).
      *
      * @example
      * const result = ownership.unregister("module-a");
@@ -594,16 +602,30 @@ export class OwnershipManager extends ComponentBase {
      * @example
      * const result = ownership.removePath("plugins.tools", "module-a");
      */
-    public removePath(apiPath: string, moduleID?: string | null): {
-        action: "delete" | "none" | "restore";
-        removedModuleId: string | null;
-        restoreModuleId: string | null;
-        restoredOwner: ({
-            moduleID: string;
-            value: any;
-            filePath: (string | null);
-        } | null);
-        wasCurrent: (boolean | undefined);
+    /**
+     * Seat a module's record of a member a write created at runtime back into the fresh records after a full
+     * reload's replay (#2014): where the module already holds an entry at the path — its file exports the key
+     * again — that entry takes the carried value and the `created` mark, so the kept write stands over the file;
+     * otherwise the entry is seated at the bottom of the stack, above any entry a replace shadows. A created
+     * entry is always the bottom live entry when it is made — it is recorded only where nothing owns the path,
+     * and later adds stack above it — so the bottom is where it was.
+     * @param {string} moduleID - The module the creation is recorded for.
+     * @param {string} apiPath - The api path of the created member.
+     * @param {*} value - The value the record held: the primitive it stored, or nothing for a node.
+     * @param {boolean} [held=false] - Whether the record was a holder-rule creation (#2014): the member belongs to
+     *   the node it landed in, so a later removal of the module re-homes the record to the node's next holder. A
+     *   record of a creation by a module's own standing carries no mark, and the member goes with its creator.
+     * @returns {void}
+     * @public
+     *
+     * @example
+     * ownership.seatCreated("module-a", "p.counter", 1);
+     */
+    public seatCreated(moduleID: string, apiPath: string, value: any, held?: boolean): void;
+    removePath(apiPath: any, moduleID?: null): {
+        action: string;
+        removedModuleId: any;
+        restoreModuleId: any;
     };
     /**
      * Drop every module's entries for the paths strictly below `apiPath` (#799).

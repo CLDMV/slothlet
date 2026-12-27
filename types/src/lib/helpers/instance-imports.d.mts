@@ -189,7 +189,9 @@ export function isCommonJSFile(filePath: string): boolean;
  * file that is not an instance file also imports a virtual module that records which modules loaded it, as the plugin
  * resolved their imports: an instance file, or another file a module loaded. With permissions on, code running inside
  * a module's call is then attributed as it is under Node's own loader (docs/PERMISSIONS.md).
- * @returns {object} A vite plugin (`name`, `enforce`, `resolveId`, `transform`, `load`).
+ * @returns {object} A vite plugin (`name`, `enforce`, `apply`, `resolveId`, `transform`, `load`). It applies only under
+ * vitest (#1198): vite's `apply` filter holds it to vitest's own runs, so a config it sits in leaves a plain `vite
+ * build` or `vite dev` of an app as it would be without it.
  * @public
  * @example
  * // vitest.config.mjs — consumers import it as `plugin` from @cldmv/slothlet/vite
@@ -555,18 +557,16 @@ declare function setCallerCheck(check: (arg0: Error) => (string | null)): void;
 declare function setScriptKey(keyOf: (arg0: string) => string): void;
 /**
  * Whether sources are recorded for a script key, and whether a given one is among them (see
- * {@link recordLoadedSource}), and, when it is, whether it is a helper load of the file (see {@link HELPER_SCRIPTS}) and
- * the stamp of the run's own restart that loaded it, for a CommonJS leaf a run build sealed (see {@link SEALED_BUILDS}).
+ * {@link recordLoadedSource}), and, when it is, whether it is a helper load of the file (see {@link HELPER_SCRIPTS}).
  * @param {string} key - The script key.
  * @param {string} [hash] - A script's hash.
- * @returns {{known: boolean, has: boolean, helper?: boolean, stamp?: string|null}} The answer.
+ * @returns {{known: boolean, has: boolean, helper?: boolean}} The answer.
  * @internal
  */
 declare function loadedScriptLookup(key: string, hash?: string): {
     known: boolean;
     has: boolean;
     helper?: boolean;
-    stamp?: string | null;
 };
 /**
  * The text of a source recorded for a script key (see {@link recordLoadedSource}): the one with the given hash, or the

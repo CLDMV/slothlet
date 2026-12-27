@@ -6,8 +6,8 @@
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
- *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified by: Nate Corcoran (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-27T01:27:16-08:00 (1798363636)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1323,7 +1323,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		}
 	}
 	// 8. The created-member record and the reload record.
-	if (placed?.created) apiManager.recordCreated([prop], placed.owner, value, placed.at);
+	if (placed?.created) apiManager.recordCreated([prop], placed.owner, value, placed.at, placed.held);
 	// A write that left no member the api holds (a `__proto__` set, answered by the inherited setter) notes no record:
 	// there is no member for a reload to keep or a later write to replace (#1717).
 	if (held !== undefined) noteRootWrite(slothlet, api, prop, true);

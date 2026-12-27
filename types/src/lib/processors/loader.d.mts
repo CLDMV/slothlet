@@ -172,15 +172,19 @@ export class Loader extends ComponentBase {
      * Every load of a file this loader is running now, by the file's comparable path (see {@link Loader#loadingFile}),
      * however many there are.
      * @param {string} path - The file, in comparable form.
-     * @returns {Array<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}>} The loads.
+     * @param {string|null} [mount=null] - A mount: only the loads of the file for it.
+     * @returns {Array<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null, stamp: string|null, url: string|null}>}
+     *   The loads.
      * @public
      * @example
      * loader.loadsOfFile("/app/api/ext/render.mjs"); // [{ path, moduleID: "ext", paths: ["ext.render"] }]
      */
-    public loadsOfFile(path: string): Array<{
+    public loadsOfFile(path: string, mount?: string | null): Array<{
         path: string;
         moduleID: string | null;
         paths: ReadonlyArray<string> | null;
+        stamp: string | null;
+        url: string | null;
     }>;
     /**
      * The namespace of the CommonJS leaf this loader last loaded for a mount, which a copy of the tree uses instead of
@@ -214,11 +218,64 @@ export class Loader extends ComponentBase {
         rootDir?: string | undefined;
     }): Promise<Object>;
     /**
+     * Note that a module is being rebuilt by a reload under a stamp (#1302): a lazy file of it that was imported before
+     * the reload is imported again, under that stamp, when it loads.
+     * @param {string} moduleID - The module reloaded.
+     * @param {number} stamp - The reload's cache bust.
+     * @returns {void}
+     * @public
+     *
+     * @example
+     * loader.noteReload("base", Date.now());
+     */
+    public noteReload(moduleID: string, stamp: number): void;
+    /**
+     * Note the loader of the tree this loader's tree is a copy of (#1453): what this loader did not import or record, it
+     * answers as that loader does.
+     * @param {Loader|null|undefined} source - The copied tree's loader.
+     * @returns {void}
+     * @public
+     *
+     * @example
+     * loader.copiedFrom(liveLoader);
+     */
+    public copiedFrom(source: Loader | null | undefined): void;
+    /**
+     * The locations the copied tree imported a file from: this loader's own, else those of the loader it was copied from,
+     * up the chain of nested runs.
+     * @param {string} filePath - The path the file was loaded as.
+     * @param {string|null} moduleID - The module the file is loaded for.
+     * @returns {Set<string>|undefined} The locations, or undefined when none imported the file.
+     * @public
+     *
+     * @example
+     * loader.copiedLocationsFor("/app/api/ns/a.mjs", "base");
+     */
+    public copiedLocationsFor(filePath: string, moduleID: string | null): Set<string> | undefined;
+    /**
+     * The stamp a reload of the file's module will import it under, when the reload came after this loader's import of
+     * the file (or the file was never imported here).
+     * @param {string} filePath - The path the file was loaded as.
+     * @param {string|null} moduleID - The module the file is loaded for.
+     * @returns {number|null} The stamp, or null when the file's import here is as new as the module's reload.
+     * @public
+     *
+     * @example
+     * loader.reloadStampOf("/app/api/ns/a.mjs", "base"); // 1797200000000
+     */
+    public reloadStampOf(filePath: string, moduleID: string | null): number | null;
+    /**
      * Whether this loader imported a file under a query (#691): the file's own loads, under any mount and across its
-     * reloads (the newest {@link Loader.IMPORTED_URLS_PER_FILE}), and not a URL some module wrote out for it.
+     * reloads, and not a URL some module wrote out for it. The newest {@link Loader.IMPORTED_URLS_PER_FILE} URLs are
+     * kept, so a query is matched on what the loader's own queries of the file share less the `_reload` bust each
+     * reload carries (#2019): a frame of a copy an older reload imported places once the newest list no longer holds
+     * its URL. A query with a parameter of its own still fails, as does one whose tags no import carried. The
+     * `_reload` value itself is not checked — a query carrying one no reload produced matches all the same — and the
+     * leaf-import refusal (a leaf file imported under any crafted query is refused) and the source-hash placement
+     * (code compiled under such a name places on nothing) cover what a crafted value could otherwise reach.
      * @param {string} filePath - The path the file was loaded as.
      * @param {string} query - A query, without its `?`.
-     * @returns {boolean} True when one of its imports carried exactly that query.
+     * @returns {boolean} True when one of its imports carried that query, less the reload bust.
      * @public
      *
      * @example
@@ -232,13 +289,14 @@ export class Loader extends ComponentBase {
      * @param {string} filePath - The manifest path the file was loaded as.
      * @param {string|null} [moduleID] - A mount: only its copy's URL, when it imported one (two mounts of a folder
      *   import their own copies, and a `blob:` / `data:` URL carries no mount to tell them apart by).
+     * @param {boolean} [exact] - Answer undefined when the mount imported none, instead of every mount's URLs.
      * @returns {Set<string>|undefined} The imported URLs, or undefined when the file was not imported.
      * @public
      *
      * @example
      * loader.importedLocationsFor("rogue.mjs"); // Set { "blob:https://app.test/0c1f…" }
      */
-    public importedLocationsFor(filePath: string, moduleID?: string | null): Set<string> | undefined;
+    public importedLocationsFor(filePath: string, moduleID?: string | null, exact?: boolean): Set<string> | undefined;
     /**
      * Every location this instance imported a leaf from (#601 review): the file, or the URL or compiled copy it
      * was imported as. In Node each carries the instance query, so an untagged copy of one is not the instance's.

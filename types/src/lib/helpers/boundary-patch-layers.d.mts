@@ -32,6 +32,14 @@ export function markLayer(marker: Function, layer: {
  */
 export function isActiveLayer(marker: any): boolean;
 /**
+ * Whether a function is one of this copy's own layers that is still active: read from this copy's own records only, so
+ * nothing written to the shared registry can make a function pass for one.
+ * @param {*} marker - A function that may identify a layer.
+ * @returns {boolean} True for an active layer of this copy's.
+ * @internal
+ */
+export function isOwnActiveLayer(marker: any): boolean;
+/**
  * Retire a layer: from now on its wrapper passes through. Returns what to put back if the caller's
  * wrapper is still the one installed.
  *
