@@ -6847,7 +6847,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {string|symbol} prop - The member.
 		 * @returns {object|Function|null|undefined} The node.
 		 */
-		const holderOf = (prop) => {
+		const memberNodeOf = (prop) => {
 			if (viewForked()) return current();
 			if (own(prop) !== undefined) return null;
 			const outer = WeakMapMethods.get(VIEW_CHANGES, real);
@@ -6862,7 +6862,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {object|undefined|null} The descriptor to keep.
 		 */
 		const withOwnHalves = (prop, shown) => {
-			const node = shown === undefined || shown === null || "value" in shown || atInstanceRoot ? null : holderOf(prop);
+			const node = shown === undefined || shown === null || "value" in shown || atInstanceRoot ? null : memberNodeOf(prop);
 			const wrapper = node === null || node === undefined ? null : nodeWrapperOf(node);
 			if (wrapper === null || Reflect.getOwnPropertyDescriptor(wrapper, prop) !== undefined) return shown;
 			const impl = wrapper.____slothletInternal.impl;
@@ -6904,6 +6904,27 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {object} full - Its complete descriptor, a value in it as the view hands it out.
 		 * @returns {void}
 		 */
+		const pinnedOnShell = (prop) => {
+			const held = Reflect.getOwnPropertyDescriptor(shell, prop);
+			return held !== undefined && !held.configurable && "value" in held && !held.writable ? held : undefined;
+		};
+		/**
+		 * A member described with the value the view's reader reads for it.
+		 * @param {string|symbol} prop - The member.
+		 * @param {object} shape - The descriptor's other fields.
+		 * @returns {object|undefined} The descriptor, or undefined when the reader may not read the member: it is not
+		 * described to that reader, as a node does not describe it.
+		 */
+		const describedAs = (prop, shape) => {
+			let value;
+			try {
+				value = readMember(prop, view);
+			} catch (error) {
+				if (error?.code === "PERMISSION_DENIED") return undefined;
+				throw error;
+			}
+			return { __proto__: null, ...shape, value };
+		};
 		const fixOnShell = (prop, full) => {
 			const { enumerable } = full;
 			Reflect.defineProperty(
@@ -8244,8 +8265,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								const node = current();
 								if (node === null || node === undefined) return undefined;
 								// A member the run fixed read-only is read as the shell holds it (proxy invariant).
-								const pinned = Reflect.getOwnPropertyDescriptor(shell, prop);
-								if (pinned !== undefined && !pinned.configurable && "value" in pinned && !pinned.writable) return pinned.value;
+								const pinned = pinnedOnShell(prop);
+								if (pinned !== undefined) return pinned.value;
 								// A run opened in this one reads this run's root as of its start on it.
 								const atOuterStart = parts.length === 0 && typeof prop === "string" ? ownRootAtOuterRead() : null;
 								const held = atOuterStart === null ? undefined : Reflect.getOwnPropertyDescriptor(atOuterStart, prop);
@@ -8316,6 +8337,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								if (typeof raw === "function" && WeakSetMethods.has(FRAMEWORK_SERIALIZERS, raw)) return viewToJSON;
 								return answer;
 							}
+							const pinned = pinnedOnShell(prop);
+							if (pinned !== undefined) return pinned.value;
 							return readMember(prop, receiver);
 						},
 						set(_t, prop, value, receiver) {
@@ -8559,7 +8582,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									const held = Reflect.getOwnPropertyDescriptor(copy, prop);
 									if (held === undefined) return undefined;
 									if (!("value" in held)) return { __proto__: null, ...held, configurable: true };
-									return { __proto__: null, ...held, value: readMember(prop, view), configurable: true };
+									return describedAs(prop, { __proto__: null, ...held, configurable: true });
 								}
 								const entry = own(prop);
 								if (entry !== undefined) {
@@ -8990,7 +9013,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		WeakMapMethods.set(VIEW_CHANGES, view, {
 			__proto__: null,
 			change,
-			holder: holderOf,
+			holder: memberNodeOf,
 			fixes: (prop) => {
 				const held = heldNow(prop);
 				return held !== undefined && held !== null && !held.configurable;
