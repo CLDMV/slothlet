@@ -2067,6 +2067,14 @@ export function WaitingLayer(Base) {
 						// A construction's application is made with the AS_CONSTRUCT-marked invoke (see `construct`): read
 						// here, before the queued call's own wrapper replaces `invoke` and would drop the marker.
 						const ___asConstructCall = invoke[AS_CONSTRUCT] === true;
+						// A call made once the node has loaded — a stand-in the reader took before the load, or one a read while the
+						// load was in flight handed out — and a chain that forwards (`.call()`, `.apply()`, `.bind()`) read each
+						// member of a node through the node's own read (#2380): it gives the node or the value a loaded read does,
+						// gated as that read is, so a forwarded or late call runs nothing a loaded one would not. Read off the
+						// value behind the node instead, the member carries no gate.
+						const ___readAsNode =
+							(wrapper.____slothletInternal.mode === "lazy" && wrapper.____slothletInternal.state.materialized) ||
+							ArrayMethods.some(propChain, (prop) => prop === "call" || prop === "apply" || prop === "bind");
 						try {
 							const ___handBack = (value) => handBack(value, () => ___cell.outer);
 							// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
@@ -2291,6 +2299,15 @@ export function WaitingLayer(Base) {
 								apiPath: wrapper.____slothletInternal.apiPath,
 								propChain: ArrayMethods.join(propChain, ",")
 							});
+							// A node's own read of a member, made as the caller. The value is kept out of what the context hands
+							// back: the context looks into a result, and looking into a node is a read its gate decides.
+							const ___readOnNode = (node, prop) => {
+								let value;
+								___underCaller(() => {
+									value = node.___createProxy()[prop];
+								});
+								return value;
+							};
 							let current = wrapper.___createProxy();
 							let lastWrapper = wrapper;
 							let lastObject = null; // Track the parent object for `this` binding
@@ -2300,11 +2317,11 @@ export function WaitingLayer(Base) {
 
 							for (let ofIndex = 0, ofList = propChain; ofIndex < ofList.length; ofIndex++) {
 								const prop = ofList[ofIndex];
+								// The entry names no member of what the walk reached: reading one off a node is a read its gate decides.
 								wrapper.____slothlet.debug("wrapper", {
 									key: "DEBUG_MODE_WAITING_APPLY_WALK",
 									prop: String(prop),
-									typeOf: typeof current,
-									constructorName: current?.constructor?.name
+									typeOf: typeof current
 								});
 								if (!current) {
 									// PRIORITY 1: If the chain involves ANY symbol access (like util.inspect.custom), silently return undefined
@@ -2388,7 +2405,7 @@ export function WaitingLayer(Base) {
 									if (!isInternal && hasOwn(currentWrapper, prop)) {
 										lastObject = current; // Track parent before moving to next property
 										lastImplNode = null;
-										current = currentWrapper[prop];
+										current = ___readAsNode ? ___readOnNode(currentWrapper, prop) : currentWrapper[prop];
 										continue;
 									}
 									// Check if ____impl is an object before using 'in' operator
@@ -2404,8 +2421,9 @@ export function WaitingLayer(Base) {
 										// one handed out as itself is (see helpers/run-snapshot).
 										if (anyRunOpen() && typeof lastObject === "object" && builtinKind(lastObject) !== null)
 											checkpointHandout(wrapper.____slothlet, lastObject);
-										// An accessor or a Proxy of the module's runs as that module (#597).
-										current = currentWrapper.___readImplMember(prop);
+										// Read once, as the node's own read or off the value behind it: an accessor or a Proxy of the
+										// module's runs as that module (#597).
+										current = ___readAsNode ? ___readOnNode(currentWrapper, prop) : currentWrapper.___readImplMember(prop);
 										// A built-in handed out as itself is saved first for the runs open (see helpers/run-snapshot).
 										if (anyRunOpen() && current !== null && typeof current === "object" && builtinKind(current) !== null)
 											checkpointHandout(wrapper.____slothlet, current);
@@ -2427,7 +2445,6 @@ export function WaitingLayer(Base) {
 								apiPath: wrapper.____slothletInternal.apiPath,
 								propChain: ArrayMethods.join(propChain, ","),
 								typeOf: typeof current,
-								currentName: current?.name,
 								isFunction: typeof current === "function"
 							});
 
