@@ -663,18 +663,19 @@ describe.each(configs)("a run's partial definition completes from what the membe
 		["naming configurable: false", (value) => ({ value, configurable: false })]
 	];
 
-	// With the permission system on, a member fixed in one step holding a function or a class is refused, as on the api
-	// outside a run. The definition naming `configurable: false` is not asked of those two there.
+	// With the permission system on, a member fixed in one step holding a function or a class is refused, on the instance and
+	// in a run alike.
 	const guarded = config.name.endsWith("permissions on");
 
-	describe.each(fixing)("a member a run without a tree of its own defines on a node, %s", (how, shape) => {
-		const asked = values.filter(([name]) => !(guarded && how === "naming configurable: false" && name !== "an api node"));
-		it.each(asked)("holds %s as on a plain object", async (name, make) => {
+	describe.each(fixing)("a member a run without a tree of its own defines on a node, %s", (_how, shape) => {
+		it.each(values)("holds %s as on a plain object", async (name, make) => {
 			await load();
 			await inSelfRun(async (view) => {
 				const node = (await view.data).obj;
 				const value = make(view);
 				if (guarded && name !== "an api node") {
+					const host = (await api.data).obj;
+					expect(() => Object.defineProperty(host, "pn", shape(value))).toThrow(/PERMISSION_MEMBER_FIXED_OBJECT/);
 					expect(() => Object.defineProperty(node, "pn", shape(value))).toThrow(/PERMISSION_MEMBER_FIXED_OBJECT/);
 					expect(Object.getOwnPropertyDescriptor(node, "pn")).toBe(undefined);
 					return;
@@ -692,6 +693,21 @@ describe.each(configs)("a run's partial definition completes from what the membe
 				]);
 				expect(Object.keys(node)).toEqual(Object.keys(plain));
 			});
+		});
+	});
+
+	it("a member holding a function read-only takes { configurable: false } alone, on the instance and in a run", async () => {
+		await load();
+		const held = { value: () => 3, writable: false, enumerable: true, configurable: true };
+		const host = (await api.data).obj;
+		Object.defineProperty(host, "ph", held);
+		expect(Reflect.defineProperty(host, "ph", { configurable: false })).toBe(true);
+		await inSelfRun(async (view) => {
+			const node = (await view.data).obj;
+			Object.defineProperty(node, "pr", held);
+			expect(Reflect.defineProperty(node, "pr", { configurable: false })).toBe(true);
+			expect(node.pr === held.value).toBe(true);
+			expect(Object.getOwnPropertyDescriptor(node, "pr")).toMatchObject({ writable: false, configurable: false });
 		});
 	});
 });

@@ -2815,6 +2815,23 @@ function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 }
 
 /**
+ * Refuse a definition of a node's member that fixes it read-only holding an object or function in one step (see
+ * {@link refuseFixedObjectDefinition}). The one decision for a definition made on a node and for one a run keeps of it.
+ * The framework's own writes are never refused.
+ * @param {UnifiedWrapper} wrapper - The node.
+ * @param {object} target - What holds the node's fixed members (its proxy target, or the node itself).
+ * @param {string|symbol} prop - The member.
+ * @param {PropertyDescriptor} descriptor - The definition.
+ * @returns {void}
+ * @throws {SlothletTypeError} `PERMISSION_MEMBER_FIXED_OBJECT` (a `TypeError`) when the definition is refused.
+ * @private
+ */
+function refuseFixingDefinition(wrapper, target, prop, descriptor) {
+	if ("value" in descriptor && !MapMethods.has(FRAMEWORK_WRITES, wrapper) && wrapper.___definitionFixes(target, prop, descriptor))
+		refuseFixedObjectDefinition(wrapper.____slothlet, wrapper.____slothletInternal.apiPath, prop, descriptor.value);
+}
+
+/**
  * Refuse, while the permission system is on, a definition that names a getter or a setter and fixes a root accessor
  * non-configurable (no `configurable` in the definition is `false` for a member that does not exist yet, and the held
  * one for one that does): the host may not fix an accessor in one step (#1793). The one decision for the root itself and
@@ -3325,6 +3342,7 @@ export function RulesLayer(Base) {
 					canDefine,
 					shellValue,
 					refuseFixedObjectDefinition,
+					refuseFixingDefinition,
 					refuseFixedAccessorDefinition,
 					withRestartForwarding,
 					forwardHandlerTo,
