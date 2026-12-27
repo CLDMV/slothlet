@@ -102,6 +102,9 @@ let trustedRootOwn,
 	originalAccessor,
 	isModuleProxy,
 	moduleProxyMember,
+	wrapsAssignedChild,
+	assignedChildNode,
+	assignedProxyOf,
 	makerOf,
 	permissionsOn,
 	membrane,
@@ -958,6 +961,9 @@ export function MaterializeLayer(Base) {
 					isErrorValue = methods.is.errorValue;
 					isModuleProxy = methods.is.moduleProxy;
 					moduleProxyMember = methods.membrane.isModuleProxyMember;
+					wrapsAssignedChild = methods.is.assignedChild;
+					assignedChildNode = methods.is.assignedChildNode;
+					assignedProxyOf = methods.is.assignedProxyOf;
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
@@ -1067,6 +1073,21 @@ export function MaterializeLayer(Base) {
 				// Everything else follows the one composition rule: a plain object is copied, a user Proxy gets
 				// a layer, an array is copied, and a class instance (never adopted) is used as-is.
 				return copyForComposition(value);
+			}
+
+			/**
+			 * The module's own Proxy a node was made over as the value was put into the tree, for code outside the layers
+			 * (see `assignedProxyOf` in handlers/unified-wrapper/values).
+			 *
+			 * @param {object|null} wrapper - The node's wrapper.
+			 * @returns {object|Function|null} The Proxy, or null for any other node.
+			 * @package
+			 *
+			 * @example
+			 * UnifiedWrapper._assignedProxyOf(wrapper);
+			 */
+			static _assignedProxyOf(wrapper) {
+				return assignedProxyOf(wrapper);
 			}
 
 			/**
@@ -1355,12 +1376,12 @@ export function MaterializeLayer(Base) {
 					};
 					const take = (key, holder) => {
 						const held = Objects.getOwnPropertyDescriptor(holder, key);
-						if ("value" in held && holder === wrapper) {
+						if (held !== undefined && "value" in held && holder === wrapper) {
 							const child = resolveWrapper(held.value);
 							hold(key, child ? UnifiedWrapper._extractFullImpl(child, readMember, null, members) : held.value, held);
 							return;
 						}
-						if ("value" in held) {
+						if (held !== undefined && "value" in held) {
 							hold(key, held.value, held);
 							return;
 						}
@@ -1369,19 +1390,25 @@ export function MaterializeLayer(Base) {
 						const answered = resolveWrapper(read.value);
 						hold(key, answered ? UnifiedWrapper._extractFullImpl(answered, readMember, null, members) : read.value);
 					};
-					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
-						const key = ofList[ofIndex];
-						if (!SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key)) take(key, wrapper);
-					}
 					// A node whose impl is the module's own Proxy holds no keys of its own: its members are the Proxy's,
 					// answered as the node hands them out (#1994). They are taken through the node — each member read
 					// gated at its own path, the module's traps running as a plain read runs them — and a member the
 					// reader making the walk is refused is left out. Taking them from the impl's descriptors would copy
 					// what the target holds and skip the traps that answer, which is not what the node hands out.
 					const proxyImpl = moduleProxyMember(impl);
-					for (let ofIndex = 0, ofList = Objects.keys(impl); ofIndex < ofList.length; ofIndex++) {
-						const key = ofList[ofIndex];
-						if (!isFrameworkReservedKey(key) && !hasOwn(serialized, key) && !hasOwn(wrapper, key)) take(key, proxyImpl ? wrapper : impl);
+					// A node over a module's own Proxy holds only what was put on it, so there the Proxy's keys give the order.
+					const names =
+						assignedProxyOf(wrapper) === null
+							? concatLists(Objects.keys(wrapper), Objects.keys(impl))
+							: concatLists(Objects.keys(impl), Objects.keys(wrapper));
+					const taken = new Set();
+					for (let ofIndex = 0; ofIndex < names.length; ofIndex++) {
+						const key = names[ofIndex];
+						if (SetMethods.has(taken, key)) continue;
+						SetMethods.add(taken, key);
+						if (!hasOwn(wrapper, key)) {
+							if (!isFrameworkReservedKey(key)) take(key, proxyImpl ? wrapper : impl);
+						} else if (!SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key)) take(key, wrapper);
 					}
 					return serialized;
 				}
@@ -3815,13 +3842,10 @@ export function MaterializeLayer(Base) {
 				// over the function hands it out bound to the function under it.
 				const cycle = (layerMethodOriginal(value) ?? value) === layerUnderlying(source) ? this : nodeInCycle(this, value);
 				if (cycle !== null) stored = cycle.___createProxy();
-				else if (
-					value !== null &&
-					(typeof value === "object" || typeof value === "function") &&
-					!util.types.isProxy(value) &&
-					resolveWrapper(value) === null
-				) {
-					const wrapped = this.___createChildWrapper(key, value, null, this.____slothletInternal.deferChildAdopt);
+				// A Proxy adopted is wrapped as a node of its own too (#2300): reads through it are gated at its
+				// path, and a change to it still goes through the Proxy's own traps (#1394).
+				else if (wrapsAssignedChild(value)) {
+					const wrapped = assignedChildNode(this, key, value, this.____slothletInternal.deferChildAdopt);
 					// A built-in data object or an error is held as it is, as the get trap holds one.
 					if (wrapped !== null && wrapped !== undefined) stored = wrapped;
 				}

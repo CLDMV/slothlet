@@ -406,6 +406,9 @@ let reservedKeysOwn,
 	readGatingOn,
 	isModuleProxy,
 	moduleProxyMember,
+	wrapsAssignedChild,
+	assignedChildNode,
+	assignedProxyOf,
 	noteAnswerNode,
 	forgetAnswerNode,
 	answerNode;
@@ -1626,14 +1629,15 @@ function givenShellPrototype(wrapper, prototype) {
 function definedValueNode(wrapper, target, prop, descriptor) {
 	if (!("value" in descriptor) || wrapper.____slothlet.____buildDepth > 0) return null;
 	const value = descriptor.value;
-	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
-	if (util.types.isProxy(value) || resolveWrapper(value) !== null) return null;
+	if (!wrapsAssignedChild(value)) return null;
+	// A Proxy defined on the node is wrapped as a node of its own too (#2300): reads through it are gated at its
+	// path, and a change to it still goes through the Proxy's own traps (#1394).
 	if (wrapper.___definitionFixes(target, prop, descriptor)) return null;
 	const current = Reflect.getOwnPropertyDescriptor(wrapper, prop);
 	const currentNode = current && "value" in current ? resolveWrapper(current.value) : null;
 	if (currentNode && hasOwn(currentNode.____slothletInternal, "sourceValue") && currentNode.____slothletInternal.sourceValue === value)
 		return current.value;
-	const wrapped = wrapper.___createChildWrapper(prop, value, null, true);
+	const wrapped = assignedChildNode(wrapper, prop, value, true);
 	const wrappedInternal = wrapped === null || wrapped === undefined ? null : resolveWrapper(wrapped);
 	if (!wrappedInternal) return null;
 	wrappedInternal.____slothletInternal.userAssigned = true;
@@ -1739,6 +1743,9 @@ export function TrapsLayer(Base) {
 				Base.linkLayer(this, (methods, registered) => {
 					isModuleProxy = methods.is.moduleProxy;
 					moduleProxyMember = methods.membrane.isModuleProxyMember;
+					wrapsAssignedChild = methods.is.assignedChild;
+					assignedChildNode = methods.is.assignedChildNode;
+					assignedProxyOf = methods.is.assignedProxyOf;
 					runMirrored = methods.membrane.runMirrored;
 					readGatingOn = methods.membrane.readGatingOn;
 					ordinaryKeyOrder = methods.ordinary.keyOrder;
@@ -2566,7 +2573,9 @@ export function TrapsLayer(Base) {
 						}
 						if (closedKey !== undefined && "value" in closedKey) return closedKey.value;
 					}
-					if (prop === "length" && !memberShadowsWrapperProp) {
+					// A node over a module's own Proxy of an object answers both from the Proxy, below.
+					const proxyAnswers = typeof wrapperInternal.impl === "object" && assignedProxyOf(wrapper) !== null;
+					if (prop === "length" && !memberShadowsWrapperProp && !proxyAnswers) {
 						// Return actual function length from impl
 						const impl = wrapperInternal.impl;
 						if (typeof impl === "function") {
@@ -2577,7 +2586,7 @@ export function TrapsLayer(Base) {
 						}
 						return 0;
 					}
-					if (prop === "prototype" && !memberShadowsWrapperProp) {
+					if (prop === "prototype" && !memberShadowsWrapperProp && !proxyAnswers) {
 						// The impl function's own `prototype`, as the function itself reads it (so `instanceof`
 						// against a callable wrapper tests the class's instances); a namespace has none.
 						// The class's own prototype, which the module's instances report as theirs as well (#597).
@@ -2589,7 +2598,7 @@ export function TrapsLayer(Base) {
 						enforceCodeMember(wrapper, prototype, kept);
 						return prototypeForReader(wrapper, wrapper.___exposePrototype(prototype), "prototype");
 					}
-					if (prop === "name" && !memberShadowsWrapperProp) {
+					if (prop === "name" && !memberShadowsWrapperProp && !proxyAnswers) {
 						// A class reached as an instance's `constructor` answers the name the class has, as on the plain instance (#667).
 						if (hasOwn(wrapperInternal, "className")) return wrapperInternal.className;
 						// Return name derived from API path, not the internal function name
@@ -2648,7 +2657,11 @@ export function TrapsLayer(Base) {
 						// A loaded object node reads its `valueOf` through the member read below.
 						if (impl === null || typeof impl !== "object") return FunctionMethods.bind(PrototypeFunctions.Object.valueOf, target);
 					}
-					if (prop === "toJSON" && !memberShadowsWrapperProp) {
+					// A node over a module's own Proxy has the Proxy's `toJSON`: with none it is serialized by its members, in its
+					// own key order, each read through the node, and one that is no function is read as any member.
+					const proxyJson = prop === "toJSON" && proxyAnswers && !memberShadowsWrapperProp ? wrapperInternal.impl.toJSON : null;
+					if (proxyJson === undefined) return undefined;
+					if (prop === "toJSON" && !memberShadowsWrapperProp && (proxyJson === null || typeof proxyJson === "function")) {
 						// Called by JSON.stringify / util.inspect / pretty-format during serialization.
 						// Delegate to a user-defined impl.toJSON when present; otherwise serialize as the
 						// faithful underlying data (reconstructed from the wrapper tree, arrays preserved) so
@@ -4722,7 +4735,7 @@ export function TrapsLayer(Base) {
 							held !== undefined &&
 							(typeof held === "object" || typeof held === "function") &&
 							!Arrays.isArray(held) &&
-							!util.types.isProxy(held) &&
+							(!util.types.isProxy(held) || assignedProxyOf(wrapper) !== null) &&
 							!MapMethods.has(FRAMEWORK_WRITES, wrapper)
 						);
 					})();

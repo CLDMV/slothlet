@@ -101,6 +101,8 @@ let trustedRootOwn,
 	INTRINSICS,
 	isSharedValue,
 	isModuleProxy,
+	wrapsAssignedChild,
+	assignedChildNode,
 	isBuiltinFunction,
 	memberHoldsCode,
 	searchDepth,
@@ -2193,6 +2195,8 @@ export function NodesLayer(Base) {
 					isHeldPrimitive = methods.is.heldPrimitive;
 					isIntrinsic = methods.is.intrinsic;
 					isModuleProxy = methods.is.moduleProxy;
+					wrapsAssignedChild = methods.is.assignedChild;
+					assignedChildNode = methods.is.assignedChildNode;
 					isRestartStale = methods.is.restartStale;
 					isSharedValue = methods.is.sharedValue;
 					ownsPrototype = methods.values.ownsPrototype;
@@ -2384,16 +2388,13 @@ export function NodesLayer(Base) {
 				// A member the node answers by took the module's own object's: the host's fronts cache what they stand for
 				// by the tree and the structure version (see `pathPlace` in run).
 				wrapper.____slothlet._bumpFrontEpoch();
-				if (
-					value !== null &&
-					(typeof value === "object" || typeof value === "function") &&
-					!util.types.isProxy(value) &&
-					resolveWrapper(value) === null
-				) {
+				// A Proxy the module's own object holds is wrapped as a node of its own too (#2300): reads through it
+				// are gated at its path, and a change to it still goes through the Proxy's own traps (#1394).
+				if (wrapsAssignedChild(value)) {
 					const displaced = mine !== undefined && "value" in mine ? resolveWrapper(mine.value) : null;
 					if (displaced) displaced.___retireChanges();
-					const wrapped = wrapper.___createChildWrapper(key, value, null, internal.deferChildAdopt);
-					if (wrapped !== null && wrapped !== undefined) stored = wrapped;
+					const wrapped = assignedChildNode(wrapper, key, value, internal.deferChildAdopt);
+					if (wrapped !== null) stored = wrapped;
 				}
 				Objects.defineProperty(wrapper, key, { __proto__: null, value: stored, writable: false, enumerable: true, configurable: true });
 			}

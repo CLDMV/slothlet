@@ -2139,6 +2139,9 @@ export class ApiManager extends ComponentBase {
 		) {
 			return { found: false, value: undefined, accessor: true };
 		}
+		// The same Proxy put into the tree after load stands behind a node, which holds only what was put on itself.
+		if (unifiedWrapperOwn.UnifiedWrapper._assignedProxyOf(raw) !== null && Reflect.getOwnPropertyDescriptor(raw, key) === undefined)
+			return { found: false, value: undefined, accessor: true };
 		const holders = raw ? [raw, raw.____slothletInternal.impl] : [node];
 		for (let ofIndex = 0, ofList = holders; ofIndex < ofList.length; ofIndex++) {
 			const holder = ofList[ofIndex];
@@ -7572,8 +7575,9 @@ export class ApiManager extends ComponentBase {
 		};
 		const carryValue = (value) => {
 			const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-			// A node written at runtime is carried as what was written, for the copy to make its own node of.
-			return wrapper !== null ? (wrapper.____impl ?? value) : value;
+			// A node written at runtime is carried as what was written, for the copy to make its own node of. Over a module's own
+			// Proxy that is the Proxy itself, which the host is handed in the copy's tree as in the instance's (#2300).
+			return wrapper !== null ? (unifiedWrapperOwn.UnifiedWrapper._assignedProxyOf(wrapper) ?? wrapper.____impl ?? value) : value;
 		};
 		const createdBy = (path) => {
 			// A member under a symbol key has no api path: no module is recorded as having created it.

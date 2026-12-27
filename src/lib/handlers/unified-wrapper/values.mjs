@@ -189,6 +189,7 @@ let trustedRootOwn,
 	resolveWrapper,
 	snapshotBarrier,
 	definesOnInstance,
+	FRAMEWORK_VIEW_TARGETS,
 	liveReceiver,
 	runStoredViewFor,
 	runStoredAt,
@@ -2325,6 +2326,7 @@ const SHARED_SEARCH_PROPERTIES = 20000;
  */
 function isSlothletValue(value) {
 	return (
+		WeakMapMethods.has(FRAMEWORK_VIEW_TARGETS, value) ||
 		isRegisteredProxy(value) ||
 		WeakSetMethods.has(capturedViewSet, value) ||
 		WeakMapMethods.has(STAND_IN_RECORDS, value) ||
@@ -2366,6 +2368,64 @@ function isModuleProxy(value) {
 	if (WeakMapMethods.has(frameworkViewTargets, value) || WeakMapMethods.has(runViewReals, value)) return false;
 	if (isCompositionLayer(value)) return isModuleProxy(layerUnderlying(value));
 	return true;
+}
+
+/**
+ * Whether a value a write, a definition or an adoption puts into the tree is wrapped as a node of its own: an object or
+ * function no node stands for yet. A Proxy of a module's own put there is one as well (#2300): reads through its node
+ * are gated at its path as any data member's are, and a change to it still goes through the Proxy's own traps (#1394).
+ * A Proxy of slothlet's own stays as it is — the machinery that made it answers for it (#936, #597, #1122) — and a
+ * built-in data object or an error stays the value itself (see {@link UnifiedWrapper#___createChildWrapper}).
+ * @param {*} value - The value put into the tree.
+ * @returns {boolean} Whether it is wrapped.
+ * @private
+ *
+ * @example
+ * wrapsAssignedChild({ n: 1 }); // true
+ * wrapsAssignedChild(new Proxy({}, {})); // true: its node gates what the value holds
+ * wrapsAssignedChild(node); // false: a node stands for it already
+ */
+function wrapsAssignedChild(value) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
+	if (resolveWrapper(value) !== null) return false;
+	// A Proxy of slothlet's own — a per-reader view, a run's instance view, a stand-in, the runtime's `self`, a version
+	// dispatcher — is already attributed and governed by the machinery that made it, and wrapping it again breaks what
+	// its consumers pin on it (#936's routing, #597's receivers, #1122's `#private` fields). Only a module's own Proxy,
+	// whose traps are that module's code (#597), is wrapped as a node of its own (#2300).
+	if (util.types.isProxy(value)) return isModuleProxy(value);
+	return true;
+}
+
+/**
+ * The node made for a value put into the tree (see {@link wrapsAssignedChild}), or null where the value is stored as it is. A node over
+ * a Proxy of a module's own is marked: the Proxy itself still answers the host in a run, and what it holds is not looked into.
+ * @param {object} wrapper - The node that takes the value.
+ * @param {string|symbol} key - The member.
+ * @param {*} value - The value.
+ * @param {boolean} defer - Whether the node adopts its members on first access.
+ * @returns {object|Function|null} The node.
+ * @private
+ */
+function assignedChildNode(wrapper, key, value, defer) {
+	if (!wrapsAssignedChild(value)) return null;
+	const node = wrapper.___createChildWrapper(key, value, null, defer) ?? null;
+	if (node !== null && util.types.isProxy(value)) resolveWrapper(node).____slothletInternal.assignedProxy = value;
+	return node;
+}
+
+/**
+ * The module's own Proxy a node was made over as the value was put into the tree, or null for any other value (see {@link assignedChildNode}).
+ * @param {object|null} wrapper - The node's wrapper.
+ * @returns {object|Function|null} The Proxy.
+ * @private
+ */
+function assignedProxyOf(wrapper) {
+	const internal = wrapper?.____slothletInternal;
+	const proxy = internal?.assignedProxy ?? null;
+	// With the permission system on the node holds the Proxy's stand-in.
+	return proxy !== null && (internal.impl === proxy || WeakMapMethods.get(STAND_IN_RECORDS, internal.impl)?.original === proxy)
+		? proxy
+		: null;
 }
 
 /**
@@ -4479,6 +4539,9 @@ export function ValuesLayer(Base) {
 					slothletValue: isSlothletValue,
 					moduleStandIn: isModuleStandIn,
 					moduleProxy: isModuleProxy,
+					assignedChild: wrapsAssignedChild,
+					assignedChildNode,
+					assignedProxyOf,
 					moduleProxyRoute,
 					moduleProxyShapeEntry,
 					nodeAbove: (wrapper, value) => shownNodeFor(memberShownContext(wrapper), value),
@@ -4531,6 +4594,7 @@ export function ValuesLayer(Base) {
 				Base.define("is", { wrapper: (value) => value !== null && typeof value === "object" && #brand in value });
 				Base.linkLayer(this, (methods, registered) => {
 					definesOnInstance = methods.rules.definesOnInstance;
+					FRAMEWORK_VIEW_TARGETS = methods.rules.FRAMEWORK_VIEW_TARGETS;
 					liveReceiver = methods.traps.liveReceiver;
 					isClassInstance = methods.is.classInstance;
 					snapshotBarrier = methods.run.snapshotBarrier;
