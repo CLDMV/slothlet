@@ -1598,6 +1598,47 @@ export function handOutSettled(snap, promise, handOut) {
 }
 
 /**
+ * What {@link nodeMembersOntoCopy}'s `read` answers when the reader may not read the node's member there: the
+ * member is left off the copy, as a member the copy holds no value of is.
+ * @type {symbol}
+ * @internal
+ */
+export const NOT_HOLDABLE = Symbol("slothlet.snapshot.member-not-holdable");
+
+/**
+ * A copy of a built-in a node fronts holds the node's own members beside it (a named export beside a built-in
+ * default): they are part of the node's surface as whoever reads the copy reads it, and the copy holds each as the
+ * reader holds it. One function answers what the copy holds, for the host's write path (see `ownBuiltin` in
+ * `handlers/api-manager`) and the run's view (see the built-in hand-out in `handlers/unified-wrapper/run`) alike:
+ * `read` answers a member the reader's own way — NOT_HOLDABLE when the reader may not read the node's member
+ * there — and `put` places what it answered, by the descriptor the node holds the member under. A member the copy
+ * already holds (one an earlier read surfaced) stays as it is, and a member whose read answers `undefined` is
+ * decided by `skipUndefined`: the host's write path cannot hold an undefined member and leaves it out, while the
+ * run's view defines it, so the run reads the `undefined` its view read.
+ * @param {object} value - The node fronting the built-in.
+ * @param {object} copy - The copy the members go onto.
+ * @param {function(string|symbol, object): *} read - Answers a member as the reader reads it.
+ * @param {function(object, string|symbol, *, object): void} put - Places a member on the copy.
+ * @param {boolean} skipUndefined - Whether a member whose read answers `undefined` is left out.
+ * @returns {void}
+ * @internal
+ */
+export function nodeMembersOntoCopy(value, copy, read, put, skipUndefined) {
+	const names = Reflect.ownKeys(value);
+	for (let index = 0; index < names.length; index++) {
+		const name = names[index];
+		if (Reflect.getOwnPropertyDescriptor(copy, name) !== undefined) continue;
+		// The node lists the member and the copy's reader reads it, so the node holds a descriptor for it (the
+		// descriptor trap keeps itself consistent with the listing: a key withheld there is not listed).
+		const held = Objects.getOwnPropertyDescriptor(value, name);
+		if (held === undefined) continue;
+		const member = read(name, held);
+		if (member === NOT_HOLDABLE || (skipUndefined && member === undefined)) continue;
+		put(copy, name, member, held);
+	}
+}
+
+/**
  * The runs' own copies of built-ins (see {@link builtinCopy}), each with the run that made it: handed out to it as
  * themselves.
  * @type {WeakMap<object, RunSnapshot>}
