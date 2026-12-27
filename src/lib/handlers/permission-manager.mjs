@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-26T02:32:11-08:00 (1798281131)
+ *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -421,7 +421,9 @@ const PREFIX_CACHE_LIMIT = 1024;
  * How many states the way-round search visits before it stops short of the rest (#2323). A rule whose rests keep a
  * `**` alive at every name (like `a.**.<name>.**`) leaves the states a name apart from each other, so their number
  * grows by every name walked; the search visits a fixed number of them and marks the plan not complete, which the
- * read it serves answers on the careful side. Sized so the search costs well under a millisecond.
+ * read it serves answers on the careful side. A visited state costs one step of each rule that a name can move, and
+ * each name walked from it one step of the rules that name can move differently, so the work grows with this number
+ * times the rules and names, not with their product by the rules again.
  * @type {number}
  * @private
  */
@@ -578,6 +580,78 @@ function runtime_patternAfter(rests, name) {
 function runtime_restsKey(rests) {
 	const texts = setToArray(setFrom(mapList(rests, (rest) => (rest.length === 0 ? "." : ArrayMethods.join(rest, ".")))));
 	return ArrayMethods.join(ArrayMethods.sort(texts), "|");
+}
+
+/**
+ * Whether a rest list holds nothing but `**`-only or matched-whole rests: what is left of a pattern matches the path.
+ * @param {Array<string[]>} rests - The rests.
+ * @returns {boolean} Whether one of them does.
+ * @private
+ */
+function runtime_restsWhole(rests) {
+	return ArrayMethods.some(rests, (rest) => ArrayMethods.every(rest, (segment) => segment === "**"));
+}
+
+/**
+ * The rests of one rule at the two paths a way-round search walks, shared by every state that leaves the rule so.
+ * @param {Map<string, object>} pairs - The pairs made so far in the search.
+ * @param {Map<string, number>} keys - The numbers given to what the rests match alike.
+ * @param {Array<string[]>} own - The rests left at the object's own path.
+ * @param {Array<string[]>} walked - The rests left at the walked path.
+ * @returns {{own: Array<string[]>, walked: Array<string[]>, key: number, differs: boolean, uneven: boolean, heads: string[], glob: boolean, moves: Map<string, object>, still: (boolean|undefined)}}
+ *   The pair: `key` is the same for pairs that match alike from here on, `differs` when the two paths are matched
+ *   differently, `uneven` when only one of them is matched whole, `heads` the names the rests begin with, `glob` when one of those is a pattern, so that any name may move it.
+ * @private
+ */
+function runtime_restsPair(pairs, keys, own, walked) {
+	const texts = (rests) =>
+		ArrayMethods.join(
+			mapList(rests, (rest) => (rest.length === 0 ? "." : ArrayMethods.join(rest, "."))),
+			"|"
+		);
+	const unique = (rests) => {
+		const seen = new Set();
+		return filterList(rests, (rest) => {
+			const text = rest.length === 0 ? "." : ArrayMethods.join(rest, ".");
+			if (SetMethods.has(seen, text)) return false;
+			SetMethods.add(seen, text);
+			return true;
+		});
+	};
+	const left = unique(own);
+	const right = unique(walked);
+	// The order of the rests is kept apart, since it orders the names walked.
+	const text = `${texts(left)}>${texts(right)}`;
+	const known = MapMethods.get(pairs, text);
+	if (known !== undefined) return known;
+	const ownKey = runtime_restsKey(left);
+	const walkedKey = runtime_restsKey(right);
+	const alike = `${ownKey}>${walkedKey}`;
+	let key = MapMethods.get(keys, alike);
+	if (key === undefined) MapMethods.set(keys, alike, (key = MapMethods.size(keys)));
+	const heads = [];
+	let glob = false;
+	for (let k = 0, rests = concatLists(left, right); k < rests.length; k++)
+		for (let r = 0; r < rests[k].length; r++) {
+			const segment = rests[k][r];
+			if (segment === "**") continue;
+			if (RegExpMethods.exec(/[*?{}()![\]]/, segment) !== null) glob = true;
+			listPush(heads, segment);
+			break;
+		}
+	const pair = {
+		own: left,
+		walked: right,
+		key,
+		differs: ownKey !== walkedKey,
+		uneven: runtime_restsWhole(left) !== runtime_restsWhole(right),
+		heads,
+		glob,
+		moves: new Map(),
+		still: undefined
+	};
+	MapMethods.set(pairs, text, pair);
+	return pair;
 }
 
 /**
@@ -3042,6 +3116,19 @@ export class PermissionManager extends ComponentBase {
 	readMayRefuseBeneath(callerPath, targetPath) {
 		if (!this.#enabled) return false;
 		if (this.#defaultPolicy !== "allow") return true;
+		return this.#readRuleReaches(callerPath, targetPath);
+	}
+
+	/**
+	 * Whether a deny or conditional call or read rule for `callerPath` can reach `targetPath` or anything beneath it,
+	 * whatever the `policy` says of what no rule names. Kept until the rules change.
+	 *
+	 * @param {string} callerPath - Api path of the module reading.
+	 * @param {string} targetPath - Api path of the subtree's root (`""` for the api root).
+	 * @returns {boolean} True when such a rule can.
+	 * @private
+	 */
+	#readRuleReaches(callerPath, targetPath) {
 		const cacheKey = `${callerPath}\u0000${targetPath}`;
 		const cached = MapMethods.get(this.#readSubtreeCache, cacheKey);
 		if (cached !== undefined) return cached;
@@ -3069,95 +3156,185 @@ export class PermissionManager extends ComponentBase {
 	 * the rules change. A rule whose rests keep a `**` alive at every name leaves the states a name apart from each
 	 * other, so the search visits a fixed number of them and stops short of the rest; the plan then says it is not
 	 * complete, and what reads through the member are answered follows on the careful side (see
-	 * {@link PermissionManager#wayRoundRefuses}). For a member the object holds fixed, the search walks on beneath a
-	 * name only when the member it holds is an object, a class instance, an array or a function itself, since a read
-	 * reaches further beneath no other member.
+	 * {@link PermissionManager#wayRoundRefuses}). For a member the object holds fixed, the search walks on beneath one
+	 * of the object's own names only when the member it holds is an object, a class instance, an array or a function
+	 * itself, since a read reaches further beneath no other member; names further down are all walked.
 	 *
 	 * @param {string} own - The object's own path.
 	 * @param {string} walked - The path it was reached at.
 	 * @param {string[]|null} [branches=null] - The object's actual members a read can reach beneath, when the member is
 	 *   fixed; `null` searches for any member.
-	 * @returns {{entries: Array<{write: boolean, beneath: string, own: object[], walked: object[]}>, complete: boolean}}
+	 * @returns {{entries: Array<{write: boolean, beneath: string, atOwn: string, own: (object[]|null), walked: object[]}>, complete: boolean}}
 	 *   The kinds of member, and whether the search ran to its end; `entries` is empty when the rules can't tell the
 	 *   paths apart.
 	 * @private
 	 */
 	#wayRoundPlan(own, walked, branches = null) {
-		const fixedMode = branches !== null;
-		const key = `${own}\u0000${walked}`;
-		if (!fixedMode) {
-			const known = MapMethods.get(this.#wayRoundCache, key);
-			if (known !== undefined) return known;
-		}
+		// A member held fixed is planned for the names the object holds beneath which a read reaches, so those are part of
+		// what the plan is kept by. No name of a caller's is.
+		let key = `${own}\u0000${walked}`;
+		if (branches !== null) key = `${key}\u0000${ArrayMethods.join(setToArray(branches), "\u0000")}`;
+		const kept = MapMethods.get(this.#wayRoundCache, key);
+		if (kept !== undefined) return kept;
 		const plan = [];
 		let complete = true;
 		const at = (path, beneath) => ArrayMethods.join(filterList([path, beneath], Boolean), ".");
 		const follow = (rests, path) => ArrayMethods.reduce(filterList(splitText(path, "."), Boolean), runtime_patternAfter, rests);
 		const explore = (write, rules) => {
+			const pairs = new Map();
+			const keys = new Map();
+			const step = (pair, name) => {
+				let next = MapMethods.get(pair.moves, name);
+				if (next === undefined) {
+					next = runtime_restsPair(pairs, keys, runtime_patternAfter(pair.own, name), runtime_patternAfter(pair.walked, name));
+					MapMethods.set(pair.moves, name, next);
+				}
+				return next;
+			};
+			// A pair no name moves unless one of its rules names it: the names it does not mention leave it as it is.
+			const still = (pair) => (pair.still ??= !pair.glob && step(pair, OTHER_NAME).key === pair.key);
 			const start = [];
+			// The rules that mention each name: the only ones it can move otherwise than a name none mentions.
+			const mentions = new Map();
 			for (let i = 0; i < rules.length; i++) {
 				const { pathPattern, effect } = rules[i];
 				const pattern = write ? rules[i].writePathPattern : pathPattern;
 				const covering = !write && effect === "deny" && RegExpMethods.exec(/[*?{!]/, pattern) === null;
 				const rests = runtime_patternAlternatives(pattern, covering);
-				listPush(start, { rule: i, own: follow(rests, own), walked: follow(rests, walked) });
+				listPush(start, runtime_restsPair(pairs, keys, follow(rests, own), follow(rests, walked)));
+				for (let a = 0; a < rests.length; a++)
+					for (let n = 0; n < rests[a].length; n++) {
+						if (rests[a][n] === "**") continue;
+						let of = MapMethods.get(mentions, rests[a][n]);
+						if (of === undefined) MapMethods.set(mentions, rests[a][n], (of = []));
+						if (of[of.length - 1] !== i) listPush(of, i);
+					}
 			}
 			// The member itself is no data and is only passed through: a deny naming it makes it another value than the object,
 			// whatever the object's own path says.
 			const itself = write ? [] : this.#rulesAt(null, walked, "read");
-			if (ArrayMethods.some(itself, (rule) => rule.effect === "deny")) listPush(plan, { write, beneath: "", own: [], walked: itself });
+			if (ArrayMethods.some(itself, (rule) => rule.effect === "deny"))
+				listPush(plan, { write, beneath: "", atOwn: own, own: [], walked: itself });
+			// A state is the pairs of all the rules. It is told apart by a tree over their keys, one node for each two
+			// below it, so that a state a name leads to is told from those seen by the rules the name moves alone.
+			const nodes = new Map();
+			const join = (left, right) => {
+				// Both numbers are far below the 2^22 the pairing leaves room for; -1 stands for no rule.
+				const key = (left + 1) * 4194304 + right + 1;
+				let id = MapMethods.get(nodes, key);
+				if (id === undefined) MapMethods.set(nodes, key, (id = MapMethods.size(nodes)));
+				return id;
+			};
+			let width = 1;
+			while (width < start.length) width *= 2;
+			const treeOf = (states) => {
+				const tree = [];
+				tree.length = width * 2;
+				for (let i = 0; i < width; i++) tree[width + i] = i < states.length ? states[i].key : -1;
+				for (let i = width - 1; i > 0; i--) tree[i] = join(tree[i * 2], tree[i * 2 + 1]);
+				return tree;
+			};
+			// The root of a tree with some leaves changed, the tree itself left as it is.
+			const rootWith = (tree, changed) => {
+				let level = new Map();
+				for (let c = 0; c < changed.length; c++) MapMethods.set(level, width + changed[c].rule, changed[c].pair.key);
+				if (MapMethods.size(level) === 0) return tree[1];
+				for (let span = width; span > 1; span /= 2) {
+					const above = new Map();
+					for (let e = 0, entries = mapEntriesToArray(level); e < entries.length; e++) {
+						const at = entries[e][0];
+						const id = entries[e][1];
+						const parent = (at - (at % 2)) / 2;
+						if (MapMethods.has(above, parent)) continue;
+						const left = at % 2 === 0 ? id : (MapMethods.get(level, at - 1) ?? tree[at - 1]);
+						const right = at % 2 === 1 ? id : (MapMethods.get(level, at + 1) ?? tree[at + 1]);
+						MapMethods.set(above, parent, join(left, right));
+					}
+					level = above;
+				}
+				return MapMethods.get(level, 1);
+			};
 			const seen = new Set();
-			const queue = [{ beneath: "", states: start }];
+			const queue = [];
+			// Set once a state past the limit is met: no further states are made.
+			let past = false;
+			const startTree = treeOf(start);
+			if (ArrayMethods.some(start, (pair) => pair.differs)) {
+				SetMethods.add(seen, startTree[1]);
+				listPush(queue, { beneath: "", depth: 0, name: "", states: start, changed: [] });
+			}
 			for (let q = 0; q < queue.length; q++) {
 				// A `**` rest a rule keeps alive at every name leaves the states a name apart from each other, so their
 				// number grows by every name walked (#2323). The search visits a fixed number of them and stops short of
 				// the rest: the plan says so, and the read it serves answers on the careful side.
-				if (SetMethods.size(seen) >= WAY_ROUND_STATE_LIMIT) {
+				if (q >= WAY_ROUND_STATE_LIMIT) {
 					complete = false;
 					break;
 				}
-				const { beneath } = queue[q];
-				const states = filterList(queue[q].states, (state) => state.own.length !== 0 || state.walked.length !== 0);
-				const keys = mapList(states, (state) => [runtime_restsKey(state.own), runtime_restsKey(state.walked)]);
-				if (!ArrayMethods.some(keys, (pair) => pair[0] !== pair[1])) continue;
-				const id = ArrayMethods.join(
-					mapList(states, (state, index) => `${state.rule}:${keys[index][0]}>${keys[index][1]}`),
-					"\u0000"
-				);
-				if (SetMethods.has(seen, id)) continue;
-				SetMethods.add(seen, id);
-				const whole = (rests) => ArrayMethods.some(rests, (rest) => ArrayMethods.every(rest, (segment) => segment === "**"));
-				if ((write || beneath !== "") && ArrayMethods.some(states, (state) => whole(state.own) !== whole(state.walked)))
+				const { beneath, depth, name, changed } = queue[q];
+				// The state's pairs are built only now that it is visited, from those of the state it was reached from.
+				const states = copyList(queue[q].states);
+				for (let c = 0; c < changed.length; c++) states[changed[c].rule] = changed[c].pair;
+				if ((write || beneath !== "") && ArrayMethods.some(states, (pair) => pair.uneven))
 					listPush(plan, {
 						write,
 						beneath,
-						own: this.#rulesAt(null, at(own, beneath), write ? "write" : "read"),
+						atOwn: at(own, beneath),
+						// The rules at the object's own path are asked for only once a rule at the walked path refuses a reader.
+						own: null,
 						walked: this.#rulesAt(null, at(walked, beneath), write ? "write" : "read")
 					});
-				const names = setFrom([OTHER_NAME]);
-				for (let i = 0; i < states.length; i++)
-					for (let k = 0, rests = concatLists(states[i].own, states[i].walked); k < rests.length; k++)
-						for (let r = 0; r < rests[k].length; r++) {
-							if (rests[k][r] === "**") continue;
-							// A glob stands for a name it matches, and `!(…)` for one it doesn't leave out.
-							const named = regExpReplace(/!\([^()]*\)/g, rests[k][r], OTHER_NAME);
-							SetMethods.add(names, regExpReplace(/\*+|\?/g, named, "\u0000"));
-							break;
-						}
 				// A member the object holds fixed is decided for the names it actually has (#2323): a read reaches further
-				// beneath one only when the member it holds is an object, class instance, array or function itself, and the
-				// stand-in for a name a glob matches stands for one name at a time, so the search walks on beneath no other
-				// name.
-				if (branches === null || beneath === "" || SetMethods.has(branches, splitText(beneath, ".")[splitText(beneath, ".").length - 1]))
-					for (let n = 0, list = setToArray(names); n < list.length; n++)
-						listPush(queue, {
-							beneath: at(beneath, list[n]),
-							states: mapList(states, (state) => ({
-								rule: state.rule,
-								own: runtime_patternAfter(state.own, list[n]),
-								walked: runtime_patternAfter(state.walked, list[n])
-							}))
-						});
+				// beneath one only when the member it holds is an object, class instance, array or function itself, so the
+				// search walks on beneath no other of the object's own names. Deeper names are those of what lies beneath,
+				// which are not known here.
+				if (branches !== null && depth === 1 && !SetMethods.has(branches, name)) continue;
+				// Once the limit's worth of states is queued, no further one is ever visited: it only shows that there are some.
+				if (past) continue;
+				const names = setFrom([OTHER_NAME]);
+				for (let i = 0; i < states.length; i++) {
+					const { heads } = states[i];
+					for (let h = 0; h < heads.length; h++) {
+						// A glob stands for a name it matches, and `!(…)` for one it doesn't leave out.
+						const named = regExpReplace(/!\([^()]*\)/g, heads[h], OTHER_NAME);
+						SetMethods.add(names, regExpReplace(/\*+|\?/g, named, "\u0000"));
+					}
+				}
+				// What a name no rule mentions leads to: each name walked differs from it only in the rules that mention
+				// that name, and those a pattern of which any name may match.
+				const others = copyList(states);
+				const loose = [];
+				for (let i = 0; i < states.length; i++) {
+					if (states[i].glob) listPush(loose, i);
+					else if (!still(states[i])) others[i] = step(states[i], OTHER_NAME);
+				}
+				let differing = 0;
+				for (let i = 0; i < others.length; i++) if (others[i].differs) differing++;
+				const othersTree = treeOf(others);
+				for (let n = 0, list = setToArray(names); n < list.length; n++) {
+					const moved = [];
+					let count = differing;
+					const move = (i) => {
+						const pair = step(states[i], list[n]);
+						if (pair === others[i]) return;
+						listPush(moved, { rule: i, pair });
+						count += (pair.differs ? 1 : 0) - (others[i].differs ? 1 : 0);
+					};
+					const named = MapMethods.get(mentions, list[n]);
+					if (named !== undefined) for (let i = 0; i < named.length; i++) if (!states[named[i]].glob) move(named[i]);
+					for (let i = 0; i < loose.length; i++) move(loose[i]);
+					// Both paths are matched alike from here on: nothing beneath can tell them apart.
+					if (count === 0) continue;
+					const id = rootWith(othersTree, moved);
+					if (SetMethods.has(seen, id)) continue;
+					if (queue.length >= WAY_ROUND_STATE_LIMIT) {
+						complete = false;
+						past = true;
+						break;
+					}
+					SetMethods.add(seen, id);
+					listPush(queue, { beneath: at(beneath, list[n]), depth: depth + 1, name: list[n], states: others, changed: moved });
+				}
 			}
 		};
 		if (this.isReadGatingEnabled())
@@ -3170,10 +3347,8 @@ export class PermissionManager extends ComponentBase {
 			filterList(mapValuesToArray(this.#writeRules), (entry) => !SetMethods.has(this.#nodeKeyRuleIds, entry.id))
 		);
 		const result = { entries: plan, complete };
-		if (!fixedMode) {
-			if (MapMethods.size(this.#wayRoundCache) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#wayRoundCache);
-			MapMethods.set(this.#wayRoundCache, key, result);
-		}
+		if (MapMethods.size(this.#wayRoundCache) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#wayRoundCache);
+		MapMethods.set(this.#wayRoundCache, key, result);
 		return result;
 	}
 
@@ -3201,8 +3376,8 @@ export class PermissionManager extends ComponentBase {
 	 *
 	 * A member the object holds fixed can only be handed out as it is or refused, so only what is read beneath it counts: it
 	 * is passed through in any case, and a write rule refuses no read. Its refusal is decided for the object's actual names,
-	 * which a read beneath it can only reach through, and the search walks on only beneath the names that hold an object
-	 * themselves, so a frozen member the rules allow is not refused; where the plan's search could not run to its end, the
+	 * which a read beneath it can only reach through, and the search walks on beneath one of them only when it holds an
+	 * object itself (names deeper down are not known to it), so a frozen member the rules allow is not refused; where the plan's search could not run to its end, the
 	 * careful answer refuses it for a reader some rule names.
 	 *
 	 * @param {{path: string, file: string|null}} caller - The reader.
@@ -3227,7 +3402,8 @@ export class PermissionManager extends ComponentBase {
 		const plan = this.#wayRoundPlan(own, walked, fixed && members ? setFrom(members.branches) : null);
 		const actual = fixed && members ? setFrom(members.names) : null;
 		if (
-			ArrayMethods.some(plan.entries, ({ write, beneath, own: here, walked: there }) => {
+			ArrayMethods.some(plan.entries, (entry) => {
+				const { write, beneath, walked: there } = entry;
 				if (fixed && (write || beneath === "")) return false;
 				// A member the object holds fixed is refused only for one of its actual names: a read beneath it reaches
 				// it only through one, and a name the object does not have can never be read through it, so a rule that
@@ -3241,7 +3417,7 @@ export class PermissionManager extends ComponentBase {
 				)
 					return false;
 				if (ArrayMethods.find(there, decides)?.effect !== "deny") return false;
-				const rule = ArrayMethods.find(here, decides);
+				const rule = ArrayMethods.find((entry.own ??= this.#rulesAt(null, entry.atOwn, write ? "write" : "read")), decides);
 				if (rule !== undefined) return rule.effect === "allow";
 				// With no rule deciding, a write is left to who owns the object, and a read to the policy and the owner grant. The
 				// member itself is held against no other path.
@@ -3255,7 +3431,7 @@ export class PermissionManager extends ComponentBase {
 		// rule can reach beneath the walked path is handed the member's own view, where every read beneath is decided by
 		// the real rules at both paths; a reader no such rule names keeps the object itself. A member the object holds
 		// fixed answers nothing but the node, so the same careful answer refuses it for a reader such a rule names.
-		return this.readMayRefuseBeneath(caller.path, walked) || this.writeSubtree(caller.path, walked) === "deny";
+		return this.#readRuleReaches(caller.path, walked) || this.writeSubtree(caller.path, walked) === "deny";
 	}
 
 	/**
