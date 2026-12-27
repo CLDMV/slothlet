@@ -796,6 +796,37 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether the node a write at `parts` lands on has not loaded yet (#2264): the nearest wrapper at or above
+	 * the member's path is a lazy node whose file has not loaded or is still loading. A member of a node below
+	 * such a node is one nothing can judge yet either, so the first wrapper the walk meets answers. Reads here
+	 * go through the wrappers' own descriptors, never through the proxies, so nothing starts a load.
+	 *
+	 * @param {string[]} parts - Segments of the api path being written.
+	 * @returns {boolean} True when the write would land on a node whose file has not loaded.
+	 * @private
+	 */
+	#writeOnUnloadedNode(parts) {
+		for (let length = 1; length <= parts.length; length++) {
+			let at = resolveWrapper(this.#memberAtPath(this.slothlet.api, copyList(parts, 0, length)));
+			// The walk is handed what a reader is handed: a view of the node fronts the node's proxy through one
+			// (see `selfView`), and the view's own record is not the node's. Unwrap the views to the wrapper, whose
+			// record tells the mode and the load state.
+			for (let guard = 0; at !== null && guard < 8; guard++) {
+				const inner = resolveWrapper(at);
+				if (inner === null || inner === at) break;
+				at = inner;
+			}
+			if (at === null) continue;
+			const internal = at.____slothletInternal;
+			// The first node along the path that has not loaded decides: everything below it is one nothing can judge
+			// yet either. A node above that has loaded tells nothing about the one the write lands on, so the walk
+			// goes on to it.
+			if (internal?.mode === "lazy" && internal?.state?.materialized !== true) return true;
+		}
+		return false;
+	}
+
+	/**
 	 * Materialize every lazy, not yet loaded namespace on the live api from the root down to `parts`' parent.
 	 * @param {string[]} parts - Path segments.
 	 * @returns {Promise<void>}
@@ -1215,6 +1246,26 @@ export class ApiManager extends ComponentBase {
 		};
 		// With read gating off no rule gates a read of data, so a data member is held to no read rule either.
 		const readGated = permissionManager.isReadGatingEnabled();
+		// A member of a node that has not loaded yet cannot be judged (#2264): nobody can tell before the file
+		// loads whether the member is one the module's own file brings, so under a deny default the write is
+		// refused at the write, also when the member would turn out to be new, and the message says the node
+		// has not loaded and to await it first. An explicit allow rule that covers the caller's read of the
+		// member's path still allows the write; the host is never refused (only module code reaches here), and
+		// with the system off, read gating off or a policy of allow nothing is. Once the node has loaded — an
+		// `await` first — the write answers as eager does.
+		if (readGated && this.#writeOnUnloadedNode(parts)) {
+			if (
+				permissionManager.isDefaultPolicyDeny() &&
+				!permissionManager.explicitRuleAllowsRead(callerPath, targetPath, callerFilePath, runtimeContext)
+			)
+				throw new this.SlothletError(
+					"PERMISSION_DENIED",
+					{ caller: callerPath, target: segmentsOf(targetPath) },
+					{
+						hint: "HINT_PERMISSION_DENIED_UNLOADED"
+					}
+				);
+		}
 		const check = (path, targetFile, newMember = false, data = false) => {
 			if (data && !readGated) return;
 			options.newMember = newMember;
@@ -1272,7 +1323,10 @@ export class ApiManager extends ComponentBase {
 		// (#1631). Judged as the writer's own new member, which the default policy alone does not refuse, not as a
 		// takeover of a member that exists, which it would refuse: one answer for every form of creating the same new
 		// member, as PERMISSIONS.md promises ("a member that does not exist yet takes over nothing").
-		check(targetPath, filePath, !held, held && typeof value !== "function");
+		// What a lazy node that has not loaded holds is not known yet, so its member is no new one: the default policy decides.
+		const holderNode = resolveWrapper(holder)?.____slothletInternal;
+		const unloaded = holderNode?.mode === "lazy" && !holderNode.state.materialized && !holderNode.invalid;
+		check(targetPath, filePath, !held && !unloaded, held && typeof value !== "function");
 		// Replacing, redefining or deleting a node takes over every member it holds: each is held to its own access.
 		if (held) this.#assertMembersBeneath(targetPath, value, filePath, check, inFlight);
 	}
