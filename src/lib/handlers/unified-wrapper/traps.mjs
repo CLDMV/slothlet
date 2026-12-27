@@ -3050,10 +3050,12 @@ export function TrapsLayer(Base) {
 					// Read-level permission gating: enforce before any terminal value is
 					// returned below. No-op for child namespace/callable wrappers.
 					// An element no rule of any caller can refuse, and nobody's private member, is handed out without
-					// the per-element decision: the rule set already answered for every reader (the array scan's one
-					// rule-set question, asked here of the element path too) — a long array serialized to a module
-					// reader costs no per-index decision (the long-array guard row). A member read is still decided as
-					// it was, and the walk's reads read no gate at all.
+					// the per-element decision: the rule set already answered for every reader (one rule-set question
+					// per node, asked of the node's own path). A rule refusing an element matches the element's path
+					// or an ancestor of it — the element's path is the node's path with the index on, so a question
+					// that covers the node's path, its ancestors, and everything beneath it covers every element —
+					// and a long array serialized to a module reader then costs no per-index decision (the long-array
+					// guard row). A member read is still decided as it was, and the walk's reads read no gate at all.
 					if (
 						arrayElement === null ||
 						extract ||
