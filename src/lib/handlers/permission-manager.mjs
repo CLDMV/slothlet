@@ -4184,9 +4184,8 @@ export class PermissionManager extends ComponentBase {
 
 	/**
 	 * Enable or disable read-level permission gating at runtime.
-	 * Unlike {@link enable}/{@link disable}, this does not clear the resolved cache —
-	 * the flag only controls whether property reads consult the rule set; it never
-	 * changes the allow/deny outcome of an evaluated caller→target pair.
+	 * The flag controls whether property reads consult the rule set, so what was worked
+	 * out from the rules under the other setting is dropped, as a rule change drops it.
 	 *
 	 * @param {boolean} value - True to gate terminal data-value reads, false to stop.
 	 * @returns {void}
@@ -4206,6 +4205,7 @@ export class PermissionManager extends ComponentBase {
 			});
 		}
 		this.#readGating = value;
+		this.#clearCache();
 	}
 
 	/**
