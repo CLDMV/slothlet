@@ -1013,3 +1013,43 @@ describe.each([["async"], ["live"]])("a removal and a reload in lazy mode, under
 		expect(await answer("h.shared.box.plain")).toBe("b1");
 	});
 });
+
+describe.each([["eager"], ["lazy"]])("the host's removal of one of two merged modules with private members (%s)", (mode) => {
+	let api;
+	let restoreDebugOutput;
+
+	beforeEach(() => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+	});
+	afterEach(async () => {
+		await api?.shutdown();
+		api = null;
+		restoreDebugOutput();
+	});
+
+	it("remove(path, moduleID) goes through and leaves the other module's members", async () => {
+		const dir = path.join(ROOT, `private-members-${mode}-${seq++}`);
+		const write = (file, body) => {
+			mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+			writeFileSync(path.join(dir, file), body);
+		};
+		write("base/core/alpha.mjs", 'export const alpha = () => "base";\n');
+		for (const m of ["a", "b"]) {
+			write(`${m}/shared/box.mjs`, `export const plain = "${m}1";\nexport const _secret = "s-${m}1";\n`);
+			write(`${m}/only${m}.mjs`, `export const only${m} = () => "${m}1";\n`);
+		}
+		api = await slothlet({
+			base: path.join(dir, "base"),
+			mode,
+			silent: true,
+			api: { collision: { override: true } },
+			permissions: { policy: "deny", owner: true }
+		});
+		await api.slothlet.api.add("h", path.join(dir, "a"), { id: "a" });
+		await api.slothlet.api.add("h", path.join(dir, "b"), { id: "b", collision: { mode: "merge" } });
+
+		expect(await api.slothlet.api.remove("h", "b")).toBe(true);
+		expect(Object.keys(api.h).sort()).toEqual(["onlya", "shared"]);
+		expect(await (await api.h.shared.box).plain).toBe("a1");
+	});
+});
