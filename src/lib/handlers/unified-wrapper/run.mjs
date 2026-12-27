@@ -298,7 +298,7 @@ const runShared = {
  *   of the run's left gone: an assignment to it changes the value and stays in the run that made it, and the node's
  *   own accessor answers nothing for it (#1601). Undefined when the record holds an accessor, whose setter runs
  *   where the member's own sources hold it.
- * @param {function(string|symbol): (object|null|undefined)} [opening] - What the run's opening held at the root for
+ * @param {function((string|symbol)): (object|null|undefined)} [opening] - What the run's opening held at the root for
  *   a member (see {@link pendingRunOpeningDescriptor}): the descriptor as of the run's start, null for one absent
  *   then, undefined when the run's start is what the instance holds now. A change made outside after the run opened
  *   decides a write the record has nothing for by this, not by the instance as it stands (#1601).
