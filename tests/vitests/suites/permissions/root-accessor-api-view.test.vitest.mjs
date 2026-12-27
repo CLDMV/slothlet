@@ -62,7 +62,14 @@ describe.each(getMatrixConfigs({}))("a root accessor through the api of diag.api
 	 */
 	async function load(rules, hold = () => {}, key = "acc") {
 		ran = { get: 0, set: 0 };
-		api = await slothlet({ base: BASE, silent: true, diagnostics: true, ...config, permissions: { policy: "deny", rules } });
+		api = await slothlet({
+			base: BASE,
+			silent: true,
+			diagnostics: true,
+			api: { mutations: { freeze: true } },
+			...config,
+			permissions: { policy: "deny", rules }
+		});
 		await api.slothlet.api.add("reader", resolve(BASE, "reader.mjs"), { id: "R" });
 		Object.defineProperty(api, key, {
 			get: () => {
@@ -129,7 +136,7 @@ describe.each(getMatrixConfigs({}))("a root accessor through the api of diag.api
 			ran = { get: 0, set: 0 };
 			const rules = [...readerRules(), { caller: "reader.**", target: "acc:write", effect: "allow" }];
 			const permissions = mode === "on" ? { policy: "deny", rules } : { mode };
-			api = await slothlet({ base: BASE, silent: true, diagnostics: true, ...config, permissions });
+			api = await slothlet({ base: BASE, silent: true, diagnostics: true, api: { mutations: { freeze: true } }, ...config, permissions });
 			await api.slothlet.api.add("reader", resolve(BASE, "reader.mjs"), { id: "R" });
 			Object.defineProperty(api, "acc", { get: () => "G", set: () => {}, enumerable: true, configurable: true });
 			Object.defineProperty(api, "acc", { configurable: false });
@@ -447,7 +454,14 @@ describe.each(getMatrixConfigs({}))("a root accessor through the api of diag.api
 	it.each(["off", "disabled"])(
 		"with permissions %s a module defines a fixed accessor through that api, as in plain JavaScript",
 		async (mode) => {
-			api = await slothlet({ base: BASE, silent: true, diagnostics: true, ...config, permissions: { mode } });
+			api = await slothlet({
+				base: BASE,
+				silent: true,
+				diagnostics: true,
+				api: { mutations: { freeze: true } },
+				...config,
+				permissions: { mode }
+			});
 			await api.slothlet.api.add("reader", resolve(BASE, "reader.mjs"), { id: "R" });
 			const answer = { defined: "ok", listed: true, own: true };
 			expect(await api.reader.defineFixedThroughDiag({ get: () => "G", set: () => {} })).toEqual(answer);
@@ -463,7 +477,7 @@ describe.each(getMatrixConfigs({}))("a root accessor through the api of diag.api
 			["a getter, configurable omitted", { get: getter }],
 			["a setter, configurable: false", { set: () => {}, configurable: false }]
 		])("%s", async (label, descriptor) => {
-			api = await slothlet({ base: BASE, silent: true, ...config, permissions: { policy: "allow" } });
+			api = await slothlet({ base: BASE, silent: true, api: { mutations: { freeze: true } }, ...config, permissions: { policy: "allow" } });
 			expect(() => Object.defineProperty(api, "fixedAcc", descriptor)).toThrow(
 				expect.objectContaining({ code: "PERMISSION_MEMBER_FIXED_ACCESSOR" })
 			);
@@ -471,7 +485,7 @@ describe.each(getMatrixConfigs({}))("a root accessor through the api of diag.api
 		});
 
 		it("naming the getter again while fixing an existing accessor is refused", async () => {
-			api = await slothlet({ base: BASE, silent: true, ...config, permissions: { policy: "allow" } });
+			api = await slothlet({ base: BASE, silent: true, api: { mutations: { freeze: true } }, ...config, permissions: { policy: "allow" } });
 			Object.defineProperty(api, "acc", { get: getter, configurable: true });
 			expect(() => Object.defineProperty(api, "acc", { get: getter, configurable: false })).toThrow(
 				expect.objectContaining({ code: "PERMISSION_MEMBER_FIXED_ACCESSOR" })
@@ -479,7 +493,7 @@ describe.each(getMatrixConfigs({}))("a root accessor through the api of diag.api
 		});
 
 		it("configurable: false alone on an existing getter-only accessor still works", async () => {
-			api = await slothlet({ base: BASE, silent: true, ...config, permissions: { policy: "allow" } });
+			api = await slothlet({ base: BASE, silent: true, api: { mutations: { freeze: true } }, ...config, permissions: { policy: "allow" } });
 			Object.defineProperty(api, "acc", { get: getter, configurable: true });
 			Object.defineProperty(api, "acc", { configurable: false });
 			expect(Object.getOwnPropertyDescriptor(api, "acc").get).toBe(getter);
