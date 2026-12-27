@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-27T13:07:10-08:00 (1798405630)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5343,7 +5343,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// An object the node held when the run started and the instance has replaced since, that is no node: read as the member
 		// it was, under the rules of its path, as the node's own child read there is.
 		const savedMember = (prop, value) => {
-			if (host || typeof prop !== "string" || value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+			if (host || value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 			const permissionManager = slothlet.handlers?.permissionManager;
 			if (!permissionManager?.isEnabled()) return value;
 			// A saved function is called at the path it stood at, under that path's rules, as the node's own child there is; so is
@@ -5374,7 +5374,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				byPath = new Map();
 				WeakMapMethods.set(ofRun, content, byPath);
 			}
-			const at = keyOf(concatLists(parts, [prop]));
+			const at = keyOf(concatLists(parts, [String(prop)]));
 			let node = MapMethods.get(byPath, at);
 			if (node === undefined) {
 				// A node standing for what the run held is no new member: it emits no event and registers no owner.
