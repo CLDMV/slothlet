@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T13:18:28-08:00 (1797887908)
+ *	@Last modified time: 2026-12-26T19:35:05-08:00 (1798342505)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -42,6 +42,9 @@
  *   `node:inspector/promises` session, whose `connect` is the one it inherits), `inspector.open` and `inspector.url`,
  *   `process.binding("inspector")`, and `process._debugProcess` and `SIGUSR1` sent with `process.kill` or
  *   `process._kill`, each to this process.
+ *   Also every other binding `process.binding` answers: it hands out one of Node's own internal objects, which are
+ *   shared with everything in the process, slothlet included — a function replaced on one changes what Node's own
+ *   functions do from then on, slothlet's own checks among them (#1817).
  *
  * Direct `eval` is not wrapped: wrapping the global would make every direct `eval` an indirect one. Its code names no
  * file, so it already has no module's standing.
@@ -690,7 +693,10 @@ function runtime_enable() {
 		if (!runtime_calledByNodeLoader()) checkCapability("code", "Module#_compile", null, runtime_compiledName("_compile", args) ?? null);
 	});
 	// Of Node's bindings, only the one that compiles strings is the capability, and only by a name that is already a
-	// string: Node makes a string of anything else, and that conversion can answer differently the second time.
+	// string: Node makes a string of anything else, and that conversion can answer differently the second time. Every
+	// other binding hands out one of Node's own internal objects, shared with everything in the process, slothlet
+	// included: a function replaced on one changes what Node's own functions do from then on, slothlet's own checks
+	// among them (#1817), so it is asked about as the loader's routes are.
 	runtime_install(globalThis.process, "binding", (args) => {
 		const name = args[0];
 		if (typeof name !== "string") {
@@ -699,6 +705,7 @@ function runtime_enable() {
 		}
 		if (name === "contextify") checkCapability("code", "process.binding('contextify')", null, BINDING_NAME);
 		else if (name === "inspector") checkCapability("loader", "process.binding('inspector')");
+		else checkCapability("loader", `process.binding('${name}')`);
 	});
 	if (NODE_MODULE) {
 		runtime_install(NODE_MODULE, "registerHooks", () => checkCapability("loader", "module.registerHooks"));
