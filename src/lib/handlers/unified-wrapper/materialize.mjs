@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-26T22:20:14-08:00 (1798352414)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -100,6 +100,7 @@ let trustedRootOwn,
 	registerModuleObject,
 	originalAccessor,
 	isModuleProxy,
+	wrapsAssignedChild,
 	makerOf,
 	permissionsOn,
 	membrane,
@@ -919,6 +920,7 @@ export function MaterializeLayer(Base) {
 					inherits = methods.values.inherits;
 					isErrorValue = methods.is.errorValue;
 					isModuleProxy = methods.is.moduleProxy;
+					wrapsAssignedChild = methods.is.assignedChild;
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
@@ -3529,12 +3531,9 @@ export function MaterializeLayer(Base) {
 				// over the function hands it out bound to the function under it.
 				const cycle = (layerMethodOriginal(value) ?? value) === layerUnderlying(source) ? this : nodeInCycle(this, value);
 				if (cycle !== null) stored = cycle.___createProxy();
-				else if (
-					value !== null &&
-					(typeof value === "object" || typeof value === "function") &&
-					!util.types.isProxy(value) &&
-					resolveWrapper(value) === null
-				) {
+				// A Proxy adopted is wrapped as a node of its own too (#2300): reads through it are gated at its
+				// path, and a change to it still goes through the Proxy's own traps (#1394).
+				else if (wrapsAssignedChild(value)) {
 					const wrapped = this.___createChildWrapper(key, value, null, this.____slothletInternal.deferChildAdopt);
 					// A built-in data object or an error is held as it is, as the get trap holds one.
 					if (wrapped !== null && wrapped !== undefined) stored = wrapped;

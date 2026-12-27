@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-26T22:20:15-08:00 (1798352415)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -190,6 +190,7 @@ let trustedRootOwn,
 	registerRunView,
 	isLazyStandIn,
 	isModuleProxy,
+	wrapsAssignedChild,
 	isModuleStandIn,
 	rootGate,
 	readerDescriptor,
@@ -8385,6 +8386,7 @@ export function RunLayer(Base) {
 					registerRunView = methods.rules.registerRunView;
 					isLazyStandIn = methods.is.lazyStandIn;
 					isModuleProxy = methods.is.moduleProxy;
+					wrapsAssignedChild = methods.is.assignedChild;
 					isModuleStandIn = methods.is.moduleStandIn;
 					rootGate = methods.root.gate;
 					readerDescriptor = methods.root.readerDescriptor;
@@ -8421,12 +8423,9 @@ export function RunLayer(Base) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/run", import.meta.url);
 				const wrapper = this;
 				let stored = value;
-				if (
-					value !== null &&
-					(typeof value === "object" || typeof value === "function") &&
-					!util.types.isProxy(value) &&
-					resolveWrapper(value) === null
-				) {
+				// A Proxy a write puts in the tree is wrapped as a node of its own too (#2300): reads through it are
+				// gated at its path, and a change to it still goes through the Proxy's own traps (#1394).
+				if (wrapsAssignedChild(value)) {
 					// deferChildAdopt: a user-assigned object is wrapped lazily so an arbitrarily deep
 					// grafted chain is not adopted recursively at assignment (#329 / #247 unbounded depth).
 					const wrapped = wrapper.___createChildWrapper(prop, value, null, true);

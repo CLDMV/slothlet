@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T20:38:22-08:00 (1798000702)
+ *	@Last modified time: 2026-12-26T22:20:14-08:00 (1798352414)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -101,6 +101,7 @@ let trustedRootOwn,
 	INTRINSICS,
 	isSharedValue,
 	isModuleProxy,
+	wrapsAssignedChild,
 	isBuiltinFunction,
 	memberHoldsCode,
 	searchDepth,
@@ -2145,6 +2146,7 @@ export function NodesLayer(Base) {
 					isHeldPrimitive = methods.is.heldPrimitive;
 					isIntrinsic = methods.is.intrinsic;
 					isModuleProxy = methods.is.moduleProxy;
+					wrapsAssignedChild = methods.is.assignedChild;
 					isRestartStale = methods.is.restartStale;
 					isSharedValue = methods.is.sharedValue;
 					ownsPrototype = methods.values.ownsPrototype;
@@ -2336,12 +2338,9 @@ export function NodesLayer(Base) {
 				// A member the node answers by took the module's own object's: the host's fronts cache what they stand for
 				// by the tree and the structure version (see `pathPlace` in run).
 				wrapper.____slothlet._bumpFrontEpoch();
-				if (
-					value !== null &&
-					(typeof value === "object" || typeof value === "function") &&
-					!util.types.isProxy(value) &&
-					resolveWrapper(value) === null
-				) {
+				// A Proxy the module's own object holds is wrapped as a node of its own too (#2300): reads through it
+				// are gated at its path, and a change to it still goes through the Proxy's own traps (#1394).
+				if (wrapsAssignedChild(value)) {
 					const displaced = mine !== undefined && "value" in mine ? resolveWrapper(mine.value) : null;
 					if (displaced) displaced.___retireChanges();
 					const wrapped = wrapper.___createChildWrapper(key, value, null, internal.deferChildAdopt);

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-26T22:20:15-08:00 (1798352415)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -391,6 +391,7 @@ let reservedKeysOwn,
 	ordinaryKeyOrder,
 	runMirrored,
 	isModuleProxy,
+	wrapsAssignedChild,
 	noteAnswerNode,
 	forgetAnswerNode,
 	answerNode;
@@ -1660,8 +1661,9 @@ function givenShellPrototype(wrapper, prototype) {
 function definedValueNode(wrapper, target, prop, descriptor) {
 	if (!("value" in descriptor) || wrapper.____slothlet.____buildDepth > 0) return null;
 	const value = descriptor.value;
-	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
-	if (util.types.isProxy(value) || resolveWrapper(value) !== null) return null;
+	if (!wrapsAssignedChild(value)) return null;
+	// A Proxy defined on the node is wrapped as a node of its own too (#2300): reads through it are gated at its
+	// path, and a change to it still goes through the Proxy's own traps (#1394).
 	if (wrapper.___definitionFixes(target, prop, descriptor)) return null;
 	const current = Reflect.getOwnPropertyDescriptor(wrapper, prop);
 	const currentNode = current && "value" in current ? resolveWrapper(current.value) : null;
@@ -1772,6 +1774,7 @@ export function TrapsLayer(Base) {
 				});
 				Base.linkLayer(this, (methods, registered) => {
 					isModuleProxy = methods.is.moduleProxy;
+					wrapsAssignedChild = methods.is.assignedChild;
 					runMirrored = methods.membrane.runMirrored;
 					ordinaryKeyOrder = methods.ordinary.keyOrder;
 					definesOnInstance = methods.rules.definesOnInstance;

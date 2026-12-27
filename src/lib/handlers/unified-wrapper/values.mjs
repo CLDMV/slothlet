@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T22:34:23-08:00 (1798007663)
+ *	@Last modified time: 2026-12-26T22:20:15-08:00 (1798352415)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2228,6 +2228,24 @@ function isModuleProxy(value) {
 }
 
 /**
+ * Whether a value a write, a definition or an adoption puts into the tree is wrapped as a node of its own: an object or
+ * function no node stands for yet. A Proxy put there is one as well (#2300): reads through its node are gated at its
+ * path as any data member's are, and a change to it still goes through the Proxy's own traps (#1394). A built-in data
+ * object or an error stays the value itself (see {@link UnifiedWrapper#___createChildWrapper}).
+ * @param {*} value - The value put into the tree.
+ * @returns {boolean} Whether it is wrapped.
+ * @private
+ *
+ * @example
+ * wrapsAssignedChild({ n: 1 }); // true
+ * wrapsAssignedChild(new Proxy({}, {})); // true: its node gates what the value holds
+ * wrapsAssignedChild(node); // false: a node stands for it already
+ */
+function wrapsAssignedChild(value) {
+	return value !== null && (typeof value === "object" || typeof value === "function") && resolveWrapper(value) === null;
+}
+
+/**
  * The module's own Proxy a node's impl fronts, past every composition layer the build put over it, when a change to
  * `prop` through the node is the Proxy's to answer (#1394): the Proxy, or the stand-in the module's Proxy is handed
  * out as, when the impl fronts one and no layer on the way holds `prop` itself — a named export beside a Proxy
@@ -4315,6 +4333,7 @@ export function ValuesLayer(Base) {
 					slothletValue: isSlothletValue,
 					moduleStandIn: isModuleStandIn,
 					moduleProxy: isModuleProxy,
+					assignedChild: wrapsAssignedChild,
 					moduleProxyRoute,
 					builtinFunction: isBuiltinFunction,
 					slotObject: isSlotObject,
