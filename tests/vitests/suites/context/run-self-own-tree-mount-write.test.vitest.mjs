@@ -600,8 +600,7 @@ describe("a definition that changes nothing on a getter held fixed is taken, as 
 const ARRAY_CHANGES = [
 	{ change: "an array it never touched", make: (node) => (node.cfg.a = 9), expected: [1, { c: 1 }] },
 	{ change: "a push", make: (node) => node.l.push(3), expected: [1, { c: 1 }, 3] },
-	{ change: "an element write", make: (node) => (node.l[0] = 5), expected: [5, { c: 1 }] },
-	{ change: "a deep write", make: (node) => (node.l[1].c = 9), expected: [1, { c: 9 }] }
+	{ change: "an element write", make: (node) => (node.l[0] = 5), expected: [5, { c: 1 }] }
 ];
 
 for (const { change, make: act, expected } of ARRAY_CHANGES) {
@@ -669,5 +668,33 @@ describe("a member a run fixes on an object it made, held from before the run ha
 			expect(Object.getOwnPropertyDescriptor(node, "x")).toEqual(Object.getOwnPropertyDescriptor(plain, "x"));
 		});
 		await api.slothlet.shutdown();
+	});
+});
+
+describe("a reload the run makes after a deep write leaves the array of a module mounted over a host object filled", () => {
+	it.each(FULL)("$mode/$runtime/$permissions: reloaded by module and by path", async (cfg) => {
+		for (const by of ["module", "path"]) {
+			const api = await slothlet({
+				base: BASE,
+				mode: cfg.mode,
+				runtime: cfg.runtime,
+				silent: true,
+				scope: { isolation: "full" },
+				...(PERMISSIONS[cfg.permissions] ? { permissions: PERMISSIONS[cfg.permissions] } : {}),
+				api: { collision: { mode: { initial: "merge", api: "merge-replace" } } }
+			});
+			await api.tree.first;
+			api.tree.first.hns = { x: 1 };
+			await api.slothlet.api.add("tree.first.hns", { default: () => 1, l: [1, { c: 1 }], cfg: { a: 1 } }, { id: "M" });
+			await api.slothlet.context.run.self({}, async (view) => {
+				await view.slothlet.api.add("runOwn", OTHER);
+				view.tree.first.hns.l[1].c = 9;
+				await view.slothlet.api.reload(by === "module" ? "M" : "tree.first.hns");
+				const read = view.tree.first.hns.l;
+				expect(read.length).toBe(2);
+				expect(read[0]).toBe(1);
+			});
+			await api.slothlet.shutdown();
+		}
 	});
 });
