@@ -1299,7 +1299,7 @@ export class OwnershipManager extends ComponentBase {
 	 * A node a reader holds as it was (`readAs` gives its saved content) is judged by that content: the kind it had and
 	 * the members it held.
 	 * @param {object} wrapper - The node's wrapper.
-	 * @param {(function(object): (object|null))|null} [readAs=null] - The saved content of a node, or null to read it as it is.
+	 * @param {((function(object): (object|null))|null)} [readAs=null] - The saved content of a node, or null to read it as it is.
 	 * @returns {boolean} Whether the node is api structure.
 	 * @public
 	 */
