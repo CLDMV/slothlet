@@ -1489,7 +1489,7 @@ class UnifiedWrapper extends TrapsLayer(
 			handed = null,
 			// A node slothlet made to hold a mount: a parent made on the way to one, or the node an inline add mounts (#1464).
 			holdsMounts = false,
-			// A node below an export of an inline add, whose own file is the add's `synthetic:` sentinel (#1464).
+			// A member of a value that is data (see `holdsData`) (#1464).
 			belowData = false
 		}
 	) {
