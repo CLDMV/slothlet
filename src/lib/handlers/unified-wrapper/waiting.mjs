@@ -1917,9 +1917,12 @@ export function WaitingLayer(Base) {
 					// The call's promise is handed back through `handBack`, never returned from the `async` body as it is: the job the
 					// engine runs to adopt it would read as the caller handling it (#745). The body's promise joins the call's class.
 					apply(___target, ___thisArg, args, invoke) {
-						// A call the rules refuse by the path it names throws here, whether or not the node has loaded.
-						// The checks that need the loaded node (private names, handed leaf functions, removed callers, crossed arguments) follow the load.
-						if (propChain.length !== 0 && wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized)
+						// A call the rules refuse by the path it names throws here, whether or not the node has loaded — a
+						// stand-in the reader took before the load, or one a read while the load was in flight handed out,
+						// calls through this trap once the node has loaded too, and the walk it runs through answers the
+						// members a loaded read hands out gated as raw ones (#2380). The checks that need the loaded node
+						// (private names, handed leaf functions, removed callers, crossed arguments) follow the load.
+						if (propChain.length !== 0 && wrapper.____slothletInternal.mode === "lazy")
 							enforceUnloadedCall(wrapper, standInPath(wrapper, propChain), args);
 						const ___cell = { outer: undefined };
 						// A call whose node has not loaded applies once it has; the continuation its application awaits can run
@@ -2297,6 +2300,10 @@ export function WaitingLayer(Base) {
 							// The node a member was read off its value of, when it was: its writes are the node's own, which its
 							// traps take, so the member runs on the node rather than on the value behind it (#1132).
 							let lastImplNode = null;
+							// A call the chain forwards through `.call()` / `.apply()` off a member a node's value holds (#2380):
+							// the member's own node decides it, as it does once the folder has loaded, taken below when the
+							// forwarding hop reads the member off the node's value.
+							let ___forwarded = null;
 
 							for (let ofIndex = 0, ofList = propChain; ofIndex < ofList.length; ofIndex++) {
 								const prop = ofList[ofIndex];
@@ -2414,6 +2421,20 @@ export function WaitingLayer(Base) {
 								}
 
 								lastObject = current; // Track parent before moving to next property
+								// A call the chain forwards through `.call()` / `.apply()` off a member a node's value holds is a call
+								// of the member (#2380): the raw member carries no gate of its own, so forwarding on it would run the
+								// method unchecked, where the loaded path decides the forwarded call by the member's own node. The
+								// member is remembered with the node it was read from, and the invocation below runs through that
+								// node's gate. A member that is a node of its own (an adopted one, or one an earlier read cached)
+								// is left as it is — its own gate is the one the forwarding lands on already — and so is one the
+								// walker cannot place, `Function.prototype.call` itself read off another forwarded call.
+								if (
+									lastImplNode !== null &&
+									(prop === "call" || prop === "apply") &&
+									typeof current === "function" &&
+									resolveWrapper(current) === null
+								)
+									___forwarded = { node: lastImplNode, memberProp: propChain[ofIndex - 1], member: current };
 								lastImplNode = null;
 								current = current[prop];
 							}
@@ -2548,12 +2569,26 @@ export function WaitingLayer(Base) {
 								// This preserves `this` binding for methods called on objects
 								// Use Reflect.apply to avoid accessing .apply property on proxy (which triggers another trap)
 
+								// A call forwarded through `.call()` / `.apply()` off a member of a node's value runs through the
+								// member's own node (#2380): the node's apply trap decides the call as the member's own gate does once
+								// the folder has loaded — the same check a read of the member hands out — and the forwarded receiver
+								// (`null`, another object) rides through it as it rides through the member's. The node is the one the
+								// loaded read hands out, made the same way here.
+								const ___invokeReceiver =
+									___forwarded === null
+										? ___receiver
+										: (___forwarded.node.___createChildWrapper(
+												___forwarded.memberProp,
+												___forwarded.member,
+												null,
+												___forwarded.node.____slothletInternal.deferChildAdopt
+											) ?? ___forwarded.member);
 								// A value that is no call's promise settles the queued promise inside the invocation, under its caller, so the
 								// read resolving it is the read the invocation's own frame answers for. A call that was not queued keeps
 								// handBack exactly as on next: the same job reads `then` and the same rejection path runs (a call through a
 								// waiting proxy that has already materialized).
 								let ___handed = ___underCaller(() => {
-									const ___result = ___invokeChainEnd(current, ___receiver);
+									const ___result = ___invokeChainEnd(current, ___invokeReceiver);
 									if (___cell.resolveQueued === undefined || isCallPromise(___result)) return ___result;
 									___cell.settling = true;
 									___cell.resolveQueued(___cell.mapValue ? ___cell.mapValue(___result) : ___result);

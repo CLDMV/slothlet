@@ -822,6 +822,9 @@ function enforceCallAtPath(wrapper, targetPath, args) {
  * The check of a leaf's own function handed over as a value, the refusal of a removed caller, and the crossing of the arguments before
  * conditions see them are decided once the node has loaded.
  * A node a module keeps inside returned data (`(await caller.handBox()).node.peek()`) reaches a stand-in that has not loaded and is decided here like any call.
+ * A call made through a stand-in of a node that has loaded since — one the reader took before the load, or one a read while the
+ * load was in flight handed out — is decided here the same way: the walk it runs through answers the members a loaded read hands
+ * out gated as raw ones (#2380).
  *
  * @param {object} wrapper - The wrapper the stand-in waits for.
  * @param {string} targetPath - The api path of the node the stand-in stands for.

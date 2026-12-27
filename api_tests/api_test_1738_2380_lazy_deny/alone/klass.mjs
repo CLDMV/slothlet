@@ -1,0 +1,39 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: api_tests/api_test_1738_2380_lazy_deny/alone/klass.mjs
+ *	@Date: 2026-12-26T21:59:55-08:00 (1798351195)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-26T21:59:55-08:00 (1798351195)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A module that default-exports a class instance, whose method is the deny target (#2380).
+ * @module api_tests/api_test_1738_2380_lazy_deny/alone/klass
+ */
+class K {
+	/**
+	 * Answers a fixed string, so a call through `.call()` / `.apply()` is visible by what it returns.
+	 * @returns {string} The fixed answer.
+	 */
+	m() {
+		return "k";
+	}
+
+	/**
+	 * Answers a fixed string, and is not denied: calling it loads the folder for the loaded controls.
+	 * @returns {string} The fixed answer.
+	 */
+	ok() {
+		return "warm";
+	}
+}
+
+/** The instance the rules deny the method of. */
+export default new K();
