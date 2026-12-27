@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T14:00:24-08:00 (1797631224)
+ *	@Last modified time: 2026-12-25T15:00:36-08:00 (1798239636)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -174,12 +174,14 @@ describe.each(matrix)(
 			expect(calls.hiddenAcc).toBe(0);
 		});
 
-		it("refuses to run the setter an accessor's description holds", async () => {
+		it("drops the setter a reader the write check refuses is handed none of, and runs none of it", async () => {
 			await build([]);
 			const described = await api.reader.descriptorOf("gatedAcc");
 			expect(described.hasGet).toBe(true);
-			expect(described.hasSet).toBe(true);
-			expect(await api.reader.callSetter("gatedAcc", "V")).toBe(DENIED);
+			// The open root's answer (#1793): a reader the write check refuses is described with no
+			// set, as a member it cannot assign describes — and the setter the member holds is never run.
+			expect(described.hasSet).toBe(false);
+			expect(await api.reader.callSetter("gatedAcc", "V")).toBe("no-set");
 			expect(calls.gatedSet).toBe(0);
 		});
 
@@ -249,10 +251,11 @@ describe.each(matrix)(
 						return SECRET;
 					},
 					enumerable: true,
-					configurable: shape !== "fixed"
+					configurable: true
 				});
 			}
 			for (const target of [api, twin]) {
+				if (shape === "fixed") Object.defineProperty(target, "fixedAcc", { configurable: false });
 				if (shape === "sealed") Object.seal(target);
 				if (shape === "frozen") Object.freeze(target);
 				if (shape === "closed") Object.preventExtensions(target);

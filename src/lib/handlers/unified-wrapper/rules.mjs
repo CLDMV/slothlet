@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:44:35-08:00 (1798040675)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -862,17 +862,19 @@ function enforceUnloadedCall(wrapper, targetPath, args) {
  *
  * @param {object} wrapper - A wrapper of the instance the change is made in.
  * @param {string[]} parts - Segments of the api path changed.
+ * @param {{store: object|null|undefined, identity: object}|null} [by=null] - The module making the change, when the
+ *   same synchronous call has resolved it already; `null` to resolve it here.
  * @returns {void}
  * @throws {SlothletError} `LOOSE_SET_NOT_OWNED`, `LOOSE_SET_UNATTRIBUTED`, or `PERMISSION_DENIED`, as
  *   {@link assertOwnedWrite}.
  * @private
  */
-function assertOwnedWriteAt(wrapper, parts) {
+function assertOwnedWriteAt(wrapper, parts, by = null) {
 	const slothlet = wrapper.____slothlet;
 	if (!slothlet.handlers.apiManager.writeChecked(parts)) return;
 	// The executing call's identity, never the store's own caller field: under the live runtime that field
 	// names whichever call entered last, which is not who is running once calls overlap.
-	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	const identity = by !== null ? by.identity : slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 	// Code the live runtime cannot attribute to one of several suspended calls is module code with no
 	// owner to check against: refused, rather than handed the host's standing.
 	if (identity?.unresolved) {
@@ -2800,6 +2802,42 @@ function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 }
 
 /**
+ * Refuse, while the permission system is on, a definition that names a getter or a setter and fixes a root accessor
+ * non-configurable (no `configurable` in the definition is `false` for a member that does not exist yet, and the held
+ * one for one that does): the host may not fix an accessor in one step (#1793). The one decision for the root itself and
+ * for a run's view of it closed to new members. Everything is defined as asked while the
+ * system is off or disabled, during a build, and for the framework's own writes; so is a seal or a freeze (which names
+ * no half), a definition that names `configurable: false` alone (what it leaves is answered where the description is),
+ * and a member the invariants already bind, whose redefinition is the engine's to judge.
+ * @param {object} slothlet - The instance.
+ * @param {string|symbol} prop - The member defined at the root.
+ * @param {PropertyDescriptor} descriptor - The definition.
+ * @param {object|Function} holder - What the definition lands on, holding the member as it is now.
+ * @returns {void}
+ * @throws {SlothletTypeError} `PERMISSION_MEMBER_FIXED_ACCESSOR` (a `TypeError`) when the definition is refused.
+ * @private
+ *
+ * @example
+ * Object.defineProperty(api, "acc", { get, set, configurable: false }); // refused
+ * Object.defineProperty(api, "acc", { get });                            // refused: configurable omitted is false
+ * Object.defineProperty(api, "acc", { get, set, configurable: true });   // defined
+ * Object.defineProperty(api, "acc", { configurable: false });            // an existing accessor: fixed
+ */
+function refuseFixedAccessorDefinition(slothlet, prop, descriptor, holder) {
+	if (descriptor.get === undefined && descriptor.set === undefined) return;
+	if (!slothlet.handlers?.permissionManager?.isEnabled()) return;
+	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	// A member the invariants already bind is the engine's to judge. Omitted `configurable` is `false` for a member that
+	// does not exist yet, and the held one for one that does.
+	const held = Reflect.getOwnPropertyDescriptor(holder, prop);
+	if (held !== undefined && held.configurable !== true) return;
+	if ("configurable" in descriptor ? descriptor.configurable : held !== undefined) return;
+	// A definition the object cannot take: thrown as the language's `TypeError`, coded and translated.
+	const refusal = new slothlet.SlothletError("PERMISSION_MEMBER_FIXED_ACCESSOR", { path: segmentsOf(String(prop)) });
+	throw SlothletTypeError.from(refusal);
+}
+
+/**
  * The changes the host makes through `api` that reach the instance in a run that has a tree of its own (see
  * `hostChange` in the run layer): reads and calls stay on the run's tree.
  * @type {object}
@@ -3270,6 +3308,7 @@ export function RulesLayer(Base) {
 					canDefine,
 					shellValue,
 					refuseFixedObjectDefinition,
+					refuseFixedAccessorDefinition,
 					withRestartForwarding,
 					forwardHandlerTo,
 					DATA_NODE_IMPLS,

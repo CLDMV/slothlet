@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -156,6 +156,7 @@ let trustedRootOwn,
 	holdsDataKind,
 	assertOwnedWrite,
 	assertOwnedWriteAt,
+	refuseFixedAccessorDefinition,
 	enforceCallAtPath,
 	nodeWrapperOf,
 	nodeOpen,
@@ -191,6 +192,8 @@ let trustedRootOwn,
 	isModuleProxy,
 	isModuleStandIn,
 	rootGate,
+	readerDescriptor,
+	stoodInDescriptor,
 	sameLookup,
 	FRAMEWORK_MEMBERS,
 	registerFrameworkMember,
@@ -4754,6 +4757,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const viewForked = () => run.forked && !borrowedHere();
 		const atRoot = parts.length === 0 && real === parentSelf;
 		const atInstanceRoot = atRoot && !WeakMapMethods.has(RUN_OF_VIEW, parentSelf);
+		// Whether `described` is an accessor of the root this view answers: its halves are decided for whoever it is
+		// described to (see rootReaderDescriptor), so no reader is handed what another was.
+		const rootAccessor = (prop, described) =>
+			atRoot && described !== undefined && !("value" in described) && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop);
+		// What the shell takes for a member: while the permission system is on, a root accessor with its halves stood in
+		// (see rootStoodInDescriptor), since every reader of the view is answered what the shell holds once it is fixed there.
+		const shellHeld = (prop, described) =>
+			slothlet.handlers?.permissionManager?.isEnabled() && rootAccessor(prop, described)
+				? stoodInDescriptor(slothlet, prop, described)
+				: described;
 		const callable = typeof real === "function";
 		// A view of an array is an array, as the node it reads through is: its target is one.
 		const arrayView = !callable && Arrays.isArray(real);
@@ -5827,7 +5840,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							: undefined;
 			if (described === undefined) return;
 			if ("value" in described) described.value = readMember(prop, view);
-			Reflect.defineProperty(shell, prop, described);
+			Reflect.defineProperty(shell, prop, shellHeld(prop, described));
 		};
 		/**
 		 * The member as the view shows it, before a definition changes it (undefined when it shows none, or cannot say).
@@ -5905,12 +5918,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {boolean} Whether it was made.
 		 */
 		const change = (op, prop, payload) => {
-			const apply = (target) =>
-				op === "set"
-					? Reflect.set(target, prop, payload)
-					: op === "define"
-						? Reflect.defineProperty(target, prop, payload)
-						: Reflect.deleteProperty(target, prop);
+			const apply = (target) => {
+				if (op === "set") return Reflect.set(target, prop, payload);
+				if (op !== "define") return Reflect.deleteProperty(target, prop);
+				if (target !== shell) return Reflect.defineProperty(target, prop, payload);
+				// A root accessor the shell holds is fixed there only where the root would take the same definition, decided
+				// before the shell is written. A member it does not hold is one a closed shell cannot take.
+				if (atRoot && Reflect.getOwnPropertyDescriptor(shell, prop) !== undefined && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop))
+					refuseFixedAccessorDefinition(slothlet, prop, payload, shell);
+				// The shell takes a root accessor defined on a closed view with its halves stood in, as it takes one it is filled with.
+				return Reflect.defineProperty(target, prop, shellHeld(prop, payload));
+			};
 			// The host's change through a view of a key the run borrows (#936) reaches the instance, as the host's change
 			// through api does, and is kept by the run too, as hostChange mirrors it into a tree the run owns. A refusal by
 			// the instance is the run's too.
@@ -6018,7 +6036,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (recorded === undefined && given() === null && !closed() && WeakMapMethods.has(RUN_OF_VIEW, real)) {
 						const held = readThroughOuter(() => Reflect.getOwnPropertyDescriptor(real, prop));
 						if (held !== undefined && !("value" in held)) {
-							if (typeof held.set !== "function") return false;
+							if (typeof held.set !== "function") {
+								// The outer run describes a root accessor without its setter to a writer the write check refuses (#1793):
+								// the write is refused by that check, as outside the run, before a missing setter answers it.
+								if (atRoot) mayWriteSetter(prop, payload);
+								return false;
+							}
 							// A write at the node's real path, as the single run's branch makes it: a reference stored at another path
 							// reaches this setter, and the rules on its own path hold.
 							const heldHolder = nodeWrapperOf(instanceNodeOf(real));
@@ -6722,7 +6745,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			if ("value" in held)
 				return held.writable === true && asUserCode(slothlet, () => Reflect.set(NO_MEMBER_HOLDER, prop, value, receiver));
-			if (typeof held.set !== "function") return false;
+			if (typeof held.set !== "function") {
+				// A root accessor described without its setter to a writer the write check refuses is refused by that check
+				// (#1793), as the write outside the run is.
+				const defined = entry === undefined || (entry.op === "define" && typeof entry.descriptor.set === "function");
+				if (atRoot && defined && !forked()) mayWriteSetter(prop, value);
+				return false;
+			}
 			if (forked()) return asUserCode(slothlet, () => Reflect.set(current(), prop, value, receiver));
 			// An accessor the run defined is the run's own, which the node holds nothing of: its setter runs on the receiver.
 			if (entry !== undefined && entry.op === "define" && !("value" in entry.descriptor)) {
@@ -7041,7 +7070,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								if (entry !== undefined) {
 									if (entry.op === "delete") return undefined;
 									if (entry.op === "define") {
-										const described = { __proto__: null, ...entry.descriptor, configurable: true };
+										// The record keeps the halves as they were defined; a root accessor's description is decided for
+										// its reader, as one the root held when the run started is.
+										const defined = rootAccessor(prop, entry.descriptor)
+											? readerDescriptor(slothlet, prop, entry.descriptor, false)
+											: entry.descriptor;
+										const described = { __proto__: null, ...defined, configurable: true };
 										if ("value" in described) described.value = readMember(prop, view);
 										return described;
 									}
@@ -7062,7 +7096,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 											enumerable: held.enumerable === true,
 											configurable: true
 										};
-									} else return { __proto__: null, ...held, configurable: true };
+									} else
+										return {
+											__proto__: null,
+											// A member the root held when the run started is decided for its reader as the root's
+											// description is (see rootReaderDescriptor): a member the invariants bind — the
+											// root's target holds it fixed — keeps a half the write check refuses as a stand-in
+											// that refuses at its call, and one it does not bind drops the half a reader the
+											// write check refuses is handed none of (#1921, #1793).
+											...readerDescriptor(slothlet, prop, held, held.configurable === false),
+											configurable: true
+										};
 								}
 								const version = snapshotOf();
 								if (version !== null) {
@@ -7114,6 +7158,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							) {
 								const present = Reflect.getOwnPropertyDescriptor(shell, prop);
 								if (present === undefined || present.configurable) {
+									// An accessor is fixed with the halves the descriptions stand in (see
+									// rootReaderDescriptor): the shell is what this view's invariants are checked against,
+									// and the stand-ins decide for the halves they stand for by who calls them, so every
+									// reader of the view is answered the same halves and a call of one runs under its check
+									// (#1921).
+									const fixedAccessor = "value" in desc ? null : stoodInDescriptor(slothlet, prop, desc);
 									Reflect.defineProperty(
 										shell,
 										prop,
@@ -7125,7 +7175,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 													enumerable: desc.enumerable,
 													configurable: false
 												}
-											: { __proto__: null, get: desc.get, set: desc.set, enumerable: desc.enumerable, configurable: false }
+											: {
+													__proto__: null,
+													get: fixedAccessor.get,
+													set: fixedAccessor.set,
+													enumerable: desc.enumerable,
+													configurable: false
+												}
 									);
 								}
 								const heldFixed = Reflect.getOwnPropertyDescriptor(shell, prop);
@@ -7134,7 +7190,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 										? { __proto__: null, ...heldFixed, value: readMember(prop, view) }
 										: heldFixed;
 							}
-							if (!("value" in desc)) return { __proto__: null, ...desc, configurable: true };
+							if (!("value" in desc)) {
+								// A root accessor held fixed is reported by a tree of the run's own as it is held: it is decided for
+								// its reader here, as `self` decides one (see runtime-bridge's describeOwn).
+								const decided = !desc.configurable && rootAccessor(prop, desc) ? readerDescriptor(slothlet, prop, desc, true) : desc;
+								return { __proto__: null, ...decided, configurable: true };
+							}
 							return {
 								__proto__: null,
 								...desc,
@@ -7203,7 +7264,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									(keys[index] === INSPECT_KEY || isFrameworkReservedKey(keys[index]))
 								)
 									continue;
-								if (described) Reflect.defineProperty(shell, keys[index], held ?? { __proto__: null, ...described, configurable: true });
+								if (described)
+									Reflect.defineProperty(
+										shell,
+										keys[index],
+										shellHeld(keys[index], held ?? { __proto__: null, ...described, configurable: true })
+									);
 							}
 							Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
 							dropInspectKey();
@@ -8285,6 +8351,7 @@ export function RunLayer(Base) {
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
+					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
 					enforceCallAtPath = methods.rules.enforceCallAtPath;
 					readOnBehalf = methods.read.onBehalf;
 					gateDecision = methods.read.gateDecision;
@@ -8320,6 +8387,8 @@ export function RunLayer(Base) {
 					isModuleProxy = methods.is.moduleProxy;
 					isModuleStandIn = methods.is.moduleStandIn;
 					rootGate = methods.root.gate;
+					readerDescriptor = methods.root.readerDescriptor;
+					stoodInDescriptor = methods.root.stoodInDescriptor;
 					sameLookup = methods.nodes.sameLookup;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
 					registerFrameworkMember = methods.rules.registerFrameworkMember;
