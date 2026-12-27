@@ -6360,18 +6360,23 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether a restore at a path has to read a folder there (#2196): only a remaining module's, and only where the
-	 * leaving module had members below the path, whose places its members take. A restore that removes nothing reads it.
+	 * Whether a restore at a path has to read a folder there (#2196): only a remaining module's, and only where the path
+	 * passes to another node than the one there, or the leaving module had members below it, whose places its members
+	 * take. A restore that removes nothing reads it.
 	 * @param {string} apiPath - The restored path.
 	 * @param {object} wrapper - The unread folder's node.
+	 * @param {object} live - The node at the path now.
 	 * @param {{removedPaths: Set<string>}} context - See `#restoreInto`.
 	 * @returns {boolean} True when the unread folders are loaded.
 	 * @private
 	 */
-	#needsLoad(apiPath, wrapper, context) {
+	#needsLoad(apiPath, wrapper, live, context) {
 		if (SetMethods.size(context.removedPaths) === 0) return true;
-		const history = this.slothlet.handlers.ownership.getPathHistory(apiPath);
+		const ownership = this.slothlet.handlers.ownership;
+		const history = ownership.getPathHistory(apiPath);
 		if (!ArrayMethods.some(history, (entry) => !entry.shadowedBy && resolveWrapper(entry.value) === wrapper)) return false;
+		const standing = ownership.standingAt(apiPath);
+		if (standing !== null && standing.node !== live) return true;
 		const prefix = `${apiPath}.`;
 		return ArrayMethods.some(setToArray(context.removedPaths), (removed) => StringMethods.startsWith(removed, prefix));
 	}
@@ -6399,7 +6404,7 @@ export class ApiManager extends ComponentBase {
 		) {
 			const wrapper = ofList[ofIndex];
 			if (wrapper && wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
-				if (this.#needsLoad(apiPath, wrapper, context)) await wrapper.___materialize();
+				if (this.#needsLoad(apiPath, wrapper, live, context)) await wrapper.___materialize();
 			}
 		}
 		const own = live.____slothletInternal.proxy ?? live;

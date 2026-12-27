@@ -851,6 +851,46 @@ const LAZY_ROWS = [
 		{ "g.shared.box.plain": "b2" }
 	],
 	[
+		"leaf,leaf replace: remove the replacing module, nothing read",
+		{ a: "leaf", b: "leaf" },
+		[
+			["a", "h"],
+			["b", "h", "replace"]
+		],
+		["rm b"],
+		{ "h.acta": "s-a1", "h.shared.box.plain": "a1", "own(h.shared.box)": "a", "keys(h.shared.box)": "plain" }
+	],
+	[
+		"leaf,leaf replace: remove the replacing module twice",
+		{ a: "leaf", b: "leaf" },
+		[
+			["a", "h"],
+			["b", "h", "replace"]
+		],
+		["rm b", "rm b"],
+		{ "h.acta": "s-a1", "h.shared.box.plain": "a1", "own(h.shared.box)": "a", "keys(h.shared.box)": "plain" }
+	],
+	[
+		"leaf,leaf replace: reload the replaced module, remove the replacing one",
+		{ a: "leaf", b: "leaf" },
+		[
+			["a", "h"],
+			["b", "h", "replace"]
+		],
+		["reload a", "rm b"],
+		{ "h.acta": "s-a2", "h.shared.box.plain": "a2", "own(h.shared.box)": "a", "keys(h.shared.box)": "plain" }
+	],
+	[
+		"leaf,leaf replace: remove the path of the replacing module",
+		{ a: "leaf", b: "leaf" },
+		[
+			["a", "h"],
+			["b", "h", "replace"]
+		],
+		["rm h"],
+		{ "h.acta": "s-a1", "h.shared.box.plain": "a1", "own(h.shared.box)": "a", "keys(h.shared.box)": "plain" }
+	],
+	[
 		"a namespace below a namespace: reload the path below, reload the outer, remove the inner",
 		{ a: "main", b: "acc" },
 		[
