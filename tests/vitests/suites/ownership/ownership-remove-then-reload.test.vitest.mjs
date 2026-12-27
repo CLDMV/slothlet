@@ -362,8 +362,6 @@ describe.each(MATRIX)("a removal that changes what a member is ($name)", ({ mode
 		["by path", (apiPath, id) => api.slothlet.api.remove(apiPath, id)],
 		["by id", (apiPath, id) => api.slothlet.api.remove(id)]
 	];
-	// A lazy folder records nothing for a `null` member it was built with.
-	const RECORDED = FORMS.filter(([, text]) => mode === "eager" || text !== "null");
 
 	beforeEach(() => {
 		restoreDebugOutput = suppressSlothletDebugOutput();
@@ -377,7 +375,7 @@ describe.each(MATRIX)("a removal that changes what a member is ($name)", ({ mode
 	});
 
 	describe.each(REMOVALS)("removed %s", (_, remove) => {
-		it.each(RECORDED)("the base's %s comes back as what it was", async (__, text, check) => {
+		it.each(FORMS)("the base's %s comes back as what it was", async (__, text, check) => {
 			await start({ "h/t.mjs": BASE_T(text) });
 			await addT('{ plain: "x", k: "xk" }');
 			await load("h.t.k");
@@ -401,26 +399,23 @@ describe.each(MATRIX)("a removal that changes what a member is ($name)", ({ mode
 			expect([Array.isArray(held), [...held]]).toEqual([true, ["b", 1]]);
 		});
 
-		it.each(RECORDED.filter(([, text]) => text !== "new C()"))(
-			"%s comes back while another module stays mounted below it",
-			async (__, text, check) => {
-				await start({ "h/t.mjs": BASE_T(text) });
-				await addT('{ plain: "x", k: { q: 1 } }');
-				write("d/v.mjs", 'export const v = () => "d";\n');
-				await add("h.t.k.sub", path.join(dir, "d"), "d");
-				await load("h.t.k.sub.v");
-				await remove("h.t", "x");
-				await load("h.t");
+		it.each([FORMS[0], FORMS[2]])("%s comes back while another module stays mounted below it", async (__, text, check) => {
+			await start({ "h/t.mjs": BASE_T(text) });
+			await addT('{ plain: "x", k: { q: 1 } }');
+			write("d/v.mjs", 'export const v = () => "d";\n');
+			await add("h.t.k.sub", path.join(dir, "d"), "d");
+			await load("h.t.k.sub.v");
+			await remove("h.t", "x");
+			await load("h.t");
 
-				expect(await api.h.t.k.sub.v()).toBe("d");
-				if (text === "null") {
-					expect(await api.h.t.k.q).toBe(undefined);
-					await api.slothlet.api.remove("d");
-					await load("h.t");
-					expect(api.h.t.k).toBe(null);
-				} else check(api.h.t.k);
-			}
-		);
+			expect(await api.h.t.k.sub.v()).toBe("d");
+			if (text === "null") {
+				expect(await api.h.t.k.q).toBe(undefined);
+				await api.slothlet.api.remove("d");
+				await load("h.t");
+				expect(api.h.t.k).toBe(null);
+			} else check(api.h.t.k);
+		});
 
 		it("a member the host wrote stays on a node whose form changes", async () => {
 			await start({ "h/t.mjs": BASE_T('["b", 1]') });
@@ -463,5 +458,242 @@ describe.each(MATRIX)("a removal that changes what a member is ($name)", ({ mode
 
 		expect(api.h.inst).toBe(held);
 		expect(held.who()).toBe("two");
+	});
+});
+
+// A module's box: two getters only it has or every module has, and a plain member.
+const BOX = (m, v, more = "") =>
+	`const ran = () => { globalThis.__slothletGetterRuns = (globalThis.__slothletGetterRuns ?? 0) + 1; };\n` +
+	`export default { ${m}oa: "${m}${v}", get ${m}geta() { ran(); return "g" + this.${m}oa; }, get same() { ran(); return "same-${m}${v}-" + this.${m}oa; }${more} };\n`;
+
+describe.each(MATRIX)("a removal or reload where modules share getters ($name)", ({ mode, runtime, permissions }) => {
+	let api;
+	let dir;
+	let restoreDebugOutput;
+
+	const write = (file, body) => {
+		const target = path.join(dir, file);
+		mkdirSync(path.dirname(target), { recursive: true });
+		writeFileSync(target, body);
+	};
+	const module = (m, v, more) => {
+		write(`${m}/shared/box.mjs`, BOX(m, v, more));
+		write(`${m}/x.mjs`, `export const x = () => "${m}-x${v}";\n`);
+	};
+	const start = async () => {
+		write("base/core/alpha.mjs", 'export const alpha = () => "base";\n');
+		api = await slothlet({
+			base: path.join(dir, "base"),
+			mode,
+			runtime,
+			silent: true,
+			api: { collision: { override: true } },
+			...(permissions ? { permissions } : {})
+		});
+	};
+	const add = (m, collision) =>
+		api.slothlet.api.add("h", path.join(dir, m), { id: m, ...(collision ? { collision: { mode: collision } } : {}) });
+	const box = async () => {
+		await api.h.shared.box;
+		return api.h.shared.box;
+	};
+	const read = async (key) => await (await box())[key];
+	// A getter of `m` that is still one answers from the member it reads now.
+	const live = async (m, key) => {
+		(await box())[`${m}oa`] = "W";
+		return await read(key);
+	};
+
+	beforeEach(() => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		dir = path.join(ROOT, `getter-${mode}-${runtime}-${permissions ? "on" : "off"}-${++seq}`);
+		globalThis.__slothletGetterRuns = 0;
+	});
+
+	afterEach(async () => {
+		if (api?.shutdown) await api.shutdown();
+		api = null;
+		delete globalThis.__slothletGetterRuns;
+		restoreDebugOutput?.();
+	});
+
+	it("removing the module that replaced a getter gives the earlier module's getter back", async () => {
+		await start();
+		module("a", 1);
+		module("b", 1);
+		await add("a");
+		await add("b", "merge-replace");
+		await box();
+		await api.slothlet.api.remove("b");
+
+		expect(await read("same")).toBe("same-a1-a1");
+		expect(await live("a", "same")).toBe("same-a1-W");
+	});
+
+	it("removing a module that lost a getter leaves the winner's", async () => {
+		await start();
+		module("a", 1);
+		module("b", 1);
+		write("c/shared/box.mjs", 'export default { coa: "c1" };\n');
+		await add("a");
+		await add("b", "merge");
+		await add("c", "merge");
+		await box();
+		await api.slothlet.api.remove("c");
+
+		expect(await live("a", "same")).toBe("same-a1-W");
+	});
+
+	it("reloading a module that lost a plain member leaves the winner's", async () => {
+		await start();
+		module("a", 1, ', plain: "a1"');
+		module("b", 1, ', plain: "b1"');
+		await add("a");
+		await add("b", "merge");
+		await box();
+		await api.slothlet.api.reload("b");
+
+		expect(await read("plain")).toBe("a1");
+	});
+
+	it("removing a replacing module gives back the getter of the module it replaced", async () => {
+		await start();
+		module("a", 1);
+		module("b", 1);
+		module("c", 1);
+		await add("a");
+		await add("b", "replace");
+		await add("c", "merge");
+		await box();
+		await api.slothlet.api.remove("b");
+
+		expect(await live("a", "ageta")).toBe("gW");
+	});
+
+	it("a reload at the shared path runs no getter and keeps each one a getter", async () => {
+		await start();
+		module("a", 1);
+		module("b", 1);
+		await add("a");
+		await add("b", "merge-replace");
+		await box();
+		module("a", 2);
+		module("b", 2);
+		await api.slothlet.api.reload("h");
+
+		expect(globalThis.__slothletGetterRuns).toBe(0);
+		expect(await read("same")).toBe("same-b2-b2");
+		expect(await live("a", "ageta")).toBe("gW");
+	});
+
+	it("a reload after a removal among three modules succeeds", async () => {
+		await start();
+		for (const m of ["a", "b", "c"]) module(m, 1);
+		await add("a");
+		await add("b", "merge-replace");
+		await add("c", "merge-replace");
+		await box();
+		await api.slothlet.api.remove("b");
+		module("a", 2);
+		module("c", 2);
+		await api.slothlet.api.reload("h");
+
+		expect(await api.h.x()).toBe("c-x2");
+		expect(await read("same")).toBe("same-c2-c2");
+	});
+
+	it("a member a reloaded module no longer exports is gone, and the hidden one stays hidden until it is removed", async () => {
+		await start();
+		module("a", 1, ', plain: "a1"');
+		module("b", 1, ', plain: "b1"');
+		await add("a");
+		await add("b", "replace");
+		await box();
+		module("b", 2);
+		await api.slothlet.api.reload("b");
+
+		expect(await read("plain")).toBe(undefined);
+		await api.slothlet.api.remove("b");
+		expect(await read("plain")).toBe("a1");
+	});
+
+	it("a runtime write over an export the new file drops stays through a reload", async () => {
+		await start();
+		module("a", 1, ', plain: "a1"');
+		await add("a");
+		(await box()).plain = "host";
+		module("a", 2);
+		await api.slothlet.api.reload("a");
+		expect(await read("plain")).toBe("host");
+		await api.slothlet.api.reload("h");
+		expect(await read("plain")).toBe("host");
+		await api.slothlet.reload();
+		expect(await read("plain")).toBe("host");
+	});
+
+	it.each([
+		["deleted", ""],
+		["turned into a function", ', plain() { return "b-fn"; }']
+	])("a getter %s from its file leaves nothing of it behind after the module is removed", async (__, more) => {
+		await start();
+		module("a", 1, ', plain: "a1"');
+		module("b", 1, ', get plain() { return "b-get"; }');
+		await add("a");
+		await add("b", "merge-replace");
+		await box();
+		module("b", 2, more);
+		await api.slothlet.api.reload("b");
+		await api.slothlet.api.remove("b");
+
+		expect(await read("plain")).toBe("a1");
+	});
+
+	it("an add that is refused leaves no record of its getters", async () => {
+		await start();
+		module("a", 1);
+		module("b", 1);
+		await add("a");
+		await box();
+		await expect(add("b", "error")).rejects.toThrow();
+		const ownership = resolveWrapper(api.core).____slothlet.handlers.ownership;
+
+		expect(ownership.getPathHistory("h.shared.box.same").map((entry) => entry.moduleID)).toEqual(["a"]);
+		expect(ownership.getPathHistory("h.shared.box.bgeta")).toEqual([]);
+	});
+
+	it("the record of the getters is the same after an export and an import of the state", async () => {
+		await start();
+		module("a", 1);
+		module("b", 1);
+		await add("a");
+		await add("b", "merge-replace");
+		await box();
+		const ownership = resolveWrapper(api.core).____slothlet.handlers.ownership;
+		const records = () =>
+			["h.shared.box.same", "h.shared.box.ageta", "h.shared.box.bgeta"].map((at) =>
+				ownership.getPathHistory(at).map((entry) => [entry.moduleID, entry.kind, typeof entry.descriptor?.get])
+			);
+		const before = records();
+
+		expect(before[0]).toEqual([
+			["a", "accessor", "function"],
+			["b", "accessor", "function"]
+		]);
+		ownership.importState(ownership.exportState());
+		expect(records()).toEqual(before);
+	});
+
+	it("removing a module after reloading the others leaves none of its getters", async () => {
+		await start();
+		for (const m of ["a", "b", "c", "d"]) module(m, 1);
+		await add("a");
+		for (const m of ["b", "c", "d"]) await add(m, "merge-replace");
+		await box();
+		await api.slothlet.api.remove("a");
+		module("b", 2);
+		await api.slothlet.api.reload("b");
+
+		expect(await read("ageta")).toBe(undefined);
+		expect(await read("bgeta")).toBe("gb2");
 	});
 });

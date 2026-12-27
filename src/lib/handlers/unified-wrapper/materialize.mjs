@@ -156,6 +156,31 @@ function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true) {
 }
 
 /**
+ * Record a member of a node's build that no api node stands for, as the module adopting it (#2196).
+ * @param {object} wrapper - The adopting (raw) wrapper.
+ * @param {PropertyKey} key - The member's key.
+ * @param {PropertyDescriptor} descriptor - The member as the module wrote it.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * recordMember(wrapper, "total", descriptor);
+ */
+function recordMember(wrapper, key, descriptor) {
+	const internal = wrapper.____slothletInternal;
+	// A symbol key has no api path.
+	if (typeof key === "symbol") return;
+	const moduleID = internal.adoptOwner ?? internal.moduleID;
+	wrapper.____slothlet.handlers?.ownership?.recordMember(
+		moduleID,
+		internal.apiPath ? `${internal.apiPath}.${key}` : key,
+		"value" in descriptor ? descriptor : { __proto__: null, ...originalAccessor(descriptor), enumerable: descriptor.enumerable },
+		// A node taking another module's content is not that module's own build.
+		moduleID === internal.moduleID ? wrapper : null
+	);
+}
+
+/**
  * Who a module's adopted half runs as (#1278): the api node, unless the read or write that reached it was made on a
  * receiver of its own — an object that inherits from the node running the half with itself as `this`, as the language
  * answers the same read of a plain object.
@@ -3202,6 +3227,7 @@ export function MaterializeLayer(Base) {
 					// so a getter reading `this.items` would find them gone on the impl.
 					if (typeof descriptor.get === "function" || typeof descriptor.set === "function") {
 						SetMethods.add(observedKeys, key);
+						recordMember(this, key, descriptor);
 						// A member the other side of a collision won (`collisionMergedKeys`) keeps its place, as a data
 						// member does below; the getter is left unadopted (#585 review).
 						if (
@@ -3227,6 +3253,8 @@ export function MaterializeLayer(Base) {
 						continue;
 					}
 					const value = this.____slothletInternal.impl[key];
+					// No node is made for a `null`, so its module's record is made here (#2196).
+					if (value === null) recordMember(this, key, descriptor);
 					// A function that holds itself as a member (`fn.me = fn`) is not adopted as its own child: the get trap serves it.
 					if (value === this.____slothletInternal.impl) {
 						continue;

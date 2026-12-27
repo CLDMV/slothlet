@@ -134,7 +134,8 @@ const {
 	sameSnapshotMember,
 	builtinBehind,
 	reportsWritable,
-	originalAccessor
+	originalAccessor,
+	adoptAccessor
 } = unifiedWrapperOwn;
 const { versionDispatcherRecord } = frameworkInternalsInternals("lib/handlers/api-manager");
 
@@ -3904,8 +3905,9 @@ export class ApiManager extends ComponentBase {
 			return false;
 		}
 
-		// Get the impl being removed and its metadata before deletion
-		const removedImpl = readApiMember(current, finalKey);
+		// Get the impl being removed and its metadata before deletion; a getter is removed unread.
+		const removedMember = Objects.getOwnPropertyDescriptor(resolveWrapper(current) ?? current, finalKey);
+		const removedImpl = removedMember !== undefined && !("value" in removedMember) ? undefined : readApiMember(current, finalKey);
 		const apiPath = ArrayMethods.join(parts, ".");
 		// An alias removed is only the member holding it: the node it stands for is another node, left whole (#625).
 		const removesAlias = isAlias(current, finalKey, apiPath);
@@ -6126,36 +6128,75 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Put a primitive member's surviving value back after a removal, when the member at the path is a plain value
-	 * rather than a node.
+	 * The member a node is to hold where what stands at the path is no api node: a getter or setter, or a plain value
+	 * (#2196). Taken from the record, so nothing is read.
+	 * @param {object} holder - The raw wrapper holding the member.
+	 * @param {string} apiPath - The member's path.
+	 * @param {PropertyDescriptor|undefined} current - What the holder has there now.
+	 * @returns {PropertyDescriptor|null} The descriptor to define, or null to leave the member to what holds it.
+	 * @private
+	 */
+	#recordedMember(holder, apiPath, current) {
+		const standing = this.slothlet.handlers.ownership?.standingAt(apiPath) ?? null;
+		if (standing === null) return null;
+		if (standing.kind === "accessor") {
+			return {
+				__proto__: null,
+				// Adopted as the module's own node adopts it: it runs as that module, on whatever node it is read from.
+				...adoptAccessor(standing.home ?? holder, standing.descriptor),
+				enumerable: standing.descriptor.enumerable,
+				configurable: true
+			};
+		}
+		const value = standing.content;
+		if (standing.node !== null || value === undefined || typeof value === "function") return null;
+		if (value !== null && typeof value === "object") return null;
+		if (current !== undefined && "value" in current && (Objects.is(current.value, value) || resolveWrapper(current.value) !== null))
+			return null;
+		return {
+			__proto__: null,
+			value,
+			writable: current?.writable === true,
+			enumerable: current?.enumerable !== false,
+			configurable: true
+		};
+	}
+
+	/**
+	 * Put the recorded member at a path of one tree, where there is one to put.
 	 * @param {object} root - The api tree (`api` or `boundApi`).
 	 * @param {string[]} parts - The member's path segments.
-	 * @param {*} current - The value at the path now.
-	 * @param {*} value - The surviving owner's value.
+	 * @returns {boolean} Whether the member was placed.
+	 * @private
+	 */
+	#holdRecorded(root, parts) {
+		const holder = resolveWrapper(this.#memberAtPath(root, copyList(parts, 0, -1)));
+		if (holder === null) return false;
+		const key = parts[parts.length - 1];
+		const current = Objects.getOwnPropertyDescriptor(holder, key);
+		if (current === undefined) return false;
+		const member = this.#recordedMember(holder, ArrayMethods.join(parts, "."), current);
+		if (member === null) return false;
+		this.#beforeRootChange(holder);
+		frameworkWrite(holder, () => Objects.defineProperty(holder, key, member));
+		return true;
+	}
+
+	/**
+	 * Put every recorded member of a namespace on its node: each getter, setter or plain value that stands there.
+	 * @param {object} wrapper - The namespace's raw wrapper.
+	 * @param {string} apiPath - Its path.
 	 * @returns {void}
 	 * @private
-	 *
-	 * @description
-	 * A primitive member is a node until code sets it at runtime; the set leaves a plain value on the namespace,
-	 * which the node restores cannot reach. The namespace takes the surviving value the way the set placed its own.
 	 */
-	#restorePrimitiveMember(root, parts, current, value) {
-		if (parts.length === 0 || resolveWrapper(current)) return;
-		if (value === undefined || typeof value === "function" || (value !== null && typeof value === "object")) return;
-		if (Objects.is(current, value)) return;
-		const container = resolveWrapper(this.#memberAtPath(root, copyList(parts, 0, -1)));
-		const key = parts[parts.length - 1];
-		if (!container || !Objects.hasOwn(container, key)) return;
-		const descriptor = Objects.getOwnPropertyDescriptor(container, key);
-		frameworkWrite(container, () =>
-			Objects.defineProperty(container, key, {
-				__proto__: null,
-				value,
-				writable: descriptor.writable === true,
-				enumerable: descriptor.enumerable !== false,
-				configurable: true
-			})
-		);
+	#holdRecordedMembers(wrapper, apiPath) {
+		const keys = setFrom(concatLists(Objects.keys(wrapper), this.slothlet.handlers.ownership?.keysBelow(apiPath) ?? []));
+		for (let ofIndex = 0, ofList = setToArray(keys); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			if (isFrameworkReservedKey(key)) continue;
+			const member = this.#recordedMember(wrapper, `${apiPath}.${key}`, Objects.getOwnPropertyDescriptor(wrapper, key));
+			if (member !== null) frameworkWrite(wrapper, () => Objects.defineProperty(wrapper, key, member));
+		}
 	}
 
 	/**
@@ -6174,6 +6215,7 @@ export class ApiManager extends ComponentBase {
 		for (let ofIndex = 0; ofIndex < rollbacks.length; ofIndex++) {
 			const rollback = rollbacks[ofIndex];
 			const { parts } = this.normalizeApiPath(rollback.apiPath);
+			if (this.slothlet.handlers.ownership.standingAt(rollback.apiPath)?.kind === "accessor") continue;
 			for (let i = 0, trees = [this.slothlet.api, this.slothlet.boundApi]; i < trees.length; i++) {
 				const live = resolveWrapper(this.#memberAtPath(trees[i], parts));
 				if (!live || SetMethods.has(context.restored, live)) continue;
@@ -6491,6 +6533,23 @@ export class ApiManager extends ComponentBase {
 			const childPath = `${apiPath}.${key}`;
 			if (SetMethods.has(context.removedPaths, childPath) && !ownership.getCurrentOwner(childPath)) continue;
 			listPush(layout, [key, descriptor]);
+		}
+		// A getter, setter or plain value the record names stands in place of what the sources held there (#2196).
+		const named = setFrom(
+			concatLists(
+				mapList(layout, (member) => member[0]),
+				ownership.keysBelow(apiPath)
+			)
+		);
+		for (let ofIndex = 0, ofList = setToArray(named); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			if (SetMethods.has(customKeys, key) || isFrameworkReservedKey(key)) continue;
+			const index = ArrayMethods.findIndex(layout, (member) => member[0] === key);
+			const current = index === -1 ? MapMethods.get(liveChildren, key) : layout[index][1];
+			const member = this.#recordedMember(live, `${apiPath}.${key}`, current);
+			if (member === null) continue;
+			if (index === -1) listPush(layout, [key, member]);
+			else layout[index] = [key, member];
 		}
 		// Keys read in the order the remaining modules placed them, as a fresh instance making the same adds lists them.
 		const placedKeys = [];
@@ -7103,16 +7162,11 @@ export class ApiManager extends ComponentBase {
 				const rollback = ofList[ofIndex];
 				const { parts } = this.normalizeApiPath(rollback.apiPath);
 				for (let i = 0, trees = [this.slothlet.api, this.slothlet.boundApi]; i < trees.length; i++) {
-					const current = this.#memberAtPath(trees[i], parts);
-					const live = resolveWrapper(current);
+					// A getter, or a plain value in a node's place or beside one, is placed from the record, unread.
+					if (this.#holdRecorded(trees[i], parts)) continue;
+					const live = resolveWrapper(this.#memberAtPath(trees[i], parts));
 					// A node the restore above laid out stands already.
-					if (live) {
-						if (!SetMethods.has(restoredWrappers, live)) await this.#standOn(live, rollback.apiPath, restoreContext);
-						continue;
-					}
-					// A primitive member the removed module set at runtime is a plain value on its namespace, not a node: put
-					// the live entry's value back in its place.
-					this.#restorePrimitiveMember(trees[i], parts, current, this.slothlet.handlers.ownership.standingAt(rollback.apiPath)?.content);
+					if (live && !SetMethods.has(restoredWrappers, live)) await this.#standOn(live, rollback.apiPath, restoreContext);
 				}
 			}
 
@@ -7263,6 +7317,10 @@ export class ApiManager extends ComponentBase {
 		}
 		if (ownershipResult.action === "restore") {
 			const standing = this.slothlet.handlers.ownership.standingAt(normalizedPath);
+			if (standing?.kind === "accessor") {
+				this.#holdRecorded(this.slothlet.api, parts);
+				this.#holdRecorded(this.slothlet.boundApi, parts);
+			}
 			if (standing !== null && standing.content !== undefined) {
 				const context = { restored: new Set(), removedPaths: new Set() };
 				for (let i = 0, trees = [this.slothlet.api, this.slothlet.boundApi]; i < trees.length; i++) {
@@ -8579,6 +8637,8 @@ export class ApiManager extends ComponentBase {
 		const hidden = own?.shadowedBy || (placement == null ? undefined : SetMethods.has(placement.held, apiPath));
 		const split = hidden ? null : this._partitionNamespaceChildren(wrapper, apiPath, moduleID, ownershipBefore, placement);
 		const freshContribution = implForReload;
+		// Read before the rebuild: the module's previous build can be the node being rebuilt.
+		const previousKeys = previousApi ? Objects.keys(previousApi) : [];
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
 		// keys set aside (implForReload is never null here — the caller checked the build).
 		// An add merges only the enumerable string keys of a later module onto the node, so a reload of one puts no other
@@ -8644,7 +8704,14 @@ export class ApiManager extends ComponentBase {
 			}
 		}
 
+		// What the module's new build no longer has is no longer its own (#2196). A function's members are not all on it.
+		const dropStale = () => {
+			if (implForReload && typeof implForReload === "object")
+				ownership?.dropMissing(moduleID, apiPath, Objects.keys(freshContribution), previousKeys);
+		};
+
 		if (hidden) {
+			dropStale();
 			// Removing the replacing module brings this reload's code back (#2196): the node the module's record holds takes
 			// it, or the record does where it holds the function itself. Members the replace parked are refreshed apart.
 			const parked = resolveWrapper(own?.value);
@@ -8666,6 +8733,9 @@ export class ApiManager extends ComponentBase {
 		wrapper.___setImpl(implForReload, moduleID, false, true, true);
 
 		if (split && MapMethods.size(split.foreign) + MapMethods.size(split.shared) > 0) this._reattachSetAsideChildren(wrapper, split);
+		dropStale();
+		// The getters and plain values of the namespace come from the record, whoever the rebuild was for.
+		this.#holdRecordedMembers(wrapper, apiPath);
 		if (answeredByOther) {
 			// What the module contributes here, read before the other module's function goes on the node (#2196).
 			ownership.recordContribution(
@@ -8722,7 +8792,10 @@ export class ApiManager extends ComponentBase {
 			const key = ofList[ofIndex];
 			const described = Objects.getOwnPropertyDescriptor(nodeWrapper, key);
 			if (typeof key === "string" && described.enumerable) {
-				children[key] = nodeWrapper[key];
+				// An accessor is carried as the module wrote it, never run.
+				if (!("value" in described))
+					Objects.defineProperty(children, key, { __proto__: null, ...originalAccessor(described), enumerable: true, configurable: true });
+				else children[key] = nodeWrapper[key];
 				continue;
 			}
 			// A hidden or symbol-keyed member is held as the node holds it, unread.
