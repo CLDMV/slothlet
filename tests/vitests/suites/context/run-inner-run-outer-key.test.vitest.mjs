@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T12:35:19-08:00 (1798403719)
+ *	@Last modified time: 2026-12-27T13:33:38-08:00 (1798407218)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -292,6 +292,55 @@ describe.each(CONFIGS.flatMap(({ mode, runtime }) => PERMISSIONS.map(([label, pe
 				return [inside, outer.x.inner?.n];
 			});
 			expect(seen).toEqual([undefined, 1]);
+		});
+
+		it("an inner run's write through its second key reads its own write (an array)", async () => {
+			await load();
+			const seen = await through(
+				(outer) => {
+					outer.t = [1, { n: 1 }];
+				},
+				(inner) => {
+					inner.u = inner.t;
+					inner.u[0] = 6;
+					return [inner.t[0], inner.u[0]];
+				}
+			);
+			// As in plain JavaScript, 6 and 6: the write the inner run made through the key is its own to read. What the outer
+			// run's own array holds afterwards is not asserted here (#1970).
+			expect(seen).toEqual([6, 6]);
+		});
+
+		it("an inner run's write through its second key stays in the inner run (a function)", async () => {
+			await load();
+			const seen = await api.slothlet.context.run.self({}, async (outer) => {
+				outer.t = Object.assign(() => 7, { n: 1 });
+				const inside = await api.slothlet.context.run.self({}, (inner) => {
+					inner.u = inner.t;
+					inner.u.added = 8;
+					return inner.u.added;
+				});
+				return [inside, outer.t.added];
+			});
+			// 8 in the inner run and nothing on the outer run's own function: the write stays in the inner run. What the
+			// function reads at the inner run's second key is not asserted here (#1970, #2027, #2028).
+			expect(seen).toEqual([8, undefined]);
+		});
+
+		it("a write below a path the outer run deleted does not bring the path back (a class instance)", async () => {
+			await load();
+			const seen = await through(
+				(outer) => {
+					outer.x = outer.data.inst;
+					delete outer.data.inst;
+				},
+				(inner) => {
+					inner.x.inner.n = 5;
+					return ["inst" in inner.data, inner.data.inst === undefined];
+				}
+			);
+			// The path is gone: the outer run deleted it, and the inner run's write below it does not bring it back.
+			expect(seen).toEqual([false, true]);
 		});
 	}
 );
