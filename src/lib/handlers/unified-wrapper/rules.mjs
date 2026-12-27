@@ -1475,6 +1475,16 @@ function readGateFor(wrapper, targetPath, callerWrapper, ctx, operation = "read"
 	// `ctx.context ?? null` — the `?? null` fallback is defensive; the contextManager
 	// always supplies a `.context` (at minimum `{}`), so the null branch is unreachable
 	// in practice, parallel to the v8-ignored defensives above.
+	// A read no rule of any caller can refuse, and nobody's private member, is allowed without consulting the rule
+	// set: who reads it decides nothing, so the walk over the rules for it is skipped — a long array serialized to a
+	// module reader costs no per-index rule walk (the array scan's one rule-set question, asked here of the node's own
+	// path once per node). A read the fail-closed checks refuse is still refused: who reads was resolved before this.
+	const pmForGate = wrapper.____slothlet.handlers.permissionManager;
+	if (
+		!pmForGate.isPrivateTarget(targetPath) &&
+		!pmForGate.readMayRefuseBeneathAnyCaller(String(wrapper.____slothletInternal?.apiPath ?? ""))
+	)
+		return { allowed: true, caller: callerPath };
 	const allowed = wrapper.____slothlet.handlers.permissionManager.enforceAccess(
 		callerPath,
 		targetPath,
