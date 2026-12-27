@@ -6824,7 +6824,7 @@ function runtime_frameLoad(slothlet, loader, frame, helperTopLevelOnly = false) 
 	if (helperTopLevelOnly && runtime_frameIsFileLevel(frame) === false) return null;
 	return (
 		loader.loadingFile(frame.path, mount, frame.line) ??
-		(runtime_frameInstanceTag(frame.line) ? runtime_loadingHelper(slothlet, frame.path) : null)
+		(runtime_frameInstanceTag(frame.line) ? runtime_loadingHelper(slothlet, frame.path, frame) : null)
 	);
 }
 
