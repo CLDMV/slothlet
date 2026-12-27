@@ -2203,6 +2203,18 @@ function releaseReplacedModuleObjectNodes(wrapper, keepSeen = false) {
 }
 
 /**
+ * Point a node another one has taken the place of at its api path (see `repointTree` in `unified-wrapper/materialize`,
+ * #1486); taken from the method table at call time.
+ * @param {object} top - The replaced node, raw wrapper.
+ * @param {object} [topValue=top] - The node as it is held.
+ * @returns {boolean} False when the node keeps its object.
+ * @internal
+ */
+function repointTreeOf(top, topValue) {
+	return M.materialize.repointTree(top, topValue);
+}
+
+/**
  * Release the module-object records of every wrapper of a subtree a reload let go of (see the node layer's
  * `releaseReplacedSubtree`), but the wrappers `kept` still holds; taken from the method table at call time (#1041).
  * @param {object} root - The replaced subtree's top, raw wrapper or proxy.
@@ -2362,7 +2374,8 @@ export function internals(consumer) {
 				sameSnapshotMember,
 				builtinBehind,
 				reportsWritable,
-				originalAccessor: originalAccessorOf
+				originalAccessor: originalAccessorOf,
+				repointTree: repointTreeOf
 			};
 		case "lib/handlers/event-manager":
 			return {
