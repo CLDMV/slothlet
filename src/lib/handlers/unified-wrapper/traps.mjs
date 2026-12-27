@@ -603,9 +603,12 @@ function redactedCopy(wrapper, data, basePath, node, building, callerOverride, k
 			copy[key] = node[key];
 		} else if (serializesItself(value)) {
 			copy[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
-		} else {
+		} else if (typeof value === "object") {
 			copy[key] = redactedCopy(wrapper, value, targetPath, node[key], building, callerOverride, kept);
 		}
+		// A member that is no object to walk — a function (null is terminal, handled above) — the copy holds as
+		// the original does, so JSON.stringify leaves it out as it leaves the original out: copying it would
+		// rebuild it as a plain object and put it in the JSON (#2068 review).
 	}
 	MapMethods.delete(building, data);
 	return copy;
