@@ -40,7 +40,9 @@
  * cycle-breaking replacer, `toJSON()` called directly, or a spread read it at depth two. The redaction now answers a
  * back-reference with the copy being built for that object, so the denied member is gone from the cycle point too, and
  * the outputs are what the redacted plain twin's are; the denied member never appears. The permission-less config
- * carries no rules: the caller reads the secret, and its outputs are the full twin's.
+ * carries no rules: the caller reads the secret, and its outputs are the full twin's. The gated shapes also hold a
+ * function member (`fnHold`), whose place in JSON is nowhere, as the twin's: the redaction's copy holds it as the
+ * original does, never rebuilt as a plain object the JSON would carry.
  *
  * Every row runs against the plain twin of the same shape built in the test: what the node gives, the twin gives, the
  * `TypeError` and its full message included. Under vitest's module runner each file is evaluated in its importer's
@@ -68,7 +70,7 @@ for (const mode of ["eager", "lazy"])
 			CONFIGS.push({ name: `${mode} / ${runtime} / permissions ${permissions}`, mode, runtime, permissions });
 
 /** The gated shapes and the ways the denied caller serializes them. */
-const GATED_SHAPES = ["cyc", "ring0", "deep"];
+const GATED_SHAPES = ["cyc", "ring0", "deep", "fnHold"];
 const GATED_KINDS = ["plain", "replacer", "toJSONDirect", "spread"];
 
 const GATED_CONFIGS = [];
@@ -122,7 +124,12 @@ function gatedTwinOf(shape, denied) {
 	ring.peer = peer;
 	const deep = { open: "ok", secret: "S3CR3T" };
 	deep.a = { b: { root: deep } };
-	const twin = { cyc, ring0: peer, deep }[shape];
+	const fnHold = { open: "ok", secret: "S3CR3T" };
+	fnHold.fn = function hold() {
+		return "fn";
+	};
+	fnHold.fn.owner = fnHold;
+	const twin = { cyc, ring0: peer, deep, fnHold }[shape];
 	if (denied) {
 		delete twin.secret;
 		// ring0's ring carries its own secret; deep's root is deep itself, whose secret is already gone.

@@ -30,3 +30,9 @@ export const ring0 = peer;
 
 export const deep = { open: "ok", secret: "S3CR3T" };
 deep.a = { b: { root: deep } };
+
+export const fnHold = { open: "ok", secret: "S3CR3T" };
+fnHold.fn = function hold() {
+	return "fn";
+};
+fnHold.fn.owner = fnHold;
