@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
+ *	@Last modified time: 2026-12-27T14:52:46-08:00 (1798411966)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -46,6 +46,9 @@ const BACK_LEAF = path.join(BACK, "d1", "d2", "leaf.mjs");
 /** A file of `d1` itself: broken, the folder `d1` does not load. */
 const BACK_SIDE = path.join(BACK, "d1", "br.mjs");
 const BACK_SIDE_SOURCE = `export function bf() {\n\treturn "bf";\n}\n`;
+/** A module mounted by id whose folder `sub` loads apart from it, and a copy of it in another folder. */
+const MOD = path.join(ROOT, "mod");
+const MOD_COPY = path.join(ROOT, "mod-copy");
 
 /** The source of the fixture file whose members a queued delete names and which is broken and repaired again. */
 const BACK_SOURCE = `import { self } from "@cldmv/slothlet/runtime";\nexport function f() {\n\treturn "leaf";\n}\nexport function make() {\n\treturn () => self.vault.secret();\n}\nexport const box = Object.defineProperty({}, "kept", { value: { k: () => "kept" }, enumerable: true });\n`;
@@ -78,6 +81,22 @@ beforeAll(() => {
 	writeFileSync(BACK_LEAF, BACK_SOURCE);
 	writeFileSync(BACK_SIDE, BACK_SIDE_SOURCE);
 	writeFileSync(path.join(BACK, "vault.mjs"), `export function secret() {\n\treturn "SECRET";\n}\n`);
+});
+
+beforeAll(() => {
+	writeFileSync(
+		path.join(BACK, "d1", "d2", "a.mjs"),
+		`import { self } from "@cldmv/slothlet/runtime";\nexport function a() {\n\treturn "a";\n}\na.make = () => () => self.vault.secret();\n`
+	);
+	for (const dir of [MOD, MOD_COPY]) {
+		mkdirSync(path.join(dir, "sub"), { recursive: true });
+		writeFileSync(
+			path.join(dir, "sub", "leaf.mjs"),
+			`import { self } from "@cldmv/slothlet/runtime";\nexport function f() {\n\treturn "leaf";\n}\nexport function make() {\n\treturn () => self.vault.secret();\n}\nexport function makeWrite() {\n\treturn () => {\n\t\tself.m.sub.leaf.slot = "w";\n\t\treturn "wrote";\n\t};\n}\n`
+		);
+		writeFileSync(path.join(dir, "sub", "side.mjs"), `export function t() {\n\treturn "t";\n}\n`);
+		writeFileSync(path.join(dir, "side.mjs"), `export function s() {\n\treturn "s";\n}\n`);
+	}
 });
 
 afterAll(() => {
@@ -572,6 +591,133 @@ describe.each(configs)("a delete with no module being added refuses what the mod
 					await takeOff(api, "delete", at);
 					expect(await answered(() => own())).toMatch(/^ERR:/);
 					expect(await answered(() => made())).toMatch(/^ERR:/);
+				});
+			});
+		}
+	}
+});
+
+describe.each(configs.filter(({ mode }) => mode === "lazy"))(
+	"a removed module's code stays refused once its folder is added again (#1528) $name",
+	({ mode, runtime }) => {
+		for (const removeAs of ["mid", "m"]) {
+			for (const reloads of [1, 2]) {
+				for (const after of [null, "m"]) {
+					it(`refuses its call and its write after the same id is added (remove ${removeAs}, reloads ${reloads}, then reload ${after})`, async () => {
+						await withApi({ mode, runtime, perms: true, base: BACK }, async (api) => {
+							await api.slothlet.api.add("m", MOD, { id: "mid" });
+							const made = await api.m.sub.leaf.make();
+							const write = await api.m.sub.leaf.makeWrite();
+							for (let i = 0; i < reloads; i++) await api.slothlet.api.reload("m");
+							await api.m.sub.leaf.f();
+							expect(await answered(() => made())).toBe("SECRET");
+							await api.slothlet.api.remove(removeAs);
+							await api.slothlet.api.add("m", MOD, { id: "mid" });
+							await api.m.sub.leaf.f();
+							if (after) await api.slothlet.api.reload(after);
+							expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+							expect(await answered(() => write())).toBe("ERR:LOOSE_SET_NOT_OWNED");
+						});
+					});
+				}
+			}
+		}
+
+		for (const [name, dir, id] of [
+			["another id", MOD, "other"],
+			["another folder", MOD_COPY, "mid"]
+		]) {
+			it(`refuses its call after a module is added under ${name}`, async () => {
+				await withApi({ mode, runtime, perms: true, base: BACK }, async (api) => {
+					await api.slothlet.api.add("m", MOD, { id: "mid" });
+					const made = await api.m.sub.leaf.make();
+					await api.slothlet.api.reload("m");
+					await api.m.sub.leaf.f();
+					await api.slothlet.api.remove("mid");
+					await api.slothlet.api.add("m", dir, { id });
+					await api.m.sub.leaf.f();
+					expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+				});
+			});
+		}
+	}
+);
+
+describe.each(configs)("a delete of a member written over takes the written value only (#1528) $name", ({ mode, runtime }) => {
+	for (const load of [false, true]) {
+		it(`leaves the module's own function answering (folder loaded first ${load})`, async () => {
+			await withApi({ mode, runtime, perms: true, base: BACK }, async (api) => {
+				const made = await api.d1.d2.a.make();
+				await api.slothlet.api.reload("d1");
+				if (load) await api.d1.br.bf();
+				api.d1.d2.a = () => "written";
+				await takeOff(api, "delete", "d1.d2.a");
+				expect(await answered(() => made())).toBe("SECRET");
+				await answered(() => api.d1.d2.leaf.f());
+				expect(await answered(() => made())).toBe("SECRET");
+				await api.slothlet.api.reload("d1");
+				expect(await answered(() => made())).toBe("SECRET");
+			});
+		});
+	}
+});
+
+describe.each(configs)("a delete stays made however it is carried out (#1528) $name", ({ mode, runtime }) => {
+	for (const at of ["d1.d2.leaf", "d1.d2"]) {
+		for (const reload of ["d1", "d1.d2", "d1.br", null]) {
+			for (const load of [false, true]) {
+				it(`refuses what the module made (delete ${at}, loaded ${load}, then reload ${reload})`, async () => {
+					await withApi({ mode, runtime, perms: true, base: BACK }, async (api) => {
+						const made = await api.d1.d2.leaf.make();
+						await api.slothlet.api.reload("d1");
+						await takeOff(api, "delete", at);
+						if (load) {
+							await answered(() => api.d1.br.bf());
+							await answered(() => api.d1.d2.leaf.f());
+						}
+						if (reload === null) await api.slothlet.reload();
+						else await answered(() => api.slothlet.api.reload(reload));
+						expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+						await answered(() => api.d1.d2.leaf.f());
+						expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+						expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+					});
+				});
+			}
+		}
+
+		it(`refuses what the module made when a write replaces the deleted member (delete ${at})`, async () => {
+			await withApi({ mode, runtime, perms: true, base: BACK }, async (api) => {
+				const made = await api.d1.d2.leaf.make();
+				await api.slothlet.api.reload("d1");
+				await takeOff(api, "delete", at);
+				const parts = at.split(".");
+				const key = parts.pop();
+				parts.reduce((node, part) => node[part], api)[key] = { z: 1 };
+				expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+				await answered(() => api.d1.br.bf());
+				expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+			});
+		});
+	}
+
+	for (const reload of [null, "m", "m.sub"]) {
+		for (const loaded of [false, true]) {
+			it(`refuses what a mounted module made (folder loaded ${loaded}, then reload ${reload})`, async () => {
+				await withApi({ mode, runtime, perms: true, base: BACK }, async (api) => {
+					await api.slothlet.api.add("m", MOD, { id: "mid" });
+					const held = api.m.sub.leaf;
+					const made = await api.m.sub.leaf.make();
+					await api.slothlet.api.reload("m");
+					if (loaded) await api.m.sub.leaf.f();
+					await takeOff(api, "delete", "m.sub.leaf");
+					if (reload) await api.slothlet.api.reload(reload);
+					expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+					expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+					await answered(() => api.m.sub.leaf.f());
+					expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+					await answered(() => held.f());
+					expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
 				});
 			});
 		}
