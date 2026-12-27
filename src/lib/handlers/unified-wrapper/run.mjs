@@ -193,6 +193,7 @@ let trustedRootOwn,
 	enforceWayRead,
 	wayRoundPlain,
 	wayRoundRunViews,
+	wayRoundOnWay,
 	registerRunView,
 	isLazyStandIn,
 	isModuleProxy,
@@ -7528,10 +7529,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * throws. A member whose `toJSON` is not a run view's own (a module's own, or one a prototype holds) stays for
 		 * the reader's JSON to handle.
 		 * @param {object|Array} shape - The result being built.
-		 * @param {Map<object, object>} results - The results built so far in this walk.
+		 * @param {{built: Map<object, object>, way: object[]}} walk - What this walk has built, and its current way.
 		 * @returns {void}
 		 */
-		const inlineNodeViews = (shape, results) => {
+		const inlineNodeViews = (shape, walk) => {
 			const names = Objects.keys(shape);
 			for (let index = 0; index < names.length; index++) {
 				const value = shape[names[index]];
@@ -7545,7 +7546,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					continue;
 				}
 				if (typeof serializer !== "function" || !WeakSetMethods.has(VIEW_SERIALIZERS, serializer)) continue;
-				const built = FunctionMethods.call(serializer, value, names[index], shape, results);
+				const built = FunctionMethods.call(serializer, value, names[index], shape, walk);
 				if (built !== undefined) putMember(shape, names[index], built);
 			}
 		};
@@ -7728,10 +7729,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * call (#1441), so what one call answered a reader keeps: no result is the next reader's, the next run's or the
 		 * next call's. A member that holds a node is answered by the walk of that node's view, which runs inside this
 		 * one through its `walk` argument - a node met again inside one walk answers the result that walk built for it,
-		 * so a node that holds itself throws the circular `TypeError` plain JS throws.
+		 * so a node that holds itself throws the circular `TypeError` plain JS throws. A view at a path leading back
+		 * answers so only for a node on the walk's current way (see `outOnWay`).
 		 * @param {string|symbol} [_key] - The member the reader's JSON asked the walk for.
 		 * @param {object} [_holder] - What the reader's JSON is walking.
-		 * @param {Map<object, object>} [walk] - The results built so far in the walk this one answers inside.
+		 * @param {{built: Map<object, object>, way: object[]}} [walk] - The walk this one answers inside.
 		 * @returns {string|object|undefined} What the JSON reader serializes.
 		 */
 		const viewToJSON = function (_key, _holder, walk) {
@@ -7744,16 +7746,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			// A callable node serializes as the function it is: the reader's JSON leaves a function member out.
 			if (callable) return undefined;
-			// The results built so far in the walk this one is part of: a walk starts its own when none is running, and
+			// The walk this one is part of: a walk starts its own when none is running, and
 			// the reader's JSON calls a view's walk for a member of its own with none.
-			const results = walk === undefined ? new Map() : walk;
-			const holder = nodeWrapperOf(real) ?? (real !== null && (typeof real === "object" || typeof real === "function") ? real : view);
+			const running = walk === undefined ? { __proto__: null, built: new Map(), way: [] } : walk;
+			// A way round is told by the node it stands for: in a run inside a run each way has its own view over the outer one.
+			const holder =
+				wayRound?.node ?? nodeWrapperOf(real) ?? (real !== null && (typeof real === "object" || typeof real === "function") ? real : view);
 			// A node met again inside the walk that started it answers the result built for it, so the reader's JSON meets
 			// the same object twice and throws as plain JS does.
-			const repeated = MapMethods.get(results, holder);
+			// A view at a path leading back is held to that path, so what was built for another way is not its answer.
+			const repeated = wayRoundOnWay(running.way, holder) ?? (wayRound === null ? MapMethods.get(running.built, holder) : undefined);
 			if (repeated !== undefined) return repeated;
 			const shape = arrayView ? [] : {};
-			MapMethods.set(results, holder, shape);
+			if (wayRound === null) MapMethods.set(running.built, holder, shape);
+			listPush(running.way, { node: holder, out: shape });
 			if (arrayView) {
 				shape.length = 0;
 				for (let index = 0, length = view.length; index < length; index++) {
@@ -7779,7 +7785,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			} else {
 				fillShape(shape);
 			}
-			inlineNodeViews(shape, results);
+			inlineNodeViews(shape, running);
+			ArrayMethods.pop(running.way);
 			return shape;
 		};
 		WeakSetMethods.add(VIEW_SERIALIZERS, viewToJSON);
@@ -8598,6 +8605,7 @@ export function RunLayer(Base) {
 					enforceWayRead = methods.wayRound.enforceRead;
 					wayRoundPlain = methods.wayRound.plain;
 					wayRoundRunViews = methods.wayRound.runViews;
+					wayRoundOnWay = methods.wayRound.onWay;
 					registerRunView = methods.rules.registerRunView;
 					isLazyStandIn = methods.is.lazyStandIn;
 					isModuleProxy = methods.is.moduleProxy;
