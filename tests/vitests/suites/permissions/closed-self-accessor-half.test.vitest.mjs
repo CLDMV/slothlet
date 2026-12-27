@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
+ *	@Last modified time: 2026-12-27T07:48:18-08:00 (1798386498)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -50,6 +50,7 @@ describe("a closed self's own target follows the root's closings", () => {
 			mode: "eager",
 			runtime: "async",
 			silent: true,
+			api: { mutations: { freeze: true } },
 			permissions: { mode: "on" }
 		});
 		try {
@@ -74,6 +75,7 @@ describe("a closed self's own target follows the root's closings", () => {
 			mode: "eager",
 			runtime: "async",
 			silent: true,
+			api: { mutations: { freeze: true } },
 			permissions: { mode: "on", rules: [{ caller: "probe.**", target: "**", effect: "deny" }] }
 		});
 		try {
@@ -92,7 +94,7 @@ describe("a closed self's own target follows the root's closings", () => {
 	});
 
 	it("a member deleted from a preventExtensions-closed root drops from the closed self as from the api", async () => {
-		const api = await slothlet({ base: ROOT, mode: "eager", runtime: "async", silent: true });
+		const api = await slothlet({ base: ROOT, mode: "eager", runtime: "async", silent: true, api: { mutations: { freeze: true } } });
 		try {
 			await api.probe.ready();
 			expect(await api.probe.make()).toBe(1);
@@ -110,7 +112,7 @@ describe("a closed self's own target follows the root's closings", () => {
 	});
 
 	it("a closed self lists, describes and closes as the closed api does", async () => {
-		const api = await slothlet({ base: ARROW, mode: "eager", runtime: "async", silent: true });
+		const api = await slothlet({ base: ARROW, mode: "eager", runtime: "async", silent: true, api: { mutations: { freeze: true } } });
 		try {
 			await api.probe.ready();
 			const hostGet = () => 1;
