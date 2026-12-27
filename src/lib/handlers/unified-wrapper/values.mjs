@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T22:34:23-08:00 (1798007663)
+ *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,6 +29,7 @@
  * @internal
  */
 
+import { holdsData } from "#helpers/structure-close";
 import { isNode, util, EventEmitter, inheritsFrom } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
@@ -1533,6 +1534,7 @@ function ownObjectNode(parent, prop, raw) {
  */
 function adoptAnswerMembers(held, raw) {
 	if (util.types.isProxy(raw) || !isClassInstance(raw)) return;
+	const inData = holdsData(held.____slothletInternal, held);
 	for (let index = 0, keys = Reflect.ownKeys(raw); index < keys.length; index++) {
 		const key = keys[index];
 		if (typeof key !== "string" || hasOwn(held, key)) continue;
@@ -1541,7 +1543,7 @@ function adoptAnswerMembers(held, raw) {
 		const value = described.value;
 		if (value === null || (typeof value !== "object" && typeof value !== "function") || isTerminalData(value) || util.types.isProxy(value))
 			continue;
-		const child = held.___createChildWrapper(key, value, null, held.____slothletInternal.deferChildAdopt);
+		const child = held.___createChildWrapper(key, value, null, held.____slothletInternal.deferChildAdopt, null, inData);
 		if (child === null || child === undefined || resolveWrapper(child) === null) continue;
 		Reflect.defineProperty(held, key, { __proto__: null, value: child, writable: false, enumerable: true, configurable: true });
 	}
