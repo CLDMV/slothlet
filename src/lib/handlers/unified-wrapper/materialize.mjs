@@ -241,6 +241,19 @@ function adoptAccessor(wrapper, { get, set }) {
 const ADOPTIONS = new WeakMap();
 
 /**
+ * Whether an impl holds an object or function under a key as data, read off the descriptor: nothing runs.
+ * @param {*} impl - The impl.
+ * @param {string|symbol} key - The member.
+ * @returns {boolean} True when it does; false for a Proxy, whose members are its own to answer.
+ * @private
+ */
+function holdsDataObject(impl, key) {
+	if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || util.types.isProxy(impl)) return false;
+	const value = Reflect.getOwnPropertyDescriptor(impl, key)?.value;
+	return value !== null && (typeof value === "object" || typeof value === "function");
+}
+
+/**
  * A module's Proxy export as its node holds it (#597): its stand-in — under the layer the build laid over it, when it
  * has one — so every touch of it, slothlet's own checks included, runs its traps as a call of the node, under either
  * `permissions.caller.attribution` while the permission system is on (#726). Any other value is held as it is.
@@ -2863,7 +2876,13 @@ export function MaterializeLayer(Base) {
 				this.___keepRuntimeMembers(writes.changed);
 				for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++) {
 					const entry = list[index];
-					const descriptor = Reflect.getOwnPropertyDescriptor(this, entry[0]);
+					let descriptor = Reflect.getOwnPropertyDescriptor(this, entry[0]);
+					// A node makes a member's node on the first read of it, and a rebuilt one has read none yet: the writes kept for
+					// the member are made on that node, so it is read here. Only a data member's object is read: no getter runs.
+					if (descriptor === undefined && holdsDataObject(this.____slothletInternal.impl, entry[0])) {
+						Reflect.get(this.___createProxy(), entry[0]);
+						descriptor = Reflect.getOwnPropertyDescriptor(this, entry[0]);
+					}
 					const value = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
 					const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 					if (child !== null && child.____slothlet === this.____slothlet) child.___keepRuntimeWrites(entry[1], refused);

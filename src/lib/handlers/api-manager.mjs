@@ -7601,16 +7601,14 @@ export class ApiManager extends ComponentBase {
 		// The node a carried composition layer is held as (#2017): a layer is a Proxy, which wrap-on-set stores as it is, so
 		// written bare the copy's tree would hold no node at the mount, and none of a node's traps would answer there: the
 		// host's changes would not reach the instance, and the run's view would take the layer for a value of the run's own.
-		// It is held as the instance holds it, by a node over the layer, marked as assigned.
+		// It is held by a node over the layer, part of the tree the copy built: not marked as assigned, so a reload the run
+		// makes rebuilds it with the tree instead of putting back the node whose members the reload released.
 		const layerNode = (target, key, value) => {
 			if (!isCompositionLayer(value)) return value;
 			const holder = resolveWrapper(target);
 			if (holder === null) return value;
 			const node = holder.___createChildWrapper(key, value);
-			const made = node === null || node === undefined ? null : resolveWrapper(node);
-			if (made === null) return value;
-			made.____slothletInternal.userAssigned = true;
-			return node;
+			return node === null || node === undefined || resolveWrapper(node) === null ? value : node;
 		};
 		const write = (target, key, value, path) => {
 			value = layerNode(target, key, value);
