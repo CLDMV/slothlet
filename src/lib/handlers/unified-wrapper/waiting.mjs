@@ -551,26 +551,27 @@ function standInStructureNode(wrapper, propChain) {
 	// An instance that may close its structure refuses nothing in advance.
 	if (!refusesStructureClose(wrapper.____slothlet)) return null;
 	const internal = wrapper.____slothletInternal;
-	// A stand-in for a node that has not loaded: the node itself is structure until it loads, so closing it is
-	// refused at once. A chain below it reaches what is not known yet: the change is the load's to judge, not the
-	// call's — it stays queued and the load takes it where it lands, refusing it with WARNING_LAZY_WRITE_REFUSED if
+	// A stand-in for a node that has not loaded: the node itself is judged, so its closing is refused at once. A chain
+	// below it reaches what is not known yet: the change is the load's to judge, not the call's — it stays queued and the load takes it where it lands, refusing it with WARNING_LAZY_WRITE_REFUSED if
 	// it lands on structure (the lazy await-first rule).
-	if (internal.invalid) return wrapper;
-	if (!internal.state.materialized) return propChain.length === 0 ? wrapper : null;
-	// A loaded node's chain is read the way standInNode reads it: through each node's own descriptor, never running
-	// a getter, and the node the chain reaches answers by the kind on its path's ownership entries.
+	// A retired node never loads and holds nothing below it: it is judged itself, as a close made on it is.
 	let current = wrapper;
-	for (let index = 0; index < propChain.length; index++) {
-		let descriptor;
-		try {
-			descriptor = Reflect.getOwnPropertyDescriptor(current.___createProxy(), propChain[index]);
-		} catch {
-			return wrapper;
+	if (!internal.invalid) {
+		if (!internal.state.materialized && propChain.length !== 0) return null;
+		// A loaded node's chain is read the way standInNode reads it: through each node's own descriptor, never running
+		// a getter, and the node the chain reaches answers by the kind on its path's ownership entries.
+		for (let index = 0; index < propChain.length; index++) {
+			let descriptor;
+			try {
+				descriptor = Reflect.getOwnPropertyDescriptor(current.___createProxy(), propChain[index]);
+			} catch {
+				return wrapper;
+			}
+			if (descriptor === undefined || !("value" in descriptor)) return null;
+			const child = resolveWrapper(descriptor.value);
+			if (child === null) return null;
+			current = child;
 		}
-		if (descriptor === undefined || !("value" in descriptor)) return null;
-		const child = resolveWrapper(descriptor.value);
-		if (child === null) return null;
-		current = child;
 	}
 	return closeKindIsStructure(wrapper.____slothlet, current) ? current : null;
 }
