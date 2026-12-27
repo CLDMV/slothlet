@@ -605,8 +605,7 @@ const ARRAY_CHANGES = [
 ];
 
 for (const { change, make: act, expected } of ARRAY_CHANGES) {
-	// A deep write is asked of a module at a path of its own only.
-	for (const at of change === "a deep write" ? ["at a path of its own"] : ["mounted over a host object", "at a path of its own"]) {
+	for (const at of ["mounted over a host object", "at a path of its own"]) {
 		describe(`a reload the run makes keeps ${change} of a module ${at}`, () => {
 			it.each(FULL)("$mode/$runtime/$permissions: reloaded by module and by path", async (cfg) => {
 				for (const by of ["module", "path"]) {
