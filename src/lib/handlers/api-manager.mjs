@@ -109,6 +109,13 @@ import { checkFrameworkScript } from "#helpers/framework-hashes";
 checkFrameworkScript();
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/handlers/api-manager");
 
+// How deep the created-members walk (see ApiManager#recordCreatedMembers) records what a created object holds. The
+// registry keeps each recorded member's full api path, so recording every member of an n-deep graft retains bytes in
+// n squared and a chain many thousands long exhausts the heap mid-walk (#2064's api.leaves row grafts one at two
+// hundred thousand). Module data lives dozens deep; the bound matches the tree's own delegation depth, and a member
+// below it reads its owner off the nearest recorded ancestor and registers its node the first time it is read.
+const CREATED_MEMBERS_DEPTH_LIMIT = 64;
+
 // The accessors a custom-property carry took by descriptor instead of by value (#2138): keyed by
 // the carry object the collect returned, read back by the restore that puts them on the node.
 const COLLECTED_ACCESSORS = new WeakMap();
@@ -2023,7 +2030,15 @@ export class ApiManager extends ComponentBase {
 	/**
 	 * Record the members a created object holds as its creator's, read off the object itself (own data members with a
 	 * string key; an accessor is not run), down through the plain objects it holds, as
-	 * {@link OwnershipManager#registerSubtree} records a loaded subtree.
+	 * {@link OwnershipManager#registerSubtree} records a loaded subtree. The walk is iterative, and stops descending
+	 * at {@link CREATED_MEMBERS_DEPTH_LIMIT}: a runtime graft can be as deep as the caller's object was, and a
+	 * recursive walk turns deep-but-finite into a call-stack overflow before a record is read (the api.leaves row that
+	 * grafts a chain many thousands long, #247's unbounded-depth contract). The registry keeps each recorded member's
+	 * full api path, so recording every member of an n-deep graft retains bytes in n squared — a chain two hundred
+	 * thousand long exhausted the heap mid-walk — while a depth the tree's own delegation bound matches keeps the
+	 * recording of module data complete. A member deeper than the bound reads its owner off the nearest recorded
+	 * ancestor, and its node registers itself the way any node does the first time it is read, so the answer does not
+	 * depend on the walk having been there.
 	 *
 	 * @param {object} object - The object the module created.
 	 * @param {string} moduleID - The creating module.
@@ -2036,12 +2051,18 @@ export class ApiManager extends ComponentBase {
 		if (WeakSetMethods.has(visited, object)) return;
 		WeakSetMethods.add(visited, object);
 		const ownership = this.slothlet.handlers.ownership;
-		for (let ofIndex = 0, ofList = Objects.keys(object); ofIndex < ofList.length; ofIndex++) {
-			const key = ofList[ofIndex];
-			const descriptor = Reflect.getOwnPropertyDescriptor(object, key);
+		const frames = [{ depth: 0, object, apiPath, keys: Objects.keys(object), index: 0 }];
+		while (frames.length > 0) {
+			const frame = frames[frames.length - 1];
+			if (frame.index >= frame.keys.length) {
+				frames.length = frames.length - 1;
+				continue;
+			}
+			const key = frame.keys[frame.index++];
+			const descriptor = Reflect.getOwnPropertyDescriptor(frame.object, key);
 			if (!descriptor || !("value" in descriptor) || descriptor.value === undefined || isFrameworkReservedKey(key)) continue;
 			const member = descriptor.value;
-			const memberPath = `${apiPath}.${key}`;
+			const memberPath = `${frame.apiPath}.${key}`;
 			const isObject = member !== null && typeof member === "object";
 			ownership.register({
 				moduleID,
@@ -2051,7 +2072,10 @@ export class ApiManager extends ComponentBase {
 				collisionMode: "merge",
 				held: held === true
 			});
-			if (isObject && !Arrays.isArray(member)) this.#recordCreatedMembers(member, moduleID, memberPath, held, visited);
+			if (isObject && !Arrays.isArray(member) && frame.depth < CREATED_MEMBERS_DEPTH_LIMIT && !WeakSetMethods.has(visited, member)) {
+				WeakSetMethods.add(visited, member);
+				frames[frames.length] = { depth: frame.depth + 1, object: member, apiPath: memberPath, keys: Objects.keys(member), index: 0 };
+			}
 		}
 	}
 
