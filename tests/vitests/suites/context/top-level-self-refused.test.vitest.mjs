@@ -437,12 +437,12 @@ describe.each(rows)(
 
 		// A closure the top level hands a leaf is the top level's code: it runs as the top level (#717), so it reads no
 		// `self`, while the leaf's own code keeps its own (the rows above).
-		leafCall("a closure the top level hands a leaf is refused on the first load", async () => {
+		it("a closure the top level hands a leaf is refused on the first load", async () => {
 			await build(topLevel([`answer = await globalThis.${HOST}.viaself.run(() => self.secret.get());`]));
 			expect(globalThis[LOG]).toEqual(["CONTEXT_NOT_ACTIVE_SELF"]);
 		});
 
-		leafCall("a closure the top level hands a leaf is refused on a reload", async () => {
+		it("a closure the top level hands a leaf is refused on a reload", async () => {
 			await build(topLevel([`answer = await globalThis.${HOST}.viaself.run(() => self.secret.get());`]));
 			await api.slothlet.api.reload("mnt.q.w");
 			expect(await api.mnt.q.w.f()).toBe(true);

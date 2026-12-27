@@ -741,6 +741,18 @@ export class Loader extends ComponentBase {
 		const contextManager = this.slothlet.contextManager;
 		if (typeof contextManager?.runModuleLoad !== "function")
 			return this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, load);
+		// A copy's file imported under the stamp of a reload the copied tree came after takes that stamp in its URL (see #loadModuleFile):
+		// the load records the stamp its import carries.
+		const copiedStamp = copyFrom?.reloadStampOf?.(filePath, moduleID ?? null) ?? null;
+		const loading = createModuleLoad(this.slothlet, filePath, moduleID, cacheBust ?? copiedStamp);
+		try {
+			return await contextManager.runModuleLoad(loading, () =>
+				this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, load)
+			);
+		} finally {
+			// The file's top level is done: code it started reads `self` from here on (#1696).
+			loading.evaluating = false;
+		}
 	}
 
 	/**
@@ -759,7 +771,7 @@ export class Loader extends ComponentBase {
 			// Browser mode: filesystem paths and pathToFileURL are not available.
 			// Delegate to the callback the user supplied via config.loader.resolve.
 			if (this.slothlet.envTarget === "browser") {
-				return this.#loadModuleBrowser(filePath, instanceID, moduleID, cacheBust, entry);
+				return this.#loadModuleBrowser(filePath, instanceID, moduleID, cacheBust);
 			}
 
 			// CJS files must bypass the shared require() cache; query-param cache-busting

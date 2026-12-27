@@ -115,8 +115,6 @@ module.exports = {
 };
 `;
 
-
-
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 	mkdirSync(path.join(ROOT, "win", "d2"), { recursive: true });
@@ -318,7 +316,6 @@ describe("a function held from before a reload of a .ts file, called while the r
 		}
 	});
 });
-
 
 describe("a reload, a remove and a re-add in a row", () => {
 	it("each import the file under its own stamp [live/eager]", async () => {

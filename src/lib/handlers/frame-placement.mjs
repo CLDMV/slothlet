@@ -5196,7 +5196,12 @@ function createModuleLoad(slothlet, filePath, moduleID, reload = null) {
 		},
 		filePath,
 		moduleID: moduleID ?? null,
+		// Whether the file is still being evaluated: its top level runs before its leaves exist, so code reading `self`
+		// in the load's flow meanwhile has none, even where a node from an earlier load stands for the file (#1696). The
+		// loader clears it once the load settles; what the file started runs with `self` from then on.
+		evaluating: true,
 		// The stamp this load's import was made under (a reload's), or null: tells two loads of one file apart.
+		reload: reload === null || reload === undefined ? null : String(reload),
 		// The context the instance runs in now: a reload moves it to a new ID once that ID's context is set up.
 		instanceID() {
 			const instance = ownerNow();
@@ -6790,9 +6795,11 @@ function runtime_loadingFileRunning(slothlet, importer = null, evaluatingHelpers
 	if (typeof loader?.loadingFile !== "function") return null;
 	if (importer !== null) return loader.loadingFile(toComparablePath(importer), runtime_frameModuleTag(importer), importer);
 	for (const frame of framesOf(runtime_captureFrames(24))) {
-		if ((isFrameworkPath(frame.path) && !frame.evaluated) || StringMethods.startsWith(frame.path, "node:")) continue;
+		if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated || isForeignScript(frame)) return null;
-		return runtime_frameLoad(slothlet, loader, frame);
+		const load = runtime_frameLoad(slothlet, loader, frame);
+		if (evaluatingHelpers && load?.evaluated) continue;
+		return load;
 	}
 	return null;
 }
@@ -6813,10 +6820,27 @@ function runtime_frameLoad(slothlet, loader, frame, helperTopLevelOnly = false) 
 	// Another instance's copy of the file, which may carry the same module id: never this instance's load.
 	if (tag !== null && tag !== slothlet.instanceID) return null;
 	const mount = runtime_frameModuleTag(frame.line);
+	// A helper's function, run by whoever called it, is not its file evaluating (see runtime_frameIsFileLevel).
+	if (helperTopLevelOnly && runtime_frameIsFileLevel(frame) === false) return null;
 	return (
 		loader.loadingFile(frame.path, mount, frame.line) ??
 		(runtime_frameInstanceTag(frame.line) ? runtime_loadingHelper(slothlet, frame.path) : null)
 	);
+}
+
+/**
+ * Whether a frame runs its file's own top-level code rather than a function of the file's: V8 names no function for
+ * a module's top level, and puts its enclosing position at the start of the file, on its first line (column 1, or no
+ * column where a module runner compiled the file inside a function of its own). Null when the frame carries no
+ * enclosing position (a stack read as text), and it cannot be told.
+ * @param {{head: string, enclosingLine?: number|null, enclosingColumn?: number|null}} frame - The frame.
+ * @returns {boolean|null} Whether it does, or null.
+ * @private
+ */
+function runtime_frameIsFileLevel(frame) {
+	if (!frame.enclosingLine) return null;
+	if (RegExpMethods.exec(/^at (?:async )?$/, frame.head) === null) return false;
+	return frame.enclosingLine === 1 && (!frame.enclosingColumn || frame.enclosingColumn === 1);
 }
 
 /**
@@ -6858,12 +6882,10 @@ function runtime_loadingFileCalling(slothlet) {
 			}
 			if (StringMethods.startsWith(frame.path, "node:")) continue;
 			if (frame.evaluated || isForeignScript(frame)) return null;
-			// A frame the engine shows for a function waiting past an `await` is not the caller of the code above it.
-			if (passed && frame.async) return null;
-			const load = runtime_frameLoad(slothlet, loader, frame);
-			if (load !== null) return load;
+			const load = runtime_frameLoad(slothlet, loader, frame, true);
+			// The file's own top level made the access: no call it was handed to is running it.
+			if (load !== null) return runtime_frameIsFileLevel(frame) === true ? { ...load, fileLevel: true } : load;
 			if (!runtime_frameActsForCaller(slothlet, frame)) return null;
-			passed = true;
 		}
 		return frames.truncated ? undefined : null;
 	};
@@ -6872,7 +6894,7 @@ function runtime_loadingFileCalling(slothlet) {
 	const far = decide(runtime_captureFrames(FAR_FRAMES));
 	if (far !== undefined) return far;
 	// Code running in a flow of its own while a load waits (the host's, say) is no load's, however deep it goes. The
-	// context managers carry the load flows (see runModuleLoad) and do not answer the question here, so a walk that ran
+	// context managers carry the load flows (see runModuleLoad) and answer nothing about it here, so a walk that ran
 	// out is refused as unknown, never guessed.
 	return UNKNOWN_LOAD;
 }

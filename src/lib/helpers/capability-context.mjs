@@ -97,8 +97,7 @@ const {
 	runtime_loadingFileCalling,
 	runtime_loadingFileRunning,
 	runtime_loadingHelper
-} =
-	framePlacementInternals("lib/helpers/capability-context");
+} = framePlacementInternals("lib/helpers/capability-context");
 
 const { setCapabilityCheck, instanceClaimed, moduleCodeName } = instanceImportsInternals("lib/helpers/capability-context");
 
