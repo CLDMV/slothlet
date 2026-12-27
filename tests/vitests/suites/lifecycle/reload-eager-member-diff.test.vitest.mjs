@@ -854,3 +854,63 @@ describe.each(CONFIGS)("a reload by path or id keeps what it has no reason to dr
 		expect(api.m.map.get(1)).toBe("w");
 	});
 });
+
+describe.each(CONFIGS)(
+	"a root file whose export changes kind keeps its place among the root keys ($mode, $runtime)",
+	({ mode, runtime }) => {
+		const open = [];
+		let root = null;
+
+		afterEach(async () => {
+			for (const instance of open.splice(0)) await instance.slothlet.shutdown();
+			if (root) rmSync(root, { recursive: true, force: true });
+			root = null;
+		});
+
+		const KINDS = {
+			object: "export default { x: 1 };\n",
+			function: "export function b() {\n\treturn 2;\n}\n",
+			primitive: "export default 2;\n",
+			instance: "class K {\n\tx = 3;\n}\nexport default new K();\n",
+			array: "export default [1, 2];\n"
+		};
+		const CHANGES = Object.keys(KINDS).flatMap((from) =>
+			Object.keys(KINDS)
+				.filter((to) => to !== from)
+				.map((to) => [from, to])
+		);
+
+		describe.each([
+			["the file's path", (api) => api.slothlet.api.reload("b"), true],
+			["the base", (api) => api.slothlet.api.reload("."), true],
+			["everything", (api) => api.slothlet.reload(), false]
+		])("after a reload of %s", (_label, reload, keepsWrites) => {
+			it.each(CHANGES)("%s to %s", async (from, to) => {
+				root = makeTestTmpDirSync("reload-eager-member-diff-order");
+				const beside = "export const v = 1;\nexport const gone = 2;\n";
+				const write = (name, source) => writeFileSync(path.join(root, name), source);
+				write("a.mjs", beside);
+				write("b.mjs", KINDS[from]);
+				write("c.mjs", beside);
+				const load = async () => {
+					const instance = await slothlet({ base: root, mode, runtime, silent: true });
+					open.push(instance);
+					return instance;
+				};
+				const shape = async (api) => {
+					const value = await api.b;
+					return [Object.keys(api), typeof value, Array.isArray(value), typeof value === "object" ? Object.keys(value) : []];
+				};
+				const api = await load();
+				await api.a.v;
+				await api.c.v;
+				api.a.written = 5;
+				delete api.c.gone;
+				write("b.mjs", KINDS[to]);
+				await reload(api);
+				expect(await shape(api)).toEqual(await shape(await load()));
+				if (keepsWrites) expect(api.a.written).toBe(5);
+			});
+		});
+	}
+);

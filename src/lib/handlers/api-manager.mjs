@@ -8772,11 +8772,20 @@ export class ApiManager extends ComponentBase {
 						SetMethods.add(rootKeys, ofList[ofIndex]);
 				}
 			}
-			const takeOff = (key, wrapper) => {
+			// Takes the node at a root key off the tree. With a fresh value for a member that can be written, that value goes onto
+			// the standing key, so the key keeps its place among the root keys (`boundApi` reads through to `api`); otherwise the
+			// key is deleted.
+			const takeOff = (key, wrapper, freshValue) => {
+				const member = Reflect.getOwnPropertyDescriptor(this.slothlet.api, key);
+				const stays = freshValue !== undefined && member?.writable === true && member.configurable;
 				this.#beforeRootChange(this.slothlet.api);
-				frameworkWrite(this.slothlet.api, () => Reflect.deleteProperty(this.slothlet.api, key));
-				if (this.slothlet.boundApi) frameworkWrite(this.slothlet.boundApi, () => Reflect.deleteProperty(this.slothlet.boundApi, key));
+				if (!stays) {
+					frameworkWrite(this.slothlet.api, () => Reflect.deleteProperty(this.slothlet.api, key));
+					if (this.slothlet.boundApi) frameworkWrite(this.slothlet.boundApi, () => Reflect.deleteProperty(this.slothlet.boundApi, key));
+				}
 				wrapper.___leaveTree();
+				if (stays) frameworkWrite(this.slothlet.api, () => (this.slothlet.api[key] = freshValue));
+				return stays;
 			};
 			for (let ofIndex = 0, ofList = setToArray(rootKeys); ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
@@ -8804,7 +8813,7 @@ export class ApiManager extends ComponentBase {
 				if (contribution === "own" && forceReplace && existingAtKey && resolveWrapper(existingAtKey) !== null) {
 					const wrapper = resolveWrapper(existingAtKey);
 					if (!wrapper.____slothletInternal.userAssigned && (freshValue === undefined || !wrapper.___takesInPlace(freshValue, true))) {
-						takeOff(key, wrapper);
+						if (takeOff(key, wrapper, freshValue)) continue;
 						existingAtKey = undefined;
 					}
 				}
