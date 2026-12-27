@@ -24,11 +24,15 @@
  * member throws a `TypeError` and its data reads `undefined`, in eager and in lazy mode, with or without a reload in
  * between, and also after something is added and written at the same path again (#625). A node stored under the removed
  * folder from another place is not part of it and stays whole. A held node whose path another module is laid over is not
- * removed, and a removal made inside a run is the run's own: the instance's held nodes keep answering.
+ * removed, and a removal made inside a run is the run's own: the instance's held nodes keep answering. A delete of a
+ * member does what a removal of its path does: a function made by the deleted module, and its own function, are refused,
+ * the held node stored back stays dead, and a held array prints as an empty one. `base/vault.mjs` and
+ * `base/d1/d2/maker.mjs` serve the refusals.
  * @module tests/vitests/suites/lazy/lazy-removed-node-call
  */
 
 import path from "node:path";
+import util from "node:util";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
@@ -42,7 +46,15 @@ beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 	mkdirSync(path.join(BASE, "d1", "d2", "d3"), { recursive: true });
 	mkdirSync(path.join(ADD, "sub"), { recursive: true });
-	writeFileSync(path.join(BASE, "d1", "d2", "leaf.mjs"), `export function f() {\n\treturn "leaf";\n}\n`);
+	writeFileSync(
+		path.join(BASE, "d1", "d2", "leaf.mjs"),
+		`export function f() {\n\treturn "leaf";\n}\nexport const items = [1, 2];\nexport const box = { list: [1, 2] };\n`
+	);
+	writeFileSync(path.join(BASE, "vault.mjs"), `export function secret() {\n\treturn "SECRET";\n}\n`);
+	writeFileSync(
+		path.join(BASE, "d1", "d2", "maker.mjs"),
+		`import { self } from "@cldmv/slothlet/runtime";\nexport function make() {\n\treturn () => self.vault.secret();\n}\nexport function call() {\n\treturn self.vault.secret();\n}\nglobalThis.__slothletRemovedNodeCall = call;\n`
+	);
 	writeFileSync(path.join(BASE, "d1", "d2", "d3", "deep.mjs"), `export function deep() {\n\treturn "deep";\n}\n`);
 	writeFileSync(path.join(ADD, "sub", "x.mjs"), `export function x() {\n\treturn "x";\n}\n`);
 	mkdirSync(OVER, { recursive: true });
@@ -50,6 +62,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+	delete globalThis.__slothletRemovedNodeCall;
 	rmSync(ROOT, { recursive: true, force: true });
 });
 
@@ -222,12 +235,15 @@ describe.each(configs)("a held node another module covers is not removed (#1528)
 				await withApi({ mode, runtime, perms: false, override: true }, async (api) => {
 					await api.d1.d2.leaf.f();
 					const held = api.d1.d2.leaf;
+					await api.d1.d2.d3.deep();
+					const deep = api.d1.d2.d3.deep;
 					if (reload) await api.slothlet.api.reload(reload);
 					const options = { collision: collision === "force" ? { force: true } : { mode: collision } };
 					await api.slothlet.api.add("d1.d2", OVER, { id: "over", ...options });
 					expect(await answered(() => held.f())).not.toBe("ERR:TypeError");
 					await api.slothlet.api.remove("over");
 					expect(await answered(() => held.f())).toBe("leaf");
+					expect(await answered(() => deep())).toBe("deep");
 				});
 			});
 		}
@@ -259,6 +275,7 @@ describe.each(configs)("a removal made inside a run is the run's own (#1528) $na
 				if (reload) await api.slothlet.api.reload(reload);
 				await api.slothlet.context.run.self({}, async (view) => {
 					await view.slothlet.api.remove("d1");
+					expect(await heldAnswers(w3, fn)).toEqual(GONE);
 					await view.slothlet.api.add("d1", path.join(BASE, "d1"));
 				});
 				expect(await heldAnswers(w3, fn)).toEqual({ call: "q", data: 7, taken: "q" });
@@ -297,6 +314,124 @@ describe.each(configs)("a removal of a node holding a member that can't be delet
 			});
 			expect(await answered(() => api.slothlet.api.remove("d1"))).toBe(true);
 			expect(api.d1).toBe(undefined);
+		});
+	});
+});
+
+/**
+ * Take a path off the api, by `api.remove()` or by a `delete` of the member.
+ * @param {object} api - The api.
+ * @param {string} way - `remove` or `delete`.
+ * @param {string} at - The path.
+ * @returns {Promise<void>}
+ */
+async function takeOff(api, way, at) {
+	if (way === "remove") return void (await api.slothlet.api.remove(at));
+	const parts = at.split(".");
+	const key = parts.pop();
+	delete parts.reduce((node, part) => node[part], api)[key];
+}
+
+describe.each(configs)("a delete does what a removal does, after a reload (#1528) $name", ({ mode, runtime }) => {
+	for (const way of ["remove", "delete"]) {
+		for (const at of ["d1", "d1.d2.maker"]) {
+			for (const used of [false, true]) {
+				it(`refuses a function the module made (${way} ${at}, held node used ${used})`, async () => {
+					await withApi({ mode, runtime, perms: true }, async (api) => {
+						await api.d1.d2.maker.make();
+						const held = api.d1.d2.maker;
+						const made = await held.make();
+						await api.slothlet.api.reload("d1.d2");
+						await api.d1.d2.maker.make();
+						expect(await answered(() => made())).toBe("SECRET");
+						await takeOff(api, way, at);
+						if (used) await answered(() => held.make());
+						expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+					});
+				});
+			}
+		}
+
+		for (const perms of [false, true]) {
+			for (const at of ["d1", "d1.d2", "d1.d2.leaf"]) {
+				it(`keeps a held node dead when it is stored back at its path (${way} ${at}, perms ${perms})`, async () => {
+					await withApi({ mode, runtime, perms }, async (api) => {
+						await api.d1.d2.leaf.f();
+						const held = api.d1.d2.leaf;
+						await api.slothlet.api.reload("d1");
+						await api.d1.d2.leaf.f();
+						await takeOff(api, way, at);
+						expect(await answered(() => held.f())).toBe("ERR:TypeError");
+						await answered(() => {
+							if (api.d1 === undefined) api.d1 = {};
+							if (api.d1.d2 === undefined) api.d1.d2 = {};
+							api.d1.d2.leaf = held;
+							return true;
+						});
+						expect(await answered(() => api.d1.d2.leaf.f())).toBe("ERR:TypeError");
+						expect(await answered(() => held.f())).toBe("ERR:TypeError");
+					});
+				});
+			}
+
+			for (const source of ["exported", "nested", "written"]) {
+				it(`prints a held ${source} array as an empty one (${way}, perms ${perms})`, async () => {
+					await withApi({ mode, runtime, perms }, async (api) => {
+						await api.d1.d2.leaf.f();
+						await api.d1.d2.d3.deep();
+						if (source === "written") api.d1.d2.d3.list = [1, 2];
+						const held = { exported: () => api.d1.d2.leaf.items, nested: () => api.d1.d2.leaf.box.list, written: () => api.d1.d2.d3.list }[
+							source
+						]();
+						await api.slothlet.api.reload("d1.d2");
+						await api.d1.d2.leaf.f();
+						await api.d1.d2.d3.deep();
+						expect([held.length, held[0]]).toEqual([2, 1]);
+						await takeOff(api, way, "d1");
+						expect(util.inspect(held)).toBe("[]");
+						expect(util.inspect({ held })).toBe("{ held: [] }");
+						expect(held.length).toBe(0);
+						expect(Object.keys(held)).toEqual([]);
+					});
+				});
+			}
+		}
+	}
+});
+
+describe.each(configs)("a delete refuses the deleted module's own function as a removal does (#1528) $name", ({ mode, runtime }) => {
+	for (const way of ["remove", "delete"]) {
+		for (const at of ["d1", "d1.d2"]) {
+			it(`refuses it once a function taken earlier was called (${way} ${at})`, async () => {
+				await withApi({ mode, runtime, perms: true }, async (api) => {
+					await api.d1.d2.maker.make();
+					const taken = api.d1.d2.maker.call;
+					const own = globalThis.__slothletRemovedNodeCall;
+					await api.slothlet.api.reload("d1");
+					await api.d1.d2.maker.make();
+					expect(await answered(() => own())).toBe("SECRET");
+					await takeOff(api, way, at);
+					expect(await answered(() => taken())).toBe("ERR:TypeError");
+					// Eager keeps no binding of `self` for the removed module's own function; lazy refuses it by its removal.
+					expect(await answered(() => own())).toBe(mode === "eager" ? "ERR:CONTEXT_NOT_ACTIVE_SELF" : "ERR:PERMISSION_DENIED");
+				});
+			});
+		}
+	}
+});
+
+describe.each(configs)("an array held across a removal made inside a run (#1528) $name", ({ mode, runtime }) => {
+	it("prints as an empty one inside the run", async () => {
+		await withApi({ mode, runtime, perms: false }, async (api) => {
+			await api.d1.d2.leaf.f();
+			const held = api.d1.d2.leaf.items;
+			await api.slothlet.api.reload("d1");
+			await api.d1.d2.leaf.f();
+			await api.slothlet.context.run.self({}, async (view) => {
+				await view.slothlet.api.remove("d1");
+				expect(util.inspect(held)).toBe("[]");
+			});
+			expect(util.inspect(held)).toBe("[ 1, 2 ]");
 		});
 	});
 });
