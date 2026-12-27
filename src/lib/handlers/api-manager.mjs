@@ -447,6 +447,9 @@ export class ApiManager extends ComponentBase {
 	 */
 	#heldByArray = new WeakMap();
 
+	/** The record of the queued delete being made at a node's load (see {@link ApiManager#replayTaken}). */
+	#replayed = null;
+
 	/**
 	 * The ids of the modules built under the current instance ID.
 	 * @returns {Set<string>} The ids.
@@ -3141,8 +3144,7 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	#retireTaken(wrapper, atPath) {
-		// A build replays removals already recorded on the tree it copies or rebuilds, so it records none.
-		if (atPath !== null && this.slothlet[IN_BUILD]() !== true) this.#noteRemovedPath(atPath);
+		if (atPath !== null) this.recordTaken(atPath);
 		if (wrapper === null) return;
 		releaseReplacedSubtree(wrapper);
 		this.#retireNode(wrapper);
@@ -3288,15 +3290,54 @@ export class ApiManager extends ComponentBase {
 	/**
 	 * Record that a path was removed from the tree the calling code reads: the instance's, or a run's own. A node a reload
 	 * re-pointed is off that tree, where no removal can walk to it, so it asks this record (see {@link ApiManager#tookPath}).
+	 * The one record `api.remove()`, a delete by code and a delete queued for a node's load make. A build replays removals
+	 * already recorded on the tree it copies or rebuilds, so it records none; the replay of a queued delete (see
+	 * {@link ApiManager#replayTaken}) has its record already.
 	 * @param {string} apiPath - The removed path.
-	 * @returns {void}
-	 * @private
+	 * @returns {{path: string, undo: function(): void}|null} The record, which `undo` takes back; null in a build.
+	 * @public
+	 *
+	 * @example
+	 * const record = apiManager.recordTaken("plugins.tools");
 	 */
-	#noteRemovedPath(apiPath) {
+	recordTaken(apiPath) {
+		if (this.#replayed?.path === apiPath) return this.#replayed;
+		if (this.slothlet[IN_BUILD]() === true) return null;
 		const removals = this.slothlet._removals;
 		const seqs = MapMethods.get(removals, apiPath) ?? [];
-		listPush(seqs, ++this.slothlet._removalSeq);
+		const seq = ++this.slothlet._removalSeq;
+		listPush(seqs, seq);
 		MapMethods.set(removals, apiPath, seqs);
+		return {
+			path: apiPath,
+			undo: () =>
+				MapMethods.set(
+					removals,
+					apiPath,
+					filterList(MapMethods.get(removals, apiPath), (other) => other !== seq)
+				)
+		};
+	}
+
+	/**
+	 * Make a queued delete at its node's load: its path was recorded when the delete was accepted, so it is not recorded
+	 * again.
+	 * @param {{path: string, undo: function(): void}} record - What {@link ApiManager#recordTaken} gave for it.
+	 * @param {function(): *} replay - Makes the delete.
+	 * @returns {*} What `replay` returns.
+	 * @public
+	 *
+	 * @example
+	 * apiManager.replayTaken(record, () => Reflect.deleteProperty(node, "tools"));
+	 */
+	replayTaken(record, replay) {
+		const outer = this.#replayed;
+		this.#replayed = record;
+		try {
+			return replay();
+		} finally {
+			this.#replayed = outer;
+		}
 	}
 
 	/**
