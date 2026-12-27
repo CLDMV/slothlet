@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:10:44-08:00 (1797804644)
+ *	@Last modified time: 2026-12-27T15:48:16-08:00 (1798415296)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,6 +18,7 @@
  * @module @cldmv/slothlet/handlers/context-live
  * @internal
  */
+import { noteHostCall } from "#helpers/run-snapshot";
 import { SlothletError } from "#errors";
 import { DEFAULT_CLOCK } from "#helpers/clock";
 import { hasFormatterHook } from "#helpers/stack-read";
@@ -4330,7 +4331,10 @@ export class LiveContextManager {
 			record?.flagged && entryCaller && !callerIsHost && attribute && currentWrapper && !asHost && attributesResults(currentWrapper)
 				? callerHeldCode(args, currentWrapper.____slothlet)
 				: null;
-		const attributed =
+		// The host is the caller when no module is executing.
+		const attributed = noteHostCall(
+			attribute && currentWrapper && !asHost && !entryCaller ? currentWrapper.____slothlet : null,
+			args,
 			attribute && currentWrapper && !asHost && attributesResults(currentWrapper)
 				? (value) =>
 						this.#wrapClassInstanceResult(
@@ -4341,7 +4345,8 @@ export class LiveContextManager {
 							held,
 							args
 						)
-				: (value) => this.#wrapClassInstanceResult(value, targetInstanceID, creator, callerIsHost, held, args);
+				: (value) => this.#wrapClassInstanceResult(value, targetInstanceID, creator, callerIsHost, held, args)
+		);
 
 		try {
 			let result;

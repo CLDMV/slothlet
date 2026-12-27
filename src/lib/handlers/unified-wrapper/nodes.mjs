@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T20:38:22-08:00 (1798000702)
+ *	@Last modified time: 2026-12-27T15:48:16-08:00 (1798415296)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,6 +29,7 @@
  */
 
 import { util, EventEmitter } from "#helpers/platform";
+import { setHeldCheck } from "#helpers/run-snapshot";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { copySourceOf, isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
@@ -59,6 +60,7 @@ import {
 	Symbol,
 	WeakMap,
 	WeakMapMethods,
+	WeakRef,
 	WeakRefMethods,
 	WeakSet,
 	WeakSetMethods
@@ -727,6 +729,63 @@ function recordObjectCycleNode(wrapper, value) {
 	WeakMapMethods.set(CYCLE_OBJECT_OF, wrapper, root);
 	return root;
 }
+
+/**
+ * The members that hold a value as it is, with no node of its own (a `Map`, a `Set`, a `Date`, a typed array): value →
+ * the nodes and keys it was stored under. Kept per instance, like {@link MODULE_OBJECT_NODES}, each node held weakly.
+ * @type {WeakMap<object, WeakMap<object, Array<[WeakRef<object>, string|symbol]>>>}
+ * @private
+ */
+const HELD_VALUES = new WeakMap();
+
+/**
+ * Whether a place still holds a value: its node is alive and in use, and the member is still that value.
+ * @param {[WeakRef<object>, string|symbol]} place - The node and key.
+ * @param {object} value - The value.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function placeHolds(place, value) {
+	const wrapper = WeakRefMethods.deref(place[0]);
+	if (wrapper === undefined || wrapper.____slothletInternal.invalid) return false;
+	return Reflect.getOwnPropertyDescriptor(wrapper, place[1])?.value === value;
+}
+
+/**
+ * Record that `wrapper` holds `value` as it is under `key`.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} key - The member.
+ * @param {object} value - The value.
+ * @returns {void}
+ * @private
+ */
+function recordHeldValue(wrapper, key, value) {
+	let values = WeakMapMethods.get(HELD_VALUES, wrapper.____slothlet);
+	if (values === undefined) {
+		values = new WeakMap();
+		WeakMapMethods.set(HELD_VALUES, wrapper.____slothlet, values);
+	}
+	// Places that let the value go are dropped here; the new one is not on the node yet.
+	const places = filterList(WeakMapMethods.get(values, value) ?? [], (place) => placeHolds(place, value));
+	listPush(places, [new WeakRef(wrapper), key]);
+	WeakMapMethods.set(values, value, places);
+}
+
+/**
+ * Whether the api of `instance` holds `value` as it is, at this moment: a value replaced or removed is no longer held.
+ * @param {object} instance - The instance.
+ * @param {object} value - The value.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function apiHoldsValue(instance, value) {
+	const values = WeakMapMethods.get(HELD_VALUES, instance);
+	const places = values === undefined ? undefined : WeakMapMethods.get(values, value);
+	if (places === undefined) return false;
+	for (let index = 0; index < places.length; index++) if (placeHolds(places[index], value)) return true;
+	return false;
+}
+setHeldCheck(apiHoldsValue);
 
 /**
  * Record that `wrapper` fronts the module's own object `object` (#746): the members the object has held since
@@ -2111,6 +2170,7 @@ export function NodesLayer(Base) {
 					objectOf: moduleObjectOf,
 					objectFor: moduleObjectFor,
 					recordCycleNode: recordObjectCycleNode,
+					recordHeldValue,
 					objectKeys: moduleObjectKeys,
 					key: moduleKey,
 					releaseModuleObjectNodes,

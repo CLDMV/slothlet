@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-27T15:48:16-08:00 (1798415296)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -95,6 +95,7 @@ let trustedRootOwn,
 	RECONSTRUCTED_FROM,
 	moduleObjectFor,
 	recordObjectCycleNode,
+	recordHeldValue,
 	releaseModuleObjectNodes,
 	releaseReplacedSubtree,
 	registerModuleObject,
@@ -926,6 +927,7 @@ export function MaterializeLayer(Base) {
 					makerOf = methods.nodes.makerOf;
 					moduleObjectFor = methods.module.objectFor;
 					recordObjectCycleNode = methods.module.recordCycleNode;
+					recordHeldValue = methods.module.recordHeldValue;
 					releaseModuleObjectNodes = methods.module.releaseModuleObjectNodes;
 					releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
 					registerModuleObject = methods.module.registerModuleObject;
@@ -3608,6 +3610,7 @@ export function MaterializeLayer(Base) {
 				// (self access, permission gating, hooks) same as any other mounted object, not stay
 				// raw/opaque. The cycle guard is what makes this safe now, not type-based exclusion.
 				if (dataKind(value) !== null || isErrorValue(value)) {
+					recordHeldValue(this, key, value);
 					return null;
 				}
 

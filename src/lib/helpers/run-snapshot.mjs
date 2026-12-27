@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:05:00-08:00 (1797041100)
+ *	@Last modified time: 2026-12-27T15:48:16-08:00 (1798415296)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -85,7 +85,9 @@ import {
 	Uint8Array,
 	Uint8ClampedArray,
 	WeakMap,
-	WeakMapMethods
+	WeakMapMethods,
+	WeakRef,
+	WeakRefMethods
 } from "#helpers/intrinsics";
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { ownDerive, ownReaction } from "#helpers/promise-context";
@@ -141,6 +143,13 @@ class Domain {
 		 * versions: a version goes with the object it is a version of.
 		 */
 		this.readers = new Map();
+		/**
+		 * Object → where the host first had it from: true when it handed it to a call itself, false when a call had
+		 * returned it to the host (see {@link noteHostCall}).
+		 */
+		this.firstSeen = new WeakMap();
+		/** The instance object the domain is of, held weakly; null for a run's snapshot. @type {WeakRef<object>|null} */
+		this.owner = null;
 	}
 }
 
@@ -161,6 +170,7 @@ export function instanceDomain(owner) {
 	let domain = WeakMapMethods.get(INSTANCE_DOMAINS, owner);
 	if (domain === undefined) {
 		domain = new Domain();
+		domain.owner = new WeakRef(owner);
 		WeakMapMethods.set(INSTANCE_DOMAINS, owner, domain);
 	}
 	return domain;
@@ -187,6 +197,29 @@ let isProxy = () => false;
 
 /** Whether {@link setProxyCheck} has run. @type {boolean} */
 let proxyCheckSet = false;
+
+/**
+ * Tells whether the api of an instance holds an object (set by the handlers that make nodes).
+ * @type {function(object, object): boolean}
+ * @private
+ */
+let apiHolds = () => false;
+
+/** Whether {@link setHeldCheck} has run. @type {boolean} */
+let heldCheckSet = false;
+
+/**
+ * Set how an object the api holds is told apart (see {@link apiHolds}).
+ * @param {function(object, object): boolean} check - The check.
+ * @returns {void}
+ * @internal
+ */
+export function setHeldCheck(check) {
+	// Set once, by the node layer as it loads: a second set is refused, as for setProxyCheck.
+	if (heldCheckSet) throw ownBindingsRefusal("lib/helpers/run-snapshot", import.meta.url);
+	heldCheckSet = true;
+	apiHolds = check;
+}
 
 /**
  * Set how a Proxy is told apart (see {@link isProxy}).
@@ -1518,6 +1551,29 @@ export function ownCopy(snap, raw) {
 }
 
 /**
+ * For a call the host makes, note where the host has its objects from: an argument slothlet has not seen before is the
+ * host's own, and what the call returns is the api's. Both context managers enter a leaf's call through this.
+ * @param {object|null} owner - The instance object when the host is the caller, or null.
+ * @param {ArrayLike<*>} args - The call's arguments.
+ * @param {function(*): *} handOut - What the caller is handed for the call's result (of an async call, what it settles with).
+ * @returns {function(*): *} `handOut`, noting the result first when the host is the caller.
+ * @internal
+ */
+export function noteHostCall(owner, args, handOut) {
+	if (owner === null) return handOut;
+	const domain = instanceDomain(owner);
+	const note = (value, handedIn) => {
+		if (value !== null && typeof value === "object" && !isProxy(value) && !WeakMapMethods.has(domain.firstSeen, value))
+			WeakMapMethods.set(domain.firstSeen, value, handedIn);
+	};
+	for (let index = 0; index < args.length; index++) note(args[index], true);
+	return (value) => {
+		note(value, false);
+		return handOut(value);
+	};
+}
+
+/**
  * Note the objects the run's code hands a call as themselves (its arguments): what the call keeps or returns of them is
  * handed back to the run as itself (see {@link handOutRaw}), as plain JavaScript hands back what it was given.
  * @param {RunSnapshot|null} snap - The run.
@@ -1534,30 +1590,39 @@ export function noteHandedIn(snap, args) {
 }
 
 /**
- * Whether the run, or a run it was opened in, handed `value` to a call as itself (see {@link noteHandedIn}).
+ * Whether the run is handed `value` as itself: the run, or a run it was opened in, handed it to a call (see
+ * {@link noteHandedIn}), or a call returns it and it is the host's own variable (see {@link noteHostCall}). A member
+ * read out of a container is not asked the second question. An object the api holds as it is stays one of its values.
  * @param {RunSnapshot} snap - The run.
  * @param {object} value - The object.
- * @returns {boolean} True when it did.
+ * @param {boolean} returned - True when it is what a call itself returned.
+ * @returns {boolean} True when it is.
  * @private
  */
-function handedInBy(snap, value) {
-	for (let run = snap; run !== null; run = run.parent) if (WeakMapMethods.has(run.handedIn, value)) return true;
-	return false;
+function handedInBy(snap, value, returned) {
+	const domain = snap.instance;
+	let own = returned && WeakMapMethods.get(domain.firstSeen, value) === true;
+	for (let run = snap; !own && run !== null; run = run.parent) own = WeakMapMethods.has(run.handedIn, value);
+	if (!own) return false;
+	const owner = WeakRefMethods.deref(domain.owner);
+	return owner === undefined || !apiHolds(owner, value);
 }
 
 /**
- * What a run hands out for a raw value it read (not a node of the tree): a shared live object as itself, a built-in as
- * the run's own copy of it, any other object as the run's view of it, read as of the run's start.
+ * What a run hands out for a raw value it read (not a node of the tree): an object it holds as itself (see
+ * {@link handedInBy}), a shared live object as itself, a built-in as the run's own copy of it, any other
+ * object as the run's view of it, read as of the run's start.
  * @param {RunSnapshot|null} snap - The run.
  * @param {*} value - The value.
+ * @param {boolean} [returned=false] - True when the value is what a call itself returned.
  * @returns {*} What the run is handed.
  * @internal
  */
-export function handOutRaw(snap, value) {
+export function handOutRaw(snap, value, returned = false) {
 	if (snap === null || snap.closed || value === null || typeof value !== "object") return value;
-	// An object the run's code handed a call is the run's as itself: a call that keeps or returns it hands it back as it
-	// was given (`echo(x) === x`, `box(x).x === x`), as plain JavaScript does.
-	if (handedInBy(snap, value)) return value;
+	// What a call was handed comes back as it was given (`echo(x) === x`, `box(x).x === x`), as plain JavaScript hands
+	// it back, and the host's own variable is one live object, the host's and every run's alike (#1368).
+	if (handedInBy(snap, value, returned)) return value;
 	const known = WeakMapMethods.get(RAW_VIEWS, value);
 	if (known !== undefined) {
 		if (known.snap === snap) return value;
