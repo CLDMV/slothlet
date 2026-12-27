@@ -4272,6 +4272,15 @@ function isArrayIndexKey(prop) {
 const RUN_OF_VIEW = new WeakMap();
 
 /**
+ * The path each view a run's `self` hands out was made at, as the run's key store spells it: where the view reads the
+ * node it stands for. A view of a run above handed out at a key of another path tells a reference the run above holds
+ * there (see the view's `handOut`).
+ * @type {WeakMap<object, string>}
+ * @private
+ */
+const VIEW_PATH_OF = new WeakMap();
+
+/**
  * The `toJSON` functions a run's view hands out for itself (#1367): a view's own answer read through another view is told
  * from the node's framework serializer by being in here.
  * @type {WeakSet<Function>}
@@ -5082,16 +5091,26 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	/**
 	 * The run's view of a node at the node's own path (#1567, #1577, #1580): what a key the run stored a reference to the
 	 * node under reads, so a change made through the key is judged at the node's path, whatever key holds the node and
-	 * whatever the run put at its path since, as outside a run. Undefined when the node has no path of its own: a view at
-	 * the key reads it through.
+	 * whatever the run put at its path since, as outside a run. A run opened in another reads the node stacked on the view
+	 * of it the run above keeps: the view the run's own read of the node handed out, which reads through the run above's
+	 * view of it, and that run's through the one above it, up to the run with no run above it, which reads through the
+	 * node itself, at its path. So the key and the path read the same layers, and what an outer run wrote, defined or
+	 * deleted through the node reads as it does through the path (#2241, #2242) — with no path read to find the view, so
+	 * what the path holds since does not matter and an accessor on it runs as a read of the path runs. Undefined when the
+	 * node has no path of its own, or the run read it as no view: a view at the key reads it through.
 	 * @param {object|Function} node - The node.
 	 * @param {boolean} isHost - Whether the host reads through the views (see {@link viewAt}).
 	 * @returns {object|Function|undefined} The view.
 	 */
 	const referenceView = (node, isHost) => {
 		const path = referencePathOf(node);
-		return path === undefined ? undefined : viewAt(splitText(path, "."), node, false, isHost);
+		if (path === undefined) return undefined;
+		// A node the run made itself is held by no run above: the run's own view of it is the one every way to it reads.
+		if (WeakSetMethods.has(run.local, node)) return viewAt(splitText(path, "."), node, true, isHost);
+		const above = run.parent === null || run.parent === undefined ? node : (run.parent.nodeView(node) ?? node);
+		return viewAt(splitText(path, "."), above, false, isHost);
 	};
+	run.nodeView = (node) => referenceView(node, false);
 	/**
 	 * The view that closed the node at a path in the run, when the run closed that node there: every view of the node
 	 * reads it closed as that view holds it (a run opened in this one, as of its own start). A node the run put at the
@@ -6056,16 +6075,26 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				(snap !== null && !childLocal && isLazyStandIn(unwrapSelfView(value)))
 			) {
 				// A node of the instance, or a view of one, that an object of the run's own holds is a reference to the node, as
-				// the run stored it there (#1577, #1580): the run's view of the node at its own path, never one the run holds. A
-				// node the run made itself (a value it wrote at the root, taken in as a node) stays the run's own.
-				if (childLocal && !WeakSetMethods.has(run.local, value)) {
-					// The node an object of the run's own made of what it holds stands at the key's own path, where the instance
-					// holds none: it is the run's own, whose changes are made on it.
-					const at = ArrayMethods.join(concatLists(parts, [String(prop)]), ".");
-					const wrapper = nodeWrapperOf(unwrapSelfView(value));
-					const ownNode = wrapper?.____slothletInternal?.apiPath === at && instanceNodeAt(slothlet, at) !== wrapper;
-					const node = ownNode ? undefined : referenceNodeOf(value);
-					if (node !== undefined) return referenceView(node, host) ?? viewAt(concatLists(parts, [prop]), node, false, host);
+				// the run stored it there (#1577, #1580): the run's view of the node at its own path, never one the run holds. So
+				// is a view of a run above the key holds when the run above made it at another path: the run above holds a
+				// reference there, and the key reads the node at the node's own path, so what this run wrote at the node's path
+				// reads through the key (#2242). A node the run made itself (a value it wrote at the root, taken in as a node)
+				// stays the run's own: the node an object of the run's own made of what it holds stands at the key's own path,
+				// where the instance holds none, and it is handed out as itself. An alias of the instance itself (the api holds
+				// one node at two paths) keeps the path it was read at: the view was made at this key's path.
+				const onKey = concatLists(parts, [String(prop)]);
+				const at = ArrayMethods.join(onKey, ".");
+				const wrapper = nodeWrapperOf(unwrapSelfView(value));
+				const ownNode = wrapper?.____slothletInternal?.apiPath === at && instanceNodeAt(slothlet, at) !== wrapper;
+				const referenceHeld =
+					!ownNode &&
+					((childLocal && !WeakSetMethods.has(run.local, value)) ||
+						(WeakMapMethods.has(RUN_OF_VIEW, value) &&
+							WeakMapMethods.get(RUN_OF_VIEW, value) !== run &&
+							WeakMapMethods.get(VIEW_PATH_OF, value) !== keyOf(onKey)));
+				if (referenceHeld) {
+					const node = referenceNodeOf(value);
+					if (node !== undefined) return referenceView(node, host) ?? viewAt(onKey, node, false, host);
 				}
 				// A member that is the node itself, or a node above it, answers the view the reader came through (#1304).
 				const onPath = viewOnPath(parts, value, host);
@@ -8738,6 +8767,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		WeakSetMethods.add(VIEW_SERIALIZERS, viewToJSON);
 		WeakMapMethods.set(RUN_VIEW_REALS, view, real);
 		WeakMapMethods.set(RUN_OF_VIEW, view, run);
+		WeakMapMethods.set(VIEW_PATH_OF, view, key);
 		WeakMapMethods.set(RUN_VIEW_NODE_CHANGES, view, (op, prototype, sink) => (forked() ? false : nodeChange(op, prototype, sink)));
 		registerRunView(view, real);
 		WeakMapMethods.set(VIEW_RECORDERS, view, (op, prop, payload) => makeChange(op, prop, payload, true));
