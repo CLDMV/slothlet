@@ -1074,4 +1074,91 @@ describe("reads through the way round beside rules that answer alike at both pat
 			await api?.shutdown?.();
 		}
 	});
+
+	it.each(["**.n#:read", "**.n#.**:read"])("finishes the first read beneath the way round with 150 rules %s", async (form) => {
+		// Another caller's rules, so none refuses the reader anything. The bound is far above what the read takes and far
+		// below what it takes when every rule is stepped again for every name walked from every state.
+		const deny = (target) => ({ caller: "nobody.**", target, effect: "deny" });
+		const rules = [deny("things.b.small.self.f3:read"), ...Array.from({ length: 150 }, (_, i) => deny(form.replace("#", i)))];
+		const api = await slothlet({
+			base: resolve("api_tests/api_test_2180_way_round_rules/api"),
+			mode: "eager",
+			runtime: "async",
+			silent: true,
+			permissions: { mode: "on", policy: "allow", rules }
+		});
+		try {
+			await api.things;
+			await api.reader;
+			const from = performance.now();
+			expect(await api.reader.read()).toBe(1);
+			expect(performance.now() - from).toBeLessThan(2000);
+		} finally {
+			await api?.shutdown?.();
+		}
+	});
+});
+
+describe.each(MODES)("a ring and a frozen object read through the way round ($mode, $runtime)", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.shutdown?.();
+		api = null;
+	});
+
+	/**
+	 * Boot the rules fixture with its folders loaded.
+	 * @param {object[]} rules - The rules.
+	 * @param {string} [policy="allow"] - The policy.
+	 * @returns {Promise<void>} Resolves once booted.
+	 */
+	async function start(rules, policy = "allow") {
+		api = await slothlet({
+			base: resolve("api_tests/api_test_2180_way_round_rules/api"),
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy, rules }
+		});
+		await api.things;
+		await api.things.b;
+		await api.reader;
+	}
+
+	const deny = (target, caller = "reader.**") => ({ caller, target: `things.b.${target}`, effect: "deny" });
+
+	it.each(["b.small.self", "b.looped.self", "b.listed.list.0"])(
+		"throws the circular TypeError for the JSON of the ring at %s",
+		async (path) => {
+			const ring = path.slice("b.".length);
+			await start([deny(`${ring}.f0:read`)]);
+			expect(await api.reader.json(path)).toBe("TypeError");
+		}
+	);
+
+	it("builds the ring `toJSON` answers as a ring, with what is refused left out", async () => {
+		await start([deny("looped.self.f0:read")]);
+		expect(await api.reader.built("b.looped.self")).toEqual({ keys: "f1,self,list", ring: true });
+	});
+
+	it("keeps the object itself for a reader no rule names, under a deny policy and rules of another caller", async () => {
+		const others = Array.from({ length: 16 }, (_, i) => ({ caller: "nobody.**", target: `**.n${i}.**:read`, effect: "deny" }));
+		await start(
+			[
+				{ caller: "**", target: "**:call", effect: "allow" },
+				{ caller: "reader.**", target: "things.**:read", effect: "allow" },
+				deny("small.self.f3:read", "nobody.**"),
+				...others
+			],
+			"deny"
+		);
+		expect(await api.reader.same("b.small.self", "b.small")).toBe(true);
+	});
+
+	it("refuses a member of a frozen object with a refused name deep beneath it", async () => {
+		await start([deny("fz.self.child.kid.secret:read")]);
+		expect(await api.reader.get("b.fz.self.child.kid.secret")).toBe(D);
+		expect(await api.reader.get("b.fz.child.kid.secret")).toBe("s");
+	});
 });

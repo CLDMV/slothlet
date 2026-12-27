@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-26T02:46:21-08:00 (1798281981)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1425,6 +1425,14 @@ const WAY_ROUNDS = new WeakMap();
 let anyWayRound = false;
 
 /**
+ * The walks of way-round serializers now running ({@link wayRoundNode}): what each has built so far, per way round, and
+ * the results it has still to fill.
+ * @type {WeakSet<{built: Map<object, object>, pending: Array<function(): void>}>}
+ * @private
+ */
+const WAY_ROUND_WALKS = new WeakSet();
+
+/**
  * The way-round node a value is, or a view of one stands over.
  * @param {*} value - A node or a view.
  * @returns {object|null} Its record, or null.
@@ -1793,8 +1801,24 @@ function wayRoundNode(reached, walked) {
 					(given, way) => node.___redactToJSONResult(given, way.path, readers, kept),
 					WeakMapMethods.get(SERIALIZERS, own)(readers, through, kept, args)
 				);
+			// A JSON reader calls this with the member's key alone, which starts a walk. The walk calls the ways round its
+			// result holds with itself, so a way round met again answers the result already built for it: an object that holds
+			// itself then holds itself in the result, and the reader's JSON throws the circular `TypeError` plain JS throws.
+			// A way round met inside the walk only joins it, and is filled once what was being filled is done, so the stack
+			// stays as deep however deep the members go.
+			const inside = WeakSetMethods.has(WAY_ROUND_WALKS, args[2]);
+			const walk = inside ? args[2] : { __proto__: null, built: new Map(), pending: [] };
+			WeakSetMethods.add(WAY_ROUND_WALKS, walk);
+			const known = MapMethods.get(walk.built, record);
+			if (known !== undefined) return known;
 			const from = through ?? record.view;
 			const out = Arrays.isArray(from) ? [] : {};
+			MapMethods.set(walk.built, record, out);
+			listPush(walk.pending, () => fill(from, out, walk));
+			if (!inside) for (let i = 0; i < walk.pending.length; i++) walk.pending[i]();
+			return out;
+		};
+		const fill = (from, out, walk) => {
 			for (let i = 0, keys = Reflect.ownKeys(from); i < keys.length; i++) {
 				let value;
 				try {
@@ -1806,9 +1830,13 @@ function wayRoundNode(reached, walked) {
 				}
 				// A function has no JSON, and a function node would give one.
 				if (typeof value === "function") value = undefined;
+				// A way round the framework serializes is built by this walk; a module's own `toJSON` is left to the
+				// reader's JSON.
+				const way = value === null || typeof value !== "object" ? null : wayRoundOf(value);
+				if (way !== null && WeakSetMethods.has(FRAMEWORK_SERIALIZERS, Reflect.get(way.proxy, "toJSON")))
+					value = FunctionMethods.call(value.toJSON, value, keys[i], out, walk);
 				Objects.defineProperty(out, keys[i], { __proto__: null, value, writable: true, enumerable: true, configurable: true });
 			}
-			return out;
 		};
 		const toJSON = (...args) => serialize([undefined], null, null, args);
 		WeakMapMethods.set(SERIALIZERS, toJSON, serialize);
