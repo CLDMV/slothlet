@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:59:28-08:00 (1798084768)
+ *	@Last modified time: 2026-12-27T09:33:11-08:00 (1798392791)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4572,6 +4572,8 @@ class Slothlet {
 	 */
 	async #replayOperation(operation) {
 		if (operation.type === "add") {
+			// Where the add took a member code had written or deleted, the rebuild's member is off before it runs (#1733).
+			await this.handlers.apiManager.takeOffForReplay(operation.emptyAt);
 			await this.handlers.apiManager.addApiComponent({
 				apiPath: operation.apiPath,
 				folderPath: operation.folderPath,
