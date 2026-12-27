@@ -941,7 +941,14 @@ export function MaterializeLayer(Base) {
 	return Base.layer(
 		class Materialize extends Base {
 			static {
-				Base.define("materialize", { defineAdoptedAccessor, adoptAccessor, adoptArrayIntegrity, syncArrayIntegrity, checkpointLoaded });
+				Base.define("materialize", {
+					defineAdoptedAccessor,
+					adoptAccessor,
+					adoptArrayIntegrity,
+					syncArrayIntegrity,
+					checkpointLoaded,
+					repointTree
+				});
 				Base.define("impl", { toAdopt: implToAdopt });
 				Base.linkLayer(this, (methods, registered) => {
 					noteInstanceSource = methods.rules.noteInstanceSource;

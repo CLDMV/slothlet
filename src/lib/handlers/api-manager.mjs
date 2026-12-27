@@ -125,6 +125,7 @@ const {
 	isTerminalData,
 	releaseModuleMakers,
 	releaseReplacedSubtree,
+	repointTree,
 	subtreeChildUnder,
 	dropLeafFileRefsSubtree,
 	pruneDeadLeafRefs,
@@ -3998,6 +3999,15 @@ export class ApiManager extends ComponentBase {
 			// Nor is a node another module's function or value is put back on by this removal or a later one (#2196).
 			const path = ArrayMethods.join(copyList(parts, 0, i + 1), ".");
 			if (fromApiRoot && this.slothlet.handlers.ownership?.holdsCovered(path, resolveWrapper(value))) break;
+			// Nor is one that stands by a value of its own, an array or `null` say: it holds that again once it is emptied.
+			const standing = fromApiRoot ? (this.slothlet.handlers.ownership?.standingAt(path) ?? null) : null;
+			if (standing !== null && standing.content !== undefined && this.#formOf(standing.content) !== "plain") {
+				const node = resolveWrapper(value);
+				const holder = resolveWrapper(parent);
+				if (node !== null && holder !== null && this.#needsNewMember(node, path, standing))
+					this.#holdMember(copyList(parts, 0, i + 1), this.#newMember(holder, key, node, path, standing));
+				break;
+			}
 			// A callable node is a leaf value a module composed, not a container: a function another module's
 			// folder merged under holds those members until that module's removal takes them, and emptied of
 			// them it is still the creating module's function (#596) — pruning it as an "empty" ancestor would
@@ -6177,16 +6187,121 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * The form of a value, which a node holding it has from its creation: a function, an array, a plain object, an object
+	 * of another class, `null` or a primitive.
+	 * @param {*} value - The value.
+	 * @returns {"function"|"array"|"plain"|"instance"|"null"|"primitive"} The form.
+	 * @private
+	 */
+	#formOf(value) {
+		if (value === null) return "null";
+		if (typeof value === "function") return "function";
+		if (typeof value !== "object") return "primitive";
+		if (Arrays.isArray(value)) return "array";
+		return this.#isPlainObject(value) ? "plain" : "instance";
+	}
+
+	/**
+	 * Whether the node `live` cannot hold what stands at its path (#2196): its proxy was made for another form of value,
+	 * so the holder needs another member there.
+	 * @param {object} live - The live (raw) wrapper.
+	 * @param {string} apiPath - Its api path.
+	 * @param {{content: *, call: *}} standing - Ownership's answer for the path.
+	 * @returns {boolean} True when the member has to be another one.
+	 * @private
+	 *
+	 * @description
+	 * A plain node takes a function on, and a namespace other modules have members in keeps its node whatever its own
+	 * content is: the node is what holds them. An object made to stay alone under `null` or a primitive stays for them too.
+	 */
+	#needsNewMember(live, apiPath, standing) {
+		if (standing.content === undefined && standing.call === undefined) return false;
+		if (live.____slothletInternal.mode === "lazy" && !live.____slothletInternal.state.materialized) return false;
+		const node = standing.node ?? null;
+		if (node !== null && node.____slothletInternal.mode === "lazy" && !node.____slothletInternal.state.materialized) return false;
+		const want = standing.call !== undefined ? "function" : this.#formOf(standing.content);
+		const have = Arrays.isArray(live.____slothletInternal.proxy) ? "array" : this.#formOf(live.____slothletInternal.impl);
+		// No node holds `null` as itself: one reading `null` is a container left for other modules' members.
+		if ((want === have && want !== "null") || (want === "function" && have === "plain")) return false;
+		if (want === "array") return true;
+		const prefix = `${apiPath}.`;
+		const holdsOthers = ArrayMethods.some(
+			Objects.keys(live),
+			(key) => !isFrameworkReservedKey(key) && Boolean(this.slothlet.handlers.ownership.getCurrentOwner(`${prefix}${key}`))
+		);
+		return !holdsOthers;
+	}
+
+	/**
+	 * Make the member that takes the place of `live` in `holder`, holding what stands at the path (#2196). The members
+	 * other modules have below it move onto it, what was written on `live` at runtime goes with them, and a reference held
+	 * to `live` follows the new member.
+	 * @param {object} holder - The raw wrapper holding the member.
+	 * @param {string} key - The member.
+	 * @param {object} live - The raw wrapper there now.
+	 * @param {string} apiPath - The member's api path.
+	 * @param {{moduleID: string, node: (object|null), content: *, call: *, filePath: (string|null)}} standing - Ownership's answer.
+	 * @returns {*} What the holder is to hold at `key`; the caller places it.
+	 * @private
+	 */
+	#newMember(holder, key, live, apiPath, standing) {
+		let content = standing.call ?? standing.content;
+		if (standing.call === undefined && standing.node !== null)
+			content = unifiedWrapperOwn.UnifiedWrapper._implBehindProxy(standing.node.____slothletInternal.proxy ?? standing.node);
+		const owner = holder.____slothletInternal.adoptOwner;
+		holder.____slothletInternal.adoptOwner = standing.moduleID;
+		let made;
+		try {
+			made = holder.___createChildWrapper(key, content, null, holder.____slothletInternal.deferChildAdopt);
+		} finally {
+			holder.____slothletInternal.adoptOwner = owner;
+		}
+		const fresh = resolveWrapper(made);
+		live.___retireChanges();
+		if (fresh === null) {
+			// `null`, a primitive or a built-in object is the member itself, and the node it replaces is gone.
+			this.#retireNode(live);
+			return made ?? content;
+		}
+		if (standing.filePath !== null) fresh.____slothletInternal.filePath = standing.filePath;
+		if (standing.node !== null) fresh.____slothletInternal.sourceFolder = standing.node.____slothletInternal.sourceFolder;
+		const ownership = this.slothlet.handlers.ownership;
+		// An array answers its members from its array, so they are defined through the node; any other node holds its own.
+		const target = Arrays.isArray(made) ? made : fresh;
+		frameworkWrite(fresh, () => {
+			for (let ofIndex = 0, ofList = Objects.keys(live); ofIndex < ofList.length; ofIndex++) {
+				const child = ofList[ofIndex];
+				if (isFrameworkReservedKey(child) || !ownership.getCurrentOwner(`${apiPath}.${child}`)) continue;
+				Reflect.defineProperty(target, child, Objects.getOwnPropertyDescriptor(live, child));
+			}
+		});
+		const writes = live.___runtimeWrites();
+		if (target === fresh) fresh.___keepRuntimeWrites(writes);
+		else if (writes !== null) {
+			for (
+				let i = 0, entries = concatLists(mapEntriesToArray(writes.own), mapEntriesToArray(writes.changed ?? new Map()));
+				i < entries.length;
+				i++
+			)
+				if (entries[i][1] !== null) Reflect.defineProperty(made, entries[i][0], entries[i][1]);
+		}
+		repointTree(live, made);
+		return made;
+	}
+
+	/**
 	 * Make the live node at `apiPath` stand on what the ownership answer names (#2196): its content, its function or
 	 * none, and the members the surviving modules hold there. Every remove, revert and reload ends here.
 	 * @param {object} live - The live (raw) wrapper.
 	 * @param {string} apiPath - Its api path.
 	 * @param {{restored: Set<object>, removedPaths: Set<string>}} context - See `#restoreInto`.
 	 * @param {object[]} [sources] - The surviving contributions whose members are laid out; read from ownership when omitted.
-	 * @returns {Promise<void>}
+	 * @param {object|null} [holder] - The raw wrapper laying its members out, which places the answer itself; omitted, the
+	 *   member is placed here when it has to be another one.
+	 * @returns {Promise<*>} The member the path is to hold.
 	 * @private
 	 */
-	async #standOn(live, apiPath, context, sources = this.#survivingContributions(apiPath, live)) {
+	async #standOn(live, apiPath, context, sources = this.#survivingContributions(apiPath, live), holder = null) {
 		const ownership = this.slothlet.handlers.ownership;
 		// Loaded first: a lazy contribution not read yet holds no content to stand on.
 		for (
@@ -6199,12 +6314,47 @@ export class ApiManager extends ComponentBase {
 				await wrapper.___materialize();
 			}
 		}
+		const own = live.____slothletInternal.proxy ?? live;
 		const standing = ownership.standingAt(apiPath);
-		if (standing === null) return;
+		if (standing === null) return own;
+		if (this.#needsNewMember(live, apiPath, standing)) {
+			const { parts } = this.normalizeApiPath(apiPath);
+			const key = parts[parts.length - 1];
+			const parent = holder ?? resolveWrapper(this.#memberAtPath(this.slothlet.api, copyList(parts, 0, -1)));
+			// A member at the top of the api has no node holding it, and keeps the one it has.
+			if (parent !== null) {
+				const member = this.#newMember(parent, key, live, apiPath, standing);
+				const fresh = resolveWrapper(member);
+				if (fresh !== null) SetMethods.add(context.restored, fresh);
+				if (holder === null) this.#holdMember(parts, member);
+				return member;
+			}
+		}
 		// Nothing to set and nothing to lay out where the node is the live entry's own and it stands alone.
 		if (sources.length > 0 || standing.node !== live) await this.#restoreInto(live, sources, apiPath, context, standing);
 		else SetMethods.add(context.restored, live);
 		this.#answerWith(live, apiPath, standing);
+		// Its proxy now: taking a function swaps it.
+		return live.____slothletInternal.proxy ?? live;
+	}
+
+	/**
+	 * Place a member on the node holding its path, in both trees.
+	 * @param {string[]} parts - The member's path segments.
+	 * @param {*} member - What the path is to hold.
+	 * @returns {void}
+	 * @private
+	 */
+	#holdMember(parts, member) {
+		const key = parts[parts.length - 1];
+		for (let i = 0, trees = [this.slothlet.api, this.slothlet.boundApi]; i < trees.length; i++) {
+			const holder = resolveWrapper(this.#memberAtPath(trees[i], copyList(parts, 0, -1)));
+			if (holder === null) continue;
+			this.#beforeRootChange(holder);
+			frameworkWrite(holder, () =>
+				Objects.defineProperty(holder, key, { __proto__: null, value: member, writable: false, enumerable: true, configurable: true })
+			);
+		}
 	}
 
 	/**
@@ -6310,6 +6460,7 @@ export class ApiManager extends ComponentBase {
 				]);
 				continue;
 			}
+			const childPath = `${apiPath}.${key}`;
 			const childSources = [];
 			for (let i = 0; i < values.length; i++) {
 				const raw = resolveWrapper(values[i]);
@@ -6318,11 +6469,13 @@ export class ApiManager extends ComponentBase {
 			// The member's own record says which of them is live there, not the order the namespace's sources came in.
 			const placedLast = this.#survivingContributions(`${apiPath}.${key}`, liveChildRaw);
 			ArrayMethods.sort(childSources, (one, other) => ArrayMethods.indexOf(placedLast, one) - ArrayMethods.indexOf(placedLast, other));
-			if (childSources.length > 0 && !SetMethods.has(context.restored, liveChildRaw)) {
-				await this.#standOn(liveChildRaw, `${apiPath}.${key}`, context, childSources);
+			let held = liveChildRaw.____slothletInternal.proxy ?? liveChild;
+			if (!SetMethods.has(context.restored, liveChildRaw)) {
+				const answer = ownership.standingAt(childPath);
+				if (childSources.length > 0 || (answer !== null && this.#needsNewMember(liveChildRaw, childPath, answer)))
+					held = await this.#standOn(liveChildRaw, childPath, context, childSources, live);
 			}
-			// Its proxy now: taking a function swaps it.
-			listPush(layout, [key, readOnly(liveChildRaw.____slothletInternal.proxy ?? liveChild)]);
+			listPush(layout, [key, readOnly(held)]);
 		}
 		// Any other live child is kept unless ownership records it as the removed module's and no surviving
 		// module owns it; hand-set values go last, in their own order, with their own descriptors.
