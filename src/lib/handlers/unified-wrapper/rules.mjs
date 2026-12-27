@@ -3079,7 +3079,8 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 					// A node whose path the reader's tree no longer holds after a removal (no restart since) is a removed node: a
 					// call on it throws the engine's TypeError and its data reads undefined (#1302). That is a node a reload
 					// re-pointed, or one a run removed from its own tree. The answer is this reader's alone, taken from an empty
-					// stand-in: nothing is stored on the node, which other readers may still find at its path.
+					// stand-in: nothing is stored on the node, which other readers may still find at its path. The stand-in is of the
+					// node's kind, since an array's `length` is always a number.
 					const internal = wrapper.____slothletInternal;
 					const epoch = wrapper.____slothlet._liveEpoch ?? 0;
 					if (
@@ -3089,7 +3090,7 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 							: internal.epoch === epoch && wrapper.____slothlet.handlers?.apiManager?.removedSince(internal.apiPath, 0) === true)
 					)
 						throw error;
-					return forward({}, a, b, c, nameOf ?? d);
+					return forward(Arrays.isArray(a) ? [] : {}, a, b, c, nameOf ?? d);
 				}
 				if (reads && live === undefined) live = restartMissingChain(wrapper, propChain);
 				// A re-pointed node the reader's tree holds at its own path is that tree's node: the walk landing back on
