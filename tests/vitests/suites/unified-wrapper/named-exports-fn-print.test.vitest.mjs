@@ -127,6 +127,9 @@ function memberLine(print, member) {
 				.replace(/<ref \*\d+>/g, "<ref *>");
 }
 
+/** What plain JS prints for the bound form a composed function member's read hands back: a Proxy over the member. The print is the engine's own rendering of a Proxy over a function named as the fixture's member is, so the expected value is computed from the twin, never pinned to one Node version's rendering of it. */
+const boundFormPrint = util.inspect(new Proxy(function shadow() {}, {}));
+
 /** The module's own function behind a composed node's member, read off the value the layer is over. */
 function moduleOwnMember(api, member) {
 	const impl = resolveWrapper(api.ns).____slothletInternal.impl;
@@ -444,7 +447,7 @@ describe.each(MODE_CONFIGS)("a deny on the member pins what the print shows (#21
 		const twin = makeTwin();
 		const out = await api.other.probe();
 		expect(memberLine(out.node, "fn"), `other fn line (${label})`).toBe(memberLine(util.inspect(twin), "fn"));
-		expect(out.member, `other member print (${label})`).toBe("Proxy([Function: shadow])");
+		expect(out.member, `other member print (${label})`).toBe(boundFormPrint);
 		expect(out.call, `other call (${label})`).toBe(1);
 		expect(memberLine(util.inspect(api.ns), "fn"), `host fn line (${label})`).toBe(memberLine(util.inspect(makeTwin()), "fn"));
 	});
@@ -480,7 +483,7 @@ describe.each(MODE_CONFIGS)(
 				const twin = makeTwin();
 				const out = await api.other.probe();
 				expect(memberLine(out.node, "fn"), `other fn line (${label} ${suffix})`).toBe(memberLine(util.inspect(twin), "fn"));
-				expect(out.member, `other member print (${label} ${suffix})`).toBe("Proxy([Function: shadow])");
+				expect(out.member, `other member print (${label} ${suffix})`).toBe(boundFormPrint);
 				expect(out.call, `other call (${label} ${suffix})`).toBe(1);
 				await api.shutdown();
 				api = null;
@@ -515,7 +518,7 @@ describe.each(MODE_CONFIGS)("a deny on the node's read pins what the print shows
 		const twin = makeTwin();
 		const out = await api.other.probe();
 		expect(memberLine(out.node, "fn"), `other fn line (${label})`).toBe(memberLine(util.inspect(twin), "fn"));
-		expect(out.member, `other member print (${label})`).toBe("Proxy([Function: shadow])");
+		expect(out.member, `other member print (${label})`).toBe(boundFormPrint);
 		expect(out.call, `other call (${label})`).toBe(1);
 	});
 });
