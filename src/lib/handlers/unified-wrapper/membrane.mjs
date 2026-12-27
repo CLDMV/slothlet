@@ -138,6 +138,8 @@ let runtime_unwrapClassInstance,
 	readGateFor,
 	dataKind,
 	nodeWrapperOf,
+	nodeAtPath,
+	isDataMemberNode,
 	GIVEN_VIEWS,
 	prototypeGiven,
 	ownsPrototype,
@@ -945,15 +947,25 @@ function resultWithheld(record, key, inherited = false) {
 		// listing asks its keys (see selfFormReadable), so a listing and the copy it serializes agree. Another
 		// record's member the reader may read nothing beneath is left out, as a listing leaves it out.
 		if (record.self) {
-			if (!resultDecision(record, key).allowed) return true;
+			// A node of the module's own tree the member stands for — a file's node, a folder's, a function's — is
+			// traversal, listed whatever the rules on its path say, its members decided beneath (the same carve-out
+			// the read gate's `readsNothingBeneath` makes for a listing). The bare default policy lists it with
+			// nothing of it readable, as the self form's own rows hold; a rule naming it drops it (see
+			// `ruleRefusesRead`, which tells the policy's own refusal from a rule's by the decision's event).
+			const memberPath = record.path === "" ? String(key) : `${record.path}.${String(key)}`;
+			const memberNode = nodeAtPath(record.wrapper.____slothlet, memberPath);
+			const decision = resultDecision(record, key);
+			if (
+				memberNode !== null &&
+				!isDataMemberNode(memberNode) &&
+				!decision.allowed &&
+				!record.wrapper.____slothlet.handlers.permissionManager.ruleRefusesRead(decision.caller, memberPath)
+			)
+				return false;
+			if (!decision.allowed) return true;
 			const live = record.origin;
 			const held = live !== null && typeof live === "object" ? Reflect.getOwnPropertyDescriptor(live, key) : undefined;
-			return !selfFormReadable(
-				record.wrapper,
-				record.path === "" ? String(key) : `${record.path}.${String(key)}`,
-				held && "value" in held ? held.value : member,
-				record.kept
-			);
+			return !selfFormReadable(record.wrapper, memberPath, held && "value" in held ? held.value : member, record.kept);
 		}
 		return resultReadsNothingBeneath(record, key);
 	}
@@ -5208,6 +5220,8 @@ export function MembraneLayer(Base) {
 					selfFormReadable = methods.read.selfFormReadable;
 					dataKind = methods.values.dataKind;
 					nodeWrapperOf = methods.node.wrapperOf;
+					nodeAtPath = methods.node.atPath;
+					isDataMemberNode = methods.is.dataMemberNode;
 					readGateFor = methods.read.gateFor;
 					runAsMaker = methods.run.asMaker;
 					snapshotBarrier = methods.run.snapshotBarrier;
