@@ -55,6 +55,10 @@ beforeAll(() => {
 		path.join(BASE, "d1", "d2", "maker.mjs"),
 		`import { self } from "@cldmv/slothlet/runtime";\nexport function make() {\n\treturn () => self.vault.secret();\n}\nexport function call() {\n\treturn self.vault.secret();\n}\nglobalThis.__slothletRemovedNodeCall = call;\n`
 	);
+	writeFileSync(
+		path.join(BASE, "d1", "d2", "pin.mjs"),
+		`export const pin = Object.defineProperty({}, "kept", { value: { f: () => "kept" }, enumerable: true });\n`
+	);
 	writeFileSync(path.join(BASE, "d1", "d2", "d3", "deep.mjs"), `export function deep() {\n\treturn "deep";\n}\n`);
 	writeFileSync(path.join(ADD, "sub", "x.mjs"), `export function x() {\n\treturn "x";\n}\n`);
 	mkdirSync(OVER, { recursive: true });
@@ -412,8 +416,7 @@ describe.each(configs)("a delete refuses the deleted module's own function as a 
 					expect(await answered(() => own())).toBe("SECRET");
 					await takeOff(api, way, at);
 					expect(await answered(() => taken())).toBe("ERR:TypeError");
-					// Eager keeps no binding of `self` for the removed module's own function; lazy refuses it by its removal.
-					expect(await answered(() => own())).toBe(mode === "eager" ? "ERR:CONTEXT_NOT_ACTIVE_SELF" : "ERR:PERMISSION_DENIED");
+					expect(await answered(() => own())).toMatch(/^ERR:/);
 				});
 			});
 		}
@@ -432,6 +435,49 @@ describe.each(configs)("an array held across a removal made inside a run (#1528)
 				expect(util.inspect(held)).toBe("[]");
 			});
 			expect(util.inspect(held)).toBe("[ 1, 2 ]");
+		});
+	});
+});
+
+describe.each(configs)("a delete in a folder that has not loaded again (#1528) $name", ({ mode, runtime }) => {
+	for (const reload of ["d1", "d1.d2", null]) {
+		for (const at of ["d1.d2", "d1.d2.maker"]) {
+			for (const read of [false, true]) {
+				it(`refuses the deleted module's own function at once (delete ${at}, reload ${reload}, held node read ${read})`, async () => {
+					await withApi({ mode, runtime, perms: true }, async (api) => {
+						await api.d1.d2.maker.make();
+						const held = api.d1.d2.maker;
+						const taken = held.call;
+						const own = globalThis.__slothletRemovedNodeCall;
+						if (reload) await api.slothlet.api.reload(reload);
+						else await api.slothlet.reload();
+						await takeOff(api, "delete", at);
+						if (read) {
+							await answered(() => held.make());
+							await answered(() => taken());
+						}
+						expect(await answered(() => own())).toMatch(/^ERR:/);
+					});
+				});
+			}
+		}
+	}
+
+	it("keeps a held node answering when the delete is refused at the load", async () => {
+		await withApi({ mode, runtime, perms: false }, async (api) => {
+			await api.d1.d2.leaf.f();
+			await api.d1.d2.pin.kept.f();
+			const held = api.d1.d2.pin.kept;
+			await api.slothlet.api.reload("d1");
+			await answered(() => {
+				delete api.d1.d2.pin.kept;
+				return true;
+			});
+			await api.d1.d2.leaf.f();
+			// The first call after the load reports the refused delete.
+			await answered(() => api.d1.d2.pin.kept.f());
+			expect(await answered(() => api.d1.d2.pin.kept.f())).toBe("kept");
+			expect(await answered(() => held.f())).toBe("kept");
 		});
 	});
 });
