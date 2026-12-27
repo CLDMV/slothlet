@@ -29,6 +29,7 @@
  */
 
 import { util, EventEmitter } from "#helpers/platform";
+import { isSharedLive, setHeldCheck } from "#helpers/run-snapshot";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { copySourceOf, isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
@@ -727,6 +728,170 @@ function recordObjectCycleNode(wrapper, value) {
 	WeakMapMethods.set(CYCLE_OBJECT_OF, wrapper, root);
 	return root;
 }
+
+/**
+ * What {@link sitsOnApi} has walked of an instance's api, for one window of its runs.
+ * @typedef {object} ApiWalk
+ * @property {number} window - The window: the newest open run's start.
+ * @property {Set<object>} found - The objects the api holds that have been walked.
+ * @property {Set<object>} nodes - The nodes that have been walked.
+ * @property {Array<*>} work - What is still to walk, in a list with no prototype.
+ * @property {Set<object|null>} changed - The nodes changed through slothlet since (null for the root).
+ * @property {WeakMap<object, boolean>} answers - The answers given.
+ */
+
+/**
+ * Whether a walk goes into a value: a node is walked as one, a Proxy would run code, and a shared live object (an
+ * emitter, say) is handed to every run as itself anyway.
+ * @param {*} value - The value.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function isWalked(value) {
+	if (value === null || typeof value !== "object" || util.types.isProxy(value) || resolveWrapper(value) !== null) return false;
+	// Arrays and plain objects, which most data is, are told apart by their prototype alone.
+	const prototype = Reflect.getPrototypeOf(value);
+	return prototype === Objects.prototype || Arrays.isArray(value) || prototype === null || !isSharedLive(value);
+}
+
+/**
+ * Add a value to a walk's list when it can hold something.
+ * @param {Array<*>} work - The list, which has no prototype, so no setter module code made can take what is put on it.
+ * @param {*} value - The value.
+ * @returns {void}
+ * @private
+ */
+function toWalk(work, value) {
+	if (value !== null && (typeof value === "object" || typeof value === "function")) work[work.length] = value;
+}
+
+/**
+ * Add what an object holds to a walk's list: its own data members, and the entries of a `Map` or a `Set`.
+ * @param {Array<*>} work - The list.
+ * @param {object} value - The object.
+ * @returns {void}
+ * @private
+ */
+function walkHeld(work, value) {
+	// A typed array holds numbers only.
+	if (util.types.isTypedArray(value)) return;
+	if (util.types.isMap(value)) for (const entry of mapEntries(value)) toWalk(work, entry[1]);
+	else if (util.types.isSet(value)) for (const member of setValues(value)) toWalk(work, member);
+	const keys = Reflect.ownKeys(value);
+	for (let index = 0; index < keys.length; index++) {
+		const described = Reflect.getOwnPropertyDescriptor(value, keys[index]);
+		if (described !== undefined && "value" in described) toWalk(work, described.value);
+	}
+}
+
+/**
+ * Add the members an api node, or the api's root, holds to a walk's list.
+ * @param {Array<*>} work - The list.
+ * @param {object} holder - The node's wrapper, or the root.
+ * @param {object} instance - The instance, whose root `slothlet` namespace is not one of the api's values.
+ * @returns {void}
+ * @private
+ */
+function walkMembers(work, holder, instance) {
+	const keys = Reflect.ownKeys(holder);
+	for (let index = 0; index < keys.length; index++) {
+		if (isFrameworkReservedKey(keys[index]) || (holder === instance.api && keys[index] === "slothlet")) continue;
+		const described = Reflect.getOwnPropertyDescriptor(holder, keys[index]);
+		if (described !== undefined && "value" in described) toWalk(work, described.value);
+	}
+}
+
+/**
+ * Add what a node stands for and holds to a walk: its value (walked again if it was walked before) and its members.
+ * @param {ApiWalk} walk - The walk.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @returns {void}
+ * @private
+ */
+function walkNode(walk, wrapper) {
+	SetMethods.add(walk.nodes, wrapper);
+	const internal = wrapper.____slothletInternal;
+	SetMethods.delete(walk.found, internal.impl);
+	toWalk(walk.work, internal.impl);
+	SetMethods.delete(walk.found, internal.moduleObject);
+	toWalk(walk.work, internal.moduleObject);
+	walkMembers(walk.work, wrapper, wrapper.____slothlet);
+}
+
+/**
+ * Whether `value` sits on the api of `instance`, or holds an object that does: such an object is never the caller's own
+ * (see `handOutRaw` in `helpers/run-snapshot`). The api itself is the record. It is walked only as far as an answer
+ * needs, and what was walked is kept while the window lasts; a node changed through slothlet is walked again, and a
+ * change slothlet does not see counts from the next window.
+ * @param {object} instance - The instance.
+ * @param {object} value - The object.
+ * @param {{newest: number, apiWalk: ApiWalk|null}} domain - The instance's domain.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function sitsOnApi(instance, value, domain) {
+	let walk = domain.apiWalk;
+	if (walk === null || walk.window !== domain.newest) {
+		const work = [];
+		Reflect.setPrototypeOf(work, null);
+		walk = { window: domain.newest, found: new Set(), nodes: new Set(), work, changed: new Set(), answers: new WeakMap() };
+		SetMethods.add(walk.changed, null);
+		domain.apiWalk = walk;
+	}
+	if (SetMethods.size(walk.changed) !== 0) {
+		for (const node of setValues(walk.changed)) {
+			if (node === null) walkMembers(walk.work, instance.api, instance);
+			else if (SetMethods.has(walk.nodes, node)) walkNode(walk, node);
+		}
+		SetMethods.clear(walk.changed);
+		walk.answers = new WeakMap();
+	}
+	let answer = WeakMapMethods.get(walk.answers, value);
+	if (answer === undefined) {
+		answer = reachesFound(walk, value);
+		WeakMapMethods.set(walk.answers, value, answer);
+	}
+	return answer;
+}
+
+/**
+ * Whether `value`, or an object it holds, is one the api holds: the walk of the api goes on until one of them is met.
+ * @param {ApiWalk} walk - The walk.
+ * @param {object} value - The object.
+ * @returns {boolean} True when it is.
+ * @private
+ */
+function reachesFound(walk, value) {
+	const mine = new Set();
+	const own = [];
+	Reflect.setPrototypeOf(own, null);
+	toWalk(own, value);
+	while (own.length !== 0) {
+		const held = own[own.length - 1];
+		own.length--;
+		if (SetMethods.has(mine, held) || !isWalked(held)) continue;
+		if (SetMethods.has(walk.found, held)) return true;
+		SetMethods.add(mine, held);
+		walkHeld(own, held);
+	}
+	const { work, found, nodes } = walk;
+	while (work.length !== 0) {
+		const held = work[work.length - 1];
+		work.length--;
+		if (SetMethods.has(found, held)) continue;
+		const wrapper = resolveWrapper(held);
+		if (wrapper !== null) {
+			if (!SetMethods.has(nodes, wrapper)) walkNode(walk, wrapper);
+			continue;
+		}
+		if (!isWalked(held)) continue;
+		SetMethods.add(found, held);
+		walkHeld(work, held);
+		if (SetMethods.has(mine, held)) return true;
+	}
+	return false;
+}
+setHeldCheck(sitsOnApi);
 
 /**
  * Record that `wrapper` fronts the module's own object `object` (#746): the members the object has held since

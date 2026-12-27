@@ -1980,10 +1980,16 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 	const rootPrototypeNow = () => rootRecordNow().prototype;
 	// Whether the root reads a tree a run has of its own: the root's target is shared with the instance.
 	const inRunTree = () => slothlet.api !== instanceApi();
+	// The root is listed again for what has been walked of the api (see `sitsOnApi` in the node layer).
+	const noteRootChange = () => {
+		const walk = domainOf(slothlet)?.apiWalk;
+		if (walk) SetMethods.add(walk.changed, null);
+	};
 	// A run that started before a change to the root reads the root as it was (see helpers/run-snapshot): the root's
 	// members are saved before every change to it, once per window, while a run is open.
 	const rootBarrier = () => {
 		if (!anyRunOpen() || !slothlet.api) return;
+		noteRootChange();
 		if (!inRunTree()) beforeChange(domainOf(slothlet), slothlet.api, rootCapture);
 		// The root of a run's own tree is saved for the runs opened in that run (see Slothlet#_runTreeSnapshot).
 		else beforeChange(slothlet._runTreeSnapshot(slothlet._treeEpoch), slothlet.api, rootCapture);
@@ -1995,7 +2001,9 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 	// A change the host makes to the root itself in a run that has a tree of its own reaches the instance's root: the
 	// instance's root is saved first for the runs open on it, as outside the run.
 	const instanceRootBarrier = () => {
-		if (anyRunOpen() && inRunTree() && ownApi()) beforeChange(domainOf(slothlet), ownApi(), rootCapture);
+		if (!anyRunOpen() || !inRunTree() || !ownApi()) return;
+		noteRootChange();
+		beforeChange(domainOf(slothlet), ownApi(), rootCapture);
 	};
 	// Whether a member is read from a prototype the function root was given: one the root does not hold itself.
 	const rootInherits = (prop) => {

@@ -20,6 +20,7 @@
  */
 // Node-only ALS resolved in the platform module so node:async_hooks stays out of the browser
 // static graph (#123). Browser uses the live context manager, so this manager never runs there.
+import { noteHostCall } from "#helpers/run-snapshot";
 import {
 	AsyncLocalStorage,
 	AsyncResource,
@@ -3298,10 +3299,13 @@ export class AsyncContextManager {
 		// A leaf's own call hands back what its module made as that module's (#597), to a caller known to be the host
 		// or a module (#667).
 		const callerIsHost = !executionStore.callerWrapper;
-		const attributed =
+		const attributed = noteHostCall(
+			attribute && currentWrapper && !asHost && callerIsHost ? currentWrapper.____slothlet : null,
+			args,
 			attribute && currentWrapper && !asHost && attributesResults(currentWrapper)
 				? (value) => attributeResult(currentWrapper, value, callerIsHost, executionStore.callerWrapper ?? null, receiver, held)
-				: (value) => value;
+				: (value) => value
+		);
 
 		// Only wrap in als.run() if we're not already in the right context
 		if (isActiveOurInstance) {

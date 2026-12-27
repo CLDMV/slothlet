@@ -3540,6 +3540,8 @@ function snapshotBarrier(wrapper) {
 	const slothlet = wrapper.____slothlet;
 	const domain = domainOf(slothlet);
 	if (!runsOpen(domain)) return;
+	// What was walked of the api is walked again here (see `sitsOnApi` in the node layer).
+	if (domain.apiWalk !== null) SetMethods.add(domain.apiWalk.changed, wrapper);
 	if (runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper) return;
 	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
 	const internal = wrapper.____slothletInternal;
@@ -5407,7 +5409,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (util.types.isGeneratorObject(result)) return generatorResult(result);
 			// What an async call settles with is handed to the run as what it returns is.
 			if (util.types.isPromise(result)) return handOutSettled(snap, result, runResult);
-			return handOutRaw(snap, result);
+			return handOutRaw(snap, result, true);
 		};
 		let hasInstance = null;
 		/**
