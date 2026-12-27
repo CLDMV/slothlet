@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T06:27:54-08:00 (1797776874)
+ *	@Last modified time: 2026-12-27T09:33:11-08:00 (1798392791)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -97,6 +97,29 @@ function writeFile(dir, file, source) {
 	writeFileSync(path.join(dir, file), source);
 }
 
+/**
+ * Arm one gate for the next reload: a file or routine that finds it calls `arrive()` and waits for `open`.
+ * @returns {object} The gate, also set as `globalThis.__reloadGate`.
+ */
+function armGate() {
+	const gate = { newcomer: null };
+	gate.reached = new Promise((resolve) => (gate.arrive = resolve));
+	gate.open = new Promise((resolve) => (gate.release = resolve));
+	globalThis.__reloadGate = gate;
+	return gate;
+}
+
+/** A file that holds its own load while a gate is armed, as source. */
+const gated = (source) => `const gate = globalThis.__reloadGate;\nif (gate) {\n\tgate.arrive();\n\tawait gate.open;\n}\n${source}`;
+
+/** A routine whose module code adds a second member set at the path once the gate is reached, as source. */
+const NEWCOMER = `import { self } from "@cldmv/slothlet/runtime";
+export function initialize() {
+	const gate = globalThis.__reloadGate;
+	if (gate) gate.newcomer = gate.reached.then(() => self.slothlet.api.add("tree.first.deep", { late: () => "late" }, { id: "late" })).finally(gate.release);
+}
+`;
+
 let freshCount = 0;
 
 /** A function returning a fixed string, as source. */
@@ -115,6 +138,7 @@ for (const apiMode of ["merge", "merge-replace"]) {
 			let api = null;
 
 			afterEach(async () => {
+				delete globalThis.__reloadGate;
 				if (api?.shutdown) await api.shutdown();
 				api = null;
 			});
@@ -137,6 +161,86 @@ for (const apiMode of ["merge", "merge-replace"]) {
 						mutations: { add: true, remove: true, reload: true }
 					}
 				});
+			}
+
+			/**
+			 * An instance with `tree.first.deep` from the base, and the routine that makes the second add.
+			 * @param {boolean} remove - Delete the base's member before the adds.
+			 * @param {object} [more] - Further instance options.
+			 * @returns {Promise<object>} Slothlet API proxy.
+			 */
+			async function withNewcomer(remove, more = {}) {
+				const dir = freshBase({ "tree/first/deep.mjs": answering("y", "y"), "initialize.mjs": NEWCOMER });
+				const made = await createInstance(dir, { routines: { auto: true }, ...more });
+				await made.tree.first;
+				await made.tree.first.deep;
+				if (remove) delete made.tree.first.deep;
+				return made;
+			}
+
+			/** The member names at `tree.first.deep`, sorted. */
+			async function deepKeys() {
+				await api.tree.first;
+				await api.tree.first.deep;
+				return Object.keys(api.tree.first.deep).sort();
+			}
+
+			for (const remove of [true, false]) {
+				const expected = remove ? ["late", "v"] : ["late", "v", "y"];
+				const state = remove ? "deleted" : "untouched";
+
+				it(`an add made while the reload builds a replayed add keeps its member (${state} member)`, async () => {
+					api = await withNewcomer(remove);
+					const plug = freshBase({ "deep.mjs": gated(answering("v", "v")) });
+					await api.slothlet.api.add("tree.first", plug, { id: "m1" });
+
+					const gate = armGate();
+					await api.slothlet.reload();
+					await gate.newcomer;
+
+					expect(await deepKeys()).toEqual(expected);
+				});
+
+				it(`an add made while the reload replays an earlier add keeps its member (${state} member)`, async () => {
+					api = await withNewcomer(remove);
+					const other = freshBase({ "slow.mjs": gated(answering("slow", "slow")) });
+					await api.slothlet.api.add("other", other, { id: "m0" });
+					await api.slothlet.api.add("tree.first", { exports: { deep: { v: () => "v" } } }, { id: "m1" });
+
+					const gate = armGate();
+					await api.slothlet.reload();
+					await gate.newcomer;
+
+					if (remove) expect(await deepKeys()).toEqual(expect.arrayContaining(expected));
+					else expect(await deepKeys()).toEqual(expected);
+				});
+
+				it.runIf(config.mode === "eager")(
+					`an add made after a replayed add placed its member leaves it standing (${state} member)`,
+					async () => {
+						let armed = false;
+						let newcomer = null;
+						const seen = [];
+						const onCreated = (event) => {
+							if (!armed) return;
+							const created = Array.isArray(event.path) ? event.path.join(".") : String(event.path ?? event.apiPath);
+							seen.push(created);
+							if (newcomer === null && created === "tree.first.deep" && seen.includes("tree.first.aa")) {
+								newcomer = api.slothlet.api.add("tree.first.deep", { late: () => "late" }, { id: "late" });
+							}
+						};
+						api = await withNewcomer(remove, { lifecycle: { "impl:created": onCreated } });
+						const plug = freshBase({ "aa.mjs": answering("aa", "aa"), "deep.mjs": answering("v", "v") });
+						await api.slothlet.api.add("tree.first", plug, { id: "m1" });
+						armed = true;
+
+						await api.slothlet.reload();
+						expect(newcomer).not.toBeNull();
+						await newcomer;
+
+						expect(await deepKeys()).toEqual(expected);
+					}
+				);
 			}
 
 			it("a member the host wrote over stays written over through a merge-replace add and a reload", async () => {

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
+ *	@Last modified time: 2026-12-27T09:33:11-08:00 (1798392791)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -418,13 +418,6 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	#heldByArray = new WeakMap();
-
-	/**
-	 * The paths a replayed add takes outright: the ones where, when the add ran, it took a member code had written or
-	 * deleted (see {@link ApiManager#addApiComponent}). Non-null only while a replay runs that add (#1733).
-	 * @type {Set<string>|null}
-	 */
-	replayEmptyAt = null;
 
 	/**
 	 * The ids of the modules built under the current instance ID.
@@ -2357,23 +2350,41 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether a replayed add takes a path outright (see {@link ApiManager#replayEmptyAt}), letting go of what the
-	 * rebuild put there when it does: its records are released and nothing of it stays counted as waiting to load,
-	 * since nothing can load it once it is off the api (#1733).
-	 * @param {string} path - The member's api path.
-	 * @param {unknown} held - What the rebuilt tree holds there.
-	 * @param {unknown} incoming - What the add brings there.
-	 * @returns {boolean} True when the caller places the add's member over what is held.
+	 * Before a reload replays an add, take what the rebuild put where that add took a member code had written or deleted
+	 * (#1733), so the add merges there as it did when it ran. Done once, at the start: what any other add places while the
+	 * replayed one loads, or after it, is merged by the collision mode. A path an add made during this reload reaches is
+	 * left as it is.
+	 * @param {string[]|null|undefined} paths - The add's record.
+	 * @returns {Promise<void>}
 	 * @private
 	 *
 	 * @example
-	 * if (this.#replayTakes("pair.second", existing, value)) parent.second = value;
+	 * await apiManager.takeOffForReplay(["pair.second"]);
 	 */
-	#replayTakes(path, held, incoming) {
-		if (this.replayEmptyAt === null || held === incoming || !SetMethods.has(this.replayEmptyAt, path)) return false;
-		releaseReplacedSubtree(held);
-		this._setShadowParked(held, true);
-		return true;
+	async takeOffForReplay(paths) {
+		for (let index = 0, list = paths ?? []; index < list.length; index++) {
+			const parts = splitText(list[index], ".");
+			await this.#materializeAlong(parts);
+			const parent = this.#memberAtPath(this.slothlet.api, copyList(parts, 0, -1));
+			const holder = resolveWrapper(parent) ?? parent;
+			const key = parts[parts.length - 1];
+			if (!holder || !Objects.hasOwn(holder, key)) continue;
+			// What stands there is left alone when an add made during this reload reaches the path: it may hold that add's
+			// members. Only those adds are in this manager's history while a reload replays; the replayed ones are not.
+			const reaches = (from, to) => to === "" || from === to || StringMethods.startsWith(from, `${to}.`);
+			const live = ArrayMethods.some(
+				this.state.operationHistory,
+				(operation) => operation.type === "add" && (reaches(list[index], operation.apiPath) || reaches(operation.apiPath, list[index]))
+			);
+			if (live) continue;
+			const held = this.#memberAtPath(holder, [key]);
+			releaseReplacedSubtree(held);
+			this._setShadowParked(held, true);
+			this.#beforeRootChange(parent);
+			frameworkWrite(parent, () => {
+				delete holder[key];
+			});
+		}
 	}
 
 	/**
@@ -2948,13 +2959,6 @@ export class ApiManager extends ComponentBase {
 					// Only recurse if the next child has children to merge (skip leaf wrappers)
 					const existingChild = heldMember(existingWrapper, key);
 					const nextChild = heldMember(nextWrapper, key);
-					// A replayed add stands over what the rebuild put back where the add took a member code had
-					// deleted (#1733).
-					if (this.#replayTakes(nodePath === "" ? key : `${nodePath}.${key}`, existingChild, nextChild)) {
-						delete existingWrapper[key];
-						carryMember(existingWrapper, nextWrapper, key);
-						continue;
-					}
 					if (this.isWrapperProxy(existingChild) && this.isWrapperProxy(nextChild)) {
 						// resolveWrapper always returns a wrapper for isWrapperProxy-validated proxies; ?? fallback is unreachable.
 						const syncWrapper_nextChildWrapper = /* v8 ignore next */ resolveWrapper(nextChild) ?? nextChild;
@@ -3052,13 +3056,6 @@ export class ApiManager extends ComponentBase {
 				if (Objects.hasOwn(existingWrapper, key)) {
 					// Both exist - recursively sync if both are wrappers (preserves wrapper identity)
 					const existingChild = heldMember(existingWrapper, key);
-					// A replayed add stands over what the rebuild put back where the add took a member code had
-					// written or deleted (#1733).
-					if (this.#replayTakes(memberPath, existingChild, childValue)) {
-						delete existingWrapper[key];
-						carryMember(existingWrapper, nextWrapper, key);
-						continue;
-					}
 					if (this.isWrapperProxy(existingChild) && this.isWrapperProxy(childValue)) {
 						// A namespace both modules contribute to merges RECURSIVELY (children coexist, deeper conflicts
 						// resolve the same way); a terminal leaf is replaced by the second module's wrapper. Replacing
@@ -3552,15 +3549,6 @@ export class ApiManager extends ComponentBase {
 			// before any mode-specific branch — a GENUINE collision (a different value already at this
 			// path) is unaffected and still handled below.
 			if (existing === value) {
-				return true;
-			}
-			// A replayed add stands over what the rebuild put back where the add took a member code had deleted: no
-			// collision of the replay stands against it (#1733).
-			if (this.#replayTakes(ArrayMethods.join(parts, "."), existing, value)) {
-				this.#beforeRootChange(parent);
-				frameworkWrite(parent, () => {
-					parent[finalKey] = value;
-				});
 				return true;
 			}
 			if (collisionMode === "error") {
