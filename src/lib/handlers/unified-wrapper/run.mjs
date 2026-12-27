@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T13:07:10-08:00 (1798405630)
+ *	@Last modified time: 2026-12-27T16:13:25-08:00 (1798416805)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5673,7 +5673,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (util.types.isGeneratorObject(result)) return generatorResult(result);
 			// What an async call settles with is handed to the run as what it returns is.
 			if (util.types.isPromise(result)) return handOutSettled(snap, result, runResult);
-			return handOutRaw(snap, result);
+			return handOutRaw(snap, result, true);
 		};
 		let hasInstance = null;
 		/**
