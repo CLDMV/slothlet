@@ -8054,6 +8054,7 @@ export class ApiManager extends ComponentBase {
 			if (moduleID) await this._reloadByModuleID(moduleID);
 			// ApiPath-based reload: rebuild all contributing caches
 			else await this._reloadByApiPath(apiPath, options);
+			// A lazy node the reload kept writes on stays unloaded, and replays them when it is first touched (#1937).
 			unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites);
 			return;
 		}
