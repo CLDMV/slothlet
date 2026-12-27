@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:19-08:00 (1795869199)
+ *	@Last modified time: 2026-12-27T01:33:52-08:00 (1798364032)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -64,7 +64,8 @@ const result = await fixHeaders({
 });
 
 // Editing a file always leaves its "Last modified" stamp behind; that refresh is not a missing or malformed header.
-const STAMP_FIELDS = new Set(["lastModifiedAt", "lastModifiedBy"]);
+// The fields are the ones @cldmv/fix-headers reports for a stamp refresh: the time, the name and the email.
+const STAMP_FIELDS = new Set(["lastModifiedAt", "lastModifiedByName", "lastModifiedByEmail"]);
 const needFix = result.changes
 	.filter((c) => c.changed && !(c.sample?.issues?.length > 0 && c.sample.issues.every((i) => STAMP_FIELDS.has(i.field))))
 	.map((c) => c.file);
