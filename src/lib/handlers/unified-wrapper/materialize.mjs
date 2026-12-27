@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-26T09:53:58-08:00 (1798307638)
+ *	@Last modified time: 2026-12-26T17:52:38-08:00 (1798336358)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -86,6 +86,7 @@ let trustedRootOwn,
 	dataKind,
 	rawFront,
 	rawMemberBridge,
+	registerDataImpl,
 	snapshotBarrier,
 	PENDING_CHANGES,
 	NODE_TARGETS,
@@ -959,6 +960,7 @@ export function MaterializeLayer(Base) {
 					isErrorValue = methods.is.errorValue;
 					rawFront = methods.rules.rawFront;
 					rawMemberBridge = methods.rules.rawMemberBridge;
+					registerDataImpl = methods.rules.registerDataImpl;
 					isModuleProxy = methods.is.moduleProxy;
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
@@ -1474,6 +1476,10 @@ export function MaterializeLayer(Base) {
 				// Clone to protect API cache from ___adoptImplChildren's delete operations.
 				// See static _cloneImpl() for full rationale.
 				this.____slothletInternal.impl = UnifiedWrapper._cloneImpl(implToAdopt(this, newImpl));
+				// A built-in data member the node holds is registered with the registry here, where a value becomes what
+				// the node holds (#2367): every route that reads the member off the impl — the node's own, and a queued
+				// call's chain applying once the node has loaded — reaches the bridge that decides a write-class member.
+				registerDataImpl(this, this.____slothletInternal.impl);
 				// Any value applied here replaces what the node held, a namespace's adopted function included: the
 				// adoption's provenance goes with it, so a removed or reloaded module's function is not kept alive
 				// by the marker (#1159). An adoption made right after this records its own again.
