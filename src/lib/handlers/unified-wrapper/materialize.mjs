@@ -2070,6 +2070,9 @@ export function MaterializeLayer(Base) {
 					this.____slothletInternal.state.inFlight = true;
 					// The node this load is for: a reload that replaces it while it loads moves the generation on (#653).
 					const changeGeneration = this.____slothletInternal.changeGeneration;
+					// This load, so that its end leaves alone the state of a load a reload started after it (#1693).
+					const loadMark = {};
+					this.____slothletInternal.loadMark = loadMark;
 					// The instance's own note of the load, which a reset of this node does not drop (#2261). Made last before the
 					// try, so nothing can throw between the note and the finally that ends it.
 					const loadEnded = this.____slothlet._loadStarted?.();
@@ -2096,7 +2099,9 @@ export function MaterializeLayer(Base) {
 								// catches invalidation BEFORE materialization starts, not while it's in flight.
 								// Re-checking here stops a rejected candidate's materializeFunc from applying
 								// its result at all, even when it calls this setter synchronously (#372 review).
-								if (this.____slothletInternal.invalid) {
+								// A reload that rebuilt the node while this load ran moved its generation on: the value is the old file's,
+								// and the node answers from the file the reload read (#1693).
+								if (this.____slothletInternal.invalid || this.____slothletInternal.changeGeneration !== changeGeneration) {
 									UnifiedWrapper._uncountUnappliedImpl(value);
 									return false;
 								}
@@ -2109,7 +2114,9 @@ export function MaterializeLayer(Base) {
 
 							// Same in-flight invalidation as lazy_setImpl above — re-check after the await in
 							// case invalidation happened while materializeFunc was running (#372 review).
-							if (this.____slothletInternal.invalid) {
+							// A reload that rebuilt the node while this load ran moved its generation on: the value is the old file's,
+							// and the node answers from the file the reload read (#1693).
+							if (this.____slothletInternal.invalid || this.____slothletInternal.changeGeneration !== changeGeneration) {
 								UnifiedWrapper._uncountUnappliedImpl(result);
 								return;
 							}
@@ -2169,7 +2176,8 @@ export function MaterializeLayer(Base) {
 					} finally {
 						loadEnded?.();
 						// Changes queued for a node that did not load are dropped with it: what failed the load fails the awaits (#653).
-						if (!this.____slothletInternal.state.materialized) {
+						// A load a reload overtook leaves them alone: the reload took the old node's, and any queued since are the new node's (#1693).
+						if (!this.____slothletInternal.state.materialized && this.____slothletInternal.changeGeneration === changeGeneration) {
 							this.____slothletInternal.pendingChanges = null;
 							WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
 								? undefined
@@ -2179,9 +2187,13 @@ export function MaterializeLayer(Base) {
 						// nothing to carry, so a reference held to the node still follows the node now at its path.
 						const waitingRepoint = this.____slothletInternal.repointAfterLoad ?? null;
 						this.____slothletInternal.repointAfterLoad = null;
-						// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs
-						this.____slothletInternal.state.inFlight = false;
-						this.____slothletInternal.materializationPromise = null;
+						// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs. A load a
+						// reload overtook clears them only while no later load has taken its place (#1693).
+						if (this.____slothletInternal.loadMark === loadMark) {
+							this.____slothletInternal.loadMark = null;
+							this.____slothletInternal.state.inFlight = false;
+							this.____slothletInternal.materializationPromise = null;
+						}
 						// A reload that replaced this node while it loaded re-points it now that its changes have replayed and the flags are
 						// clear (#1486). After a failed load it runs with nothing to carry. A failure of the re-point is reported, not thrown:
 						// the load itself ended.

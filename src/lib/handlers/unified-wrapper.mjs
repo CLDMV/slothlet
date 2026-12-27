@@ -1602,6 +1602,7 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.waitingProxyCacheByContext = new WeakMap(); // context object → inner Map of cache key → waiting proxy
 		internal.pendingChanges = null; // Changes made through stand-ins while it has not loaded, made once it has (#653)
 		internal.changeGeneration = 0; // Bumped when the node is reloaded or removed, so its old refusals are not its own (#653)
+		internal.loadMark = null; // The load in flight, so a load a reload overtook leaves the next load's state alone (#1693)
 		// Set while a module's write at the top of the api gives this new node its value: the root's placement announces
 		// that member, so the value set announces nothing in public (see ApiManager#setOwnedProperty, #1717).
 		internal.announcedByPlacement = false;
