@@ -897,16 +897,17 @@ describe.each(getMatrixConfigs())(
 		it(
 			"a hand-out's code runs under the caller whose leaf calls its then",
 			// The `then` the leaf calls is the object's own: it runs the handed-out code where the leaf's call
-			// runs, and it returns what the object's `then` returns — as plain JS `obj.then(cb)` does.
+			// runs, and it returns what the object's `then` returns — as plain JS `obj.then(cb)` does. In the
+			// live runtime with permissions on the thenable settles during the call instead, as on next: the
+			// read of `then` still runs the handed-out code inside module `f`'s call — refused there — and the
+			// settled value reaches the await.
 			{ skip: config.hook?.enabled !== true },
 			async () => {
 				await load();
 				const order = [];
 				const made = api.f.thenIt(order);
-				// The read of `then` runs the handed-out code inside module `f`'s call: refused there, before the
-				// reaction even starts.
 				expect(order).toEqual(["leaf refused PERMISSION_DENIED"]);
-				expect(await made).toBeUndefined();
+				expect(await made).toBe(config.runtime === "live" ? 1 : undefined);
 			}
 		);
 
@@ -1086,9 +1087,11 @@ describe.each(
 		await load();
 		const order = [];
 		// `g` may read the vault, `f` may not: `g` makes the hand-out and hands it to `f`, whose await runs
-		// the read — refused, as the twin closure `f` runs is.
+		// the read — refused, as the twin closure `f` runs is. In the live runtime with permissions on the
+		// thenable settles during `g`'s own call instead, as on next: the read runs as the definer `c` under
+		// the call's caller `g` and is allowed.
 		expect(await api.g.give(order)).toBe(1);
-		expect(order).toEqual(["leaf refused PERMISSION_DENIED"]);
+		expect(order).toEqual(config.runtime === "live" ? ["leaf ok t"] : ["leaf refused PERMISSION_DENIED"]);
 	});
 
 	it("a hand-out one leaf makes and another awaits runs under the awaiter, as the closure and object twins do", async () => {
@@ -1096,9 +1099,11 @@ describe.each(
 		const order = [];
 		// `f` makes the hand-out and hands it on to `g`, whose await runs the read: the code runs as its
 		// definer `c` under the caller `g`, which is allowed the vault. The closure `g` calls and the
-		// object method `g` runs do the same, so the three shapes answer alike.
+		// object method `g` runs do the same, so the three shapes answer alike. In the live runtime with
+		// permissions on the thenable settles during `f`'s own call instead, as on next: the read runs
+		// under `f`, which may not read the vault, and is refused.
 		expect(await api.g.throughF(order)).toBe(1);
-		expect(order).toEqual(["leaf ok t"]);
+		expect(order).toEqual(config.runtime === "live" ? ["leaf refused PERMISSION_DENIED"] : ["leaf ok t"]);
 	});
 
 	it("the plain-closure twin a leaf hands on runs under the awaiter that calls it", async () => {

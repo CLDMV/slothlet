@@ -674,6 +674,19 @@ function standsForInheritedMember(array, key, cached) {
 }
 
 /**
+ * Whether a thenable a leaf returns is settled during the call instead of deferred to the caller's await: in the live
+ * runtime with permissions on, the call would finish and the query would run at a later await with nobody to hold it
+ * to a rule — settling it now keeps it inside the call's own enforcement, as on next (#1369).
+ * @param {object} wrapper - The wrapper of the call the thenable came out of.
+ * @returns {boolean} True when the thenable settles now.
+ * @private
+ */
+function settlesDuringCall(wrapper) {
+	const slothlet = wrapper.____slothlet;
+	return slothlet.config?.runtime === "live" && slothlet.handlers?.permissionManager?.isEnabled?.() === true;
+}
+
+/**
  * What `this` is when a node's own code runs on a value a node fronts: a method called on the node, or the hook the
  * value holds under `util.inspect.custom` (#1395). One decision for both, so they cannot drift apart. The value itself
  * for a node fronting a value a module keeps whole (and, for a view `self` handed out, only when it is a view of
@@ -991,15 +1004,17 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 		// through hands that view on; one that returns a thenable of its own keeps the immediate
 		// observation the around contract pins (#607), as the chain below observes it.
 		if (isThenableShape(result)) {
-			const deferred = deferThenableHandout(
-				result,
-				(value) => settleValue(afterReaction(value)),
-				(error) => {
-					recordAsTarget(error);
-					return settleError(error);
-				},
-				() => {}
-			);
+			const deferred = settlesDuringCall(wrapper)
+				? undefined
+				: deferThenableHandout(
+						result,
+						(value) => settleValue(afterReaction(value)),
+						(error) => {
+							recordAsTarget(error);
+							return settleError(error);
+						},
+						() => {}
+					);
 			if (deferred !== undefined) {
 				deferredHandout = deferred;
 				return deferred;
@@ -4149,7 +4164,7 @@ export function TrapsLayer(Base) {
 							// runs them once, at the await, and settles with what they make of the value.
 							// A queued lazy call already hands its caller a promise (await first), so the leaf's thenable is
 							// reacted to on the call, and the class quiets it (#745).
-							if (___sink !== null) {
+							if (___sink !== null || settlesDuringCall(wrapper)) {
 								// One read of `then` decides it (#1341).
 								const queuedThen = result.then;
 								if (typeof queuedThen === "function") return settleThenable(result, fulfilledReaction, rejectedReaction, queuedThen);
