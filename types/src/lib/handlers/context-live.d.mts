@@ -21,7 +21,7 @@ export class LiveContextManager {
      * @type {"live"}
      */
     kind: "live";
-    instances: Map<any, any>;
+    instances: any;
     /**
      * Whether a flow a call starts carries that call however long it runs: not here. Once the call that started an
      * async function has returned, nothing says which call that was when the function picks up again (see
@@ -41,6 +41,16 @@ export class LiveContextManager {
         wrapper: object;
         ceiling?: object | ReadonlyArray<object> | null;
     } | null;
+    /**
+     * Whether the flow whose promise reaction is running is one the host started: its own call into the api, awaited
+     * in its own code, or a reaction of such a call. The promise hooks carry the answer past the awaits, where the
+     * stack cannot — a reaction that resumes with no awaiting frame below it (docs/PERMISSIONS.md, "A flow no call
+     * waits for": a flow the host started itself stays the host's). True only where the hooks stamp the mark, so a
+     * flow whose starter was never told stays as it was.
+     * @returns {boolean} True when the running reaction is the host's own flow's.
+     * @internal
+     */
+    runningFlowHostStarted(): boolean;
     /**
      * How many stores have a call suspended right now, across every instance.
      * @type {number}
@@ -136,10 +146,11 @@ export class LiveContextManager {
      * @param {Function} fn - The callback.
      * @param {*} thisArg - `this` for the callback.
      * @param {Array} args - Arguments for the callback.
+     * @param {symbol|HostCallback} [entry=HOST_ENTRY] - The host's entry it runs under.
      * @returns {*} The callback's return value; its own errors propagate unchanged.
      * @public
      */
-    public runRegisteredAsHost(instanceID: string, fn: Function, thisArg: any, args: any[]): any;
+    public runRegisteredAsHost(instanceID: string, fn: Function, thisArg: any, args: any[], entry?: symbol | HostCallback): any;
     /**
      * Run the load of a module file, remembered as in progress until it settles (#726): what the file's top level
      * registers meanwhile (a timer, a listener, a reaction) is pinned to the load, and runs later as the file's module.
@@ -201,15 +212,26 @@ export class LiveContextManager {
      */
     runMarked(instanceID: string, key: symbol, value: any, fn: () => any): any;
     /**
-     * Run a lazy node's load apart from every flow (see `runtime_loadApart` in unified-wrapper), as
-     * {@link LiveContextManager#runDetached} runs code, keeping the marks the flow asking for it carries (see
-     * {@link LiveContextManager#runMarked}): a load into a run's tree runs as that tree's build, with no caller, in a flow
-     * over the instance's own store, as an eager tree's build does. With no mark to keep, it runs detached.
+     * Run a lazy node's load apart from every flow (see `runtime_loadApart` in unified-wrapper), keeping the marks the
+     * flow asking for it carries (see {@link LiveContextManager#runMarked}): a load into a run's tree runs as that
+     * tree's build, with no caller, in a flow of its own over the instance's own store, as an eager tree's build does.
+     * The flow is the load's own whether the asking flow carries marks or not: a load that ran bare would leave its
+     * continuations on the asking call's store — the browser leaves the active field naming the flow until its promise
+     * settles (see {@link LiveContextManager#runInMarkStore}) — where a call suspended on that store, the read that
+     * asked for the load, is then read off the stack as the one running the load (#776). The flow is built over the
+     * instance the loaded node belongs to (`instanceID`), not over the flow that asked: a node of another instance read
+     * from inside this one's flow joins that node's own instance, and the marks the asking flow carries reach the load
+     * only when that flow belongs to the same instance, since a flow of another instance is not the tree the load
+     * builds into. The load's own code reads as the module whose files it is loading, under no caller (see
+     * {@link LiveContextManager#loadApartEntry}): `definer` is that module, the node being materialized, carried on the
+     * load's flow for the walk to answer with.
      * @param {function(): *} fn - The load.
+     * @param {string} [instanceID] - The instance the loaded node belongs to.
+     * @param {object} [definer] - The node being materialized, whose module the load's own code reads as.
      * @returns {*} What it returned.
      * @internal
      */
-    runLoadApart(fn: () => any): any;
+    runLoadApart(fn: () => any, instanceID?: string, definer?: object): any;
     /**
      * The mark `key` the flow of an instance's code running now carries (see {@link LiveContextManager#runMarked}).
      * @param {string} instanceID - The instance.
@@ -280,6 +302,15 @@ export class LiveContextManager {
      */
     public initialize(instanceID: string, config?: Object, clock?: import("#helpers/clock").Clock): Object;
     /**
+     * Count an instance as one with permissions on (see {@link LiveContextManager#holdFlowStarters}): at its start with them
+     * on, and when they are switched on later. Counted once; a later switch off does not count it down (a run's copy or a
+     * later switch back may still need it, and the cost of leaving it counted is a slower path), only its shutdown does.
+     * @param {string} instanceID - The instance.
+     * @returns {void}
+     * @internal
+     */
+    countPermissions(instanceID: string): void;
+    /**
      * Whether a promise is one a leaf's call handed back through {@link LiveContextManager#runInContext}: slothlet made it,
      * with the `Promise` taken at load, and settles it with the leaf's own result, so a caller with no reaction to add
      * can be handed it as it is.
@@ -324,7 +355,7 @@ export class LiveContextManager {
     public runInContext(instanceID: string, fn: Function, thisArg: any, args: any[], currentWrapper?: Object, rawErrors?: boolean, asHost?: boolean, ceiling?: object | null, resolved?: {
         store: object | null;
         identity: object;
-    } | null, attribute?: boolean, madeCode?: boolean, follow?: boolean, load?: object | null, loading?: object | null): any;
+    } | null, attribute?: boolean, madeCode?: boolean, follow?: boolean, load?: object | null, loading?: object | null, resultSink?: null): any;
     /**
      * Capture the caller identity of the executing flow so it can be re-entered later.
      *
@@ -381,6 +412,18 @@ export class LiveContextManager {
         callerWrapper?: object | null;
         callerCeiling?: object | ReadonlyArray<object> | null;
     }, fn: () => any): any;
+    /**
+     * Run `fn` in a run's store: its `self`, context and run, with the identity of the code making the call (#1277). A
+     * view of a run answers for that run, whichever run's code uses it, and the code it calls runs in the run's flow; what
+     * the caller is allowed to do is still the caller's, so the caller's identity stays. A run that is over runs `fn` as it is.
+     *
+     * @param {string} instanceID - Instance to run against.
+     * @param {object} runStore - The run's store.
+     * @param {function(): *} fn - What to run.
+     * @returns {*} What `fn` returned.
+     * @internal
+     */
+    runInRunStore(instanceID: string, runStore: object, fn: () => any): any;
     /**
      * Get current active context
      * @returns {Object} Current context store
@@ -504,12 +547,15 @@ export class LiveContextManager {
  * A promise's record of the flow it was made in: the store id the active-instance field named, and with permissions on
  * the call it was created in, while it ran synchronously or in a flow such a promise's reaction ran: the flow's starter.
  * A promise made in a `run()` / `scope()` flow also holds that flow's store, so its jobs run in the flow after the
- * `run()` has returned, for as long as the promise lives (see {@link LiveContextManager#reopenFlowStore}).
+ * `run()` has returned, for as long as the promise lives (see {@link LiveContextManager#reopenFlowStore}). A promise
+ * made in a flow the host started carries `hostStarted` (see {@link LiveContextManager#runningFlowHostStarted}).
  */
 export type PromiseFlowRecord = string | null | {
     flow: string | null;
     starter: object | null;
     store?: object;
+    generation?: object;
+    hostStarted?: boolean;
 };
 /**
  * The functions of the engine's promise hooks slothlet calls, as they were when slothlet loaded.
@@ -526,6 +572,20 @@ export type CapturedPromiseHooks = {
 };
 import { parseStackFrame } from "#handlers/frame-placement";
 import { toComparablePath } from "#handlers/frame-placement";
+/**
+ * The entry of a callback the host registered while calls were in flight (a listener, a resource's scope): the host's,
+ * as {@link HOST_ENTRY} is, rather than whichever call is suspended when it runs. Who set it off is kept with it: code
+ * runs as the host only where the host started it, so host code a module's call runs through it (its own `emit()`, a
+ * host's resource it enters) runs as far as that call may (#1524).
+ * @private
+ */
+declare class HostCallback {
+    /**
+     * @param {object|null} by - The record of the module call running when the callback was run, or null for none.
+     */
+    constructor(by: object | null);
+    by: object | null;
+}
 /** @type {typeof liveContextManager} */
 declare const guarded_liveContextManager: typeof liveContextManager;
 /**

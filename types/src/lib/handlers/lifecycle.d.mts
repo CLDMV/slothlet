@@ -1,5 +1,5 @@
 export class Lifecycle extends ComponentBase {
-    [x: symbol]: () => Lifecycle;
+    [x: number]: () => Lifecycle;
     /**
      * Where this component should be mounted on the Slothlet instance
      * @type {string}
@@ -105,6 +105,19 @@ export class Lifecycle extends ComponentBase {
      * });
      */
     private emit;
+    /**
+     * Whether an event emitted now through {@link Lifecycle#emit} reaches anyone: a public subscriber, or the event log
+     * lifecycle debugging keeps (any truthy `debug.lifecycle`, as the log itself reads it). A caller with work to do only
+     * for the event (looking up who owns a member) skips it when nothing would hear it. `impl:removed` is always heard:
+     * the framework's own metadata and routine records subscribe to it publicly, so it saves no work for that event.
+     * @param {string} event - Event name.
+     * @returns {boolean} Whether the event is heard.
+     * @internal
+     *
+     * @example
+     * if (lifecycle.hears("impl:created")) void lifecycle.emit("impl:created", data);
+     */
+    hears(event: string): boolean;
     /**
      * Emit an INTERNAL lifecycle event (#398) — delivered ONLY to {@link Lifecycle#subscribeInternal}
      * subscribers (the framework's own metadata/routine/ownership systems), never to public

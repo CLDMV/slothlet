@@ -63,12 +63,37 @@ export function handBack(source: any, outerOf: () => (Promise<any> | undefined))
  * @param {Promise<*>|undefined|function(): (Promise<*>|undefined)} outer - The promise the `async` code makes, or a
  *   function giving it once it is known (the `async` code awaits before its caller has its promise); joined as soon as
  *   it is known, and at the latest when `source` rejects.
+ * @param {function(*): *} [then] - The source's `then`, read where the call's result was checked (#1341). For a
+ *   thenable that is not a promise, the settle goes through it here instead of the `await` reading it again; when
+ *   omitted, a non-promise source is handed back to be awaited as before.
  * @returns {*} What to await.
  * @internal
  * @example
  * settled = await ownAwaitable(raw, () => cell.outer);
  */
-export function ownAwaitable(source: any, outer: Promise<any> | undefined | (() => (Promise<any> | undefined))): any;
+export function ownAwaitable(source: any, outer: Promise<any> | undefined | (() => (Promise<any> | undefined)), then?: (arg0: any) => any): any;
+/**
+ * Whether a value is a promise of a call's, or one of slothlet's views over one: the class {@link runtime_classOf}
+ * knows marks it, and it is what the boxed reaction to a deferred call's result reacts to (see {@link ownBoxed}).
+ * @param {*} value - The value.
+ * @returns {boolean} Whether it is such a promise.
+ * @internal
+ */
+export function isCallPromise(value: any): boolean;
+/**
+ * {@link ownAwaitable} for code that settles another promise with the value itself: the derived promise fulfils with
+ * the value boxed, so it is resolved with an object of slothlet's own and the value's `then` is not read for it. The
+ * derived promise is not joined to the class, so a reaction to it does not handle the class — the reason
+ * {@link ownAwaitable} exists (#745); the caller rejects its own promise with the error instead (see
+ * {@link rejectsWith}).
+ * @param {*} source - The call's promise (or one of slothlet's views over one): {@link isCallPromise} holds for it.
+ * @param {Promise<*>|undefined|function(): (Promise<*>|undefined)} outer - As for {@link ownAwaitable}.
+ * @returns {Promise<{value: *}>} What to react to.
+ * @internal
+ */
+export function ownBoxed(source: any, outer: Promise<any> | undefined | (() => (Promise<any> | undefined))): Promise<{
+    value: any;
+}>;
 /**
  * Make a promise slothlet made stand for another: `member` joins the class of `source` (made a class of its own when it
  * has none), as {@link ownAwaitable} joins it once it knows `member`. For `async` code of slothlet's whose own promise
@@ -81,6 +106,21 @@ export function ownAwaitable(source: any, outer: Promise<any> | undefined | (() 
  * joinClass(cell.source, promise);
  */
 export function joinClass(source: any, member: any): void;
+/**
+ * A member {@link joinClass} joined to `source`'s class rejects with what `source` rejected with: quieted when the
+ * class is handled or another member of it is the reporter, left to report when it is the reporter of a class nobody
+ * handled, and reported as any promise when the rejection is its own. Told by whoever settles the member with
+ * `source`'s settlement through the member's own `reject` — told before it rejects, so a member the class holds quiet
+ * never reports (see {@link runtime_memberRejects}).
+ * @param {*} source - The promise (or one of slothlet's views over one) whose class the member joined.
+ * @param {Promise<*>} member - The member.
+ * @param {*} reason - What it rejects with.
+ * @returns {void}
+ * @internal
+ * @example
+ * joinedRejects(cell.outer, queued, reason);
+ */
+export function joinedRejects(source: any, member: Promise<any>, reason: any): void;
 /**
  * A promise slothlet made with `async` code of its own, joined by {@link ownAwaitable}, is about to reject with
  * `error`: quieted when that is the class's rejection the `await` gave it (unless it is the reporter of a class nobody
@@ -103,6 +143,26 @@ export function rejectsWith(outer: Promise<any> | undefined, error: any): void;
  * @internal
  */
 export function ownReaction(then: Function, promise: any, onFulfilled?: Function, onRejected?: Function): any;
+/**
+ * Subscribe reactions on a promise of slothlet's own through the engine's `then` as it was when slothlet loaded
+ * (see {@link NATIVE_THEN}), applied directly on the receiver.
+ *
+ * Never the registration patch (see {@link enablePromisePatching}): a `then` or `catch` read off `Promise.prototype`
+ * finds the wrapper while it is installed, and the framework's own reactions would be pinned as a caller's
+ * registration — refused when #1175 cannot say whose they are (see `pinManyFor` in `handlers/context-live`). For the
+ * framework's own subscriptions on its materialize and load promises, and their suppression catches. Captured before
+ * any patch installs, so it works with the patch off or not yet installed too. Unlike {@link nativeThen} the promise
+ * handed back is the one the engine's `then` returns, not one of slothlet's own.
+ *
+ * @param {Promise<*>} promise - A promise of the engine's own (a materialize or load promise), not a thenable of a module's.
+ * @param {Function} [onFulfilled] - Fulfillment reaction.
+ * @param {Function} [onRejected] - Rejection reaction.
+ * @returns {Promise<*>} What the engine's `then` returns.
+ * @internal
+ * @example
+ * ownThen(valueWrapper.___materialize(), undefined, () => {});
+ */
+export function ownThen(promise: Promise<any>, onFulfilled?: Function, onRejected?: Function): Promise<any>;
 /**
  * Register reactions on a promise without pinning them to the current caller.
  *
@@ -164,6 +224,14 @@ export function engineThenOf(fn: any): Function | null;
  * @internal
  */
 export function internals(consumer: string): object;
+/**
+ * What a derive fulfils with when its settlement hand settled the call's queued promise instead (see
+ * {@link ownBoxed}): the engine resolves the derive's promise with the symbol, and a symbol is not a thenable, so
+ * resolving it reads no `then` of the call's value (#1254). The waiting layer's boxed reaction sees it and leaves the
+ * queued promise the derive settled.
+ * @type {symbol}
+ */
+export const SINK_SETTLED: symbol;
 /**
  * A class member's state, kept on the promise in a private field.
  */
