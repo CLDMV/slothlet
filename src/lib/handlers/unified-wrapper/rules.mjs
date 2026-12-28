@@ -72,7 +72,7 @@ import {
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { INSTANCE_FIELD } from "#helpers/flow-stores";
-import { anyRunOpen, isRawRunView } from "#helpers/run-snapshot";
+import { anyRunOpen, isRawRunView, rawBehind } from "#helpers/run-snapshot";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
@@ -94,6 +94,8 @@ const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified
 let trustedRootOwn,
 	WALK_CODE,
 	EXTRACT_MEMBERS,
+	unwrapSelfView,
+	moduleProxyMember,
 	releaseReplacedImplRecords,
 	handedLeafFunctions,
 	frameDefiner,
@@ -1444,8 +1446,17 @@ function readGateDecision(
  */
 function codeReadAllowed(wrapper, key, reader, kept = null) {
 	const path = memberPathOf(wrapper, key);
+	// The read of the member's path, then the call of the object that holds it (a getter runs as its holder's code is
+	// read — see `resultInheritedAllowed`), then the call of the member's own path: a getter's own code runs there.
 	if (!readGateDecision(wrapper, path, reader, kept, null, null, "read").allowed) return false;
-	return readGateDecision(wrapper, String(wrapper.____slothletInternal?.apiPath ?? ""), reader, kept, null, null, "call").allowed;
+	// A node whose impl is the module's own Proxy: an exact deny on its own path covers the path alone (#1994), so the
+	// members under it are decided fresh at their own paths — the call of the holder is not asked against the deny on
+	// the holder itself. Every other holder keeps the call of its own path in the verdict.
+	if (!moduleProxyMember(wrapper.____slothletInternal?.impl)) {
+		if (!readGateDecision(wrapper, String(wrapper.____slothletInternal?.apiPath ?? ""), reader, kept, null, null, "call").allowed)
+			return false;
+	}
+	return readGateDecision(wrapper, path, reader, kept, null, null, "call").allowed;
 }
 
 /**
@@ -2334,8 +2345,11 @@ function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, a
  * object member — the member itself, as it is held, whose functions a snapshot copy carries none of — something of
  * it. Its own members are asked what the read gate asks of them, a data member by the read of its path, an accessor
  * also by the call of the object that holds it, an object member by its own members; a member that is a Proxy is
- * decided by path like a module's own Proxy is, its kind left unread, so no trap of it runs for the listing. The
- * first member that survives answers. String keys only: a symbol key reaches neither a listing nor a copy through.
+ * decided by path like a module's own Proxy is, its kind left unread, so no trap of it runs for the listing. A
+ * member a node hands out through its own traps is unwrapped to the member as it is held (see `unwrapSelfView`),
+ * so a data member's view is decided as the data is, and never by the holder's call the listing asks for nothing
+ * of. The first member that survives answers. String keys only: a symbol key reaches neither a listing nor a copy
+ * through.
  * @param {object} wrapper - The node the member is read off (the api root's, for the self form).
  * @param {string} path - The member's api path.
  * @param {*} value - The member's value, as it is held.
@@ -2369,12 +2383,26 @@ function selfFormReadable(wrapper, path, value, kept = null, access = null, seen
 				return true;
 			continue;
 		}
-		const member = descriptor?.value;
+		// A member a node hands out through its own traps stands for the member as it is held: the view a read
+		// gives (a member view a node handed out, a run's view, a guard's) is unwrapped to it, so the member is
+		// decided as its own value is — the listing never asks the holder's call for a data member's view.
+		const member = unwrapSelfView(rawBehind(descriptor?.value));
 		if (member !== null && typeof member === "object") {
-			// A Proxy beneath: decided by path, its kind left unread, so no trap of it runs for the listing.
+			// An api node the member is handed out as is read as the member is: the read of its path and the probe
+			// beneath it, as a listing decides a node member (see `isReadRedacted`). The node is a Proxy like any
+			// wrapper is, so it is told from a module's own Proxy the build handed out raw by the node behind it.
+			if (resolveWrapper(member) !== null) {
+				if (readsNothingBeneath(wrapper, joined, undefined, kept, access, member)) continue;
+				return true;
+			}
+			// A Proxy beneath: the module's own Proxy is decided as the holder's call and the probe beneath it are (see
+			// `isReadRedacted`) — its traps are the module's code, so reading through it is a call of the holder. Any
+			// other Proxy — a view the framework built over the member — is decided by path alone, its kind left
+			// unread, so no trap of it runs for the listing.
 			if (util.types.isProxy(member)) {
-				if (!readGateDecision(wrapper, path, undefined, kept, access, null, "call").allowed) continue;
-				if (readsNothingBeneath(wrapper, joined, undefined, kept, access, member, true)) continue;
+				const moduleProxy = moduleProxyMember(member);
+				if (moduleProxy && !readGateDecision(wrapper, path, undefined, kept, access, null, "call").allowed) continue;
+				if (readsNothingBeneath(wrapper, joined, undefined, kept, access, member, moduleProxy)) continue;
 				return true;
 			}
 			if (selfFormReadable(wrapper, joined, member, kept, access, seen)) return true;
@@ -3463,6 +3491,8 @@ export function RulesLayer(Base) {
 					isPrivateFunctionMember = methods.is.privateFunctionMember;
 					WALK_CODE = methods.views.WALK_CODE;
 					EXTRACT_MEMBERS = methods.views.EXTRACT_MEMBERS;
+					unwrapSelfView = methods.views.unwrapSelfView;
+					moduleProxyMember = methods.membrane.isModuleProxyMember;
 					inherits = methods.values.inherits;
 					isClassInstance = methods.is.classInstance;
 					realClass = registered;
@@ -3627,8 +3657,13 @@ export function RulesLayer(Base) {
 				// stays checked, as does the code the accessor itself runs (its own reads resolve it and are gated as its).
 				const bookRead = bookReadDepth > 0 && !reader?.unresolved && !reader?.currentWrapper;
 				if (!bookRead) {
-					if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
-					else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
+					if (accessorReader === undefined) {
+						// A node whose impl is the module's own Proxy: an exact deny on its own path covers the path alone
+						// (#1994), and the members under it are decided fresh at their own paths — the call of the node is
+						// not asked against a deny on the node itself, whose members the Proxy's own traps answer. Every
+						// other node keeps the call in the read of a member that runs its code.
+						if (!moduleProxyMember(wrapper.____slothletInternal?.impl)) enforcePermission(wrapper, args, false, kept);
+					} else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
 				}
 				// The module's accessor changes what the file exports through its own variables as a call of the file does: while a run
 				// is open, the file's exports are saved before it runs outside every run (a call inside a run saves nothing).

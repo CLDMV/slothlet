@@ -101,6 +101,7 @@ let trustedRootOwn,
 	registerModuleObject,
 	originalAccessor,
 	isModuleProxy,
+	moduleProxyMember,
 	makerOf,
 	permissionsOn,
 	membrane,
@@ -986,6 +987,7 @@ export function MaterializeLayer(Base) {
 					inherits = methods.values.inherits;
 					isErrorValue = methods.is.errorValue;
 					isModuleProxy = methods.is.moduleProxy;
+					moduleProxyMember = methods.membrane.isModuleProxyMember;
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
@@ -1421,9 +1423,15 @@ export function MaterializeLayer(Base) {
 						const key = ofList[ofIndex];
 						if (!SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key)) take(key, wrapper);
 					}
+					// A node whose impl is the module's own Proxy holds no keys of its own: its members are the Proxy's,
+					// answered as the node hands them out (#1994). They are taken through the node — each member read
+					// gated at its own path, the module's traps running as a plain read runs them — and a member the
+					// reader making the walk is refused is left out. Taking them from the impl's descriptors would copy
+					// what the target holds and skip the traps that answer, which is not what the node hands out.
+					const proxyImpl = moduleProxyMember(impl);
 					for (let ofIndex = 0, ofList = Objects.keys(impl); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
-						if (!isFrameworkReservedKey(key) && !hasOwn(serialized, key) && !hasOwn(wrapper, key)) take(key, impl);
+						if (!isFrameworkReservedKey(key) && !hasOwn(serialized, key) && !hasOwn(wrapper, key)) take(key, proxyImpl ? wrapper : impl);
 					}
 					// The entry is the walk's own: a member met again past this wrapper's subtree is no cycle.
 					MapMethods.delete(building, wrapper);
