@@ -100,17 +100,17 @@ const ROWS = [
 			["fn", "write and read", PD],
 			["fn", "String", PD],
 			["fn", "bind", PD],
-			["fn", "push", PD],
+			["listed", "push", PD],
 			["fn", "sub.n", PD],
 			["fn", "sub()", PD],
 			["fn", "handed call", PD],
 			["fn", "handed object", PD],
-			["fn", "handed y", PD],
+			["fn", "handed y", 2],
 			["fn", "y()", PD],
 			["fn", "freeze, sub()", PD],
 			["fn", "freeze sub", PD],
-			["fn", "described", PD],
-			["fn", "described kept", PD],
+			["fn", "described", PD, 2],
+			["fn", "described kept", PD, 2],
 			["fn", "await sub", "function"]
 		]
 	},
@@ -118,7 +118,7 @@ const ROWS = [
 		name: "a call of the key",
 		denied: [["x:call"]],
 		rows: [
-			["fn", "described", PD],
+			["fn", "described", PD, 2],
 			["fn", "freeze, sub()", PD],
 			["fn", "y()", 2],
 			["fn", "got()", 7],
@@ -127,7 +127,13 @@ const ROWS = [
 			["Klass", "extends Inner", "inner"],
 			["Klass", "described static", "undefined"],
 			["own", "me()", 1],
-			["box", "json", PD],
+			["box", "json", PD]
+		]
+	},
+	{
+		name: "a member read under a rule on a third key",
+		denied: [["y:call"]],
+		rows: [
 			["fn", "y read", PD],
 			["fn", "y.deep()", PD]
 		]
@@ -139,7 +145,7 @@ const ROWS = [
 			["box", "json", PD],
 			["arr", "json", PD],
 			["arr", "el()", PD],
-			["own", "me()", PD],
+			["own", "me()", PD, 1],
 			["fn", "y()", PD]
 		]
 	},
@@ -148,7 +154,7 @@ const ROWS = [
 		denied: [["x"]],
 		rows: [
 			["box", "json", PD],
-			["fn", "described", PD]
+			["fn", "described", PD, 2]
 		]
 	},
 	{
@@ -158,7 +164,7 @@ const ROWS = [
 			["fn", "y read", 1, NOT_A_TWIN],
 			["fn", "y.deep()", 3, NOT_A_TWIN],
 			["fn", "handed key", 2],
-			["fn", "inspect sub name", "[Function: sub]"]
+			["fn", "inspect sub name", "[Function: sub]", "[Function: sub] { top: [Setter] }"]
 		]
 	},
 	{
@@ -166,11 +172,15 @@ const ROWS = [
 		denied: [["x.**:read"]],
 		rows: [
 			["fn", "spread", false],
+			["fn", "u", "undefined"],
+			["fn", "sub.u", "undefined"],
+			["fn", "sub.top", "undefined"],
+			["box", "u", "undefined"],
 			["fn", "names", ["sub", "bound sub", [true, true, true, false]]],
 			["fn", "inspect", false],
 			["fn", "inspect sub", false],
 			["fn", "handed read", PD],
-			["own", "me.n", PD]
+			["own", "me.n", PD, 1]
 		]
 	},
 	{
@@ -395,7 +405,7 @@ describe.each(CONFIGS)("a member of what a second key holds ($mode, $runtime)", 
 				const result = await at(
 					api,
 					(v) => void (v.x = v.data.fn),
-					(v) => v.x.sum(1, 2)
+					(v) => v.caller.op("sum()")
 				);
 				got.push([result, seen]);
 				await api.slothlet.shutdown();

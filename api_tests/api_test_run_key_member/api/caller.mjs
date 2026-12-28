@@ -21,7 +21,11 @@ import util from "node:util";
 import { self } from "@cldmv/slothlet/runtime";
 
 const OPS = {
+	"sum()": () => self.x.sum(1, 2),
 	"sub()": () => self.x.sub(),
+	"u": () => String(self.x.u),
+	"sub.u": () => String(self.x.sub.u),
+	"sub.top": () => String(self.x.sub.top),
 	"sub.n": () => self.x.sub.n,
 	"sub.deep()": () => self.x.sub.deep(),
 	"write": () => ((self.x.sub.n = 5), "made"),

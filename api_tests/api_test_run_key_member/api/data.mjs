@@ -24,7 +24,7 @@ const sub = Object.assign(
 	},
 	{
 		n: 1,
-		list: [],
+		u: undefined,
 		deep: Object.assign(
 			function deep() {
 				return 3;
@@ -55,6 +55,7 @@ export const fn = Object.assign(
 	},
 	{
 		n: 1,
+		u: undefined,
 		sub,
 		tagged: Object.assign(
 			function tagged() {
@@ -68,6 +69,21 @@ export const fn = Object.assign(
 	}
 );
 Object.defineProperty(fn, "got", { get: () => other, enumerable: true, configurable: true });
+
+/** A function whose member holds an array. */
+export const listed = Object.assign(
+	function listed() {
+		return 1;
+	},
+	{
+		sub: Object.assign(
+			function sub() {
+				return 2;
+			},
+			{ list: [] }
+		)
+	}
+);
 
 /** A function that holds itself. */
 export const own = Object.assign(
@@ -132,6 +148,7 @@ export const arr = [
 /** An object holding a method. */
 export const box = {
 	n: 1,
+	u: undefined,
 	go() {
 		return 1;
 	}
