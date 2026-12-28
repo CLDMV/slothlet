@@ -171,6 +171,17 @@ describe.each(matrix)("members of a serialized value ($mode, $runtime, $attribut
 		expect(await api.reader.keys("owner.getter")).toEqual(["pub", "g"]);
 	});
 
+	it("a getter of a value toJSON made is decided as a node's getter is: read and call of its path", async () => {
+		await load([deny("owner.made.g:call")]);
+		await everywhere(async (where) => {
+			expect(await api.reader.viewed("owner.made"), where).toEqual({ read: undefined, keys: ["pub"], json: '{"pub":1}' });
+		});
+		await load([]);
+		await everywhere(async (where) => {
+			expect(await api.reader.viewed("owner.made"), where).toEqual({ read: "G", keys: ["pub", "g"], json: '{"pub":1,"g":"G"}' });
+		});
+	});
+
 	it("self and the node write a module's Proxy alike", async () => {
 		for (const target of ["owner.proxied.p", "owner.proxied.p.*", "owner.proxied.p.**", "owner.proxied.p.b"]) {
 			await load([deny(target)]);

@@ -2299,12 +2299,14 @@ export function WaitingLayer(Base) {
 								apiPath: wrapper.____slothletInternal.apiPath,
 								propChain: ArrayMethods.join(propChain, ",")
 							});
-							// A node's own read of a member, made as the caller. The value is kept out of what the context hands
-							// back: the context looks into a result, and looking into a node is a read its gate decides.
-							const ___readOnNode = (node, prop) => {
+							// A read of a member made as the caller: a node's own, or one off what the walk reached that is no node.
+							// Read bare after the load, the live runtime would take the reader for the host. The value is kept out of
+							// what the context hands back: the context looks into a result, and looking into a node is a read its
+							// gate decides.
+							const ___readAsCaller = (holder, prop) => {
 								let value;
 								___underCaller(() => {
-									value = node.___createProxy()[prop];
+									value = holder[prop];
 								});
 								return value;
 							};
@@ -2405,7 +2407,7 @@ export function WaitingLayer(Base) {
 									if (!isInternal && hasOwn(currentWrapper, prop)) {
 										lastObject = current; // Track parent before moving to next property
 										lastImplNode = null;
-										current = ___readAsNode ? ___readOnNode(currentWrapper, prop) : currentWrapper[prop];
+										current = ___readAsNode ? ___readAsCaller(currentWrapper.___createProxy(), prop) : currentWrapper[prop];
 										continue;
 									}
 									// Check if ____impl is an object before using 'in' operator
@@ -2423,7 +2425,9 @@ export function WaitingLayer(Base) {
 											checkpointHandout(wrapper.____slothlet, lastObject);
 										// Read once, as the node's own read or off the value behind it: an accessor or a Proxy of the
 										// module's runs as that module (#597).
-										current = ___readAsNode ? ___readOnNode(currentWrapper, prop) : currentWrapper.___readImplMember(prop);
+										current = ___readAsNode
+											? ___readAsCaller(currentWrapper.___createProxy(), prop)
+											: currentWrapper.___readImplMember(prop);
 										// A built-in handed out as itself is saved first for the runs open (see helpers/run-snapshot).
 										if (anyRunOpen() && current !== null && typeof current === "object" && builtinKind(current) !== null)
 											checkpointHandout(wrapper.____slothlet, current);
@@ -2433,7 +2437,7 @@ export function WaitingLayer(Base) {
 
 								lastObject = current; // Track parent before moving to next property
 								lastImplNode = null;
-								current = current[prop];
+								current = ___readAsNode ? ___readAsCaller(current, prop) : current[prop];
 							}
 
 							// A change queued through a stand-in that the node it reached refused fails this call (#653).

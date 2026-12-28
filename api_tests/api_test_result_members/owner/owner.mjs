@@ -45,3 +45,11 @@ export const getter = {
 	}
 };
 export const proxied = { a: 1, p: new Proxy({ b: 2 }, {}) };
+export const made = {
+	toJSON: () => ({
+		pub: 1,
+		get g() {
+			return "G";
+		}
+	})
+};
