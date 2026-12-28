@@ -425,11 +425,11 @@ describe.each(CONFIGS)("a deny on the exact path of an object a run stored — $
 		return api;
 	}
 
-	it("an exact deny on a nested object below a data member does not cover what the data holds", async () => {
+	it("an exact deny on a plain object in a module's Proxy covers what the object holds", async () => {
 		api = await loadDataTwin({ mode, runtime }, "ns.dProxy.inner");
 		const seen = await api.slothlet.context.scope({ context: {}, isolation: "full", fn: () => api.user.probe("Proxy", "d") });
-		// A data member that is terminal data holds no members the rule at an inner path covers, in a run as outside one.
-		expect(seen.readInnerT).toEqual({ value: "deep" });
+		// The object in the Proxy is covered as the same object in a plain object or on a function is, in a run as outside one.
+		expect(seen.readInnerT).toEqual({ error: "PERMISSION_DENIED" });
 	});
 });
 
@@ -850,6 +850,7 @@ describe.each([
 	it("a deny below a module's Proxy runs its descriptor trap no more often than a deny elsewhere", async () => {
 		const unrelated = await trapRuns("mod.nothing");
 		const below = await trapRuns("trapped.dProxy.inner");
-		expect(below).toEqual(unrelated);
+		expect(below.runs).toBeLessThanOrEqual(unrelated.runs);
+		expect(below.answers).toEqual([[], [], "PERMISSION_DENIED", [], "PERMISSION_DENIED", "PERMISSION_DENIED"]);
 	});
 });
