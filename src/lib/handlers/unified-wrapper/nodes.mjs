@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T20:38:22-08:00 (1798000702)
+ *	@Last modified time: 2026-12-27T13:07:09-08:00 (1798405629)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -750,13 +750,17 @@ function registerModuleObject(wrapper, object) {
  * the instance's whole life. The records are only ever read back through the wrapper that filled them or for a node
  * still at its path (see {@link objectNodeInCycle}), so a wrapper the reload replaced loses nothing it still answers.
  * @param {UnifiedWrapper} wrapper - The wrapper the reload replaced.
+ * @param {boolean} [keepSeen] - Keep the seen-members record: a run still reading the replaced tree follows the
+ *   module's object against what the node last saw, and dropping the record there makes the next read rebuild it from
+ *   the object as it stands and answer the value the node was built with. A full reload keeps it for that; what
+ *   #1041 must drop (the node entry and the cycle record) still goes.
  * @returns {void}
  * @internal
  *
  * @example
  * releaseModuleObjectNodes(wrapper);
  */
-function releaseModuleObjectNodes(wrapper) {
+function releaseModuleObjectNodes(wrapper, keepSeen = false) {
 	const nodes = moduleObjectNodesOf(wrapper.____slothlet, false);
 	const moduleObject = wrapper.____slothletInternal?.moduleObject;
 	// Only the wrapper the object's entry still holds gives it up: a reuse or a re-registration may have given the
@@ -766,12 +770,15 @@ function releaseModuleObjectNodes(wrapper) {
 	}
 	// The cycle record goes with them, the same way (#1375).
 	releaseCycleNodeRecord(wrapper);
-	// The seen-members record goes with it unconditionally. A member the module changes on its object between this
-	// release and the record's next read is then not followed as a change (the retained record would have compared it
-	// against what the node last saw): a node a reload replaced answers nothing of its own, and where the node keeps
-	// answering (a value change, which releases here and registers again just below) the record is rebuilt at once;
+	// The seen-members record goes with it, unless it is kept: a run still reading the replaced tree follows the
+	// module's object against what the node last saw, and dropping the record there makes the next read rebuild it
+	// from the object as it stands and answer the value the node was built with (a later change then differs from the
+	// new record). A member the module changes on its object between this release and the record's next read is not
+	// followed as a change where the record goes (the retained record would have compared it against what the node
+	// last saw): a node a reload replaced answers nothing of its own, and where the node keeps answering (a value
+	// change, which releases here and registers again just below) the record is rebuilt at once;
 	// {@link objectNodeInCycle} still finds the object itself through the node's own record and walks up.
-	WeakMapMethods.delete(MODULE_OBJECT_SEEN, wrapper);
+	if (!keepSeen) WeakMapMethods.delete(MODULE_OBJECT_SEEN, wrapper);
 }
 
 /**
@@ -1031,15 +1038,25 @@ const MODULE_OBJECT_KEYS = new WeakMap();
 const FRONTS_DIRTY = new WeakMap();
 
 /**
+ * The enumerable own members of a module's object, string-keyed and symbol-keyed.
+ * @param {object} object - The module's object.
+ * @returns {Array<string|symbol>} Their keys.
+ * @private
+ */
+function listedKeys(object) {
+	return filterList(Reflect.ownKeys(object), (key) => Reflect.getOwnPropertyDescriptor(object, key)?.enumerable === true);
+}
+
+/**
  * The members a module's object has held since slothlet first built a node from it (see {@link MODULE_OBJECT_KEYS}).
  * @param {object} object - The module's object.
- * @returns {Set<string>} Its keys, recorded on first sight.
+ * @returns {Set<string|symbol>} Its keys, recorded on first sight.
  * @private
  */
 function moduleObjectKeys(object) {
 	let keys = WeakMapMethods.get(MODULE_OBJECT_KEYS, object);
 	if (keys === undefined) {
-		keys = setFrom(Objects.keys(object));
+		keys = setFrom(listedKeys(object));
 		WeakMapMethods.set(MODULE_OBJECT_KEYS, object, keys);
 	}
 	return keys;
@@ -1050,20 +1067,20 @@ function moduleObjectKeys(object) {
  * followed since (#757). The build decides what a node holds under a key (a collision's winner, a named export beside
  * an object default's member, a co-owner's value after a removal), so a node follows a member only when the module
  * has changed it on its object since: a member the object still holds as the build saw it is left as the build put it.
- * @type {WeakMap<UnifiedWrapper, {object: object, members: Map<string, PropertyDescriptor>}>}
+ * @type {WeakMap<UnifiedWrapper, {object: object, members: Map<string|symbol, PropertyDescriptor>}>}
  * @private
  */
 const MODULE_OBJECT_SEEN = new WeakMap();
 
 /**
- * The enumerable-or-not own string-keyed members of a module's object as they are now, for {@link MODULE_OBJECT_SEEN}.
+ * The enumerable-or-not own members of a module's object as they are now, for {@link MODULE_OBJECT_SEEN}.
  * @param {object} object - The module's object.
- * @returns {Map<string, PropertyDescriptor>} Each member's descriptor.
+ * @returns {Map<string|symbol, PropertyDescriptor>} Each member's descriptor.
  * @private
  */
 function moduleObjectMembers(object) {
 	const members = new Map();
-	for (let ofIndex = 0, ofList = Objects.getOwnPropertyNames(object); ofIndex < ofList.length; ofIndex++) {
+	for (let ofIndex = 0, ofList = Reflect.ownKeys(object); ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
 		MapMethods.set(members, key, Reflect.getOwnPropertyDescriptor(object, key));
 	}
@@ -1109,7 +1126,6 @@ function followModuleObject(wrapper, target, prop, integrity = true) {
 	if (internal.moduleObject === null || internal.moduleObject === undefined) return;
 	// A node of a run's tree holds what the run reads: the tree as of the run's start and what the run wrote since.
 	if (inRunTree(wrapper)) return;
-	if (prop !== undefined && typeof prop !== "string") return;
 	if (
 		internal.followingModule ||
 		internal.integritySyncing ||
@@ -1127,7 +1143,7 @@ function followModuleObject(wrapper, target, prop, integrity = true) {
 			wrapper.___followModuleMember(object, seen, prop);
 			return;
 		}
-		for (let ofIndex = 0, ofList = Objects.keys(object); ofIndex < ofList.length; ofIndex++) {
+		for (let ofIndex = 0, ofList = listedKeys(object); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
 			wrapper.___followModuleMember(object, seen, key);
 		}
@@ -1239,40 +1255,80 @@ function makerInstanceID(slothlet) {
 }
 
 /**
- * The node at an api path of an instance, walked from its root through the nodes' own members, so no trap of a node
- * runs and nothing loads (#726): how the file's module node of a lazy tree, built with no file of its own, is found.
- * The api root alone is read through a Proxy, which it is when a root file's default function makes the api callable.
+ * What stands at an api path of an instance, walked from its root through the nodes' own members, so no trap of a node
+ * or of a module's Proxy runs and nothing loads. The api root alone is read through a Proxy, which it is when a root
+ * file's default function makes the api callable. Past any other Proxy nothing can be read: the path is the instance's,
+ * with no node to offer.
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The path.
+ * @param {boolean} intoData - Whether to walk on past the last node, through an accessor and through the data of a node
+ *   that has made no node for a member yet. Without it the walk ends at the first of them.
+ * @returns {object|null|undefined} The node's wrapper; null when a member stands at the path with no node to offer;
+ *   undefined when the instance holds nothing there.
+ * @private
+ */
+function walkApiPath(slothlet, apiPath, intoData) {
+	let current = slothlet?.api;
+	// Whether the walk read through the root as a Proxy: the api is one when a root file's default function makes it
+	// callable. The root is the instance's own, so it alone is read through a Proxy, and the node found that way has
+	// to record the path asked for.
+	let throughRoot = false;
+	let inData = false;
+	try {
+		for (let ofIndex = 0, ofList = splitText(String(apiPath), "."); ofIndex < ofList.length; ofIndex++) {
+			const segment = ofList[ofIndex];
+			const holder = resolveWrapper(current) ?? current;
+			if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return undefined;
+			if (util.types.isProxy(holder)) {
+				if (current !== slothlet.api) return null;
+				throughRoot = true;
+			}
+			let descriptor = Reflect.getOwnPropertyDescriptor(holder, segment);
+			if (descriptor === undefined) {
+				if (!intoData) return undefined;
+				// A member of the node's own data stands below it before the node has made a wrapper for it.
+				const impl = holder.____slothletInternal?.impl;
+				if (util.types.isProxy(impl)) return null;
+				if (impl !== null && (typeof impl === "object" || typeof impl === "function"))
+					descriptor = Reflect.getOwnPropertyDescriptor(impl, segment);
+				if (descriptor === undefined) return undefined;
+				inData = true;
+			}
+			if (!("value" in descriptor)) return null;
+			current = descriptor.value;
+		}
+	} catch {
+		// A tree that refuses to be read has nothing to offer.
+		return undefined;
+	}
+	if (inData) return null;
+	const node = resolveWrapper(current);
+	if (throughRoot && node !== null && String(node.____slothletInternal.apiPath ?? "") !== String(apiPath)) return null;
+	return node;
+}
+
+/**
+ * The node at an api path of an instance (see {@link walkApiPath}): how the file's module node of a lazy tree, built
+ * with no file of its own, is found (#726).
  * @param {object} slothlet - The instance.
  * @param {string} apiPath - The path.
  * @returns {object|null} The node's wrapper, or null when no node is there.
  * @private
  */
 function nodeAtPath(slothlet, apiPath) {
-	let current = slothlet?.api;
-	// Whether the walk read through the root as a Proxy: the api is one when a root file's default function makes it
-	// callable. The root is the instance's own, so it alone is read through a Proxy, and the node found that way has
-	// to record the path asked for.
-	let throughRoot = false;
-	try {
-		for (let ofIndex = 0, ofList = splitText(String(apiPath), "."); ofIndex < ofList.length; ofIndex++) {
-			const segment = ofList[ofIndex];
-			const holder = resolveWrapper(current) ?? current;
-			if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return null;
-			if (util.types.isProxy(holder)) {
-				if (current !== slothlet.api) return null;
-				throughRoot = true;
-			}
-			const descriptor = Reflect.getOwnPropertyDescriptor(holder, segment);
-			if (!descriptor || !("value" in descriptor)) return null;
-			current = descriptor.value;
-		}
-	} catch {
-		// A tree that refuses to be read has no node to offer.
-		return null;
-	}
-	const node = resolveWrapper(current);
-	if (throughRoot && node !== null && String(node.____slothletInternal.apiPath ?? "") !== String(apiPath)) return null;
-	return node;
+	return walkApiPath(slothlet, apiPath, false) ?? null;
+}
+
+/**
+ * Whether the instance's api holds a member at the path at all: a node, a value, an accessor or a member of a node's
+ * data, as any read of the path resolves (see {@link walkApiPath}).
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The path.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function holdsMemberAt(slothlet, apiPath) {
+	return walkApiPath(slothlet, apiPath, true) !== undefined;
 }
 
 const FUNCTION_NODES = new WeakMap();
@@ -2100,6 +2156,7 @@ export function NodesLayer(Base) {
 					report: nodeReport,
 					primitive: nodePrimitive,
 					atPath: nodeAtPath,
+					holdsAt: holdsMemberAt,
 					reportWalkActive: inReportWalk,
 					reportWalkStep: stepReportWalk,
 					refOf: nodeRefOf,
@@ -2287,8 +2344,8 @@ export function NodesLayer(Base) {
 			 * own write: the module made the change.
 			 * @param {UnifiedWrapper} wrapper - The node's wrapper.
 			 * @param {object} object - The module's object.
-			 * @param {Set<string>} seen - The members the object has held (see {@link moduleObjectKeys}).
-			 * @param {string} key - The member's key.
+			 * @param {Set<string|symbol>} seen - The members the object has held (see {@link moduleObjectKeys}).
+			 * @param {string|symbol} key - The member's key.
 			 * @returns {void}
 			 * @private
 			 */

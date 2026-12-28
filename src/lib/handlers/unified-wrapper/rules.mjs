@@ -785,7 +785,7 @@ function assertOwnedWrite(wrapper, prop) {
 	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
 	const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), Boolean);
 	if (typeof prop === "string") listPush(parts, prop);
-	assertOwnedWriteAt(wrapper, parts);
+	assertOwnedWriteAt(wrapper, parts, null, wrapper);
 }
 
 /**
@@ -864,12 +864,13 @@ function enforceUnloadedCall(wrapper, targetPath, args) {
  * @param {string[]} parts - Segments of the api path changed.
  * @param {{store: object|null|undefined, identity: object}|null} [by=null] - The module making the change, when the
  *   same synchronous call has resolved it already; `null` to resolve it here.
+ * @param {object|null} [on=null] - The node the change is made on, when it answers for the paths around it (see `dataReadOptions`).
  * @returns {void}
  * @throws {SlothletError} `LOOSE_SET_NOT_OWNED`, `LOOSE_SET_UNATTRIBUTED`, or `PERMISSION_DENIED`, as
  *   {@link assertOwnedWrite}.
  * @private
  */
-function assertOwnedWriteAt(wrapper, parts, by = null) {
+function assertOwnedWriteAt(wrapper, parts, by = null, on = null) {
 	const slothlet = wrapper.____slothlet;
 	if (!slothlet.handlers.apiManager.writeChecked(parts)) return;
 	// The executing call's identity, never the store's own caller field: under the live runtime that field
@@ -881,11 +882,16 @@ function assertOwnedWriteAt(wrapper, parts, by = null) {
 		throw new wrapper.____SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 	}
 	const caller = identity?.currentWrapper;
-	if (!caller) return;
+	if (!caller) {
+		// No module's call runs: a module's function the host runs writes by its own module's rules (#1979).
+		const writer = hostRunDefiner(slothlet, false, null, { write: true }, identity);
+		if (writer !== null) slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on);
+		return;
+	}
 	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597).
 	for (let ofIndex = 0, ofList = concatLists([caller], identityCeilings(identity)); ofIndex < ofList.length; ofIndex++) {
 		const writer = ofList[ofIndex];
-		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer);
+		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on);
 	}
 	// A function another module handed over to run, which runs none of that module's code (a bound built-in), makes the
 	// write for that module too, which has to be allowed it.
@@ -1426,7 +1432,7 @@ function readGateFor(wrapper, targetPath, callerWrapper, ctx, operation = "read"
 		/* v8 ignore next */
 		ctx.context ?? null,
 		null,
-		operation === "read" ? dataReadOptions(wrapper.____slothlet) : null
+		operation === "read" ? dataReadOptions(wrapper.____slothlet, wrapper) : null
 	);
 	return { allowed, caller: callerPath };
 }
@@ -1615,14 +1621,17 @@ function frontsLiveValue(wrapper) {
  * function the module handed out, run by the host), that code's definer, the nearest leaf frame of its file or the
  * file's module. For host code a module's code called while no call runs, the leaf whose code called it (#1524). Null
  * while a call runs, for the host's own code, with the permission system off or `provenance` off, and for code of another
- * instance. With `unaccounted`, code the live runtime finds no call for is read the same way.
+ * instance. With `unaccounted`, code the live runtime finds no call for is read the same way. For a write
+ * (`held.write`, #1979), null also where nothing on the stack names one module: a file several running instances hold
+ * with nothing telling their copies apart, code in a script that is not its file's, or a helper file several api files
+ * import. Such a write is not checked, whatever order the modules were added in.
  * @param {object} slothlet - The instance of the node called.
  * @param {boolean} [unaccounted=false] - Read code no call accounts for by its frames too.
  * @param {{store?: object|null, identity?: object}|null} [resolved=null] - Receives the caller identity this read
  *   resolved and the store it resolved it on, as {@link liveEntry} gives them, so a call made right after
  *   takes it instead of reading it again.
- * @param {{ceiling?: object|ReadonlyArray<object>|null}|null} [held=resolved] - Receives, as `ceiling`, who else the
- *   code is held to.
+ * @param {{write?: boolean, ceiling?: object|ReadonlyArray<object>|null}|null} [held=resolved] - Receives, as
+ *   `ceiling`, who else the code is held to. With `write` true the question is asked for a write.
  * @param {object|undefined|null} [identityRead=null] - The caller identity a read moments before resolved, in the same
  *   synchronous flow (see resolveEnforcedCaller); taken instead of resolving who is calling again.
  * @returns {object|null} The definer's wrapper.
@@ -1657,11 +1666,14 @@ function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = r
 	// Code of a file several running instances hold, with nothing naming which of them is running, or code at a file of
 	// theirs running in a script that is not the file's: it names some module's file, so it is not run as the host's.
 	if (definer?.shared || definer?.foreign) {
+		if (held?.write) return null;
 		// Nothing says which module's code it is, on either runtime: a leaf a rule could refuse some module through is
 		// not run for it as the host's. A leaf no rule could refuse anyone through never reads this far — its call is
 		// allowed without the read (see callerCouldBeRefused) — so shared or foreign code calling it is allowed too.
 		throw new SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("self") });
 	}
+	// A helper file several api files import: the frames cannot say which of them the code writes for.
+	if (held?.write && definer?.several) return null;
 	const leaf = definer?.wrapper;
 	if (!leaf || leaf.____slothlet !== slothlet) return null;
 	// The others the code is held to as well: the leaves further out on the stack, and, for a helper file's own code,
@@ -3495,6 +3507,9 @@ export function RulesLayer(Base) {
 					if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
 					else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
 				}
+				// The module's accessor changes what the file exports through its own variables as a call of the file does: while a run
+				// is open, the file's exports are saved before it runs outside every run (a call inside a run saves nothing).
+				if (anyRunOpen() && !bookRead) wrapper.___checkpointFile();
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
 				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
 				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);

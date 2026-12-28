@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:59:28-08:00 (1798084768)
+ *	@Last modified time: 2026-12-27T09:33:11-08:00 (1798392791)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2030,6 +2030,8 @@ class Slothlet {
 				endpoint: ".",
 				moduleID: baseModuleId,
 				api: this.api, // Store complete API with builtins
+				// `api` is the live root, which writes and adds change: the keys the base's build made are kept beside it.
+				builtKeys: Objects.keys(this.api),
 				folderPath: this.config.base,
 				mode: this.config.mode,
 				sanitizeOptions: this.config.sanitize || {},
@@ -3818,6 +3820,7 @@ class Slothlet {
 				endpoint: ".",
 				moduleID: baseModuleId,
 				api: this.api,
+				builtKeys: Objects.keys(this.api),
 				folderPath: this.config.base,
 				mode: this.config.mode,
 				sanitizeOptions: this.config.sanitize || {},
@@ -4557,7 +4560,10 @@ class Slothlet {
 		for (let ofIndex = 0, ofList = membersOf(replacedApi); ofIndex < ofList.length; ofIndex++) walk(ofList[ofIndex]);
 		for (const raw of setValues(replaced)) {
 			if (SetMethods.has(kept, raw)) continue;
-			releaseModuleObjectNodes(raw);
+			// The seen-members record stays: a run still reading the replaced tree follows the module's object against
+			// what the node last saw, so its reads answer what the module and the run have made since, not the value
+			// the node was built with (#2287). What #1041 must drop (the node entry and the cycle record) still goes.
+			releaseModuleObjectNodes(raw, true);
 			releaseFunctionRecords(raw);
 		}
 		pruneDeadLeafRefs(this);
@@ -4572,6 +4578,8 @@ class Slothlet {
 	 */
 	async #replayOperation(operation) {
 		if (operation.type === "add") {
+			// Where the add took a member code had written or deleted, the rebuild's member is off before it runs (#1733).
+			await this.handlers.apiManager.takeOffForReplay(operation.emptyAt);
 			await this.handlers.apiManager.addApiComponent({
 				apiPath: operation.apiPath,
 				folderPath: operation.folderPath,

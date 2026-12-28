@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T16:24:30-08:00 (1797207870)
+ *	@Last modified time: 2026-12-22T04:21:54-08:00 (1797942114)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -415,15 +415,7 @@ describe.each(CONFIGS)("a node kept across a reload answers as eager mode's does
 		await reloadAndCompare(CHANGE_SHAPE, kept, "change.later");
 	});
 
-	// #1427 is the eager reload's bug: the eager twin's kept node keeps members the file no longer exports, so
-	// the rows only fail lazy, where the lazy kept node answers the current set the eager reference does not.
-	(mode === "lazy" ? it.fails : it)("a file that gained a member and a file that lost one answer as eager's does (#1427)", async () => {
-		// Fails for its own reason, not this fix's (#1427): the eager reference's kept node keeps members across
-		// reloads — the eager reload reuses the wrapper and never re-derives the member set, so a removed member
-		// survives and an added one persists past its removal (after the rewrite's reload the eager kept node
-		// still answers gone, and after the restore's reload it still answers added). The lazy kept node answers
-		// the current set, which is what following the successor means, so the lazy configs differ from the
-		// eager reference and fail on it.
+	it("a file that gained a member and a file that lost one answer as eager's does (#1427)", async () => {
 		await load();
 		const kept = await keep(MEMBERS_SHAPE, "after");
 		writeFileSync(path.join(BASE, "members/moving.mjs"), REWRITTEN["members/moving.mjs"]);
@@ -597,10 +589,8 @@ describe.each(CONFIGS)(
 			["a reload of the parent", "reload parent"]
 		]) {
 			// The comparison is within the mode: what a reload leaves the kept reference must be what api.remove
-			// leaves it. Eager mode fails for its own reason, not this fix's (#1427): the eager reload reuses the
-			// wrapper and never re-derives the tree from the folder, so a file the reload no longer finds keeps
-			// answering as it did — the same wrapper-reuse gap that keeps members past their removal there.
-			(mode === "eager" ? it.fails : it)(`after ${name}, the kept reference answers what api.remove leaves`, async () => {
+			// leaves it.
+			it(`after ${name}, the kept reference answers what api.remove leaves`, async () => {
 				const removeAnswer = await keptAfter("remove");
 				const reloadAnswer = await keptAfter(how);
 				expect(reloadAnswer).toEqual(removeAnswer);

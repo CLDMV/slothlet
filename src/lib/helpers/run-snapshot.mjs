@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:05:00-08:00 (1797041100)
+ *	@Last modified time: 2026-12-27T16:13:25-08:00 (1798416805)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -141,6 +141,11 @@ class Domain {
 		 * versions: a version goes with the object it is a version of.
 		 */
 		this.readers = new Map();
+		/**
+		 * Object → where the host first had it from: true when it handed it to a call itself, false when a call had
+		 * returned it to the host (see {@link noteHostCall}).
+		 */
+		this.firstSeen = new WeakMap();
 	}
 }
 
@@ -1060,11 +1065,13 @@ function typedCopy(raw) {
  * it has, and closed to new members when the object is.
  * @param {object} raw - The object.
  * @param {object|null} [prototype] - The prototype the copy has, when it is not the object's own.
+ * @param {Array<object>|null} [work] - A walk's list: the objects the enumerable data members hold are added to it as they are read.
+ * @param {string|null} [known] - The object's built-in kind when the caller has asked it already (null for none).
  * @returns {object} The copy.
  * @internal
  */
-export function shallowCopy(raw, prototype = Reflect.getPrototypeOf(raw)) {
-	const kind = builtinKind(raw);
+export function shallowCopy(raw, prototype = Reflect.getPrototypeOf(raw), work = null, known = undefined) {
+	const kind = known === undefined ? builtinKind(raw) : known;
 	let copy;
 	if (kind === "map") {
 		copy = new Map();
@@ -1097,7 +1104,9 @@ export function shallowCopy(raw, prototype = Reflect.getPrototypeOf(raw)) {
 				if (described.writable === false) Reflect.defineProperty(copy, "length", { __proto__: null, writable: false });
 				continue;
 			}
-			Reflect.defineProperty(copy, key, { __proto__: null, ...described });
+			// The descriptor inherits nothing (see `Reflect` in `helpers/intrinsics`), so it is the definition as it is.
+			Reflect.defineProperty(copy, key, described);
+			if (work !== null && described.enumerable && typeof key === "string" && "value" in described) pushObject(work, described.value);
 		}
 	}
 	if (!Reflect.isExtensible(raw)) Reflect.preventExtensions(copy);
@@ -1121,6 +1130,8 @@ export function shallowCopy(raw, prototype = Reflect.getPrototypeOf(raw)) {
 export function checkpointDeep(domain, raw, seen = new Set(), skip = null) {
 	if (domain === null || domain.live === 0 || raw === null || typeof raw !== "object") return;
 	const work = [raw];
+	// What an object not saved yet is copied with: the copy also adds the objects it holds to the walk.
+	const copyAndScan = (value) => shallowCopy(value, Reflect.getPrototypeOf(value), work, null);
 	while (work.length !== 0) {
 		const value = work[work.length - 1];
 		work.length--;
@@ -1132,7 +1143,7 @@ export function checkpointDeep(domain, raw, seen = new Set(), skip = null) {
 		if (isProxy(value) || (skip !== null && skip(value))) continue;
 		const known = knownKind(value);
 		if (known === "weak" || known === "promise" || (known === null && isLiveObject(value))) continue;
-		if (known === null) saveMembers(domain, value, work);
+		if (known === null) saveMembers(domain, value, work, copyAndScan);
 		else {
 			if (!keepUnchanged(domain, value, known)) beforeChange(domain, value, shallowCopy);
 			if (known === "map") {
@@ -1245,17 +1256,24 @@ function extendVersion(domain, raw, last) {
  * Save an object of no built-in kind (a plain object, an array, a class instance) for the runs open, and add the
  * objects its own enumerable data members hold to the walk: one pass over its members, which also tells whether it
  * still holds just what its last version holds (see {@link sameMembers}), in which case that version answers the runs
- * that started since too, instead of the same content saved again.
+ * that started since too, instead of the same content saved again. An object with no version yet is copied in that one
+ * pass.
  * @param {Domain} domain - The domain.
  * @param {object} raw - The object.
  * @param {Array<object>} work - The walk's list.
+ * @param {function(object): object} copyAndScan - Copies an object and adds the objects it holds to the walk's list.
  * @returns {void}
  * @private
  */
-function saveMembers(domain, raw, work) {
-	const keys = Reflect.ownKeys(raw);
+function saveMembers(domain, raw, work, copyAndScan) {
 	const last = lastCopy(domain, raw);
-	let content = last === null ? null : last.content;
+	// Nothing of it is saved yet: one pass over its members makes the copy and finds the objects it holds.
+	if (last === null) {
+		beforeChange(domain, raw, copyAndScan);
+		return;
+	}
+	const keys = Reflect.ownKeys(raw);
+	let content = last.content;
 	let others = null;
 	if (content !== null) {
 		if (
@@ -1518,6 +1536,29 @@ export function ownCopy(snap, raw) {
 }
 
 /**
+ * For a call the host makes, note where the host has its objects from: an argument slothlet has not seen before is the
+ * host's own, and what the call returns is the api's. Both context managers enter a leaf's call through this.
+ * @param {object|null} owner - The instance object when the host is the caller, or null.
+ * @param {ArrayLike<*>} args - The call's arguments.
+ * @param {function(*): *} handOut - What the caller is handed for the call's result (of an async call, what it settles with).
+ * @returns {function(*): *} `handOut`, noting the result first when the host is the caller.
+ * @internal
+ */
+export function noteHostCall(owner, args, handOut) {
+	if (owner === null) return handOut;
+	const domain = instanceDomain(owner);
+	const note = (value, handedIn) => {
+		if (value !== null && typeof value === "object" && !isProxy(value) && !WeakMapMethods.has(domain.firstSeen, value))
+			WeakMapMethods.set(domain.firstSeen, value, handedIn);
+	};
+	for (let index = 0; index < args.length; index++) note(args[index], true);
+	return (value) => {
+		note(value, false);
+		return handOut(value);
+	};
+}
+
+/**
  * Note the objects the run's code hands a call as themselves (its arguments): what the call keeps or returns of them is
  * handed back to the run as itself (see {@link handOutRaw}), as plain JavaScript hands back what it was given.
  * @param {RunSnapshot|null} snap - The run.
@@ -1534,30 +1575,36 @@ export function noteHandedIn(snap, args) {
 }
 
 /**
- * Whether the run, or a run it was opened in, handed `value` to a call as itself (see {@link noteHandedIn}).
+ * Whether the run is handed `value` as itself: the run, or a run it was opened in, handed it to a call (see
+ * {@link noteHandedIn}), or a call returns it and it is the host's own variable (see {@link noteHostCall}). A member
+ * read out of a container is not asked the second question.
  * @param {RunSnapshot} snap - The run.
  * @param {object} value - The object.
- * @returns {boolean} True when it did.
+ * @param {boolean} returned - True when it is what a call itself returned.
+ * @returns {boolean} True when it is.
  * @private
  */
-function handedInBy(snap, value) {
+function handedInBy(snap, value, returned) {
+	if (returned && WeakMapMethods.get(snap.instance.firstSeen, value) === true) return true;
 	for (let run = snap; run !== null; run = run.parent) if (WeakMapMethods.has(run.handedIn, value)) return true;
 	return false;
 }
 
 /**
- * What a run hands out for a raw value it read (not a node of the tree): a shared live object as itself, a built-in as
- * the run's own copy of it, any other object as the run's view of it, read as of the run's start.
+ * What a run hands out for a raw value it read (not a node of the tree): an object it holds as itself (see
+ * {@link handedInBy}), a shared live object as itself, a built-in as the run's own copy of it, any other
+ * object as the run's view of it, read as of the run's start.
  * @param {RunSnapshot|null} snap - The run.
  * @param {*} value - The value.
+ * @param {boolean} [returned=false] - True when the value is what a call itself returned.
  * @returns {*} What the run is handed.
  * @internal
  */
-export function handOutRaw(snap, value) {
+export function handOutRaw(snap, value, returned = false) {
 	if (snap === null || snap.closed || value === null || typeof value !== "object") return value;
-	// An object the run's code handed a call is the run's as itself: a call that keeps or returns it hands it back as it
-	// was given (`echo(x) === x`, `box(x).x === x`), as plain JavaScript does.
-	if (handedInBy(snap, value)) return value;
+	// What a call was handed comes back as it was given (`echo(x) === x`, `box(x).x === x`), as plain JavaScript hands
+	// it back, and the host's own variable is one live object, the host's and every run's alike (#1368).
+	if (handedInBy(snap, value, returned)) return value;
 	const known = WeakMapMethods.get(RAW_VIEWS, value);
 	if (known !== undefined) {
 		if (known.snap === snap) return value;

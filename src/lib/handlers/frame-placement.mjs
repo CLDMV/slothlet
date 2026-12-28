@@ -344,7 +344,11 @@ function runtime_realComparablePath(filePath) {
 function runtime_entryNames(apiPath, currentWrapper) {
 	const names = setFrom([StringMethods.slice(apiPath, StringMethods.lastIndexOf(apiPath, ".") + 1)]);
 	const impl = currentWrapper?.____slothletInternal?.impl;
-	if (typeof impl === "function" && typeof impl.name === "string" && impl.name && impl.name !== "anonymous")
+	// A stand-in's own name is not read off it (#2370): it answers the read by a gated walk of the node it stands
+	// for, whose gate names the frame again, and the two answer each other until the stack runs out. The frame goes
+	// by the name its api path gives it. Every other function answers its own, a Proxy included: a function default
+	// with named exports is composed behind one, and its frame is on the stack under the function's name.
+	if (typeof impl === "function" && !isStandIn(impl) && typeof impl.name === "string" && impl.name && impl.name !== "anonymous")
 		SetMethods.add(names, impl.name);
 	return filterList(setToArray(names), Boolean);
 }
@@ -2493,6 +2497,14 @@ function stackHoldsInstanceCode(sources) {
  */
 let isApiValue = () => false;
 
+/**
+ * Whether a value is a stand-in a lazy node handed out for a member it has not loaded. Set by the wrapper module,
+ * whose answer it is; until then no value is one.
+ * @type {function(*): boolean}
+ * @private
+ */
+let isStandIn = () => false;
+
 /** Whether {@link setApiValueCheck} has run. @type {boolean} */
 let apiValueCheckSet = false;
 
@@ -2500,15 +2512,18 @@ let apiValueCheckSet = false;
  * Register the test that recognises slothlet's own api values (node proxies, per-reader views), which carry
  * no code of a caller's.
  * @param {function(*): boolean} check - The test.
+ * @param {function(*): boolean} [harborsCode] - Whether such a value holds a caller's code all the same.
+ * @param {function(*): boolean} [standIn] - Whether a value is a lazy node's stand-in.
  * @returns {void}
  * @internal
  */
-function setApiValueCheck(check, harborsCode = null) {
+function setApiValueCheck(check, harborsCode = null, standIn = null) {
 	// Set once, by the wrapper as it loads: a second set is refused, so code that sets it first makes slothlet's load fail.
 	if (apiValueCheckSet) throw ownBindingsRefusal("lib/handlers/frame-placement", import.meta.url);
 	apiValueCheckSet = true;
 	isApiValue = check;
 	if (harborsCode) apiValueHarborsCode = harborsCode;
+	if (standIn) isStandIn = standIn;
 }
 
 /**
@@ -7205,10 +7220,12 @@ function runtime_helperModules(helper) {
  * The definer of a helper file's code that no leaf's code called (#726): a helper file has no leaf of its own, so only
  * the files importing it can stand for it. With one api file importing the helper, that file's module. With several,
  * nothing on the stack says which of them the code runs for, so it is held to every one of them: the first is the
- * definer and the others come as its `callers`, which have to be allowed as well. Undefined when no api file is
- * recorded as importing it. With the permission system off nothing is checked, and the first gives the code its context.
+ * definer and the others come as its `callers`, which have to be allowed as well, and `several` says that the frames
+ * name more than one importer (`callers` alone does not: it also lists the leaves further out on the stack). Undefined
+ * when no api file is recorded as importing it. With the permission system off nothing is checked, and the first gives
+ * the code its context.
  * @param {{slothlet: object, path: string}} helper - The helper.
- * @returns {{wrapper: object, callers: Array<object>}|undefined} The definer.
+ * @returns {{wrapper: object, callers: Array<object>, several: boolean}|undefined} The definer.
  * @private
  */
 function runtime_leafOfHelper(helper) {
@@ -7216,7 +7233,7 @@ function runtime_leafOfHelper(helper) {
 		first = unpacked1[0],
 		others = copyList(unpacked1, 1);
 	if (!first) return undefined;
-	return { wrapper: first, callers: runtime_checksPermissions(helper.slothlet) ? others : [] };
+	return { wrapper: first, callers: runtime_checksPermissions(helper.slothlet) ? others : [], several: others.length !== 0 };
 }
 
 /**
