@@ -400,6 +400,74 @@ function layerMember(current, descriptor) {
 }
 
 /**
+ * What a member becomes once `given` is defined over it, as the language completes a definition
+ * (ValidateAndApplyPropertyDescriptor): a field `given` leaves out comes from what the member held, and the member
+ * keeps its kind unless `given` names the other one. The one place that answers it.
+ * @param {PropertyDescriptor} given - The definition as it was given.
+ * @param {PropertyDescriptor|undefined} current - The descriptor the member holds, or undefined for a new member.
+ * @returns {PropertyDescriptor} The complete descriptor.
+ * @internal
+ *
+ * @example
+ * completeDefinition({ writable: false }, { value: 1, writable: true, enumerable: true, configurable: true });
+ * // { value: 1, writable: false, enumerable: true, configurable: true }
+ */
+export function completeDefinition(given, current) {
+	const merged = { __proto__: null };
+	const accessor = "get" in given || "set" in given;
+	const data = "value" in given || "writable" in given;
+	if (accessor && !data) {
+		merged.get = "get" in given ? given.get : current?.get;
+		merged.set = "set" in given ? given.set : current?.set;
+	} else if (data && !accessor) {
+		merged.value = "value" in given ? given.value : current?.value;
+		merged.writable = "writable" in given ? given.writable === true : current?.writable === true;
+	} else if (!accessor && !data) {
+		if (current === undefined) {
+			merged.value = undefined;
+			merged.writable = false;
+		} else if ("get" in current || "set" in current) {
+			merged.get = current.get;
+			merged.set = current.set;
+		} else {
+			merged.value = current.value;
+			merged.writable = current.writable === true;
+		}
+	}
+	merged.enumerable = "enumerable" in given ? given.enumerable === true : current?.enumerable === true;
+	merged.configurable = "configurable" in given ? given.configurable === true : current?.configurable === true;
+	return merged;
+}
+
+/**
+ * Whether plain JS refuses a write to a member: the holder holds it read-only or with no setter, else what it inherits
+ * does, else nothing holds it and the value takes no new member. Only descriptors are read. A module's own Proxy is asked
+ * nothing: what it does with a write is its `set` trap's to decide. A composition layer is the framework's own Proxy,
+ * and answers for what it composes and the value under it. The one place that answers it.
+ * @param {object|Function|null} value - The value written to.
+ * @param {string|symbol} key - The member.
+ * @param {PropertyDescriptor|null} [held] - What the writer holds at the key in the value's place: a descriptor, null
+ *   when it holds nothing there (it deleted it), or undefined to ask the value itself.
+ * @param {boolean} [open] - Whether a new member is taken; asked of the value when left out.
+ * @returns {boolean} True when the write is refused.
+ * @internal
+ *
+ * @example
+ * refusesMemberWrite(Object.freeze({ a: 1 }), "a"); // true
+ */
+export function refusesMemberWrite(value, key, held = undefined, open = undefined) {
+	if (held !== undefined && held !== null) return "value" in held ? held.writable !== true : held.set === undefined;
+	const layered = isCompositionLayer(value);
+	for (let link = value; link !== null; link = Reflect.getPrototypeOf(link)) {
+		if ((link !== value || !layered) && util.types.isProxy(link)) return false;
+		if (link === value && held === null) continue;
+		const described = Reflect.getOwnPropertyDescriptor(link, key);
+		if (described !== undefined) return "value" in described ? !described.writable : described.set === undefined;
+	}
+	return !(open ?? Reflect.isExtensible(layered ? layerUnderlying(value) : value));
+}
+
+/**
  * A layer over a value the build must not change (see {@link copyForComposition}). Members added to it
  * are held by the layer; every other operation goes to the value, which stays the receiver: a getter
  * runs on it, and a method it inherits (a class's, a built-in's) or owns (one its constructor assigned)
