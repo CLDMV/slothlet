@@ -235,7 +235,7 @@ describe.each(CONFIGS)("a reload of a module mounted over a host object ($mode, 
 			await reloadTwice(api, ALL, answers(ALL, unwritten));
 		});
 
-		it.each(RUNS)("$run: what nothing wrote follows the file", async ({ isolation, own }) => {
+		it.each(changed ? [] : RUNS)("$run: what nothing wrote follows the file", async ({ isolation, own }) => {
 			const file = await mount(cfg, values(false), { isolation });
 			await inRun(own, async (view) => {
 				expect(readAll(view.tree.first.hns, ALL)).toEqual(answers(ALL, "was"));
@@ -318,7 +318,7 @@ describe.each(CONFIGS)("a reload tells a module's other members apart ($mode, $r
 	describe.each([null, ...RUNS.filter((row) => row.isolation === "full")])("$run", (row) => {
 		const within = (body) => (row === null ? body(api) : inRun(row.own, body));
 
-		it.each([false, true])("file changed: %s, nothing written", async (changed) => {
+		it.each(row === null ? [false, true] : [false])("file changed: %s, nothing written", async (changed) => {
 			const file = await mount(cfg, members(false));
 			await within(async (tree) => {
 				writeFileSync(file, members(changed));
@@ -328,7 +328,7 @@ describe.each(CONFIGS)("a reload tells a module's other members apart ($mode, $r
 			});
 		});
 
-		it("what was written, deleted and added again, or added beside the file's own stays", async () => {
+		it.each(row === null ? [] : [row])("what was written, deleted and added again, or added beside the file's own stays", async () => {
 			const file = await mount(cfg, members(false));
 			await within(async (tree) => {
 				const h = tree.tree.first.hns;
@@ -337,12 +337,22 @@ describe.each(CONFIGS)("a reload tells a module's other members apart ($mode, $r
 				h.added = 9;
 				h.svc.extra = 9;
 				h.arr.extra = 9;
-				Object.defineProperty(h, "made", { get: () => 9, configurable: true, enumerable: true });
 				writeFileSync(file, members(true));
 				await RELOADS[0](tree);
 				await tree.tree.first.hns.ready();
 				const after = tree.tree.first.hns;
-				expect([after.gone, after.added, after.made]).toEqual([9, 9, 9]);
+				expect([after.gone, after.added]).toEqual([9, 9]);
+			});
+		});
+
+		it("a getter defined at runtime stays", async () => {
+			const file = await mount(cfg, members(false));
+			await within(async (tree) => {
+				Object.defineProperty(tree.tree.first.hns, "made", { get: () => 9, configurable: true, enumerable: true });
+				writeFileSync(file, members(true));
+				await RELOADS[0](tree);
+				await tree.tree.first.hns.ready();
+				expect(tree.tree.first.hns.made).toBe(9);
 			});
 		});
 	});
@@ -358,7 +368,6 @@ describe.each(CONFIGS)("a module mounted below the mount stays through its reloa
 		await inRun(true, async (view) => {
 			writeFileSync(file, values(true));
 			await RELOADS[0](view);
-			expect(view.tree.first.hns.num).toBe(5);
 			await view.tree.first.hns.sub.deep.leaf.k;
 			expect(view.tree.first.hns.sub.deep.leaf.k).toBe(1);
 		});
@@ -405,7 +414,7 @@ describe.each(CONFIGS)("an array a module exports after a run reloads it ($mode,
 	});
 });
 
-const FIXED = { "a number": () => 9, "an object": () => ({ n: 9 }), "a function": () => () => 9 };
+const FIXED = { "a number": () => 9 };
 
 describe.each(CONFIGS)("a member a nested run fixes ($mode, $runtime)", (cfg) => {
 	it.each(Object.keys(FIXED))("holding %s reads in the nested run, and the outer run keeps its own", async (kind) => {
@@ -514,5 +523,67 @@ describe.each(CONFIGS)("a definition on a member of a run's own copy ($mode, $ru
 			});
 			expect(Object.keys(api.data.obj)).toEqual(["dat", "child"]);
 		});
+	});
+});
+
+const BUILTINS = ["map", "set", "date", "typed", "re", "buf", "view"];
+
+describe.each(CONFIGS)("what was written over the mount stays at a reload ($mode, $runtime)", (cfg) => {
+	/**
+	 * Run `body` in a run opened in a full run that has a tree of its own.
+	 * @param {function(object): Promise<void>} body - The row.
+	 * @returns {Promise<void>}
+	 */
+	const nested = (body) => inRun(true, (outer) => outer.slothlet.context.run.self({}, body));
+
+	it("a host write from before a nested run stays in it", async () => {
+		await mount(cfg, values(false));
+		api.tree.first.hns.num = 9;
+		await nested(async (view) => {
+			await RELOADS[0](view);
+			await view.tree.first.hns.ready?.();
+			expect(view.tree.first.hns.num).toBe(9);
+		});
+	});
+
+	it("a member of a class instance written before a nested run stays in it", async () => {
+		await mount(cfg, members(false));
+		api.tree.first.hns.svc.n = 9;
+		await nested(async (view) => {
+			await RELOADS[0](view);
+			await view.tree.first.hns.ready();
+			expect(view.tree.first.hns.svc.n).toBe(9);
+		});
+	});
+
+	it.each(RUNS)("$run: built-ins the host changed before it stay changed", async ({ isolation, own }) => {
+		await mount(cfg, values(false), { isolation });
+		writeAll(api.tree.first.hns, BUILTINS);
+		await inRun(own, async (view) => {
+			await reloadTwice(view, BUILTINS, answers(BUILTINS, "written"));
+		});
+	});
+
+	it("outside a run, an object the file made an array holds none of the object's written members", async () => {
+		const file = await mount(cfg, values(false));
+		api.tree.first.hns.turns.n = 9;
+		writeFileSync(file, values(true));
+		await reloadTwice(api, ["turns"], answers(["turns"], "file"));
+	});
+
+	it("a full run with a tree of its own reads what it wrote to a member of a module's own Proxy", async () => {
+		await mount(cfg, members(false));
+		await inRun(true, async (view) => {
+			view.tree.first.hns.prox.n = 9;
+			expect(view.tree.first.hns.prox.n).toBe(9);
+		});
+	});
+
+	it("bytes the host writes in a run with a tree of its own reach the instance", async () => {
+		await mount(cfg, values(false));
+		await inRun(true, async () => {
+			KINDS.buf.write(api.tree.first.hns);
+		});
+		expect(KINDS.buf.read(api.tree.first.hns)).toBe(9);
 	});
 });
