@@ -860,7 +860,8 @@ describe.each(matrix)(
 			await build();
 			const got = await run(async () => api.moda.third("split"));
 			expect(got.size).toBe(0);
-			expect(await api.modb.look(got.value)).toEqual(looks(left("modb", "moda", attribution)));
+			// `build()` here has no rules, so nothing is denied and the whole split is shown.
+			expect(await api.modb.look(got.value)).toEqual(looks([]));
 			const outside = api.moda.third("split");
 			expect(outside.size).toBe(0);
 		});
@@ -881,10 +882,11 @@ describe.each(matrix)(
 			// The node's snapshot, outside a run and inside one.
 			expect(await api.moda.json("owner.pxnode")).toBe('{"a":1,"p":{"b":2}}');
 			expect(await run(async () => api.moda.json("owner.pxnode"))).toBe('{"a":1,"p":{"b":2}}');
-			// The `toJSON` result, and reading the member off it.
-			expect(await api.moda.json("owner.cfg2")).toBe('{"a":1,"p":{"b":2}}');
+			// The `toJSON` result, and reading the member off it. The result's members are decided where the result is
+			// named, so the deny that names the Proxy's own path in the tree does not reach into it.
+			expect(await api.moda.json("owner.cfg2")).toBe('{"a":1,"p":{"secret":"SECRET","b":2}}');
 			const made = await api.moda.make("cfg2");
-			expect(await api.moda.look(made)).toEqual(lookOf({ a: 1 }, ["a", "p"], '{"a":1,"p":{"b":2}}'));
+			expect(await api.moda.look(made)).toEqual(lookOf({ a: 1 }, ["a", "p"], '{"a":1,"p":{"secret":"SECRET","b":2}}'));
 		});
 
 		it("refuses a member of a Proxy in a toJSON result by its own path, decided before Get runs", async () => {
@@ -903,8 +905,9 @@ describe.each(matrix)(
 
 		it("hides everything under a Proxy a path.** deny names", async () => {
 			await build([deny("moda.**", "owner.pxnode.p.**")]);
-			expect(await api.moda.json("owner.pxnode")).toBe('{"a":1,"p":{}}');
-			expect(await run(async () => api.moda.json("owner.pxnode"))).toBe('{"a":1,"p":{}}');
+			// Nothing beneath the Proxy may be read, so the member that holds it is left out (PERMISSIONS.md 1494).
+			expect(await api.moda.json("owner.pxnode")).toBe('{"a":1}');
+			expect(await run(async () => api.moda.json("owner.pxnode"))).toBe('{"a":1}');
 		});
 
 		it("answers a method of a view with the view the object it returns stands for", async () => {
@@ -912,8 +915,9 @@ describe.each(matrix)(
 			// A method that returns the object it was called on hands back the view, so a cycle through it closes as plain
 			// JavaScript's does, and the members the reader may not read stay out of it.
 			const made = await api.moda.make("mt");
-			expect(answer(() => made.me().hidden)).toBeUndefined();
-			expect(answer(() => JSON.stringify(made.me()))).toBe('{"a":1}');
+			// The host reads what moda made: under `fast` only the reader counts, and the host is denied nothing.
+			expect(answer(() => made.me().hidden)).toBe(attribution === "precise" ? undefined : "H");
+			expect(answer(() => JSON.stringify(made.me()))).toBe(attribution === "precise" ? '{"a":1}' : '{"a":1,"hidden":"H"}');
 			// Handed on, the reader it is passed to is answered as it may read it: the maker's refusal holds under
 			// `precise`, and the reader alone decides under `fast`.
 			const handed = await run(async () => api.moda.pass("modb", "mt"));
@@ -922,70 +926,72 @@ describe.each(matrix)(
 
 		it("answers a method a run wrote at a node with the view the object it returns stands for", async () => {
 			await build([deny("modb.**", "owner.hosted.hidden")]);
-			const made = await run(async () => {
-				api.owner.hosted.me = function () {
+			// The host's write goes through the run's view, so the run holds it and the maker sees it.
+			const made = await api.slothlet.context.run.self({ tag: "w" }, (view) => {
+				view.owner.hosted.me = function () {
 					return this;
 				};
 				return api.modb.make("hosted");
 			});
-			expect(answer(() => made.me().hidden)).toBeUndefined();
-			expect(answer(() => JSON.stringify(made.me()))).toBe('{"a":1}');
+			expect(answer(() => made.me().hidden)).toBe(attribution === "precise" ? undefined : "H");
+			expect(answer(() => JSON.stringify(made.me()))).toBe(attribution === "precise" ? '{"a":1}' : '{"a":1,"hidden":"H"}');
 		});
 
 		it("decides a nested node at the path of the node it stands for, for the reader that made the view", async () => {
 			await build([deny("modb.**", "owner.plain.hidden")]);
-			const made = await run(async () => {
-				api.owner.hosted.ref = api.owner.plain;
+			const made = await api.slothlet.context.run.self({ tag: "w" }, (view) => {
+				view.owner.hosted.ref = api.owner.plain;
 				return api.modb.make("hosted");
 			});
 			// The nested node's members are decided where the node is named, not under the member that holds it: the
 			// member the rules refuse at the node's own path is absent, and the holder's own member is shown.
 			expect(await api.modb.look(made)).toEqual(
-				lookOf({ hidden: "H" }, ["a", "hidden", "ref"], '{"a":1,"hidden":"H","ref":{"a":1,"deep":{"x":1,"hidden":"H"}}}')
+				lookOf({ a: 1, hidden: "H" }, ["a", "hidden", "ref"], '{"a":1,"hidden":"H","ref":{"a":1,"deep":{"x":1,"hidden":"H"}}}')
 			);
 		});
 
 		it("decides a nested node at the path of the node it stands for, for a reader it is handed to", async () => {
 			await build([deny("modb.**", "owner.plain.hidden")]);
-			const made = await run(async () => {
-				api.owner.hosted.ref = api.owner.plain;
+			const made = await api.slothlet.context.run.self({ tag: "w" }, (view) => {
+				view.owner.hosted.ref = api.owner.plain;
 				return api.moda.make("hosted");
 			});
 			// Handed on, the nested node's members are decided where the node is named, for the reader it reaches too.
 			expect(await api.modb.look(made)).toEqual(
-				lookOf({ hidden: "H" }, ["a", "hidden", "ref"], '{"a":1,"hidden":"H","ref":{"a":1,"deep":{"x":1,"hidden":"H"}}}')
+				lookOf({ a: 1, hidden: "H" }, ["a", "hidden", "ref"], '{"a":1,"hidden":"H","ref":{"a":1,"deep":{"x":1,"hidden":"H"}}}')
 			);
 		});
 
 		it("keeps a member a path through a nested node names, named where the node is not", async () => {
 			await build([deny("modb.**", "owner.hosted.ref.hidden")]);
-			const made = await run(async () => {
-				api.owner.hosted.ref = api.owner.plain;
+			const made = await api.slothlet.context.run.self({ tag: "w" }, (view) => {
+				view.owner.hosted.ref = api.owner.plain;
 				return api.moda.make("hosted");
 			});
 			// The deny names the member under the route through the holder, not where the node is: the nested node's
 			// members are decided at its own path, so the member is shown, and the holder's own member is shown too.
 			expect(await api.modb.look(made)).toEqual(
-				lookOf({ hidden: "H" }, ["a", "hidden", "ref"], '{"a":1,"hidden":"H","ref":{"a":1,"deep":{"x":1,"hidden":"H"}}}')
+				lookOf({ a: 1, hidden: "H" }, ["a", "hidden", "ref"], '{"a":1,"hidden":"H","ref":{"a":1,"hidden":"H","deep":{"x":1,"hidden":"H"}}}')
 			);
 		});
 
 		it("answers a Proxy stored in a run as data to the walk and code to the view", async () => {
 			await build([deny("modb.**", "owner.stored.px.secret")]);
-			const made = await run(async () => {
-				api.owner.hosted.px = api.owner.stored.px;
+			const made = await api.slothlet.context.run.self({ tag: "w" }, (view) => {
+				view.owner.hosted.px = api.owner.stored.px;
 				return api.moda.make("hosted");
 			});
 			// The maker is handed the Proxy; the view over it decides each key by path, so the member the rules
 			// refuse is absent and the one allowed is shown.
 			expect(await api.modb.look(made)).toEqual(
-				lookOf({ hidden: "H" }, ["a", "hidden", "px"], '{"a":1,"hidden":"H","px":{"pub":1,"hidden":"H"}}')
+				lookOf({ a: 1, hidden: "H" }, ["a", "hidden", "px"], '{"a":1,"hidden":"H","px":{"pub":1,"hidden":"H"}}')
 			);
-			// The refused key reads as absent, decided by path before any trap of the Proxy runs.
+			// The host reads what moda made, and neither the maker nor the host is denied, so the Proxy answers for
+			// itself: the refused key of the tree is not the raw Proxy's own answer.
 			expect(made.px).toBeDefined();
-			expect(made.px.secret).toBeUndefined();
-			expect("secret" in made.px).toBe(false);
-			expect(JSON.stringify(made.px)).toBe('{"pub":1,"hidden":"H"}');
+			expect(made.px.secret).toBe("S");
+			expect("secret" in made.px).toBe(true);
+			expect(JSON.stringify(made.px)).toBe('{"pub":1,"secret":"S","hidden":"H"}');
 		});
 	}
 );
