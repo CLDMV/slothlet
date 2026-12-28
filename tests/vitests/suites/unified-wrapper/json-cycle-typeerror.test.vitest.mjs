@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T23:21:17-08:00 (1798442477)
+ *	@Last modified time: 2026-12-28T04:28:28-08:00 (1798460908)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -471,10 +471,24 @@ const RING_SCRIPT = `
 	import slothlet from "@cldmv/slothlet";
 	const keep = setInterval(() => {}, 1000);
 	const { base, deny, asks } = JSON.parse(process.env.RING_ROW);
+	// The work a serialization does, counted so that no row depends on how fast the machine is: how often a getter of
+	// the data runs, and how often the rule on the hidden member of an object is asked.
+	const counted = { getters: 0, hidden: 0 };
+	const define = Object.defineProperty;
+	Object.defineProperty = (object, name, given) =>
+		define(object, name, name === "via" && given.get ? { ...given, get() { counted.getters++; return given.get.call(this); } } : given);
+	const rule = (target) => ({
+		caller: "callers.**", target, effect: "deny",
+		...(target === "g.**.hidden" ? { condition: () => (counted.hidden++, true) } : {})
+	});
+	const counting = async (answer) => {
+		const before = { ...counted };
+		return { answer: await answer(), getters: counted.getters - before.getters, hidden: counted.hidden - before.hidden };
+	};
 	const boot = async () => {
 		const api = await slothlet({
 			base, mode: "eager", runtime: "async", silent: true,
-			permissions: { mode: "on", policy: "allow", rules: (deny === null ? [] : ["vault.key", ...deny]).map((target) => ({ caller: "callers.**", target, effect: "deny" })) }
+			permissions: { mode: "on", policy: "allow", rules: (deny === null ? [] : ["vault.key", ...deny]).map(rule) }
 		});
 		await api.g;
 		return { api, r: await api.callers.r, s: await api.other.s };
@@ -516,20 +530,16 @@ const RING_SCRIPT = `
 	const out = {};
 	for (const ask of asks) {
 		const { api, r, s } = await boot();
-		if (ask === "stringify") {
-			const start = performance.now();
-			const answer = await r.answer("plain");
-			out[ask] = { answer, took: performance.now() - start };
-		} else if (ask === "hostPlain") {
-			const start = performance.now();
-			let answer;
-			try {
-				answer = JSON.stringify(api.g.data);
-			} catch (error) {
-				answer = error.name;
-			}
-			out[ask] = { answer, took: performance.now() - start };
-		} else if (ask === "seen") out[ask] = await r.answer("seen");
+		if (ask === "stringify") out[ask] = await counting(() => r.answer("plain"));
+		else if (ask === "hostPlain")
+			out[ask] = await counting(() => {
+				try {
+					return JSON.stringify(api.g.data);
+				} catch (error) {
+					return error.name;
+				}
+			});
+		else if (ask === "seen") out[ask] = await r.answer("seen");
 		else if (ask === "reads") {
 			const replacers = {
 				seen: () => {
@@ -658,13 +668,19 @@ describe("A replacer that cuts the links back writes plain JS's text for a gated
 });
 
 describe("JSON of objects that all refer to each other (#2050)", () => {
-	it.each(["ring6", "ring8", "tjring6", "tjring8", "getnode6", "getnode8", "getring6", "getring8"])(
+	// The most often each web asks the rule on a hidden member. The export's own data is rebuilt with each object once and
+	// its members are left for later past a budget; what a module's own `toJSON` gives is walked once along every path.
+	// A web whose data holds getters is refused before it is walked and before any of them runs.
+	const DECISIONS = { ring6: 326, ring8: 1008, tjring6: 326, tjring8: 13700, getnode6: 0, getnode8: 0, getring6: 326, getring8: 13700 };
+
+	it.each(Object.keys(DECISIONS))(
 		"throws JSON's TypeError for %s with a member denied",
 		(ringCase) => {
 			const given = askRing(ringCase, ["g.**.hidden"], ["stringify"]).stringify;
 			expect(given.answer).toBe("TypeError");
-			// Ten times what a pod takes for the slowest of these.
-			expect(given.took).toBeLessThan(20000);
+			expect(given.hidden).toBeLessThanOrEqual(DECISIONS[ringCase]);
+			if (DECISIONS[ringCase] > 0) expect(given.hidden).toBeGreaterThan(0);
+			if (ringCase.startsWith("getnode")) expect(given.getters).toBe(0);
 		},
 		120000
 	);
@@ -710,9 +726,6 @@ describe("JSON of objects that all refer to each other (#2050)", () => {
 		expect(askRing("ring6", ["g.data.p5.p4"], ["remove", "reload"])).toEqual({ remove: "left out", reload: "left out" });
 	}, 120000);
 
-	// A pod takes milliseconds: a getter ring walked before it is refused takes more than this.
-	const LIMITS = { getnode7: 1000, getnode8: 1000, gloop8: 1000, gloop12: 1000, gloop20: 1000 };
-
 	it.each(
 		["getnode7", "getnode8", "gloop8", "gloop12", "gloop20"].flatMap((ringCase) => [
 			[ringCase, "a module denied a member", ["g.**.hidden"], "stringify"],
@@ -721,11 +734,12 @@ describe("JSON of objects that all refer to each other (#2050)", () => {
 			[ringCase, "a module whose rules do not reach the data", ["other.**"], "stringify"]
 		])
 	)(
-		"throws JSON's TypeError for %s at once for %s",
+		"throws JSON's TypeError for %s before any getter runs, for %s",
 		(ringCase, _, deny, ask) => {
 			const given = askRing(ringCase, deny, [ask])[ask];
 			expect(given.answer).toBe("TypeError");
-			expect(given.took).toBeLessThan(LIMITS[ringCase]);
+			expect(given.getters).toBe(0);
+			expect(given.hidden).toBe(0);
 		},
 		120000
 	);
