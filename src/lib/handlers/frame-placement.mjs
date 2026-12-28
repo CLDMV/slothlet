@@ -7477,11 +7477,15 @@ function registerLeafFile(wrapper, at = undefined) {
 		let known = MapMethods.get(paths, location);
 		if (!known) MapMethods.set(paths, location, (known = new Map()));
 		MapMethods.set(known, record.apiPath + "\0" + (record.moduleID ?? ""), record);
-		// Newer code of the file is indexed: what a reload left here for the code it replaced goes now.
+		// Newer code of the file is indexed: what a reload left here for the code it replaced goes now. A wrapper
+		// nothing holds any more is gone with the collection, and its wait is over with nothing to drop.
 		const replaced = held.replaced;
 		if (replaced !== undefined) {
 			held.replaced = undefined;
-			for (const gone of setValues(replaced)) if (gone !== wrapper) dropLeafFileReferences(gone);
+			for (const goneRef of setValues(replaced)) {
+				const gone = WeakRefMethods.deref(goneRef);
+				if (gone !== undefined && gone !== wrapper) dropLeafFileReferences(gone);
+			}
 		}
 	}
 }
@@ -7492,8 +7496,9 @@ function registerLeafFile(wrapper, at = undefined) {
  * reference leaves the same way a dead one goes), and a file entry left holding nothing goes with its last one.
  * @param {object} wrapper - The wrapper released.
  * @param {boolean} [whenReplaced=false] - Keep them until newer code of the file is indexed: a lazy reload loads nothing,
- *   so until the node now at the path loads, the replaced node's code is the file's only code (#1937). The file holds the
- *   node itself meanwhile, since nothing else need: one replaced generation at most.
+ *   so until the node now at the path loads, the replaced node's code is the file's only code (#1937). The wait holds the
+ *   node weakly, as the index's own references are: one nothing else holds dies at the collection, one something holds
+ *   stays until the newer code is indexed. One replaced generation at most.
  * @returns {void}
  * @internal
  *
@@ -7510,7 +7515,9 @@ function dropLeafFileReferences(wrapper, whenReplaced = false) {
 	if (whenReplaced) {
 		for (const ofEntry of mapEntries(recorded)) {
 			const held = MapMethods.get(files, ofEntry[0]);
-			if (held) SetMethods.add((held.replaced ??= new Set()), wrapper);
+			// Held weakly, as the index's own references are: a wrapper nothing holds any more dies at the collection
+			// instead of living in the wait, and one something holds stays until the newer code is indexed, as before.
+			if (held) SetMethods.add((held.replaced ??= new Set()), new WeakRef(wrapper));
 		}
 		return;
 	}
