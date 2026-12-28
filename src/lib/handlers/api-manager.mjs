@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T10:35:34-08:00 (1798396534)
+ *	@Last modified time: 2026-12-27T18:57:51-08:00 (1798426671)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5095,20 +5095,11 @@ export class ApiManager extends ComponentBase {
 				collisionMode: collisionMode,
 				// For single file loading, pass file filter
 				fileFilter: fileFilter,
-				// A single-file / synthetic mount exposes the file's exports directly at the mount path
-				// (the intermediate filename key is unwrapped below), so the builder must not path that
-				// level either — otherwise every leaf keeps a filename segment the api never exposes.
-				rootUnwrap: isFile || isSynthetic,
 				cacheBust,
 				hidden: restOptions.hidden ?? null,
-				// Synthetic / in-memory leaf (#117): supply the raw inline exports + a name for the
-				// intermediate key (unwrapped below, exactly like a single file).
-				...(isSynthetic
-					? {
-							syntheticExports,
-							syntheticName: parts.length ? parts[parts.length - 1] : "synthetic"
-						}
-					: {})
+				// Synthetic / in-memory leaf (#117): supply the raw inline exports; the builder takes the
+				// intermediate key's name from the mount path itself.
+				...(isSynthetic ? { syntheticExports } : {})
 			});
 		} catch (err) {
 			revertSpeculativeState();
