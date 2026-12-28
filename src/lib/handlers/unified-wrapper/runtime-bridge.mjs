@@ -39,6 +39,7 @@ import {
 	String,
 	concatLists,
 	mapEntries,
+	WeakMap,
 	WeakSet,
 	WeakSetMethods,
 	WeakMapMethods,
@@ -394,6 +395,15 @@ function assertFrameworkRootChange(slothlet, prop) {
 const OWN_TARGETS = new WeakSet();
 
 /**
+ * How each runtime's shared `self` forms read the running call's context: what {@link selfReadAsDefiner} hands a trap's
+ * `use` is the `self` of the runtime the definer's instance runs, and the context it set up is read through that
+ * runtime's stores, not through those of the runtime whose `self` was touched (#1762).
+ * @type {WeakMap<object, Function>}
+ * @private
+ */
+const RUNTIME_READERS = new WeakMap();
+
+/**
  * Build a runtime's `self` (both forms) and `context`, and register them for reads made while no call runs (#726).
  * @param {object} contextManager - The runtime's context manager.
  * @param {RuntimeAccess} runtime - How the runtime reads its stores.
@@ -411,6 +421,14 @@ function runtimeTraps(contextManager, runtime) {
 	// them one. The innermost code running tells it, as frame placement tells a definer from the leaf it handed code to:
 	// a leaf's own code keeps its `self`.
 	const current = (resolved) => (readAtLoadingTopLevel() ? null : runningContext(resolved));
+
+	/**
+	 * The api root a `self` handed to a trap's `use` stands for now: read through the runtime that `self` belongs to,
+	 * which is the definer's (see {@link RUNTIME_READERS}).
+	 * @param {object} self - The `self` handed to `use`.
+	 * @returns {*} The root, or nothing.
+	 */
+	const rootOf = (self) => (WeakMapMethods.get(RUNTIME_READERS, self) ?? current)(null)?.self;
 
 	/**
 	 * What `self` hands out for a member read off the api root.
@@ -546,7 +564,7 @@ function runtimeTraps(contextManager, runtime) {
 		},
 		ownKeys(target) {
 			// Read as its definer, the keys are made of the definer's own `self` the same way: `target` is this trap's.
-			const { ctx, read } = asDefiner("", () => ownKeysOf(current(null)?.self, target));
+			const { ctx, read } = asDefiner("", (self) => ownKeysOf(rootOf(self), target));
 			if (read) return read.value;
 			return ownKeysOf(ctx?.self, target);
 		},
@@ -557,7 +575,7 @@ function runtimeTraps(contextManager, runtime) {
 			return prop in ctx.self;
 		},
 		getOwnPropertyDescriptor(target, prop) {
-			const { ctx, read } = asDefiner(prop, () => describeOwn(current(null)?.self, target, prop, current(null)?.slothlet));
+			const { ctx, read } = asDefiner(prop, (self) => describeOwn(rootOf(self), target, prop));
 			if (read) return read.value;
 			return describeOwn(ctx?.self, target, prop, ctx?.slothlet);
 		},
@@ -781,6 +799,8 @@ function runtimeTraps(contextManager, runtime) {
 
 	// A read of `self` made while no call runs, through any runtime's `self`, reads through the `self` of the runtime the
 	// definer's instance runs (#726); a read of `context` likewise.
+	WeakMapMethods.set(RUNTIME_READERS, objectSelf, current);
+	WeakMapMethods.set(RUNTIME_READERS, callableSelf, current);
 	MapMethods.set(RUNTIME_SELVES, contextManager, objectSelf);
 	MapMethods.set(RUNTIME_CALLABLE_SELVES, contextManager, callableSelf);
 	MapMethods.set(RUNTIME_CONTEXTS, contextManager, context);
