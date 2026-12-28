@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:48:30-08:00 (1798411710)
+ *	@Last modified time: 2026-12-27T18:12:15-08:00 (1798423935)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -162,5 +162,33 @@ describe.each(matrix)("a module's reads of another module's members ($mode, $run
 		expect(await api.rd.read("owner.list.0")).toBe("L0");
 		await api.slothlet.permissions.control.gating.read(true);
 		expect(await api.rd.read("owner.list.0")).toBe(REFUSED);
+	});
+});
+
+const NESTED = resolve("api_tests/api_test_copy_namespaces");
+
+describe.each(matrix)("what a copy keeps of a namespace under a deny ($mode, $runtime)", ({ mode, runtime }) => {
+	let api = null;
+	afterEach(async () => {
+		await api?.shutdown();
+		api = null;
+	});
+	const load = async (targets) => {
+		api = await slothlet({ base: NESTED, mode, runtime, silent: true, permissions: { policy: "allow", rules: targets.map(deny) } });
+		await api.grp.other.open;
+		await api.grp.sub.one();
+	};
+
+	it("a folder inside a folder stays listed, empty of data, in the self form and in its parent's JSON", async () => {
+		await load(["grp.sub", "grp.sub.**"]);
+		expect(await api.rd.keys("grp")).toContain("sub");
+		expect(JSON.parse(await api.rd.selfForm()).grp.sub).toEqual({});
+		expect(JSON.parse(await api.rd.json("grp")).sub).toEqual({});
+	});
+
+	it("a data object inside a file is still left out when nothing of it may be read", async () => {
+		await load(["grp.other.cfg", "grp.other.cfg.**"]);
+		expect(JSON.parse(await api.rd.selfForm()).grp.other).toEqual({ open: "O" });
+		expect(JSON.parse(await api.rd.json("grp.other"))).toEqual({ open: "O" });
 	});
 });

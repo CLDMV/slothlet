@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:44:38-08:00 (1798411478)
+ *	@Last modified time: 2026-12-27T18:12:15-08:00 (1798423935)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2081,7 +2081,9 @@ export function TrapsLayer(Base) {
 								return wrapper[prop];
 							}
 							const fixedValue = target[prop];
-							wrapper.___gateFixedValue(prop, fixedValue, kept);
+							// A walk's extract read makes no gate, here as at every other one: it reads as nobody, and the view
+							// over what it builds decides each member for whoever reads it.
+							if (!extract) wrapper.___gateFixedValue(prop, fixedValue, kept);
 							return fixedValue;
 						}
 					}
