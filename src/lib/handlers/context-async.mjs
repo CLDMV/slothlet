@@ -3551,10 +3551,14 @@ export class AsyncContextManager {
 	 * @param {string} instanceID - Instance to run against.
 	 * @param {object} runStore - The run's store.
 	 * @param {function(): *} fn - What to run.
+	 * @param {function(): {wrapper: object, ceiling: object|null}|null} [told=null] - Which module's code the frames name,
+	 *   read before the run is entered and only outside any flow (#2565). It is kept on the run's store for the gates that
+	 *   ask who makes a call no call names, so through the view that code gets the answer it gets through the api. Null
+	 *   for the host's own code.
 	 * @returns {*} What `fn` returned.
 	 * @internal
 	 */
-	runInRunStore(instanceID, runStore, fn) {
+	runInRunStore(instanceID, runStore, fn, told = null) {
 		const held = this.activeStore();
 		// Code that entered the flow by itself (a resource it was handed) is told as outside it: nothing of the flow's is its,
 		// so the view hands it no run. It stays who it is told to be now, as the leaf it is (or as no single leaf's): told
@@ -3564,7 +3568,9 @@ export class AsyncContextManager {
 		const active = this.captureFlow().store;
 		if (!active) {
 			// The host outside any flow (top level, after an await, a timer): the view's run is its, as inside a call, and it
-			// stays the host: no caller, trusted as a call made with no store is.
+			// stays the host: no caller, trusted as a call made with no store is. Where the frames name the code making this
+			// call as a module's, that is read here, at the entry, for the gates further in that ask who it is (#2565).
+			const named = told === null ? null : told();
 			const own = {
 				...runStore,
 				currentWrapper: null,
@@ -3574,6 +3580,7 @@ export class AsyncContextManager {
 				record: null
 			};
 			Objects.defineProperty(own, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
+			if (named !== null) Objects.defineProperty(own, trustedRootOwn.TOLD_CALLER, { __proto__: null, value: named, configurable: true });
 			return this.als.run(own, fn);
 		}
 		if (active === runStore || storeInstanceID(active) === undefined) return fn();
@@ -3589,6 +3596,10 @@ export class AsyncContextManager {
 		// The caller's trust is its own: the marker is non-enumerable, so a spread does not carry it.
 		if (held?.[trustedRootOwn.TRUSTED_ROOT] === true)
 			Objects.defineProperty(store, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
+		// So is who was named at a view's entry: a view used from inside that view's access is used by the same code.
+		const named = held?.[trustedRootOwn.TOLD_CALLER];
+		if (named !== undefined)
+			Objects.defineProperty(store, trustedRootOwn.TOLD_CALLER, { __proto__: null, value: named, configurable: true });
 		return this.als.run(store, fn);
 	}
 
