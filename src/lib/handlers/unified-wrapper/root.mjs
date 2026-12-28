@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T22:13:58-08:00 (1798438438)
+ *	@Last modified time: 2026-12-27T23:55:55-08:00 (1798444555)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1310,7 +1310,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// A writable member written the value it holds keeps what stands there, by the host or by module code: nothing is
 	// stored and no reload has a write to keep, so the file's new value wins (#2536).
 	const rewritten =
-		op === "set" && prior !== undefined && prior.writable === true && memberUnchanged(prior, { __proto__: null, value: stored });
+		op === "set" && prior !== undefined && prior.writable === true && memberUnchanged(prior, { __proto__: null, value }, true);
 	const before = heard ? Reflect.getOwnPropertyDescriptor(api, prop) : null;
 	// A definition that creates the member is announced whatever it describes: a generic one ({ enumerable: true }) places
 	// the member holding undefined, as on a plain object.
@@ -1379,7 +1379,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// A write that left no member the api holds (a `__proto__` set, answered by the inherited setter) notes no record:
 	// there is no member for a reload to keep or a later write to replace (#1717).
 	if (held !== undefined) {
-		const attributesOnly = prior !== undefined && "value" in prior && "value" in held && memberUnchanged(prior, held);
+		const attributesOnly = prior !== undefined && "value" in prior && "value" in held && memberUnchanged(prior, held, op === "set");
 		if (!rewritten) noteRootWrite(slothlet, api, prop, true, attributesOnly);
 	}
 	// 9. The event, once the change stands: a member written at runtime is announced as one placed by a load is (#1717). A

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T22:14:45-08:00 (1798438485)
+ *	@Last modified time: 2026-12-28T00:27:56-08:00 (1798446476)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -187,5 +187,134 @@ describe.each(CONFIGS)("a function and a class written back at the root ($mode, 
 		for (const [file, source] of Object.entries(files(2))) write(file, source);
 		await api.slothlet.reload();
 		expect(await call(api[name])).toBe(2);
+	});
+});
+
+describe.each(CONFIGS)("what is more than the value held ($mode, $runtime)", (config) => {
+	it.each(WRITERS)("another member's node over one shared function takes its place, written by %s", async (_writer, run) => {
+		root = makeTestTmpDirSync("write-same-value-shared");
+		const write = (file, source) => {
+			mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+			writeFileSync(path.join(root, file), source);
+		};
+		write("shared.mjs", "export default function f() {}\n");
+		for (const name of ["a", "b"]) write(`api/ns/${name}.mjs`, 'import f from "../../shared.mjs";\nexport default f;\n');
+		write("api/writer.mjs", WRITER);
+		api = await slothlet({ base: path.join(root, "api"), ...config, silent: true });
+		await api.ns.a?.();
+		await api.ns.b?.();
+		expect(api.ns.a === api.ns.b).toBe(false);
+		await run(api, "ns.a", { from: "ns.b" });
+		expect(api.ns.a === api.ns.b).toBe(true);
+		api.ns.b.x = 1;
+		expect(api.ns.a.x).toBe(1);
+	});
+
+	it.each([
+		["a Map", "new Map()", (held) => held.set("host", 1), (held) => held.has("host")],
+		["a Date", "new Date(0)", (held) => held.setTime(5), (held) => held.getTime() === 5]
+	])("%s changed in place and written back stays written", async (_kind, source, change, changed) => {
+		const write = await boot(config, {
+			"data/data.mjs": `export const cfg = { n: ${source} };\n`,
+			"data/keep.mjs": "export const k = 1;\n"
+		});
+		await api.data.keep?.k;
+		await api.data.cfg?.n;
+		const held = api.data.cfg.n;
+		change(held);
+		api.data.cfg.n = held;
+		write("data/data.mjs", `export const cfg = { n: ${source} };\nexport const edited = true;\n`);
+		await api.slothlet.reload();
+		await api.data.cfg?.n;
+		expect(changed(api.data.cfg.n)).toBe(true);
+	});
+
+	it("a definition of the value held keeps its attributes and follows the file", async () => {
+		const write = await boot(config, { "b.mjs": "export default 1;\n" });
+		await api.b;
+		Object.defineProperty(api, "b", { value: 1, enumerable: false });
+		write("b.mjs", "export default 7;\n");
+		await api.slothlet.reload();
+		await api.b;
+		expect(api.b).toBe(7);
+		expect(Object.getOwnPropertyDescriptor(api, "b").enumerable).toBe(false);
+	});
+});
+
+/** What a module's own variable holds, how the module changes it in place, and whether the change shows. */
+const OWN_VALUES = [
+	["an array", "[1, 2]", (v) => `${v}.push("h")`, (held) => held.includes("h")],
+	["a plain object", "{ a: 1 }", (v) => `${v}.h = 1`, (held) => held.h === 1],
+	["a function", "function () {}", (v) => `${v}.h = 1`, (held) => held.h === 1],
+	["a Map", "new Map()", (v) => `${v}.set("h", 1)`, (held) => held.has("h")]
+];
+
+describe.each(CONFIGS)("a module's own value, changed in place ($mode, $runtime)", (config) => {
+	/**
+	 * A nested member and a root member over a module's own values.
+	 * @param {string} source - The value's source.
+	 * @param {string} change - The statement that changes `v` in place.
+	 * @returns {Promise<(at: string) => unknown>} Reads a member, loading it.
+	 */
+	async function bootOwn(source, change) {
+		root = makeTestTmpDirSync("write-same-value-own");
+		const write = (file, text) => {
+			mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+			writeFileSync(path.join(root, file), text);
+		};
+		// A default-exported function would become the api itself, so a function is the export named after its file.
+		const exported = source.startsWith("function") ? "export const b = own;" : "export default own;";
+		const rootFile = `import { store } from "../store.mjs";\nconst own = ${source};\nstore.own = own;\n${exported}\n`;
+		const nested = [
+			'import { self } from "@cldmv/slothlet/runtime";',
+			`export const cfg = { l: ${source} };`,
+			`export function change() {\n\tconst v = cfg.l;\n\t${change};\n}`,
+			"export function put() {\n\tchange();\n\tself.d.cfg.l = cfg.l;\n}",
+			""
+		].join("\n");
+		const writer = [
+			'import { self } from "@cldmv/slothlet/runtime";',
+			'import { store } from "../store.mjs";',
+			`export function put() {\n\tconst v = store.own;\n\t${change};\n\tself.b = v;\n}`,
+			""
+		].join("\n");
+		write("store.mjs", "export const store = {};\n");
+		write("api/b.mjs", rootFile);
+		write("api/c.mjs", writer);
+		write("api/d/d.mjs", nested);
+		write("api/d/keep.mjs", "export const k = 1;\n");
+		api = await slothlet({ base: path.join(root, "api"), ...config, silent: true });
+		return async (at) => {
+			if (at === "b") return await api.b;
+			await api.d.cfg?.l;
+			return api.d.cfg.l;
+		};
+	}
+
+	describe.each(OWN_VALUES)("%s", (kind, source, change, changed) => {
+		// A reload by path of a root member does not keep an array or a Map a module wrote over it, so those have no row.
+		const byPathAtRoot = kind === "an array" || kind === "a Map" ? [] : [["b", "b"]];
+
+		it.each([["d.cfg.l", "full"], ["d.cfg.l", "d"], ["b", "full"], ...byPathAtRoot])(
+			"written back at %s by the module stays after a reload (%s)",
+			async (at, reload) => {
+				const read = await bootOwn(source, change("v"));
+				await read(at);
+				await (at === "b" ? api.c.put() : api.d.put());
+				await (reload === "full" ? api.slothlet.reload() : api.slothlet.api.reload(reload));
+				expect(changed(await read(at))).toBe(true);
+			}
+		);
+
+		it.each(["full", "d"])("changed by the module, then written back by the host: only a Map stays (%s)", async (reload) => {
+			// A Map read from the api is the Map itself, so writing it back is a write; the others are the member's own node.
+			const read = await bootOwn(source, change("v"));
+			await read("d.cfg.l");
+			await api.d.change();
+			const held = api.d.cfg.l;
+			api.d.cfg.l = held;
+			await (reload === "full" ? api.slothlet.reload() : api.slothlet.api.reload(reload));
+			expect(changed(await read("d.cfg.l"))).toBe(kind === "a Map");
+		});
 	});
 });
