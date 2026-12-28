@@ -126,10 +126,9 @@ function isIndexable(value) {
 }
 
 /**
- * Whether a registered value is a leaf member: a function or a primitive (an exported string, number, boolean,
- * `null`…), as opposed to a container. `undefined` is no value at all — a value-less marker registration.
- * @param {*} value - Registered value.
- * @returns {boolean} True for a function or a defined primitive.
+ * Whether a registered value can be called: a function, or an object whose `default` is one.
+ * @param {*} value - Registered value, or the wrapper holding it.
+ * @returns {boolean} True when there is a function to call.
  * @private
  */
 function isCallableValue(value) {
@@ -154,7 +153,8 @@ function isPlainContainer(value) {
 }
 
 /**
- * Whether a registered value is a leaf member.
+ * Whether a registered value is a leaf member: a function or a primitive (an exported string, number, boolean,
+ * `null`…), as opposed to a container. `undefined` is no value at all — a value-less marker registration.
  * @param {*} value - Registered value.
  * @returns {boolean} True for a function or a defined primitive.
  * @private
@@ -298,10 +298,8 @@ function readWithoutMaterializing(proxy, inner, key) {
  * Summary result of an unregister operation.
  * @typedef {Object} UnregisterResult
  * @property {string[]} removed - API paths that were removed.
- * @property {Array<{apiPath: string, restoredTo: string, restoredOwner: ({moduleID: string, value: *, filePath: (string|null)}|null), wasCurrent: boolean}>} rolledBack - Entries that were rolled back
- *   to a previous owner; `wasCurrent` says whether the removed module's value was the live one there, and
- *   `restoredOwner` is the entry that was live there just before the removed entry's landing displaced it —
- *   the owner the restore takes its impl and its key order from.
+ * @property {Array<{apiPath: string, restoredTo: string}>} rolledBack - Entries that were rolled back to a previous owner,
+ *   each with that owner.
  */
 
 /**
@@ -919,15 +917,6 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
-	 * The entry live at a path among `stack`: the non-loss entry no replace holds off the api whose
-	 * content landed last — the greatest placement number, not the latest start (#2139). Falls back to
-	 * the latest-placed loss entry when every entry is a loss, the way the start-order scan fell back
-	 * to the last entry.
-	 * @param {Array<Object>} stack - A path's ownership stack.
-	 * @returns {Object|undefined} The live entry, or undefined for an empty stack.
-	 * @private
-	 */
-	/**
 	 * The entries at a path that had already landed when content placed at `bound`: an entry whose
 	 * placement number is set and at or below it — another mount's build entries carry none yet, and
 	 * the excluded entry, or every entry of the excluded module, is not among them (#2139). One
@@ -965,6 +954,14 @@ export class OwnershipManager extends ComponentBase {
 		return endpoint === "" || path === endpoint || StringMethods.startsWith(path, `${endpoint}.`);
 	}
 
+	/**
+	 * The entry live at a path among `stack`: the non-loss entry no replace holds off the api whose content landed last —
+	 * the greatest placement number, not the latest start (#2139). When every entry is a loss, the earliest-placed `merge`
+	 * loss, else the latest-placed loss.
+	 * @param {Array<Object>} stack - A path's ownership stack.
+	 * @returns {Object|undefined} The live entry, or undefined for an empty stack.
+	 * @private
+	 */
 	#liveEntry(stack) {
 		// Unreachable: every caller passes a non-empty stack.
 		/* v8 ignore if */
@@ -985,12 +982,11 @@ export class OwnershipManager extends ComponentBase {
 		}
 		for (let i = 0; i < placed.length; i++) {
 			const held = placed[i];
-			// A loss stands only while what it lost to is there; a merge-replace takes no function's place without one.
+			// A loss stands only while what it lost to is there.
 			if (
 				live === undefined
 					? held.isMergeLoss
-					: (held.isMergeLoss || held.collisionMode === "merge-replace") &&
-						this.#losesMerge(live, held, REGISTRATION_SOURCE_AUTHORITATIVE, held.collisionMode, held.apiPath)
+					: held.isMergeLoss && this.#losesMerge(live, held, REGISTRATION_SOURCE_AUTHORITATIVE, held.collisionMode, held.apiPath)
 			)
 				continue;
 			live = held;
@@ -1706,10 +1702,11 @@ export class OwnershipManager extends ComponentBase {
 	/**
 	 * Whether a merge registration loses to the entry that was there before it.
 	 * @param {object|null|undefined} currentOwner - The entry current before it.
-	 * @param {string} moduleID - The module registering.
-	 * @param {*} value - What it registers.
+	 * @param {{moduleID: string, value: *, kind: (string|undefined)}} incoming - The entry being decided: the module
+	 *   registering, what it registers and, for a getter or setter, its kind.
 	 * @param {string} source - The registration source.
 	 * @param {string} collisionMode - The collision mode.
+	 * @param {string|null} [apiPath=null] - The path, for the rule about the mount that added what is there.
 	 * @returns {boolean} True when the earlier entry stays the live one.
 	 * @private
 	 */
@@ -1979,13 +1976,8 @@ export class OwnershipManager extends ComponentBase {
 	/**
 	 * @param {string} apiPath - API path to modify.
 	 * @param {string|null} [moduleID=null] - Module to remove (defaults to current owner).
-	 * @returns {{ action: "delete"|"none"|"restore", removedModuleId: string|null,
-	 * restoreModuleId: string|null, restoredOwner: ({moduleID: string, value: *, filePath: (string|null)}|null),
-	 * wasCurrent: (boolean|undefined) }} Action taken for the path; `wasCurrent` says whether the
-	 * removed entry was the path's current one. `restoredOwner` is the entry that was live at the path
-	 * just before the removed entry's landing displaced it — the owner the restore takes its impl and
-	 * its key order from (the live owner when nothing had landed before the removed entry); `null` when
-	 * the path is deleted or nothing is live.
+	 * @returns {{ action: "delete"|"none"|"restore", removedModuleId: (string|null), restoreModuleId: (string|null) }} Action
+	 *   taken for the path, the module removed from it, and the one it is restored to.
 	 * @public
 	 *
 	 * @description
