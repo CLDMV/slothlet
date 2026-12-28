@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T16:58:00-08:00 (1798073880)
+ *	@Last modified time: 2026-12-25T10:30:19-08:00 (1798223419)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -933,29 +933,27 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 		// through hands that view on; one that returns a thenable of its own keeps the immediate
 		// observation the around contract pins (#607), as the chain below observes it.
 		if (isThenableShape(result)) {
-			const deferred = deferThenableHandout(
+			let viewed = true;
+			const handed = deferThenableHandout(
 				result,
 				(value) => settleValue(afterReaction(value)),
 				(error) => {
 					recordAsTarget(error);
 					return settleError(error);
 				},
-				() => {}
+				(then) => {
+					viewed = false;
+					return hookManager.observeThenable(
+						result,
+						afterReaction,
+						recordAsTarget,
+						() => onUnobserved({ type: "function", timestamp: wrapper.____clock.now() }),
+						then
+					);
+				}
 			);
-			if (deferred !== undefined) {
-				deferredHandout = deferred;
-				return deferred;
-			}
-			// A `then` that is a non-writable, non-configurable own property cannot be deferred (a Proxy
-			// must answer it with its own value): react to it now. This is the one read of
-			// `then` left on this path (#1341), and only for that thenable.
-			return hookManager.observeThenable(
-				result,
-				afterReaction,
-				recordAsTarget,
-				() => onUnobserved({ type: "function", timestamp: wrapper.____clock.now() }),
-				result.then
-			);
+			if (viewed) deferredHandout = handed;
+			return handed;
 		}
 		const afterResult = hookManager.executeAfterHooks(path, result, coreArgs, api, ctx, errorSink);
 		return afterResult.modified ? afterResult.result : result;
@@ -3777,12 +3775,9 @@ export function TrapsLayer(Base) {
 							if (!hasHooks && !frontsBump && wrapper.____slothlet.config?.hook?.errors !== "suppress") {
 								return result;
 							}
-							const deferred = deferThenableHandout(result, fulfilledReaction, rejectedReaction, () => {});
-							if (deferred !== undefined) return deferred;
-							// A `then` that is a non-writable, non-configurable own property cannot be deferred (a Proxy
-							// must answer it with its own value): react to it now. This is the one read of
-							// `then` left on this path (#1341), and only for that thenable.
-							return settleThenable(result, fulfilledReaction, rejectedReaction, result.then);
+							return deferThenableHandout(result, fulfilledReaction, rejectedReaction, (then) =>
+								settleThenable(result, fulfilledReaction, rejectedReaction, then)
+							);
 						}
 
 						// Sync result - execute after hooks (can modify result)

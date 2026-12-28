@@ -3,11 +3,11 @@
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/handlers/call-returned-thenable-kept.test.vitest.mjs
  *	@Date: 2026-12-18T05:48:00-08:00 (1797601680)
- *	@Author: Shinrai
+ *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T18:00:00-08:00 (1798077600)
+ *	@Last modified time: 2026-12-25T11:02:23-08:00 (1798225343)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

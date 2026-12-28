@@ -3,11 +3,11 @@
  *	@Project: @cldmv/slothlet
  *	@Filename: api_tests/api_test_1369_returned_builder/thief.mjs
  *	@Date: 2026-12-18T00:00:00-08:00 (1797580800)
- *	@Author: Shinrai
+ *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:53:10-08:00 (1797706390)
+ *	@Last modified time: 2026-12-25T11:02:23-08:00 (1798225343)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
