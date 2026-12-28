@@ -57,7 +57,7 @@ describe.each(CONFIGS)("a reload beside a non-configurable member ($mode, $runti
 		const file = path.join(root, "ns", "m.mjs");
 		writeFileSync(file, source(["a", "b", "c"]));
 		writeFileSync(path.join(root, "ns", "other.mjs"), "export const o = 1;\n");
-		api = await slothlet({ base: root, ...config, silent: true });
+		api = await slothlet({ base: root, ...config, silent: true, api: { mutations: { freeze: true } } });
 		await api.ns.m.a;
 		delete api.ns.m.c;
 		Object.defineProperty(api.ns.m, "nc", { value: 1, enumerable: true, configurable: false });
