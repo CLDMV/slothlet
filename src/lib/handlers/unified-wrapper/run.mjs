@@ -7083,9 +7083,26 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			 * @returns {object|undefined} The descriptor.
 			 */
 			const found = () => (before ??= { member: withOwnHalves(prop, held === undefined ? shownBefore(prop) : held) ?? undefined }).member;
+			// A definition of a root accessor is asked of the root's rule here (#2057), with the member the run shows: the
+			// root is handed a fixing definition as one that does not fix, and holds no member of the run's. One naming no
+			// `configurable` takes the member's own, as it would on an object.
+			if (
+				op === "define" &&
+				atRoot &&
+				delegatedRunSink === null &&
+				!forked() &&
+				("get" in payload || "set" in payload) &&
+				!SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)
+			) {
+				// The write rules answer first, so a caller they deny learns nothing of the member.
+				refused(prop);
+				refuseFixedAccessorDefinition(slothlet, prop, payload, view);
+				const shown = "configurable" in payload ? undefined : found();
+				if (shown !== undefined) payload = { __proto__: null, ...payload, configurable: shown.configurable === true };
+			}
 			/**
 			 * Whether a write makes the member: neither the run nor the loaded node, now or as of the run's start, holds one,
-			 * so it takes the shape a written member has and the view is not read for it.
+			 * so there is nothing to complete from and the view is not read for it.
 			 * @returns {boolean} True for a new member; false also where only a read of the view can say.
 			 */
 			const madeNew = () => {
@@ -7096,6 +7113,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const version = snapshotOf();
 				return version === null || !MapMethods.has(version.members, prop);
 			};
+			/**
+			 * The member a change completes from: none for one the change makes, else what the change finds.
+			 * @returns {object|undefined} The descriptor.
+			 */
+			const memberBefore = () => (madeNew() ? undefined : found());
 			const apply = (target) =>
 				op === "set"
 					? Reflect.set(target, prop, payload)

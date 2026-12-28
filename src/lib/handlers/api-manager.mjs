@@ -8973,7 +8973,8 @@ export class ApiManager extends ComponentBase {
 						return;
 					}
 					if (entry.op === "define") {
-						const descriptor = { __proto__: null, ...entry.descriptor };
+						// The definition as the run's code gave it, so a field it does not name is left as the tree holds it.
+						const descriptor = { __proto__: null, ...(entry.given ?? entry.descriptor) };
 						if ("value" in descriptor) descriptor.value = value = carried(descriptor.value);
 						Reflect.defineProperty(parent, key, descriptor);
 						return;
