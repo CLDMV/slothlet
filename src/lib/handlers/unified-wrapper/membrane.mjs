@@ -1114,6 +1114,9 @@ function resultMember(record, key, member) {
 		}
 		return method;
 	}
+	// The stand-in of a module's Promise (see `promiseStandIn`) is slothlet's own hand-out, settling to what is handed out
+	// as the module's: it is passed on as it is, since `then` runs on a Promise alone and a view of it cannot be awaited.
+	if (util.types.isPromise(member) && WeakMapMethods.has(STAND_IN_RECORDS, member)) return member;
 	// A module's own Proxy is decided by path, member by member, once the reader is handed the view over it: its kind
 	// is left unread, since reading it would run its traps before any key is decided.
 	const isProxyMember = isModuleProxyMember(member);
