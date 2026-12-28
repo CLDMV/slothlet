@@ -79,50 +79,55 @@ describe.each(matrix)("denied frozen values in a reader's forms ($mode, $runtime
 		return out;
 	};
 	const scope = (fn) => api.slothlet.context.scope({ context: {}, isolation: "full", fn });
+	const DEPTHS = ["outside a run", "in a run", "in a nested run", "three runs deep"];
+	/**
+	 * Run a callback at a depth of nested runs, each run on the way making its own writes first.
+	 * @param {number} depth - How many runs to nest.
+	 * @param {Array<Function>} writes - What each run on the way does, outermost first.
+	 * @param {Function} body - The callback made at the depth.
+	 * @returns {Promise<*>} The callback's answer.
+	 */
+	const atDepth = async (depth, writes, body) => {
+		if (depth === 0) return body();
+		const [write, ...rest] = writes;
+		return scope(async () => {
+			await write?.();
+			return atDepth(depth - 1, rest, body);
+		});
+	};
 
-	it("outside a run, in a run, a nested run and three deep", async () => {
+	it.each(DEPTHS.map((where, depth) => [where, depth]))("serializes and lists nothing denied, %s", async (where, depth) => {
 		await load();
 		const found = new Set();
-		const first = await shown("outside", found);
+		const out = await atDepth(depth, [], () => shown(where, found));
 		// The row reads something: the allowed members are there.
-		expect(first["owner json"]).toContain("OK-box");
-		await scope(async () => {
-			await shown("run", found);
-			await scope(async () => {
-				const out = await shown("nested", found);
-				expect(out["owner json"], "nested run").toContain("OK-box");
-				await scope(() => shown("three deep", found));
-			});
-		});
+		expect(out["owner json"], where).toContain("OK-box");
 		expect([...found]).toEqual([]);
 	});
 
-	it("printing each denied frozen value, with a member written in each run, shows what it shows outside a run", async () => {
-		await load();
-		const paths = ["vault.object", "vault.array", "vault.instance", "box.sealed", "deep", "deep.inner", "holder", "list", "mixed"];
-		const secretsPrinted = async (where, found) => {
-			const out = await api.reader.render();
-			for (const path of paths) {
-				const form = `owner.${path} inspect`;
-				for (const secret of out[form].match(SECRETS) ?? []) found.add(`${where} | ${form} | ${secret}`);
-			}
-		};
-		const found = new Set();
-		await secretsPrinted("outside", found);
-		await scope(async () => {
-			await api.owner.touch("one");
-			await api.owner.writeFrozen();
-			await api.owner.plant();
-			await secretsPrinted("run", found);
-			await scope(async () => {
-				await api.owner.touch("two");
-				await secretsPrinted("nested", found);
-				await scope(async () => {
-					await api.owner.touch("three");
-					await secretsPrinted("three deep", found);
-				});
+	it.each(DEPTHS.map((where, depth) => [where, depth]))(
+		"printing each denied frozen value, with a member written in each run, shows what it shows outside a run, %s",
+		async (where, depth) => {
+			await load();
+			const paths = ["vault.object", "vault.array", "vault.instance", "box.sealed", "deep", "deep.inner", "holder", "list", "mixed"];
+			const writes = [
+				async () => {
+					await api.owner.touch("one");
+					await api.owner.writeFrozen();
+					await api.owner.plant();
+				},
+				() => api.owner.touch("two"),
+				() => api.owner.touch("three")
+			];
+			const found = new Set();
+			await atDepth(depth, writes, async () => {
+				const out = await api.reader.render();
+				for (const path of paths) {
+					const form = `owner.${path} inspect`;
+					for (const secret of out[form].match(SECRETS) ?? []) found.add(`${where} | ${form} | ${secret}`);
+				}
 			});
-		});
-		expect([...found]).toEqual([]);
-	});
+			expect([...found]).toEqual([]);
+		}
+	);
 });

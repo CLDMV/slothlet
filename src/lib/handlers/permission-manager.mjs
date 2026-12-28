@@ -5050,16 +5050,17 @@ export class PermissionManager extends ComponentBase {
 	 * // rules: deny reader.** → owner.config.nested, allow reader.** → owner.config.nested.public
 	 * pm.allowsBeneath("reader", "owner.config.nested", probe); // true
 	 */
-	allowsBeneath(callerPath, path, probePath) {
+	allowsBeneath(callerPath, path, probePath, operation = null) {
 		if (callerPath == null) return false;
-		const key = `${callerPath}::${path}`;
+		const key = `${operation ?? ""}::${callerPath}::${path}`;
 		let allows = MapMethods.get(this.#allowsBeneath, key);
 		if (allows !== undefined) return allows;
 		allows = false;
 		const segments = splitText(path, ".");
 		for (const entry of mapValues(this.#callRules)) {
 			if (entry.hookType != null || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
-			if (entry.effect !== "allow" || !this.#getCompiledPattern(entry.caller)(callerPath)) continue;
+			if (entry.effect !== "allow" || (operation === "call" && !entry.call)) continue;
+			if (!this.#getCompiledPattern(entry.caller)(callerPath)) continue;
 			if (this.#getCompiledPattern(entry.pathPattern)(probePath)) continue;
 			if (runtime_patternReaches(entry.pathPattern, segments, true)) {
 				allows = true;

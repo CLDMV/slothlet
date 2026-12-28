@@ -28,3 +28,9 @@ export const read = (path) => outcome(() => at(path));
 export const call = (path) => outcome(() => at(path)());
 export const json = (path) => outcome(() => JSON.stringify(at(path)));
 export const selfForm = () => outcome(() => JSON.stringify(self));
+
+export const keys = (path) => outcome(() => Object.keys(at(path)).join());
+export const spread = (path) => outcome(() => Object.keys({ ...at(path) }).join());
+export const described = (path) =>
+	outcome(() => ["secret", "open", "fn", "nested"].filter((key) => Object.getOwnPropertyDescriptor(at(path), key) !== undefined).join());
+export const kind = (path) => outcome(() => typeof at(path));

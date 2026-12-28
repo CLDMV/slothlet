@@ -52,10 +52,11 @@ describe.each(matrix)("a module's reads of another module's members ($mode, $run
 		}
 	});
 
-	it("a module denied one member of the Proxy has no trap run for it", async () => {
+	it("a module denied one member of the Proxy is refused its value, as under a plain object", async () => {
 		await load([deny("owner.px.secret")]);
 		expect(await api.rd.read("owner.px.secret")).toBe(REFUSED);
-		expect(await api.owner.trapLog()).toEqual([]);
+		// Only what the Proxy answers tells a function, which is handed out, from a value, which is refused.
+		expect(await api.owner.trapLog()).toEqual(["secret"]);
 		expect(await api.rd.read("owner.px.open")).toBe("PO");
 	});
 
@@ -190,5 +191,159 @@ describe.each(matrix)("what a copy keeps of a namespace under a deny ($mode, $ru
 		await load(["grp.other.cfg", "grp.other.cfg.**"]);
 		expect(JSON.parse(await api.rd.selfForm()).grp.other).toEqual({ open: "O" });
 		expect(JSON.parse(await api.rd.json("grp.other"))).toEqual({ open: "O" });
+	});
+});
+
+describe.each(matrix)("a Proxy's members answered as a plain object's are ($mode, $runtime)", ({ mode, runtime }) => {
+	let api = null;
+	afterEach(async () => {
+		await api?.shutdown();
+		api = null;
+	});
+	const load = async (rules, { policy = "allow" } = {}) => {
+		await api?.shutdown();
+		api = await slothlet({ base: FIXTURE, mode, runtime, silent: true, permissions: { policy, rules } });
+		await api.owner.v;
+		await api.rd.read;
+	};
+	const run = (fn) => api.slothlet.context.run({ t: 1 }, fn);
+	const places = {
+		"outside a run": (fn) => fn(),
+		"in a run": run,
+		"in a run in a run": (fn) => run(() => api.slothlet.context.run({ t: 2 }, fn)),
+		"in a partial scope": (fn) => api.slothlet.context.scope({ context: { t: 1 }, isolation: "partial", fn })
+	};
+	/** The answer of one `rd` read, the same in every place. */
+	const everywhere = async (expected, label, name, path) => {
+		for (const [place, within] of Object.entries(places)) {
+			expect(await within(() => api.rd[name](path)), `${label}: ${name} ${path} ${place}`).toEqual(expected);
+		}
+	};
+	const ALL = "secret,open,fn,nested";
+	const NESTED_JSON = '{"open":"NO","hid":"NH"}';
+	const FULL_JSON = `{"secret":"PS","open":"PO","nested":${NESTED_JSON}}`;
+	const WITHOUT_NESTED = '{"secret":"PS","open":"PO"}';
+	const TWINS = ["owner.plain", "owner.px", "owner.fnm"];
+
+	it("a deny on a function member hands the function out and refuses its call", async () => {
+		for (const at of TWINS) {
+			await load([deny(`${at}.fn`)]);
+			await everywhere("function", "fn", "kind", `${at}.fn`);
+			await everywhere(REFUSED, "fn", "call", `${at}.fn`);
+			for (const name of ["keys", "spread", "described"]) await everywhere(ALL, "fn", name, at);
+			if (at !== "owner.fnm") await everywhere(FULL_JSON, "fn", "json", at);
+		}
+	});
+
+	it("a deny on an object member hands the object out and leaves it out of every listing", async () => {
+		for (const at of TWINS) {
+			await load([deny(`${at}.nested`)]);
+			await everywhere("object", "nested", "kind", `${at}.nested`);
+			await everywhere(REFUSED, "nested", "read", `${at}.nested.open`);
+			for (const name of ["keys", "spread"]) await everywhere("secret,open,fn", "nested", name, at);
+			// A description names the member, as the object is handed out.
+			await everywhere(ALL, "nested", "described", at);
+			if (at !== "owner.fnm") await everywhere(WITHOUT_NESTED, "nested", "json", at);
+			await load([deny(`${at}.nested.**`)]);
+			for (const name of ["keys", "spread"]) await everywhere("secret,open,fn", "nested.**", name, at);
+			if (at !== "owner.fnm") await everywhere(WITHOUT_NESTED, "nested.**", "json", at);
+		}
+	});
+
+	it("a call deny on a value member refuses nothing of the value", async () => {
+		for (const at of TWINS) {
+			await load([deny(`${at}.secret:call`)]);
+			await everywhere("PS", "secret:call", "read", `${at}.secret`);
+			for (const name of ["keys", "spread", "described"]) await everywhere(ALL, "secret:call", name, at);
+			if (at !== "owner.fnm") await everywhere(FULL_JSON, "secret:call", "json", at);
+		}
+	});
+
+	it("JSON holds no value of a Proxy whose traps the module may not have run", async () => {
+		const callRead = (target) => [callRd, allow(target)];
+		for (const [rules, options] of [
+			[[deny("owner.px.**:call")], {}],
+			[callRead("owner.px.**:read"), { policy: "deny" }],
+			[callRead("owner.px.secret:read"), { policy: "deny" }]
+		]) {
+			await load(rules, options);
+			const label = rules.at(-1).target;
+			await everywhere(REFUSED, label, "read", "owner.px.secret");
+			await everywhere("{}", label, "json", "owner.px");
+		}
+		await load(callRead("owner.px.secret:read"), { policy: "deny" });
+		for (const [place, within] of Object.entries(places)) {
+			expect((await within(() => api.rd.keys("owner"))).split(","), place).not.toContain("px");
+		}
+		await load([deny("owner.holder.in.**:call")]);
+		await everywhere('{"a":1}', "holder", "json", "owner.holder");
+	});
+
+	it("a Proxy under an exact deny stays in the JSON of the object holding it", async () => {
+		await load([deny("owner.holder.in")]);
+		await everywhere("HS", "holder.in", "read", "owner.holder.in.secret");
+		await everywhere('{"a":1,"in":{"secret":"HS","open":"HO"}}', "holder.in", "json", "owner.holder");
+	});
+
+	it("what is allowed beneath a deny is in the JSON in a run in a run too", async () => {
+		for (const at of ["owner.plain", "owner.px"]) {
+			await load([deny(`${at}.**`), allow(`${at}.nested.open`)]);
+			await everywhere('{"nested":{"open":"NO"}}', at, "json", at);
+		}
+	});
+
+	it("a deny on one level leaves what lies deeper, and no value it names", async () => {
+		for (const at of ["owner.plain", "owner.px"]) {
+			await load([deny(`${at}.*`)]);
+			await everywhere(REFUSED, at, "read", `${at}.secret`);
+			await everywhere("NO", at, "read", `${at}.nested.open`);
+			await everywhere(`{"nested":${NESTED_JSON}}`, at, "json", at);
+		}
+	});
+
+	it("a deny on everything of a Proxy names its functions alone", async () => {
+		await load([deny("owner.plain.**")]);
+		await everywhere("fn", "plain.**", "keys", "owner.plain");
+		// Outside a run and in a partial scope: a run's view of a Proxy node is refused its listing as the node is
+		// refused to be called.
+		await load([deny("owner.px.**")]);
+		for (const place of ["outside a run", "in a partial scope"]) {
+			expect(await places[place](() => api.rd.keys("owner.px")), place).toBe("fn");
+		}
+	});
+
+	it("an object member of a Proxy stays an object under a read deny on everything", async () => {
+		await load([deny("owner.px.**:read")]);
+		await everywhere("object", "px.**:read", "kind", "owner.px.nested");
+	});
+
+	it("a Proxy over an array is read as an array, with no call asked", async () => {
+		await load([deny("owner.listProxy.**:call")]);
+		await everywhere("A", "listProxy", "read", "owner.listProxy.0");
+		await everywhere('["A","B"]', "listProxy", "json", "owner.listProxy");
+	});
+
+	it("a module with a refused array keeps the rest of itself in the self form", async () => {
+		for (const [rules, kept] of [
+			[[deny("owner.**")], undefined],
+			[[deny("owner.**"), allow("owner.v")], "V"],
+			[[deny("owner.list.**")], "V"]
+		]) {
+			await load(rules);
+			for (const [place, within] of Object.entries(places)) {
+				const owner = JSON.parse(await within(() => api.rd.selfForm())).owner;
+				expect(owner, `${rules[0].target} self ${place}`).toBeDefined();
+				expect(owner.v, `${rules[0].target} self ${place}`).toBe(kept);
+				expect(JSON.parse(await within(() => api.rd.json("owner"))).v, `${rules[0].target} owner ${place}`).toBe(kept);
+			}
+		}
+	});
+
+	it("JSON in a run keeps the value's own order, whatever was read first", async () => {
+		await load([]);
+		await api.rd.read("owner.instance.nested.open");
+		await api.rd.read("owner.got.secret");
+		await everywhere('{"secret":"PS","open":"PO","nested":{"open":"NO"}}', "instance", "json", "owner.instance");
+		await everywhere('{"pub":1,"secret":2}', "got", "json", "owner.got");
 	});
 });
