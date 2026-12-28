@@ -51,7 +51,7 @@ import {
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { dataMemberOf, isFrameworkName, memberKeys } from "#helpers/reserved-keys";
 import { builtinCopy, builtinOrigin, builtinWritten, CURRENT, handOutRaw, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
-import { copyForComposition, isCompositionLayer } from "#helpers/composition";
+import { copyForComposition, isCompositionLayer, layerUnderlying } from "#helpers/composition";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
 // Node-only static imports resolved via top-level await so `node:*` never
@@ -82,6 +82,7 @@ import {
 	mapValues,
 	mapValuesToArray,
 	Math,
+	NativeObject,
 	NumberMethods,
 	objectFromEntries,
 	Objects,
@@ -7802,6 +7803,27 @@ export class ApiManager extends ComponentBase {
 				carryNotesBelow(Reflect.getOwnPropertyDescriptor(from, key)?.value, Reflect.getOwnPropertyDescriptor(to, key)?.value, seen);
 			}
 		};
+		// A copy of a run's tree keeps who owns each node there: a mount laid over the host's object is the host's in both.
+		const ownedAs = (path) => {
+			const owner = outer === null || !path ? null : fromOwnership?.getCurrentOwner?.(path);
+			const ownership = this.slothlet.handlers.ownership;
+			const standing = ownership?.getCurrentOwner(path ?? "") ?? null;
+			if (owner && standing !== null && standing.moduleID !== owner.moduleID)
+				ownership.register({
+					moduleID: owner.moduleID,
+					apiPath: path,
+					value: owner.value,
+					source: owner.source,
+					collisionMode: "merge-replace"
+				});
+		};
+		// A primitive written in the copied tree, which stands there as a node over it.
+		const writtenPrimitive = (wrapper, key, value) => {
+			const noted = wrapper.____slothletInternal.runtimeKeys;
+			if (outer === null || noted == null || !SetMethods.has(noted, key)) return undefined;
+			const impl = resolveWrapper(value).____slothletInternal.impl;
+			return impl === null || typeof impl === "object" || typeof impl === "function" ? undefined : impl;
+		};
 		const walk = async (fromWrapper, toWrapper, path) => {
 			if (WeakSetMethods.has(visited, fromWrapper)) return;
 			WeakSetMethods.add(visited, fromWrapper);
@@ -7813,6 +7835,7 @@ export class ApiManager extends ComponentBase {
 			// run's code assigned (a user assignment by key) keeps its standing too. The state each noted member was
 			// built with travels with it, so a later write that puts it back takes the note off there too (#1132).
 			const fromInternal = fromWrapper.____slothletInternal;
+			ownedAs(path);
 			carryNotes(fromWrapper, toWrapper);
 			const toProxy = toWrapper.____slothletInternal.proxy;
 			const atStart = startMembers(fromWrapper);
@@ -7906,6 +7929,11 @@ export class ApiManager extends ComponentBase {
 					continue;
 				}
 				if (isTreeNode(fromValue)) {
+					const written = writtenPrimitive(fromWrapper, key, fromValue);
+					if (written !== undefined) {
+						write(toProxy, key, written, memberPath);
+						continue;
+					}
 					const toValue = toWrapper[key];
 					if (ownBuiltin(toProxy, key, toValue, memberPath)) continue;
 					if (isTreeNode(toValue)) await walk(resolveWrapper(fromValue), resolveWrapper(toValue), memberPath);
@@ -8078,7 +8106,7 @@ export class ApiManager extends ComponentBase {
 	 * @returns {Object} Map of custom property names to their values
 	 * @private
 	 */
-	_collectCustomProperties(existingProxy, freshApi, previousHolder = null, carryAccessors = true) {
+	_collectCustomProperties(existingProxy, freshApi, previousHolder = null, carryAccessors = true, overHost = false) {
 		const customProps = {};
 		// Accept both object and function wrappers (eager vs lazy mode).
 		// No value, or a primitive, has no custom properties to carry.
@@ -8140,7 +8168,9 @@ export class ApiManager extends ComponentBase {
 				// the reload answers each member against the fresh value, so one the fresh value no longer has
 				// goes, and one it has takes the fresh value (#1427). A runtime write is not the build's value,
 				// and the carry keeps it, as it keeps another module's member.
-				if (this.#standsAsBuilt(wrapper, previousHolder, key, { __proto__: null, value: val })) continue;
+				// Over the host's object in a run, what holds content of its own (a Map, a Date) stays: nothing shows it unchanged.
+				const unsure = overHost && val !== null && (typeof val === "object" || typeof val === "function");
+				if (!unsure && this.#standsAsBuilt(wrapper, previousHolder, key, { __proto__: null, value: val })) continue;
 				if (plain) customProps[key] = val;
 				else if (!provided) carry(key, described);
 			} catch {
@@ -8210,6 +8240,60 @@ export class ApiManager extends ComponentBase {
 		const value = node === null ? described.value : node.____slothletInternal.impl;
 		if (builtinOrigin(value) !== undefined) return !builtinWritten(value);
 		return wrapper.___unchanged(recorded, { __proto__: null, value });
+	}
+
+	/**
+	 * Whether a member of a mount over the host's object can be shown to be as its module built it, all of it, so a reload in
+	 * a run may give it the file's value. A built-in, an instance, a Proxy, an array, and a symbol-keyed or
+	 * hidden member can't be: nothing records a change made inside them.
+	 * @param {object} wrapper - The node holding the member.
+	 * @param {?*} previousHolder - The module's previous build at the node.
+	 * @param {string|symbol} key - The member.
+	 * @param {PropertyDescriptor} described - The member as the node holds it.
+	 * @returns {boolean} Whether nothing of it was written.
+	 * @private
+	 */
+	#shownAsBuilt(wrapper, previousHolder, key, described) {
+		if (typeof key !== "string" || !described.enumerable) return false;
+		if (!("value" in described)) return this.#standsAsBuilt(wrapper, previousHolder, key, described);
+		const isObject = (value) => value !== null && (typeof value === "object" || typeof value === "function");
+		const node = resolveWrapper(described.value);
+		if (node === null) return !isObject(described.value) && this.#standsAsBuilt(wrapper, previousHolder, key, described);
+		const impl = node.____slothletInternal.impl;
+		if (!isObject(impl)) return this.#standsAsBuilt(wrapper, previousHolder, key, described);
+		if (wrapper.___holdsRuntimeWrite(key) || node.___runtimeWrites() !== null) return false;
+		if (this.#frontsOneValue(impl)) return false;
+		const previous = this.#previousBuildAt(resolveWrapper(previousHolder)?.____slothletInternal.impl ?? previousHolder, key);
+		return ArrayMethods.every(memberKeys(node), (name) =>
+			this.#shownAsBuilt(node, previous, name, Reflect.getOwnPropertyDescriptor(node, name))
+		);
+	}
+
+	/**
+	 * Whether a node's content is one value (an array, an instance, a module's Proxy), also where a run holds a layer over it.
+	 * @param {*} impl - The node's content.
+	 * @returns {boolean} True for one value.
+	 * @private
+	 */
+	#frontsOneValue(impl) {
+		return unifiedWrapperOwn.UnifiedWrapper._isOneValue(isCompositionLayer(impl) ? layerUnderlying(impl) : impl);
+	}
+
+	/**
+	 * Whether what stands at a path in a run's tree is another's than the reloaded modules': a mount laid over an object the
+	 * host put there is, since the run's copy records the host's write as the later one.
+	 * @param {object} wrapper - The node.
+	 * @param {string} apiPath - Its path.
+	 * @param {Set<string>} reloadGroup - The modules being rebuilt.
+	 * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} ownershipBefore - Ownership stacks from before
+	 *   the rebuild.
+	 * @returns {boolean} True for such a node.
+	 * @private
+	 */
+	#overHost(wrapper, apiPath, reloadGroup, ownershipBefore) {
+		if (!((wrapper.____slothletInternal.epoch ?? 0) < 0) || ownershipBefore == null) return false;
+		const prior = MapMethods.get(ownershipBefore, apiPath);
+		return prior !== undefined && !SetMethods.has(reloadGroup, this.slothlet.handlers.ownership.snapshotOwner(prior));
 	}
 
 	/**
@@ -8390,7 +8474,7 @@ export class ApiManager extends ComponentBase {
 		// Only a namespace is set apart member by member: any other value is replaced whole.
 		const split =
 			forceReplace && !unifiedWrapperOwn.UnifiedWrapper._isOneValue(wrapper.____slothletInternal.impl)
-				? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement)
+				? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement, previousApi, implForReload)
 				: null;
 		const freshContribution = implForReload;
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
@@ -8500,7 +8584,9 @@ export class ApiManager extends ComponentBase {
 			// here (#2138), callable or not: the shared loop reads it for the accessor carry, and the
 			// callable branch inside still gates on the child's own impl first.
 			const previousChild = this.#previousBuildAt(previousApi, key);
-			const customProps = this._collectCustomProperties(descriptor.value, freshChild, previousChild);
+			const childPath = `${apiPath}.${String(key)}`;
+			const childOverHost = this.#overHost(child, childPath, reloadGroup, ownershipBefore);
+			const customProps = this._collectCustomProperties(descriptor.value, freshChild, previousChild, true, childOverHost);
 			await this._applyScopedImpl(child, `${apiPath}.${String(key)}`, freshChild, moduleID, {
 				forceReplace: true,
 				reloadGroup,
@@ -8683,7 +8769,7 @@ export class ApiManager extends ComponentBase {
 	 *   (`shared`), and the namespace's key order before they were set aside.
 	 * @private
 	 */
-	_partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) {
+	_partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement, previousApi = null, fresh = null) {
 		const foreign = new Map();
 		const shared = new Map();
 		const ownership = this.slothlet.handlers.ownership;
@@ -8721,7 +8807,14 @@ export class ApiManager extends ComponentBase {
 				// Both sides contribute here. A namespace holds children from each, so it is rebuilt level by
 				// level; a leaf has one live value, which the cycle rebuilds only when it currently owns it.
 				const internal = child.____slothletInternal;
-				const isNamespace = Objects.keys(child).length > 0 || (internal.mode === "lazy" && !internal.state.materialized);
+				let isNamespace = Objects.keys(child).length > 0 || (internal.mode === "lazy" && !internal.state.materialized);
+				if (!hostsForeignMount && this.#overHost(child, childPath, reloadGroup, ownershipBefore)) {
+					// A mount over the host's object, in a run: what is shown to be as built follows the file. The rest stays,
+					// whole where it is one value or the file makes another kind of it now.
+					if (this.#shownAsBuilt(wrapper, previousApi, key, descriptor)) continue;
+					const value = Reflect.getOwnPropertyDescriptor(NativeObject(fresh), key)?.value;
+					if (this.#frontsOneValue(internal.impl) || (value !== undefined && !child.___takesInPlace(value))) isNamespace = false;
+				}
 				if (isNamespace) {
 					MapMethods.set(shared, key, descriptor);
 					Reflect.deleteProperty(wrapper, key);
@@ -9223,7 +9316,8 @@ export class ApiManager extends ComponentBase {
 				// Members the rebuild would drop that the carry keeps are taken before any modification;
 				// previousApi is this module's previous build at this node — the exact record of what it
 				// contributed (#2138).
-				const customProps = this._collectCustomProperties(existing, freshApi, previousApi);
+				const overHost = this.#overHost(resolveWrapper(existing), endpoint, reloadGroup, ownershipBefore);
+				const customProps = this._collectCustomProperties(existing, freshApi, previousApi, true, overHost);
 
 				// Conditionally force "replace" mode for reload
 				// forceReplace=true (single-module or first in multi-cache): clear old keys

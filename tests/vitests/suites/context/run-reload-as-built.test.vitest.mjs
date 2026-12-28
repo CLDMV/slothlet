@@ -318,7 +318,7 @@ describe.each(CONFIGS)("a reload tells a module's other members apart ($mode, $r
 	describe.each([null, ...RUNS.filter((row) => row.isolation === "full")])("$run", (row) => {
 		const within = (body) => (row === null ? body(api) : inRun(row.own, body));
 
-		it.each(row === null ? [false, true] : [false])("file changed: %s, nothing written", async (changed) => {
+		it.each(row === null ? [false, true] : [false])("file changed: %s, nothing written at all", async (changed) => {
 			const file = await mount(cfg, members(false));
 			await within(async (tree) => {
 				writeFileSync(file, members(changed));
@@ -627,6 +627,83 @@ describe.each(CONFIGS)("a definition on a mount over a host object stays through
 				await api.tree.first.hns.ready();
 				expect(api.tree.first.hns[key]).toBe(9);
 			}
+		});
+	});
+});
+
+const NESTED = { run: "a run opened in a run", isolation: "full", own: true, nested: true };
+const EVERY_RUN = [...RUNS, NESTED];
+const opened = (nested, own, body) => inRun(own, nested ? (outer) => outer.slothlet.context.run.self({}, body) : body);
+const FOLLOWING = ["num", "nul", "obj", "turns"];
+const MEMBER_WRITES = {
+	und: (h) => (h.und = 9),
+	gone: (h) => (h.gone = 9),
+	svc: (h) => (h.svc.n = 9),
+	closed: (h) => (h.closed.n = 9),
+	sym: (h) => (h.sym[Symbol.for("s")] = 9),
+	hid: (h) => (h.hid.h = 9),
+	arr: (h) => (h.arr[0] = 9)
+};
+const MEMBER_NAMES = Object.keys(MEMBER_WRITES);
+const only = (h, names) => Object.fromEntries(names.map((name) => [name, MEMBERS[name](h)]));
+const same = (names, value) => Object.fromEntries(names.map((name) => [name, value]));
+
+describe.each(CONFIGS)("a reload in a run follows the file only where nothing was written ($mode, $runtime)", (cfg) => {
+	describe.each(EVERY_RUN)("$run", ({ isolation, own, nested }) => {
+		it("nothing written: what can be shown unchanged follows the file", async () => {
+			const file = await mount(cfg, values(false), { isolation });
+			await opened(nested, own, async (view) => {
+				readAll(view.tree.first.hns, FOLLOWING);
+				writeFileSync(file, values(true));
+				await reloadTwice(view, FOLLOWING, answers(FOLLOWING, "file"));
+			});
+		});
+
+		it("nothing written: an added, an unset and a closed member follow the file", async () => {
+			const file = await mount(cfg, members(false), { isolation });
+			await opened(nested, own, async (view) => {
+				writeFileSync(file, members(true));
+				for (const reload of RELOADS) {
+					await reload(view);
+					await view.tree.first.hns.ready();
+					expect(only(view.tree.first.hns, ["und", "gone", "closed"])).toEqual(same(["und", "gone", "closed"], 5));
+					expect(view.tree.first.hns.added).toBe(5);
+				}
+			});
+		});
+
+		it.each([false, true])("written by the host before the run, file changed: %s", async (changed) => {
+			const file = await mount(cfg, values(false), { isolation });
+			const names = changed ? ALL.filter((name) => name !== "list" && name !== "turns") : ALL;
+			writeAll(api.tree.first.hns, names);
+			await opened(nested, own, async (view) => {
+				writeFileSync(file, values(changed));
+				await reloadTwice(view, names, answers(names, "written"));
+			});
+		});
+
+		it.each(["the host, before the run", "the run"])("members written by %s stay", async (writer) => {
+			const file = await mount(cfg, members(false), { isolation });
+			if (writer !== "the run") MEMBER_NAMES.forEach((name) => MEMBER_WRITES[name](api.tree.first.hns));
+			await opened(nested, own, async (view) => {
+				if (writer === "the run") MEMBER_NAMES.forEach((name) => MEMBER_WRITES[name](view.tree.first.hns));
+				writeFileSync(file, members(true));
+				for (const reload of RELOADS) {
+					await reload(view);
+					await view.tree.first.hns.ready();
+					expect(only(view.tree.first.hns, MEMBER_NAMES)).toEqual(same(MEMBER_NAMES, 9));
+				}
+			});
+		});
+	});
+
+	it("written in a nested run, the plain kinds stay", async () => {
+		const file = await mount(cfg, values(false));
+		const names = ALL.filter((name) => name !== "list" && name !== "turns");
+		await opened(true, true, async (view) => {
+			writeAll(view.tree.first.hns, names);
+			writeFileSync(file, values(true));
+			await reloadTwice(view, names, answers(names, "written"));
 		});
 	});
 });
