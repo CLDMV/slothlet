@@ -3800,9 +3800,9 @@ class Slothlet {
 
 	/**
 	 * A copy of a set's record of removed paths, up to `horizon`, for a tree a run changes on its own.
-	 * @param {Map<string, Array<{seq: number}>>} removals - The record.
+	 * @param {Map<string, Array<{seq: number, stayed: Array<object>}>>} removals - The record.
 	 * @param {number} horizon - The last removal taken.
-	 * @returns {Map<string, Array<{seq: number}>>} The copy.
+	 * @returns {Map<string, Array<{seq: number, stayed: Array<object>}>>} The copy.
 	 * @private
 	 */
 	#copyRemovals(removals, horizon) {
