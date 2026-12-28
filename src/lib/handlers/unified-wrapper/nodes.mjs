@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T20:05:54-08:00 (1798430754)
+ *	@Last modified time: 2026-12-27T21:26:07-08:00 (1798435567)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1785,6 +1785,24 @@ function* prototypeChain(start) {
 }
 
 /**
+ * The path a node answers a cycle from: its own, when the node is live, belongs to the instance, and stands at the
+ * path asked or above it.
+ * @param {object|undefined} node - The node's wrapper.
+ * @param {object} instance - The instance asking.
+ * @param {string} path - The path asked.
+ * @returns {string|null} The node's path, or null when the node does not answer for `path`.
+ * @private
+ *
+ * @example
+ * const at = pathAtOrAbove(owner, wrapper.____slothlet, "syn.x.peer");
+ */
+function pathAtOrAbove(node, instance, path) {
+	if (node === undefined || node.____slothlet !== instance || node.____slothletInternal.invalid) return null;
+	const at = String(node.____slothletInternal.apiPath ?? "");
+	return at === path || (at !== "" && StringMethods.startsWith(path, `${at}.`)) ? at : null;
+}
+
+/**
  * The node an object member of a node stands for when the object is the module's object behind the node or behind an
  * ancestor (#1061): in plain JS `o.loop === o`, so `api.thing.loop` is `api.thing`, and a member referring further up
  * (`tree.child.up = tree`) is the node further up, as {@link nodeInCycle} does for a function. An array member that is
@@ -1816,13 +1834,7 @@ function objectNodeInCycle(wrapper, member, walkUp) {
 	// itself before its subtree is walked, while its module-object record is written only once the walk under it
 	// is done). The check asks the cycle record whenever the slot does not answer, so a rebuild answers the
 	// member with the node its own walk placed above it, as the add's walk does.
-	let ownerAt = owner === undefined ? null : String(owner.____slothletInternal.apiPath ?? "");
-	const ownerAnswers =
-		owner !== undefined &&
-		owner.____slothlet === wrapper.____slothlet &&
-		!owner.____slothletInternal.invalid &&
-		(ownerAt === path || (ownerAt !== "" && ownerAt !== null && StringMethods.startsWith(path, `${ownerAt}.`)));
-	if (!ownerAnswers && member !== null && typeof member === "object") {
+	if (pathAtOrAbove(owner, wrapper.____slothlet, path) === null && member !== null && typeof member === "object") {
 		const internal = wrapper.____slothletInternal;
 		if ((isClassInstance(member) || Arrays.isArray(member)) && (member === internal.impl || member === layerUnderlying(internal.impl)))
 			return wrapper;
@@ -1838,21 +1850,18 @@ function objectNodeInCycle(wrapper, member, walkUp) {
 		if (holders !== undefined) {
 			let atLength = -1;
 			for (const holder of setValues(holders)) {
-				if (holder.____slothlet !== wrapper.____slothlet || holder.____slothletInternal.invalid) continue;
-				const at = String(holder.____slothletInternal.apiPath ?? "");
+				const at = pathAtOrAbove(holder, wrapper.____slothlet, path);
+				if (at === null) continue;
 				if (at === path) return wrapper;
-				if (at !== "" && StringMethods.startsWith(path, `${at}.`) && at.length >= atLength) {
+				if (at.length >= atLength) {
 					owner = holder;
 					atLength = at.length;
 				}
 			}
 		}
 	}
-	if (owner !== undefined && owner.____slothlet === wrapper.____slothlet && !owner.____slothletInternal.invalid) {
-		const at = String(owner.____slothletInternal.apiPath ?? "");
-		if (at === path) return wrapper;
-		if (at !== "" && StringMethods.startsWith(path, `${at}.`)) return owner;
-	}
+	const at = pathAtOrAbove(owner, wrapper.____slothlet, path);
+	if (at !== null) return at === path ? wrapper : owner;
 	if (!walkUp) return null;
 	const segments = splitText(path, ".");
 	for (let depth = segments.length - 1; depth > 0; depth--) {
