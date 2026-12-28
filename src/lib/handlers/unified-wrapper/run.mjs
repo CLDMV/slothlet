@@ -6775,6 +6775,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					: op === "define"
 						? Reflect.defineProperty(target, prop, payload)
 						: Reflect.deleteProperty(target, prop);
+			// Set once the module's object no longer holds the accessor the node took from it: nothing stands at the member
+			// then, and the write makes it anew, as on the object itself (#1823).
+			let deletedByModule = false;
 			// Writing a setter is a write at its path, held to the ownership and access rules as a write to a data member is.
 			// A setter the module's object holds — itself, or one the instance inherits from its class chain (#1445) — runs
 			// with the view as `this`, so what it writes stays in the run: the write is held to the node's ownership and
@@ -6897,6 +6900,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									mayWriteSetter(prop, payload);
 									runSetter(prop, by.set, view, payload, by);
 									return true;
+								} else {
+									deletedByModule = true;
 								}
 							}
 						}
@@ -6911,7 +6916,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			let sinkMemo = null;
 			const sinkOf = () => {
 				if (sinkMemo !== null) return sinkMemo;
-				const kept = delegatedRunSink ?? ((made) => keep(parts, prop, made, standsFor));
+				const kept = delegatedRunSink ?? ((made) => keep(parts, prop, made, deletedByModule ? () => null : standsFor));
 				if (arrayView && delegatedRunSink === null) {
 					const copy = takeArrayCopy();
 					sinkMemo = (made) => {
