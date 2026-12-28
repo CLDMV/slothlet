@@ -928,6 +928,22 @@ describe.each(matrix)(
 			expect(await run(async () => api.moda.json("owner.pxnode"))).toBe('{"a":1,"p":{"secret":"SECRET","b":2}}');
 		});
 
+		it("lists a member that is the module's own Proxy an exact deny on its own path leaves alone", async () => {
+			await build([deny("moda.**", "owner.pxnode.p")]);
+			// The listing decides the member as the serialization does: the deny covers the Proxy's own path alone, so the
+			// member is listed, and what the Proxy answers is decided fresh once it is read (#1994 own-path rule).
+			expect(await api.moda.keys("owner.pxnode")).toEqual(["a", "p"]);
+			expect(await run(async () => api.moda.keys("owner.pxnode"))).toEqual(["a", "p"]);
+		});
+
+		it("leaves a member that is the module's own Proxy out of a listing nothing beneath it is allowed", async () => {
+			await build([deny("moda.**", "owner.pxnode.p.**")]);
+			// Nothing beneath the Proxy may be read, so the member that holds it is left out, as the serialization leaves
+			// it out of the JSON (#1994 own-path rule).
+			expect(await api.moda.keys("owner.pxnode")).toEqual(["a"]);
+			expect(await run(async () => api.moda.keys("owner.pxnode"))).toEqual(["a"]);
+		});
+
 		it("hides everything under a Proxy a path.** deny names", async () => {
 			await build([deny("moda.**", "owner.pxnode.p.**")]);
 			// Nothing beneath the Proxy may be read, so the member that holds it is left out (PERMISSIONS.md 1494).
