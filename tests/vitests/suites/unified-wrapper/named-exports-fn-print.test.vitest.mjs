@@ -25,8 +25,8 @@
  * another, a null-prototype function, a plain function with a hidden member, one with a getter, one with nested
  * members — the way the plain instance shows it, under every util.inspect option the print answers to. What the
  * node's inspect hook hands out is a display stand-in for the original, never the module's own function (#632):
- * built fresh for every print, holding nothing of the member, and printing as the original prints — so a member
- * change after an earlier print shows in the next one, and one reader's print never changes another's. Nothing of
+ * closed to change, holding nothing of the member, and printing as the original prints — so a member change after
+ * an earlier print shows in the next one, and one reader's print never changes another's. Nothing of
  * the member runs for a print beyond what plain util.inspect runs of it: its getters only where inspect is asked
  * to read them. Deny rules pin what the print shows and refuses as it stands: a
  * deny on a composed instance's function member does not hold (#2159) and the member read directly prints the
@@ -202,7 +202,8 @@ describe.each(CONFIGS)(
 			api = await slothlet(options);
 			const own = moduleOwnMember(api, "fn");
 			const hooked = api.ns[util.inspect.custom](2, {}, util.inspect);
-			hooked.fn.extra = "X";
+			// The stand-in is closed: a write to it is refused, and reaches nothing.
+			expect(Reflect.set(hooked.fn, "extra", "X"), `write refused (${label})`).toBe(false);
 			expect(own.extra, `module's own extra (${label})`).toBe("E");
 			expect(await api.ns.fn(), `member call (${label})`).toBe(1);
 		});
@@ -297,7 +298,7 @@ describe.each(CONFIGS)(
 			const hooked = api.ns[util.inspect.custom](2, {}, util.inspect);
 			// A write through what one reader's print handed lands nowhere the print reads: every later print, by
 			// any reader, shows the member as it was stored.
-			hooked.fn.extra = "POISON-other";
+			expect(Reflect.set(hooked.fn, "extra", "POISON-other"), `write refused (${label})`).toBe(false);
 			const host = util.inspect(api.ns);
 			expect(memberLine(host, "fn"), `host fn line (${label})`).toBe(memberLine(util.inspect(twin), "fn"));
 			const { mod } = await api.ns.show();
@@ -306,9 +307,86 @@ describe.each(CONFIGS)(
 			expect(memberLine(util.inspect(again), "fn"), `second hook fn line (${label})`).toBe(memberLine(util.inspect(twin), "fn"));
 		});
 
-		it("a print with customInspect false shows the shell, as it does on next", async () => {
+		it("a node reached again through a member or a function member of its own prints its cycle once", async () => {
+			// A node with a function member is still recognised as the one being printed: the print ends, at any depth.
+			for (const [name, link] of [
+				["a member", (node) => (node.me = node)],
+				["an object member", (node) => (node.box = { back: node })],
+				["an array member", (node) => (node.kids = [node])]
+			]) {
+				api = await slothlet(options);
+				link(api.ns);
+				const twin = makeTwin();
+				link(twin);
+				const marks = (text) => (text.match(/\[Circular \*\d+\]/g) ?? []).length;
+				const text = util.inspect(api.ns, { depth: 6 });
+				expect(text.startsWith("<ref *"), `${name} ref (${label})`).toBe(true);
+				expect(marks(text), `${name} repeats (${label})`).toBe(marks(util.inspect(twin, { depth: 6 })));
+				await api.shutdown();
+				api = null;
+			}
+			api = await slothlet(options);
+			api.ns.wfn.node = api.ns;
+			for (const text of [util.inspect(api.ns, { depth: 6 }), (await api.other.probe()).node]) {
+				expect(text, `function member (${label})`).toContain("node: [Circular *1]");
+			}
+		});
+
+		it("a print made inside a function member's print is a print of its own", async () => {
+			api = await slothlet(options);
+			const box = {};
+			let ask;
+			let asked = false;
+			Object.defineProperty(box, util.inspect.custom, {
+				value: (depth, given) => {
+					if (asked) return "inside";
+					asked = true;
+					return ask(given) ?? "outside";
+				}
+			});
+			api.ns.wfn.box = box;
+			const print = (how) => {
+				asked = false;
+				ask = how;
+				return util.inspect(api.ns, { depth: 6 });
+			};
+			let inside;
+			let kept;
+			print((given) => {
+				kept = given;
+				inside = util.inspect(api.ns, { depth: 6 });
+			});
+			expect(inside, `inside (${label})`).toContain("box: inside");
+			expect(inside, `inside (${label})`).not.toContain("[Circular");
+			expect(() =>
+				print(() => {
+					throw new Error("the member's own hook");
+				})
+			).toThrow("the member's own hook");
+			// Neither a print that threw nor options a hook kept say anything to a later print.
+			expect(
+				print(() => undefined),
+				`after a throw (${label})`
+			).toContain("box: outside");
+			expect(util.inspect(api.ns, { ...kept, depth: 6 }), `kept options (${label})`).toContain("box: inside");
+		});
+
+		it("a comparator for sorted reaches a function member's own members", async () => {
+			api = await slothlet(options);
+			const how = { sorted: (a, b) => (a < b ? 1 : -1), breakLength: Infinity, compact: 9 };
+			// The member's whole text, its own members in the comparator's order.
+			const whole = (text) =>
+				/wfn: \[Function: wfn\] \{ (obj: \{ deep: 1 \}|inner: \[Function: inner\]), (obj: \{ deep: 1 \}|inner: \[Function: inner\]) \}/.exec(
+					text
+				)?.[0];
+			const plain = whole(util.inspect(makeTwin(), how));
+			expect(plain, `the twin's order (${label})`).toBe("wfn: [Function: wfn] { obj: { deep: 1 }, inner: [Function: inner] }");
+			expect(whole(util.inspect(api.ns, how)), `the member's order (${label})`).toBe(plain);
+		});
+
+		it("a print with customInspect false shows the node's own shell", async () => {
 			// Node never calls the hook with customInspect false, so the print is the node's own shell, not the
-			// twin's: the same answer next gives (the review's finding 5). Pinned as it stands.
+			// twin's. Pinned as it stands.
 			api = await slothlet(options);
 			const text = util.inspect(api.ns, { customInspect: false });
 			expect(text, `shell print (${label})`).not.toContain("fn:");
@@ -430,10 +508,10 @@ describe.each(MODE_CONFIGS)("a deny on the member pins what the print shows (#21
 		}
 	});
 
-	it("the print shows the member as it does with no deny, and the call is not refused", async () => {
-		// A deny on a composed instance's function member does not hold (#2159), and the member read directly
-		// prints the bound form (#2161). Pinned as they stand: the print is what no deny shows, and the call
-		// answers.
+	it("the print shows the member as it does with no deny", async () => {
+		// A deny on a composed instance's function member does not hold (#2159). Only the node's print is pinned:
+		// what a denied call answers and what the member read directly prints are neither plain JavaScript nor the
+		// docs' answer, and are not held here (see #2343).
 		api = await slothlet({
 			base: FIXTURE,
 			mode,
@@ -444,8 +522,6 @@ describe.each(MODE_CONFIGS)("a deny on the member pins what the print shows (#21
 		const twin = makeTwin();
 		const out = await api.other.probe();
 		expect(memberLine(out.node, "fn"), `other fn line (${label})`).toBe(memberLine(util.inspect(twin), "fn"));
-		expect(out.member, `other member print (${label})`).toBe("Proxy([Function: shadow])");
-		expect(out.call, `other call (${label})`).toBe(1);
 		expect(memberLine(util.inspect(api.ns), "fn"), `host fn line (${label})`).toBe(memberLine(util.inspect(makeTwin()), "fn"));
 	});
 });
@@ -463,8 +539,9 @@ describe.each(MODE_CONFIGS)(
 			}
 		});
 
-		it("a :read deny and a :call deny leave the print and the call as they are without the deny", async () => {
-			// Same pinned shapes as the member deny (#2159, #2161).
+		it("a :read deny and a :call deny leave the print as it is without the deny", async () => {
+			// Only the node's print is pinned; what the call answers and the member read prints are not held here
+			// (see the member deny's row, #2343).
 			for (const suffix of [":read", ":call"]) {
 				api = await slothlet({
 					base: FIXTURE,
@@ -480,8 +557,6 @@ describe.each(MODE_CONFIGS)(
 				const twin = makeTwin();
 				const out = await api.other.probe();
 				expect(memberLine(out.node, "fn"), `other fn line (${label} ${suffix})`).toBe(memberLine(util.inspect(twin), "fn"));
-				expect(out.member, `other member print (${label} ${suffix})`).toBe("Proxy([Function: shadow])");
-				expect(out.call, `other call (${label} ${suffix})`).toBe(1);
 				await api.shutdown();
 				api = null;
 			}
@@ -500,7 +575,8 @@ describe.each(MODE_CONFIGS)("a deny on the node's read pins what the print shows
 		}
 	});
 
-	it("a :read deny on the node leaves the print and the call as they are without the deny", async () => {
+	it("a :read deny on the node leaves the print as it is without the deny", async () => {
+		// Only the node's print is pinned (see the member deny's row, #2343).
 		api = await slothlet({
 			base: FIXTURE,
 			mode,
@@ -515,8 +591,6 @@ describe.each(MODE_CONFIGS)("a deny on the node's read pins what the print shows
 		const twin = makeTwin();
 		const out = await api.other.probe();
 		expect(memberLine(out.node, "fn"), `other fn line (${label})`).toBe(memberLine(util.inspect(twin), "fn"));
-		expect(out.member, `other member print (${label})`).toBe("Proxy([Function: shadow])");
-		expect(out.call, `other call (${label})`).toBe(1);
 	});
 });
 
