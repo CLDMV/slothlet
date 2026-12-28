@@ -134,8 +134,8 @@ ${label === "handed" ? "export default { cb() { return ask(); } };" : "export de
 }
 
 /**
- * A reader whose display hook is nested in its own Proxy's target: the host's print of the node hands the render the
- * Proxy, and the platform's own walk calls the target's hook.
+ * A reader whose display hook is nested in its own Proxy's target: the host's print of the node runs the target's
+ * hook.
  * @returns {string} The module's source.
  */
 function ownProxyModule() {
