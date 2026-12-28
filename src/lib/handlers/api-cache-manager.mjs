@@ -409,7 +409,13 @@ export class ApiCacheManager extends ComponentBase {
 						syntheticExports: entry.syntheticExports,
 						// Mirror the add-time syntheticName (parts.length ? last segment : "synthetic")
 						// so the flatten matches: a root synthetic (endpoint "") uses "synthetic".
-						syntheticName: entry.endpoint ? ArrayMethods.pop(splitText(entry.endpoint, ".")) : "synthetic"
+						syntheticName: entry.endpoint ? ArrayMethods.pop(splitText(entry.endpoint, ".")) : "synthetic",
+						// The add unwraps the intermediate name (rootUnwrap: isFile || isSynthetic), so the
+						// rebuild must too: a keyed build restored at the endpoint mounts the module's own
+						// content one level below it, and the fresh build's nodes then hold the module
+						// objects' slots at paths the restored tree cannot answer its own references
+						// through (#2009).
+						rootUnwrap: true
 					}
 				: {})
 		});
