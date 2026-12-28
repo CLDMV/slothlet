@@ -1384,7 +1384,6 @@ export function MaterializeLayer(Base) {
 					defineAdoptedAccessor,
 					adoptAccessor,
 					checkedAccessorHalves,
-					checkedAccessorHalf,
 					unviewedHalf,
 					shellHalves,
 					proxyHalves,
@@ -1552,10 +1551,7 @@ export function MaterializeLayer(Base) {
 			 */
 			static _copyMember(source, target, key) {
 				const descriptor = Objects.getOwnPropertyDescriptor(source, key);
-				if (
-					descriptor &&
-					(WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.get) || WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.set))
-				) {
+				if (descriptor && (ownHalf(descriptor.get) || ownHalf(descriptor.set))) {
 					defineAdoptedAccessor(target, key, originalAccessor(descriptor), true, accessorHolderOf(source, key));
 					return;
 				}

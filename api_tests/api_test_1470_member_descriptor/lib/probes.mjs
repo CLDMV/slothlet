@@ -255,6 +255,17 @@ export function deff(root, path) {
 	}
 }
 
+/** Assign a member on an object that inherits from the view at a path, and read it back there. @param {object} root - The root. @param {string} path - The dot path. @param {string|symbol} key - The member. @param {*} value - The value to write. @returns {string} What the object reads. */
+export function inherit(root, path, key, value) {
+	try {
+		const child = Object.create(at(root, path));
+		child[key] = value;
+		return shown(child[key]);
+	} catch (error) {
+		return refused(error);
+	}
+}
+
 /** Close (seal) the view at a path, as the module's own write. @param {object} root - The root. @param {string} path - The dot path. @returns {string} What the closing did. */
 export function close(root, path) {
 	try {
