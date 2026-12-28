@@ -3006,10 +3006,12 @@ function answersWithModuleCode(value) {
  * @param {object|null} [access=null] - The access the read is part of (see {@link beginAccess}).
  * @param {boolean} [listing=false] - Whether the key is being listed (`ownKeys`): a getter is withheld from a listing
  *   too, while its description is still given.
+ * @param {PropertyDescriptor} [held] - What the caller holds at the key, for a member the node holds none of (one a run
+ *   added, asked by a view standing for the node at another key).
  * @returns {boolean} True when the key must be withheld.
  * @private
  */
-function isReadRedacted(wrapper, prop, kept = null, access = null, listing = false) {
+function isReadRedacted(wrapper, prop, kept = null, access = null, listing = false, held = undefined) {
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
 	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return false;
 	// A function's own `name` and `length` are never withheld (see isBuiltinFunctionMember).
@@ -3021,7 +3023,8 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	/* v8 ignore next 2 */
 	const desc =
 		(impl && (typeof impl === "object" || typeof impl === "function") ? Objects.getOwnPropertyDescriptor(impl, prop) : undefined) ??
-		Objects.getOwnPropertyDescriptor(wrapper, prop);
+		Objects.getOwnPropertyDescriptor(wrapper, prop) ??
+		held;
 	if (!desc) return false;
 	// A getter is listed only to a caller that may read its path (#747): what it answers is not known without running
 	// it, and a read of it is refused to a caller the rules deny, so `Object.keys` and a spread leave it out as
