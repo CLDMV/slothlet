@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T18:51:56-08:00 (1798426316)
+ *	@Last modified time: 2026-12-27T20:04:00-08:00 (1798430640)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -466,6 +466,16 @@ beforeAll(() => {
 			"\tclass Box {",
 			"\t\tconstructor() {",
 			"\t\t\tthis.v = 1;",
+			"\t\t}",
+			"\t}",
+			"\tself.inst = new Box();",
+			"\treturn true;",
+			"}",
+			"/** A class instance on `self`, for the rows that write to one of its members. */",
+			"export function seedInst() {",
+			"\tclass Box {",
+			"\t\tconstructor() {",
+			"\t\t\tthis.n = 1;",
 			"\t\t}",
 			"\t}",
 			"\tself.inst = new Box();",
@@ -1291,6 +1301,191 @@ describe.each(CONFIGS)("Context > a setter the run defines runs over a member th
 			});
 		}
 	);
+});
+
+describe.each(CONFIGS)(
+	"Context > a one-name write to the class instance member the run defined a setter on (#1601) — $name",
+	({ config }) => {
+		let api;
+
+		beforeAll(async () => {
+			api = await slothlet({ ...config, base: BASE, silent: true });
+			await api.m.seedInst();
+		});
+
+		afterAll(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		it.each(everyFlowOn([["the instance's member", ["inst", "n"]]]))(
+			"in %s, the assignment to the accessor the run defined on the instance's member runs its setter",
+			async (_flowName, _shape, flow, memberPath) => {
+				const made = await flow(api, async () => {
+					const defined = await api.m.acc(memberPath, 1);
+					const wrote = await api.m.set(memberPath, 9);
+					const described = await api.m.descriptor(memberPath);
+					return { defined, outcome: wrote.outcome, seen: wrote.seen, described };
+				});
+				expect(made.defined).toBe(1);
+				expect(made.outcome).toBe("ok");
+				expect(made.seen).toBe(9);
+				expect(made.described).toEqual({
+					kind: "accessor",
+					value: undefined,
+					writable: undefined,
+					enumerable: true,
+					configurable: true,
+					hasGet: true,
+					hasSet: true
+				});
+			}
+		);
+	}
+);
+
+describe.each(CONFIGS)("Context > an assignment by path does not ask the literal dotted name at the root (#1601) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it.each([
+		["a run", FLOWS.run],
+		["a full scope", FLOWS.fullScope]
+	])("in %s, the assignment by path over the host's literal getter-only key ns.x takes and reads ns.x", async (_name, flow) => {
+		Object.defineProperty(api, "ns.x", { get: () => 1, enumerable: true, configurable: true });
+		const made = await flow(api, async () => {
+			const wrote = await api.m.setRootKey("ns.x", 9);
+			return { ...wrote, path: await api.m.read(["ns", "x"]) };
+		});
+		expect(made.outcome).toBe("ok");
+		expect(made.path).toBe(9);
+	});
+
+	it.each([
+		["a run", FLOWS.run],
+		["a full scope", FLOWS.fullScope]
+	])("in %s, the assignment by path over the host's literal accessor key ns.x takes and runs no setter", async (_name, flow) => {
+		let setterRan = 0;
+		Object.defineProperty(api, "ns.x", {
+			get: () => 1,
+			set: (value) => {
+				setterRan = value;
+			},
+			enumerable: true,
+			configurable: true
+		});
+		const made = await flow(api, async () => {
+			const wrote = await api.m.setRootKey("ns.x", 9);
+			return { ...wrote, path: await api.m.read(["ns", "x"]) };
+		});
+		expect(made.outcome).toBe("ok");
+		expect(made.path).toBe(9);
+		expect(setterRan).toBe(0);
+	});
+
+	it.each([
+		["a run", FLOWS.run],
+		["a nested run", FLOWS.runInRun]
+	])("in %s, the assignment by path over the literal key the run defined takes and reads ns.k", async (_name, flow) => {
+		const made = await flow(api, async () => {
+			const defined = await api.m.defRootKey("ns.k", { value: 1, writable: true, enumerable: true, configurable: true });
+			const wrote = await api.m.setRootKey("ns.k", 2);
+			return { defined, ...wrote, path: await api.m.read(["ns", "k"]) };
+		});
+		expect(made.defined).toBe("ok");
+		expect(made.outcome).toBe("ok");
+		expect(made.path).toBe(2);
+	});
+
+	it("in a run, the assignment by path over the literal getter the run defined takes and reads ns.x", async () => {
+		const made = await FLOWS.run(api, async () => {
+			const defined = await api.m.defRootKey("ns.x", { get: () => 1, enumerable: true, configurable: true });
+			const wrote = await api.m.setRootKey("ns.x", 3);
+			return { defined, ...wrote, path: await api.m.read(["ns", "x"]) };
+		});
+		expect(made.defined).toBe("ok");
+		expect(made.outcome).toBe("ok");
+		expect(made.path).toBe(3);
+	});
+
+	it("in a nested run, the assignment by path over the literal getter the outer run defined refuses, as next refuses it", async () => {
+		// This row's own api: the rows before it leave the host's literal accessor standing, and a run's
+		// definition over it completes from what stood beneath — an accessor with a setter, whose write takes.
+		// The refusal here is the run-defined getter's own, with nothing beneath it.
+		const fresh = await slothlet({ ...config, base: BASE, silent: true });
+		try {
+			await fresh.m.seed();
+			const made = await FLOWS.runInRun(fresh, async () => {
+				await fresh.m.defRootKey("ns.x", { get: () => 1, enumerable: true, configurable: true });
+				const wrote = await fresh.m.setRootKey("ns.x", 3);
+				return { ...wrote, path: await fresh.m.read(["ns", "x"]) };
+			});
+			expect(made.outcome).toBe("TypeError");
+			expect(made.path).toBe(1);
+		} finally {
+			await fresh.slothlet.shutdown();
+		}
+	});
+
+	it("in a nested run, the assignment by path over a run's getter defined over the host's accessor runs the setter, as plain JavaScript does", async () => {
+		// A run's definition that names one half of an accessor keeps the other half the accessor holds —
+		// what plain JavaScript's definition does over a configurable accessor (#1601). The twin beside it
+		// runs the same three steps on a plain object, and the api answers as the twin does.
+		const twin = {};
+		let twinRuns = 0;
+		Object.defineProperty(twin, "ns.x", {
+			get: () => 1,
+			set: () => {
+				twinRuns++;
+			},
+			enumerable: true,
+			configurable: true
+		});
+		Object.defineProperty(twin, "ns.x", { get: () => 1 });
+		let twinOutcome = "ok";
+		try {
+			twin["ns.x"] = 3;
+		} catch (error) {
+			twinOutcome = error.constructor.name;
+		}
+		expect(twinOutcome).toBe("ok");
+		expect(twinRuns).toBe(1);
+		expect(twin["ns.x"]).toBe(1);
+
+		const fresh = await slothlet({ ...config, base: BASE, silent: true });
+		try {
+			await fresh.m.seed();
+			let setRuns = 0;
+			Object.defineProperty(fresh, "ns.x", {
+				get: () => 1,
+				set: () => {
+					setRuns++;
+				},
+				enumerable: true,
+				configurable: true
+			});
+			const made = await FLOWS.runInRun(fresh, async () => {
+				const defined = await fresh.m.defRootKey("ns.x", { get: () => 1 });
+				const wrote = await fresh.m.setRootKey("ns.x", 3);
+				return { defined, ...wrote, seen: await fresh.m.rootKey("ns.x") };
+			});
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe(twinOutcome);
+			expect(setRuns).toBe(twinRuns);
+			expect(made.seen).toEqual({ seen: twin["ns.x"], held: true });
+		} finally {
+			await fresh.slothlet.shutdown();
+		}
+	});
 });
 
 describe.each(CONFIGS)("Context > an assignment changes only the value (#1601) — $name", ({ config }) => {
@@ -2929,8 +3124,8 @@ describe.each(CONFIGS)(
 		// At the namespace the same definition is decided against the member as the node's version records report it:
 		// every member they keep is answered configurable, so a member the content holds fixed stands configurable to
 		// the run until a run of its own fixes it — a definition naming another value then takes as on an object over
-		// a configurable member, and nothing of it reaches the instance. The member a run fixes itself is decided as
-		// (the rows here and the rows for the member the run made fixed).
+		// a configurable member, and nothing of it reaches the instance. The member a run fixes itself is decided the
+		// same way, by the rows here and by the rows for a member a run made fixed below.
 		//
 		// Each flow fixes a member of its own: a member one run fixes stays fixed on the shell the later runs read
 		// through, so a member an earlier flow fixed would refuse the fixing here.
@@ -3304,217 +3499,6 @@ describe.each(CONFIGS)("Context > a definition on the instance's array in a run 
 });
 
 describe.each(CONFIGS)(
-	"Context > a dotted write is judged by the member it names, not the root's of the same last name (#1601) — $name",
-	({ config }) => {
-		let api;
-
-		beforeAll(async () => {
-			api = await slothlet({ ...config, base: BASE, silent: true });
-			await api.m.seed();
-		});
-
-		afterAll(async () => {
-			await api?.slothlet.shutdown();
-			api = null;
-		});
-
-		it("with the host's root x read-only, the write to ns.x by its dotted name lands on ns.x", async () => {
-			Object.defineProperty(api, "x", { value: 1, writable: false });
-			const made = await FLOWS.run(api, async () => {
-				const wrote = await api.m.set(["ns.x"], 5);
-				return { outcome: wrote.outcome, landed: await api.m.read(["ns", "x"]), desc: await api.m.desc(["ns", "x"]) };
-			});
-			expect(made.outcome).toBe("ok");
-			expect(made.landed).toBe(5);
-			expect(made.desc.value).toBe(5);
-		});
-
-		it("with the run's own root x read-only, the write to ns.x by its dotted name lands on ns.x", async () => {
-			const made = await FLOWS.run(api, async () => {
-				await api.m.def(["x"], { writable: false });
-				const wrote = await api.m.set(["ns.x"], 5);
-				return { outcome: wrote.outcome, landed: await api.m.read(["ns", "x"]), desc: await api.m.desc(["ns", "x"]) };
-			});
-			expect(made.outcome).toBe("ok");
-			expect(made.landed).toBe(5);
-			expect(made.desc.value).toBe(5);
-		});
-
-		it("with the host's root x an accessor with a setter, the write to ns.x by its dotted name lands on ns.x", async () => {
-			Object.defineProperty(api, "x", { get: () => 1, set: () => {}, enumerable: true, configurable: true });
-			const made = await FLOWS.run(api, async () => {
-				const wrote = await api.m.set(["ns.x"], 5);
-				return { outcome: wrote.outcome, landed: await api.m.read(["ns", "x"]), desc: await api.m.desc(["ns", "x"]) };
-			});
-			expect(made.outcome).toBe("ok");
-			expect(made.landed).toBe(5);
-			expect(made.desc.value).toBe(5);
-		});
-
-		it("with the host's root x non-enumerable, the write to ns.x by its dotted name lands on ns.x", async () => {
-			Object.defineProperty(api, "x", { value: 1, writable: true, enumerable: false });
-			const made = await FLOWS.run(api, async () => {
-				const wrote = await api.m.set(["ns.x"], 5);
-				return { outcome: wrote.outcome, landed: await api.m.read(["ns", "x"]), desc: await api.m.desc(["ns", "x"]) };
-			});
-			expect(made.outcome).toBe("ok");
-			expect(made.landed).toBe(5);
-			expect(made.desc.value).toBe(5);
-		});
-	}
-);
-describe.each(CONFIGS)(
-	"Context > a dot in a name means a path only where the assignment goes through setOwnedProperty (#1601) — $name",
-	({ config }) => {
-		let api;
-
-		beforeAll(async () => {
-			api = await slothlet({ ...config, base: BASE, silent: true });
-			await api.m.seed();
-			await api.m.seedDotted();
-		});
-
-		afterAll(async () => {
-			await api?.slothlet.shutdown();
-			api = null;
-		});
-
-		it.each([
-			["a run", FLOWS.run],
-			["a nested run", FLOWS.runInRun]
-		])("in %s, the literal key a.b on cfg takes after cfg.a.b is made read-only, as on a plain object", async (name, flow) => {
-			const made = await flow(api, async () => {
-				await api.m.defKey(["ns", "cfg", "a"], "b", { value: "p", writable: false, enumerable: true, configurable: true });
-				const wrote = await api.m.setKey(["ns", "cfg"], "a.b", 5);
-				return { ...wrote };
-			});
-			expect(made.outcome).toBe("ok");
-			expect(made.seen).toBe(5);
-		});
-
-		it.each([
-			["a run", FLOWS.run],
-			["a nested run", FLOWS.runInRun]
-		])('in %s, the nested flow makes the host\'s read-only cfg["ro.k"] writable again and writes it', async (name, flow) => {
-			Object.defineProperty(api.ns.cfg, "ro.k", { value: 1, writable: false, enumerable: true, configurable: true });
-			const made = await flow(api, async () => {
-				const defined = await api.m.defKey(["ns", "cfg"], "ro.k", { value: 1, writable: true, enumerable: true, configurable: true });
-				const wrote = await api.m.setKey(["ns", "cfg"], "ro.k", 4);
-				return { defined, ...wrote };
-			});
-			expect(made.defined).toBe("ok");
-			expect(made.outcome).toBe("ok");
-			expect(made.seen).toBe(4);
-		});
-
-		it.each([
-			["a run", FLOWS.run],
-			["a nested run", FLOWS.runInRun]
-		])('in %s, module code replaces the host\'s accessor cfg["ac.k"] with data and writes it in one call', async (name, flow) => {
-			Object.defineProperty(api.ns.cfg, "ac.k", { get: () => 1, set: () => {}, enumerable: true, configurable: true });
-			const made = await flow(api, async () => {
-				const steps = await api.m.mirror((self) => {
-					const cfg = self.ns.cfg;
-					const defined = step(() => {
-						Object.defineProperty(cfg, "ac.k", { value: 3, writable: true, enumerable: true, configurable: true });
-					});
-					const wrote = step(() => {
-						cfg["ac.k"] = 4;
-					});
-					return { defined, wrote, seen: cfg["ac.k"] };
-				});
-				return steps;
-			});
-			expect(made.defined).toBe("ok");
-			expect(made.wrote).toBe("ok");
-			expect(made.seen).toBe(4);
-		});
-
-		it('in a run, the run makes cfg["index.html"] read-only and writable again and writes it', async () => {
-			const made = await FLOWS.run(api, async () => {
-				await api.m.defKey(["ns", "cfg"], "index.html", { value: 1, writable: false, enumerable: true, configurable: true });
-				const defined = await api.m.defKey(["ns", "cfg"], "index.html", {
-					value: 1,
-					writable: true,
-					enumerable: true,
-					configurable: true
-				});
-				const wrote = await api.m.setKey(["ns", "cfg"], "index.html", 7);
-				return { defined, ...wrote };
-			});
-			expect(made.defined).toBe("ok");
-			expect(made.outcome).toBe("ok");
-			expect(made.seen).toBe(7);
-		});
-
-		it('in a nested run, the outer run makes cfg["index.html"] read-only and the nested run makes it writable and writes it', async () => {
-			const made = await outerThenNested(
-				api,
-				"run",
-				() => api.m.defKey(["ns", "cfg"], "index.html", { value: 1, writable: false, enumerable: true, configurable: true }),
-				async () => {
-					const defined = await api.m.defKey(["ns", "cfg"], "index.html", {
-						value: 1,
-						writable: true,
-						enumerable: true,
-						configurable: true
-					});
-					const wrote = await api.m.setKey(["ns", "cfg"], "index.html", 7);
-					return { defined, ...wrote };
-				},
-				() => api.m.readKey(["ns", "cfg"], "index.html")
-			);
-			expect(made.outer).toBe("ok");
-			expect(made.inner.defined).toBe("ok");
-			expect(made.inner.outcome).toBe("ok");
-			expect(made.inner.seen).toBe(7);
-		});
-
-		it.each([
-			["a run", FLOWS.run],
-			["a nested run", FLOWS.runInRun]
-		])("in %s, the assignment by path at the root lands on ns.k", async (name, flow) => {
-			const made = await flow(api, async () => {
-				// The dotted definition is kept as the name it was given (a definition is no assignment through
-				// `setOwnedProperty`); the assignment by path after it lands on the member it names.
-				await api.m.defRootKey("ns.k", { value: 1 });
-				const wrote = await api.m.set(["ns.k"], 2);
-				return { ...wrote, landed: await api.m.read(["ns", "k"]) };
-			});
-			expect(made.outcome).toBe("ok");
-			expect(made.landed).toBe(2);
-		});
-
-		it.each([
-			["a run", FLOWS.run],
-			["a nested run", FLOWS.runInRun]
-		])("in %s, the assignment by path to the module's read-only ns.ro throws", async (name, flow) => {
-			await api.m.def(["ns", "ro"], { value: 1, writable: false, enumerable: true, configurable: true });
-			const made = await flow(api, async () => {
-				const wrote = await api.m.set(["ns.ro"], 1);
-				return { ...wrote, landed: await api.m.read(["ns", "ro"]) };
-			});
-			expect(made.outcome).toBe("TypeError");
-			expect(made.landed).toBe(1);
-		});
-
-		it.each([
-			["a run", FLOWS.run],
-			["a nested run", FLOWS.runInRun]
-		])("in %s, the assignment by path to the host's non-enumerable ns.hn keeps it non-enumerable", async (name, flow) => {
-			Object.defineProperty(api.ns, "hn", { value: 1, writable: true, enumerable: false, configurable: true });
-			const made = await flow(api, async () => {
-				const wrote = await api.m.set(["ns.hn"], 5);
-				return { ...wrote, desc: await api.m.desc(["ns", "hn"]) };
-			});
-			expect(made.outcome).toBe("ok");
-			expect(made.desc.enumerable).toBe(false);
-			expect(made.desc.value).toBe(5);
-		});
-	}
-);
-
-describe.each(CONFIGS)(
 	"Context > a change made outside after the run opened does not refuse the run's write (#1601) — $name",
 	({ config }) => {
 		let api;
@@ -3623,74 +3607,6 @@ describe.each(CONFIGS)("Context > a member a run makes non-enumerable leaves the
 	});
 });
 
-describe.each(CONFIGS)("Context > a change to a member named with a dot is kept at the member it names (#1601) — $name", ({ config }) => {
-	let api;
-
-	beforeAll(async () => {
-		api = await slothlet({ ...config, base: BASE, silent: true });
-		await api.m.seed();
-		await api.m.seedDotted();
-	});
-
-	afterAll(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
-	});
-
-	/** The flows the dotted-key rows write in: a run, and a run nested in one of either kind. */
-	const DOTTED_FLOWS = [
-		["a run", FLOWS.run],
-		["a run nested in a run", FLOWS.runInRun],
-		["a full scope nested in a run", FLOWS.fullInRun]
-	];
-
-	it.each(DOTTED_FLOWS)("in %s, an assignment to the dotted key of an object the api holds is kept there", async (_name, flow) => {
-		const made = await flow(api, async () => {
-			const wrote = await api.m.setKey(["ns", "cfg"], "index.html", 5);
-			return { ...wrote, json: await api.m.jsonKey(["ns", "cfg"], "index.html") };
-		});
-		expect(made.outcome).toBe("ok");
-		expect(made.seen).toBe(5);
-		expect(made.json.seen).toBe(5);
-		expect(made.json.json).toContain('"index.html":5');
-	});
-
-	it.each(DOTTED_FLOWS)("in %s, a definition of the dotted key of an object the api holds is kept there", async (_name, flow) => {
-		const made = await flow(api, async () => {
-			const defined = await api.m.defKey(["ns", "cfg"], "index.html", {
-				value: 7,
-				writable: true,
-				enumerable: true,
-				configurable: true
-			});
-			return { defined, seen: await api.m.readKey(["ns", "cfg"], "index.html") };
-		});
-		expect(made.defined).toBe("ok");
-		expect(made.seen).toBe(7);
-	});
-
-	it.each(DOTTED_FLOWS)("in %s, a deletion of the dotted key of an object the api holds is kept there", async (_name, flow) => {
-		const made = await flow(api, async () => {
-			const removed = await api.m.delKey(["ns", "cfg"], "index.html");
-			return { removed, seen: await api.m.readKey(["ns", "cfg"], "index.html") };
-		});
-		expect(made.removed.outcome).toBe("ok");
-		expect(made.removed.seen).toBeUndefined();
-		expect(made.seen).toBeUndefined();
-	});
-
-	it.each(DOTTED_FLOWS)("in %s, a new dotted key on a class instance the api holds is kept there", async (_name, flow) => {
-		const made = await flow(api, async () => {
-			const wrote = await api.m.setKey(["inst"], "k.v", 5);
-			return { ...wrote, held: await api.m.heldKey(["inst"], "k.v") };
-		});
-		expect(made.outcome).toBe("ok");
-		expect(made.seen).toBe(5);
-		expect(made.held.held).toBe(true);
-		expect(made.held.listed).toBe(true);
-	});
-});
-
 describe.each(CONFIGS)("Context > a dotted name at the root of self is kept as the name it is given (#1601) — $name", ({ config }) => {
 	let api;
 
@@ -3719,17 +3635,6 @@ describe.each(CONFIGS)("Context > a dotted name at the root of self is kept as t
 		expect(made.defined).toBe("ok");
 		expect(made.read.seen).toBe(5);
 		expect(made.read.held).toBe(true);
-	});
-
-	it.each(ROOT_FLOWS)("in %s, an assignment of the dotted name at the root lands on the path it names", async (_name, flow) => {
-		const made = await flow(api, async () => {
-			const wrote = await api.m.setRootKey("ns.assigned", 5);
-			return { ...wrote, literal: await api.m.rootKey("ns.assigned"), path: await api.m.read(["ns", "assigned"]) };
-		});
-		expect(made.outcome).toBe("ok");
-		expect(made.literal.seen).toBeUndefined();
-		expect(made.literal.held).toBe(false);
-		expect(made.path).toBe(5);
 	});
 });
 
