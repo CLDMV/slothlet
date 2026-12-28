@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T20:05:54-08:00 (1798430754)
+ *	@Last modified time: 2026-12-27T21:26:07-08:00 (1798435567)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -141,6 +141,43 @@ const SHAPES = {
 			return { x };
 		},
 		folder: path.resolve(MODS, "child")
+	},
+	nested: {
+		inline: () => {
+			const x = { secret: "s", c: { secret: "c" } };
+			x.c.self = x.c;
+			return { x };
+		}
+	},
+	members: {
+		inline: () => {
+			const a = { secret: "a" };
+			const b = { secret: "b" };
+			a.peer = b;
+			b.peer = a;
+			return { x: { a, b } };
+		}
+	},
+	map: {
+		inline: () => {
+			const map = { x: { secret: "s" }, y: { secret: "y" } };
+			map.x.root = map;
+			return map;
+		}
+	},
+	twice: {
+		inline: () => {
+			const o = { secret: "s" };
+			o.self = o;
+			return { x: o, y: o };
+		}
+	},
+	paths: {
+		inline: () => {
+			const o = { secret: "s" };
+			o.self = o;
+			return { x: { p: o, q: o } };
+		}
 	}
 };
 
@@ -233,7 +270,7 @@ describe.each(CONFIGS)(
 			expect(member.selfDelete).toBe(DENIED);
 		});
 
-		it("a deny on ** lists no member of the node, as next and a folder add list none", async () => {
+		it("a deny on ** lists no member of the node, for the inline add and the folder add alike", async () => {
 			const read = await probe(config, RULES.all, "inline", "self");
 			expect(read.listX).toBe("");
 			const folder = await probe(config, RULES.all, "folder", "self");
@@ -285,13 +322,13 @@ describe.each(CONFIGS)(
 );
 
 describe.each(CONFIGS)("an inline add answers as the folder add, shape by shape ($mode, $runtime, $attribution)", (config) => {
-	// The five shapes the design names; the array and the class instance are the rows above.
+	// The shapes a reference route is defined for; the array and the class instance are the rows above.
 	it.each(["self", "ring", "two", "fn", "child"])(
 		"%s: every route the inline add answers, the folder add answers the same",
 		async (shape) => {
 			// Under a deny on ** and on the member's own path, and for a reader no rule denies: the folder add is the
 			// reference, so its answer is the expected value of every cell, and the reads, the identity, the change and
-			// the removal are pinned to the values the design gives for every shape and config alike.
+			// the removal are pinned to the same values for every shape and config.
 			for (const rules of [RULES.all, RULES.member, null]) {
 				const inline = await probe(config, rules, "inline", shape, true);
 				const folder = await probe(config, rules, "folder", shape, true);
@@ -637,10 +674,9 @@ const RING_SECRETS = { x: "x", y: "y", z: "z" };
 const RING_REFUSED = "throw: PERMISSION_DENIED";
 
 /**
- * What each of a ring's two reads answers under a deny on one export's subtree, as far as this round's rows assert
- * it: a read beneath the denied export's path is refused, and the rest answer the value they read — except a read
- * that reaches the denied export's own value through a neighbour's reference, which the deny does not answer yet
- * (the denied subtree's own reads are what the issues' examples run) and the rows leave out.
+ * What a ring's two reads per export answer under a deny on one export's subtree: a read beneath the denied export's
+ * path is refused, and the rest answer the value they read. A read that reaches the denied export's own value
+ * through a neighbour's reference is left out: the deny names a path, and that read runs under the neighbour's.
  * @param {"ring2"|"ring3"} shape - Which ring is mounted.
  * @param {string} denied - The export whose subtree the deny names.
  * @returns {Object<string, string>} The reads asserted, with the answers they take.
@@ -662,14 +698,13 @@ const ringAnswers = (shape, denied) => {
 };
 
 /**
- * The ways the host re-applies an inline add mounted under an id its path does not share: by id, by path, a reload
- * of the instance, removing it and adding it again, and a full reload after the reload by id.
+ * Load an instance with a deny on one path's subtree and add one shape inline at `syn`, under the id `ringmod`.
  * @param {{mode: string, runtime: string, attribution: string}} config - The config the row runs under.
  * @param {string} target - The export whose subtree the deny names, as the rule's target prefix (`syn.x`).
- * @param {"self"|"ring"|"two"|"ring2"|"ring3"} shape - Which shape is added.
- * @returns {Promise<Object>} The reader's answers before and after the change.
+ * @param {string} shape - Which shape is added, a key of {@link SHAPES}.
+ * @returns {Promise<void>}
  */
-async function remountProbe(config, target, shape) {
+async function mountRing(config, target, shape) {
 	await api?.shutdown?.();
 	api = await slothlet({
 		base: READER_BASE,
@@ -683,6 +718,17 @@ async function remountProbe(config, target, shape) {
 		}
 	});
 	await api.slothlet.api.add("syn", { exports: SHAPES[shape].inline() }, { id: "ringmod" });
+}
+
+/**
+ * Add one shape through {@link mountRing} and read its reference routes.
+ * @param {{mode: string, runtime: string, attribution: string}} config - The config the row runs under.
+ * @param {string} target - The export whose subtree the deny names.
+ * @param {"self"|"ring"|"two"|"ring2"|"ring3"} shape - Which shape is added.
+ * @returns {Promise<Object>} The reader's answers.
+ */
+async function remountProbe(config, target, shape) {
+	await mountRing(config, target, shape);
 	return shape in RINGS ? await api.reader.ringSides(shape) : await api.reader.routes(shape);
 }
 
@@ -733,12 +779,48 @@ describe.each(["eager", "lazy"])("#2005's own example, as written ($mode)", (mod
 		await api.slothlet.api.reload("syn");
 		expect(await api.reader.read("syn.x.peer.peer.secret")).toBe(refused);
 		await api.slothlet.reload();
-		// Measured on next: the fresh walk a full reload builds hands this read past the deny (next
-		// answers it "ok: x" at the add and after the full reload). The head answers it refused at
-		// every stage, as the row asserts.
+		// A full reload builds the ring afresh, and the read stays refused.
 		expect(await api.reader.read("syn.x.peer.peer.secret")).toBe(refused);
 		await api.slothlet.api.remove("syn");
 		await api.slothlet.api.add("syn", { exports: { x, y } }, { id: "syn" });
 		expect(await api.reader.read("syn.x.peer.peer.secret")).toBe(refused);
 	});
+});
+
+/** The reads beneath `syn.x` that each further shape's references open. */
+const BENEATH = {
+	nested: ["syn.x.c.secret", "syn.x.c.self.secret", "syn.x.c.self.self.secret"],
+	members: ["syn.x.a.secret", "syn.x.a.peer.secret", "syn.x.a.peer.peer.secret", "syn.x.b.peer.peer.secret"],
+	map: ["syn.x.secret", "syn.x.root.x.secret", "syn.x.root.y.secret", "syn.x.root.x.root.x.secret"],
+	twice: ["syn.x.secret", "syn.x.self.secret", "syn.x.self.self.secret"],
+	paths: ["syn.x.p.secret", "syn.x.p.self.secret", "syn.x.q.secret", "syn.x.q.self.secret"]
+};
+
+/** The ways each further shape is re-applied after its add. */
+const BENEATH_CHANGES = {
+	"api.reload(id)": REMOUNTS["api.reload(id)"],
+	"api.reload(path)": REMOUNTS["api.reload(path)"],
+	"api.slothlet.reload()": REMOUNTS["api.slothlet.reload()"],
+	"remove, add and reload": async (instance, shape) => {
+		await REMOUNTS["remove and add"](instance, shape);
+		await REMOUNTS["api.reload(id)"](instance);
+	}
+};
+
+describe.each(CONFIGS)("every read beneath a denied member stays refused, further shapes ($mode, $runtime, $attribution)", (config) => {
+	it.each(Object.keys(BENEATH).flatMap((shape) => Object.keys(BENEATH_CHANGES).map((change) => [shape, change])))(
+		"%s: refused after the add and after %s",
+		async (shape, change) => {
+			await mountRing(config, "syn.x", shape);
+			const reads = async () => {
+				const answers = [];
+				for (const route of BENEATH[shape]) answers.push([route, await api.reader.read(route)]);
+				return answers;
+			};
+			const refused = BENEATH[shape].map((route) => [route, "PERMISSION_DENIED"]);
+			expect(await reads()).toStrictEqual(refused);
+			await BENEATH_CHANGES[change](api, shape);
+			expect(await reads()).toStrictEqual(refused);
+		}
+	);
 });
