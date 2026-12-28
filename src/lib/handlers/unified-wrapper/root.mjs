@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-27T23:55:55-08:00 (1798444555)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -77,6 +77,7 @@ let trustedRootOwn,
 	FRAMEWORK_WRITES,
 	ROOT_PROXIES,
 	isUnchangingDefinition,
+	memberUnchanged,
 	HOST_READER,
 	SEALED_SHELL_READER,
 	unwrapSelfView,
@@ -1309,15 +1310,18 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	const heard = named && (!own || ownedWrite !== null) && heardRootChange(slothlet);
 	// What the member holds before the change, for the reload record: reading a descriptor runs no getter.
 	const prior = Reflect.getOwnPropertyDescriptor(api, prop);
+	// A writable member written the value it holds keeps what stands there, by the host or by module code: nothing is
+	// stored and no reload has a write to keep, so the file's new value wins (#2536).
+	const rewritten =
+		op === "set" && prior !== undefined && prior.writable === true && memberUnchanged(prior, { __proto__: null, value }, true);
 	const before = heard ? Reflect.getOwnPropertyDescriptor(api, prop) : null;
 	// A definition that creates the member is announced whatever it describes: a generic one ({ enumerable: true }) places
 	// the member holding undefined, as on a plain object.
-	// A value written over itself (the same node, or a primitive the same by Object.is), by the host or by module code,
-	// changes nothing, as on a plain object: nothing is announced. An accessor member is never called for this.
-	const unchanged = op === "set" && before !== null && before !== undefined && "value" in before && sameHeld(before.value, stored);
+	// A value written over itself (`rewritten`), by the host or by module code, changes nothing, as on a plain object:
+	// nothing is announced. An accessor member is never called for this.
 	const announce =
 		heard &&
-		!unchanged &&
+		!rewritten &&
 		(op === "set"
 			? before === undefined || "value" in before
 			: before === undefined || "value" in descriptor || "get" in descriptor || "set" in descriptor);
@@ -1340,7 +1344,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// Both are written before anything records the change.
 	let held;
 	if (op === "set") {
-		if (!Reflect.set(api, prop, stored)) return false;
+		if (!rewritten && !Reflect.set(api, prop, stored)) return false;
 		// The api holds the key as its own once the write stands, as on a plain object. A set an inherited setter
 		// answers (a `__proto__` set on any object, a member's own setter on a prototype) changes what the setter
 		// changes and places no member the api holds, so it notes nothing and announces nothing (#1717).
@@ -1378,8 +1382,8 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// A write that left no member the api holds (a `__proto__` set, answered by the inherited setter) notes no record:
 	// there is no member for a reload to keep or a later write to replace (#1717).
 	if (held !== undefined) {
-		const attributesOnly = prior !== undefined && "value" in prior && "value" in held && sameHeld(prior.value, held.value);
-		noteRootWrite(slothlet, api, prop, true, attributesOnly);
+		const attributesOnly = prior !== undefined && "value" in prior && "value" in held && memberUnchanged(prior, held, op === "set");
+		if (!rewritten) noteRootWrite(slothlet, api, prop, true, attributesOnly);
 	}
 	// 9. The event, once the change stands: a member written at runtime is announced as one placed by a load is (#1717). A
 	// definition is reported by what the member holds after it: its value, or an accessor's getter (its setter when it has
@@ -1394,20 +1398,6 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		emitRootMember(slothlet, before === undefined ? "impl:created" : "impl:changed", prop, impl, writerModule);
 	}
 	return true;
-}
-
-/**
- * Whether a value written at a root member is the one it holds already: the same value, or the same node.
- * @param {*} held - What the member holds.
- * @param {*} stored - What the write stores.
- * @returns {boolean} Whether they are the same.
- * @private
- */
-function sameHeld(held, stored) {
-	if (Objects.is(held, stored)) return true;
-	if (held === null || stored === null || (typeof held !== "object" && typeof held !== "function")) return false;
-	const node = resolveWrapper(held);
-	return node !== null && node === resolveWrapper(stored);
 }
 
 /**
@@ -2272,6 +2262,7 @@ export function RootLayer(Base) {
 					isRootFunctionAnswer = methods.is.rootFunctionAnswer;
 					isTerminalData = methods.is.terminalData;
 					isUnchangingDefinition = methods.is.unchangingDefinition;
+					memberUnchanged = methods.traps.memberUnchanged;
 					makerInstanceID = methods.nodes.makerInstanceID;
 					prototypeForReader = methods.prototype.forReader;
 					enforcePermission = methods.rules.enforcePermission;
