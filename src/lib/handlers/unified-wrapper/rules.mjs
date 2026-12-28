@@ -33,7 +33,7 @@ import { segmentsOf } from "#helpers/segments";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isNode, util, EventEmitter } from "#helpers/platform";
-import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } from "#helpers/composition";
+import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying, takesDefinition } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
@@ -2747,18 +2747,7 @@ function canDefine(object, prop, descriptor) {
 			}
 		}
 	}
-	if (current.configurable) return true;
-	if (descriptor.configurable === true) return false;
-	if ("enumerable" in descriptor && descriptor.enumerable !== current.enumerable) return false;
-	const isAccessor = "get" in descriptor || "set" in descriptor;
-	const isData = "value" in descriptor || "writable" in descriptor;
-	if (!isAccessor && !isData) return true;
-	if (isAccessor !== !("value" in current)) return false;
-	if (isAccessor) {
-		return (!("get" in descriptor) || descriptor.get === current.get) && (!("set" in descriptor) || descriptor.set === current.set);
-	}
-	if (current.writable) return true;
-	return descriptor.writable !== true && (!("value" in descriptor) || Objects.is(descriptor.value, current.value));
+	return takesDefinition(current, descriptor);
 }
 
 /**
@@ -2823,6 +2812,56 @@ function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 		path: segmentsOf(apiPath ? `${apiPath}.${String(prop)}` : String(prop))
 	});
 	throw SlothletTypeError.from(refusal);
+}
+
+/**
+ * What a definition leaves a member of the api root as: what it names, else what the root holds, else the language's
+ * `false`. A member the root's target holds fixed (the root function's own `prototype`) stays fixed whatever the api
+ * object says.
+ * @param {object} holder - What holds the root's members as they are now.
+ * @param {object|Function} target - The root proxy's target.
+ * @param {string|symbol} prop - The member.
+ * @param {PropertyDescriptor} descriptor - The definition.
+ * @returns {{configurable: boolean, writable: boolean}} The attributes once applied.
+ * @private
+ */
+function rootDefinitionShape(holder, target, prop, descriptor) {
+	const current = Reflect.getOwnPropertyDescriptor(holder, prop);
+	const configurable =
+		Reflect.getOwnPropertyDescriptor(target, prop)?.configurable !== false &&
+		("configurable" in descriptor ? descriptor.configurable : (current?.configurable ?? false));
+	const writable = "writable" in descriptor ? descriptor.writable : current && "value" in current ? current.writable : false;
+	return { __proto__: null, configurable, writable };
+}
+
+/**
+ * Refuse a definition that fixes a member read-only holding an object or function in one step (see
+ * {@link refuseFixedObjectDefinition}). The one decision for a member of a node and of the api root, for a definition
+ * made on it and for one a run keeps of it. The framework's own writes are never refused.
+ * @param {object} slothlet - The instance.
+ * @param {UnifiedWrapper|null} wrapper - The node; null for the api root.
+ * @param {object|Function} target - What holds the node's fixed members (its proxy target, or the node itself), or the
+ *   root proxy's target.
+ * @param {string|symbol} prop - The member.
+ * @param {PropertyDescriptor} descriptor - The definition.
+ * @param {object} [holder] - For the api root, what holds its members as they are now.
+ * @param {string} [apiPath] - Where no node stands, the path the definition is made at (`""` for the root).
+ * @returns {void}
+ * @throws {SlothletTypeError} `PERMISSION_MEMBER_FIXED_OBJECT` (a `TypeError`) when the definition is refused.
+ * @private
+ */
+function refuseFixingDefinition(slothlet, wrapper, target, prop, descriptor, holder, apiPath = "") {
+	if (!("value" in descriptor)) return;
+	if (wrapper !== null) {
+		if (MapMethods.has(FRAMEWORK_WRITES, wrapper) || !wrapper.___definitionFixes(target, prop, descriptor)) return;
+	} else {
+		const { configurable, writable } = rootDefinitionShape(holder, target, prop, descriptor);
+		if (configurable || writable) return;
+		// The value a fixed member already holds, named again, fixes nothing new.
+		const held = Reflect.getOwnPropertyDescriptor(holder, prop);
+		if (held !== undefined && !held.configurable && "value" in held && Objects.is(held.value, descriptor.value)) return;
+	}
+	refuseFixedObjectDefinition(slothlet, wrapper === null ? apiPath : wrapper.____slothletInternal.apiPath, prop, descriptor.value);
 }
 
 /**
@@ -3335,7 +3374,8 @@ export function RulesLayer(Base) {
 					bindCapturedIdentity,
 					canDefine,
 					shellValue,
-					refuseFixedObjectDefinition,
+					refuseFixingDefinition,
+					rootDefinitionShape,
 					refuseFixedAccessorDefinition,
 					withRestartForwarding,
 					forwardHandlerTo,
