@@ -4404,16 +4404,18 @@ function capturedReader(wrapper) {
 }
 
 /**
- * The object a value stands for once every layer slothlet put around it is taken off: a prototype's handle, a view
- * `self` hands out, a full-isolation run's view, a crossing view, a stand-in, a view of a given prototype, a pinned code
- * member, the async runtime's context wrapper of a class instance, a node, which stands for its module's value (the
- * function of a function node), and a composition layer, which stands for the module's value beneath it. Anything else
- * is the value itself. Nothing of the module's code runs: only slothlet's own records are read.
+ * What is left of a value once every layer slothlet put around it is taken off: a prototype's handle, a view `self`
+ * hands out, a full-isolation run's view, a crossing view, a stand-in, a view of a given prototype, a pinned code member,
+ * the async runtime's context wrapper of a class instance, a node, which stands for its module's value, and a
+ * composition layer, which stands for the module's value beneath it. Anything else is the value itself. Nothing of the
+ * module's code runs: only slothlet's own records are read.
  * @param {*} value - The value.
- * @returns {*} What it stands for.
+ * @param {function(*): *} [ofNode] - What a node's value stands for to this caller. Left out, the value as the node
+ *   holds it, with nothing read off it.
+ * @returns {*} What is left.
  * @private
  */
-function underlyingValue(value) {
+function behindLayers(value, ofNode) {
 	for (let depth = 0; depth < 64; depth++) {
 		if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 		let next = value;
@@ -4432,7 +4434,7 @@ function underlyingValue(value) {
 				const wrapper = resolveWrapper(next);
 				if (wrapper !== null) {
 					const impl = wrapper.____slothletInternal.impl;
-					next = functionOf(impl) ?? impl;
+					next = ofNode === undefined ? impl : ofNode(impl);
 				} else if (isCompositionLayer(next)) {
 					// A composed value's layer stands for the module's own value beneath it (a default-export function the
 					// build put members on), which is what the module's code holds.
@@ -4444,6 +4446,18 @@ function underlyingValue(value) {
 		value = next;
 	}
 	return value;
+}
+
+/**
+ * The object a value stands for once every layer slothlet put around it is taken off ({@link behindLayers}), a node
+ * standing for its module's value and a function node for its function, which reads a `{ default: fn }` value's
+ * `default`.
+ * @param {*} value - The value.
+ * @returns {*} What it stands for.
+ * @private
+ */
+function underlyingValue(value) {
+	return behindLayers(value, (impl) => functionOf(impl) ?? impl);
 }
 
 /**
@@ -4555,6 +4569,7 @@ export function ViewsLayer(Base) {
 					dataView: selfDataView,
 					unattributedReader: UNATTRIBUTED_READER,
 					sameStandingValue: standsForSameValue,
+					behindLayers,
 					protocolSymbols: PROTOCOL_SYMBOLS
 				});
 				Base.define("self", {
