@@ -14,11 +14,13 @@
  */
 
 /**
- * @fileoverview A node the runtime wrote, held across a reload and a remove, never answers for a new value (#1452, #1528).
+ * @fileoverview A node the runtime wrote, held across a reload and a remove, dies with the folder (#1452, #1528).
  *
  * @description
- * A value the runtime wrote below a folder and held by the caller, after the folder is reloaded, removed, added again
- * and written again, never forwards to whatever is written at its path afterwards: the old reference never reads the new value, and the new value never reads what was written
+ * A value the runtime wrote below a folder, held by the caller, is removed with the folder and dies with it: delete
+ * follows remove() everywhere, plain data too (#1528, decided on #1795). A call through the held reference throws a
+ * TypeError and a data read answers undefined, in lazy mode as in eager mode. It never forwards to whatever is written
+ * at its path afterwards: the old reference never reads the new value, and the new value never reads what was written
  * through the old reference. The answers of lazy mode are compared with an eager twin that makes the same steps.
  *
  * @module tests/vitests/suites/lazy/removed-node-held-written
@@ -149,5 +151,27 @@ describe.each(CONFIGS)("a node the runtime wrote, held across a reload and a rem
 				expect(answer[2]).toBeUndefined();
 			});
 		}
+	}
+
+	for (const permissions of [false, true]) {
+		it(`a node written under a folder that is reloaded and removed dies with it: permissions ${permissions ? "on" : "off"}`, async () => {
+			const { api } = await open(mode, permissions);
+			await api.d1.d2.leaf.f();
+			api.d1.d2.d3.w3 = { q: () => "q" };
+			const w3 = api.d1.d2.d3.w3;
+			await api.slothlet.api.reload("d1.d2");
+			await api.slothlet.api.remove("d1");
+			expect(await attempt(() => w3.q())).toBe("ERR:TypeError");
+		});
+
+		it(`a node written after a reload of d1 dies once d1 is removed: permissions ${permissions ? "on" : "off"}`, async () => {
+			const { api } = await open(mode, permissions);
+			await api.d1.d2.leaf.f();
+			await api.slothlet.api.reload("d1");
+			api.d1.post = { p: () => "p" };
+			const post = api.d1.post;
+			await api.slothlet.api.remove("d1");
+			expect(await attempt(() => post.p())).toBe("ERR:TypeError");
+		});
 	}
 });

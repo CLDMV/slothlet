@@ -130,6 +130,20 @@ describe.each([["async"], ["live"]])("%s runtime: the records below a lazy folde
 		expect(await api.ns.a.box.mark).toBe("new");
 	});
 
+	it("a held member stays the folder's member once a module mounted over its file is removed, and answers a later reload", async () => {
+		const { keptBox } = await resetFolder();
+		await api.ns.a;
+		await api.slothlet.api.add("ns.a", OTHER, { id: "other", collision: { force: true } });
+		expect(await api.ns.a.f()).toBe("other-f");
+		await api.slothlet.api.remove("other");
+		await api.ns.a;
+		expect(api.ns.a.box).toBe(keptBox);
+		writeFileSync(path.join(BASE, "ns", "a.mjs"), NEW_A.replaceAll("new", "later"));
+		await api.slothlet.api.reload("ns");
+		await api.ns.a;
+		expect(keptBox.mark).toBe("later");
+	});
+
 	it("leaves() lists the folder's paths with the kinds it gave before the reload", async () => {
 		api = await slothlet({ base: BASE, runtime, mode: "lazy", silent: true });
 		await api.ns.a;
