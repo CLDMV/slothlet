@@ -8472,16 +8472,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return true;
 		};
 		/**
-		 * Fill the shape with the members the view reports, reading each once (#1441): a member the run wrote answers as
-		 * the view's own read does, a plain primitive the run started with answers from the version it was saved in
-		 * (what the node holds now reads the same whether it changed since or not), and everything else is read through
-		 * the view's own descriptor — the value its read answers, with an accessor run only for one the node still
-		 * holds, so its live-adopted early return is never skipped. A member this reader may not read is left out, as
-		 * the node's serializer leaves one out.
-		 * @param {object} shape - The result object to fill.
-		 * @returns {void}
-		 */
-		/**
 		 * Whether a member the walk lists is enumerable, answered without reading its value (#2418): the run's own
 		 * entry for it first, then the answer of an outer run's view — a descriptor asked through its trap fills the
 		 * value in through a full gated read, which a reader whose rules name `**:read` alone refuses — then the
@@ -8507,6 +8497,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			return described === undefined ? undefined : described.enumerable;
 		};
+		/**
+		 * Fill the shape with the members the view reports, reading each once (#1441): a member the run wrote answers as
+		 * the view's own read does, a plain primitive the run started with answers from the version it was saved in
+		 * (what the node holds now reads the same whether it changed since or not), and everything else is read through
+		 * the view's own descriptor — the value its read answers, with an accessor run only for one the node still
+		 * holds, so its live-adopted early return is never skipped. A member this reader may not read is left out, as
+		 * the node's serializer leaves one out.
+		 * @param {object} shape - The result object to fill.
+		 * @returns {void}
+		 */
 		const fillShape = (shape, codeKeys) => {
 			// The names the walk takes: the node's own listing, read with no gate and none of the module's code run —
 			// the shell's own keys, less the framework's internals and what the run deleted, and, while the run reads as
@@ -8708,16 +8708,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return element && made === WALK_ABSENT ? undefined : made;
 		};
 		/**
-		 * The data the view stands over: every member the node holds at the run, taken with no gate and none of the
-		 * module's code run — a getter is read as the module making the walk, through the view's own gated read, and
-		 * only when that module may read it and call its holder; a member that module is refused is absent for every
-		 * reader. The walk's own reads decide nobody: the view over the shape decides each member for whoever reads it,
-		 * the module that made it included, under both attributions. A node met again inside the walk answers the shape
-		 * built for it, so a node that holds itself closes as plain JavaScript's walk does.
-		 * @param {Map<object, object>} results - The shapes built so far in the walk this one answers inside.
-		 * @returns {object|undefined} The shape, or undefined for a callable node.
-		 */
-		/**
 		 * What the reader's JSON takes from a view before the walk builds anything: the node's own serializer's answer
 		 * when the run changed nothing at or below the node — what it hands back is the view over the data it rebuilt,
 		 * which decides each member for whoever reads it — and `undefined` for a callable node, which the reader's
@@ -8736,6 +8726,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (callable) return { handled: true, answer: undefined };
 			return { handled: false };
 		};
+		/**
+		 * The data the view stands over: every member the node holds at the run, taken with no gate and none of the
+		 * module's code run — a getter is read as the module making the walk, through the view's own gated read, and
+		 * only when that module may read it and call its holder; a member that module is refused is absent for every
+		 * reader. The walk's own reads decide nobody: the view over the shape decides each member for whoever reads it,
+		 * the module that made it included, under both attributions. A node met again inside the walk answers the shape
+		 * built for it, so a node that holds itself closes as plain JavaScript's walk does.
+		 * @param {Map<object, object>} results - The shapes built so far in the walk this one answers inside.
+		 * @returns {object|undefined} The shape, or undefined for a callable node.
+		 */
 		const walkShape = (results) => {
 			const before = serializerOrCallable();
 			if (before.handled) return before.answer;
