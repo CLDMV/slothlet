@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-28T07:10:06+00:00 (1798441806)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -156,7 +156,10 @@ let trustedRootOwn,
 	holdsDataKind,
 	assertOwnedWrite,
 	assertOwnedWriteAt,
-	ownAccessorHalf,
+	nodeOriginalHalf,
+	isCheckedHalf,
+	ownHalf,
+	checkedAccessorHalves,
 	refuseFixedAccessorDefinition,
 	enforceCallAtPath,
 	nodeWrapperOf,
@@ -463,17 +466,24 @@ function runKeptMemberWrite(slothlet, apiPath, prop, held) {
 /**
  * Run one half of an accessor {@link viewAccessor} found, as the module the node belongs to, on `receiver`.
  * @param {{wrapper: object}} accessor - The accessor.
+ * @param {string|symbol} prop - The member's key the half was found at.
  * @param {Function} half - Its getter or setter.
  * @param {*} receiver - The `this` it runs with.
  * @param {Array<*>} args - Its arguments.
  * @returns {*} What it returned.
  * @internal
  */
-function runViewAccessor(accessor, half, receiver, args, attribute = true) {
-	// A half a description of the node's accessor holds is the node's own here, never the checking one a reader is
-	// handed (#1470): this run is the node's own routing of an access, whose decision the read or write it is part of
-	// already makes.
-	half = ownAccessorHalf(half);
+function runViewAccessor(accessor, prop, half, receiver, args, attribute = true) {
+	// A half in its `self` view is taken out of the view first — a module's half is handed out as a member view, and
+	// the view comes off only in the trap (#1470). A checking half of the node's member stands for the half the node
+	// holds: this run is the node's own routing of an access, whose decision the read or write it is part of already
+	// makes, so the check goes back to the half it stands for. A checking half of another node or member runs as
+	// whoever runs it, its own check deciding — never as the node's module, which would answer its check as the
+	// node's own.
+	half = unwrapSelfView(half);
+	const original = nodeOriginalHalf(accessor.wrapper, prop, half);
+	const direct = original === null && isCheckedHalf(half);
+	half = original ?? half;
 	const slothlet = accessor.wrapper.____slothlet;
 	// An accessor of an instance of a class that declares `#private` fields runs on the instance itself, where they are,
 	// as a method called on the run's view does (see callOnRunView); the instance it answers is the view.
@@ -483,8 +493,12 @@ function runViewAccessor(accessor, half, receiver, args, attribute = true) {
 	// any view it touches (#1277).
 	const answer = asUserCode(slothlet, () =>
 		slothlet._borrowers !== 0
-			? treeBorrow.outside(() => accessor.wrapper.___runAccessor(half, thisArg, args, attribute))
-			: accessor.wrapper.___runAccessor(half, thisArg, args, attribute)
+			? treeBorrow.outside(() =>
+					direct ? Reflect.apply(half, thisArg, args) : accessor.wrapper.___runAccessor(half, thisArg, args, attribute)
+				)
+			: direct
+				? Reflect.apply(half, thisArg, args)
+				: accessor.wrapper.___runAccessor(half, thisArg, args, attribute)
 	);
 	return instance === null ? answer : privateCallResult(answer, instance, receiver);
 }
@@ -6259,7 +6273,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							const getter = recorded.get;
 							if (typeof getter !== "function") return undefined;
 							return gate
-								? runViewAccessor({ wrapper: gate }, getter, receiver, [])
+								? runViewAccessor({ wrapper: gate }, prop, getter, receiver, [])
 								: treeBorrow.outside(Reflect.apply, getter, receiver, []);
 						}
 						gateShadow(prop, undefined);
@@ -6329,7 +6343,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// handback wrapped stands for the receiver the getter ran on (see privateCallResult) — its own context
 				// wrapper, when the read was made through an outer run's view with the instance as the receiver — and
 				// the reader holds that receiver already, so it answers as the receiver whoever's view read it.
-				const got = runViewAccessor(accessor, accessor.get, receiver, []);
+				const got = runViewAccessor(accessor, prop, accessor.get, receiver, []);
 				if (got === receiver || privateCallResult(got, receiver, receiver) === receiver) return receiver;
 				return getterAnswer(gate, prop, got);
 			}
@@ -6375,7 +6389,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						gate,
 						prop,
 						gate
-							? runViewAccessor({ wrapper: gate }, getter, receiver, [])
+							? runViewAccessor({ wrapper: gate }, prop, getter, receiver, [])
 							: slothlet._borrowers !== 0
 								? treeBorrow.outside(Reflect.apply, getter, receiver, [])
 								: Reflect.apply(getter, receiver, [])
@@ -7486,10 +7500,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const runSetter = (prop, set, receiver, value, accessor = null) => {
 			mayCallSetter(prop, value);
-			// The node's own half (see runViewAccessor): a half a description holds out decides for a reader (#1470).
-			set = ownAccessorHalf(set);
+			// The node's own half (see runViewAccessor): a half a description holds out decides for a reader (#1470), and
+			// one of another node or member runs as whoever writes it.
+			set = unwrapSelfView(set);
 			const gate = real === undefined || atInstanceRoot ? null : nodeWrapperOf(instanceNodeOf(real));
-			if (gate !== null) runViewAccessor(accessor ?? { wrapper: gate }, set, receiver, [value]);
+			const wrapper = accessor ?? { wrapper: gate };
+			const original = wrapper.wrapper === null ? null : nodeOriginalHalf(wrapper.wrapper, prop, set);
+			if (original !== null) set = original;
+			if (gate !== null) runViewAccessor(wrapper, prop, set, receiver, [value]);
 			else {
 				const instance = privateCallReceiverOf(receiver);
 				asUserCode(slothlet, () => Reflect.apply(set, instance === null ? receiver : instance, [value]));
@@ -7681,7 +7699,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						if (holdsOwnMember(real, prop)) return undefined;
 					} else if (startAccessor(prop) !== undefined) {
 						const { get, set, enumerable } = held.accessor;
-						return { __proto__: null, get, set, enumerable, configurable: true };
+						// The accessor the node held when the run started is described to its reader as the member is: the
+						// halves the node held it with — the module's own, behind the node's adoption — decide at their call
+						// for whoever runs them (#1470).
+						const wrapper = nodeWrapperOf(real);
+						const given = { __proto__: null, get, set, enumerable, configurable: true };
+						return wrapper === null ? given : checkedAccessorHalves(wrapper, prop, given);
 					} else if (!held.live) {
 						// A member the reader may not read is not described, as the node does not describe it.
 						let read;
@@ -7789,7 +7812,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									// (#1192) — the shell's own accessor would run for whoever read it, ungated.
 									const gate = nodeWrapperOf(real);
 									if (gate) enforceRead(gate, prop, undefined);
-									return handOut(prop, getterCopy(prop, runViewAccessor({ wrapper: gate }, held.get, receiver, [])), local);
+									return handOut(prop, getterCopy(prop, runViewAccessor({ wrapper: gate }, prop, held.get, receiver, [])), local);
 								}
 								return Reflect.get(shell, prop, receiver);
 							}
@@ -8121,7 +8144,24 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									const decided = rootAccessor(prop, recorded)
 										? readerDescriptor(slothlet, prop, recorded, entry.pin === "beneath")
 										: recorded;
-									const described = { __proto__: null, ...decided, configurable: true };
+									// A half the node holds — an adopted one, which a definition naming an own checking half was
+									// turned back to, or a checking half another description handed out — is described to its
+									// reader as the member is, each half deciding at its call; a fresh half stays as the record
+									// holds it (#1470).
+									const recordWrapper = rootAccessor(prop, recorded) ? null : nodeWrapperOf(real);
+									let wrappedHalves = decided;
+									if (recordWrapper !== null) {
+										const ours = { __proto__: null };
+										if (ownHalf(decided.get)) ours.get = decided.get;
+										if (ownHalf(decided.set)) ours.set = decided.set;
+										if (ours.get !== undefined || ours.set !== undefined) {
+											const halves = checkedAccessorHalves(recordWrapper, prop, ours);
+											wrappedHalves = { ...decided };
+											if (ours.get !== undefined) wrappedHalves.get = halves.get;
+											if (ours.set !== undefined) wrappedHalves.set = halves.set;
+										}
+									}
+									const described = { __proto__: null, ...wrappedHalves, configurable: true };
 									if ("value" in described) described.value = readMember(prop, view);
 									return described;
 								}
@@ -9308,7 +9348,10 @@ export function RunLayer(Base) {
 					resolveWrapper = methods.uw.resolveWrapper;
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					viewAccessor = methods.nodes.viewAccessor;
-					ownAccessorHalf = methods.materialize.ownAccessorHalf;
+					nodeOriginalHalf = methods.materialize.nodeOriginalHalf;
+					isCheckedHalf = methods.materialize.isCheckedHalf;
+					ownHalf = methods.nodes.ownHalf;
+					checkedAccessorHalves = methods.materialize.checkedAccessorHalves;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					behindMemberView = methods.views.behindMemberView;
 					FRAMEWORK_SERIALIZERS = methods.views.FRAMEWORK_SERIALIZERS;
