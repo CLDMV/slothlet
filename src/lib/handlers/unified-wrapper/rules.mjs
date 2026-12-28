@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:44:37-08:00 (1798411477)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2333,6 +2333,44 @@ function isPlainData(value) {
 }
 
 /**
+ * Whether what stands at a path is an object member of a module's data, as opposed to a folder, a file, a function or a
+ * namespace of the framework. Only a member of data is left out of a listing or a copy when the rules leave the reader
+ * nothing of it: every other member is listed by name whatever the rules refuse beneath it.
+ * @param {object} wrapper - The node whose member it is.
+ * @param {string} targetPath - The member's api path.
+ * @param {*} [member] - The member's value, as it is held, when the caller has it.
+ * @returns {boolean} Whether it is data.
+ * @private
+ *
+ * @example
+ * // owner.mjs: export const config = { a: 1 };
+ * isModuleDataMember(root, "owner.config", config); // true
+ * isModuleDataMember(root, "owner", owner); // false: a file
+ */
+function isModuleDataMember(wrapper, targetPath, member = undefined) {
+	// An object written to the api after it was built is data too, and so is a plain object or array no node stands for
+	// yet, which only data holds (#826).
+	const memberNode =
+		nodeAtPath(wrapper.____slothlet, targetPath) ?? (member !== null && typeof member === "object" ? resolveWrapper(member) : null);
+	const plainMember = member !== null && typeof member === "object" && isCompositionLayer(member) ? layerUnderlying(member) : member;
+	const unwrappedData = memberNode === null && (holdsAssignedData(wrapper) || isPlainData(plainMember));
+	// A node built under an object the host assigned is data, whatever flags its own construction left on it.
+	let underAssigned = false;
+	const standsForObject =
+		memberNode === null
+			? member !== null && typeof member === "object"
+			: !memberNode.____slothletInternal.isCallable && !isDataMemberNode(memberNode);
+	if (standsForObject) {
+		const segs = splitText(String(targetPath), ".");
+		for (let i = 1; i < segs.length && !underAssigned; i++) {
+			const above = nodeAtPath(wrapper.____slothlet, ArrayMethods.join(copyList(segs, 0, i), "."));
+			if (above !== null && holdsAssignedData(above)) underAssigned = true;
+		}
+	}
+	return isDataMemberNode(memberNode) || underAssigned || unwrappedData;
+}
+
+/**
  * Whether the rules leave a reader nothing to read at the path of an object member of a module's data (see
  * {@link isDataMemberNode}): a read there is refused, and so is a
  * read of any member beneath it (`config.nested.**`, or a deny on `config.nested` alone, which covers what a member of a
@@ -2376,27 +2414,7 @@ function readsNothingBeneath(
 		if (beneath.allowed) return false;
 		return !wrapper.____slothlet.handlers.permissionManager.allowsBeneath(beneath.caller, targetPath, probePath);
 	}
-	// Only a member of a module's data: a folder, a file or a function is listed whatever the rules on its path say. An
-	// object written to the api after it was built is data too, and so is a plain object or array no node stands for
-	// yet, which only data holds (#826).
-	const memberNode =
-		nodeAtPath(wrapper.____slothlet, targetPath) ?? (member !== null && typeof member === "object" ? resolveWrapper(member) : null);
-	const plainMember = member !== null && typeof member === "object" && isCompositionLayer(member) ? layerUnderlying(member) : member;
-	const unwrappedData = memberNode === null && (holdsAssignedData(wrapper) || isPlainData(plainMember));
-	// A node built under an object the host assigned is data, whatever flags its own construction left on it.
-	let underAssigned = false;
-	const standsForObject =
-		memberNode === null
-			? member !== null && typeof member === "object"
-			: !memberNode.____slothletInternal.isCallable && !isDataMemberNode(memberNode);
-	if (standsForObject) {
-		const segs = splitText(String(targetPath), ".");
-		for (let i = 1; i < segs.length && !underAssigned; i++) {
-			const above = nodeAtPath(wrapper.____slothlet, ArrayMethods.join(copyList(segs, 0, i), "."));
-			if (above !== null && holdsAssignedData(above)) underAssigned = true;
-		}
-	}
-	if (!isDataMemberNode(memberNode) && !underAssigned && !unwrappedData) return false;
+	if (!isModuleDataMember(wrapper, targetPath, member)) return false;
 	const probePath = `${targetPath}.${ANY_MEMBER_SEGMENT}`;
 	const beneath = decide(probePath);
 	if (beneath.allowed) return false;
@@ -2424,9 +2442,9 @@ function readsNothingBeneath(
  * @private
  *
  * @example
- * // rules: deny reader.** → slothlet.**
- * // the reader's listing and copy of `self` hold no `slothlet`, and a getter it may not call is
- * // left out of both, rather than listed and copied as an empty object
+ * // rules: deny reader.** → owner.config.**
+ * // the reader's copy of `self` holds no `owner.config`, and a getter it may not call is left
+ * // out of it, rather than listed and copied as an empty object
  */
 function selfFormReadable(wrapper, path, value, kept = null, access = null, seen = new Set()) {
 	if (value === null || typeof value !== "object" || SetMethods.has(seen, value)) {
@@ -3544,6 +3562,7 @@ export function RulesLayer(Base) {
 					withAccess: readWithAccess,
 					gateDecision: readGateDecision,
 					selfFormReadable,
+					isModuleDataMember,
 					codeReadAllowed,
 					gateFor: readGateFor,
 					onBehalf: readOnBehalf,

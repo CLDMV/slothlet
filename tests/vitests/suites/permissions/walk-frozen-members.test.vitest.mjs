@@ -1,0 +1,128 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/permissions/walk-frozen-members.test.vitest.mjs
+ *	@Date: 2026-12-27T17:28:32-08:00 (1798421312)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-27T17:28:32-08:00 (1798421312)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A frozen value the reader is denied, or a denied member of one, is in nothing the reader serializes,
+ * lists, spreads, clones or inspects: outside a run, in a run, and in runs nested in it. Printing a frozen value after a
+ * run has written beside it shows the reader what printing it outside a run shows (docs/PERMISSIONS.md, "Read-Level
+ * Gating").
+ */
+import { describe, it, expect, afterEach } from "vitest";
+import { join, resolve } from "node:path";
+import slothlet from "@cldmv/slothlet";
+
+const FIXTURE = resolve("api_tests/api_test_walk_frozen");
+const matrix = [];
+for (const mode of ["eager", "lazy"])
+	for (const runtime of ["async", "live"]) for (const attribution of ["precise", "fast"]) matrix.push({ mode, runtime, attribution });
+const deny = (target) => ({ caller: "reader.**", target, effect: "deny" });
+const denied = [
+	"owner.vault",
+	"owner.vault.**",
+	"owner.box.sealed",
+	"owner.box.sealed.**",
+	"owner.mixed.secret",
+	"owner.list.0",
+	"owner.holder.secret",
+	"owner.deep.inner.secret",
+	"owner.loose.secret",
+	"owner.written.secret",
+	"owner.planted.frozen.secret",
+	"owner.planted.loose.secret"
+];
+const SECRETS = /S-(object|array|instance|nested|member|element|mixed-instance|deep|loose|written)\b/g;
+
+describe.each(matrix)("denied frozen values in a reader's forms ($mode, $runtime, $attribution)", ({ mode, runtime, attribution }) => {
+	let api = null;
+	afterEach(async () => {
+		await api?.shutdown();
+		api = null;
+	});
+	const load = async () => {
+		api = await slothlet({
+			base: join(FIXTURE, "host"),
+			mode,
+			runtime,
+			silent: true,
+			permissions: {
+				policy: "deny",
+				caller: { attribution },
+				rules: [
+					{ caller: "**", target: "**:read", effect: "allow" },
+					{ caller: "**", target: "**:call", effect: "allow" },
+					{ caller: "owner.**", target: "**", effect: "allow" },
+					...denied.map(deny)
+				]
+			}
+		});
+		for (const id of ["owner", "reader"]) {
+			await api.slothlet.api.add(id, join(FIXTURE, id), { id });
+			await api[id];
+		}
+	};
+	const shown = async (where, found) => {
+		const out = await api.reader.render();
+		for (const [form, text] of Object.entries(out))
+			for (const secret of text.match(SECRETS) ?? []) found.add(`${where} | ${form} | ${secret}`);
+		return out;
+	};
+	const scope = (fn) => api.slothlet.context.scope({ context: {}, isolation: "full", fn });
+
+	it("outside a run, in a run, a nested run and three deep", async () => {
+		await load();
+		const found = new Set();
+		const first = await shown("outside", found);
+		// The row reads something: the allowed members are there.
+		expect(first["owner json"]).toContain("OK-box");
+		await scope(async () => {
+			await shown("run", found);
+			await scope(async () => {
+				const out = await shown("nested", found);
+				expect(out["owner json"], "nested run").toContain("OK-box");
+				await scope(() => shown("three deep", found));
+			});
+		});
+		expect([...found]).toEqual([]);
+	});
+
+	it("printing each denied frozen value, with a member written in each run, shows what it shows outside a run", async () => {
+		await load();
+		const paths = ["vault.object", "vault.array", "vault.instance", "box.sealed", "deep", "deep.inner", "holder", "list", "mixed"];
+		const secretsPrinted = async (where, found) => {
+			const out = await api.reader.render();
+			for (const path of paths) {
+				const form = `owner.${path} inspect`;
+				for (const secret of out[form].match(SECRETS) ?? []) found.add(`${where} | ${form} | ${secret}`);
+			}
+		};
+		const found = new Set();
+		await secretsPrinted("outside", found);
+		await scope(async () => {
+			await api.owner.touch("one");
+			await api.owner.writeFrozen();
+			await api.owner.plant();
+			await secretsPrinted("run", found);
+			await scope(async () => {
+				await api.owner.touch("two");
+				await secretsPrinted("nested", found);
+				await scope(async () => {
+					await api.owner.touch("three");
+					await secretsPrinted("three deep", found);
+				});
+			});
+		});
+		expect([...found]).toEqual([]);
+	});
+});

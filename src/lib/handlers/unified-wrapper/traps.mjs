@@ -2179,7 +2179,9 @@ export function TrapsLayer(Base) {
 								return wrapper[prop];
 							}
 							const fixedValue = target[prop];
-							wrapper.___gateFixedValue(prop, fixedValue, kept);
+							// A walk's extract read makes no gate, here as at every other one: it reads as nobody, and the view
+							// over what it builds decides each member for whoever reads it.
+							if (!extract) wrapper.___gateFixedValue(prop, fixedValue, kept);
 							return fixedValue;
 						}
 					}
