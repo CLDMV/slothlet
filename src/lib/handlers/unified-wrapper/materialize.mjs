@@ -2979,6 +2979,10 @@ export function MaterializeLayer(Base) {
 					const plain = value === null || (typeof value !== "object" && typeof value !== "function");
 					if (EventEmitter && inherits(impl, EventEmitter) && !(assigned && data && plain)) return false;
 				}
+				// A definition of a member a class instance doesn't have stays the node's, as on a loaded node: copied onto the
+				// instance it would answer every read from there, over a later definition of the node.
+				if (!assigned && !Arrays.isArray(impl) && moduleProxyRoute(impl, key) === null && isClassInstance(impl) && !Reflect.has(impl, key))
+					return false;
 				const held = Reflect.getOwnPropertyDescriptor(this, key);
 				if (held !== undefined && !held.configurable) return false;
 				if (assigned) noteRuntimeChange(this, key, heldMemberDescriptor(this, key));
