@@ -128,6 +128,7 @@ let trustedRootOwn,
 	INSPECT_HOOKS,
 	isWrapper,
 	readGateDecision,
+	readGatingOn,
 	protocolSymbols;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
@@ -238,8 +239,7 @@ function rootGate(slothlet) {
  * @private
  */
 function readsGated(slothlet) {
-	const pm = slothlet.handlers?.permissionManager;
-	return !!pm && pm.isEnabled() && pm.isReadGatingEnabled();
+	return readGatingOn(slothlet.handlers?.permissionManager);
 }
 
 /**
@@ -2292,6 +2292,7 @@ export function RootLayer(Base) {
 					GIVEN_VIEWS = methods.views.GIVEN_VIEWS;
 					protocolSymbols = methods.views.protocolSymbols;
 					readGateDecision = methods.read.gateDecision;
+					readGatingOn = methods.membrane.readGatingOn;
 					hasOwn = methods.has.own;
 					HOST_READER = methods.views.HOST_READER;
 					PINNED_CODE_MEMBERS = methods.views.PINNED_CODE_MEMBERS;
