@@ -208,6 +208,56 @@ export class OwnershipManager extends ComponentBase {
      */
     public pinLiveEntries(apiPath: string, wrapper: object, impl: any, resolve: Function, incoming?: string | null): void;
     /**
+     * The mode a module's content at a path is recorded with when no add's own decision reaches the record: the mode of
+     * the add that placed it (#524), else the instance's `replace`/`merge-replace`, else `merge`.
+     * @param {string} moduleID - The module.
+     * @param {string} apiPath - The path.
+     * @returns {string} The mode.
+     * @public
+     *
+     * @example
+     * ownership.recordingMode("plugins-core", "plugins.tools");
+     */
+    public recordingMode(moduleID: string, apiPath: string): string;
+    /**
+     * Record one member a module's own build holds that no api node stands for: a getter or setter, or a `null` (#2196).
+     * @param {string} moduleID - The module.
+     * @param {string} apiPath - The member's path.
+     * @param {PropertyDescriptor} descriptor - The member as the module wrote it.
+     * @param {object|null} [home=null] - The node of the module's own build that holds it.
+     * @returns {void}
+     * @public
+     *
+     * @example
+     * ownership.recordMember("plugins-core", "plugins.tools.total", Object.getOwnPropertyDescriptor(exported, "total"));
+     */
+    public recordMember(moduleID: string, apiPath: string, descriptor: PropertyDescriptor, home?: object | null): void;
+    /**
+     * The keys any module records directly below a path.
+     * @param {string} apiPath - The namespace's path.
+     * @returns {string[]} The keys.
+     * @public
+     *
+     * @example
+     * ownership.keysBelow("plugins.tools");
+     */
+    public keysBelow(apiPath: string): string[];
+    /**
+     * Drop a rebuilt module's entries at the members of a namespace its new build no longer has, with everything below
+     * them (#2196). A member written at runtime stays, so does another mount of the module, and nothing a `replace`
+     * of the module hid comes back.
+     * @param {string} moduleID - The rebuilt module.
+     * @param {string} apiPath - The namespace's path.
+     * @param {string[]} freshKeys - The members the new build has there.
+     * @param {string[]} previousKeys - The members the build before it had there: only one of these can be gone.
+     * @returns {void}
+     * @public
+     *
+     * @example
+     * ownership.dropMissing("plugins-core", "plugins.tools", Object.keys(fresh), Object.keys(previous));
+     */
+    public dropMissing(moduleID: string, apiPath: string, freshKeys: string[], previousKeys: string[]): void;
+    /**
      * Record what a module contributes at a path once its rebuild is applied (#2196): the node itself where the node stands
      * on it, its own value where another module's stands there, so a later remove finds this reload's code.
      * @param {string} moduleID - The reloaded module.
@@ -301,8 +351,8 @@ export class OwnershipManager extends ComponentBase {
      * @param {string} apiPath - The api path.
      * @param {{moduleID: string, value: *}} [incoming] - Content a rebuild of that module is about to place here, read in
      *   place of what its entry records.
-     * @returns {{moduleID: string, filePath: (string|null), node: (object|null), content: *, call: *, callFrom: (string|null), placed: Array<Object>}|null} The live
-     *   entry's module and file, the raw node it records (null for a plain value), its content, and the function that
+     * @returns {{moduleID: string, filePath: (string|null), kind: string, descriptor: (object|undefined), node: (object|null), content: *, call: *, callFrom: (string|null), placed: Array<Object>}|null} The live
+     *   entry's module and file, what it records (`node`, `value` or `accessor`, with its descriptor), the raw node it records (null for a plain value), its content, and the function that
      *   fills the slot (undefined when none does) with the module it comes from, and every entry in the order it was placed, which is the order the
      *   node lists its members in; null when nothing owns the path.
      * @public
@@ -317,6 +367,8 @@ export class OwnershipManager extends ComponentBase {
     }): {
         moduleID: string;
         filePath: (string | null);
+        kind: string;
+        descriptor: (object | undefined);
         node: (object | null);
         content: any;
         call: any;
@@ -440,6 +492,8 @@ export class OwnershipManager extends ComponentBase {
      * @param {string} options.moduleID - Module identifier
      * @param {string} options.apiPath - API path being registered
      * @param {*} options.value - The actual function/object being registered
+     * @param {PropertyDescriptor} [options.descriptor] - The member's descriptor, in place of `value`, for a getter,
+     *   a setter or a `null`.
      * @param {string} [options.source="core"] - Source of registration
      * @param {string} [options.collisionMode="error"] - Collision mode: skip, warn, error, merge, replace
      * @param {string} [options.filePath=null] - File path of the module source (for metadata tracking)
@@ -451,10 +505,11 @@ export class OwnershipManager extends ComponentBase {
      * @returns {Object|null} Registration entry or null if skipped
      * @public
      */
-    public register({ moduleID, apiPath, value, source, collisionMode, filePath, exportPath, memberExportPaths, claimPlacement }: {
+    public register({ moduleID, apiPath, value, descriptor, source, collisionMode, filePath, exportPath, memberExportPaths, claimPlacement }: {
         moduleID: string;
         apiPath: string;
         value: any;
+        descriptor?: PropertyDescriptor | undefined;
         source?: string | undefined;
         collisionMode?: string | undefined;
         filePath?: string | undefined;
@@ -656,6 +711,19 @@ export class OwnershipManager extends ComponentBase {
      * @public
      */
     public getCurrentOwner(apiPath: string): Object | null;
+    /**
+     * Whether a module's registration at a path is the one consumers are told about: its content stands there, or will
+     * once the add that is building it places it. A build registers before its mount places, so its entry has no placement
+     * number yet and is read as the one landing last.
+     * @param {string} apiPath - The api path.
+     * @param {string} moduleID - The registering module.
+     * @returns {boolean} True when the registration takes the path.
+     * @public
+     *
+     * @example
+     * if (ownership.takesPath("tools.run", "module-a")) announce();
+     */
+    public takesPath(apiPath: string, moduleID: string): boolean;
     /**
      * Get current value for API path
      * @param {string} apiPath - API path to check
