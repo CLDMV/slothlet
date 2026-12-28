@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T20:05:54-08:00 (1798430754)
+ *	@Last modified time: 2026-12-27T21:26:07-08:00 (1798435567)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -389,7 +389,6 @@ export class ApiCacheManager extends ComponentBase {
 			collisionContext: entry.endpoint === "." ? "initial" : "api",
 			cacheBust: stamp,
 			...(file ? { fileFilter: (fileName) => fileName === file.name } : {}),
-			// Synthetic / in-memory leaf (#117): re-build from the stored exports — there's no file
 			// Synthetic / in-memory leaf (#117): re-build from the stored exports — there's no file
 			// to re-read. buildAPI ignores `dir` when syntheticExports is set, and takes the
 			// intermediate key's name from the mount path, as the add did.
