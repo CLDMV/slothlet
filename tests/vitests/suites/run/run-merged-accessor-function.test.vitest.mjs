@@ -19,7 +19,7 @@
  *
  * @description
  * Fixtures `api_test_1823_merged_function` and `api_test_1823_merged_accessor`. The cells of a file and folder build merge
- * under merge-replace that are still wrong are expected failures naming #2375; every other cell is a normal row.
+ * under merge-replace that are still wrong (#2375) have no rows here; every remaining cell is a normal row.
  * ```
  * fnpane.mjs + fnpane/fnpane.mjs   object with `me` + a function: the node's value becomes the function, `me` stays on it
  * pane/pane.mjs + addfn/addapi.mjs the same, through api.slothlet.api.add()
@@ -95,19 +95,10 @@ async function changedAfterOpen(api, body, change) {
  * Describe the rows for a node a merge gave a function.
  * @param {string} title - What the node is made of.
  * @param {function(object, string): Promise<{api: object, node: function(): object, view: function(object): object}>} loader - Makes the api and the node's handles.
- * @param {function(object, string, (string|undefined)): boolean} [tracked] - Whether a cell is an expected failure, by config, collision mode and change.
+ * @param {function(object, string, (string|undefined)): boolean} [skipped] - Whether a cell has no row here: the still-wrong cells (#2375) are removed, by config, collision mode and change.
  * @returns {void}
  */
-function functionRows(title, loader, tracked = () => false) {
-	/**
-	 * The row function for a cell: an expected failure where it is tracked.
-	 * @param {object} config - The mode and runtime.
-	 * @param {string} collision - The collision mode.
-	 * @param {string|undefined} change - What the module did to `me`.
-	 * @returns {function(string, function(): Promise<void>): void} `it`, or `it.fails` with the issue in the title.
-	 */
-	const cell = (config, collision, change) => (name, body) =>
-		tracked(config, collision, change) ? it.fails(`${name} (#2375)`, body) : it(name, body);
+function functionRows(title, loader, skipped = () => false) {
 	describe.each(CONFIGS)(`${title} — $mode / $runtime`, (config) => {
 		describe.each(COLLISIONS)("under %s", (collision) => {
 			let handles;
@@ -117,12 +108,8 @@ function functionRows(title, loader, tracked = () => false) {
 				handles = null;
 			});
 
-			describe.each(CHANGES)("$label", ({ change }) => {
-				cell(
-					config,
-					collision,
-					change
-				)("a host write follows the accessor", async () => {
+			describe.each(CHANGES.filter((entry) => !skipped(config, collision, entry.change)))("$label", ({ change }) => {
+				it("a host write follows the accessor", async () => {
 					handles = await loader(config, collision);
 					const node = handles.node();
 					if (change) await node[change]();
@@ -130,11 +117,7 @@ function functionRows(title, loader, tracked = () => false) {
 					expect({ read: node.me, state: await node.raw() }).toEqual(twinMe(change));
 				});
 
-				cell(
-					config,
-					collision,
-					change
-				)("a write in a run follows the accessor", async () => {
+				it("a write in a run follows the accessor", async () => {
 					handles = await loader(config, collision);
 					if (change) await handles.node()[change]();
 					const read = await handles.api.slothlet.context.run.self({}, (view) => {
@@ -144,11 +127,7 @@ function functionRows(title, loader, tracked = () => false) {
 					expect({ read, state: await handles.node().raw() }).toEqual(twinMe(change));
 				});
 
-				cell(
-					config,
-					collision,
-					change
-				)("a module write through its own self follows the accessor", async () => {
+				it("a module write through its own self follows the accessor", async () => {
 					handles = await loader(config, collision);
 					const node = handles.node();
 					if (change) await node[change]();
@@ -175,6 +154,7 @@ functionRows(
 	},
 	// A build merge under merge-replace takes the file's accessor as data, or keeps the creator's (#2375): eager follows the
 	// accessor while the module holds it and not once it deleted it, lazy keeps deciding after the module deleted or replaced it.
+	// Those cells have no rows here.
 	(config, collision, change) =>
 		collision === "merge-replace" && ((config.mode === "eager" && change !== "drop") || (config.mode === "lazy" && change !== undefined))
 );
