@@ -342,16 +342,16 @@ inner[0]; // "a"
 
 ### Summary Table
 
-|                           | Eager Mode                                                  | Lazy Mode                                           |
-| ------------------------- | ----------------------------------------------------------- | --------------------------------------------------- |
-| **Before first access**   | Impl already loaded                                         | Proxy shell only (no impl)                          |
-| **Reload mechanism**      | `___setImpl(newImpl)` - member diff against the fresh value | `___resetLazy(newMaterializeFunc)` - reset to shell |
-| **Update visible**        | Immediately after `await reload()`                          | On next access to that namespace                    |
-| **Memory freed**          | Old impl replaced immediately                               | Old impl freed on reset                             |
-| **Root-level files**      | Eager path                                                  | Eager path (root files always eager)                |
-| **Subdirectory wrappers** | Eager path                                                  | Lazy reset path                                     |
-| **Proxy reference**       | Preserved                                                   | Preserved, once the folder has loaded again         |
-| **Runtime writes**        | Kept                                                        | Kept (written back when the node loads again)       |
+|                           | Eager Mode                                                  | Lazy Mode                                                               |
+| ------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------- |
+| **Before first access**   | Impl already loaded                                         | Proxy shell only (no impl)                                              |
+| **Reload mechanism**      | `___setImpl(newImpl)` - member diff against the fresh value | `___resetLazy(newMaterializeFunc)` - reset to shell                     |
+| **Update visible**        | Immediately after `await reload()`                          | On next access to that namespace                                        |
+| **Memory freed**          | Old impl replaced immediately                               | Old impl released on reset, a held member's once the next load keeps it |
+| **Root-level files**      | Eager path                                                  | Eager path (root files always eager)                                    |
+| **Subdirectory wrappers** | Eager path                                                  | Lazy reset path                                                         |
+| **Proxy reference**       | Preserved                                                   | Preserved, once the folder has loaded again                             |
+| **Runtime writes**        | Kept                                                        | Kept (written back when the node loads again)                           |
 
 ---
 
