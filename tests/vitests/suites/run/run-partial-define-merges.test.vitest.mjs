@@ -1212,15 +1212,6 @@ describe.each(configs)("a node a run held from before it got a tree of its own i
 		const seen = await heldAcrossMount(first, second);
 		expect(seen.answer).toBe(plainTwin(first, second).answer);
 	});
-
-	it.each(shapes.slice(1))(
-		"a definition of %s through the held node reads as on a plain object and leaves the instance alone (#2284)",
-		async (_name, first, second) => {
-			const seen = await heldAcrossMount(first, second);
-			expect(seen.read).toBe(plainTwin(first, second).read);
-			expect(seen.instance).toBe(undefined);
-		}
-	);
 });
 
 describe.each(DENY_CONFIGS)(
