@@ -26,6 +26,7 @@ import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import {
+	isCarryLayer,
 	isCompositionLayer,
 	layerForwards,
 	layerHeldKeys,
@@ -4242,13 +4243,21 @@ export function TrapsLayer(Base) {
 					// So does a node of a run's own tree over a value that holds the member fixed; a function's own `prototype` has
 					// its own rule (see fixPrototypeFirst).
 					const treeFixed = inRunTree(wrapper) && prop !== "prototype" && !runTreeHides(wrapper, prop) ? fixedValueOf(wrapper, prop) : null;
-					const liveHeld = treeFixed ?? (wrapper.____slothletInternal.deferChildAdopt === true ? wrapper.____slothletInternal.impl : null);
+					// A node a merge-replace carries the host's members on (#1732) holds them in its layer, which
+					// pins a member the value holds non-configurable on its own shell; the node's shell holds it
+					// so too, as the wrap-on-set live view's object does.
+					const liveHeld =
+						treeFixed ??
+						(wrapper.____slothletInternal.deferChildAdopt === true || isCarryLayer(wrapper.____slothletInternal.impl)
+							? wrapper.____slothletInternal.impl
+							: null);
 					if (
 						liveHeld !== null &&
 						liveHeld !== undefined &&
-						(typeof liveHeld === "object" || treeFixed !== null) &&
-						!Arrays.isArray(liveHeld) &&
-						(!util.types.isProxy(liveHeld) || treeFixed !== null) &&
+						(isCompositionLayer(liveHeld) ||
+							((typeof liveHeld === "object" || treeFixed !== null) &&
+								!Arrays.isArray(liveHeld) &&
+								(!util.types.isProxy(liveHeld) || treeFixed !== null))) &&
 						!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
 						(treeFixed !== null || !inRunTree(wrapper)) &&
 						Reflect.isExtensible(target)
@@ -4745,7 +4754,12 @@ export function TrapsLayer(Base) {
 					// or defined through the node included (they land on it): it is listed first, as the instance lists itself
 					// (#971). The wrapper holds no member of its own there but what was written through the node.
 					const instanceFirst = definesOnInstance(wrapper) || liveView;
-					if (!instanceFirst) addWrapperKeys();
+					// A node a merge-replace carries the host's members on (#1732) holds them in a layer: the
+					// wrapper holds their caches, and the order a reader made them in is the readers', not
+					// the members'. The layer's order is the listing's, as the twin's is, and what the wrapper
+					// holds beside the layer's members follows, in the order it was made.
+					const carriedLayer = isCarryLayer(wrapper.____slothletInternal.impl);
+					if (!instanceFirst && !carriedLayer) addWrapperKeys();
 
 					// Add impl keys
 					const implKeys =
@@ -4765,7 +4779,7 @@ export function TrapsLayer(Base) {
 							SetMethods.add(keys, key);
 						}
 					}
-					if (instanceFirst) addWrapperKeys();
+					if (instanceFirst || carriedLayer) addWrapperKeys();
 					if (target !== wrapper || liveView) addTargetKeys();
 
 					// Withhold keys whose terminal value this caller may not read, so enumeration cannot
@@ -4790,7 +4804,16 @@ export function TrapsLayer(Base) {
 					// is the loaded node's, and the members are the scan's until the folder loads.
 					if (uw_listsAsFunction && (SetMethods.has(keys, "length") || SetMethods.has(keys, "name") || SetMethods.has(keys, "prototype"))) {
 						const uw_impl = wrapper.____slothletInternal.impl;
-						const uw_kind = typeof uw_impl === "function" && !isModuleProxy(uw_impl) ? functionKind(uw_impl) : "plain";
+						// A layer (a composed function default, or the layer a merge-replace carries the host's
+						// members in, #1732) stands for the function under it: the kind is that function's, so
+						// the listing keeps the engine's order for it, as the twin's is.
+						const uw_kindFn =
+							typeof uw_impl === "function" && !isModuleProxy(uw_impl)
+								? isCompositionLayer(uw_impl)
+									? layerUnderlying(uw_impl)
+									: uw_impl
+								: null;
+						const uw_kind = uw_kindFn !== null ? functionKind(uw_kindFn) : "plain";
 						const { order: uw_kindOrder, keys: uw_known } = FUNCTION_KIND_ORDERS.get(uw_kind);
 						const uw_ordered = [];
 						for (let ofIndex = 0; ofIndex < uw_kindOrder.length; ofIndex++) {
@@ -5578,11 +5601,12 @@ export function TrapsLayer(Base) {
 					if (!isInternal && inRunTree(wrapper) && !MapMethods.has(FRAMEWORK_WRITES, wrapper) && runTreeFixedRefused(wrapper, prop))
 						return false;
 					// A node of a run's tree removes a member of the live value or the function it fronts from itself alone: the value
-					// is the module's, which the instance's tree fronts too (see runTreeHides). A layer hides its own.
+					// is the module's, which the instance's tree fronts too (see runTreeHides). A layer hides its own, except the layer
+					// a merge-replace carries the host's members in: the run's tree and the instance's hold the one.
 					if (
 						!isInternal &&
 						inRunTree(wrapper) &&
-						(frontsLiveValue(wrapper) || (typeof backing === "function" && !isCompositionLayer(backing))) &&
+						(frontsLiveValue(wrapper) || isCarryLayer(backing) || (typeof backing === "function" && !isCompositionLayer(backing))) &&
 						hasOwn(backing, prop)
 					) {
 						SetMethods.add((wrapper.____slothletInternal.runHiddenKeys ??= new Set()), prop);
@@ -6295,6 +6319,10 @@ export function TrapsLayer(Base) {
 								liveImpl !== undefined &&
 								(typeof liveImpl === "object" || typeof liveImpl === "function") &&
 								!Arrays.isArray(liveImpl) &&
+								// A composition layer the node's impl is (a composed function default's, or the carry
+								// layer a merge-replace laid, #1732) is a proxy, but it is the value the definition
+								// stands for: its own defineProperty trap decides, holding or refusing the member as
+								// the value's own would. A module's own Proxy is answered by its route above.
 								(!util.types.isProxy(liveImpl) || isCompositionLayer(liveImpl)) &&
 								!(EventEmitter && inherits(liveImpl, EventEmitter))
 							) {

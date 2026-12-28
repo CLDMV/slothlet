@@ -592,12 +592,40 @@ export class OwnershipManager extends ComponentBase {
 		for (let ofIndex = 0, ofList = MapMethods.get(this.pathToModule, apiPath) ?? []; ofIndex < ofList.length; ofIndex++) {
 			const entry = ofList[ofIndex];
 			if (resolve(entry.value) === wrapper) {
-				entry.value = impl;
-				// The recorded value is the impl the wrapper held, so the Proxy mark follows it (#1627), as it follows
-				// every value overwrite in register() and restoreEntry().
-				entry.frontsUserProxy = impl !== null && typeof impl === "object" && frontsUserProxy(impl);
+				this.#setEntryValue(entry, impl);
 			}
 		}
+	}
+
+	/**
+	 * Record a module's rebuilt function in its entry at a path where another module's function holds the
+	 * node, so a later remove restores what the module supplies now.
+	 * @param {string} apiPath - API path of the node.
+	 * @param {string} moduleID - Module that rebuilt its function.
+	 * @param {Function} impl - The rebuilt function.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.refreshValue("tree.tool", "F", rebuilt);
+	 */
+	refreshValue(apiPath, moduleID, impl) {
+		const stack = MapMethods.get(this.pathToModule, apiPath) ?? [];
+		const entry = ArrayMethods.find(stack, (candidate) => candidate.moduleID === moduleID);
+		if (entry) this.#setEntryValue(entry, impl);
+	}
+
+	/**
+	 * Put a new value in an entry. The Proxy mark follows it (#1627), as it follows every value overwrite in
+	 * register() and restoreEntry().
+	 * @param {object} entry - The entry.
+	 * @param {*} impl - The value.
+	 * @returns {void}
+	 * @private
+	 */
+	#setEntryValue(entry, impl) {
+		entry.value = impl;
+		entry.frontsUserProxy = impl !== null && typeof impl === "object" && frontsUserProxy(impl);
 	}
 
 	/**
@@ -1351,6 +1379,28 @@ export class OwnershipManager extends ComponentBase {
 		if (!stack || stack.length === 0) return null;
 		// No current entry when every entry is off the api under a cross-module replace (shadowSubtree()).
 		return this.#currentEntry(stack) ?? null;
+	}
+
+	/**
+	 * Whether a module supplies the value live at a path. A path nothing is recorded at is any module's.
+	 * A later add can own the path without its function taking the slot, so the module whose previous
+	 * build made the function standing there supplies it too.
+	 * @param {string} apiPath - API path to check.
+	 * @param {string} moduleID - Module asked about.
+	 * @param {*} [standing] - The impl live at the path.
+	 * @param {*} [previous] - That module's previous build at the path, when the caller holds it.
+	 * @returns {boolean} True when the path's current entry is that module's, there is none, or the
+	 *   function standing is the one its previous build made.
+	 * @public
+	 *
+	 * @example
+	 * ownership.suppliesValue("tree.tool", "F"); // true once F's function took the slot
+	 */
+	suppliesValue(apiPath, moduleID, standing, previous) {
+		const owner = this.getCurrentOwner(apiPath);
+		if (owner === null || owner.moduleID === moduleID) return true;
+		const built = layerUnderlying(resolveWrapper(previous)?.____slothletInternal.impl ?? previous);
+		return typeof built === "function" && layerUnderlying(standing) === built;
 	}
 
 	/**
