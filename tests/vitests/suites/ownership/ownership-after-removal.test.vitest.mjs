@@ -209,6 +209,44 @@ describe.each([["eager"], ["lazy"]])("what a path holds after a removal (%s)", (
 		expect([typeof y, y?.r]).toEqual(["object", 1]);
 	});
 
+	describe.each([
+		["a getter", "get g() { return 'g'; }"],
+		["a setter only", "set g(value) {}"],
+		["a getter and setter", "get g() { return 'g'; }, set g(value) {}"]
+	])("%s deleted from a mount two modules share", (_form, accessor) => {
+		it.each([
+			["the shared path", "h.box"],
+			["the added module's id", "B"],
+			["the base", "."]
+		])("stays gone through three reloads of %s", async (_label, target) => {
+			write("base/h/box.mjs", `export default { v: 1, ${accessor} };\n`);
+			write("B/box.mjs", "export default { b: 2 };\n");
+			api = await boot();
+			await add("h", "B", "B");
+			await api.h.box;
+			delete api.h.box.g;
+			for (let count = 0; count < 3; count++) {
+				await api.slothlet.api.reload(target);
+				await api.h.box;
+				expect(Object.keys(api.h.box).sort()).toEqual(["b", "v"]);
+			}
+		});
+	});
+
+	it("keeps the getter code defined over the file's one through two reloads", async () => {
+		write("base/h/box.mjs", 'export default { get g() { return "file"; } };\n');
+		write("B/box.mjs", "export default { b: 2 };\n");
+		api = await boot();
+		await add("h", "B", "B");
+		await api.h.box;
+		Object.defineProperty(api.h.box, "g", { get: () => "code", enumerable: true, configurable: true });
+		for (let count = 0; count < 2; count++) {
+			await api.slothlet.api.reload("h.box");
+			await api.h.box;
+			expect(api.h.box.g).toBe("code");
+		}
+	});
+
 	it("leaves the function when the path it shares with a merge-replace namespace is removed", async () => {
 		write("pb/x.mjs", 'export const x = () => "b-x";\n');
 		write("pa/extra.mjs", 'export const extra = () => "a-extra";\n');

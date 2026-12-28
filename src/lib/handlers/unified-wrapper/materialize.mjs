@@ -3228,6 +3228,9 @@ export function MaterializeLayer(Base) {
 					if (typeof descriptor.get === "function" || typeof descriptor.set === "function") {
 						SetMethods.add(observedKeys, key);
 						recordMember(this, key, descriptor);
+						// Noted as the build put it, so a rebuild of another module does not take it for a runtime write (#1427).
+						const built = originalAccessor(descriptor);
+						this.___noteBuiltMember(key, built.get ?? built.set);
 						// A member the other side of a collision won (`collisionMergedKeys`) keeps its place, as a data
 						// member does below; the getter is left unadopted (#585 review).
 						if (
@@ -3719,10 +3722,12 @@ export function MaterializeLayer(Base) {
 							// What stands here as the file built it is not a write: a member deleted at runtime that another module's
 							// rebuild of this node has just put back keeps its note, so it is taken off again (#1427).
 							const standing = Reflect.getOwnPropertyDescriptor(this, key);
+							const half = standing !== undefined && !("value" in standing) ? originalAccessor(standing) : null;
+							const asBuilt = standing !== undefined && this.___builtMember(key, half ? (half.get ?? half.set) : standing.value);
 							if (
 								runtimeBuilt != null &&
 								MapMethods.has(runtimeBuilt, key) &&
-								!(standing !== undefined && "value" in standing && this.___builtMember(key, standing.value)) &&
+								!asBuilt &&
 								!(
 									freshImpl !== null &&
 									(typeof freshImpl === "object" || typeof freshImpl === "function") &&
