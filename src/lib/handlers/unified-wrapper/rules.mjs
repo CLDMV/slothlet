@@ -1650,6 +1650,12 @@ function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = r
 		resolved.identity = identity;
 	}
 	if (identity?.currentWrapper) return null;
+	// Code using a view outside any flow was told at the view's entry (#2565): from here the frames read no longer reach it.
+	const named = contextManager.tryGetContext?.(slothlet.instanceID)?.[trustedRootOwn.TOLD_CALLER];
+	if (named !== undefined) {
+		if (held) held.ceiling = named.ceiling;
+		return named.wrapper;
+	}
 	// Code no waiting call accounts for is told by its frames where the host's own code called it (#1524).
 	if (identity?.unresolved && !(identity.unaccounted && (unaccounted || calledByHost(slothlet.instanceID)))) return null;
 	// The host's own code started it, told by the scripts on the stack alone: no frame is converted for a file placed already.

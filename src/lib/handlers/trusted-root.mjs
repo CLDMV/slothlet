@@ -92,6 +92,16 @@ const TRUSTED_ROOT = Symbol("slothlet.trustedRoot");
 const HOST_PIN = Symbol("slothlet.hostPin");
 
 /**
+ * The module's code a view was entered by while no call ran, as `{ wrapper, ceiling }` on the store of the view's run
+ * (#2565). The gates that tell by its frames who makes a call no call names take it from here (see `hostRunDefiner`):
+ * further in than the view's entry, the frames read no longer reach that code. Non-enumerable, as {@link TRUSTED_ROOT}
+ * is, so a module's call made from the store never carries it.
+ * @type {symbol}
+ * @private
+ */
+const TOLD_CALLER = Symbol("slothlet.toldCaller");
+
+/**
  * Marker on a `run()` / `scope()` store the live runtime has put back among the instances while work the run left
  * behind runs after the run has returned. Such work keeps the run's context, never the run's standing: who runs it is
  * decided as for code running in the instance's own store, so a store marked {@link TRUSTED_ROOT} that carries this
@@ -900,6 +910,9 @@ export function internals(consumer) {
 		},
 		get TRUSTED_ROOT() {
 			return TRUSTED_ROOT;
+		},
+		get TOLD_CALLER() {
+			return TOLD_CALLER;
 		},
 		get REOPENED_FLOW() {
 			return REOPENED_FLOW;
