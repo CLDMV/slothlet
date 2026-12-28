@@ -259,6 +259,16 @@ const CHECKED_ACCESSOR_GETS = new WeakMap();
 const CHECKED_ACCESSOR_SETS = new WeakMap();
 
 /**
+ * The half the node itself holds, for each checking half a description hands out (see {@link CHECKED_ACCESSOR_GETS}):
+ * machinery of slothlet's own that runs a half a description holds — a write a run view's set trap routes to an
+ * accessor's own setter, a read its get trap routes to an accessor's own getter — runs the node's own half, never the
+ * checking one, which decides for a reader who takes a half from a description and runs it as their own access (#1470).
+ * @type {WeakMap<Function, Function>}
+ * @private
+ */
+const CHECKED_TO_ADOPTED = new WeakMap();
+
+/**
  * The half of a member accessor a node's description hands out, which decides at its call (#1470): the getter's
  * answer is the member read, held to the member's read rule for whoever ran the half, and the setter holds whoever
  * runs it to the member's write rule before it runs — the same decisions the read and the assignment through the node
@@ -297,7 +307,24 @@ function checkedAccessorHalf(wrapper, adopted, kind, prop) {
 					return Reflect.apply(adopted, this, [value]);
 				};
 	MapMethods.set(byProp, prop, checked);
+	WeakMapMethods.set(CHECKED_TO_ADOPTED, checked, adopted);
 	return checked;
+}
+
+/**
+ * The half the node itself holds, for a half a description of its accessor holds out (see {@link CHECKED_TO_ADOPTED}):
+ * a checking half answers the adopted half it checks, any other half as it is. Machinery of slothlet's own that runs a
+ * half a description holds asks here first, so an access the node routes itself never runs a half that decides for a
+ * reader (#1470) — the read or write it is part of is already the node's own decision.
+ * @param {Function} half - The half a description holds.
+ * @returns {Function} The half the node holds.
+ * @private
+ *
+ * @example
+ * runSetter(ownAccessorHalf(held.set), view, payload);
+ */
+function ownAccessorHalf(half) {
+	return (typeof half === "function" ? WeakMapMethods.get(CHECKED_TO_ADOPTED, half) : undefined) ?? half;
 }
 
 /**
@@ -1033,6 +1060,7 @@ export function MaterializeLayer(Base) {
 					defineAdoptedAccessor,
 					adoptAccessor,
 					checkedAccessorHalves,
+					ownAccessorHalf,
 					adoptArrayIntegrity,
 					syncArrayIntegrity,
 					checkpointLoaded
