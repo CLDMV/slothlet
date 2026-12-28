@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T08:11:30+00:00 (1798445490)
+ *	@Last modified time: 2026-12-28T10:36:48+00:00 (1798454208)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -346,10 +346,10 @@ let reservedKeysOwn,
 	registerProxy,
 	adoptAccessor,
 	checkedAccessorHalves,
-	checkedAccessorHalf,
 	ownHalf,
 	isCheckedHalf,
 	unviewedHalf,
+	shellHalf,
 	frameworkWrite,
 	givenAsIs,
 	givenViewOn,
@@ -1094,7 +1094,8 @@ function describeImplMember(wrapper, descriptor) {
 /**
  * Write a member of the module's object a node fronts, as the same assignment to the object does (#746). Only the
  * object's own members are touched: a new key becomes an ordinary member of it, and a setter the module has put there
- * since the node was built runs on the object as the module the node belongs to, never as the writer (#597).
+ * since the node was built runs on the object as the module the node belongs to, never as the writer (#597); a
+ * checking half one of the node's descriptions handed out decides at its call for whoever runs the write (#1470).
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
  * @param {object} object - The module's object (see {@link moduleObjectOf}).
  * @param {PropertyKey} prop - The member's key.
@@ -1113,7 +1114,9 @@ function writeModuleObject(wrapper, object, prop, value) {
 	}
 	if ("value" in held) return held.writable === true && Reflect.defineProperty(object, prop, { __proto__: null, value });
 	if (typeof held.set !== "function") return false;
-	wrapper.___runAccessor(held.set, object, [value]);
+	// A checking half decides at its call for whoever runs the write (#1470), as a write the node routes
+	// runs it; the module's own half runs as the module's (#597).
+	isCheckedHalf(held.set) ? Reflect.apply(held.set, object, [value]) : wrapper.___runAccessor(held.set, object, [value]);
 	return true;
 }
 
@@ -1946,10 +1949,10 @@ export function TrapsLayer(Base) {
 					registerProxy = methods.values.registerProxy;
 					adoptAccessor = methods.materialize.adoptAccessor;
 					checkedAccessorHalves = methods.materialize.checkedAccessorHalves;
-					checkedAccessorHalf = methods.materialize.checkedAccessorHalf;
 					ownHalf = methods.nodes.ownHalf;
 					isCheckedHalf = methods.materialize.isCheckedHalf;
 					unviewedHalf = methods.materialize.unviewedHalf;
+					shellHalf = methods.materialize.shellHalf;
 					frameworkWrite = methods.framework.write;
 					givenAsIs = methods.given.asIs;
 					givenViewOn = methods.given.viewOn;
@@ -5861,15 +5864,10 @@ export function TrapsLayer(Base) {
 								// reader after it (#1470). The half is built around the one the node holds, which a checking half of
 								// this node's member stands for; a half of another node or member runs inside it as it holds. With
 								// the permission system off the member is held as the node holds it, as closing it does.
-								const shellHalf = (half, kind) => {
-									const bare = unviewedHalf(wrapper, key, half);
-									if (!(wrapper.____slothlet.handlers?.permissionManager?.isEnabled() ?? false)) return bare;
-									return checkedAccessorHalf(wrapper, bare, kind, key, null);
-								};
 								Reflect.defineProperty(target, key, {
 									__proto__: null,
-									get: typeof descriptor.get === "function" ? shellHalf(descriptor.get, "get") : descriptor.get,
-									set: typeof descriptor.set === "function" ? shellHalf(descriptor.set, "set") : descriptor.set,
+									get: typeof descriptor.get === "function" ? shellHalf(wrapper, descriptor.get, "get", key) : descriptor.get,
+									set: typeof descriptor.set === "function" ? shellHalf(wrapper, descriptor.set, "set", key) : descriptor.set,
 									enumerable: descriptor.enumerable,
 									configurable: true
 								});

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T08:11:30+00:00 (1798445490)
+ *	@Last modified time: 2026-12-28T10:36:48+00:00 (1798454208)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -407,8 +407,33 @@ function unviewedHalf(wrapper, prop, half) {
 }
 
 /**
+ * The half a closed shell takes for a member's accessor (#1470): the half the node holds, behind the one the
+ * description or view that hands it out keeps, taken as one with no taker — the shell's half decides for whoever
+ * runs it, as the node's own closing hands one out, so a half the closer kept decides for the closer no longer. A
+ * half the node does not hold as its own yet is adopted first (see {@link adoptAccessor}), so a module's raw half
+ * runs as the module's, then checked (see {@link checkedAccessorHalf}), so it decides for whoever runs it. With the
+ * permission system off, and where no wrapper stands for the node, the half is held as it stands, its view off.
+ * @param {object|null} wrapper - The node's wrapper, or null when the shell copies a value no wrapper stands for.
+ * @param {Function} half - The half as the description or view holds it, maybe still in its view.
+ * @param {"get"|"set"} kind - Which half it is.
+ * @param {string|symbol} prop - The member's key.
+ * @returns {Function} The half the shell takes.
+ * @private
+ *
+ * @example
+ * given.get = shellHalf(wrapper, described.get, "get", key);
+ */
+function shellHalf(wrapper, half, kind, prop) {
+	const bare = unviewedHalf(wrapper, prop, half);
+	if (!(wrapper?.____slothlet.handlers?.permissionManager?.isEnabled() ?? false)) return bare;
+	return checkedAccessorHalf(wrapper, adoptAccessor(wrapper, { [kind]: bare })[kind], kind, prop, null);
+}
+
+/**
  * Whether a half is a checking half one of the node's descriptions handed out (see {@link CHECKED_HALF_RECORDS}),
- * which a definition naming it for another node or member keeps, and which runs as whoever runs it (#1470).
+ * which a definition naming it for another node or member keeps, and which runs as whoever runs it (#1470). A half
+ * in its `self` view is taken out of the view first, as {@link ownHalf} in nodes does — the view is where a module's
+ * half is handed out, and the record is keyed by the bare half.
  * @param {Function} half - The half.
  * @returns {boolean} Whether it is a checking half.
  * @private
@@ -417,7 +442,7 @@ function unviewedHalf(wrapper, prop, half) {
  * isCheckedHalf(held.set);
  */
 function isCheckedHalf(half) {
-	return typeof half === "function" && WeakMapMethods.has(CHECKED_HALF_RECORDS, half);
+	return typeof half === "function" && WeakMapMethods.has(CHECKED_HALF_RECORDS, unwrapSelfView(half));
 }
 
 /**
@@ -1166,6 +1191,7 @@ export function MaterializeLayer(Base) {
 					isCheckedHalf,
 					nodeOriginalHalf,
 					unviewedHalf,
+					shellHalf,
 					adoptArrayIntegrity,
 					syncArrayIntegrity,
 					checkpointLoaded

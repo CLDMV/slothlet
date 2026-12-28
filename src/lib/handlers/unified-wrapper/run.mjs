@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T08:39:33+00:00 (1798447173)
+ *	@Last modified time: 2026-12-28T10:36:48+00:00 (1798454208)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -156,11 +156,10 @@ let trustedRootOwn,
 	holdsDataKind,
 	assertOwnedWrite,
 	assertOwnedWriteAt,
-	nodeOriginalHalf,
 	isCheckedHalf,
 	unviewedHalf,
 	ownHalf,
-	checkedAccessorHalf,
+	shellHalf,
 	checkedAccessorHalves,
 	refuseFixedAccessorDefinition,
 	enforceCallAtPath,
@@ -5380,23 +5379,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		};
 		let syncing = false;
 		/**
-		 * The half a closed shell takes for a member whose descriptor it copies: the half the node holds, behind the one
-		 * the description that handed it out kept, taken as one with no taker — the shell's half decides for whoever runs
-		 * it, as the node's own closing hands one out (see sealShell), so a half the closer kept decides for the closer
-		 * no longer (#1470).
-		 * @param {Function} half - The half the descriptor holds.
-		 * @param {string} kind - `"get"` or `"set"`.
-		 * @param {string|symbol} key - The member's key.
-		 * @returns {Function} The half the shell takes.
-		 */
-		const closedShellHalf = (half, kind, key) => {
-			const bare = unwrapSelfView(half);
-			if (!(slothlet.handlers?.permissionManager?.isEnabled() ?? false)) return bare;
-			const wrapper = real === undefined || real === null ? null : nodeWrapperOf(real);
-			if (wrapper === null) return bare;
-			return checkedAccessorHalf(wrapper, nodeOriginalHalf(wrapper, key, bare) ?? bare, kind, key, null);
-		};
-		/**
 		 * Give this view what the view that closed the node holds (see closedAt): its members, prototype and closing.
 		 * @param {object|Function} other - The view that closed the node.
 		 * @returns {void}
@@ -5412,8 +5394,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					const described = Reflect.getOwnPropertyDescriptor(other, keys[index]);
 					if (described === undefined) continue;
 					const given = { __proto__: null, ...described };
-					if (typeof given.get === "function") given.get = closedShellHalf(given.get, "get", keys[index]);
-					if (typeof given.set === "function") given.set = closedShellHalf(given.set, "set", keys[index]);
+					if (typeof given.get === "function") given.get = shellHalf(nodeWrapperOf(real), given.get, "get", keys[index]);
+					if (typeof given.set === "function") given.set = shellHalf(nodeWrapperOf(real), given.set, "set", keys[index]);
 					Reflect.defineProperty(shell, keys[index], given);
 				}
 				if (Reflect.isExtensible(shell)) Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(other));
@@ -5440,8 +5422,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (described === undefined) continue;
 					const given = { __proto__: null, ...described };
 					if ("value" in given) given.value = forkedHandOut(keys[index], given.value);
-					if (typeof given.get === "function") given.get = closedShellHalf(given.get, "get", keys[index]);
-					if (typeof given.set === "function") given.set = closedShellHalf(given.set, "set", keys[index]);
+					if (typeof given.get === "function") given.get = shellHalf(nodeWrapperOf(real), given.get, "get", keys[index]);
+					if (typeof given.set === "function") given.set = shellHalf(nodeWrapperOf(real), given.set, "set", keys[index]);
 					Reflect.defineProperty(shell, keys[index], given);
 				}
 				if (Reflect.isExtensible(shell)) {
@@ -5562,6 +5544,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				for (let index = 0; index < keys.length; index++) {
 					const held = memberForShell(keys[index]);
 					if (held !== undefined) {
+						// The content's own half runs as the module's and decides for whoever runs it, as a closing hands one
+						// out (see shellHalf) — not as the reader (#1470).
+						if (typeof held.get === "function") held.get = shellHalf(nodeWrapperOf(real), held.get, "get", keys[index]);
+						if (typeof held.set === "function") held.set = shellHalf(nodeWrapperOf(real), held.set, "set", keys[index]);
 						Reflect.defineProperty(shell, keys[index], held);
 						continue;
 					}
@@ -5570,7 +5556,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// does not (#1166).
 					if (!runHeld(keys[index]) && (keys[index] === INSPECT_KEY || isFrameworkReservedKey(keys[index]))) continue;
 					const described = Reflect.getOwnPropertyDescriptor(view, keys[index]);
-					if (described !== undefined) Reflect.defineProperty(shell, keys[index], described);
+					if (described === undefined) continue;
+					if (typeof described.get === "function") described.get = shellHalf(nodeWrapperOf(real), described.get, "get", keys[index]);
+					if (typeof described.set === "function") described.set = shellHalf(nodeWrapperOf(real), described.set, "set", keys[index]);
+					Reflect.defineProperty(shell, keys[index], described);
 				}
 				Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
 			} finally {
@@ -6551,10 +6540,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				!("value" in descriptor) &&
 				!("writable" in descriptor)
 			) {
+				// The kept half runs as the module's and decides for whoever runs it, as the node's own closing hands
+				// one out (see shellHalf) — not as the reader (#1470).
 				Reflect.defineProperty(shell, prop, {
 					__proto__: null,
-					get: before.get,
-					set: before.set,
+					get: typeof before.get === "function" ? shellHalf(nodeWrapperOf(real), before.get, "get", prop) : before.get,
+					set: typeof before.set === "function" ? shellHalf(nodeWrapperOf(real), before.set, "set", prop) : before.set,
 					enumerable,
 					configurable: false
 				});
@@ -8008,6 +7999,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								(descriptor.configurable === false ||
 									(delegatedRunSink === null && !("configurable" in descriptor) && before !== undefined && before.configurable === false));
 							const made = change("define", prop, descriptor);
+							// A fixing definition that names no half takes the one the view showed, and the record keeps the half the
+							// shared function builds for it (see shellHalf): a member the run fixes names one function for everyone,
+							// so the fixer's take decides for no reader of it (#1470).
+							if (made && fixing && before !== undefined && !("value" in before) && !("get" in descriptor) && !("set" in descriptor)) {
+								const layer = own(prop);
+								const recorded = layer === undefined ? undefined : layer.descriptor;
+								if (recorded !== undefined && recorded !== null && !("value" in recorded) && recorded.configurable === false) {
+									if (typeof recorded.get === "function") recorded.get = shellHalf(nodeWrapperOf(real), recorded.get, "get", prop);
+									if (typeof recorded.set === "function") recorded.set = shellHalf(nodeWrapperOf(real), recorded.set, "set", prop);
+								}
+							}
 							// A definition that fixes the member (`configurable: false`) is on the shell too, the target the proxy's
 							// invariants are checked against: the view reports a fixed member only when its target holds it (#936).
 							if (made && fixing) fixOnShell(prop, descriptor, before, delegatedRunSink !== null);
@@ -8256,8 +8258,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									// syncShell takes it: every later reader of the closed node reads this view, so a half the
 									// closer kept would decide for the closer still (#1470).
 									const given = held ?? { __proto__: null, ...described, configurable: true };
-									if (typeof given.get === "function") given.get = closedShellHalf(given.get, "get", keys[index]);
-									if (typeof given.set === "function") given.set = closedShellHalf(given.set, "set", keys[index]);
+									if (typeof given.get === "function") given.get = shellHalf(nodeWrapperOf(real), given.get, "get", keys[index]);
+									if (typeof given.set === "function") given.set = shellHalf(nodeWrapperOf(real), given.set, "set", keys[index]);
 									Reflect.defineProperty(shell, keys[index], shellHeld(keys[index], given));
 								}
 							}
@@ -9373,11 +9375,10 @@ export function RunLayer(Base) {
 					resolveWrapper = methods.uw.resolveWrapper;
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					viewAccessor = methods.nodes.viewAccessor;
-					nodeOriginalHalf = methods.materialize.nodeOriginalHalf;
 					isCheckedHalf = methods.materialize.isCheckedHalf;
 					ownHalf = methods.nodes.ownHalf;
-					checkedAccessorHalf = methods.materialize.checkedAccessorHalf;
 					unviewedHalf = methods.materialize.unviewedHalf;
+					shellHalf = methods.materialize.shellHalf;
 					checkedAccessorHalves = methods.materialize.checkedAccessorHalves;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					behindMemberView = methods.views.behindMemberView;

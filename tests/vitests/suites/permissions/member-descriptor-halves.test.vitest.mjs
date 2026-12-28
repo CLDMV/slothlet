@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T09:06:30+00:00 (1798447590)
+ *	@Last modified time: 2026-12-28T10:36:48+00:00 (1798454208)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -283,6 +283,25 @@ describe.each(getMatrixConfigs({}))(
 			expect(await who("user")).toBe("7 7 DENIED desc 7 7 DENIED");
 		});
 
+		it("a node the host closed before a full run hands its half out as the member reads", async () => {
+			for (const closeIt of [Object.seal, Object.freeze, Object.preventExtensions]) {
+				await api?.shutdown();
+				await build();
+				closeIt(api.shop);
+				await api.slothlet.context.scope({
+					context: {},
+					isolation: "full",
+					fn: async () => {
+						expect(rd("shop", "total")).toBe("7");
+						expect(dg("shop", "total")).toBe("7");
+						expect(await api.other.call("dg", "shop", "total")).toBe("7");
+						expect(await api.user.call("rd", "shop", "total")).toBe("DENIED");
+						expect(await api.user.call("dg", "shop", "total")).toBe("DENIED");
+					}
+				});
+			}
+		});
+
 		it("a member a closer is denied later answers whoever runs it, the closer refused", async () => {
 			await build();
 			Object.defineProperty(api.user, "f", { get: () => 1, enumerable: true, configurable: true });
@@ -354,6 +373,58 @@ describe.each(getMatrixConfigs({}))(
 			Object.defineProperty(holder, "cp", { get: copied.get, set() {}, enumerable: true, configurable: true });
 			api.obj.m = holder;
 			expect(await who("obj.m")).toBe("7 7 DENIED desc 7 7 DENIED");
+		});
+
+		it("a mixed accessor a module makes on a plain object at a node's member runs its copy for whoever runs it", async () => {
+			await build(denyHolder("obj"));
+			expect(await api.other.mixedM()).toBe("stored");
+			expect(await who("obj.m")).toBe("7 7 DENIED desc 7 7 DENIED");
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: async () => expect(await who("obj.m")).toBe("7 7 DENIED desc 7 7 DENIED")
+			});
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "partial",
+				fn: async () => expect(await who("obj.m")).toBe("7 7 DENIED desc 7 7 DENIED")
+			});
+		});
+
+		it("a fresh getter beside a copied setter a module makes on a plain object runs the copy for whoever assigns", async () => {
+			await build(denyHolder("obj"));
+			expect(await api.other.mixedSetM()).toBe("stored");
+			expect(wr("obj.m", "cp", 9)).toBe("ran");
+			expect(await api.other.call("wr", "obj.m", "cp", 9)).toBe("ran");
+			expect(await api.user.call("wr", "obj.m", "cp", 9)).toBe("DENIED");
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "partial",
+				fn: async () => {
+					expect(await api.other.call("wr", "obj.m", "cp", 9)).toBe("ran");
+					expect(await api.user.call("wr", "obj.m", "cp", 9)).toBe("DENIED");
+				}
+			});
+			// In a full run the assignment through the copy is kept as the run's own data, as on next: nothing is
+			// thrown and the member's own value stays, and a reader the rules allow runs the copy's setter.
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: async () => {
+					expect(await api.user.call("wr", "obj.m", "cp", 22)).toBe("ran");
+					expect(rd("shop", "total")).toBe("9");
+				}
+			});
+			expect(rd("shop", "total")).toBe("9");
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: async () => {
+					expect(wr("obj.m", "cp", 31)).toBe("ran");
+					expect(rd("shop", "total")).toBe("31");
+				}
+			});
+			expect(rd("shop", "total")).toBe("31");
 		});
 
 		it("a fresh getter beside a copied setter runs as the node's module, the copy for whoever assigns", async () => {
@@ -453,6 +524,25 @@ describe.each(getMatrixConfigs({}))(
 			});
 		});
 
+		it("a member a module fixes non-configurable in a full run answers whoever runs it, the fixer refused", async () => {
+			await build();
+			Object.defineProperty(api.user, "f", { get: () => 1, enumerable: true, configurable: true });
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: async () => {
+					expect(await api.other.fixUserF()).toBe("fixed");
+					api.slothlet.permissions.rules.add({ caller: "other.**", target: "user.f", effect: "deny" });
+					expect(rd("user", "f")).toBe("1");
+					expect(await api.other.call("rd", "user", "f")).toBe("DENIED");
+					expect(await api.user.call("rd", "user", "f")).toBe("1");
+					expect(dg("user", "f")).toBe("1");
+					expect(await api.other.call("dg", "user", "f")).toBe("DENIED");
+					expect(await api.user.call("dg", "user", "f")).toBe("1");
+				}
+			});
+		});
+
 		it("a copy whose taker is removed is refused to whoever runs it", async () => {
 			await build();
 			expect(await api.other.call("copy", "shop", "total", "user", "cp")).toBe("ok");
@@ -497,15 +587,18 @@ describe.each(getMatrixConfigs({}))(
 			Object.defineProperty(api.obj, "cp", Object.getOwnPropertyDescriptor(api.shop, "total"));
 			Object.defineProperty(api.obj, "f", { get: () => 1, enumerable: true, configurable: true });
 			const heldBefore = Object.getOwnPropertyDescriptor(api.obj, "cp");
+			const freshBefore = Object.getOwnPropertyDescriptor(api.obj, "f");
 			await api.slothlet.api.reload("obj");
 			await api.obj.ping();
 			expect(await who("obj")).toBe("7 7 DENIED desc 7 7 DENIED");
 			expect(rd("obj", "f")).toBe("1");
-			// One function for both halves: the reload keeps the member with the same getter and the same setter it
-			// held, so the description and the read run one function apiece.
+			// One function for both halves: the reload keeps each half the same function it held — the copied one and
+			// the fresh one — so the description and the read run one function apiece.
 			const heldAfter = Object.getOwnPropertyDescriptor(api.obj, "cp");
 			expect(heldAfter.get).toBe(heldBefore.get);
 			expect(heldAfter.set).toBe(heldBefore.set);
+			const freshAfter = Object.getOwnPropertyDescriptor(api.obj, "f");
+			expect(freshAfter.get).toBe(freshBefore.get);
 		});
 
 		it("a copy held through a `self` view runs for whoever runs it", async () => {
@@ -578,6 +671,14 @@ describe.each(getMatrixConfigs({}))(
 			expect(await who("user")).toBe("7 7 DENIED desc 7 7 DENIED");
 		});
 
+		it("a reload of the node holding a copy keeps the copy answering whoever runs it", async () => {
+			await build();
+			expect(await api.other.call("copy", "shop", "total", "user", "cp")).toBe("ok");
+			await api.slothlet.api.reload("user");
+			await api.user.probe();
+			expect(await who("user")).toBe("7 7 DENIED desc 7 7 DENIED");
+		});
+
 		it("a copy onto a class's prototype is read as the member's rules hold", async () => {
 			await build(denyHolder("inst"));
 			const prototype = api.inst.constructor.prototype;
@@ -585,6 +686,17 @@ describe.each(getMatrixConfigs({}))(
 			expect(tried(() => prototype.cp)).toBe("7");
 			expect(await api.other.call("rd", "inst.constructor.prototype", "cp")).toBe("7");
 			expect(await api.user.call("rd", "inst.constructor.prototype", "cp")).toBe("DENIED");
+		});
+
+		it("a copy onto a class's static member is read as the member's rules hold", async () => {
+			await build();
+			Object.defineProperty(api.inst.constructor, "stat", Object.getOwnPropertyDescriptor(api.shop, "total"));
+			expect(rd("inst.constructor", "stat")).toBe("7");
+			expect(await api.other.call("rd", "inst.constructor", "stat")).toBe("7");
+			expect(await api.user.call("rd", "inst.constructor", "stat")).toBe("DENIED");
+			expect(dg("inst.constructor", "stat")).toBe("7");
+			expect(await api.other.call("dg", "inst.constructor", "stat")).toBe("7");
+			expect(await api.user.call("dg", "inst.constructor", "stat")).toBe("DENIED");
 		});
 	}
 );

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T07:10:06+00:00 (1798441806)
+ *	@Last modified time: 2026-12-28T10:36:48+00:00 (1798454208)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -109,4 +109,36 @@ export function storeViewHolder() {
 	Object.defineProperty(holder, "cp", Object.getOwnPropertyDescriptor(self.shop, "total"));
 	self.obj.holder = holder;
 	return "stored";
+}
+
+/** Put a plain object holding a copied getter beside a fresh setter at `obj.m`, as this module's take (#1470). @returns {string} Whether it was stored. */
+export function mixedM() {
+	const holder = {};
+	Object.defineProperty(holder, "cp", {
+		get: Object.getOwnPropertyDescriptor(self.shop, "total").get,
+		set() {},
+		enumerable: true,
+		configurable: true
+	});
+	self.obj.m = holder;
+	return "stored";
+}
+
+/** Put a plain object holding a fresh getter beside a copied setter at `obj.m`, as this module's take (#1470). @returns {string} Whether it was stored. */
+export function mixedSetM() {
+	const holder = {};
+	Object.defineProperty(holder, "cp", {
+		get: () => self.shop.total,
+		set: Object.getOwnPropertyDescriptor(self.shop, "total").set,
+		enumerable: true,
+		configurable: true
+	});
+	self.obj.m = holder;
+	return "stored";
+}
+
+/** Fix the member `user.f` the host holds, as this module's definition inside a run (#1470): the definition names no half, so the member keeps the getter it held. @returns {string} Whether it was taken. */
+export function fixUserF() {
+	Object.defineProperty(self.user, "f", { configurable: false });
+	return "fixed";
 }

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T08:11:30+00:00 (1798445490)
+ *	@Last modified time: 2026-12-28T10:36:48+00:00 (1798454208)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3579,8 +3579,9 @@ export function RulesLayer(Base) {
 						const descriptor = Reflect.getOwnPropertyDescriptor(holder, prop);
 						if (descriptor) {
 							// The accessor is the node's own only where each half that exists is the node's own: a mixed one — a
-							// copied half beside a fresh one — has a half that is not the node's, and runs as the node's own routing
-							// runs it, as the node's module, each half deciding as it holds (#1470).
+							// copied half beside a fresh one — has a half that is not the node's, and each half then decides how it
+							// runs where the read or write runs it: a checking half as whoever runs it, the node's own as the
+							// node's module (#1470).
 							const adopted =
 								(descriptor.get === undefined || ownHalf(descriptor.get)) && (descriptor.set === undefined || ownHalf(descriptor.set));
 							return !adopted && (typeof descriptor.get === "function" || typeof descriptor.set === "function")
