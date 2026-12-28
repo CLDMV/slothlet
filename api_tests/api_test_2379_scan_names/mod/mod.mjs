@@ -57,3 +57,27 @@ export const putMathLabel = () => {
 export const putTaskAutoIP = () => {
 	self.task.autoIP = "mod";
 };
+export const putLeafNu = () => {
+	self.ns.leaf.nu = 1;
+};
+export const putLeafNuDefine = () => {
+	Object.defineProperty(self.ns.leaf, "nu", { value: 1, writable: true, enumerable: true });
+};
+export const putLeafSubY = () => {
+	self.ns.leaf.sub.y = 1;
+};
+export const putMultiTwo = () => {
+	self.ns.multi.two = 1;
+};
+export const delMultiTwo = () => {
+	delete self.ns.multi.two;
+};
+export const putDeepInnerNu = () => {
+	self.ns.deep.inner.nu = 1;
+};
+export const putSelfnNu = () => {
+	self.ns.selfn.nu = 1;
+};
+export const putOneNu = () => {
+	self.ns.one.nu = 1;
+};

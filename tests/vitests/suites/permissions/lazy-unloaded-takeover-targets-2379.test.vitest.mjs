@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T15:45:47-08:00 (1798415147)
+ *	@Last modified time: 2026-12-28T02:02:04-08:00 (1798452124)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1009,6 +1009,27 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			await caseStates({ mode: "on", policy: "allow" }, "addForeignPlNu", { eager: "done", before: "done", foreign: true });
 		});
 
+		it("a member a self-named file brings to another module waits for the load on its delete (delete self.foreign.selfn.cfg)", async () => {
+			// `foreign/selfn/selfn.mjs` is the folder's self-named file, so its exports join the folder's own: `cfg`
+			// may be one of theirs, and whether it holds a private member is the file's to answer, so the delete
+			// waits for the load — after which it answers as eager does, refused: the private member beneath it.
+			await caseStates({ mode: "on", policy: "allow" }, "delForeignSelfnCfg", {
+				eager: "PERMISSION_DENIED",
+				before: "PERMISSION_DENIED",
+				paths: ["foreign.selfn.b"],
+				foreign: true
+			});
+		});
+
+		it("a member a self-named file brings to another module waits for the load on its write too (self.foreign.selfn.cfg)", async () => {
+			await caseStates({ mode: "on", policy: "allow" }, "putForeignSelfnCfg", {
+				eager: "PERMISSION_DENIED",
+				before: "PERMISSION_DENIED",
+				paths: ["foreign.selfn.b"],
+				foreign: true
+			});
+		});
+
 		it("adding a member beneath another module's unloaded file waits for the load (self.foreign.pl.a.nu)", async () => {
 			// Whether pl/a.mjs holds nu is the file's to answer, so the add waits for the load, the refusal naming
 			// the file itself — not the member, which may not exist — and after the await it answers as eager does.
@@ -1456,7 +1477,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 
 		it("a deny with a question mark and a star-star in one segment reaches beneath the run it names", async () => {
 			// `F???o**` matches a run the question marks carry into: the dot after `Foo` is one a `?` matches, so the
-			// deny reaches beneath o.Foo and outranks the broad allow, as next answers the write.
+			// deny reaches beneath o.Foo and outranks the broad allow, and the write is refused in every state.
 			const { resolveWrapper } = await import("#handlers/unified-wrapper");
 			await withSuppressedSlothletErrorOutput(async () => {
 				const rules = {
@@ -1475,7 +1496,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 
 		it("a question mark and a star-star in one segment reach what sits at the path too", async () => {
 			// `???**` matches whatever the three slots take and whatever follows, the dot included: the deny reaches
-			// a member two segments under the root, as next answers it.
+			// a member two segments under the root, and the write is refused in every state.
 			const { resolveWrapper } = await import("#handlers/unified-wrapper");
 			await withSuppressedSlothletErrorOutput(async () => {
 				const api2 = await boot("eager", {
@@ -1516,10 +1537,9 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 describe.each([{ runtime: "async" }, { runtime: "live" }])(
 	"a write on a member the node's file brings is refused before the load (#2379) — $runtime",
 	({ runtime }) => {
-		// From #2494's permissions-lazy-unloaded-node-writes suite: these rows test #2379's unloaded-write
-		// gate — a write, a definition or a delete at a member the node's file brings is refused before the
-		// load, and the member stands. The fixture is self-created under tmp/, so the block carries its own
-		// files and needs no repo fixture.
+		// These rows test #2379's unloaded-write gate: a write, a definition or a delete at a member the
+		// node's file brings is refused before the load, and the member stands. The fixture is self-created
+		// under tmp/, so the block carries its own files and needs no repo fixture.
 		const ROOT = resolve(process.cwd(), "tmp", "unloaded-node-writes-for-2379");
 		const BASE = resolve(ROOT, "api");
 		// The writer is its own module of the same base, so its write to `math.pi` is not the owner's: the folder
