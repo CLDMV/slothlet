@@ -205,6 +205,8 @@ let trustedRootOwn,
 	reportsWritable,
 	reconcileMade,
 	gateDecision,
+	resultViews,
+	readingWalk,
 	uncross,
 	behindMemberView,
 	runtime_unwrapClassInstance,
@@ -5823,27 +5825,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {*} The value.
 		 */
 		const readMember = (prop, receiver) => {
-			// The `toJSON` of a node made to stand for what the run held serializes for the reader the read is made for: left to
-			// read the live caller, it decides a member the reader may not read by whoever happens to be running.
+			// The `toJSON` of a node made to stand for what the run held serializes for whoever calls it, as a node's does outside
+			// a run: the view it gives is read as each reader may read it. The module that read it stands for a call no flow
+			// accounts for (a callback run later), where the caller cannot be told.
 			if (prop === "toJSON" && real !== undefined && real !== null && nodeWrapperOf(real)?.____slothletInternal?.heldNode === true) {
 				const given = throughRunView(() => Reflect.get(real, prop));
 				const serialize = typeof given === "function" ? WeakMapMethods.get(SERIALIZERS, given) : undefined;
 				const reader = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID)?.currentWrapper ?? null;
 				if (serialize !== undefined && reader !== null) {
 					const holder = nodeWrapperOf(real);
-					return (...args) =>
-						serialize(
-							[
-								{
-									currentWrapper: reader,
-									ceiling: null,
-									context: slothlet.contextManager?.tryGetContext?.(slothlet.instanceID)?.context ?? null
-								}
-							],
-							view,
-							{ wrapper: holder, reader },
-							args
-						);
+					return (...args) => serialize([undefined], view, { wrapper: holder, reader }, args);
 				}
 			}
 			// A read through a stand-in for a node not loaded yet waits for the node to load, then is made again through the
@@ -7799,7 +7790,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {Map<object, object>} [walk] - The results built so far in the walk this one answers inside.
 		 * @returns {string|object|undefined} What the JSON reader serializes.
 		 */
-		const viewToJSON = function (_key, _holder, walk) {
+		const walkToJSON = function (_key, _holder, walk) {
 			if (untouched()) {
 				// The node's framework serializer answers it, as it does outside a run.
 				const wrapper = nodeWrapperOf(real);
@@ -7845,6 +7836,28 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			inlineNodeViews(shape, results);
 			return shape;
+		};
+		/**
+		 * What `JSON.stringify` calls on the view of a node inside the run: the walk's result as a view for whoever called,
+		 * read as each reader may read it, not a copy with the members the caller may not read left out. The walk itself
+		 * answers every member the node holds, read with no rule refusing it (see {@link readingWalk}) so that what the caller may not read is not left out of it:
+		 * the view over its result is what holds each reader to the rules, the caller included, under both attributions
+		 * (`"precise"` asks the caller as well, `"fast"` the reader alone). A walk inside another walk, and a run that is not
+		 * at an api node, answer as the walk does.
+		 * @param {string|symbol} [key] - The member the reader's JSON asked the walk for.
+		 * @param {object} [holder] - What the reader's JSON is walking.
+		 * @param {Map<object, object>} [walk] - The results built so far in the walk this one answers inside.
+		 * @returns {string|object|undefined} What the JSON reader serializes.
+		 */
+		const viewToJSON = function (key, holder, walkIn) {
+			if (walkIn !== undefined) return FunctionMethods.call(walkToJSON, this, key, holder, walkIn);
+			const gate = nodeWrapperOf(real);
+			const pm = slothlet.handlers?.permissionManager;
+			if (gate === null || atInstanceRoot || local || !pm || !pm.isEnabled() || !pm.isReadGatingEnabled() || untouched() || callable)
+				return FunctionMethods.call(walkToJSON, this, key, holder, walkIn);
+			const path = gate.____slothletInternal.apiPath;
+			const shape = readingWalk(slothlet, path, () => FunctionMethods.call(walkToJSON, this, key, holder, walkIn));
+			return resultViews(gate, shape, path, [undefined], null);
 		};
 		WeakSetMethods.add(VIEW_SERIALIZERS, viewToJSON);
 		WeakMapMethods.set(RUN_VIEW_REALS, view, real);
@@ -8622,6 +8635,8 @@ export function RunLayer(Base) {
 					enforceCallAtPath = methods.rules.enforceCallAtPath;
 					readOnBehalf = methods.read.onBehalf;
 					gateDecision = methods.read.gateDecision;
+					resultViews = methods.given.results;
+					readingWalk = methods.rules.readingWalk;
 					hasOwn = methods.has.own;
 					fileNodes = methods.uw.fileNodes;
 					outerCallerCeiling = methods.uw.outerCallerCeiling;

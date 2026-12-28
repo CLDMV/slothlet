@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T17:00:41-08:00 (1797901241)
+ *	@Last modified time: 2026-12-22T10:46:54-08:00 (1797965214)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -62,19 +62,21 @@ export function look(view) {
 /**
  * Pass what the node's `toJSON` gives, made here, to another module as an argument.
  * @param {string} to - The other module.
+ * @param {string} [name="split"] - The export's name.
  * @returns {object} What the other module sees.
  */
-export function pass(to) {
-	return self[to].look(make());
+export function pass(to, name = "split") {
+	return self[to].look(make(name));
 }
 
 /**
  * Take what another module's function returns, made there.
  * @param {string} from - The other module.
+ * @param {string} [name="split"] - The export's name.
  * @returns {object} What this module sees.
  */
-export function take(from) {
-	return look(self[from].make());
+export function take(from, name = "split") {
+	return look(self[from].make(name));
 }
 
 /**
@@ -111,6 +113,24 @@ export function heldLook() {
  */
 export function later(view) {
 	return new Promise((done) => setTimeout(() => done(look(view)), 0));
+}
+
+/**
+ * The node's `toJSON` function, read here.
+ * @param {string} [name="snap"] - The export's name.
+ * @returns {function(): object} The function.
+ */
+export function fnOf(name = "snap") {
+	return self.owner[name].toJSON;
+}
+
+/**
+ * What a `toJSON` function another module read shows this reader, called here.
+ * @param {function(): object} fn - The function.
+ * @returns {object} The answers, or the throw.
+ */
+export function callFn(fn) {
+	return look(fn());
 }
 
 /**
