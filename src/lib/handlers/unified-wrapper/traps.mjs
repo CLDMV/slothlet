@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T21:47:52-08:00 (1798436872)
+ *	@Last modified time: 2026-12-27T22:13:58-08:00 (1798438438)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1187,11 +1187,15 @@ function memberUnchanged(before, after) {
 	if ("value" in before !== "value" in after) return false;
 	if ("value" in before) {
 		if (Objects.is(before.value, after.value)) return true;
-		// A node holding a primitive or a nullish value holds that value, `undefined` included.
 		const node = resolveWrapper(before.value);
-		if (node?.___holdsValue() === true && Objects.is(node.___heldValue(), after.value)) return true;
+		if (node === null) return false;
+		const other = resolveWrapper(after.value);
+		if (node === other) return true;
+		// A node holding a primitive or a file's `null` or `undefined` is that value.
+		if (node.___holdsValue()) return Objects.is(node.___heldValue(), other?.___holdsValue() ? other.___heldValue() : after.value);
+		// Any other node is what it has loaded. One that has loaded nothing holds no value yet: it is only itself.
 		const held = heldValueOf(before.value);
-		if (held === undefined) return false;
+		if (held === undefined || held === null) return false;
 		return Objects.is(held, after.value) || Objects.is(held, heldValueOf(after.value));
 	}
 	const was = originalAccessor(before);

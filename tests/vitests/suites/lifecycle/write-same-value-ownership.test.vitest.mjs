@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T21:57:49-08:00 (1798437469)
+ *	@Last modified time: 2026-12-27T22:13:58-08:00 (1798438438)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -57,7 +57,8 @@ const FILES = {
 	"A/held.mjs": "export default 1;\n",
 	"A/data.mjs": "export const cfg = { n: 1 };\n",
 	"A/acc.mjs": "let n = 0;\nexport const box = { get x() { return 1; }, set x(v) { n++; } };\nexport function count() { return n; }\n",
-	"B/w.mjs": WRITER
+	"B/w.mjs": WRITER,
+	"C/w.mjs": WRITER
 };
 
 describe.each(CONFIGS)("who owns a member written the value it holds ($mode, $runtime)", (config) => {
@@ -142,13 +143,23 @@ describe.each(CONFIGS)("who owns a member written the value it holds ($mode, $ru
 		expect(await read(at)).toBe(7);
 	});
 
-	it("a root member written back is announced", async () => {
+	it.each(PATHS)("%s written back, by the host or a module, announces nothing", async (at) => {
 		await boot();
-		await read("r");
+		await read(at);
 		let events = 0;
 		api.slothlet.lifecycle.on("impl:changed", () => events++);
-		hostBack("r");
-		expect(events).toBeGreaterThan(0);
+		api.slothlet.lifecycle.on("impl:created", () => events++);
+		for (let turn = 0; turn < 3; turn++) hostBack(at);
+		await api.bee.w.back(at);
+		expect(events).toBe(0);
+	});
+
+	it.each(PATHS)("%s refuses a module that does not own it, also the value it holds", async (at) => {
+		await boot();
+		await api.slothlet.api.add("cee", path.join(root, "C"));
+		await read(at);
+		expect(await api.cee.w.write(at, 1)).toBe("LOOSE_SET_NOT_OWNED");
+		expect(await read(at)).toBe(1);
 	});
 
 	it("an accessor's setter runs for every write of the value it answers", async () => {
