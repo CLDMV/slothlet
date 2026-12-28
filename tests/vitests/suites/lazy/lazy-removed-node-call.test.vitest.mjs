@@ -1229,3 +1229,95 @@ describe.each(configs)("a delete beside a reload leaves the file's function with
 		});
 	}
 });
+
+describe.each(configs.filter(({ mode }) => mode === "lazy"))(
+	"a run opened inside another starts from the removals that one reads (#1528) $name",
+	({ mode, runtime }) => {
+		const options = { mode, runtime, perms: true, base: BACK };
+		/**
+		 * A function `d1.d2` made, held across a reload of `d1`.
+		 * @param {object} api - The instance.
+		 * @returns {Promise<Function>} The function.
+		 */
+		const held = async (api) => {
+			const made = await api.d1.d2.leaf.make();
+			await api.slothlet.api.reload("d1");
+			await api.d1.d2.leaf.f();
+			return made;
+		};
+		/**
+		 * What the function answers in a run, and in the runs opened one inside the other from it.
+		 * @param {object} view - The run's view.
+		 * @param {Function} made - The function.
+		 * @param {number} depth - How many runs are opened inside this one.
+		 * @returns {Promise<Array<*>>} What it answered, the outermost first.
+		 */
+		const answers = async (view, made, depth) => [
+			await answered(() => made()),
+			...(depth ? await view.slothlet.context.run.self({}, (inner) => answers(inner, made, depth - 1)) : [])
+		];
+
+		for (const way of ["remove", "delete"]) {
+			for (const depth of [1, 2]) {
+				it(`answers as the run around it does (${way} d1.d2 outside, runs inside ${depth})`, async () => {
+					await withApi(options, async (api) => {
+						const made = await held(api);
+						let open;
+						const gate = new Promise((resolve) => (open = resolve));
+						const run = api.slothlet.context.run.self({}, async (view) => {
+							await gate;
+							return answers(view, made, depth);
+						});
+						await takeOff(api, way, "d1.d2");
+						open();
+						expect(await run).toEqual(Array(depth + 1).fill("SECRET"));
+						// Opened in no other run after the removal: refused.
+						expect(await api.slothlet.context.run.self({}, (view) => answers(view, made, depth))).toEqual(
+							Array(depth + 1).fill("ERR:PERMISSION_DENIED")
+						);
+					});
+				});
+			}
+
+			for (const back of ["added", "reloaded"]) {
+				for (const where of ["outside the run", "inside the run"]) {
+					it(`answers as the run around it does once the member is back (${way} d1.d2 ${where}, ${back})`, async () => {
+						await withApi(options, async (api) => {
+							const made = await held(api);
+							let open;
+							const gate = new Promise((resolve) => (open = resolve));
+							const change = async (from) => {
+								await takeOff(from, way, "d1.d2");
+								if (back === "added") await from.slothlet.api.add("d1.d2", path.join(BACK, "d1", "d2"));
+								else await from.slothlet.api.reload("d1");
+							};
+							const run = api.slothlet.context.run.self({}, async (view) => {
+								await gate;
+								if (where === "inside the run") await change(view);
+								return answers(view, made, 2);
+							});
+							if (where === "outside the run") await change(api);
+							open();
+							const [around, ...inside] = await run;
+							if (where === "outside the run") expect(around).toBe("SECRET");
+							expect(inside).toEqual([around, around]);
+						});
+					});
+				}
+			}
+
+			it(`answers as the run around it does after a removal that run made itself (${way} d1.d2)`, async () => {
+				await withApi(options, async (api) => {
+					const made = await held(api);
+					await api.slothlet.context.run.self({}, async (view) => {
+						await takeOff(view, way, "d1.d2");
+						// A delete the run made itself leaves the held function answering in that run and in the runs
+						// inside it; a remove the run made itself refuses there. Either way the runs inside answer
+						// what the run that made the removal answers.
+						expect(await answers(view, made, 2)).toEqual(Array(3).fill(way === "remove" ? "ERR:PERMISSION_DENIED" : "SECRET"));
+					});
+				});
+			});
+		}
+	}
+);
