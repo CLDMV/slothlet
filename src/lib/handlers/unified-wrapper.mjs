@@ -388,6 +388,11 @@ setProxyCheck((value) => value !== null && (typeof value === "object" || typeof 
 setCloneViewReader((value) => {
 	const hostCopy = HOST_FRONTS === undefined ? undefined : WeakMapMethods.get(HOST_FRONTS, value);
 	if (hostCopy !== undefined) return hostCopy;
+	// A member view a run handed out for a built-in data object (#2353): the platform's cloning functions copy the value
+	// it stands over in its place, so a clone of the view reads through the same value the view's own reads do, and the
+	// view is never handed to the platform as the Proxy it is.
+	const runMemberBehind = RUN_BUILTIN_MEMBER_BEHINDS === undefined ? undefined : WeakMapMethods.get(RUN_BUILTIN_MEMBER_BEHINDS, value);
+	if (runMemberBehind !== undefined) return runMemberBehind;
 	const crossing = WeakMapMethods.get(CROSSINGS, value);
 	if (crossing === undefined) return undefined;
 	const behind = crossing.original;
@@ -729,6 +734,7 @@ let isPrototypeHandle,
 	isModuleProxy,
 	RUN_VIEWS,
 	HOST_FRONTS,
+	RUN_BUILTIN_MEMBER_BEHINDS,
 	SELF_MEMBER_VIEWS,
 	inherits,
 	dataKind,
@@ -1313,6 +1319,7 @@ class UnifiedWrapper extends TrapsLayer(
 			capturedViewTargets = methods.captured.viewTargets;
 			RUN_VIEWS = methods.views.RUN_VIEWS;
 			HOST_FRONTS = methods.views.HOST_FRONTS;
+			RUN_BUILTIN_MEMBER_BEHINDS = methods.run.RUN_BUILTIN_MEMBER_BEHINDS;
 			behindMemberView = methods.views.behindMemberView;
 			functionOf = methods.function.of;
 			SELF_MEMBER_VIEWS = methods.views.SELF_MEMBER_VIEWS;
