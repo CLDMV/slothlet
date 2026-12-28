@@ -148,6 +148,7 @@ let runtime_unwrapClassInstance,
 	snapshotBarrier,
 	runSelfAt,
 	runSelfDelegated,
+	takeRunCall,
 	FRAMEWORK_MEMBER_NAMES,
 	frameworkViewOf,
 	nodeWrapperOf,
@@ -2235,6 +2236,8 @@ function selfView(node, reader, from = null, access = null) {
 	// answers for on each access.
 	const runServed = () => {
 		if (inner === null || dispatch !== null || reader === HOST_READER || !anyRunOpen()) return null;
+		// The call a run's view makes through this one is answered by the node: the run's `self` is what makes it.
+		if (takeRunCall(view)) return null;
 		// A node standing for its own object reads that object, as plain JavaScript reads the object a reference holds (#1469):
 		// one made for what a getter answered, or below one, is answered by the run's `self` only where it reads that very
 		// node; a data member's node whose object the module has since replaced in its export answers for itself.
@@ -2243,6 +2246,8 @@ function selfView(node, reader, from = null, access = null) {
 		else if (ownObjectSite(inner) !== null) return null;
 		return runSelfAt(slothlet, servedParts(), standsFor);
 	};
+	// The same for a listing or a description, which a closed node's target pins (proxy invariant).
+	const openServed = () => (Reflect.isExtensible(node) ? runServed() : null);
 	// The api path the view stands at: the node's own, or for a stand-in kept from before its folder loaded, the wrapper
 	// it waits for and the chain read below it (`data.obj2` for `self.data.obj2` read in lazy mode before `data` loaded),
 	// so the access is answered at the member the stand-in stands for, not at the folder it waits on.
@@ -2268,6 +2273,9 @@ function selfView(node, reader, from = null, access = null) {
 			getOwnPropertyDescriptor(_, prop) {
 				refuseEnded();
 				const descriptor = Reflect.getOwnPropertyDescriptor(node, prop);
+				// A member the target may hold fixed (an array's `length`) is described as the node describes it (proxy invariant).
+				const at = descriptor === undefined || descriptor.configurable ? openServed() : null;
+				if (at !== null) return runSelfDelegated(() => Reflect.getOwnPropertyDescriptor(at, prop));
 				if (!descriptor || isFixed(descriptor)) return descriptor;
 				if (!("value" in descriptor)) {
 					// An accessor's functions are plain values the node holds; a fixed one is reported as it is. A node reports
@@ -2281,7 +2289,8 @@ function selfView(node, reader, from = null, access = null) {
 			},
 			ownKeys(_) {
 				refuseEnded();
-				return Reflect.ownKeys(node);
+				const at = openServed();
+				return at !== null ? runSelfDelegated(() => Reflect.ownKeys(at)) : Reflect.ownKeys(node);
 			},
 			// A call reaches the node as one made on it would. The method runs as its own module: called on the
 			// node it was read from, it gets that module's view of the node as its receiver, the one it reads
@@ -2291,8 +2300,12 @@ function selfView(node, reader, from = null, access = null) {
 			// viewed for the reader that called it. Construction never sees the view as the new target.
 			// While the permission system is on, what the call throws or rejects with reaches the reader as values crossing
 			// between modules do (#667).
+			// In a full-isolation run the module's own code calls the function the run's `self` holds there, as its reads answer from
+			// there; the function's code itself runs outside the delegation (see `asUserCode` in run).
 			apply(_, thisArg, args) {
 				refuseEnded();
+				const at = runServed();
+				if (typeof at === "function") return runSelfDelegated(() => Reflect.apply(at, thisArg, args));
 				const ownThis = inner && selfIsMethodNode(thisArg, inner) ? selfViewFor(thisArg, inner) : thisArg;
 				let result;
 				try {
@@ -2310,6 +2323,8 @@ function selfView(node, reader, from = null, access = null) {
 					const prototype = typeof newTarget === "function" ? Reflect.getOwnPropertyDescriptor(newTarget, "prototype")?.value : null;
 					if (prototype !== null && typeof prototype === "object") recordOrigin(prototype, reader);
 				}
+				const at = runServed();
+				if (typeof at === "function") return runSelfDelegated(() => Reflect.construct(at, args, newTarget === view ? at : newTarget));
 				let made;
 				try {
 					made = Reflect.construct(node, args, newTarget === view ? held : newTarget);
@@ -2388,7 +2403,8 @@ function selfView(node, reader, from = null, access = null) {
 			},
 			has(_, prop) {
 				refuseEnded();
-				return Reflect.has(node, prop);
+				const at = openServed();
+				return at !== null ? runSelfDelegated(() => Reflect.has(at, prop)) : Reflect.has(node, prop);
 			},
 			getPrototypeOf(_) {
 				refuseEnded();
@@ -4613,6 +4629,7 @@ export function ViewsLayer(Base) {
 					snapshotBarrier = methods.run.snapshotBarrier;
 					runSelfAt = methods.run.runSelfAt;
 					runSelfDelegated = methods.run.runSelfDelegated;
+					takeRunCall = methods.run.takeRunCall;
 					inherits = methods.values.inherits;
 					isArrayMember = methods.is.arrayMember;
 					isConstructor = methods.is.constructor;

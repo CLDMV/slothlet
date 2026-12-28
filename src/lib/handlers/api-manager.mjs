@@ -3335,6 +3335,9 @@ export class ApiManager extends ComponentBase {
 			// Only nodes under the removed path: an alias stored there is another node, which stays (#625).
 			if (subtreeChildUnder(child, root)) this.#markRemovedSubtree(child, visited, root);
 		}
+		// What a reload took off the node before it loaded again goes with it (#1446).
+		for (let index = 0, held = wrapper.___takeParked?.() ?? []; index < held.length; index++)
+			if (subtreeChildUnder(held[index], root)) this.#markRemovedSubtree(held[index], visited, root);
 	}
 
 	/**

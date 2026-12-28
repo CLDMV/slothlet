@@ -1175,6 +1175,46 @@ function runSelfDelegated(access) {
 }
 
 /**
+ * The node a run's view is about to call or construct through, for the one trap that makes on it: the call is the run's own
+ * already, so a view of the instance's tree standing there goes to its node and never back to the run's `self` (see
+ * {@link runSelfAt}). It is taken by that trap (see {@link takeRunCall}), so the body of what is called runs without it and
+ * a kept view that body uses makes its own decision.
+ * @type {object|Function|null}
+ * @private
+ */
+let RUN_CALL = null;
+
+/**
+ * Call or construct through `node` for a run's view (see {@link RUN_CALL}).
+ * @template T
+ * @param {object|Function} node - What the view calls through.
+ * @param {function(): T} call - The call.
+ * @returns {T} What it answered.
+ * @private
+ */
+function asRunCall(node, call) {
+	const previous = RUN_CALL;
+	RUN_CALL = node;
+	try {
+		return call();
+	} finally {
+		RUN_CALL = previous;
+	}
+}
+
+/**
+ * Whether the access a view of the instance's tree is answering is the call a run's view makes through it, and take the mark.
+ * @param {object|Function} view - The view.
+ * @returns {boolean} Whether it is.
+ * @internal
+ */
+function takeRunCall(view) {
+	if (RUN_CALL !== view) return false;
+	RUN_CALL = null;
+	return true;
+}
+
+/**
  * Whether a view's trap or call was reached by another view forwarding to it, and take the mark (see {@link forwardingTo}).
  * A run's own view that reads or calls through its parent's view is that run's own access to a copy of the parent's world,
  * not a use of the parent's view by code, so the parent's view does not act for the parent there. The mark names the run
@@ -4397,13 +4437,23 @@ function startNodeOf(node, snap) {
 	if (internal.repointed === true) return node;
 	// A node of the tree the run started on (or of any tree but a copy) answers for itself.
 	if ((internal.epoch ?? 0) >= 0 || typeof internal.apiPath !== "string" || internal.apiPath === "") return node;
-	const segments = splitText(internal.apiPath, ".");
+	return nodeInTree(root, splitText(internal.apiPath, ".")) ?? node;
+}
+
+/**
+ * The node a tree holds at a path, read by descriptors only, so no getter or trap runs.
+ * @param {object|Function} root - The tree's root.
+ * @param {string[]} segments - The path.
+ * @returns {object|Function|null} The node, or null when the tree holds none there.
+ * @private
+ */
+function nodeInTree(root, segments) {
 	let holder = root;
-	let found = node;
+	let found = null;
 	for (let index = 0; index < segments.length; index++) {
 		const described = Reflect.getOwnPropertyDescriptor(holder, segments[index]);
 		const child = described !== undefined && "value" in described ? resolveWrapper(described.value) : null;
-		if (child === null) return node;
+		if (child === null) return null;
 		holder = child;
 		found = described.value;
 	}
@@ -5739,6 +5789,29 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return node !== null && (typeof node === "object" || typeof node === "function") ? node : null;
 		};
 		/**
+		 * The node the view answers through where the snapshot does not answer: a call, `new`, a function's own members. A
+		 * reload outside the run gives a function's node the new function, and the tree the run then reads holds another node
+		 * there with the function of the start: that one answers, as the view's reads answer the start. Any other node answers
+		 * for itself.
+		 * @returns {*} The node.
+		 */
+		const nodeAtStart = () => {
+			if (forked()) return current();
+			if (!callable || real === undefined || snap === null || viewForked() || WeakMapMethods.has(RUN_OF_VIEW, real)) return real;
+			const wrapper = nodeWrapperOf(real);
+			// A node made to stand for what the run held calls the node the instance has at the path: whether that one changed is
+			// what its own version says.
+			const standsIn = wrapper?.____slothletInternal?.heldNode === true;
+			const first = standsIn ? (snap.root ?? startRoot) : null;
+			if ((standsIn ? first && nodeVersion(nodeInTree(first, parts), snap) : snapshotOf()) === null) return real;
+			const root = asOwnRun(record, () => slothlet.api);
+			if (root === null || root === undefined) return real;
+			const held = nodeInTree(root, parts);
+			// Only a copy of the tree the run started on holds the start's function; a node put at the path since is no such node.
+			const start = typeof held === "function" ? resolveWrapper(held) : null;
+			return start !== null && start !== wrapper && (start.____slothletInternal.epoch ?? 0) < 0 ? held : real;
+		};
+		/**
 		 * What awaiting the view over a stand-in settles with (see readMember): the stand-in's node loads, and the view's
 		 * path is read again from the run's root.
 		 * @param {function(*): *} [onFulfilled] - Called with the value.
@@ -6500,7 +6573,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					readThroughOuter(() => Reflect.get(real, prop, readOn))
 				: // A getter the chain holds runs with the receiver of the read as `this` here too (#1445). The reads the
 					// snapshot answers above already do (see inheritedRead); this is the read the snapshot does not reach.
-					throughRunView(() => Reflect.get(real, prop, readOn));
+					throughRunView(() => Reflect.get(nodeAtStart(), prop, readOn));
 			if (value === readOn && readOn !== receiver) return receiver;
 			if (
 				isRunViewReceiver(value) &&
@@ -7477,25 +7550,35 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							if (forked()) {
 								// A `#private` class's method runs on the instance itself there too (see callOnRunView).
 								const instance = privateCallReceiverOf(thisArg);
-								if (instance !== null) return privateCallResult(Reflect.apply(current(), instance, args), instance, thisArg);
+								if (instance !== null) {
+									const node = nodeAtStart();
+									return privateCallResult(
+										asRunCall(node, () => Reflect.apply(node, instance, args)),
+										instance,
+										thisArg
+									);
+								}
 								// A view of another run reaches the method as given: it stands for that run's world, not this run's node.
 								const receiver =
 									WeakMapMethods.get(RUN_OF_VIEW, thisArg) === run ? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg) : thisArg;
 								// What the call hands back is held as a call through the view holds it (runResult): an object the
 								// module returned as itself is the run's view of it, read as of the run's start, also once the run
 								// has a tree of its own (#1269) — as the call's own route holds it (see runRoute).
-								return runResult(Reflect.apply(current(), receiver, args));
+								const node = nodeAtStart();
+								return runResult(asRunCall(node, () => Reflect.apply(node, receiver, args)));
 							}
 							let instance = null;
 							const result = throughRunView(() => {
 								instance = privateCallReceiverOf(thisArg);
+								const node = nodeAtStart();
+								const call = () => forwardedTo(node, () => asRunCall(node, () => Reflect.apply(node, instance ?? thisArg, args)));
 								// With no run borrowing there is no pass to set.
-								if (slothlet._borrowers === 0) return forwardedTo(real, () => Reflect.apply(real, instance ?? thisArg, args));
+								if (slothlet._borrowers === 0) return call();
 								// The one trap this call makes on a node the run borrows answers as the node itself (see VIEW_PASS).
 								const previousPass = VIEW_PASS;
-								VIEW_PASS = nodeWrapperOf(real);
+								VIEW_PASS = nodeWrapperOf(node);
 								try {
-									return forwardedTo(real, () => Reflect.apply(real, instance ?? thisArg, args));
+									return call();
 								} finally {
 									VIEW_PASS = previousPass;
 								}
@@ -7508,14 +7591,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// is its own new target, as before.
 					construct: (_t, args, newTarget) =>
 						callInRunOf(record, !host, () => {
-							const node = forked() ? current() : real;
+							const node = nodeAtStart();
 							const previousPass = VIEW_PASS;
-							VIEW_PASS = slothlet._borrowers !== 0 && !forked() ? nodeWrapperOf(real) : null;
+							VIEW_PASS = slothlet._borrowers !== 0 && !forked() ? nodeWrapperOf(node) : null;
 							try {
-								if (newTarget !== view) return forwardedTo(node, () => Reflect.construct(node, args, newTarget));
+								if (newTarget !== view) return forwardedTo(node, () => asRunCall(node, () => Reflect.construct(node, args, newTarget)));
 								return constructedView(
 									node,
-									forwardedTo(node, () => Reflect.construct(node, args))
+									forwardedTo(node, () => asRunCall(node, () => Reflect.construct(node, args)))
 								);
 							} finally {
 								VIEW_PASS = previousPass;
@@ -7803,7 +7886,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					}
 				}
 			}
-			const node = forked() ? current() : real;
+			const node = nodeAtStart();
 			if (node === undefined || node === null) return undefined;
 			const desc = WeakMapMethods.has(RUN_OF_VIEW, node)
 				? readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, prop))
@@ -8111,11 +8194,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							const gave = given();
 							if (gave !== null && Reflect.getOwnPropertyDescriptor(real, prop) === undefined)
 								return gave.prototype !== null && prop in gave.prototype;
-							return WeakMapMethods.has(RUN_OF_VIEW, real) ? readThroughOuter(() => prop in real) : prop in real;
+							if (WeakMapMethods.has(RUN_OF_VIEW, real)) return readThroughOuter(() => prop in real);
+							return prop in nodeAtStart();
 						},
 						ownKeys() {
 							if (closed()) return Reflect.ownKeys(shell);
-							const node = forked() ? current() : real;
+							const node = nodeAtStart();
 							const copy = forked() ? undefined : arrayCopy();
 							if (copy !== undefined) {
 								// The run's copy of the array lists its elements and `length`; the node's other members follow.
@@ -9339,6 +9423,7 @@ export function RunLayer(Base) {
 					runStoredViewFor,
 					runStoredAt,
 					runSelfDelegated,
+					takeRunCall,
 					getterCopy: runGetterCopy,
 					snapshotBarrier,
 					fillPrototype,
