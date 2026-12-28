@@ -529,7 +529,7 @@ What the snapshot doesn't cover, because slothlet can't see it:
   - A function or method a module returned earlier and the host calls later changes what the runs read afterwards, like the module's own variable.
   - A handler of the host's hook that changes module state does the same.
   - In live, so does a listener of the module that is fired from outside.
-  - So does an outside call into one file that changes an object another file exports: make the change through the file that owns the object.
+  - So does an outside call into one file that changes data in an object another file exports: make the change through the file that owns the object. A getter or setter in that object is different: a run keeps using the one that stood when it began. Two cases don't do that yet, and are known limits: after a `reload` or a merge `add`, another outside call can give the open run the new getter or setter, and in a run opened inside another run a changed getter or setter can still reach it, also one changed before the inner run opened.
   - So does a call already running when the run opened, also for a value the run has already read.
   - After a call outside every run used the file first, a change a call in the run makes to what the file held then isn't read by the runs open.
   - A run that already has a tree of its own when the call is made reads the member as it was at the start (#1804, see [Isolation Modes](#isolation-modes)).
