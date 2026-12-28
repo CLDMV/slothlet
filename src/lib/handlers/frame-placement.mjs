@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:52:46-08:00 (1798411966)
+ *	@Last modified time: 2026-12-28T11:52:36-08:00 (1798487556)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,6 +27,7 @@
  */
 import { segmentsOf } from "#helpers/segments";
 import { checkFrameworkScript, frameworkHashList, frameworkSourceTransformed } from "#helpers/framework-hashes";
+import { loadsInFlight } from "#helpers/loads-in-flight";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { fromQueryTag } from "#helpers/query-tag";
 import { DEFAULT_SEARCH_DEPTH, DEFAULT_SEARCH_PROPERTIES } from "#helpers/defaults";
@@ -5214,6 +5215,10 @@ function createModuleLoad(slothlet, filePath, moduleID, reload = null) {
 		},
 		filePath,
 		moduleID: moduleID ?? null,
+		// Whether the file is still being evaluated: its top level runs before its leaves exist, so code reading `self`
+		// in the load's flow meanwhile has none, even where a node from an earlier load stands for the file (#1696). The
+		// loader clears it once the load settles; what the file started runs with `self` from then on.
+		evaluating: true,
 		// The stamp this load's import was made under (a reload's), or null: tells two loads of one file apart.
 		reload: reload === null || reload === undefined ? null : String(reload),
 		// The context the instance runs in now: a reload moves it to a new ID once that ID's context is set up.
@@ -6796,14 +6801,26 @@ function runtime_importedUnder(wrapper, location) {
  * instance's loader is loading (see `Loader#loadingFile`). Its top-level code runs as its module path (S4).
  * @param {object} slothlet - The instance.
  * @param {string|null} [importer=null] - The importing file's URL, for an import being resolved as the file links.
+ * @param {boolean} [evaluatingHelpers=false] - Count a helper file's frame only while the copy of the helper it runs in
+ *   may still be evaluating: once an api file that imported that very copy has been built, the copy has evaluated, and
+ *   its code runs for whoever called it, so the walk goes on to the code further out. A copy loaded for one api file
+ *   (`helpers: "module"`) is that file's alone, and a full reload loads every helper again under the instance's new ID:
+ *   a file built from another copy, or before the reload, says nothing of this one.
+ * @param {object|null} [loader=null] - The loader to ask; null for the one the running code reads through the instance.
  * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
  * @internal
  */
-function runtime_loadingFileRunning(slothlet, importer = null) {
-	const loader = slothlet?.processors?.loader;
+function runtime_loadingFileRunning(slothlet, importer = null, evaluatingHelpers = false, loader = null) {
+	loader ??= slothlet?.processors?.loader;
 	if (typeof loader?.loadingFile !== "function") return null;
 	if (importer !== null) return loader.loadingFile(toComparablePath(importer), runtime_frameModuleTag(importer));
-	for (const frame of framesOf(runtime_captureFrames(24))) {
+	const frames = runtime_captureFrames(24);
+	if (evaluatingHelpers) {
+		const answer = runtime_topLevelLoadIn(slothlet, loader, frames);
+		if (answer !== undefined || !frames.truncated) return answer ?? null;
+		return runtime_topLevelLoadIn(slothlet, loader, runtime_captureFrames(Infinity)) ?? null;
+	}
+	for (const frame of framesOf(frames)) {
 		if ((isFrameworkPath(frame.path) && !frame.evaluated) || StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated || isForeignScript(frame)) return null;
 		const mount = runtime_frameModuleTag(frame.line);
@@ -6815,22 +6832,177 @@ function runtime_loadingFileRunning(slothlet, importer = null) {
 }
 
 /**
+ * The load whose file's top level the code running now belongs to, over captured frames. A leaf's code keeps its
+ * `self`, so the walk stops at it. Code of no leaf's (a helper being evaluated by a `require()`, which no import record
+ * names yet, a package, code compiled from a string, the copy of a helper slothlet rewrote) acts for the code that
+ * called it, further out: a loading file, or a leaf.
+ * @param {object} slothlet - The instance.
+ * @param {object} loader - The loader.
+ * @param {Iterable<object>} frames - The frames, innermost first.
+ * @returns {object|null|undefined} The load, null when a leaf is reached first, undefined when no frame settles it.
+ * @private
+ */
+function runtime_topLevelLoadIn(slothlet, loader, frames) {
+	for (const frame of framesOf(frames)) {
+		if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:")) continue;
+		if (frame.evaluated || isForeignScript(frame)) continue;
+		// The copy the frame runs in, told by its URL: a leaf of another copy or instance of the file is no top level.
+		const load = runtime_loadOfFrame(loader, frame, runtime_frameModuleTag(frame.line));
+		if (load) {
+			// A CommonJS load has no URL of its own, so while it is evaluated its mark matches every frame of the file. A
+			// frame inside a leaf's recorded function is that finished leaf's code, which the copy evaluating now called:
+			// its `self` stays the leaf's, and the read is no read at the file's own top level (#1696). The file's
+			// top-level code, and a function the evaluation defined, sit outside every recorded range, and stay refused.
+			if (!(load.evaluating === true && runtime_leafFunctionHolds(slothlet, frame))) return load;
+		}
+		const helper = runtime_loadsUnder(loader, frame) ? runtime_loadingHelper(slothlet, frame.path, frame, loader) : null;
+		if (helper !== null && !helper.evaluated) return helper;
+		if (helper === null && runtime_isLeafFile(frame.path)) return null;
+	}
+	return undefined;
+}
+
+/**
+ * Whether a frame of a file runs inside a leaf's recorded function: the leaf's source range holds the frame's place, so
+ * the code is that finished leaf's, called while the file's next copy evaluates (#1696). The file's top-level code, and
+ * a function the evaluation defined that nothing exported, sit outside every recorded range.
+ * @param {object} slothlet - The instance whose file the frame runs in.
+ * @param {{path: string, line: string, lineNumber?: number|null, columnNumber?: number|null}} frame - The frame.
+ * @returns {boolean} Whether a recorded leaf's function holds it.
+ * @private
+ */
+function runtime_leafFunctionHolds(slothlet, frame) {
+	const leaves = runtime_taggedLeavesAtFile(
+		slothlet,
+		frame.path,
+		null,
+		runtime_frameModuleTag(frame.line),
+		frame.location ?? null,
+		runtime_instanceRuns(slothlet),
+		false
+	);
+	if (!leaves.length) return false;
+	const source = runtime_sourceOf(frame.path, frame);
+	if (!source) return false;
+	return runtime_leafHolding(leaves, source, frame) !== null;
+}
+
+/**
+ * The load of a file whose own copy a frame runs in: the load of the file that imports exactly the URL the frame names.
+ * Another copy of the file, or another instance's, runs a leaf's code while this one loads, and is no load of it.
+ * @param {object} loader - The loader.
+ * @param {{path: string, location?: string|null}} frame - The frame.
+ * @param {string|null} mount - The mount the frame's location names.
+ * @returns {object|null} The load, or null.
+ * @private
+ */
+function runtime_loadOfFrame(loader, frame, mount) {
+	const loads = loader.loadsOfFile(frame.path, mount);
+	for (let index = 0; index < loads.length; index++) {
+		// A CommonJS leaf has no URL of its own: it is evaluated in one go, so its load says when.
+		if (loads[index].evaluating) return loads[index];
+		const url = loads[index].url;
+		if (url === null) continue;
+		// The path is the load's already: the query tells the copy. vitest's runner names a module by its bare path and the
+		// query, Node by the URL.
+		const at = StringMethods.indexOf(url, "?");
+		const query = at === -1 ? null : StringMethods.slice(url, at);
+		if (query === null) {
+			if (frame.location === url) return loads[index];
+		} else if (
+			(typeof frame.location === "string" && StringMethods.endsWith(frame.location, query)) ||
+			StringMethods.includes(frame.line, `${query}:`)
+		)
+			return loads[index];
+	}
+	return null;
+}
+
+/**
+ * Whether a loader is loading a file for the instance a helper's frame was loaded for.
+ * @param {object} loader - The loader.
+ * @param {{line: string}} frame - The frame.
+ * @returns {boolean} True when it is.
+ * @private
+ */
+function runtime_loadsUnder(loader, frame) {
+	const tag = runtime_frameInstanceTag(frame.line);
+	return tag !== null && loader.loadsUnderTag(tag);
+}
+
+/**
+ * Whether the code running now is a file's own top level while the file loads (#1696): the innermost code that is not
+ * slothlet's or Node's is the copy of a file some running instance is loading (see {@link runtime_loadingFileRunning}).
+ * That code runs before the file's leaves exist, on a reload as on the first load, so it has no `self`, even where a
+ * node from an earlier load already stands at the file's path. A helper file counts while the copy of it that runs may
+ * still be evaluating; once an api file that imported that copy has been built, its code runs for the code that called
+ * it (a leaf's own code keeps the leaf's `self`, the top level's call of it is refused). Every loader of the instance is
+ * asked: a reload started inside the host's `run()` loads the file with the run's tree's loader, which the file's top
+ * level, running in its load's store, does not read through the instance. A file whose top level the load hook saw
+ * start and not yet end counts whenever it runs, a helper a leaf first imports during a call included (see
+ * {@link runtime_evaluatingTopLevelRunning}).
+ * @returns {boolean} True when it is.
+ * @internal
+ */
+function runtime_readAtLoadingTopLevel() {
+	// No file loads anywhere: nothing's top level runs, so skip the walk over the instances and their loaders.
+	if (loadsInFlight.count === 0) return false;
+	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
+		const slothlet = WeakRefMethods.deref(ofList[ofIndex]);
+		if (!slothlet || !runtime_instanceRuns(slothlet)) continue;
+		const loaders = slothlet._loaders();
+		for (let loaderIndex = 0; loaderIndex < loaders.length; loaderIndex++) {
+			const loader = loaders[loaderIndex];
+			if (loader?.isLoading?.() !== true) continue;
+			if (runtime_loadingFileRunning(slothlet, null, true, loader) !== null) return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * Whether a file holds a leaf of any running instance.
+ * @param {string} path - The file, in comparable form.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function runtime_isLeafFile(path) {
+	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
+		const slothlet = WeakRefMethods.deref(ofList[ofIndex]);
+		const files = slothlet ? WeakMapMethods.get(LEAF_FILES, slothlet) : undefined;
+		if (files !== undefined && MapMethods.has(files, path)) return true;
+	}
+	return false;
+}
+
+/**
  * A helper file of an instance's being evaluated for the first time, during the load of a file that imports it: the
  * paths of every api file importing it, directly or through other helpers, as the import record has them (#742). An
  * importing file still loading answers its load's paths (see `Loader#loadingFile`), one already built its module path.
- * Null when any importer cannot be named, or the helper has none.
+ * Null when any importer cannot be named, or the helper has none. `evaluated` says an api file that imported the copy
+ * of the helper the frame runs in has been built already: that copy has finished evaluating, and code of it running now
+ * was called by other code. Only such a file says so: a copy loaded for one api file (`helpers: "module"`) is imported
+ * by that file alone, and a node built under another instance ID (before a full reload, which loads every helper
+ * again) was built from another copy. With no frame, nothing tells the copy, and `evaluated` is false.
  * @param {object} slothlet - The instance.
  * @param {string} helperPath - The helper's file, in comparable form.
- * @returns {{path: string, moduleID: null, paths: ReadonlyArray<string>}|null} The paths it runs as, or null.
+ * @param {{path: string, line: string}|null} [frame=null] - The helper's frame, whose location names the copy.
+ * @param {object|null} [loader=null] - The loader to ask; null for the one the running code reads through the instance.
+ * @returns {{path: string, moduleID: null, paths: ReadonlyArray<string>, evaluated: boolean}|null} The paths it runs
+ *   as, or null.
  * @private
  */
-function runtime_loadingHelper(slothlet, helperPath) {
+function runtime_loadingHelper(slothlet, helperPath, frame = null, loader = null) {
 	const graph = runtime_ladderGraph(slothlet.instanceID);
-	const loader = slothlet.processors.loader;
+	// The copy the frame runs in: the instance ID it was loaded under, and the one api file it was loaded for, if any.
+	const family = frame === null ? null : runtime_frameInstanceTag(frame.line);
+	const copy = family === null ? null : runtime_helperCopyOf(family, frame);
+	loader ??= slothlet.processors.loader;
 	const paths = new Set();
 	const seen = setFrom([helperPath]);
 	const queue = [helperPath];
 	let anyLoading = false;
+	let anyBuilt = false;
 	while (queue.length) {
 		const importers = MapMethods.get(graph, ArrayMethods.pop(queue));
 		if (!(importers == null ? undefined : SetMethods.size(importers))) return null;
@@ -6848,6 +7020,7 @@ function runtime_loadingHelper(slothlet, helperPath) {
 			if (leaves.length) {
 				const module = runtime_fileModuleOf(leaves);
 				if (module.length !== 1) return null;
+				if (family !== null && runtime_builtFromCopy(leaves, importer, family, copy)) anyBuilt = true;
 				SetMethods.add(paths, String(module[0].____slothletInternal.apiPath ?? ""));
 				continue;
 			}
@@ -6857,7 +7030,29 @@ function runtime_loadingHelper(slothlet, helperPath) {
 		}
 	}
 	// A helper evaluating for the first time is evaluated inside a load of a file importing it.
-	return anyLoading && SetMethods.size(paths) ? { path: helperPath, moduleID: null, paths: Objects.freeze(setToArray(paths)) } : null;
+	return anyLoading && SetMethods.size(paths)
+		? { path: helperPath, moduleID: null, paths: Objects.freeze(setToArray(paths)), evaluated: anyBuilt }
+		: null;
+}
+
+/**
+ * Whether an api file's leaves were built from the copy of a helper a frame runs in (see {@link runtime_loadingHelper}):
+ * built under the instance ID the copy was loaded under, and, for a copy loaded for one api file, built from that file
+ * under that file's mount. Such a file imported the copy, so the copy has finished evaluating.
+ * @param {Array<object>} leaves - The leaves built from the importing file.
+ * @param {string} importer - The importing file, in comparable form.
+ * @param {string} family - The instance ID the copy was loaded under.
+ * @param {{path: string, mount: string|null}|null} copy - The api file the copy was loaded for, or null for a copy of
+ *   the whole instance.
+ * @returns {boolean} True when they were.
+ * @private
+ */
+function runtime_builtFromCopy(leaves, importer, family, copy) {
+	if (copy !== null && importer !== copy.path) return false;
+	return ArrayMethods.some(
+		leaves,
+		(wrapper) => runtime_builtUnder(wrapper) === family && (copy === null || (wrapper.____slothletInternal.moduleID ?? null) === copy.mount)
+	);
 }
 
 /**
@@ -8792,6 +8987,7 @@ export function internals(consumer) {
 		runtime_orphanDefiner,
 		runtime_loadingFileRunning,
 		runtime_loadingHelper,
+		runtime_readAtLoadingTopLevel,
 		setApiValueCheck,
 		setHandedOutCheck,
 		setHandedArguments,

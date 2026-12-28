@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T15:48:16-08:00 (1798415296)
+ *	@Last modified time: 2026-12-28T11:52:36-08:00 (1798487556)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3240,6 +3240,13 @@ export class AsyncContextManager {
 		// on every path: spreading the base store must never leave a nested call holding its parent's.
 		const executionStore = { ...baseStore };
 		executionStore.record = this.#recordOf(baseStore);
+		// A leaf called from a file's load (its top level calling through an api the host handed it) runs as itself, with
+		// the instance's `self`: the load's store has none while the file is evaluated (#1696), and that refusal is the
+		// file's top level's alone, never the leaf's.
+		if (baseStore.moduleLoad && currentWrapper && !asHost && !executionStore.self) {
+			const instanceStore = MapMethods.get(this.instances, instanceID);
+			if (instanceStore?.self) executionStore.self = instanceStore.self;
+		}
 		// The call whose own code receives what this call returns, when that call was handed code (ID-D6).
 		let receiver = null;
 		// The code a module caller handed this call, as it holds it: what of it comes back is its own value (#1026).
