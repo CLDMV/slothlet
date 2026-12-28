@@ -354,6 +354,35 @@ function pendingRunOpeningDescriptor(node, prop, member) {
 }
 
 /**
+ * Whether a run's record refuses the write of `key` the caller is about to sink, whatever route reached it: a member
+ * the record holds read-only, or as an accessor with no setter, takes no write, and one the record holds writable —
+ * a definition with `writable: true`, a value the run set, or a removal the run made — takes it whatever the api
+ * object holds (#1493). For a member the record has nothing for, the api object decides as it does outside a run,
+ * and what the run started on decides before what the instance holds now: a change made outside after the run opened
+ * refuses no write of the run's the record has nothing for (#1601). Null is a member the run's opening held nothing
+ * of (#1601): no descriptor refuses the write, and a new key takes only where the root takes one, as the opening
+ * left it. The one decision for every route that sinks a run's write at the root — the root's placement and
+ * {@link ApiManager#setOwnedProperty} alike (#1601).
+ * @param {object|null} apiObject - The api object the decision falls back to.
+ * @param {string|symbol} key - The member written.
+ * @param {boolean|undefined} recordWritable - What the run's own record holds the member with (see
+ *   {@link pendingRunWriteRecord}).
+ * @param {object|undefined|null} opening - What the run's opening held at the root for the member (see
+ *   {@link pendingRunOpeningDescriptor}); undefined when the run has no opening of its own to answer with.
+ * @returns {boolean} Whether the write is refused.
+ * @internal
+ */
+function runWriteRefused(apiObject, key, recordWritable, opening) {
+	if (recordWritable === false) return true;
+	if (recordWritable === true) return false;
+	const held = opening !== undefined ? opening : apiObject == null ? undefined : Reflect.getOwnPropertyDescriptor(apiObject, key);
+	return (
+		(held !== undefined && held !== null && ("value" in held ? !held.writable : held.set === undefined)) ||
+		((held === undefined || held === null) && apiObject != null && !Reflect.isExtensible(apiObject) && !Objects.hasOwn(apiObject, key))
+	);
+}
+
+/**
  * The sink a change a trap is about to make goes to instead of the node (see {@link runWrite}): only for the
  * change the run's `self` is making on this very node and member, once. Null for every other change.
  *
@@ -5173,13 +5202,34 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// The framework's own inspect member the shell starts with (see runViewShell): what a closing drops, unless the
 		// closing took the value's own over it (#1166).
 		const frameworkInspect = Reflect.getOwnPropertyDescriptor(shell, INSPECT_KEY)?.value;
-		const own = (prop) => {
-			// A dotted name is a path: the record holds the member at the container its name reaches below this
-			// view, not at this view's own key (#1601).
-			const dotted = dottedOf(prop);
+		const own = (prop, at = key) => {
+			// A dotted name answers as the key it is: a dot means a path only for an assignment that goes through
+			// `setOwnedProperty`, and a change to a member named with a dot is kept at the container the change was
+			// made on, under the name as it was given (#1601).
 			// A run opened in this one reads what this one had written when it opened (see readThroughOuter).
-			const members = outerHeld(MapMethods.get(run.writes, dotted === null ? key : keyOf(concatLists(parts, listCopy(dotted, 0, -1)))));
-			return members === undefined ? undefined : MapMethods.get(members, dotted === null ? prop : dotted[dotted.length - 1]);
+			const members = outerHeld(MapMethods.get(run.writes, at));
+			return members === undefined ? undefined : MapMethods.get(members, prop);
+		};
+		/**
+		 * The record key a member's name answers at for a write through `setOwnedProperty`: a dot means a path
+		 * there, so the record keeps the write at the container the name reaches below this view, under the name's
+		 * own last segment (#1601). This view's own key for a name with no dot.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {string} The record key.
+		 */
+		const containerKeyOf = (prop) => {
+			const dotted = dottedOf(prop);
+			return dotted === null ? key : keyOf(concatLists(parts, listCopy(dotted, 0, -1)));
+		};
+		/**
+		 * The member's own last name for a write through `setOwnedProperty` (see `containerKeyOf`): the name's last
+		 * segment when it names a path, the name itself when it does not.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {string|symbol} The last name.
+		 */
+		const lastNameOf = (prop) => {
+			const dotted = dottedOf(prop);
+			return dotted === null ? prop : dotted[dotted.length - 1];
 		};
 		const below = (prop) => {
 			const names = typeof prop === "string" ? MapMethods.get(run.below, key) : undefined;
@@ -5193,31 +5243,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {object|null} The descriptor.
 		 */
 		const descriptorBeneathRecord = (prop) => {
-			// A dotted name stands at the container it reaches below this view: the member's own sources are that
-			// node's, as of the run's start where the instance changed the container since (see versionAt) (#1601).
-			const dotted = dottedOf(prop);
-			if (dotted !== null) {
-				let node = forked() ? current() : real;
-				for (let index = 0; index < dotted.length - 1 && node !== null && node !== undefined; index++) {
-					const held = WeakMapMethods.has(RUN_OF_VIEW, node)
-						? readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, dotted[index]))
-						: Reflect.getOwnPropertyDescriptor(node, dotted[index]);
-					node = held === undefined || held === null ? undefined : held.value;
-				}
-				if (node === undefined || node === null) return null;
-				const member = dotted[dotted.length - 1];
-				if (!forked() && snap !== null && !WeakMapMethods.has(RUN_OF_VIEW, node)) {
-					const atStart = versionAt(snap.instance, node, snap.base);
-					if (atStart !== CURRENT) {
-						const held = Reflect.getOwnPropertyDescriptor(atStart, member);
-						return held === undefined ? null : { __proto__: null, ...held };
-					}
-				}
-				const described = WeakMapMethods.has(RUN_OF_VIEW, node)
-					? readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, member))
-					: Reflect.getOwnPropertyDescriptor(node, member);
-				return described ?? null;
-			}
+			// A dotted name answers as the key it is: a dot means a path only for an assignment that goes through
+			// `setOwnedProperty`, and a change to a member named with a dot is kept at the container the change was
+			// made on, under the name as it was given (#1601).
 			if (arrayView) {
 				const copy = arrayCopy();
 				if (copyAnswers(copy, prop)) {
@@ -5289,8 +5317,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {object|null|undefined} The descriptor; null when the record leaves the member absent, and
 		 *   undefined when the record has nothing for it, the member's own sources deciding then.
 		 */
-		const recordDescriptorOf = (prop) => {
-			const layer = own(prop);
+		const recordDescriptorOf = (prop, at = key) => {
+			const layer = own(prop, at);
 			return layer === undefined ? undefined : layer.descriptor;
 		};
 		/**
@@ -5303,8 +5331,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {string|symbol} prop - The member.
 		 * @returns {boolean|undefined} Whether the record holds the member writable.
 		 */
-		const recordWritableOf = (prop) => {
-			const recorded = recordDescriptorOf(prop);
+		const recordWritableOf = (prop, at = key) => {
+			const recorded = recordDescriptorOf(prop, at);
 			if (recorded === undefined) return undefined;
 			if (recorded === null) return true;
 			return "value" in recorded ? recorded.writable === true : recorded.set !== undefined;
@@ -5317,8 +5345,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {string|symbol} prop - The member.
 		 * @returns {boolean|undefined} Whether the record holds it as data.
 		 */
-		const recordDataOf = (prop) => {
-			const layer = own(prop);
+		const recordDataOf = (prop, at = key) => {
+			const layer = own(prop, at);
 			if (layer === undefined) return undefined;
 			return layer.descriptor === null || "value" in layer.descriptor;
 		};
@@ -5332,9 +5360,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {string|symbol} prop - The member.
 		 * @returns {boolean|undefined} Whether the record holds the member writable.
 		 */
-		const writeDecisionOf = (prop) => {
+		const writeDecisionOf = (prop, at = key) => {
 			if (delegatedRunRecord !== null && delegatedRunRecord.decided !== undefined) return delegatedRunRecord.decided;
-			return recordWritableOf(prop);
+			return recordWritableOf(prop, at);
 		};
 		/**
 		 * Whether the member the record keeping a forwarded write holds for it is its data (see {@link writeDecisionOf}
@@ -5344,9 +5372,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {string|symbol} prop - The member.
 		 * @returns {boolean|undefined} Whether the deciding record holds it as data.
 		 */
-		const delegatedRecordDataOf = (prop) => {
+		const delegatedRecordDataOf = (prop, at = key) => {
 			if (delegatedRunRecord !== null && delegatedRunRecord.decided !== undefined) return delegatedRunRecord.data;
-			return recordDataOf(prop);
+			return recordDataOf(prop, at);
 		};
 		let syncing = false;
 		/**
@@ -6835,13 +6863,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (stands !== null && stands.configurable === false) {
 					mayWriteSetter(prop, payload);
 					if (op === "delete") return false;
-					// A dotted name is kept at the container it names, as the change's path says (#1601).
-					const dotted = dottedOf(prop);
-					return sinkOf()({
-						op,
-						...(dotted === null ? {} : { parts: concatLists(parts, dotted) }),
-						descriptor: { __proto__: null, ...payload }
-					});
+					// A definition or a deletion keeps the name as it was given: a dot means a path only for an
+					// assignment that goes through `setOwnedProperty` (#1601).
+					return sinkOf()({ op, descriptor: { __proto__: null, ...payload } });
 				}
 			}
 			if (forked()) {
@@ -6870,7 +6894,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// answers with its own entry, and only one with none for the key passes the question on: an undecided
 				// answer is replaced with this run's own (#1601), and one already decided stays carried.
 				if (op === "set" && (previousRecord === null || previousRecord.decided === undefined))
-					delegatedRunRecord = { decided: recordWritableOf(prop), data: recordDataOf(prop) };
+					// A dotted name names a path: what the deciding run's record holds stands at the container the name
+					// reaches below this view, under the name's own last segment (#1601).
+					delegatedRunRecord = {
+						decided: recordWritableOf(lastNameOf(prop), containerKeyOf(prop)),
+						data: recordDataOf(lastNameOf(prop), containerKeyOf(prop))
+					};
 				delegatedRunSink = sink;
 				try {
 					// The outer view's own copy-on-write access for this run, not a use of it by this run's code (see takeForward).
@@ -6893,14 +6922,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// handed back, so a refused strict assignment throws as on a plain object.
 				const path = ArrayMethods.join(concatLists(parts, [String(prop)]), ".");
 				if (op === "set" && typeof prop === "string") {
-					const nsDecided = writeDecisionOf(prop);
+					// A dot means a path here (a namespace only the run wrote): the record's answer is the container
+					// the name reaches below this view's, under the name's own last segment (#1601).
+					const at = containerKeyOf(prop);
+					const name = lastNameOf(prop);
+					const nsDecided = writeDecisionOf(name, at);
 					return runWrite(
 						slothlet.boundApi,
 						path,
 						sink,
 						() => apiManager.setOwnedProperty(path, payload, writers()),
 						nsDecided,
-						nsDecided === true ? delegatedRecordDataOf(prop) : undefined
+						nsDecided === true ? delegatedRecordDataOf(name, at) : undefined
 					);
 				}
 				const writing = writers();
@@ -6912,7 +6945,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// The record's answer decides the write first (#1493): a member it holds read-only, or as an accessor
 				// with no setter, refuses it with the ownership check answered first (#1601), and a member it holds
 				// writable — one the run made writable again, or wrote, or removed — takes it whatever the root holds.
-				const decided = writeDecisionOf(prop);
+				// A dotted name names a path (an assignment at the root goes through `setOwnedProperty`): the record's
+				// answer is the container the name reaches below this view's, under the name's own last segment (#1601).
+				const at = containerKeyOf(prop);
+				const name = lastNameOf(prop);
+				const decided = writeDecisionOf(name, at);
 				if (decided === false) {
 					mayWriteSetter(prop, payload);
 					return false;
@@ -6921,7 +6958,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// record kept of the root's — and the record keeps none of it, as on a plain object (#1601). A write an
 				// inner run passed on is the deciding run's data write already: this run's own accessor answers nothing.
 				if (decided === true && delegatedRunRecord === null) {
-					const recorded = recordDescriptorOf(prop);
+					const recorded = recordDescriptorOf(name, at);
 					if (recorded !== null && !("value" in recorded)) {
 						if (typeof recorded.set !== "function") return false;
 						mayWriteSetter(prop, payload);
@@ -6952,7 +6989,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							? apiManager.setOwnedProperty(String(prop), unwrapSelfView(payload), writers())
 							: Reflect.set(real, prop, payload),
 					decided,
-					decided === true ? delegatedRecordDataOf(prop) : undefined,
+					decided === true ? delegatedRecordDataOf(name, at) : undefined,
 					openingRootDescriptor
 				);
 			}
@@ -9202,6 +9239,7 @@ export function RunLayer(Base) {
 					runKeptMemberWrite,
 					pendingRunWriteRecord,
 					pendingRunOpeningDescriptor,
+					runWriteRefused,
 					snapshotPrototype,
 					runningRecord,
 					runSelfAt,

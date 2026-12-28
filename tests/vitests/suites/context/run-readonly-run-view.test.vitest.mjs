@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T19:09:14-08:00 (1797822554)
+ *	@Last modified time: 2026-12-27T17:03:57-08:00 (1798419837)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -286,6 +286,12 @@ beforeAll(() => {
 			"\tfor (const key of parts.slice(0, -1)) at = at[key];",
 			"\treturn at;",
 			"}",
+			"/** The object at `parts`: every segment walked, for the rows that name the holder itself. */",
+			"function objectAt(base, parts) {",
+			"\tlet cur = base;",
+			"\tfor (const key of parts) cur = cur?.[key];",
+			"\treturn cur;",
+			"}",
 			"/** A definition module code makes on `self` at `parts`, with what it answered. */",
 			"export function def(parts, descriptor) {",
 			"\ttry {",
@@ -438,6 +444,79 @@ beforeAll(() => {
 			"\t} catch (error) {",
 			"\t\treturn error?.constructor?.name ?? String(error);",
 			"\t}",
+			"}",
+			"/** The dotted-key shapes the rows write at: an object the namespace holds and a class instance. */",
+			"export function seedDotted() {",
+			'\tself.ns.cfg = { "index.html": 1, a: { b: "deep" }, plain: 1 };',
+			"\tclass Box {",
+			"\t\tconstructor() {",
+			"\t\t\tthis.v = 1;",
+			"\t\t}",
+			"\t}",
+			"\tself.inst = new Box();",
+			"\treturn true;",
+			"}",
+			"/** A strict-mode assignment of the literal key `key` on the holder at `parts`, with the outcome and what it reads back. */",
+			"export function setKey(parts, key, value) {",
+			"\ttry {",
+			"\t\tobjectAt(self, parts)[key] = value;",
+			'\t\treturn { outcome: "ok", seen: readKey(parts, key) };',
+			"\t} catch (error) {",
+			"\t\treturn { outcome: error?.constructor?.name ?? String(error), seen: readKey(parts, key) };",
+			"\t}",
+			"}",
+			"/** What the holder at `parts` reads at the literal key `key`. */",
+			"export function readKey(parts, key) {",
+			"\treturn objectAt(self, parts)?.[key];",
+			"}",
+			"/** A definition of the literal key `key` on the holder at `parts`, with what it answered. */",
+			"export function defKey(parts, key, descriptor) {",
+			"\ttry {",
+			"\t\tObject.defineProperty(objectAt(self, parts), key, descriptor);",
+			'\t\treturn "ok";',
+			"\t} catch (error) {",
+			"\t\treturn error?.constructor?.name ?? String(error);",
+			"\t}",
+			"}",
+			"/** A strict-mode deletion of the literal key `key` on the holder at `parts`, with the outcome and what it reads back. */",
+			"export function delKey(parts, key) {",
+			"\ttry {",
+			"\t\tdelete objectAt(self, parts)[key];",
+			'\t\treturn { outcome: "ok", seen: readKey(parts, key) };',
+			"\t} catch (error) {",
+			"\t\treturn { outcome: error?.constructor?.name ?? String(error), seen: readKey(parts, key) };",
+			"\t}",
+			"}",
+			"/** Whether the holder at `parts` holds the literal key `key`, and whether Object.keys lists it. */",
+			"export function heldKey(parts, key) {",
+			"\tconst holder = objectAt(self, parts);",
+			"\treturn { held: key in holder, listed: Object.keys(holder).includes(key) };",
+			"}",
+			"/** The holder at `parts` as JSON, with what a literal key reads there. */",
+			"export function jsonKey(parts, key) {",
+			"\treturn { json: JSON.stringify(objectAt(self, parts)), seen: readKey(parts, key) };",
+			"}",
+			"/** A definition of the literal dotted key `key` on `self` itself, with what it answered. */",
+			"export function defRootKey(key, descriptor) {",
+			"\ttry {",
+			"\t\tObject.defineProperty(self, key, descriptor);",
+			'\t\treturn "ok";',
+			"\t} catch (error) {",
+			"\t\treturn error?.constructor?.name ?? String(error);",
+			"\t}",
+			"}",
+			"/** A strict-mode assignment of the literal dotted key `key` on `self` itself, with the outcome and what it reads back. */",
+			"export function setRootKey(key, value) {",
+			"\ttry {",
+			"\t\tself[key] = value;",
+			'\t\treturn { outcome: "ok", seen: self[key] };',
+			"\t} catch (error) {",
+			"\t\treturn { outcome: error?.constructor?.name ?? String(error), seen: self[key] };",
+			"\t}",
+			"}",
+			"/** What `self` reads at the literal dotted key `key`, and whether it holds it. */",
+			"export function rootKey(key) {",
+			"\treturn { seen: self[key], held: key in self };",
 			"}",
 			"/** A strict-mode deletion of the member of `self` at `parts`, with the outcome and what it reads back. */",
 			"export function del(parts) {",
@@ -3238,6 +3317,28 @@ describe.each(CONFIGS)(
 			expect(made.landed).toBe(5);
 			expect(made.desc.value).toBe(5);
 		});
+
+		it("with the host's root x an accessor with a setter, the write to ns.x by its dotted name lands on ns.x", async () => {
+			Object.defineProperty(api, "x", { get: () => 1, set: () => {}, enumerable: true, configurable: true });
+			const made = await FLOWS.run(api, async () => {
+				const wrote = await api.m.set(["ns.x"], 5);
+				return { outcome: wrote.outcome, landed: await api.m.read(["ns", "x"]), desc: await api.m.desc(["ns", "x"]) };
+			});
+			expect(made.outcome).toBe("ok");
+			expect(made.landed).toBe(5);
+			expect(made.desc.value).toBe(5);
+		});
+
+		it("with the host's root x non-enumerable, the write to ns.x by its dotted name lands on ns.x", async () => {
+			Object.defineProperty(api, "x", { value: 1, writable: true, enumerable: false });
+			const made = await FLOWS.run(api, async () => {
+				const wrote = await api.m.set(["ns.x"], 5);
+				return { outcome: wrote.outcome, landed: await api.m.read(["ns", "x"]), desc: await api.m.desc(["ns", "x"]) };
+			});
+			expect(made.outcome).toBe("ok");
+			expect(made.landed).toBe(5);
+			expect(made.desc.value).toBe(5);
+		});
 	}
 );
 
@@ -3343,3 +3444,160 @@ describe.each(CONFIGS)("Context > a member a run makes non-enumerable leaves the
 		expect(made.keys).toEqual(["held"]);
 	});
 });
+
+describe.each(CONFIGS)("Context > a change to a member named with a dot is kept at the member it names (#1601) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+		await api.m.seedDotted();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	/** The flows the dotted-key rows write in: a run, and a run nested in one of either kind. */
+	const DOTTED_FLOWS = [
+		["a run", FLOWS.run],
+		["a run nested in a run", FLOWS.runInRun],
+		["a full scope nested in a run", FLOWS.fullInRun]
+	];
+
+	it.each(DOTTED_FLOWS)("in %s, an assignment to the dotted key of an object the api holds is kept there", async (_name, flow) => {
+		const made = await flow(api, async () => {
+			const wrote = await api.m.setKey(["ns", "cfg"], "index.html", 5);
+			return { ...wrote, json: await api.m.jsonKey(["ns", "cfg"], "index.html") };
+		});
+		expect(made.outcome).toBe("ok");
+		expect(made.seen).toBe(5);
+		expect(made.json.seen).toBe(5);
+		expect(made.json.json).toContain('"index.html":5');
+	});
+
+	it.each(DOTTED_FLOWS)("in %s, a definition of the dotted key of an object the api holds is kept there", async (_name, flow) => {
+		const made = await flow(api, async () => {
+			const defined = await api.m.defKey(["ns", "cfg"], "index.html", {
+				value: 7,
+				writable: true,
+				enumerable: true,
+				configurable: true
+			});
+			return { defined, seen: await api.m.readKey(["ns", "cfg"], "index.html") };
+		});
+		expect(made.defined).toBe("ok");
+		expect(made.seen).toBe(7);
+	});
+
+	it.each(DOTTED_FLOWS)("in %s, a deletion of the dotted key of an object the api holds is kept there", async (_name, flow) => {
+		const made = await flow(api, async () => {
+			const removed = await api.m.delKey(["ns", "cfg"], "index.html");
+			return { removed, seen: await api.m.readKey(["ns", "cfg"], "index.html") };
+		});
+		expect(made.removed.outcome).toBe("ok");
+		expect(made.removed.seen).toBeUndefined();
+		expect(made.seen).toBeUndefined();
+	});
+
+	it.each(DOTTED_FLOWS)("in %s, a new dotted key on a class instance the api holds is kept there", async (_name, flow) => {
+		const made = await flow(api, async () => {
+			const wrote = await api.m.setKey(["inst"], "k.v", 5);
+			return { ...wrote, held: await api.m.heldKey(["inst"], "k.v") };
+		});
+		expect(made.outcome).toBe("ok");
+		expect(made.seen).toBe(5);
+		expect(made.held.held).toBe(true);
+		expect(made.held.listed).toBe(true);
+	});
+});
+
+describe.each(CONFIGS)("Context > a dotted name at the root of self is kept as the name it is given (#1601) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	/** The flows the root dotted-name rows write in: a run, and a run nested in one of either kind. */
+	const ROOT_FLOWS = [
+		["a run", FLOWS.run],
+		["a run nested in a run", FLOWS.runInRun],
+		["a full scope nested in a run", FLOWS.fullInRun]
+	];
+
+	it.each(ROOT_FLOWS)("in %s, a definition of the dotted name at the root keeps the literal key", async (_name, flow) => {
+		const made = await flow(api, async () => {
+			const defined = await api.m.defRootKey("ns.dotted", { value: 5, writable: true, enumerable: true, configurable: true });
+			return { defined, read: await api.m.rootKey("ns.dotted") };
+		});
+		expect(made.defined).toBe("ok");
+		expect(made.read.seen).toBe(5);
+		expect(made.read.held).toBe(true);
+	});
+
+	it.each(ROOT_FLOWS)("in %s, an assignment of the dotted name at the root lands on the path it names", async (_name, flow) => {
+		const made = await flow(api, async () => {
+			const wrote = await api.m.setRootKey("ns.assigned", 5);
+			return { ...wrote, literal: await api.m.rootKey("ns.assigned"), path: await api.m.read(["ns", "assigned"]) };
+		});
+		expect(made.outcome).toBe("ok");
+		expect(made.literal.seen).toBeUndefined();
+		expect(made.literal.held).toBe(false);
+		expect(made.path).toBe(5);
+	});
+});
+
+describe.each(CONFIGS)(
+	"Context > the nested run's opening decides a write the outer run changed after it opened (#1601) — $name",
+	({ config }) => {
+		let api;
+
+		beforeAll(async () => {
+			api = await slothlet({ ...config, base: BASE, silent: true });
+			await api.m.seed();
+			await api.m.seedDotted();
+		});
+
+		afterAll(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		/** The holders the rows write at: a root member, a member of the namespace's object, a member of the instance. */
+		const OPENED_HOLDERS = [
+			["a root member", [], "z1"],
+			["a member of the namespace's object", ["ns"], "inner"],
+			["a member of the instance", ["inst"], "v"]
+		];
+
+		it.each(OPENED_HOLDERS)(
+			"the outer run makes %s read-only while the nested run is open: the nested write takes",
+			async (_shape, holder, member) => {
+				const made = await api.slothlet.context.run({}, async () => {
+					await api.m.setKey(holder, member, 1);
+					let go;
+					const gate = new Promise((resolve) => {
+						go = resolve;
+					});
+					const inner = api.slothlet.context.run({}, async () => {
+						await gate;
+						return await api.m.setKey(holder, member, 9);
+					});
+					await api.m.defKey(holder, member, { value: 1, writable: false, enumerable: true, configurable: true });
+					go();
+					return await inner;
+				});
+				expect(made.outcome).toBe("ok");
+				expect(made.seen).toBe(9);
+			}
+		);
+	}
+);

@@ -931,6 +931,16 @@ function pendingRunOpeningDescriptor(node, prop, member) {
 }
 
 /**
+ * Forwards to the Run layer's `runWriteRefused`: this file hands it out (see {@link internals}) before the chain
+ * may exist.
+ * @returns {boolean} Whether the write is refused.
+ * @internal
+ */
+function runWriteRefused(apiObject, key, recordWritable, opening) {
+	return M.run.runWriteRefused(apiObject, key, recordWritable, opening);
+}
+
+/**
  * Forwards to the Run layer's `nodeVersion`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2372,6 +2382,7 @@ export function internals(consumer) {
 				takeRunWrite,
 				pendingRunWriteRecord,
 				pendingRunOpeningDescriptor,
+				runWriteRefused,
 				asFrameworkOp,
 				asRunView,
 				asInstance,
