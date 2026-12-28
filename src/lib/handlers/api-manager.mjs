@@ -8343,8 +8343,7 @@ export class ApiManager extends ComponentBase {
 		// Settled before the tree is placed, so the placing asks ownership what each node stands on now (#2196).
 		if (ownershipBefore) ownership.restoreStacks(ownershipBefore, setFrom([moduleID]));
 		ownership?.settleMountPlacement?.(moduleID);
-		await this._restoreApiTree(freshMounted, oldEntry.endpoint, moduleID, oldEntry.collisionMode, forceReplace, {
-			reloadGroup: cycle,
+		await this._restoreApiTree(freshMounted, oldEntry.endpoint, moduleID, oldEntry.collisionMode, {
 			previousApi: inlineAtRoot ? oldEntry.api : mounted(oldEntry.api),
 			previousKeys: oldEntry.builtKeys ?? null,
 			ownershipBefore,
@@ -9467,13 +9466,19 @@ export class ApiManager extends ComponentBase {
 	 * @returns {Promise<void>}
 	 * @private
 	 */
-	async _applyScopedImpl(wrapper, apiPath, implForReload, moduleID, { previousApi, ownershipBefore, placement }) {
+	async _applyScopedImpl(
+		wrapper,
+		apiPath,
+		implForReload,
+		moduleID,
+		{ forceReplace = true, reloadGroup = setFrom([moduleID]), previousApi = null, ownershipBefore = null, placement = null } = {}
+	) {
 		// Another module replaced this whole namespace (forceOverwrite / a "replace" add) and still holds it:
 		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
 		const ownership = this.slothlet.handlers.ownership;
 		const own = ArrayMethods.find(ownership?.getPathHistory(apiPath) ?? [], (entry) => entry.moduleID === moduleID);
 		const hidden = own?.shadowedBy || (placement == null ? undefined : SetMethods.has(placement.held, apiPath));
-		const split = hidden ? null : this._partitionNamespaceChildren(wrapper, apiPath, moduleID, ownershipBefore, placement);
+		const split = hidden ? null : this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement);
 		const freshContribution = implForReload;
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
 		// keys set aside (a lone value, null included, comes only for a path no other module holds, so neither filter reads it).
@@ -9752,7 +9757,11 @@ export class ApiManager extends ComponentBase {
 					// materialization total, and a load it already started never applies (#588).
 					freshWrapper.___invalidate();
 				} else {
-					this.#refreshHidden(child, freshWrapper ? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper, null, null, true) : fresh, moduleID);
+					this.#refreshHidden(
+						child,
+						freshWrapper ? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper, null, null, true) : fresh,
+						moduleID
+					);
 					// The rebuilt wrapper the extraction took the impl from is off the tree from here on (#1236).
 					if (freshWrapper) dropLeafFileRefsSubtree(freshWrapper);
 				}
@@ -9784,7 +9793,7 @@ export class ApiManager extends ComponentBase {
 	 *   (`shared`), and the namespace's key order before they were set aside.
 	 * @private
 	 */
-	_partitionNamespaceChildren(wrapper, apiPath, moduleID, ownershipBefore, placement) {
+	_partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) {
 		const foreign = new Map();
 		const shared = new Map();
 		const ownership = this.slothlet.handlers.ownership;
@@ -9827,7 +9836,8 @@ export class ApiManager extends ComponentBase {
 					Reflect.deleteProperty(wrapper, key);
 					continue;
 				}
-				if (ownership?.getCurrentOwner(childPath)?.moduleID === moduleID) continue;
+				const owner = prior ? ownership.snapshotOwner(prior) : ownership.getCurrentOwner(childPath)?.moduleID;
+				if (SetMethods.has(reloadGroup, owner)) continue;
 			}
 			MapMethods.set(foreign, key, descriptor);
 			// Adopted children are configurable, so this removes them. Were one not, the replace could
