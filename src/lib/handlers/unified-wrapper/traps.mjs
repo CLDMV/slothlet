@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-27T23:55:55-08:00 (1798444555)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1102,7 +1102,7 @@ function writeModuleObject(wrapper, object, prop, value) {
 		const added =
 			Reflect.isExtensible(object) &&
 			Reflect.defineProperty(object, prop, { __proto__: null, value, writable: true, enumerable: true, configurable: true });
-		if (added && typeof prop === "string") SetMethods.add(moduleObjectKeys(object), prop);
+		if (added) SetMethods.add(moduleObjectKeys(object), prop);
 		return added;
 	}
 	if ("value" in held) return held.writable === true && Reflect.defineProperty(object, prop, { __proto__: null, value });
@@ -1177,16 +1177,33 @@ function heldValueOf(value) {
  * so a reload does not keep it; a different value, an added member, a deletion and a changed accessor do (#1132).
  * @param {PropertyDescriptor|undefined} before - The member as the node held it before the trap ran.
  * @param {PropertyDescriptor|undefined} after - The member as the node holds it after the trap ran.
+ * @param {boolean} [written=false] - Whether `after` is what an assignment hands in. Only a primitive equal to the one the
+ *   member holds, or the member's own node, leaves it unchanged then: whether an object or a function was changed in place
+ *   can't be seen. Otherwise two states a node held are compared by what they hold.
  * @returns {boolean} True when neither changed.
  * @private
  */
-function memberUnchanged(before, after) {
+function memberUnchanged(before, after, written = false) {
 	if (before === undefined || after === undefined) return before === after;
 	if ("value" in before !== "value" in after) return false;
 	if ("value" in before) {
+		const node = resolveWrapper(before.value);
+		const other = resolveWrapper(after.value);
+		// A node holding a primitive or a file's `null` or `undefined` is that value.
+		const value = other?.___holdsValue() ? other.___heldValue() : after.value;
+		if (written) {
+			if (value !== null && (typeof value === "object" || typeof value === "function")) return node !== null && node === other;
+			// A node that has loaded nothing holds no value yet, `null` included.
+			if (node !== null && !node.___holdsValue()) return false;
+			return Objects.is(node === null ? before.value : node.___heldValue(), value);
+		}
 		if (Objects.is(before.value, after.value)) return true;
+		if (node === null) return false;
+		if (node === other) return true;
+		if (node.___holdsValue()) return Objects.is(node.___heldValue(), value);
+		// Any other node is what it has loaded. One that has loaded nothing holds no value yet: it is only itself.
 		const held = heldValueOf(before.value);
-		if (held === undefined) return false;
+		if (held === undefined || held === null) return false;
 		return Objects.is(held, after.value) || Objects.is(held, heldValueOf(after.value));
 	}
 	const was = originalAccessor(before);
@@ -5055,6 +5072,12 @@ export function TrapsLayer(Base) {
 						)
 							return false;
 
+						// A writable member written the value it holds keeps what stands there, as at the root: nothing is stored and no
+						// reload has a write to keep (#2536). The module's own object has taken the write above.
+						const before = ownWrite || runTreeNode || queuedDelete ? undefined : heldMemberDescriptor(wrapper, prop);
+						if (before !== undefined && reportsWritable(wrapper, prop) && memberUnchanged(before, { __proto__: null, value }, true))
+							return true;
+
 						// A member the node already holds is replaced where it stands (the definition below), so it keeps its
 						// place among the node's keys, as an assignment to an object's member does (#746).
 						// Wrap-on-set: give an assigned function OR object the SAME context-preserving wrapper
@@ -6169,7 +6192,7 @@ export function TrapsLayer(Base) {
 								return false;
 							if (moduleObject !== null && !Reflect.defineProperty(moduleObject, prop, raw)) return false;
 							if (instance !== null && !Reflect.defineProperty(instance, prop, instanceDescriptor)) return false;
-							if (moduleObject !== null && typeof prop === "string") SetMethods.add(moduleObjectKeys(moduleObject), prop);
+							if (moduleObject !== null) SetMethods.add(moduleObjectKeys(moduleObject), prop);
 							// Whether the member takes a write once defined, as the same definition leaves it on an object (#749): the
 							// node's own store keeps every member read-only, so what was asked for is remembered beside it.
 							const wasData = hasOwn(wrapper, prop) && "value" in Reflect.getOwnPropertyDescriptor(wrapper, prop);
