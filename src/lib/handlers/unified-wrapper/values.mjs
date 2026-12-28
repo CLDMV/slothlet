@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
+ *	@Last modified time: 2026-12-27T19:11:50-08:00 (1798427510)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1815,7 +1815,7 @@ function dataLevels(wrapper) {
 	if (holdsAssignedData(wrapper)) return (internal.dataDepth ?? 0) + 1;
 	// An exported object carries the kept coverage for itself alone. The levels of its export chain above it are the
 	// module's own data: while the file stands, an exact deny on one of their paths covers what is beneath it, and
-	// once the file is gone next stops covering through them entirely — a file's or a folder's path covers nothing
+	// once the file is gone the deny stops covering through them entirely — a file's or a folder's path covers nothing
 	// beneath it after a delete, whatever the export chain held (#1807). So a member of an export counts one level —
 	// its own — however deep the export's chain stands below the file, and the same one rule answers a default
 	// export, a file whose export has the file's own name, and a file's module below the api root.
