@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T23:56:27-08:00 (1798271787)
+ *	@Last modified time: 2026-12-27T14:51:29-08:00 (1798411889)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -194,7 +194,7 @@ describe.each(matrix)(
 		});
 
 		it("a reader refused the getter's call is shown the members but not the accessor", async () => {
-			// PERMISSIONS.md 320: a getter is listed only to a caller whose rules allow both the read and the call of
+			// PERMISSIONS.md, "Code a caller hands to a leaf runs as the caller": a getter is listed only to a caller whose rules allow both the read and the call of
 			// its path — the node's calls and the getter's own path alike leave the accessor out, and the listing
 			// runs nothing of it.
 			api = await slothlet({
