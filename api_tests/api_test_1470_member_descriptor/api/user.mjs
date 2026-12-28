@@ -98,6 +98,12 @@ export function call(name, ...args) {
 }
 
 /** Keep the halves of `shop.total`'s description under this module's own symbol, so a probe runs them as whoever they reach (#1470). @returns {string} Whether they were kept. */
+/** Take the member's own description as this module sees it, so a probe can put it on another node. */
+export function takeTotal() {
+	globalThis[Symbol.for("t2482.userDesc")] = Object.getOwnPropertyDescriptor(self.shop, "total");
+	return "taken";
+}
+
 export function keepTotalHalves() {
 	const described = Object.getOwnPropertyDescriptor(self.shop, "total");
 	globalThis[Symbol.for("t2482.userKept")] = { get: described.get, set: described.set };

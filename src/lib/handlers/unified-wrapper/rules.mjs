@@ -117,7 +117,6 @@ let trustedRootOwn,
 	isBuiltinFunctionMember,
 	ownHalf,
 	runHeldHalf,
-	isCheckedHalf,
 	PINNED_CODE_MEMBERS,
 	checkedStandIn,
 	behindPinnedCode,
@@ -3354,7 +3353,6 @@ export function RulesLayer(Base) {
 					isTerminalData = methods.is.terminalData;
 					ownHalf = methods.nodes.ownHalf;
 					runHeldHalf = methods.materialize.runHeldHalf;
-					isCheckedHalf = methods.materialize.isCheckedHalf;
 					makerOf = methods.nodes.makerOf;
 					nodeAtPath = methods.node.atPath;
 					nodeInCycle = methods.node.inCycle;
@@ -3640,17 +3638,10 @@ export function RulesLayer(Base) {
 				// A member the module's own Proxy answers is read through it (#1394). A Proxy further down the
 				// value's chain — one the module put on a class instance's prototype (#1445) — is not the node's
 				// own route: the read answers from the impl, walking the chain as plain JavaScript does.
-				if (accessor?.proxy) {
-					// A checking half of another node or member that the Proxy holds as the member's getter is decided for
-					// whoever touches the Proxy (#1470): it runs bare, so its own check sees the reader the read was made
-					// by, while every other touch of the Proxy still runs as a call of the node (#597).
-					const described = Reflect.getOwnPropertyDescriptor(accessor.underlying ?? impl, prop);
-					if (described && typeof described.get === "function" && isCheckedHalf(described.get))
-						return runHeldHalf(wrapper, prop, described.get, outer ?? accessor.underlying ?? impl, [], false);
+				if (accessor?.proxy)
 					return moduleProxyRoute(impl, prop) !== null
 						? wrapper.___runAccessor(() => (accessor.underlying ?? impl)[prop], undefined, [], true)
 						: wrapper.___runAccessor(() => impl[prop], undefined, [], true);
-				}
 				if (accessor)
 					return typeof accessor.descriptor.get === "function"
 						? // What the getter answers is the member the node holds, as a data member is: handed out as the member

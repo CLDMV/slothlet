@@ -349,6 +349,7 @@ let reservedKeysOwn,
 	ownHalf,
 	unviewedHalf,
 	shellHalves,
+	proxyHalves,
 	runHeldHalf,
 	frameworkWrite,
 	givenAsIs,
@@ -1948,6 +1949,7 @@ export function TrapsLayer(Base) {
 					runHeldHalf = methods.materialize.runHeldHalf;
 					unviewedHalf = methods.materialize.unviewedHalf;
 					shellHalves = methods.materialize.shellHalves;
+					proxyHalves = methods.materialize.proxyHalves;
 					frameworkWrite = methods.framework.write;
 					givenAsIs = methods.given.asIs;
 					givenViewOn = methods.given.viewOn;
@@ -6097,7 +6099,7 @@ export function TrapsLayer(Base) {
 							// they read anything of the module's. A run-tree node's own copy keeps its path below.
 							const defineProxy = !inRunTree(wrapper) ? moduleProxyRoute(wrapper.____slothletInternal.impl, prop) : null;
 							if (defineProxy !== null) {
-								const defined = Reflect.defineProperty(defineProxy, prop, raw);
+								const defined = Reflect.defineProperty(defineProxy, prop, proxyHalves(raw));
 								// The node reported the definition, so its shell holds it in the form the Proxy took:
 								// the engine checks a non-configurable one against the target (the proxy invariants),
 								// and a sealed node reads its members from the shell once it is sealed (see

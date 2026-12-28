@@ -285,7 +285,7 @@ const CHECKED_ACCESSOR_SETS = new WeakMap();
  * What each checking half stands for, by the node and the member it was handed out for: a definition that names a
  * checking half for the same node and member defines the half it stands for, as a description given back does at the
  * root (see `rootOriginalHalves` in root); on another node or member the check stays (#1470).
- * @type {WeakMap<Function, {wrapper: object, prop: string|symbol, half: Function}>}
+ * @type {WeakMap<Function, {wrapper: object, prop: string|symbol, half: Function, taken: Function}>}
  * @private
  */
 const CHECKED_HALF_RECORDS = new WeakMap();
@@ -336,6 +336,28 @@ function checkedAccessorHalf(wrapper, adopted, kind, prop, taker) {
 	// and the member's module is still there. So a take by a module that is since removed decides nothing, and the
 	// half answers as if the host had taken it: held to whoever runs it.
 	const takerStands = () => Boolean(taker) && !wrapper.____slothlet.handlers.apiManager.isRemovedCaller(taker.wrapper);
+	// The write held to the module that took the description, and the calls its code ran inside when it took it.
+	const takerWrites = () => {
+		if (!takerStands()) return;
+		const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), (segment) => segment !== "");
+		if (typeof prop === "string") listPush(parts, prop);
+		assertOwnedWriteAt(wrapper, parts, {
+			store: null,
+			identity: { currentWrapper: taker.wrapper, ceiling: taker.ceiling }
+		});
+	};
+	// The half as the take alone decides it: what a module's own Proxy holds (see proxyHalves).
+	const taken = !taker
+		? adopted
+		: kind === "get"
+			? function () {
+					const answer = Reflect.apply(adopted, this, arguments);
+					return takerStands() ? readAsReader(wrapper, prop, answer, taker) : answer;
+				}
+			: function (value) {
+					takerWrites();
+					return Reflect.apply(adopted, this, [value]);
+				};
 	checked =
 		kind === "get"
 			? function () {
@@ -354,14 +376,7 @@ function checkedAccessorHalf(wrapper, adopted, kind, prop, taker) {
 					// through the node is - and to the module that took the description, and the calls its code ran
 					// inside when it took it: both must be allowed (see the getter).
 					assertOwnedWrite(wrapper, prop);
-					if (takerStands()) {
-						const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), (segment) => segment !== "");
-						if (typeof prop === "string") listPush(parts, prop);
-						assertOwnedWriteAt(wrapper, parts, {
-							store: null,
-							identity: { currentWrapper: taker.wrapper, ceiling: taker.ceiling }
-						});
-					}
+					takerWrites();
 					return Reflect.apply(adopted, this, [value]);
 				};
 	WeakMapMethods.set(byCeiling, ceilingKey, checked);
@@ -371,7 +386,7 @@ function checkedAccessorHalf(wrapper, adopted, kind, prop, taker) {
 	WeakMapMethods.set(ADOPTED_ACCESSORS, checked, checked);
 	// What this checking half stands for, by the node and member it was handed out for (see CHECKED_HALF_RECORDS): a
 	// definition that names it for the same node and member defines the half it stands for.
-	WeakMapMethods.set(CHECKED_HALF_RECORDS, checked, { wrapper, prop, half: adopted });
+	WeakMapMethods.set(CHECKED_HALF_RECORDS, checked, { wrapper, prop, half: adopted, taken });
 	return checked;
 }
 
@@ -413,6 +428,28 @@ function unviewedHalf(wrapper, prop, half) {
 }
 
 /**
+ * An accessor definition as a module's own Proxy takes it (#1470). A read or a write of the Proxy runs as a call of the
+ * node that fronts it, so a checking half held there would ask the rules of the Proxy's module, whoever makes it. The
+ * Proxy takes halves that decide by the module that took the description alone, and by nobody when the host took it.
+ * A definition that is not configurable stays as it is, since the node's own target holds the same halves (the proxy
+ * invariants).
+ * @param {PropertyDescriptor} descriptor - The definition.
+ * @returns {PropertyDescriptor} The definition for the Proxy.
+ * @private
+ *
+ * @example
+ * Reflect.defineProperty(defineProxy, prop, proxyHalves(raw));
+ */
+function proxyHalves(descriptor) {
+	if (descriptor.configurable !== true || "value" in descriptor) return descriptor;
+	const held = { __proto__: null, ...descriptor };
+	const taken = (half) => (typeof half === "function" ? WeakMapMethods.get(CHECKED_HALF_RECORDS, unwrapSelfView(half))?.taken : undefined);
+	if ("get" in held) held.get = taken(held.get) ?? held.get;
+	if ("set" in held) held.set = taken(held.set) ?? held.set;
+	return held;
+}
+
+/**
  * An accessor as a closed or fixed member holds it for everyone (#1470): the one place that decides which halves
  * change. A half of slothlet's own (an adopted one or a checking one) goes back to the half the node holds and is
  * checked with no taker, so it decides for whoever runs it, never for who closed or fixed the member. A half that is
@@ -441,7 +478,8 @@ function shellHalves(wrapper, prop, described) {
  * node's (see {@link adoptAccessor}), so a run tells it from an accessor the run wrote itself (#1470). Two routes
  * stay raw, and "not ours = the run wrote it" is not always true there, neither of them this function's own change:
  * a run opened inside a run has no wrapper standing for the node (`nodeWrapperOf` is null), and a member closed
- * while the permission system is off keeps its raw half on the shell (see `F/2482-filing-half-taken-while-off.md`).
+ * while the permission system is off keeps its raw half on the shell, which runs as its module once the system is
+ * on again.
  * @param {object|null} wrapper - The node's wrapper, or null when no wrapper stands for the value.
  * @param {PropertyDescriptor|undefined} described - The member as the content holds it.
  * @returns {PropertyDescriptor|undefined} The member with its halves adopted.
@@ -1268,10 +1306,10 @@ export function MaterializeLayer(Base) {
 					checkedAccessorHalf,
 					unviewedHalf,
 					shellHalves,
+					proxyHalves,
 					contentHalves,
 					recordedHalves,
 					runHeldHalf,
-					isCheckedHalf,
 					adoptArrayIntegrity,
 					syncArrayIntegrity,
 					checkpointLoaded
