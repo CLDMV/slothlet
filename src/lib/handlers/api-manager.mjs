@@ -7527,10 +7527,39 @@ export class ApiManager extends ComponentBase {
 			// A callable node loads whatever the files give it now: a namespace takes the shell a fresh load builds (#1449).
 			if (wrapper.____slothletInternal.isCallable) wrapper.____slothletInternal.downgradeOnLoad = true;
 		} else {
+			// A lazy node the reload does not load: the reload resolves as next's does — the node re-arms here on
+			// the fresh build and loads at the next access, and the reload waits for no file (#1449). The members
+			// the build left out of the level (a subfolder's own) stay on the node as they are. A frozen or sealed
+			// node cannot be reset in place, so it takes the rebuild as eager mode applies it (#1302), and the
+			// fresh build that apply reads is materialized first, as on next — that load is the one the reload
+			// waits for.
+			let reArmed = false;
+			if (
+				freshWrapper &&
+				freshWrapper.____slothletInternal.mode === "lazy" &&
+				!freshWrapper.____slothletInternal.state.materialized &&
+				Reflect.isExtensible(existing)
+			) {
+				wrapper.___resetLazy(
+					freshWrapper.____slothletInternal.materializeFunc,
+					freshWrapper.____slothletInternal.memberNames,
+					freshWrapper.____slothletInternal.entryFolders,
+					freshWrapper.____slothletInternal.soleEntry,
+					freshWrapper.____slothletInternal.selfFile,
+					plan.keep
+				);
+				freshWrapper.___invalidate();
+				// A callable node loads whatever the files give it now: a namespace takes the shell a fresh load builds (#1449).
+				if (wrapper.____slothletInternal.isCallable) wrapper.____slothletInternal.downgradeOnLoad = true;
+				reArmed = true;
+			}
 			let impl = fresh;
 			// The member nodes the apply takes over and drops the file references of itself, when the impl is handed on as them.
 			let keptNodes = null;
-			if (freshWrapper) {
+			if (freshWrapper && !reArmed) {
+				// The apply's fresh build is un-materialized exactly where the node could not be re-armed — a closed
+				// node, or a fresh build that is not an unloaded lazy one — and the closed node's apply reads the
+				// files as on next, so the load runs here, while the reload waits for it (#1302).
 				if (freshWrapper.____slothletInternal.mode === "lazy" && !freshWrapper.____slothletInternal.state.materialized) {
 					await freshWrapper.___materialize();
 				}
@@ -7568,47 +7597,53 @@ export class ApiManager extends ComponentBase {
 				}
 				dropLeafFileRefsSubtree(freshWrapper, keptNodes);
 			}
-			// A mount's own level takes what its folder named like the mount's last segment holds, as the add hoists it (Rule 13).
-			if (plan.kind === "level" && endpointParts.length > 0 && plan.target.length === 0 && impl && typeof impl === "object") {
-				const lastPart = endpointParts[endpointParts.length - 1];
-				const dup = Objects.hasOwn(impl, lastPart) ? resolveWrapper(impl[lastPart]) : null;
-				if (dup) {
-					const hoisted = {};
-					for (let ofIndex = 0, ofList = Objects.keys(impl); ofIndex < ofList.length; ofIndex++) {
-						if (ofList[ofIndex] !== lastPart) hoisted[ofList[ofIndex]] = impl[ofList[ofIndex]];
+			// A node the reload re-armed takes no apply: its load is the next access's (#1449).
+			if (!reArmed) {
+				// A mount's own level takes what its folder named like the mount's last segment holds, as the add hoists it (Rule 13).
+				if (plan.kind === "level" && endpointParts.length > 0 && plan.target.length === 0 && impl && typeof impl === "object") {
+					const lastPart = endpointParts[endpointParts.length - 1];
+					const dup = Objects.hasOwn(impl, lastPart) ? resolveWrapper(impl[lastPart]) : null;
+					if (dup) {
+						const hoisted = {};
+						for (let ofIndex = 0, ofList = Objects.keys(impl); ofIndex < ofList.length; ofIndex++) {
+							if (ofList[ofIndex] !== lastPart) hoisted[ofList[ofIndex]] = impl[ofList[ofIndex]];
+						}
+						for (
+							let ofIndex = 0, ofList = filterList(Objects.keys(dup), (k) => !isFrameworkReservedKey(k));
+							ofIndex < ofList.length;
+							ofIndex++
+						) {
+							hoisted[ofList[ofIndex]] = dup[ofList[ofIndex]];
+						}
+						impl = hoisted;
 					}
-					for (
-						let ofIndex = 0, ofList = filterList(Objects.keys(dup), (k) => !isFrameworkReservedKey(k));
-						ofIndex < ofList.length;
-						ofIndex++
-					) {
-						hoisted[ofList[ofIndex]] = dup[ofList[ofIndex]];
-					}
-					impl = hoisted;
 				}
-			}
-			const originalCollisionMode = wrapper.____slothletInternal.state.collisionMode;
-			wrapper.____slothletInternal.state.collisionMode = "replace";
-			try {
-				const previousImpl = wrapper.____slothletInternal.impl;
-				await this._applyScopedImpl(wrapper, path, impl, moduleID, {
-					forceReplace: true,
-					reloadGroup: scope.reloadGroup,
-					previousApi: typeof previousImpl === "function" ? previousImpl : undefined,
-					ownershipBefore: scope.ownershipBefore,
-					placement: scope.placement,
-					keep: plan.keep,
-					// The nodes the unit rebuilds stay the nodes: a reference held to one still reaches the reloaded node, in lazy mode too.
-					reuse: true,
-					unitReload: true
-				});
-			} finally {
-				wrapper.____slothletInternal.state.collisionMode = originalCollisionMode;
-			}
-			// A node that held a function and holds none now is a namespace (or an array): its proxy is the shell a fresh load
-			// builds it on, since a proxy's callability cannot change (#1449).
-			if (wrapper.____slothletInternal.isCallable && !unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(wrapper.____slothletInternal.impl)) {
-				wrapper.___downgradeToObjectProxy();
+				const originalCollisionMode = wrapper.____slothletInternal.state.collisionMode;
+				wrapper.____slothletInternal.state.collisionMode = "replace";
+				try {
+					const previousImpl = wrapper.____slothletInternal.impl;
+					await this._applyScopedImpl(wrapper, path, impl, moduleID, {
+						forceReplace: true,
+						reloadGroup: scope.reloadGroup,
+						previousApi: typeof previousImpl === "function" ? previousImpl : undefined,
+						ownershipBefore: scope.ownershipBefore,
+						placement: scope.placement,
+						keep: plan.keep,
+						// The nodes the unit rebuilds stay the nodes: a reference held to one still reaches the reloaded node, in lazy mode too.
+						reuse: true,
+						unitReload: true
+					});
+				} finally {
+					wrapper.____slothletInternal.state.collisionMode = originalCollisionMode;
+				}
+				// A node that held a function and holds none now is a namespace (or an array): its proxy is the shell a fresh load
+				// builds it on, since a proxy's callability cannot change (#1449).
+				if (
+					wrapper.____slothletInternal.isCallable &&
+					!unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(wrapper.____slothletInternal.impl)
+				) {
+					wrapper.___downgradeToObjectProxy();
+				}
 			}
 		}
 		this._restoreCustomProperties(existing, customProps);
