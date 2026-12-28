@@ -301,7 +301,7 @@ await api.ext.box.p; // the leaf the refusal names — with ext.box.q beside it,
 delete self.ext.box; // allowed — or refused as eager refuses it
 ```
 
-A refusal the rules answer is certain and refuses at the write as eager does. See [PERMISSIONS.md](./PERMISSIONS.md#write-permissions).
+A refusal the rules answer certainly — a member code wrote onto the node, for one — refuses at the write as eager does; a name the scan only lists is answered in doubt, and doubt waits for the load. See [PERMISSIONS.md](./PERMISSIONS.md#write-permissions).
 
 ### A root accessor cannot be fixed in one step while permissions are on
 

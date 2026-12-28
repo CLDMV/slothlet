@@ -108,6 +108,34 @@ import { checkFrameworkScript } from "#helpers/framework-hashes";
 checkFrameworkScript();
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/handlers/api-manager");
 
+/**
+ * Whether a scan level can hold a name its scan does not list (#2379): a level whose members are unknown, one a
+ * file's exports join (`joined`, or `self` on a raw entry record — the same question before the fold), or one whose
+ * only file composes the folder (`sole` — the file's other exports are the folder's members, and the scan lists no
+ * such name until the load). The write gate's entry walk and the permission manager's reach walk ask it of the same
+ * levels, so one place answers.
+ * @param {object|null} level - The scan level, or a raw entry record.
+ * @returns {boolean} Whether it can.
+ * @package
+ */
+export function scanLevelHoldsUnlisted(level) {
+	if (level == null || level.unknown === true) return true;
+	return level.joined === true || level.self === true || level.sole != null;
+}
+
+/**
+ * The form two names are compared in when one may stand for the other (#2379): lower-case, with a `-` and a `_`
+ * left out — the ways a file's name and the member it brings can differ (API-RULES Rule 9), `auto-ip.mjs` bringing
+ * `autoIP` while the scan lists `autoIp`. A member's own name is exact; this comparison is for a name the scan only
+ * lists, whose member may carry another spelling of it, and it only ever answers in doubt.
+ * @param {string} text - The name to fold.
+ * @returns {string} The folded name.
+ * @package
+ */
+export function foldNameText(text) {
+	return StringMethods.replaceAll(StringMethods.replaceAll(StringMethods.toLowerCase(text), "-", ""), "_", "");
+}
+
 // The accessors a custom-property carry took by descriptor instead of by value (#2138): keyed by
 // the carry object the collect returned, read back by the restore that puts them on the node.
 const COLLECTED_ACCESSORS = new WeakMap();
@@ -1476,8 +1504,15 @@ export class ApiManager extends ComponentBase {
 	 */
 	#unloadedWriteAsk(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode) {
 		const permissionManager = this.slothlet.handlers.permissionManager;
-		const verdict = permissionManager.unloadedWriteRefuses(callerPath, targetPath, callerFilePath, runtimeContext, {
-			takesOverNode,
+		// A write on a member of a node the scan answers for is judged at the node itself (#2379): the deny a file's
+		// exports may bring reaches the folder or the file, not the member path — a deny beside the member would
+		// never reach the member path, though the load may judge the member by it. The member a scan does not list
+		// is one coming into being, which takes over nothing, so the private-member wait does not hold it; a write
+		// beneath a file's unknown members takes the file over and is held to the wait as any takeover is.
+		const nodePath = unloaded.scan.node ?? targetPath;
+		const createsMember = nodePath !== targetPath && unloaded.scan.unknown !== true;
+		const verdict = permissionManager.unloadedWriteRefuses(callerPath, nodePath, callerFilePath, runtimeContext, {
+			takesOverNode: createsMember ? false : takesOverNode,
 			scan: unloaded.scan,
 			holderFilePath: unloaded.holderFilePath,
 			holderFolder: unloaded.folderPrivacy
@@ -1486,7 +1521,7 @@ export class ApiManager extends ComponentBase {
 		if (verdict !== "await") return { verdict, paths: [] };
 		return {
 			verdict,
-			paths: permissionManager.unloadedWriteAwaitPaths(unloaded.scan.node ?? targetPath, unloaded.scan)
+			paths: permissionManager.unloadedWriteAwaitPaths(nodePath, unloaded.scan)
 		};
 	}
 
@@ -1650,14 +1685,21 @@ export class ApiManager extends ComponentBase {
 				continue;
 			}
 			// A file entry: the last segment is the file node the write takes over, and a segment before the last is a
-			// member written through the file — the file's exports, and everything beneath them, are unknown either way.
-			if ((level.names != null && SetMethods.has(level.names, name)) || (level.sole != null && level.sole === name))
+			// member written through the file — the file's exports, and everything beneath them, are unknown either
+			// way. So is a name that differs from a listed file's name only in the case of a letter or a `-` for a
+			// `_`: the member's name is the file's to say (API-RULES Rule 9, #2379).
+			if (
+				(level.names != null && SetMethods.has(level.names, name)) ||
+				(level.sole != null && level.sole === name) ||
+				this.#foldsToListedName(level, name)
+			)
 				return this.#foldWaitingWrites({ unknown: true, node: entryPath }, this.#waitingChangesFor(entryPath));
-			// A name the scan does not list is a member coming into being, which takes over nothing — unless a file's
-			// exports join the level, in which case the name may be one of theirs (#2379): unknown either way, and the
-			// node the load decides is the level's own, so the message never names a member that may not exist.
-			if (level.joined === true)
-				return this.#foldWaitingWrites({ unknown: true, node: level.node ?? entryPath }, this.#waitingChangesFor(entryPath));
+			// A name the scan does not list is a member coming into being, which takes over nothing — unless the level
+			// can hold a name the scan does not list (a file's exports join it, or it composes a sole file), in which
+			// case the name may be one of theirs (#2379): unknown either way, and the node the load decides is the
+			// level's own, so the message never names a member that may not exist.
+			if (scanLevelHoldsUnlisted(level))
+				return this.#foldWaitingWrites({ ...level, node: level.node ?? entryPath }, this.#waitingChangesFor(entryPath));
 			return false;
 		}
 		// Unreachable: every iteration of the walk above returns. Defensive for a caller that hands an empty path in.
@@ -1697,6 +1739,28 @@ export class ApiManager extends ComponentBase {
 				? internal.pendingChanges
 				: this.#waitingChangesFor(internal.apiPath ?? "");
 		return this.#foldWaitingWrites(level, changes);
+	}
+
+	/**
+	 * Whether a name the scan does not list exactly is still one a listed file brings (#2379): the member's name is
+	 * the file's to say (API-RULES Rule 9), and it can differ from the file's own only in the case of a letter or a
+	 * `-` for a `_` — a name that folds onto a listed file's name is one of theirs, unknown until the file loads. A
+	 * subfolder's name is the member's own, so it does not fold.
+	 * @param {object} level - The scan level.
+	 * @param {string} name - The name asked.
+	 * @returns {boolean} Whether it folds onto a listed file's name.
+	 * @private
+	 */
+	#foldsToListedName(level, name) {
+		const folded = foldNameText(name);
+		const folders = level.folders;
+		if (level.names == null) return false;
+		for (const listed of setValues(level.names)) {
+			if (listed === name) continue;
+			if (folders != null && MapMethods.has(folders, listed)) continue;
+			if (folded === foldNameText(listed)) return true;
+		}
+		return false;
 	}
 
 	/**
