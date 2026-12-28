@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T20:05:54-08:00 (1798430754)
+ *	@Last modified time: 2026-12-27T21:26:07-08:00 (1798435567)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -86,9 +86,9 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 		async (_label, options) => {
 			await load(options);
 			expect(api.reader.r.cycle()).toEqual({ lap: true, laps: true, twoStep: true, reread: true, deepEqual: true });
-			// The cold walk behind the first deep compare is design-mandated: node's own first attempt runs with cycle
-			// detection off and reads through the views thousands of times before it memoizes (#2417). The row keeps
-			// its own budget above the default, and still fails on a real regression to the walk.
+			// The first deep compare walks the views cold: node's own first attempt runs with cycle detection off and
+			// reads through the views millions of times before it memoizes (#2417). The row keeps its own budget above
+			// the default, and still fails on a real regression to the walk.
 		},
 		180000
 	);
