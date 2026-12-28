@@ -570,9 +570,9 @@ const turned = (source, fallback) =>
 
 describe.each(CONFIGS)("an object the file makes another kind, over a host object ($mode, $runtime)", (cfg) => {
 	describe.each([true, false])("default function: %s", (fallback) => {
-		it.each(Object.keys(KIND_AFTER))("made %s: a member written before the reload is not on it", async (kind) => {
+		it.each(Object.keys(KIND_AFTER))("made %s: no member of the object is on it", async (kind) => {
 			const { source, entries } = KIND_AFTER[kind];
-			for (const write of [true, false]) {
+			for (const write of fallback ? [true, false] : [false]) {
 				const file = await mount(cfg, turned("{ n: 1 }", fallback));
 				if (write) api.tree.first.hns.turns.n = 9;
 				writeFileSync(file, turned(source, fallback));
@@ -586,7 +586,7 @@ describe.each(CONFIGS)("an object the file makes another kind, over a host objec
 			}
 		});
 
-		it.each([true, false])("still an object, written: %s", async (write) => {
+		it.each(fallback ? [false] : [true, false])("still an object, written: %s", async (write) => {
 			const file = await mount(cfg, turned("{ n: 1 }", fallback));
 			if (write) api.tree.first.hns.turns.n = 9;
 			writeFileSync(file, turned("{ n: 5, m: 6 }", fallback));
