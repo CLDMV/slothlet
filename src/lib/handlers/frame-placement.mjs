@@ -8712,6 +8712,7 @@ export function internals(consumer) {
 		leafOfCopy,
 		loadOnStack,
 		pendingLoadAtStack,
+		runtime_instanceLeaves,
 		hostCodeRunning,
 		hostCodeStart,
 		hostStartedByNames,

@@ -120,6 +120,9 @@ const {
 	readNearStack,
 	resolveSupplier,
 	loadOnStack,
+	pendingLoadAtStack,
+	frameDefiner,
+	runtime_instanceLeaves,
 	makingLeaf,
 	ownReceiver,
 	runningOutsideFlow,
@@ -319,7 +322,7 @@ class Adopt {
 }
 
 /**
- * A promise's record of the flow it was made in: the store id the active-instance field named, and with permissions on
+ * A promise's record of the flow it was made in: the store id the active-instance field named, and
  * the call it was created in, while it ran synchronously or in a flow such a promise's reaction ran: the flow's starter.
  * A promise made in a `run()` / `scope()` flow also holds that flow's store, so its jobs run in the flow after the
  * `run()` has returned, for as long as the promise lives (see {@link LiveContextManager#reopenFlowStore}). A promise
@@ -343,6 +346,10 @@ class Adopt {
  * @private
  */
 function promiseFlowStamp() {
+	// The parent of the promise the engine is making, from init until its record is stamped.
+	let made;
+	// Stands for a parent made before the hooks were installed: whether it has settled can't be told.
+	const BEFORE_HOOKS = {};
 	class PromiseFlow extends Adopt {
 		/** @type {PromiseFlowRecord} */
 		#record;
@@ -352,10 +359,39 @@ function promiseFlowStamp() {
 		 * @param {Promise<*>} promise - The promise, as the engine makes it.
 		 * @param {PromiseFlowRecord} record - Its flow, or its flow with its starter and, for a `run()` / `scope()`
 		 *   flow, its store, or its flow marked as one the host started.
+		 * @param {Promise<*>} [parent] - The promise it derives from, when it has one.
 		 */
-		constructor(promise, record) {
+		constructor(promise, record, parent) {
 			super(promise);
 			this.#record = record;
+			this.#parent = parent === undefined ? null : #record in parent ? parent : BEFORE_HOOKS;
+		}
+		/** @type {object|null} The promise it derives from, until its first job. */
+		#parent;
+		/** @type {boolean} Whether it has settled. */
+		#settled = false;
+
+		/**
+		 * Whether the job starting for a promise calls a thenable's `then` rather than a reaction: the promise has no
+		 * parent, or its parent hasn't settled, or this isn't its first job. A reaction's parent has always settled.
+		 * @param {object} target - The promise.
+		 * @returns {boolean|null} Whether it does; null when the parent was made before the hooks were installed.
+		 */
+		static thenJob(target) {
+			if (!(#record in target)) return false;
+			const parent = target.#parent;
+			target.#parent = null;
+			if (parent === BEFORE_HOOKS) return null;
+			return parent === null || !parent.#settled;
+		}
+
+		/**
+		 * Note that a promise has settled.
+		 * @param {object} target - The promise.
+		 * @returns {void}
+		 */
+		static note(target) {
+			if (#record in target) target.#settled = true;
 		}
 
 		/**
@@ -394,10 +430,16 @@ function promiseFlowStamp() {
 	}
 	return Objects.freeze({
 		stamp: (promise, record) => {
-			new PromiseFlow(promise, record);
+			new PromiseFlow(promise, record, made);
+			made = undefined;
 		},
+		made: (parent) => {
+			made = parent;
+		},
+		thenJob: (promise) => PromiseFlow.thenJob(promise),
 		of: (promise) => PromiseFlow.of(promise),
-		settle: (promise) => PromiseFlow.settle(promise)
+		settle: (promise) => PromiseFlow.settle(promise),
+		note: (promise) => PromiseFlow.note(promise)
 	});
 }
 
@@ -990,7 +1032,7 @@ export class LiveContextManager {
 	#pinSource = null;
 
 	/**
-	 * The live instances with permissions on: while there are any, the promise hooks also record who started a flow.
+	 * The live instances: while there are any, the promise hooks also record who started a flow.
 	 * @type {number}
 	 */
 	#flowStarterInstances = 0;
@@ -1150,7 +1192,7 @@ export class LiveContextManager {
 	/**
 	 * The call that started the flow running now, once that call has returned: the module call the promise whose
 	 * reaction is running was created in, directly or in a flow it started. Null for a flow the host started, and where
-	 * Node's promise hooks are not available (a browser), or no live instance has permissions on.
+	 * Node's promise hooks are not available (a browser), or there is no live instance.
 	 * @returns {{wrapper: object, ceiling?: object|ReadonlyArray<object>|null}|null} The starting call's record.
 	 * @internal
 	 */
@@ -1172,10 +1214,157 @@ export class LiveContextManager {
 	}
 
 	/**
+	 * What each running promise job entered (see {@link LiveContextManager#enterThenJob}), by the job's depth.
+	 * @type {Array<object|null>}
+	 */
+	#jobEntered = [];
+	/**
+	 * Whether the code running now belongs to a flow no one can be named for.
+	 * @type {boolean}
+	 */
+	#runningUnknown = false;
+	/**
+	 * The pending load the flow running now was started by, while that load has made no module yet.
+	 * @type {object|null}
+	 */
+	#runningLoading = null;
+	/**
+	 * The innermost call, host callback or mark synchronously entered in a store. A context-only entry is looked through.
+	 * @param {object|undefined} store - The store.
+	 * @returns {object|symbol|null} The entry, or null when nothing that says who runs is entered.
+	 * @private
+	 */
+	#innermostEntry(store) {
+		const entered = store?.__enteredCalls;
+		if (entered !== undefined) for (let index = entered.length - 1; index >= 0; index--) if (entered[index]) return entered[index];
+		return null;
+	}
+	/**
+	 * Who the code running now makes a promise for: the one answer the promise's record is made from.
+	 * @param {object|undefined} store - The store of the flow the promise is made in.
+	 * @returns {{starter: object|null, host: boolean, unknown: boolean, loading: object|null}} The call that started the
+	 *   flow; or the host; or that no one can be named; or the pending load whose module will be the starter.
+	 * @private
+	 */
+	#makerNow(store) {
+		if (this.#syncDepth > 0 && store !== undefined) {
+			const entry = this.#innermostEntry(store);
+			if (entry !== null) {
+				const by = startedBy(entry);
+				if (by === null && isHostEntry(entry)) return { starter: null, host: true, unknown: false, loading: null };
+				const record = by ?? entry;
+				if (entry === UNATTRIBUTED_ENTRY || !record.wrapper) return this.#madeByLoad(true);
+				const suppliers = record.suppliers === undefined && record.flagged && record.parent?.wrapper ? this.#suppliersOf(record) : null;
+				return { starter: suppliers === null ? record : { ...record, suppliers }, host: false, unknown: false, loading: null };
+			}
+			// The callback of a run() / scope(): the store rests as the call that opened it, or as the host.
+			const resting = store[REOPENED_FLOW] === true ? null : this.#baselineFor(store);
+			if (resting !== null) {
+				const ceiling = store.__baselineCeiling ?? null;
+				return { starter: { wrapper: resting, parent: null, flagged: false, ceiling }, host: false, unknown: false, loading: null };
+			}
+		}
+		if (this.#runningStarter !== null || this.#runningHostFlow || this.#runningUnknown || this.#runningLoading !== null)
+			return {
+				starter: this.#runningStarter,
+				host: this.#runningHostFlow && !this.#runningUnknown,
+				unknown: this.#runningUnknown,
+				loading: this.#runningLoading
+			};
+		const loaded = this.#madeByLoad(false);
+		if (loaded.loading !== null || this.#syncDepth !== 0 || this.#jobDepth !== 0) return loaded;
+		// A callback nothing entered (one Node runs for a function slothlet doesn't pin): its frames say whose it is.
+		const telling = this.#tellingScope;
+		this.#tellingScope = true;
+		try {
+			const definer = frameDefiner(null);
+			if (definer === null) return loaded;
+			if (!definer.wrapper) return { ...loaded, unknown: true };
+			const ceiling = Reflect.apply(combineCeilings, undefined, definer.callers ?? []);
+			return { starter: { wrapper: definer.wrapper, parent: null, flagged: false, ceiling }, host: false, unknown: false, loading: null };
+		} finally {
+			this.#tellingScope = telling;
+		}
+	}
+	/**
+	 * The answer of {@link LiveContextManager#makerNow} where no call is known: the load whose file's code is on the stack.
+	 * @param {boolean} unknown - Whether no one can be named when no load is.
+	 * @returns {{starter: null, host: false, unknown: boolean, loading: object|null}} The answer.
+	 * @private
+	 */
+	#madeByLoad(unknown) {
+		const loading = SetMethods.size(this.#loads) === 0 ? null : pendingLoadAtStack(this.#loads);
+		return { starter: null, host: false, unknown: unknown && loading === null, loading };
+	}
+	/**
+	 * The calls that handed down the code running inside a call, when it is not the call's own (see supplierChainCeiling).
+	 * @param {object} record - The call.
+	 * @param {object} [identity] - Its identity, when the caller has it already.
+	 * @returns {*} The ceiling those calls make, or null when the call's own code runs.
+	 * @private
+	 */
+	#suppliersOf(record, identity = this.#recordIdentity(record, null, null)) {
+		if (!identity.unresolved && identity.currentWrapper === record.wrapper) return null;
+		return combineCeilings(identity.currentWrapper, identity.ceiling ?? null, supplierChainCeiling(record));
+	}
+	/**
+	 * Enter the call whose `await` made the promise a job calls a `then` for: the engine calls it with nothing entered.
+	 * @param {PromiseFlowRecord|undefined} record - The promise's record.
+	 * @returns {void}
+	 * @private
+	 */
+	#enterThenJob(record) {
+		if (record?.host === true) return;
+		const starter = this.#runningStarter;
+		const nobody = this.#runningUnknown || this.#runningLoading !== null;
+		// The host's flow, told also where no instance was active when it began.
+		if (!starter && !nobody) this.#runningHostFlow = true;
+		const store = this.#activeID === null ? undefined : MapMethods.get(this.instances, this.#activeID);
+		if (!store) return;
+		if (starter && starter.wrapper?.____slothlet !== store.slothlet) return;
+		let entry;
+		if (starter) {
+			entry = { ...starter, flagged: false, ceiling: combineCeilings(starter.ceiling ?? null, starter.suppliers ?? null), thenJob: true };
+			// What `then` makes carries the call on, past an `await` of its own too (see #thenIdentity).
+			this.#runningStarter = entry;
+		} else if (nobody) {
+			// Any module could have started it: every one of them has to allow what it does.
+			const leaves = runtime_instanceLeaves(store.slothlet);
+			entry = leaves.length
+				? { wrapper: leaves[0], parent: null, flagged: false, ceiling: Reflect.apply(combineCeilings, undefined, copyList(leaves, 1)) }
+				: UNATTRIBUTED_ENTRY;
+		} else entry = new HostCallback(null);
+		this.#jobEntered[this.#jobDepth - 1] = {
+			store,
+			current: store.currentWrapper,
+			caller: store.callerWrapper,
+			ceiling: store.callerCeiling
+		};
+		this.#baselineFor(store);
+		store.currentWrapper = entry.wrapper ?? null;
+		store.callerWrapper = entry.parent?.wrapper ?? null;
+		store.callerCeiling = entry.parent?.ceiling ?? null;
+		listPush(this.#enteredFor(store), entry);
+	}
+	/**
+	 * Leave what the running job entered (see {@link LiveContextManager#enterThenJob}).
+	 * @returns {void}
+	 * @private
+	 */
+	#leaveThenJob() {
+		const held = this.#jobEntered[this.#jobDepth - 1];
+		if (!held) return;
+		this.#jobEntered[this.#jobDepth - 1] = null;
+		ArrayMethods.pop(this.#enteredFor(held.store));
+		held.store.currentWrapper = held.current;
+		held.store.callerWrapper = held.caller;
+		held.store.callerCeiling = held.ceiling;
+	}
+	/**
 	 * Count a live instance, installing the engine's promise hooks for the first (Node; a browser has none). Each promise
 	 * records the flow it was made in, the store the active-instance field names then, and each of its jobs runs in that
 	 * flow: a `run()` / `scope()` waiting at an `await` picks up in its own store whichever flow was entered last, and
-	 * code outside every flow never sees one. With permissions on (see {@link LiveContextManager#holdFlowStarters}) the
+	 * code outside every flow never sees one. The
 	 * record also names the call that started the flow.
 	 * @returns {void}
 	 * @private
@@ -1191,10 +1380,11 @@ export class LiveContextManager {
 		const promiseFlow = this.#promiseFlow;
 		this.#stopFlowHooks = Reflect.apply(CREATE_PROMISE_HOOK, PROMISE_HOOKS, [
 			{
-				// The flow the promise is made in. With permissions on, a promise made while a module's call runs
+				// The flow the promise is made in. A promise made while a module's call runs
 				// synchronously is also that call's; one made in a reaction of a flow a call started is that flow's.
 				// Anything else (the host's own, with no call running) records no starter.
-				init(promise) {
+				init(promise, parent) {
+					promiseFlow.made(parent);
 					// Inside a resource scope whose code has read nothing yet, the scope is told now, as a read would tell it
 					// (see settleScope): the maker's own code keeps the pin, so its promise carries the maker's flow past an
 					// `await`; anyone else's code takes the pin back out, and its promise carries the flow the resource was
@@ -1265,34 +1455,12 @@ export class LiveContextManager {
 						promiseFlow.stamp(promise, { flow, starter: null, store: held, generation: counted, host: true, family: hostFamily });
 						return;
 					}
-					let starter = manager.#runningStarter;
-					// A promise made inside a call slothlet entered as the host is one of the host's own flow, and so is
-					// one made in a reaction of such a promise: the mark travels down the flow's await chain, and code
-					// picking up in the flow stays the host's (see runningFlowHostStarted). A promise a module's call
-					// made synchronously inside it is that call's, and its starter wins.
-					let hostStarted = manager.#runningHostFlow;
-					if (manager.#syncDepth > 0) {
-						const entered = MapMethods.get(manager.instances, flow)?.__enteredCalls;
-						const top = entered?.[entered.length - 1];
-						const by = startedBy(top);
-						if (by !== null) {
-							// A callback a module's call set off: the module's flow, not one the host started.
-							starter = by.wrapper ? by : null;
-							hostStarted = false;
-						} else if (isHostEntry(top)) {
-							starter = null;
-							hostStarted = true;
-						} else if (top === UNATTRIBUTED_ENTRY) {
-							// Code runs as no module here (a build, or a load-pinned listener whose owner is not known
-							// yet): what it makes is its own work, not the host's flow it inherited, so the hold to every
-							// module keeps applying to what its promises start.
-							starter = null;
-							hostStarted = false;
-						} else if (top === null) {
-							// An identity unresolved where the flow was captured (runInFlow): the entry is a looked-through
-							// one, never the host's, and the inherited mark does not travel into it.
-							hostStarted = false;
-						} else if (top?.wrapper) starter = top;
+					const maker = manager.#makerNow(flowStore);
+					const { starter, unknown, loading } = maker;
+					const hostStarted = maker.host;
+					if (!starter && (unknown || loading !== null)) {
+						promiseFlow.stamp(promise, { flow, starter: null, store: held, generation: counted, unknown, loading });
+						return;
 					}
 					if (starter) {
 						const record = { flow, starter, store: held, generation: counted };
@@ -1316,6 +1484,10 @@ export class LiveContextManager {
 				},
 				// Reactions run one at a time from the microtask queue, never inside one another.
 				before(promise) {
+					const thenJob = promiseFlow.thenJob(promise);
+					manager.#runningUnknown = false;
+					manager.#runningLoading = null;
+					manager.#jobEntered[manager.#jobDepth] = null;
 					manager.#jobReopened[manager.#jobDepth] = null;
 					manager.#jobHost[manager.#jobDepth] = null;
 					manager.#jobOuter[manager.#jobDepth++] = manager.#activeID;
@@ -1345,14 +1517,24 @@ export class LiveContextManager {
 						manager.#runningHostFlow = record.hostStarted === true;
 						// A reaction of a promise counted toward a load's generation counts toward the same generation (see init).
 						manager.#countingGeneration = record.generation ?? null;
+						manager.#runningUnknown = record.unknown === true;
+						// The file's module, once its load has made one: until then no one can be named.
+						if (record.loading) {
+							manager.#runningStarter = record.loading.record();
+							manager.#runningLoading = manager.#runningStarter === null ? record.loading : null;
+						}
 					} else {
 						manager.#activeID = manager.#flowIfOpen(record);
 						manager.#runningStarter = null;
 						manager.#runningHostFlow = false;
 						manager.#countingGeneration = null;
 					}
+					if (thenJob || (thenJob === null && !manager.#runningUnknown && manager.#runningLoading === null)) manager.#enterThenJob(record);
 				},
 				after() {
+					if (manager.#jobDepth > 0) manager.#leaveThenJob();
+					manager.#runningUnknown = false;
+					manager.#runningLoading = null;
 					manager.#runningStarter = null;
 					manager.#runningHost = false;
 					manager.#runningHostFamily = null;
@@ -1384,6 +1566,7 @@ export class LiveContextManager {
 					// start work of it — a timer, a listener, a promise chain — and `before` reads it from the record once the
 					// store and starter are gone (#1041). Defensive depth: the engines observed resume every reaction from a
 					// promise stamped at registration, so no job reads the reduced record — kept for one that does.
+					promiseFlow.note(promise);
 					promiseFlow.settle(promise);
 				}
 			}
@@ -1439,7 +1622,7 @@ export class LiveContextManager {
 	}
 
 	/**
-	 * Count a live instance with permissions on: while there are any, the promise hooks record who started each flow
+	 * Count a live instance: while there are any, the promise hooks record who started each flow
 	 * (see {@link LiveContextManager#runningFlowStarter}).
 	 * @returns {void}
 	 * @private
@@ -1449,7 +1632,7 @@ export class LiveContextManager {
 	}
 
 	/**
-	 * Uncount a live instance with permissions on.
+	 * Uncount a live instance.
 	 * @returns {void}
 	 * @private
 	 */
@@ -1773,18 +1956,20 @@ export class LiveContextManager {
 		// Innermost synchronous entry that names a module. An entry without a wrapper (a context-only
 		// `runInContext`) does not change who is calling, so it is looked through. A host pin does:
 		// the callback runs as the host, even when a module invoked it synchronously (#477).
-		const entered = this.#enteredFor(store);
-		for (let index = entered.length - 1; index >= 0; index--) {
-			if (entered[index] === HOST_ENTRY) return { currentWrapper: null, callerWrapper: null, pinnedToHost: true };
-			if (isHostEntry(entered[index])) {
-				const by = entered[index].by;
+		const entry = this.#innermostEntry(store);
+		if (entry !== null) {
+			if (entry === HOST_ENTRY) return { currentWrapper: null, callerWrapper: null, pinnedToHost: true };
+			if (isHostEntry(entry)) {
+				const by = entry.by;
 				return by === null
 					? { currentWrapper: null, callerWrapper: null }
 					: this.#recordIdentity(by, store.callerWrapper, store.callerCeiling);
 			}
-			if (entered[index] === UNATTRIBUTED_ENTRY) return UNATTRIBUTED_IDENTITY;
-			if (entered[index]) return this.#recordIdentity(entered[index], store.callerWrapper, store.callerCeiling);
+			if (entry === UNATTRIBUTED_ENTRY) return UNATTRIBUTED_IDENTITY;
+			return this.#recordIdentity(entry, store.callerWrapper, store.callerCeiling);
 		}
+		const resumed = this.#thenIdentity(store);
+		if (resumed !== null) return resumed;
 
 		const suspended = this.#suspendedFor(store);
 		if (SetMethods.size(suspended) === 0) return this.#restingIdentity(store);
@@ -1849,6 +2034,20 @@ export class LiveContextManager {
 		// calls are in flight, so a read of `self` under this identity is refused rather than handed
 		// the host's exemption (#726).
 		return { ...this.#restingIdentity(store), callsInFlight: true };
+	}
+
+	/**
+	 * The identity of what a thenable's `then` goes on to do after an `await` of its own: the code of the module that wrote
+	 * it, held to the call awaiting it, as before that `await` (see {@link LiveContextManager#enterThenJob}).
+	 * @param {object} store - Instance context store.
+	 * @returns {object|null} The identity; null for any other code.
+	 * @private
+	 */
+	#thenIdentity(store) {
+		const starter = this.#runningStarter;
+		if (starter?.thenJob !== true || starter.wrapper.____slothlet !== store.slothlet) return null;
+		const identity = this.#recordIdentity(starter, store.callerWrapper, store.callerCeiling);
+		return identity.unresolved ? null : identity;
 	}
 
 	/**
@@ -2134,28 +2333,26 @@ export class LiveContextManager {
 			if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
 			return { wrapper: identity.currentWrapper, ceiling: identity.ceiling ?? null, inFlight };
 		}
-		for (let index = entered.length - 1; index >= 0; index--) {
+		const entry = this.#innermostEntry(store);
+		if (entry !== null) {
 			// A host callback a module's call set off registers as that call: what its code starts runs as far as the call may.
-			const by = startedBy(entered[index]);
-			if (by === null && isHostEntry(entered[index])) return { wrapper: null, inFlight };
-			if (entered[index] === UNATTRIBUTED_ENTRY) return { wrapper: null, inFlight, ambiguous: true };
-			if (by !== null) {
-				const identity = this.#recordIdentity(by, null, null);
-				if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
-				return { wrapper: by.wrapper, ceiling: identity.ceiling ?? null, inFlight };
-			}
-			if (entered[index]) {
-				// Code a caller handed the entered call registers as that caller, under the call's ceiling (#597): the call
-				// executing is what the registration belongs to, whoever wrote the code that registers — a then getter the
-				// engine runs while it resolves the call's promise registers for the call it resolves (#1455).
-				const identity = this.#recordIdentity(entered[index], null, null);
-				if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
-				// The file's own code in a flow its load started registers for that load again, as the async runtime's store
-				// for the load carries on (see runModuleLoad).
-				const loading = entered[index].topLevel && identity.currentWrapper === entered[index].wrapper ? entered[index].loading : null;
-				return { wrapper: entered[index].wrapper, ceiling: identity.ceiling ?? null, inFlight, loading };
-			}
+			const by = startedBy(entry);
+			if (by === null && isHostEntry(entry)) return { wrapper: null, inFlight };
+			if (entry === UNATTRIBUTED_ENTRY) return { wrapper: null, inFlight, ambiguous: true };
+			// Code a caller handed the entered call registers as that caller, under the call's ceiling (#597): the call
+			// executing is what the registration belongs to, whoever wrote the code that registers — a then getter the
+			// engine runs while it resolves the call's promise registers for the call it resolves (#1455).
+			const record = by ?? entry;
+			const identity = this.#recordIdentity(record, null, null);
+			if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
+			// The file's own code in a flow its load started registers for that load again, as the async runtime's store
+			// for the load carries on (see runModuleLoad).
+			const loading = by === null && entry.topLevel && identity.currentWrapper === entry.wrapper ? entry.loading : null;
+			const suppliers = record.suppliers ?? (record.flagged ? this.#suppliersOf(record, identity) : null);
+			return { wrapper: record.wrapper, ceiling: identity.ceiling ?? null, inFlight, loading, suppliers };
 		}
+		const resumed = this.#thenIdentity(store);
+		if (resumed !== null) return { wrapper: resumed.currentWrapper, ceiling: resumed.ceiling ?? null, inFlight };
 		if (SetMethods.size(suspended) === 0) {
 			// The host's own code a module's call started registers as that call (after an `await`, as before it).
 			const identity = this.#restingIdentity(store);
@@ -2663,7 +2860,7 @@ export class LiveContextManager {
 					});
 			}
 			if (!store) return listeners;
-			const { wrapper, ceiling, inFlight, ambiguous, loading } = registration;
+			const { wrapper, ceiling, inFlight, ambiguous, loading, suppliers = null } = registration;
 			if (loading)
 				return mapList(listeners, (listener) => {
 					if (typeof listener !== "function") return listener;
@@ -2676,7 +2873,7 @@ export class LiveContextManager {
 			if (ambiguous || (!wrapper && !inFlight))
 				return mapList(listeners, (listener) =>
 					typeof listener === "function"
-						? carryFlow(ambiguous ? listener : setOffListener(listener, store.instanceID), store, !ambiguous)
+						? carryFlow(ambiguous ? asUnknown(listener) : setOffListener(listener, store.instanceID), store, !ambiguous)
 						: listener
 				);
 			// A call one module's code made into another inside a run: what it pins is that call's alone, and the host's code
@@ -2691,7 +2888,7 @@ export class LiveContextManager {
 				// What the listener runs for is recorded on the function the code registered, so what the emitter's
 				// `listeners()` hands back is held to the rules of the module that registered each listener (#700).
 				recordRegisteredOwner(listener, wrapper);
-				const pinnedListener = carryFlow(pinListener(listener, store.instanceID, wrapper, ceiling ?? null), store, !wrapper);
+				const pinnedListener = carryFlow(pinListener(listener, store.instanceID, wrapper, ceiling ?? null, suppliers), store, !wrapper);
 				if (callOfAnother && this.#pinSource !== null && this.#pinSource !== false) {
 					this.#pinSource.hostKeeps = maker !== null ? maker.hostKeeps : false;
 					if (maker !== null) this.#pinSource.maker = maker;
@@ -2735,6 +2932,22 @@ export class LiveContextManager {
 			};
 		};
 		/**
+		 * A callback registered by code no one can be named for: what it starts can't be named either.
+		 * @param {Function} listener - The callback.
+		 * @returns {Function} The callback.
+		 */
+		const asUnknown = (listener) =>
+			function slothlet_unknownListener(...args) {
+				const manager = liveContextManagerRef;
+				const previous = manager.#runningUnknown;
+				manager.#runningUnknown = true;
+				try {
+					return FunctionMethods.apply(listener, this, args);
+				} finally {
+					manager.#runningUnknown = previous;
+				}
+			};
+		/**
 		 * The replacement for a callback the host registered with nothing in flight: run as it is, except where a module's
 		 * call running in another flow sets it off (a timer of the module's running a host emitter's `emit()`), which the
 		 * flow the callback is carried into does not name: it runs as far as that call may then (see {@link HostCallback}).
@@ -2756,9 +2969,10 @@ export class LiveContextManager {
 		 * @param {string} instanceID - Instance it was registered on.
 		 * @param {object|null} wrapper - The module that registered it, or null for the host.
 		 * @param {object|null} ceiling - The call the registering code ran inside, when that call was not its own (#597).
+		 * @param {*} [suppliers] - The calls that handed the registering code down, for the flows the callback starts.
 		 * @returns {Function} The pinned callback.
 		 */
-		const pinListener = (listener, instanceID, wrapper, ceiling) => {
+		const pinListener = (listener, instanceID, wrapper, ceiling, suppliers = null) => {
 			if (this.#pinSource !== null) this.#pinSource = { instanceID, wrapper, ceiling, loading: null };
 			return function slothlet_pinnedEventListener(...args) {
 				// The instance can be gone by the time a deferred callback runs: a listener registered
@@ -2796,7 +3010,11 @@ export class LiveContextManager {
 					null,
 					false,
 					false,
-					false
+					false,
+					null,
+					null,
+					null,
+					suppliers
 				);
 			};
 		};
@@ -4108,14 +4326,9 @@ export class LiveContextManager {
 		// Every flow is carried across its promise jobs for as long as the instance lives (see holdFlowHooks).
 		store.__holdsFlowHooks = true;
 		this.#holdFlowHooks();
-		// With permissions on, who started a flow is recorded for as long as the instance lives (see runningFlowStarter).
-		const permissions = config?.permissions;
-		if (
-			permissions &&
-			(permissions.mode === undefined || permissions.mode === true || permissions.mode === "on" || permissions.mode === "strict")
-		) {
-			this.countPermissions(instanceID);
-		}
+		// Who started a flow is recorded for as long as the instance lives (see runningFlowStarter).
+		store.__recordsFlowStarters = true;
+		this.#holdFlowStarters();
 
 		// In live mode, automatically set as current if it's the first/only instance
 		if (!this.#activeID) {
@@ -4123,21 +4336,6 @@ export class LiveContextManager {
 		}
 
 		return store;
-	}
-
-	/**
-	 * Count an instance as one with permissions on (see {@link LiveContextManager#holdFlowStarters}): at its start with them
-	 * on, and when they are switched on later. Counted once; a later switch off does not count it down (a run's copy or a
-	 * later switch back may still need it, and the cost of leaving it counted is a slower path), only its shutdown does.
-	 * @param {string} instanceID - The instance.
-	 * @returns {void}
-	 * @internal
-	 */
-	countPermissions(instanceID) {
-		const store = MapMethods.get(this.instances, instanceID);
-		if (store === undefined || store.__recordsFlowStarters === true) return;
-		store.__recordsFlowStarters = true;
-		this.#holdFlowStarters();
 	}
 
 	/**
@@ -4182,6 +4380,8 @@ export class LiveContextManager {
 	 *   file registered while it loaded (#726).
 	 * @param {object|null} [loading=null] - The load itself, with `load`: what the file's own code registers in the
 	 *   callback is pinned to it again.
+	 * @param {*} [suppliers=null] - For a callback, the calls that handed down the code that registered it: the flows it
+	 *   starts are held to them too (see {@link LiveContextManager#enterThenJob}).
 	 * @returns {*} Result of function execution
 	 * @public
 	 */
@@ -4200,7 +4400,8 @@ export class LiveContextManager {
 		follow = true,
 		load = null,
 		loading = null,
-		resultSink = null
+		resultSink = null,
+		suppliers = null
 	) {
 		// A host that wrote back a scheduler it read before the patch (vitest's `process.nextTick`) took the patch out.
 		reinstateSchedulerPatching();
@@ -4251,7 +4452,8 @@ export class LiveContextManager {
 					// Entered by code no call accounts for (a node a module kept, used from a timer): code it runs that
 					// cannot be placed is that code's, and refused (#661).
 					unaccountedCaller: entryIdentity.unresolved === true,
-					made: madeCode
+					made: madeCode,
+					suppliers: suppliers ?? undefined
 				}
 			: null;
 		// A callback a file registered while it loaded (#726): the load's own record, so its code is read as the file's
@@ -4588,11 +4790,14 @@ export class LiveContextManager {
 					? { wrapper: flow.currentWrapper, parent: null, flagged: false, ceiling: flow.ceiling ?? null }
 					: HOST_ENTRY
 		);
+		const previousUnknown = this.#runningUnknown;
+		if (flow.unresolved) this.#runningUnknown = true;
 		this.#syncDepth++;
 		try {
 			return fn();
 		} finally {
 			this.#syncDepth--;
+			this.#runningUnknown = previousUnknown;
 			ArrayMethods.pop(entered);
 			this.#activeID = previousInstanceID;
 			store.currentWrapper = previousWrapper;
