@@ -1149,6 +1149,20 @@ function followModuleObject(wrapper, target, prop, integrity = true) {
 }
 
 /**
+ * Whether a node of a run's tree holds a member it was given in the run on its wrapper, over the live value it fronts
+ * (a class instance, an emitter): the value is the module's, which the instance's tree fronts too. The one place
+ * that says a member is the run's own rather than the instance's.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @returns {boolean} True when the node's own member answers.
+ * @private
+ */
+function runTreeHolds(wrapper, prop) {
+	const held = wrapper.____slothletInternal.runHeldKeys;
+	return held !== undefined && SetMethods.has(held, prop);
+}
+
+/**
  * Whether a data member a node reports takes a write (#749): as the module's object holds it where the node fronts
  * one, or as the node's live value holds it; a member only the node holds is written through the node, so it is
  * writable unless it was defined read-only through the node.
@@ -1159,6 +1173,8 @@ function followModuleObject(wrapper, target, prop, integrity = true) {
  */
 function reportsWritable(wrapper, prop) {
 	if (wrapper.____slothletInternal.readOnlyKeys && SetMethods.has(wrapper.____slothletInternal.readOnlyKeys, prop)) return false;
+	// A member a run wrote on a node of its own tree is the node's: the value it stands over is not asked.
+	if (runTreeHolds(wrapper, prop)) return true;
 	const impl = wrapper.____slothletInternal.impl;
 	const live = impl !== null && (typeof impl === "object" || typeof impl === "function") && !util.types.isProxy(impl) ? impl : null;
 	const holder = moduleObjectOf(wrapper) ?? live;
@@ -1781,6 +1797,8 @@ function objectNodeInCycle(wrapper, member, walkUp) {
 	const path = String(wrapper.____slothletInternal.apiPath ?? "");
 	const nodes = moduleObjectNodesOf(wrapper.____slothlet, false);
 	let owner = nodes === undefined ? undefined : WeakMapMethods.get(nodes, member);
+	// The record of an element that has left its array doesn't count: its node answers the array's own path now.
+	if (owner !== undefined && owner.____slothletInternal.hasLeftArray?.() === true) owner = undefined;
 	// The object no module owns — an instance of a class (#1375): the nodes it fronts are the ones the cycle record
 	// holds, and the answer is the node at the path asked — the same path, or the nearest ancestor's, since the same
 	// instance two files or mounts share is fronted by one node each and a read under one of their paths answers
@@ -2119,6 +2137,7 @@ export function NodesLayer(Base) {
 					NO_NODE_PRIMITIVE,
 					followModuleObject,
 					reportsWritable,
+					runTreeHolds,
 					originalAccessor,
 					MAKERS,
 					nodesShared,
