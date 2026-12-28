@@ -8034,6 +8034,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (name !== "__proto__") shape[name] = value;
 			else Objects.defineProperty(shape, name, { __proto__: null, value, writable: true, enumerable: true, configurable: true });
 		};
+		// Whether a member the record holds is listed: a definition says so in its descriptor, a write on the entry itself.
+		// An entry that is not listed is left out of the JSON whatever its kind.
+		const entryListed = (entry) => (entry.op === "define" ? entry.descriptor : entry).enumerable !== false;
 		// The answer the node's tree gave at the instance's last count of saved changes: a tree no object of which has changed
 		// since answers the same, so it is read again only after one has.
 		let walkedAt = -1;
@@ -8108,13 +8111,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							putMember(shape, name, undefined);
 							continue;
 						}
+						if (!entryListed(entry)) continue;
 						if (entry.op === "define" && !("value" in entry.descriptor)) {
 							// An accessor the run defined: read through the view, as the view's own read does.
 							____noteJsonWalkRead();
 							putMember(shape, name, view[name]);
 							continue;
 						}
-						if (entry.op === "define" && entry.descriptor.enumerable === false) continue;
 						const value = entry.op === "define" ? entry.descriptor.value : entry.value;
 						____noteJsonWalkRead();
 						gateShadow(name, value);
@@ -8227,7 +8230,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (typeof prop !== "string") continue;
 				try {
 					____noteJsonWalkRead();
-					if (entry.op === "delete") {
+					if (entry.op === "delete" || !entryListed(entry)) {
 						Reflect.deleteProperty(shape, prop);
 						continue;
 					}
@@ -8235,10 +8238,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						if (!("value" in entry.descriptor)) {
 							// An accessor the run defined: read through the view, as the view's own read does.
 							putMember(shape, prop, view[prop]);
-							continue;
-						}
-						if (entry.descriptor.enumerable === false) {
-							Reflect.deleteProperty(shape, prop);
 							continue;
 						}
 						gateShadow(prop, entry.descriptor.value);
