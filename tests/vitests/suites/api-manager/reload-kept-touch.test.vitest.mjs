@@ -15,7 +15,7 @@
 
 /**
  * @fileoverview A reload keeps the writes the host made on a lazy node, and the node stays unloaded: the kept member
- * sits on the node from the reset on, and the node's first touch answers it and loads the node (#1937). The rows cover each first-touch kind — a
+ * sits on the node from the reset on, and the node's first touch answers it (#1937). The rows cover each first-touch kind — a
  * read, an `in`, a listing, a write of another member, a call, an await — across eager and lazy mode, both runtimes
  * and every permission mode, and pin what the host writes after the reload and the second reload do. An eager reload
  * is unchanged: it materializes its nodes and puts the kept writes on them there.
@@ -50,7 +50,7 @@ const CONFIGS = ["eager", "lazy"].flatMap((mode) =>
 const unloadedWhenLazy = (mode) => (mode === "lazy" ? false : true);
 
 for (const { mode, runtime, permissions, name } of CONFIGS) {
-	describe(`a kept write replays on the node's first touch > ${name}`, () => {
+	describe(`a kept write answers on the node's first touch > ${name}`, () => {
 		let api;
 
 		afterEach(async () => {
@@ -70,7 +70,7 @@ for (const { mode, runtime, permissions, name } of CONFIGS) {
 			api.math.customFlag = "preserved";
 			await api.slothlet.api.reload(".");
 			expect(api.slothlet.node(api.math).materialized, "the node right after the reload").toBe(unloadedWhenLazy(mode));
-			// The read is the node's first touch: it answers the kept value, and a lazy node loads for what follows.
+			// The read is the node's first touch: it answers the kept value, and the await loads the node for what follows.
 			expect(api.math.customFlag, "the kept member read back").toBe("preserved");
 			expect(await api.math.add(1, 1), "the module's function answers").toBe(2);
 		});
@@ -88,7 +88,7 @@ for (const { mode, runtime, permissions, name } of CONFIGS) {
 			],
 			["a call of the module's function", (api) => api.math.add(1, 1), 2],
 			["an await of the node", async (api) => (await api.math).label, "math"]
-		])("%s replays the kept write first", async (_kind, touch, answer) => {
+		])("%s finds the kept write in place", async (_kind, touch, answer) => {
 			api = await slothlet({
 				base: BASE,
 				mode,
@@ -104,7 +104,7 @@ for (const { mode, runtime, permissions, name } of CONFIGS) {
 			expect(api.math.customFlag, "the kept member after the touch").toBe("preserved");
 		});
 
-		it("a kept write is replayed once, and a write made after it stands", async () => {
+		it("a kept write is put back once, and a write made after it stands", async () => {
 			api = await slothlet({
 				base: BASE,
 				mode,
@@ -115,12 +115,12 @@ for (const { mode, runtime, permissions, name } of CONFIGS) {
 			await api.math;
 			api.math.customFlag = "preserved";
 			await api.slothlet.api.reload(".");
-			// The first touch replays the kept write; the host's later write goes over it, and the load puts nothing
+			// The kept write answers the first touch; the host's later write goes over it, and the load puts nothing
 			// back over what the host wrote.
 			expect(api.math.customFlag, "the kept member on the first touch").toBe("preserved");
 			api.math.customFlag = "later";
 			await api.math;
-			expect(api.math.customFlag, "the host's write after the replay").toBe("later");
+			expect(api.math.customFlag, "the host's write after the first touch").toBe("later");
 		});
 
 		it("a host write after the reload, before the first touch, wins over the kept value", async () => {
@@ -134,7 +134,7 @@ for (const { mode, runtime, permissions, name } of CONFIGS) {
 			await api.math;
 			api.math.customFlag = "preserved";
 			await api.slothlet.api.reload(".");
-			// Plain-JS order: the host's write is the later one, and the kept write replays under it.
+			// Plain-JS order: the host's write is the later one, and it stands over the kept value.
 			api.math.customFlag = "host";
 			expect(api.math.customFlag, "the host's write").toBe("host");
 			await api.math;
@@ -159,8 +159,8 @@ for (const { mode, runtime, permissions, name } of CONFIGS) {
 		});
 
 		it("a push onto a kept array member survives the reload and the load", async () => {
-			// The push mutates the kept array itself — no set records it — so the load replaying the kept write
-			// has to replay the array as it stands, push included, in both modes and runtimes.
+			// The push mutates the kept array itself — no set records it — so the load putting the kept write back
+			// has to put the array back as it stands, push included, in both modes and runtimes.
 			api = await slothlet({
 				base: BASE,
 				mode,

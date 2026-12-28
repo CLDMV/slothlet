@@ -108,7 +108,7 @@ function importsNamed(name) {
 
 const RUNTIMES = ["async", "live"];
 
-describe.each(RUNTIMES)("a lazy reload imports the file once > $runtime", (runtime) => {
+describe.each(RUNTIMES)("a lazy reload imports the file once > %s", (runtime) => {
 	let api;
 
 	afterEach(async () => {
@@ -152,7 +152,7 @@ describe.each(RUNTIMES)("a lazy reload imports the file once > $runtime", (runti
 	});
 });
 
-describe.each(RUNTIMES)("an eager reload re-imports the file, as it always has > $runtime", (runtime) => {
+describe.each(RUNTIMES)("an eager reload re-imports the file, as it always has > %s", (runtime) => {
 	let api;
 
 	afterEach(async () => {
@@ -364,7 +364,7 @@ describe.each(LAZY_CONFIGS)("the reload reads a root member no more than it did 
 		api.ns.planted = "root";
 		await api.slothlet.api.reload("ns");
 		expect(api.ns.planted).toBe("root");
-		// The reload reads the member twice, as next does: once to take the tree's writes, once to put them back. It
+		// The reload reads the member twice: once to take the tree's writes, once to put them back. It
 		// loads nothing for the kept writes (#1937), and reads the root no more than that.
 		expect(runs, "the accessor's getter runs across the reload").toBe(2);
 	});
@@ -421,7 +421,7 @@ describe.each(LAZY_CONFIGS)("a reload inside a run loads nothing > lazy / $name"
 			api.ns.deep.planted = 7;
 			await api.slothlet.api.reload("ns");
 			// A reload inside a run loads nothing: the written member reads as an unloaded stand-in right after the
-			// reload, as next answers it, and the reload itself imports nothing for the write.
+			// reload, and the reload itself imports nothing for the write.
 			expect(api.ns.deep.planted, "the written member read sync right after the reload").not.toBe(7);
 			expect(importsNamed("__nsDeepInnerImports") - before.inner, "imports of ns/deep/inner.mjs across the reload").toBe(0);
 			expect(importsNamed("__nsDeepAsideImports") - before.aside, "imports of ns/deep/aside.mjs across the reload").toBe(0);
@@ -439,7 +439,7 @@ describe.each(LAZY_CONFIGS)("a reload inside a run loads nothing > lazy / $name"
 			await api.ns.deep.inner;
 			api.ns.q = 2;
 			await api.slothlet.api.reload("ns");
-			// The reload keeps the run's write on the folder itself as next does: the custom properties the run
+			// The reload keeps the run's write on the folder itself: the custom properties the run
 			// wrote are carried over the reset, so the member answers sync right after the reload has.
 			expect(api.ns.q, "the run's write on the reloaded folder read sync right after the reload").toBe(2);
 			await api.ns;
@@ -538,7 +538,7 @@ describe.each(LAZY_CONFIGS)("a file that fails to load fails its node, not the r
 				}
 				expect(failure, "the reload resolves").toBe(null);
 				// A kept write on a path the reload reset answers on the node's first touch, without the node loading
-				// (#1937): the read of far.tip.planted replays the kept member. For the folder reload, far.tip was reset
+				// (#1937): the read of far.tip.planted answers the kept member. For the folder reload, far.tip was reset
 				// with the tree, and the read is its first touch; a file reload resets only the broken node, so there the
 				// row pins the path beside it was not disturbed. (A file beside the broken one in the same folder cannot
 				// answer: a folder load brings its direct files in together, so the sibling fails with the broken file.)
