@@ -158,6 +158,7 @@ let trustedRootOwn,
 	assertOwnedWriteAt,
 	refuseFixedAccessorDefinition,
 	enforceCallAtPath,
+	enforcePermission,
 	instanceNodeAt,
 	nodeWrapperOf,
 	nodeOpen,
@@ -216,7 +217,9 @@ let trustedRootOwn,
 	sameCrossing,
 	isHostRead,
 	HOST_FRONTS,
-	viewsShared;
+	viewsShared,
+	isReadRedacted,
+	viewNodePath;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -4231,6 +4234,26 @@ const RUN_OF_VIEW = new WeakMap();
 const VIEW_PATH_OF = new WeakMap();
 
 /**
+ * The nodes a run's key holds over a node of another path, each with the node it holds: a key a run stored a node under
+ * holds a node of its own over it, which stands for that node while the run reads and writes at the node's own path, and
+ * whose own checks a change or a read made through the key meets, as outside a run.
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const BEHIND_KEY = new WeakMap();
+
+/**
+ * The node a key's node stands for (see {@link BEHIND_KEY}), however many keys are between; any other value is itself.
+ * @param {*} node - The node.
+ * @returns {*} The node behind it.
+ * @private
+ */
+function behindKey(node) {
+	while (WeakMapMethods.has(BEHIND_KEY, node)) node = WeakMapMethods.get(BEHIND_KEY, node);
+	return node;
+}
+
+/**
  * The `toJSON` functions a run's view hands out for itself (#1367): a view's own answer read through another view is told
  * from the node's framework serializer by being in here.
  * @type {WeakSet<Function>}
@@ -4763,6 +4786,13 @@ function actingFunction(record, fn) {
 }
 
 /**
+ * The prototype every function inherits from.
+ * @type {object}
+ * @private
+ */
+const FUNCTION_PROTOTYPE = Reflect.getPrototypeOf(() => {});
+
+/**
  * A function read through a run's view, as handed out: called with one of the run's views as its receiver, it runs on
  * the node the view reads through, as it would when read off that node.
  * @param {Function} fn - The function.
@@ -5001,19 +5031,57 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		return false;
 	};
 	/**
+	 * Whether what a view reads under a member is the run's own: the view reads the run's own already, or the run made the
+	 * value.
+	 * @param {boolean} above - Whether the view reads the run's own.
+	 * @param {*} value - The member's value.
+	 * @returns {boolean} True when it is the run's own.
+	 */
+	const isLocal = (above, value) => above || WeakSetMethods.has(run.local, value);
+	/**
+	 * Whether a run is this one or one this one is opened in.
+	 * @param {object} other - The run's state.
+	 * @returns {boolean} True for this run and each run above it.
+	 */
+	const isThisRunOrAbove = (other) => {
+		for (let at = run; at !== null && at !== undefined; at = at.parent) if (at === other) return true;
+		return false;
+	};
+	/**
+	 * What a value stands over, when every view it is made of is one of this run or of one it is opened in; null when one
+	 * is a view of a run opened in this one, or beside it, which reads what that run changed.
+	 * @param {object|Function} value - The value.
+	 * @returns {object|Function|null} What it stands over, or null.
+	 */
+	const underOwnViews = (value) => {
+		let real = value;
+		while (real !== null && (typeof real === "object" || typeof real === "function")) {
+			const viewRun = WeakMapMethods.get(RUN_OF_VIEW, real);
+			if (viewRun !== undefined && !isThisRunOrAbove(viewRun)) return null;
+			if (WeakMapMethods.has(RUN_VIEW_REALS, real)) real = WeakMapMethods.get(RUN_VIEW_REALS, real);
+			else {
+				const bare = unwrapSelfView(real);
+				if (bare === real) break;
+				real = bare;
+			}
+		}
+		return real;
+	};
+	/**
 	 * The node of the instance a value stands for, when the value is one of its nodes or a view of one, of this run or of
 	 * a run this one is opened in (#1567, #1577, #1580): what a run storing the value under a key keeps a reference to.
-	 * Undefined for any other value: a framework view (of a namespace object, a prototype, a function the root holds)
-	 * reads through a real that is no node, and a node of a tree a run built of its own is that run's, unless it is the
-	 * tree of a run this one is opened in. A stand-in for a node not loaded yet counts: it is the node, once loaded.
+	 * Undefined for any other value: a view of a run opened in this one, or beside it (see underOwnViews); a framework view
+	 * (of a namespace object, a prototype, a function the root holds) reads through a real that is no node; and a node of
+	 * a tree a run built of its own is that run's, unless it is the tree of a run this one is opened in. A stand-in for a
+	 * node not loaded yet counts: it is the node, once loaded.
 	 * @param {*} value - The value.
 	 * @returns {object|Function|undefined} The node.
 	 */
 	const referenceNodeOf = (value) => {
 		if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined;
-		let real = unwrapSelfView(value);
-		while (real !== null && (typeof real === "object" || typeof real === "function") && WeakMapMethods.has(RUN_VIEW_REALS, real))
-			real = unwrapSelfView(WeakMapMethods.get(RUN_VIEW_REALS, real));
+		const under = underOwnViews(value);
+		if (under === null) return undefined;
+		const real = behindKey(under);
 		if (!isApiNode(real)) return undefined;
 		const wrapper = nodeWrapperOf(real);
 		// A node of another instance is stored as any other value is: a change made through it is that instance's.
@@ -5029,16 +5097,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * @returns {string|undefined} The path, undefined when the node has none of its own.
 	 */
 	const referencePathOf = (node) => {
-		const base = nodeWrapperOf(node)?.____slothletInternal?.apiPath;
-		if (!isLazyStandIn(node)) return typeof base === "string" && base !== "" && !StringMethods.includes(base, "Symbol(") ? base : undefined;
-		const chain = WeakMapMethods.get(WAITING_CHAINS, node) ?? [];
-		const names = typeof base !== "string" || base === "" ? [] : [base];
-		for (let index = 0; index < chain.length; index++) {
-			if (typeof chain[index] !== "string") return undefined;
-			listPush(names, chain[index]);
-		}
-		const path = ArrayMethods.join(names, ".");
-		return path === "" || StringMethods.includes(path, "Symbol(") ? undefined : path;
+		const wrapper = nodeWrapperOf(node);
+		const chain = isLazyStandIn(node) ? (WeakMapMethods.get(WAITING_CHAINS, node) ?? []) : [];
+		for (let index = 0; index < chain.length; index++) if (typeof chain[index] !== "string") return undefined;
+		const path = wrapper === null || wrapper === undefined ? undefined : viewNodePath(node, wrapper);
+		return typeof path === "string" && path !== "" && !StringMethods.includes(path, "Symbol(") ? path : undefined;
 	};
 	/**
 	 * The run's view of a node at the node's own path (#1567, #1577, #1580): what a key the run stored a reference to the
@@ -5052,15 +5115,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * node has no path of its own, or the run read it as no view: a view at the key reads it through.
 	 * @param {object|Function} node - The node.
 	 * @param {boolean} isHost - Whether the host reads through the views (see {@link viewAt}).
+	 * @param {object|Function} [held] - What the key holds, when it is read through one (see {@link BEHIND_KEY}).
 	 * @returns {object|Function|undefined} The view.
 	 */
-	const referenceView = (node, isHost) => {
+	const referenceView = (node, isHost, held) => {
+		// A key that holds a node of its own over this one has a view of its own, for the checks a change through it meets.
+		const over = held !== undefined && WeakMapMethods.has(BEHIND_KEY, held) ? held : undefined;
 		const path = referencePathOf(node);
 		if (path === undefined) return undefined;
 		// A node the run made itself is held by no run above: the run's own view of it is the one every way to it reads.
-		if (WeakSetMethods.has(run.local, node)) return viewAt(splitText(path, "."), node, true, isHost);
+		if (WeakSetMethods.has(run.local, node)) return viewAt(splitText(path, "."), node, true, isHost, over);
 		const above = run.parent === null || run.parent === undefined ? node : (run.parent.nodeView(node) ?? node);
-		return viewAt(splitText(path, "."), above, false, isHost);
+		return viewAt(splitText(path, "."), above, false, isHost, over);
 	};
 	run.nodeView = (node) => referenceView(node, false);
 	/**
@@ -5178,9 +5244,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 		}
 		const value = change.op === "define" ? change.descriptor.value : change.value;
-		// A reference to a node of the instance the run stored under a key (#1567, #1577, #1580) is kept as one: the key reads
-		// and writes as the node's own view does (see the view's reads), and the node is none of the run's own — a read
-		// through the key hands out the node's view as the node's own path reads it, not one the run holds.
+		// A reference to a node the run stored under a key (#1567, #1577, #1580) is kept as one: the key reads and writes as
+		// the node's own view does (see the view's reads). Storing the reference does not make the node the run's own: a node
+		// the run made is noted as its own already (see handOut).
 		if (change.node === undefined && value !== null && (typeof value === "object" || typeof value === "function"))
 			WeakSetMethods.add(run.local, value);
 		return true;
@@ -5199,13 +5265,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 *   namespace only the run wrote.
 	 * @param {boolean} local - Whether the node is one the run wrote (or lies below one).
 	 * @param {boolean} [host=false] - Whether the view is one the host reached through `api` (#936), not through `self`.
+	 * @param {object|Function} [over] - The node a key holds over this one, for the view read at that key (see
+	 *   {@link BEHIND_KEY}): a view of its own, on the same path and record.
 	 * @returns {object|Function} The view.
 	 */
-	const viewAt = (parts, real, local, host = false) => {
+	const viewAt = (parts, real, local, host = false, over) => {
 		const key = keyOf(parts);
 		const readingNow = () => slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID)?.currentWrapper ?? NO_READER;
 		// A node the run closed reads as the view that closed it holds it (#1133).
-		const shut = closedAt(key, real);
+		// The view read at a key with a node of its own answers its own: a change through it looks the closing up (see change).
+		const shut = over === undefined ? closedAt(key, real) : undefined;
 		if (shut !== undefined) return shut;
 		const views = host ? run.hostViews : run.views;
 		const synthetic = host ? run.hostSynthetic : run.synthetic;
@@ -5214,18 +5283,19 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (made !== undefined) return made;
 		} else {
 			const byReal = MapMethods.get(views, key);
-			const made = byReal === undefined ? undefined : WeakMapMethods.get(byReal, real);
+			const made = byReal === undefined ? undefined : WeakMapMethods.get(byReal, over ?? real);
 			if (made !== undefined) return made;
 			// A node standing for the object a node of the run's reads stood for, at the same path (the instance replaced the
 			// member since): the same object, so the same view.
 			// The reader's own view: each reader reads through nodes of its own, so a view is never shared between readers.
 			// A node of a tree the run built of its own holds what the run did to it: it is never the view of another node.
 			const ownWrapper = nodeWrapperOf(real);
-			const source = ownWrapper !== null && ownWrapper !== undefined && inRunTree(ownWrapper) ? undefined : nodeSource(real);
+			const source =
+				over !== undefined || (ownWrapper !== null && ownWrapper !== undefined && inRunTree(ownWrapper)) ? undefined : nodeSource(real);
 			const known = source === undefined ? undefined : WeakMapMethods.get(sourceViewsAt(views, key, source), readingNow());
 			if (known !== undefined) return known;
 		}
-		const view = makeView(parts, real, local, host);
+		const view = makeView(parts, real, local, host, over);
 		if (real === undefined) MapMethods.set(synthetic, key, view);
 		else {
 			let byReal = MapMethods.get(views, key);
@@ -5233,10 +5303,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				byReal = new WeakMap();
 				MapMethods.set(views, key, byReal);
 			}
-			WeakMapMethods.set(byReal, real, view);
+			WeakMapMethods.set(byReal, over ?? real, view);
 			// A node of the run's own tree is not stored under its source either: another node never reads it back.
 			const ownWrapper = nodeWrapperOf(real);
-			const source = ownWrapper !== null && ownWrapper !== undefined && inRunTree(ownWrapper) ? undefined : nodeSource(real);
+			const source =
+				over !== undefined || (ownWrapper !== null && ownWrapper !== undefined && inRunTree(ownWrapper)) ? undefined : nodeSource(real);
 			if (source !== undefined) WeakMapMethods.set(sourceViewsAt(views, key, source), readingNow(), view);
 		}
 		return view;
@@ -5270,10 +5341,100 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * @param {*} real - What it reads through.
 	 * @param {boolean} local - Whether the node is the run's own.
 	 * @param {boolean} [host=false] - Whether the host reached the view through `api` (see {@link viewAt}).
+	 * @param {object|Function} [over] - The node a key holds over this one (see {@link viewAt}).
 	 * @returns {object|Function} The view.
 	 */
-	const makeView = (parts, real, local, host = false) => {
+	const makeView = (parts, real, local, host = false, over) => {
 		const key = keyOf(parts);
+		// A change or a read through a key that holds a node of its own meets that node's checks, and those of each node
+		// between, as outside a run; the node's own check follows where the change or the read is made.
+		const eachKeyNode = (check) => {
+			for (let at = over; WeakMapMethods.has(BEHIND_KEY, at); at = WeakMapMethods.get(BEHIND_KEY, at)) check(nodeWrapperOf(at));
+		};
+		// Whether the rules on one of the view's keys leave this member out, decided as a node decides it for its own path.
+		const withheldAtKey = (prop, held, listing = false) => {
+			let withheld = false;
+			eachKeyNode((holder) => {
+				withheld ||= isReadRedacted(holder, prop, null, null, listing, held);
+			});
+			return withheld;
+		};
+		// A call or a `new` made through a key asks the rules on the key too, before anything of it runs. A rule waiting for a
+		// principal holds a call (`promote`) until the principal has resolved, as the node's own check does. `asked` names the
+		// paths below the key that are asked, each by its member names; `undefined` is the key's own path.
+		const callAtKey = (args, thisArg, call, promote = false, asked = [undefined]) => {
+			let made = call;
+			eachKeyNode((holder) => {
+				for (let index = 0; index < asked.length; index++) {
+					const path = asked[index] === undefined ? undefined : `${holder.____slothletInternal.apiPath}.${asked[index]}`;
+					const gate = enforcePermission(holder, args, promote, null, null, null, thisArg, path);
+					if (!gate) continue;
+					const inner = made;
+					const entry = holder.___liveEntry();
+					made = () => holder.___runAfterPrincipalGate(gate, () => holder.___applyWithEntry(entry, inner));
+				}
+			});
+			return made();
+		};
+		// A function held by the function at a key, as that key hands it out: its calls ask the key's rules, and it is kept
+		// with the key's view, so it is one value there. What every function inherits from the language is left as it is.
+		let keyMembers;
+		const memberAtKey = (holder, target, prop, value, above) => {
+			if (typeof value !== "function") return value;
+			// Only a name every function inherits needs the holder asked whether the value is its own.
+			if (Reflect.has(FUNCTION_PROTOTYPE, prop) && Reflect.getOwnPropertyDescriptor(holder, prop) === undefined) return value;
+			const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
+			if (fixed && !fixed.configurable && !fixed.writable) return value;
+			const names = above === undefined ? String(prop) : `${above}.${String(prop)}`;
+			keyMembers ??= new WeakMap();
+			let byPath = WeakMapMethods.get(keyMembers, value);
+			if (byPath === undefined) WeakMapMethods.set(keyMembers, value, (byPath = new Map()));
+			let member = MapMethods.get(byPath, names);
+			if (member === undefined) {
+				// As outside a run, a call of a member asks the path of what it is read from, and the member's own path too when
+				// the member is listed: a hidden one, as a class's static method is, has none.
+				const listed = Reflect.getOwnPropertyDescriptor(holder, prop)?.enumerable === true;
+				const asked = !listed ? [above] : above === undefined ? [names, above] : [above, names];
+				member = new NativeProxy(value, {
+					__proto__: null,
+					apply: (target, thisArg, args) => callAtKey(args, thisArg, () => Reflect.apply(target, thisArg, args), false, asked),
+					construct: (target, args, newTarget) =>
+						callAtKey(args, undefined, () => Reflect.construct(target, args, newTarget === member ? target : newTarget), false, asked),
+					get: (target, name, receiver) => memberAtKey(target, target, name, Reflect.get(target, name, receiver), names)
+				});
+				MapMethods.set(byPath, names, member);
+			}
+			return member;
+		};
+		// A view standing for a key answers a read, a description and a listing by the rules on the key too.
+		const readingAtKey = (handler) => {
+			if (over === undefined) return handler;
+			const { get, getOwnPropertyDescriptor, ownKeys } = handler;
+			handler.get = (target, prop, receiver) => {
+				const value = get(target, prop, receiver);
+				// A member that is not there reads as undefined, whatever the rules say of its path; an array's node decides a
+				// read of any name but the `then` an await asks for.
+				if (typeof prop === "string" && ((arrayView && prop !== "then") || Reflect.has(view, prop)))
+					eachKeyNode((holder) => enforceRead(holder, prop, unwrapSelfView(value)));
+				return callable ? memberAtKey(view, target, prop, value) : value;
+			};
+			handler.getOwnPropertyDescriptor = (target, prop) => {
+				const described = getOwnPropertyDescriptor(target, prop);
+				return described?.configurable && Reflect.isExtensible(target) && withheldAtKey(prop, described) ? undefined : described;
+			};
+			handler.ownKeys = (target) => {
+				const keys = ownKeys(target);
+				if (!Reflect.isExtensible(target)) return keys;
+				const listed = [];
+				for (let index = 0; index < keys.length; index++) {
+					const fixed = Reflect.getOwnPropertyDescriptor(target, keys[index]);
+					if ((fixed && !fixed.configurable) || !withheldAtKey(keys[index], getOwnPropertyDescriptor(target, keys[index]), true))
+						listPush(listed, keys[index]);
+				}
+				return listed;
+			};
+			return handler;
+		};
 		// A view under a key the run borrows (#936) reads as a view of a run with no tree of its own does.
 		const borrowedHere = () => parts.length !== 0 && keyBorrowed(slothlet, run, parts[0]);
 		const viewForked = () => run.forked && !borrowedHere();
@@ -5899,6 +6060,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// Whether a member of the root is one the snapshot answers for: a member of the api, not one of the framework's.
 		const rootMember = (prop) => typeof prop === "string" && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop);
 		/**
+		 * What the run's record holds at `prop`, as the view hands it out: the one place the read and both serializations
+		 * ask. A reference the run stored under a key (#1567, #1577, #1580) reads as the node it stands for: the run's view
+		 * of the node at its own path, so the key and the path are the same node, with the same changes, judged at the
+		 * node's path. A node the run's `self` no longer holds at its path reads through a view at the key, which is none of
+		 * the run's own either.
+		 * @param {string|symbol} prop - The member.
+		 * @param {object} entry - The record's entry.
+		 * @param {*} value - The value the record leaves the member holding.
+		 * @returns {*} The value handed out.
+		 */
+		const handOutRecorded = (prop, entry, value) =>
+			entry.node !== undefined
+				? (referenceView(entry.node, host, unwrapSelfView(value)) ?? handOut(prop, entry.node, false))
+				: handOut(prop, value, true);
+		/**
 		 * A value read at `prop`, as the view hands it out.
 		 * @param {string|symbol} prop - The member.
 		 * @param {*} value - What was read.
@@ -5932,7 +6108,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// A node a borrowed key holds at a symbol key is the lender's, stale for the run: the run's view of it is handed out
 				// (named as the framework names the node, by the symbol's text), so the run reads it as an owned key's node (#936).
 				if (member && borrowedHere() && (isApiNode(value) || WeakMapMethods.has(RUN_OF_VIEW, value)))
-					return viewAt(concatLists(parts, [String(prop)]), value, childLocal || WeakSetMethods.has(run.local, value), host);
+					return viewAt(concatLists(parts, [String(prop)]), value, isLocal(childLocal, value), host);
 				if (typeof value === "function" && !runsNoModuleCode(value)) {
 					// A symbol-keyed method of the value under a composition layer is handed out by the layer bound to that
 					// value, and the bound form ignores every receiver and runs on the instance itself, where what it writes
@@ -6004,22 +6180,24 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					const onKey = concatLists(parts, [String(prop)]);
 					const at = ArrayMethods.join(onKey, ".");
 					const held = unwrapSelfView(value);
-					const wrapper = nodeWrapperOf(held);
+					const node = behindKey(held);
+					const wrapper = nodeWrapperOf(node);
 					const ownNode =
 						wrapper?.____slothletInternal?.apiPath === at &&
-						(WeakSetMethods.has(run.local, held) || instanceNodeAt(slothlet, at) !== wrapper);
+						(WeakSetMethods.has(run.local, node) || instanceNodeAt(slothlet, at) !== wrapper);
 					if (ownNode) {
 						// What lies below an object the run made is the run's own as well, wherever it is read from next.
-						if (childLocal && !aboveHeld) WeakSetMethods.add(run.local, held);
+						if (childLocal && !aboveHeld) WeakSetMethods.add(run.local, node);
 					} else if (childLocal || WeakMapMethods.get(VIEW_PATH_OF, value) !== keyOf(onKey)) {
-						const node = referenceNodeOf(value);
-						if (node !== undefined) return referenceView(node, host) ?? viewAt(onKey, node, WeakSetMethods.has(run.local, node), host);
+						const referred = referenceNodeOf(value);
+						if (referred !== undefined)
+							return referenceView(referred, host, held) ?? viewAt(onKey, referred, WeakSetMethods.has(run.local, referred), host);
 					}
 				}
 				// A member that is the node itself, or a node above it, answers the view the reader came through (#1304).
 				const onPath = viewOnPath(parts, value, host);
 				if (onPath !== undefined) return onPath;
-				return viewAt(concatLists(parts, [prop]), value, childLocal || WeakSetMethods.has(run.local, value), host);
+				return viewAt(concatLists(parts, [prop]), value, isLocal(childLocal, value), host);
 			}
 
 			// A class's prototype is no node: it is handed out as the run's view of it, so a change made to it stays in the run.
@@ -6387,8 +6565,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// the node at its own path, so the key and the path are the same node, with the same changes, judged at the node's
 					// path. A node the run's `self` no longer holds at its path reads through a view at the key, which is none of the
 					// run's own either.
-									if (entry.node !== undefined) return referenceView(entry.node, host) ?? handOut(prop, entry.node, false);
-					return handOut(prop, recorded.value, true);
+					return handOutRecorded(prop, entry, recorded.value);
 				}
 			}
 			// A member the node does not hold itself is inherited from the prototype the run gave it, if it gave one: a namespace
@@ -6697,6 +6874,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {boolean} Whether it was made.
 		 */
 		const change = (op, prop, payload) => {
+			eachKeyNode((holder) => assertOwnedWrite(holder, prop));
 			const apply = (target) => {
 				if (op === "set") return Reflect.set(target, prop, payload);
 				if (op !== "define") return Reflect.deleteProperty(target, prop);
@@ -6957,26 +7135,40 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				} else {
 					sinkMemo = kept;
 				}
-				// A value the run stores under a key of its own or of a node (#1567, #1577, #1580) that is one of the instance's
-				// nodes, or a view of one (this run's or a run's this one is opened in), is a reference to it, kept as one (see
-				// keep): the entry keeps the node, and the key reads as the run's view of the node at its own path (see
-				// referenceView), so a change made below it stays in the run instead of reaching the instance. Only a node
-				// counts: a framework view (of a namespace object, a prototype, a function the root holds) reads through a real
-				// that is no node, and keeping it as one would hand the real out bare, where a write made below the key reaches
-				// the instance unrecorded. A framework view is kept as itself, whose own traps keep its changes in the run, as
-				// before.
+				// What the key holds, and for whom, decided here for every value a run stores under a key of its own or of a node
+				// (#1567, #1577, #1580), by the run that stores it and by none the change only passes through. A node of the
+				// instance, or a view of one of this run or of one above it, is a reference to it: the entry keeps the node, and the
+				// key reads as the run's view of the node at its own path (see referenceView), so a change made below it stays in the
+				// run instead of reaching the instance. Only a node counts: a framework view (of a namespace object, a prototype, a
+				// function the root holds) reads through a real that is no node, and keeping it as one would hand the real out bare,
+				// where a write made below the key reaches the instance unrecorded. It is kept as itself, whose own traps keep its
+				// changes in the run. A view of a run opened in this one, or beside it, is what the key holds as it is: it reads
+				// what that run changed, which no node holds.
 				const held =
 					op === "set"
 						? payload
 						: op === "define" && payload !== null && typeof payload === "object" && "value" in payload
 							? payload.value
 							: undefined;
-				// The run that stores the value answers it, never a run above the change only passes through.
 				if (delegatedRunSink === null && held !== null && (typeof held === "object" || typeof held === "function")) {
 					const stored = referenceNodeOf(held);
-					if (stored !== undefined) {
+					if (stored !== undefined || underOwnViews(held) === null) {
 						const passed = sinkMemo;
-						sinkMemo = (made) => passed({ __proto__: null, ...made, node: stored });
+						sinkMemo = (made) => {
+							const value = made.op === "define" ? made.descriptor.value : made.value;
+							if (stored === undefined)
+								return passed(
+									made.op === "define"
+										? { __proto__: null, ...made, descriptor: { __proto__: null, ...made.descriptor, value: held } }
+										: { __proto__: null, ...made, value: held }
+								);
+							// A second key of a node holds a node of its own over it, whose checks a change through the key meets (see
+							// BEHIND_KEY).
+							const behind = unwrapSelfView(held);
+							if (value !== null && (typeof value === "object" || typeof value === "function") && unwrapSelfView(value) !== behind)
+								WeakMapMethods.set(BEHIND_KEY, value, behind);
+							return passed({ __proto__: null, ...made, node: stored });
+						};
 					}
 				}
 				return sinkMemo;
@@ -7279,6 +7471,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {boolean} Whether it was made.
 		 */
 		const nodeChange = (op, prototype, sink) => {
+			eachKeyNode((holder) => assertOwnedWrite(holder, null));
 			const keepHere = sink === undefined;
 			sink ??= (made) => {
 				if (made.op === "prototype") {
@@ -7380,7 +7573,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// A member that is the node itself, or a node above it, answers the view the reader came through (#1304).
 					const onPath = viewOnPath(parts, value, host);
 					if (onPath !== undefined) return onPath;
-					return viewAt(concatLists(parts, [prop]), value, local || WeakSetMethods.has(run.local, value), host);
+					return viewAt(concatLists(parts, [prop]), value, isLocal(local, value), host);
 				}
 				// A stand-in, or a crossing view, of an ordinary object of a module's, as before the run had a tree of its own.
 				if (snap !== null && !local && typeof value === "object" && util.types.isProxy(value)) {
@@ -7509,58 +7702,67 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			? {
 					// Called with one of the run's views as its receiver, the function runs on that view (see runViewFunction).
 					apply: (_t, thisArg, args) =>
-						callInRunOf(record, !host, () => {
-							// What the caller hands the call it holds as itself: kept or returned, it comes back as it was given.
-							noteHandedIn(snap, args);
-							// Once the run has a tree of its own the call goes to that tree's node as before: a receiver that is one of
-							// the run's views is the node that view reads through.
-							if (forked()) {
-								// A `#private` class's method runs on the instance itself there too (see callOnRunView).
-								const instance = privateCallReceiverOf(thisArg);
-								if (instance !== null) return privateCallResult(Reflect.apply(current(), instance, args), instance, thisArg);
-								// A view of another run reaches the method as given: it stands for that run's world, not this run's node.
-								const receiver =
-									WeakMapMethods.get(RUN_OF_VIEW, thisArg) === run ? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg) : thisArg;
-								// What the call hands back is held as a call through the view holds it (runResult): an object the
-								// module returned as itself is the run's view of it, read as of the run's start, also once the run
-								// has a tree of its own (#1269) — as the call's own route holds it (see runRoute).
-								return runResult(Reflect.apply(current(), receiver, args));
-							}
-							let instance = null;
-							const result = throughRunView(() => {
-								instance = privateCallReceiverOf(thisArg);
-								// With no run borrowing there is no pass to set.
-								if (slothlet._borrowers === 0) return forwardedTo(real, () => Reflect.apply(real, instance ?? thisArg, args));
-								// The one trap this call makes on a node the run borrows answers as the node itself (see VIEW_PASS).
-								const previousPass = VIEW_PASS;
-								VIEW_PASS = nodeWrapperOf(real);
-								try {
-									return forwardedTo(real, () => Reflect.apply(real, instance ?? thisArg, args));
-								} finally {
-									VIEW_PASS = previousPass;
-								}
-							});
-							// Run on the instance, what it returns reaches the caller as outside a run (see callOnRunView).
-							return instance === null ? runResult(result) : privateCallResult(result, instance, thisArg);
-						}),
+						callInRunOf(record, !host, () =>
+							callAtKey(
+								args,
+								thisArg,
+								() => {
+									// What the caller hands the call it holds as itself: kept or returned, it comes back as it was given.
+									noteHandedIn(snap, args);
+									// Once the run has a tree of its own the call goes to that tree's node as before: a receiver that is one of
+									// the run's views is the node that view reads through.
+									if (forked()) {
+										// A `#private` class's method runs on the instance itself there too (see callOnRunView).
+										const instance = privateCallReceiverOf(thisArg);
+										if (instance !== null) return privateCallResult(Reflect.apply(current(), instance, args), instance, thisArg);
+										// A view of another run reaches the method as given: it stands for that run's world, not this run's node.
+										const receiver =
+											WeakMapMethods.get(RUN_OF_VIEW, thisArg) === run ? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg) : thisArg;
+										// What the call hands back is held as a call through the view holds it (runResult): an object the
+										// module returned as itself is the run's view of it, read as of the run's start, also once the run
+										// has a tree of its own (#1269) — as the call's own route holds it (see runRoute).
+										return runResult(Reflect.apply(current(), receiver, args));
+									}
+									let instance = null;
+									const result = throughRunView(() => {
+										instance = privateCallReceiverOf(thisArg);
+										// With no run borrowing there is no pass to set.
+										if (slothlet._borrowers === 0) return forwardedTo(real, () => Reflect.apply(real, instance ?? thisArg, args));
+										// The one trap this call makes on a node the run borrows answers as the node itself (see VIEW_PASS).
+										const previousPass = VIEW_PASS;
+										VIEW_PASS = nodeWrapperOf(real);
+										try {
+											return forwardedTo(real, () => Reflect.apply(real, instance ?? thisArg, args));
+										} finally {
+											VIEW_PASS = previousPass;
+										}
+									});
+									// Run on the instance, what it returns reaches the caller as outside a run (see callOnRunView).
+									return instance === null ? runResult(result) : privateCallResult(result, instance, thisArg);
+								},
+								true
+							)
+						),
 					// `new` on the view makes a real instance of the class (the class's own prototype) and hands out the run's view
 					// of it, which reads what the run wrote to the prototype (see constructedView). A subclass's own constructor
 					// is its own new target, as before.
 					construct: (_t, args, newTarget) =>
-						callInRunOf(record, !host, () => {
-							const node = forked() ? current() : real;
-							const previousPass = VIEW_PASS;
-							VIEW_PASS = slothlet._borrowers !== 0 && !forked() ? nodeWrapperOf(real) : null;
-							try {
-								if (newTarget !== view) return forwardedTo(node, () => Reflect.construct(node, args, newTarget));
-								return constructedView(
-									node,
-									forwardedTo(node, () => Reflect.construct(node, args))
-								);
-							} finally {
-								VIEW_PASS = previousPass;
-							}
-						})
+						callInRunOf(record, !host, () =>
+							callAtKey(args, undefined, () => {
+								const node = forked() ? current() : real;
+								const previousPass = VIEW_PASS;
+								VIEW_PASS = slothlet._borrowers !== 0 && !forked() ? nodeWrapperOf(real) : null;
+								try {
+									if (newTarget !== view) return forwardedTo(node, () => Reflect.construct(node, args, newTarget));
+									return constructedView(
+										node,
+										forwardedTo(node, () => Reflect.construct(node, args))
+									);
+								} finally {
+									VIEW_PASS = previousPass;
+								}
+							})
+						)
 				}
 			: {};
 		// A brand call on the view is the node's, made as the view's own reads are: through the run's view of it (or the
@@ -7916,7 +8118,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				shell,
 				viewTraps(
 					record,
-					{
+					readingAtKey({
 						__proto__: null,
 						...callTraps,
 						get(_t, prop, receiver) {
@@ -8351,7 +8553,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							}
 							return done;
 						}
-					},
+					}),
 					!host
 				),
 				runRoute
@@ -8454,7 +8656,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						const value = entry.descriptor.value;
 						____noteJsonWalkRead();
 						gateShadow(name, value);
-						putMember(shape, name, handOut(name, value, true));
+						putMember(shape, name, handOutRecorded(name, entry, value));
 						continue;
 					}
 					const held = version === null || real === undefined || real === null ? undefined : MapMethods.get(version.members, name);
@@ -8581,7 +8783,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						continue;
 					}
 					gateShadow(prop, entry.descriptor.value);
-					putMember(shape, prop, handOut(prop, entry.descriptor.value, true));
+					putMember(shape, prop, handOutRecorded(prop, entry, entry.descriptor.value));
 				} catch (error) {
 					if (error?.code === "PERMISSION_DENIED") Reflect.deleteProperty(shape, prop);
 					else throw error;
@@ -8605,7 +8807,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {string|object|undefined} What the JSON reader serializes.
 		 */
 		const viewToJSON = function (_key, _holder, walk) {
-			if (untouched()) {
+			if (untouched() && over === undefined) {
 				// The node's framework serializer answers it, as it does outside a run.
 				const wrapper = nodeWrapperOf(real);
 				const raw = wrapper === null ? undefined : Reflect.get(wrapper.____slothletInternal.proxy, "toJSON");
@@ -8649,14 +8851,19 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				fillShape(shape);
 			}
 			inlineNodeViews(shape, results);
-			return shape;
+			// What the walk built is held to the rules on the view's keys as the node's own `toJSON` result is at its path.
+			let answer = shape;
+			eachKeyNode((holder) => {
+				answer = holder.___redactSerializedResult(answer, holder.____slothletInternal.apiPath, new WeakSet(), undefined);
+			});
+			return answer;
 		};
 		WeakSetMethods.add(VIEW_SERIALIZERS, viewToJSON);
 		WeakMapMethods.set(RUN_VIEW_REALS, view, real);
 		WeakMapMethods.set(RUN_OF_VIEW, view, run);
 		WeakMapMethods.set(VIEW_PATH_OF, view, key);
 		WeakMapMethods.set(RUN_VIEW_NODE_CHANGES, view, (op, prototype, sink) => (forked() ? false : nodeChange(op, prototype, sink)));
-		registerRunView(view, real);
+		registerRunView(view, over ?? real);
 		WeakMapMethods.set(VIEW_RECORDERS, view, (op, prop, payload) => makeChange(op, prop, payload, true));
 		return view;
 	};
@@ -9428,7 +9635,9 @@ export function RunLayer(Base) {
 					sameCrossing = methods.membrane.sameCrossing;
 					runtime_unwrapClassInstance = methods.uw.runtime_unwrapClassInstance;
 					isHostRead = methods.is.hostRead;
+					isReadRedacted = methods.is.readRedacted;
 					originalAccessor = methods.nodes.originalAccessor;
+					viewNodePath = methods.nodes.viewNodePath;
 					reportsWritable = methods.nodes.reportsWritable;
 					realClass = registered;
 					INTRINSICS = methods.values.INTRINSICS;
@@ -9447,6 +9656,7 @@ export function RunLayer(Base) {
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
 					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
 					enforceCallAtPath = methods.rules.enforceCallAtPath;
+					enforcePermission = methods.rules.enforcePermission;
 					readOnBehalf = methods.read.onBehalf;
 					gateDecision = methods.read.gateDecision;
 					hasOwn = methods.has.own;
