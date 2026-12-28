@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:13:48-08:00 (1798251228)
+ *	@Last modified time: 2026-12-27T20:20:00-08:00 (1798431600)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4009,8 +4009,16 @@ export function MaterializeLayer(Base) {
 				// attributed re-mounted base leaves to base_slothlet and made api.remove() roll them back
 				// instead of deleting them (impl:removed never fired).
 				if (this.____slothletInternal.adoptOwner) {
-					// An in-flight ___setImpl named the module these children belong to (#525).
-					childModuleId = this.____slothletInternal.adoptOwner;
+					// An in-flight ___setImpl named the module these children belong to (#525). A member written after
+					// the placement records its own creator (see `placingTrapOf` in rules), and that record answers
+					// first: the adoption names only the members the instance held when it was placed (#2281).
+					const writtenOwner =
+						typeof key === "string"
+							? (this.____slothlet.handlers?.ownership?.getCurrentOwner?.(
+									ArrayMethods.join([this.____slothletInternal.apiPath, key], ".")
+								) ?? null)
+							: null;
+					childModuleId = writtenOwner !== null ? writtenOwner.moduleID : this.____slothletInternal.adoptOwner;
 				} else if (parentMetadata?.baseModuleID) {
 					// The raw base id, stored verbatim — read directly rather than recovered from the composite
 					// metadata tag. The composite joins the id and apiPath with the reserved MODULE_ID_SEPARATOR

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-27T20:20:00-08:00 (1798431600)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -741,11 +741,24 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		}
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
-		if (writer === null) return FunctionMethods.apply(trap, undefined, args);
 		// An accessor defined on the node stores no value: it is read by running its getter, which no gate checks, and
 		// nothing is created for anyone to own.
 		const stored = valueOf(args);
 		if (stored === NO_STORED_VALUE) return FunctionMethods.apply(trap, undefined, args);
+		if (writer === null) {
+			// Host code writes on a node a module placed: what it creates there anew is the root module's own, recorded
+			// the way a creation is (see ApiManager#hostWriteOwnerOf), so the node's adoption names only the members the
+			// instance held when it was placed (#2281).
+			if (internal.adoptOwner != null) {
+				const hostPlaced = apiManager.hostWriteOwnerOf(parts);
+				if (hostPlaced !== null) {
+					const written = FunctionMethods.apply(trap, undefined, args);
+					if (written) apiManager.recordCreated(parts, hostPlaced.owner, stored);
+					return written;
+				}
+			}
+			return FunctionMethods.apply(trap, undefined, args);
+		}
 		// The node loads first, as the trap would load it, so what it already holds is known and adopted as its own.
 		if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
 		const placed = apiManager.writeOwnerOf(parts, writer);
