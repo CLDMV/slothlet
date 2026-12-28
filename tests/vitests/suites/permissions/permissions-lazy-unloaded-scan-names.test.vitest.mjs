@@ -86,10 +86,8 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 
 		it("a deny naming a plain folder's own path does not refuse the delete of its parent (deny ns.deep)", async () => {
 			// A folder of plain files is an object node eager's walk does not check, so the deny on the folder's own
-			// path reaches nothing eager would refuse, and the delete of the folder above it goes through (B1).
-			// Awaiting the parent leaves the folder itself still unloaded, and the delete takes it over — the
-			// folder scope holds that until the folder has loaded too, so the last leg awaits it as the refusal
-			// names, and then answers as eager does.
+			// path reaches nothing eager would refuse, and the delete of the folder above it goes through. The last
+			// leg loads `ns.deep` itself: with only `ns` loaded the delete is still refused, which is a separate bug.
 			await caseStates(
 				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.deep", effect: "deny" }] },
 				"delNs",
@@ -122,7 +120,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 		});
 
 		it("a deny over every member of the folder waits for the load, which answers as eager does (deny e.*)", async () => {
-			// The deny matches the names the scan lists (`two`, `nil`, `obj`), so the delete waits (B1). The files'
+			// The deny matches the names the scan lists (`two`, `nil`, `obj`), so the delete waits. The files'
 			// exports sit inside the files' own nodes (`e.two.first`, `e.obj.v`), which eager's walk walks into and
 			// does not check at their own paths, so no member it checks matches `e.*`: eager's answer, which the
 			// load repeats, is done.
@@ -196,7 +194,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 		it("a new member on the folder that is its own file is a creation the deny beside it does not hold (self.ns.solo.fresh)", async () => {
 			// A name the scan does not list is a member coming into being, which takes over nothing: the deny names
 			// `ns.solo.label`, a member the sole file brings, and nothing beneath the member written — so the write
-			// answers as eager does in every state, done, as eager and next answer it.
+			// answers as eager does in every state, done.
 			await caseStates(
 				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.solo.label", effect: "deny" }] },
 				"putSoloFresh",
@@ -225,7 +223,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 		it("the member a file brings by another spelling is still its takeover (self.task.autoIP)", async () => {
 			// `auto-ip.mjs` brings `autoIP` while the scan lists `autoIp`: the write's name differs from the listed
 			// one only in the case of a letter, so it takes the file's node over the same way, and the deny naming
-			// the member refuses it as eager does (B6).
+			// the member refuses it as eager does.
 			await caseStates(
 				{ policy: "allow", rules: [{ caller: "mod.**", target: "task.autoIP", effect: "deny" }] },
 				"putTaskAutoIP",
@@ -237,7 +235,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 
 		it("the delete naming the member by its export spelling waits for the load (deny task.autoIP)", async () => {
 			// The scan lists `autoIp`, the deny names `autoIP`: the matcher misses the listed name, the folded one
-			// does not, so the delete waits for the load — which brings the member and refuses as eager does (B6).
+			// does not, so the delete waits for the load — which brings the member and refuses as eager does.
 			await caseStates(
 				{ policy: "allow", rules: [{ caller: "mod.**", target: "task.autoIP", effect: "deny" }] },
 				"delTask",
@@ -312,7 +310,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 
 		it("a star-star deny beside the folder's letters waits for the load, which answers as eager does (deny ns.dee**r)", async () => {
 			// `dee**r` matches `deep.inner` the way the matcher reads it, and `inner` is a name the scan lists, so the
-			// delete waits (B1). Eager's walk does not check the object member `inner`, and its `run` member the
+			// delete waits. Eager's walk does not check the object member `inner`, and its `run` member the
 			// matcher misses, so eager's answer, which the load repeats, is done.
 			await caseStates(
 				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.dee**r", effect: "deny" }] },
