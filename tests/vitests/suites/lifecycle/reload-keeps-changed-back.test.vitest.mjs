@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-04T18:14:46-08:00 (1796436886)
+ *	@Last modified time: 2026-12-27T21:34:26-08:00 (1798436066)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -144,10 +144,10 @@ describe.each(lazyConfigs)("a reload keeps what the tree changed back > $name", 
 		).toEqual([5, 9, [7, 8]]);
 	});
 
-	it("a member set to the value it was built with keeps the written standing", async () => {
-		// The older standing of a member the runtime wrote (#707), as above.
+	it("a member set to the value it holds takes the file's new value", async () => {
+		// Writing a member the value it holds changes nothing, so the reload reads the file (#2536).
 		await loadEdited(source(1, undefined, [1, 2]));
-		expect(await changedBack((a) => (a.data.cfg.n = 1))).toEqual([1, 9, [7, 8]]);
+		expect(await changedBack((a) => (a.data.cfg.n = 1))).toEqual([5, 9, [7, 8]]);
 	});
 
 	it("an array element pushed and popped takes the file's new contents", async () => {

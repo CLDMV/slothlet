@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T19:36:02-08:00 (1798256162)
+ *	@Last modified time: 2026-12-27T19:11:50-08:00 (1798427510)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -751,7 +751,7 @@ describe.each([
 			}
 		);
 		// While the file stands the deny covers the stored object in eager mode. In lazy mode the standing
-		// kept read answers as with no rule on next itself, so there is nothing to pin there.
+		// kept read answers as with no rule, so there is nothing to pin there.
 		if (mode === "eager") {
 			it.each(["outside a run", "read in a run"])(
 				"an exact deny on the file's own path covers what is stored in the export while the file stands, %s",
