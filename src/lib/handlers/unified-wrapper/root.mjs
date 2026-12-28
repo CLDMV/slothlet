@@ -899,7 +899,7 @@ function rootMemberNode(slothlet, prop, value, writer = null) {
 	// What the host assigns to the root is data, as an object assigned on any node is (#826).
 	node.____slothletInternal.assignedData = true;
 	// What the host assigns to the root is a value the api was handed: the set records it with the impl it holds (#1464).
-	node.___setImpl(value, null, false, false, handedNow(slothlet));
+	node.___setImpl(value, null, false, false, false, handedNow(slothlet));
 	return node.___createProxy();
 }
 
