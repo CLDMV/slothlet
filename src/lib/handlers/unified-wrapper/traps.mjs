@@ -503,7 +503,7 @@ function shownAsReader(wrapper, reader, show) {
  */
 function takenAnswer(wrapper, reader, args, show) {
 	if (reader === UNTOLD_READER) return "[Object]";
-	const text = () => asText(args, show);
+	const text = () => asText(wrapper, args, show);
 	return wrapper.____slothlet?.handlers?.permissionManager?.isEnabled?.() ? shownAsReader(wrapper, reader, text) : text();
 }
 

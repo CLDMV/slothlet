@@ -353,17 +353,24 @@ describe.each(RUNTIME_MODES)("who a display hook answers as $runtime/$mode", ({ 
 		}
 	});
 
-	it.each([...ON, ...NOT_ON])("%s: an array's hook a module read from its description does not throw", async (setting) => {
+	it.each(ON)("%s: an array's hook a module read from its description is refused once the read is denied", async (setting) => {
 		await make(setting);
 		const hook = api.taker.describeList();
-		if (ON.includes(setting)) api.slothlet.permissions.rules.add(DENY);
+		const allowed = hook(2, {}, util.inspect);
+		expect(typeof allowed).toBe("string");
+		expect(allowed).toContain("SECRET");
+		api.slothlet.permissions.rules.add(DENY);
+		for (const call of [async () => hook(2, {}, util.inspect), () => Promise.resolve(2).then(hook)]) {
+			await expect(call()).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+		}
+	});
+
+	it.each(NOT_ON)("%s: an array's hook a module read from its description answers the host with the array", async (setting) => {
+		await make(setting);
+		const hook = api.taker.describeList();
+		// Read with the rules off, the hook answers by who calls it, and the host is given the array.
 		for (const answer of [hook(2, {}, util.inspect), await Promise.resolve(2).then(hook)]) {
-			// Read with the rules off, the hook answers by who calls it, and the host is given the array.
-			if (NOT_ON.includes(setting)) expect([...answer]).toEqual(["SECRET", 2]);
-			else {
-				expect(typeof answer).toBe("string");
-				expect(answer).not.toContain("SECRET");
-			}
+			expect([...answer]).toEqual(["SECRET", 2]);
 		}
 	});
 
