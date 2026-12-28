@@ -20,7 +20,7 @@
  *  CROSSINGS (membrane), CROSSING_ORIGINS (membrane), INBOUND_VIEWS (membrane), INSPECT_CUSTOM (membrane),
  *  NODE_MEMBER (views), PROTOTYPE_HANDLE_READER (views), SELF_MEMBER_VIEWS (views), SELF_VIEW_NODES (views),
  *  STAND_IN_RECORDS (membrane), WAITING_CHAINS (nodes), asOneModule (membrane), capturedViewChildren (views),
- *  enforceCodeMember (rules), functionOf (views), hasOwn (views), hasOwnMember (rules), memberHoldsCode (rules),
+ *  enforceCodeMember (rules), enforceRead (rules), functionOf (views), hasOwn (views), hasOwnMember (rules), memberHoldsCode (rules),
  *  memberPathOf (membrane), moduleKey (nodes), moduleObjectOf (nodes), holdsMemberAt (nodes), nodeAtPath (nodes), nodeWrapperOf (nodes),
  *  prototypeChain (nodes), prototypeHandleOf (nodes), readGateDecision (rules), readsNothingBeneath (rules),
  *  recordedPrototype (run), resolveEnforcedCaller (rules), sameLookup (nodes), searchBudget (membrane), searchDepth
@@ -164,6 +164,7 @@ let trustedRootOwn,
 	resolveEnforcedCaller,
 	readGateDecision,
 	enforceCodeMember,
+	enforceRead,
 	hostRunDefiner,
 	moduleObjectOf,
 	STAND_IN_RECORDS,
@@ -3287,13 +3288,30 @@ function keepSafeArguments(args) {
 }
 
 /**
+ * Refuse a display hook's answer for an array node where reading the hook off the node is refused: the same member, the
+ * same decision (see enforceRead). A plain array holds no such member; one that does is read as any member it holds.
+ * @param {object} wrapper - The node's wrapper, or the instance for the root.
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED when the rules refuse the reader that read.
+ * @private
+ */
+function enforceArrayHookRead(wrapper) {
+	const impl = wrapper.____slothletInternal?.impl;
+	if (!Arrays.isArray(impl) || !wrapper.____slothlet.handlers?.permissionManager?.isEnabled?.()) return;
+	if (!isArrayMember(impl, util.inspect.custom)) enforceRead(wrapper, util.inspect.custom, undefined);
+}
+
+/**
  * What a display hook's answer reads as in text, at the depth and with the options the ask passed.
+ * @param {object} wrapper - The node's wrapper, or the instance for the root.
  * @param {Array<*>} args - The hook's arguments.
  * @param {function(): *} produce - Gives what is shown.
  * @returns {string} The text; `[Object]` when the reader is refused what the print reads.
+ * @throws {SlothletError} PERMISSION_DENIED for an array node the reader is refused (see enforceArrayHookRead).
  * @private
  */
-function asText(args, produce) {
+function asText(wrapper, args, produce) {
+	enforceArrayHookRead(wrapper);
 	keepSafeArguments(args);
 	try {
 		const shown = produce();
@@ -3336,7 +3354,7 @@ function textAnswer(wrapper, args, produce) {
 	const state = { repeated: false };
 	WeakMapMethods.set(textRendering, wrapper, state);
 	try {
-		const text = asText(args, () => {
+		const text = asText(wrapper, args, () => {
 			const shown = produce();
 			// A value's own hook can answer the node itself, which prints as the node's members.
 			return shown !== null && (typeof shown === "object" || typeof shown === "function") && resolveWrapper(shown) === wrapper
@@ -4679,6 +4697,7 @@ export function ValuesLayer(Base) {
 					NO_NODE_PRIMITIVE = methods.nodes.NO_NODE_PRIMITIVE;
 					resolveEnforcedCaller = methods.rules.resolveEnforcedCaller;
 					enforceCodeMember = methods.rules.enforceCodeMember;
+					enforceRead = methods.rules.enforceRead;
 					hostRunDefiner = methods.rules.hostRunDefiner;
 					hasOwnMember = methods.has.ownMember;
 					memberHoldsCode = methods.rules.memberHoldsCode;
