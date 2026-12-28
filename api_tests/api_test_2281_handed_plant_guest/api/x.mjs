@@ -140,3 +140,13 @@ export function callHostCallback(api, callback) {
 export function callHostCallbackSelf(callback) {
 	callback();
 }
+
+/** Stores a value it was handed on the api root, by assignment through the api the host passed. */
+export function keepHanded(api, value) {
+	api.kept = value;
+}
+
+/** Stores a value it was handed on the api root, by definition through the api the host passed. */
+export function defineKeptHanded(api, value) {
+	Object.defineProperty(api, "kept", { value, writable: true, enumerable: true, configurable: true });
+}

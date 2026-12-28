@@ -245,3 +245,53 @@ describe.each(MATRIX)("Permissions > the owner a root placement records > $name 
 		delete globalThis.__sweep2281Ran;
 	});
 });
+
+/** The ways a node kept from before is replaced, with what a read of the stored node answers afterwards. */
+const REPLACED = [
+	["reload", (api) => api.slothlet.reload(), "clean"],
+	["api.reload", (api) => api.slothlet.api.reload("victim"), "clean"],
+	["restart", (api) => api.slothlet.restart(), "RESTART_REFERENCE_UNRESOLVED"]
+];
+
+/** The permissions configurations a kept node is stored under. */
+const KEPT_PERMISSIONS = [
+	["permissions off", undefined],
+	["permissions on", { policy: "allow", rules: [] }]
+];
+
+/** Who stores the kept node at the root, and how. */
+const STORES = [
+	["the host's assignment", (api, node) => void (api.kept = node)],
+	[
+		"the host's definition",
+		(api, node) => void Object.defineProperty(api, "kept", { value: node, writable: true, enumerable: true, configurable: true })
+	],
+	["a module's assignment", (api, node) => api.guest.x.keepHanded(api, node)],
+	["a module's definition", (api, node) => api.guest.x.defineKeptHanded(api, node)]
+];
+
+describe.each(MATRIX)("Permissions > a kept node stored at the root > $name (#2281)", (config) => {
+	describe.each(KEPT_PERMISSIONS)("%s", (permissionsName, permissions) => {
+		describe.each(REPLACED)("after %s", (how, replace, read) => {
+			it.each(STORES)("answers %s", async (who, store) => {
+				// With permissions on, a module may not set a root member it does not own; the host may.
+				const refused = permissionsName === "permissions on" && who.startsWith("a module");
+				const api = await boot(config, permissions);
+				const node = api.victim.v;
+				expect(await settle(() => node.flag)).toBe("clean");
+				await replace(api);
+				// A restart starts over, so the module that stores is added again. The kept node's module is not.
+				if (how === "restart")
+					await api.slothlet.api.add("guest", path.join(ROOT, "api_test_2281_handed_plant_guest/api"), { id: "guest" });
+				expect(
+					await settle(async () => {
+						await store(api, node);
+						return "stored";
+					})
+				).toBe(refused ? "LOOSE_SET_NOT_OWNED" : "stored");
+				expect(await settle(() => api.kept?.flag)).toBe(refused ? undefined : read);
+				await api.slothlet.shutdown();
+			});
+		});
+	});
+});

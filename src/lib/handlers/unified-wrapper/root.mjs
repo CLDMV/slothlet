@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T05:20:00-08:00 (1798435200)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -126,6 +126,7 @@ let trustedRootOwn,
 	inspectForm,
 	UnifiedWrapper,
 	isClassInstance,
+	underlyingValue,
 	resolveWrapper,
 	behindGivenView,
 	registerInspectHook,
@@ -850,8 +851,10 @@ function rootMemberNode(slothlet, prop, value, writer = null) {
 		if (util.types.isProxy(value) || resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value)) return null;
 	}
 	// A class instance answers as the host's own does: its methods take no module of the placer, so what runs of them
-	// runs as the host would run it (#2281). A function or a plain object carries the placer's identity.
-	const carried = isClassInstance(value) ? null : writer;
+	// runs as the host would run it (#2281). A function or a plain object carries the placer's identity. The question is
+	// asked of what the value stands for, never through a node's proxy, and only when there is a placer: a node whose
+	// path a restart took off answers no question about itself, and is stored all the same.
+	const carried = writer === null || isClassInstance(underlyingValue(value)) ? null : writer;
 	const node = new UnifiedWrapper(slothlet, {
 		mode: slothlet.config?.mode ?? "eager",
 		apiPath: prop,
@@ -2329,6 +2332,7 @@ export function RootLayer(Base) {
 					rootViewWriter = methods.self.rootViewWriter;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					unwrapStoredView = methods.views.unwrapStoredView;
+					underlyingValue = methods.views.underlyingValue;
 					SELF_FRAMEWORK_ROOTS = methods.views.SELF_FRAMEWORK_ROOTS;
 					givenAsIs = methods.given.asIs;
 					givenMember = methods.given.member;
