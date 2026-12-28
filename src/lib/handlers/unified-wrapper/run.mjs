@@ -167,6 +167,7 @@ let trustedRootOwn,
 	INTRINSICS,
 	isSlothletValue,
 	moduleProxyRoute,
+	moduleProxyShapeEntry,
 	makerOf,
 	makerInstanceID,
 	resolveWrapper,
@@ -8672,7 +8673,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			inlineNodeViews(shape, results);
 			const gate = real === undefined || real === null ? null : atInstanceRoot ? rootGate(slothlet) : nodeWrapperOf(instanceNodeOf(real));
 			if (gate !== null && gate !== undefined)
-				WeakMapMethods.set(WALK_SHAPES, shape, { path: String(gate.____slothletInternal.apiPath ?? ""), code: setFrom(codeKeys) });
+				WeakMapMethods.set(
+					WALK_SHAPES,
+					shape,
+					moduleProxyShapeEntry(String(gate.____slothletInternal.apiPath ?? ""), setFrom(codeKeys), gate.____slothletInternal.impl)
+				);
 			return shape;
 		};
 		/**
@@ -9494,6 +9499,7 @@ export function RunLayer(Base) {
 					holdsDataKind = methods.holds.dataKind;
 					isSlothletValue = methods.is.slothletValue;
 					moduleProxyRoute = methods.is.moduleProxyRoute;
+					moduleProxyShapeEntry = methods.is.moduleProxyShapeEntry;
 					ownsPrototype = methods.values.ownsPrototype;
 					makerInstanceID = methods.nodes.makerInstanceID;
 					makerOf = methods.nodes.makerOf;

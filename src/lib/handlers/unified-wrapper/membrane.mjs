@@ -755,6 +755,11 @@ function isModuleProxyMember(value) {
 	if (crossing !== undefined) return isModuleProxyMember(crossing.original);
 	const standIn = WeakMapMethods.get(STAND_IN_RECORDS, value);
 	if (standIn !== undefined) return isModuleProxyMember(standIn.original);
+	// A shape a walk built for a node whose impl is the module's own Proxy stands where the node stands: its view
+	// answers the Proxy's members by path, as the node handed out does (#1994) — never as code the holder's call
+	// covers, which would hide the whole Proxy behind an exact deny on its own path (#2418).
+	const walked = WeakMapMethods.get(WALK_SHAPES, value);
+	if (walked !== undefined && walked.proxy === true) return true;
 	if (isCompositionLayer(value)) return isModuleProxyMember(layerUnderlying(value));
 	// A view of a serialized value standing for one stands where the value it was handed out for stands: what it
 	// stands over decides. A walk inside a run meets a member of the data a run holds as the view the run was handed
@@ -834,7 +839,8 @@ function resultWithheld(record, key, inherited = false) {
 	// A module's own Proxy the view stands over: every key is decided by path before Get runs, whatever its
 	// descriptors or its `has` answer, so a refused reader runs no trap of it and an allowed one gets what Get gives.
 	if (record.proxy) {
-		if (resultDecision(record, key).allowed) return false;
+		const decision = resultDecision(record, key);
+		if (decision.allowed) return false;
 		return resultReadsNothingBeneath(record, key);
 	}
 	// A key the walk that built this view's data read as code (a getter's answer, read as the module making the walk):
@@ -1006,6 +1012,20 @@ function resultMember(record, key, member) {
 		if (up.value === member || behindResultView(up.value) === behind || up.origin === behind) return up.view;
 	const held = MapMethods.get(record.members, key);
 	if (held !== undefined && held.value === member) return held.view;
+	// An array the value holds as a member is handed as the node for it, as the node's own serializer hands it: the
+	// node answers its elements through its own gates, and a refused element is decided by the node's own
+	// serialization (its `toJSON` scan for a module's reader), not by a view over the raw array. Wrapped as a view,
+	// the walk meets an array's cycle one level deeper and JSON names an index where plain JavaScript names the
+	// property (#2418). Only a member the impl holds as data is handed so — adoption's child wrappers included, the
+	// node's impl the array the data holds: a getter's answer stays read off the value it answered, never twice.
+	if (Arrays.isArray(member) && !isSlothletValue(member) && !isModuleProxyMember(member)) {
+		const impl = record.wrapper.____slothletInternal?.impl;
+		const described = impl !== null && typeof impl === "object" ? Reflect.getOwnPropertyDescriptor(impl, key) : undefined;
+		if (described !== undefined && "value" in described) {
+			const node = resolveWrapper(record.wrapper[key]);
+			if (node !== null && node.____slothletInternal?.impl === member) return node;
+		}
+	}
 	const joined = record.path === "" ? String(key) : `${record.path}.${String(key)}`;
 	const view = resultView(record.wrapper, member, joined, record.made, record.kept, record);
 	MapMethods.set(record.members, key, { value: member, view });
@@ -1085,7 +1105,10 @@ function resultView(wrapper, value, path, made, kept, parent = null) {
 			if (record.proxy) return !resultWithheld(record, key, true) && Reflect.has(value, key);
 			return Reflect.has(value, key) && !resultWithheld(record, key, true);
 		},
-		ownKeys: () => filterList(Reflect.ownKeys(value), (key) => !resultWithheld(record, key)),
+		ownKeys: () => {
+			const keys = filterList(Reflect.ownKeys(value), (key) => !resultWithheld(record, key));
+			return keys;
+		},
 		getOwnPropertyDescriptor: (_, key) => {
 			// A module's own Proxy the view stands over: the key is decided by path first, and the value described is
 			// what Get gives, never what the Proxy's own descriptor claims.
