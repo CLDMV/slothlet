@@ -162,11 +162,12 @@ describe.each(matrix)("JSON.stringify(self) ($mode, $runtime)", ({ mode, runtime
 		await api.gwowner;
 		await api.slothlet.permissions.control.gating.read(false);
 		expect(await api.x.gatingwindow.grab()).toBe("function");
-		// The window on and a rule denying the member of the data the function is attached to: the call serializes
-		// that data as plain data — no walk shape is marked on it and no rule decides its members.
+		// The window on and a rule denying this module the member of the node the function is attached to: the call
+		// serializes the node as plain data — no walk shape is marked on it — and the plain route reads the node as
+		// this module may, so the denied member stays out of it.
 		await api.slothlet.permissions.control.gating.read(true);
 		const id = api.slothlet.permissions.rules.add({ caller: "x.**", target: "gwowner.item.hidden", effect: "deny" });
-		expect(await api.x.gatingwindow.attached()).toEqual({ text: '{"shown":1,"hidden":"H"}' });
+		expect(await api.x.gatingwindow.attached()).toEqual({ text: '{"shown":1}' });
 		api.slothlet.permissions.rules.remove(id);
 	});
 });
