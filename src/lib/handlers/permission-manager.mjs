@@ -2120,6 +2120,26 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
+	 * Silent query: whether a rule — not the default policy alone — refuses a caller the read of a path. The self
+	 * form's listing holds a node member the bare default policy refuses (it is traversal, listed with nothing of it
+	 * readable) and drops one a rule names: the decision's own event tells the two apart ("permission:default" is the
+	 * policy's, any other refusal a rule's or module privacy's). Read with the same resolved-decision cache
+	 * enforcement uses, so the two answers agree.
+	 *
+	 * @param {string|null} callerPath - The reading module's API path.
+	 * @param {string} targetPath - The target API path the read is decided at.
+	 * @param {object|null} [runtimeContext=null] - Per-request ALS context for condition evaluation.
+	 * @returns {boolean} True when a rule, or module privacy, refuses the read.
+	 * @example
+	 * pm.ruleRefusesRead("probe", "config"); // false under { policy: "deny" } with no rule
+	 * pm.ruleRefusesRead("probe", "slothlet"); // true under a deny rule on slothlet.**
+	 */
+	ruleRefusesRead(callerPath, targetPath, runtimeContext = null) {
+		const entry = this.#resolveAccess(callerPath, targetPath, null, null, runtimeContext, true, null, false, null, false, false, "read");
+		return !entry.allowed && entry.event !== "permission:default";
+	}
+
+	/**
 	 * Check whether a condition payload matches the provided runtime context.
 	 * Mirrors permission rule condition semantics used during enforcement.
 	 *
