@@ -346,6 +346,7 @@ let reservedKeysOwn,
 	registerProxy,
 	adoptAccessor,
 	checkedAccessorHalves,
+	ownAccessorHalf,
 	frameworkWrite,
 	givenAsIs,
 	givenViewOn,
@@ -1913,6 +1914,7 @@ export function TrapsLayer(Base) {
 					registerProxy = methods.values.registerProxy;
 					adoptAccessor = methods.materialize.adoptAccessor;
 					checkedAccessorHalves = methods.materialize.checkedAccessorHalves;
+					ownAccessorHalf = methods.materialize.ownAccessorHalf;
 					frameworkWrite = methods.framework.write;
 					givenAsIs = methods.given.asIs;
 					givenViewOn = methods.given.viewOn;
@@ -4255,8 +4257,11 @@ export function TrapsLayer(Base) {
 						// A member the invariants bind the description of (a non-configurable accessor's) is described with
 						// halves that decide at their call (#1470), as a read or an assignment of it is decided: the engine's
 						// own check of a definition is answered the member as the target holds it, so a description given back
-						// stays the definition it was.
-						return engineCheck ? ownDesc : checkedAccessorHalves(wrapper, prop, ownDesc);
+						// stays the definition it was. A member the target holds non-configurable is described as the target
+						// holds it, whichever half decides: the engine requires the report to name the target's own halves, so
+						// the description of such a member cannot be left out or re-halved, and #1470's decision rides on the
+						// gates the node's own read and write of it make.
+						return engineCheck || ownDesc.configurable === false ? ownDesc : checkedAccessorHalves(wrapper, prop, ownDesc);
 					}
 
 					// #446 (general form of #443): the branches below surface a property from the wrapper or the
@@ -5816,7 +5821,8 @@ export function TrapsLayer(Base) {
 							const isNodeAccessor =
 								!isArrayAccessor &&
 								!("value" in descriptor) &&
-								(WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.get) || WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.set));
+								(WeakMapMethods.has(ADOPTED_ACCESSORS, ownAccessorHalf(descriptor.get)) ||
+									WeakMapMethods.has(ADOPTED_ACCESSORS, ownAccessorHalf(descriptor.set)));
 							if (isNodeAccessor) {
 								Reflect.defineProperty(target, key, {
 									__proto__: null,

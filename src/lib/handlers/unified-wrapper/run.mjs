@@ -156,6 +156,7 @@ let trustedRootOwn,
 	holdsDataKind,
 	assertOwnedWrite,
 	assertOwnedWriteAt,
+	ownAccessorHalf,
 	refuseFixedAccessorDefinition,
 	enforceCallAtPath,
 	nodeWrapperOf,
@@ -469,6 +470,10 @@ function runKeptMemberWrite(slothlet, apiPath, prop, held) {
  * @internal
  */
 function runViewAccessor(accessor, half, receiver, args, attribute = true) {
+	// A half a description of the node's accessor holds is the node's own here, never the checking one a reader is
+	// handed (#1470): this run is the node's own routing of an access, whose decision the read or write it is part of
+	// already makes.
+	half = ownAccessorHalf(half);
 	const slothlet = accessor.wrapper.____slothlet;
 	// An accessor of an instance of a class that declares `#private` fields runs on the instance itself, where they are,
 	// as a method called on the run's view does (see callOnRunView); the instance it answers is the view.
@@ -7481,6 +7486,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const runSetter = (prop, set, receiver, value, accessor = null) => {
 			mayCallSetter(prop, value);
+			// The node's own half (see runViewAccessor): a half a description holds out decides for a reader (#1470).
+			set = ownAccessorHalf(set);
 			const gate = real === undefined || atInstanceRoot ? null : nodeWrapperOf(instanceNodeOf(real));
 			if (gate !== null) runViewAccessor(accessor ?? { wrapper: gate }, set, receiver, [value]);
 			else {
@@ -9301,6 +9308,7 @@ export function RunLayer(Base) {
 					resolveWrapper = methods.uw.resolveWrapper;
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					viewAccessor = methods.nodes.viewAccessor;
+					ownAccessorHalf = methods.materialize.ownAccessorHalf;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					behindMemberView = methods.views.behindMemberView;
 					FRAMEWORK_SERIALIZERS = methods.views.FRAMEWORK_SERIALIZERS;
