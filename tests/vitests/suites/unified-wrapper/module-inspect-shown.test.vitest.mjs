@@ -193,6 +193,28 @@ describe.each(matrix)(
 			expect(getterRuns()).toBe(0);
 		});
 
+		it("a reader refused the node's calls and the getter's own is shown the accessor either way (#1400, #1994)", async () => {
+			// A `:call` deny decides running code, never the listing: the holder's own and the getter's own path
+			// alike leave the accessor shown, and the getter unrun by the listing.
+			api = await slothlet({
+				base: FIXTURE,
+				mode,
+				runtime,
+				silent: true,
+				permissions: {
+					mode: "on",
+					policy: "allow",
+					rules: [
+						{ caller: "guest.**", target: "v.box.tcls:call", effect: "deny" },
+						{ caller: "guest.**", target: "v.box.tcls.g:call", effect: "deny" }
+					]
+				}
+			});
+			const shown = await api.guest.probe("box.tcls");
+			expect(shown).toBe("TC { pub: 1, secret: 'SECRET-TC', g: [Getter] }");
+			expect(getterRuns()).toBe(0);
+		});
+
 		it("a reader refused a URL is shown the class with none of its state, never its methods (#1400)", async () => {
 			api = await slothlet({ base: FIXTURE, mode, runtime, silent: true, permissions: RULES_URL });
 			expect(await api.guest.probe("site.url")).toBe("URL {}");
