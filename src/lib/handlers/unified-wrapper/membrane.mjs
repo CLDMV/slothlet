@@ -4855,6 +4855,8 @@ export function MembraneLayer(Base) {
 					viewOn: givenViewOn,
 					results: resultViews,
 					isView: isResultView,
+					viewRecord: (view) => (isResultView(view) ? WeakMapMethods.get(RESULT_VIEWS, view) : undefined),
+					withheld: resultWithheld,
 					clone: resultCloneOf,
 					walkShapes: WALK_SHAPES
 				});
