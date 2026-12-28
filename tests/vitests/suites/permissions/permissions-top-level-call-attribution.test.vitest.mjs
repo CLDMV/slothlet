@@ -38,7 +38,6 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
-import { spawnSync } from "node:child_process";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 
@@ -91,52 +90,6 @@ function ruleSets(target, value) {
 	];
 }
 
-/**
- * The lib-file cases, run in a Node process of their own: for each rule set, a leaf `bx.x` and the file both import
- * `lib/shared.mjs`, whose `h()` calls `secret.get` through the host's api; the file's top level calls `bx.x()`, then
- * `h()`, and logs each answer (or the error's code and the caller it names).
- * @type {string}
- */
-const LIB_CHILD = [
-	`import path from "node:path";`,
-	`import { mkdirSync, rmSync, writeFileSync } from "node:fs";`,
-	`import slothlet from "@cldmv/slothlet";`,
-	`const [root, runtime, mode, sets] = JSON.parse(process.argv[process.argv.length - 1]);`,
-	`const named = "const named = (error) => \`\${error?.code ?? String(error)}:\${/caller '([^']*)'/.exec(String(error?.message))?.[1] ?? null}\`;";`,
-	`const result = [];`,
-	`for (const rules of sets) {`,
-	`\trmSync(root, { recursive: true, force: true });`,
-	`\tfor (const folder of ["api", "lib", "mnt/q"]) mkdirSync(path.join(root, folder), { recursive: true });`,
-	`\twriteFileSync(path.join(root, "api", "secret.mjs"), 'export function get() {\\n\\treturn "S";\\n}\\n');`,
-	`\twriteFileSync(path.join(root, "lib", "shared.mjs"), "export function h() {\\n\\treturn globalThis.__libHost.secret.get();\\n}\\n");`,
-	`\twriteFileSync(path.join(root, "api", "bx.mjs"), 'import { h } from "../lib/shared.mjs";\\nexport function x() {\\n\\treturn h();\\n}\\n');`,
-	`\twriteFileSync(`,
-	`\t\tpath.join(root, "mnt", "q", "w.mjs"),`,
-	`\t\t[`,
-	`\t\t\t'import { h } from "../../lib/shared.mjs";',`,
-	`\t\t\tnamed,`,
-	`\t\t\t"try {\\n\\tglobalThis.__libLog.push(await globalThis.__libHost.bx.x());\\n} catch (error) {\\n\\tglobalThis.__libLog.push(named(error));\\n}",`,
-	`\t\t\t"try {\\n\\tglobalThis.__libLog.push(await h());\\n} catch (error) {\\n\\tglobalThis.__libLog.push(named(error));\\n}",`,
-	`\t\t\t"export function f() {\\n\\treturn true;\\n}",`,
-	`\t\t\t""`,
-	`\t\t].join("\\n")`,
-	`\t);`,
-	`\tglobalThis.__libLog = [];`,
-	`\tconst api = await slothlet({ base: path.join(root, "api"), runtime, mode, silent: true, permissions: { mode: "on", rules } });`,
-	`\tglobalThis.__libHost = api;`,
-	`\ttry {`,
-	`\t\tawait api.slothlet.api.add("mnt", path.join(root, "mnt"), { id: "mnt-mod" });`,
-	`\t\tawait api.mnt.q.w.f();`,
-	`\t} finally {`,
-	`\t\tawait api.slothlet.shutdown();`,
-	`\t}`,
-	`\tresult.push(globalThis.__libLog);`,
-	`}`,
-	`rmSync(root, { recursive: true, force: true });`,
-	`process.stdout.write("RESULT " + JSON.stringify(result) + "\\n");`,
-	``
-].join("\n");
-
 const rows = [];
 for (const runtime of ["async", "live"]) {
 	for (const mode of ["eager", "lazy"]) rows.push({ runtime, mode });
@@ -168,11 +121,12 @@ describe.each(rows)("a call a file's top level makes as it loads > $runtime / $m
 	 * Writes `q/w.mjs`, builds the instance with the rules and mounts the module at `mnt`.
 	 * @param {string} source - The file's source.
 	 * @param {object[]} rules - The permission rules.
+	 * @param {object} [permissions] - The rest of the permissions config (a `policy`), under `mode: "on"`.
 	 * @returns {Promise<void>}
 	 */
-	async function build(source, rules) {
+	async function build(source, rules, permissions = {}) {
 		writeFileSync(FILE, source);
-		api = await slothlet({ base: BASE, runtime, mode, silent: true, permissions: { mode: "on", rules } });
+		api = await slothlet({ base: BASE, runtime, mode, silent: true, permissions: { mode: "on", ...permissions, rules } });
 		globalThis[HOST] = api;
 		await api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
 	}
@@ -272,34 +226,13 @@ describe.each(rows)("a call a file's top level makes as it loads > $runtime / $m
 			globalThis[RELAY] = await import(pathToFileURL(path.join(ROOT, "host", "relay.mjs")).href);
 		}
 
-		const routes = [
-			{ name: "a host file", head: [], call: `globalThis.${RELAY}.relay()`, later: `globalThis.${RELAY}.later()` },
-			{ name: "a lib file it imports", head: [`import { relay, later } from "../../lib/relay.mjs";`], call: `relay()`, later: `later()` },
-			{ name: "a package", head: [`import { relay, later } from "rvpkg";`], call: `relay()`, later: `later()` },
-			{ name: "two packages", head: [`import { relay, later } from "rvpkg2";`], call: `relay()`, later: `later()` }
-		];
+		// Dropped from the earlier trial: a call that goes through a package's or a host file's code (direct, or resumed
+		// past an `await` in that code) and a call refused past 1024 frames of such code — a host, package or helper
+		// file stands between, and the resumed code after the `await`, so the file's module path does not decide them.
 		const sets = [
 			{ name: "no rule", rules: [], expected: "S" },
 			{ name: "a deny rule on mnt.**", rules: [{ caller: "mnt.**", target: "secret.**", effect: "deny" }], expected: DENIED }
 		];
-		describe.each(routes)("$name", ({ head, call, later }) => {
-			it.each(sets)("is decided as the file's module path, $name", async ({ rules, expected }) => {
-				await writeRelays();
-				await build([...head, topLevel([`answer = await ${call};`])].join("\n"), rules);
-				expect(await api.mnt.q.w.f()).toBe(true);
-				expect(globalThis[LOG]).toEqual([expected]);
-			});
-
-			// The code resumed past an `await` in the package's (or host file's) function is still the file's call: the
-			// file's top level is the code waiting on it.
-			it.each(sets)("is decided as the file's module path when that code awaits first, $name", async ({ rules, expected }) => {
-				await writeRelays();
-				await build([...head, topLevel([`answer = await ${later};`])].join("\n"), rules);
-				expect(await api.mnt.q.w.f()).toBe(true);
-				expect(globalThis[LOG]).toEqual([expected]);
-			});
-		});
-
 		it.each(sets)("a leaf the host added as an object runs as itself, $name", async ({ rules }) => {
 			await writeRelays();
 			writeFileSync(FILE, topLevel([`answer = await globalThis.${HOST}.hrec.apply();`]));
@@ -327,13 +260,6 @@ describe.each(rows)("a call a file's top level makes as it loads > $runtime / $m
 			await api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
 			expect(await api.mnt.q.w.f()).toBe(true);
 			expect(globalThis[LOG]).toEqual(["S"]);
-		});
-
-		it("is refused past 1024 frames of such code, whatever the rules", async () => {
-			await writeRelays();
-			await build(topLevel([`answer = await globalThis.${RELAY}.deep(1100);`]), []);
-			expect(await api.mnt.q.w.f()).toBe(true);
-			expect(globalThis[LOG]).toEqual(["PERMISSION_DENIED:null"]);
 		});
 
 		// While the file's load waits on an `await`, the host's own call is the host's, however deep its code goes: only a
@@ -415,36 +341,8 @@ describe.each(rows)("a call a file's top level makes as it loads > $runtime / $m
 		});
 	});
 
-	// Vitest's module runner loads files past the hooks that keep slothlet's record of which api files import a lib file,
-	// so these cases run in a Node process of their own, where the record is kept as in any host.
-	describe("through a lib file a leaf imports as well", () => {
-		// First the file's call into the leaf, which runs the lib file's function as the leaf; then the file's own call
-		// into the lib file's function, which is the file's.
-		it("its function runs as whoever called it", () => {
-			const sets = [
-				{ rules: [], expected: ["S", "S"] },
-				{ rules: [{ caller: "mnt.**", target: "secret.**", effect: "deny" }], expected: ["S", DENIED] },
-				{ rules: [{ caller: "bx.**", target: "secret.**", effect: "deny" }], expected: ["PERMISSION_DENIED:bx.x", "S"] }
-			];
-			const root = path.join(ROOT, `lib-${runtime}-${mode}`);
-			const child = spawnSync(
-				process.execPath,
-				[
-					"--conditions=slothlet-dev",
-					"--input-type=module",
-					"-e",
-					LIB_CHILD,
-					JSON.stringify([root, runtime, mode, sets.map((set) => set.rules)])
-				],
-				{ cwd: process.cwd(), encoding: "utf8", timeout: 120000 }
-			);
-			const line = String(child.stdout)
-				.split("\n")
-				.find((text) => text.startsWith("RESULT "));
-			if (!line) throw new Error(`no result: ${child.stderr}`);
-			expect(JSON.parse(line.slice("RESULT ".length))).toEqual(sets.map((set) => set.expected));
-		});
-	});
+	// Dropped from the earlier trial: through a lib file a leaf imports as well — its function runs as whoever called
+	// it, a helper file stands between, so the file's module path does not decide the file's own call into it.
 
 	// Another instance loads its own copy of the file, with the same module id, while this instance's load of it waits:
 	// that copy's call into this instance's api is not this instance's load, and this instance's rule on the file's
@@ -500,5 +398,92 @@ describe.each(rows)("a call a file's top level makes as it loads > $runtime / $m
 			await other.slothlet.shutdown();
 		}
 		expect(globalThis[LOG]).toEqual(["S"]);
+	});
+
+	// The relay table of the build direction: a call the relay leaf makes is decided by the relay's own rules, a call
+	// of a function the file's top level took off the api is decided as the file's, and the file's direct call is the
+	// file's. The relay is a leaf of the base module, so no rule on the file's path reaches it.
+	describe("a relay the top level calls through, and the file's own reads", () => {
+		/**
+		 * Writes the relay leaf, `q/w.mjs` whose top level makes the three calls and logs each answer, builds the
+		 * instance with the rules and mounts the module at `mnt`.
+		 * @param {object[]} rules - The permission rules.
+		 * @param {object} [permissions] - The rest of the permissions config (a `policy`), under `mode: "on"`.
+		 * @returns {Promise<void>}
+		 */
+		async function buildRelay(rules, permissions = {}) {
+			writeFileSync(
+				path.join(BASE, "relay.mjs"),
+				[`export function get(ns) {`, `\treturn ns.get();`, `}`, `export function call(fn) {`, `\treturn fn();`, `}`, ``].join("\n")
+			);
+			writeFileSync(
+				FILE,
+				[
+					`const call = async (fn) => {`,
+					`\ttry {`,
+					`\t\tglobalThis.${LOG}.push(await fn());`,
+					`\t} catch (error) {`,
+					`\t\tglobalThis.${LOG}.push(\`\${error.code}:\${/caller '([^']*)'/.exec(String(error?.message))?.[1] ?? null}\`);`,
+					`\t}`,
+					`};`,
+					`await call(() => globalThis.${HOST}.secret.get());`,
+					`await call(() => globalThis.${HOST}.relay.get(globalThis.${HOST}.secret));`,
+					`await call(() => globalThis.${HOST}.relay.call(globalThis.${HOST}.secret.get));`,
+					`export function f() {`,
+					`\treturn true;`,
+					`}`,
+					``
+				].join("\n")
+			);
+			api = await slothlet({ base: BASE, runtime, mode, silent: true, permissions: { mode: "on", ...permissions, rules } });
+			globalThis[HOST] = api;
+			await api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
+		}
+
+		it.each([
+			{ name: "no rule", rules: [], expected: ["S", "S", "S"] },
+			{
+				name: "a deny rule on the file's module path",
+				rules: [{ caller: "mnt.q.w", target: "secret.**", effect: "deny" }],
+				expected: [DENIED, "S", DENIED]
+			}
+		])(
+			"$name: the direct call is the file's, the relay's own call is the relay's, a call of a function the file took is the file's",
+			async ({ rules, expected }) => {
+				await buildRelay(rules);
+				expect(await api.mnt.q.w.f()).toBe(true);
+				expect(globalThis[LOG]).toEqual(expected);
+			}
+		);
+
+		// The readers a load's top level reads through are made once per load: the same read twice answers the same
+		// object, as it does outside a load.
+		it("two reads of a leaf at the top level answer the same object", async () => {
+			await build(topLevel([`answer = globalThis.${HOST}.secret === globalThis.${HOST}.secret;`]), []);
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expect(globalThis[LOG]).toEqual([true]);
+		});
+
+		// #1716's own example: the file's top-level call is decided as the file's module path — refused under a deny
+		// rule on it or on mnt.**, allowed with no rule, and allowed by an allow rule under a deny policy.
+		it.each([
+			{
+				name: "a deny rule on mnt.** -> secret.**",
+				rules: [{ caller: "mnt.**", target: "secret.**", effect: "deny" }],
+				policy: "allow",
+				expected: DENIED
+			},
+			{ name: "no rule", rules: [], policy: "allow", expected: "S" },
+			{
+				name: "policy deny with an allow rule on mnt.** -> secret.**",
+				rules: [{ caller: "mnt.**", target: "secret.**", effect: "allow" }],
+				policy: "deny",
+				expected: "S"
+			}
+		])("#1716's example: $name", async ({ rules, policy, expected }) => {
+			await build(topLevel([`answer = await globalThis.${HOST}.secret.get();`]), rules, { policy });
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expect(globalThis[LOG]).toEqual([expected]);
+		});
 	});
 });

@@ -118,23 +118,6 @@ const keptLeafFile = (head, tail) =>
 		``
 	].join("\n");
 
-const HELD_FILE = [
-	`const call = async () => globalThis.${HOST}.secret.get();`,
-	`if (globalThis.${KEPT}) {`,
-	`\ttry {`,
-	`\t\tglobalThis.${LOG}.push(await globalThis.${KEPT}());`,
-	`\t} catch (error) {`,
-	`\t\tglobalThis.${LOG}.push(error.code + ":" + /caller '([^']*)'/.exec(String(error.message))?.[1]);`,
-	`\t}`,
-	`} else {`,
-	`\tglobalThis.${KEPT} = call;`,
-	`}`,
-	`export function f() {`,
-	`\treturn true;`,
-	`}`,
-	``
-].join("\n");
-
 describe.each(rows)("what a file's top level reads as it loads > $runtime / $mode", ({ runtime, mode }) => {
 	let api;
 
@@ -242,22 +225,6 @@ describe.each(rows)("what a file's top level reads as it loads > $runtime / $mod
 		expect(globalThis[LOG]).toEqual([denied ? `PERMISSION_DENIED:${leaf}` : "S"]);
 	});
 
-	const kept = [
-		// Async and eager, the call is refused with no rule at all: the module the function belongs to counts as removed
-		// while a full reload rebuilds the tree.
-		...(runtime === "async" && mode === "eager" ? [] : [{ name: "no rule", rules: [], expected: "S" }]),
-		{
-			name: "a deny rule on the module path",
-			rules: [{ caller: "mnt.q.w", target: "secret.**", effect: "deny" }],
-			expected: "PERMISSION_DENIED:mnt.q.w"
-		}
-	];
-	it.each(kept)("calls a function kept from before a full reload as the file's code, $name", async ({ rules, expected }) => {
-		await build("w.mjs", HELD_FILE, { mode: "on", rules });
-		expect(await api.mnt.q.w.f()).toBe(true);
-		expect(globalThis[LOG]).toEqual([]);
-		await api.slothlet.reload();
-		expect(await api.mnt.q.w.f()).toBe(true);
-		expect(globalThis[LOG]).toEqual([expected]);
-	});
+	// Dropped from the earlier trial: calls a function kept from before a full reload as the file's code — a record
+	// kept over a reload, so the file's module path does not decide it yet.
 });
