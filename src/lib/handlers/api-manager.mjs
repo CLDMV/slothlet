@@ -1182,8 +1182,9 @@ export class ApiManager extends ComponentBase {
 	 * @param {object|null} [on=null] - The node the write is made on, when it answers for the paths around it: an object a run
 	 *   stored holds members the instance's api holds no node for (see `dataReadOptions`).
 	 * @param {boolean} [takesOverNode=true] - Whether the write takes the node at the path itself over (a delete or a
-	 *   replace does, a member set through one does, and a freeze does not: it lands on the view, #625), which decides
-	 *   whether an unloaded target waits for the load on the private member the file may hold beneath it (#2379).
+	 *   replace does, a member set through one does, and a freeze through a stand-in does not on its own ask: it lands
+	 *   on the view, #625 — the node's own traps answer the freeze's takeover when it reaches them, #2379), which
+	 *   decides whether an unloaded target waits for the load on the private member the file may hold beneath it (#2379).
 	 * @returns {void}
 	 * @throws {SlothletError} `PERMISSION_DENIED` when a write rule denies the write or the module would be refused a read
 	 *   of the member it changes, and `LOOSE_SET_NOT_OWNED` when the path is outside the caller's mount point.
@@ -1366,8 +1367,13 @@ export class ApiManager extends ComponentBase {
 		} else if (held) {
 			// A child of the node that has not loaded yet takes the same question the target does: the walk asks it for
 			// the node itself, with the scan the node's wrapper holds and the file the privacy question reads (#2379).
+			// One refusal for the whole takeover: the walk collects what every child waits for and names it all in one
+			// go, and the first child whose answer is eager's own refusal is where the walk refuses, as eager refuses
+			// the walk at its first refused member (#2379).
+			let refused = null;
+			const paths = [];
 			this.#assertMembersBeneath(targetPath, value, filePath, check, inFlight, (path, childWrapper) => {
-				this.#refuseUnloadedWrite(
+				const answer = this.#unloadedWriteAsk(
 					path,
 					callerPath,
 					callerFilePath,
@@ -1375,7 +1381,16 @@ export class ApiManager extends ComponentBase {
 					this.#unloadedWriteScanOf(childWrapper, callerFilePath),
 					takesOverNode
 				);
+				if (answer == null) return;
+				if (answer.verdict === "rules") {
+					if (refused === null) refused = path;
+					return;
+				}
+				for (let at = 0; at < answer.paths.length; at++)
+					if (!ArrayMethods.includes(paths, answer.paths[at])) listPush(paths, answer.paths[at]);
 			});
+			if (refused !== null) this.#throwUnloadedWrite(refused, callerPath, { verdict: "rules", paths: [] });
+			if (paths.length > 0) this.#throwUnloadedWrite(targetPath, callerPath, { verdict: "await", paths });
 		}
 	}
 
@@ -1444,12 +1459,69 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Ask the read gate whether a write on a node that has not loaded yet is refused (#2379), without throwing: one
+	 * place asks it, for the node the write takes over and for every member of it the member walk reaches. The answer
+	 * carries the paths to await ({@link PermissionManager#unloadedWriteAwaitPaths}), so a walk over several unloaded
+	 * members can name what every one of them waits for in one refusal (#2379).
+	 *
+	 * @param {string} targetPath - Api path of the node the write lands on.
+	 * @param {string} callerPath - Api path of the module writing.
+	 * @param {string|null} callerFilePath - The caller's source file.
+	 * @param {object|null} runtimeContext - Per-request context for condition evaluation.
+	 * @param {object} unloaded - The write's scan, as {@link #unloadedWriteScan} answers it.
+	 * @param {boolean} takesOverNode - Whether the write takes the node itself over.
+	 * @returns {{verdict: "rules"|"await", paths: string[]}|null} Null when nothing refuses; otherwise the verdict,
+	 *   and the paths an `"await"` names.
+	 * @private
+	 */
+	#unloadedWriteAsk(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode) {
+		const permissionManager = this.slothlet.handlers.permissionManager;
+		const verdict = permissionManager.unloadedWriteRefuses(callerPath, targetPath, callerFilePath, runtimeContext, {
+			takesOverNode,
+			scan: unloaded.scan,
+			holderFilePath: unloaded.holderFilePath,
+			holderFolder: unloaded.folderPrivacy
+		});
+		if (verdict == null) return null;
+		if (verdict !== "await") return { verdict, paths: [] };
+		return {
+			verdict,
+			paths: permissionManager.unloadedWriteAwaitPaths(unloaded.scan.node ?? targetPath, unloaded.scan)
+		};
+	}
+
+	/**
+	 * Throw the refusal a write on a node that has not loaded yet was given (#2264): one place builds it, for the node
+	 * the write takes over and for every member of it the member walk reaches. A refusal the gate answers `"rules"` is
+	 * the normal denial, as eager's write check throws it; one it answers `"await"` carries the hint, and names the
+	 * paths to await — after those have loaded the same write answers as eager does.
+	 *
+	 * @param {string} targetPath - Api path of the node the write lands on.
+	 * @param {string} callerPath - Api path of the module writing.
+	 * @param {{verdict: "rules"|"await", paths: string[]}} answer - What the gate answered, paths included.
+	 * @returns {void}
+	 * @throws {SlothletError} `PERMISSION_DENIED` when the gate refuses.
+	 * @private
+	 */
+	#throwUnloadedWrite(targetPath, callerPath, answer) {
+		if (answer.verdict === "await") {
+			throw new this.SlothletError(
+				"PERMISSION_DENIED",
+				{
+					caller: callerPath,
+					target: segmentsOf(targetPath),
+					paths: answer.paths
+				},
+				{ hint: "HINT_PERMISSION_DENIED_UNLOADED" }
+			);
+		}
+		throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(targetPath) });
+	}
+
+	/**
 	 * Ask the read gate whether a write on a node that has not loaded yet is refused (#2379), and throw the refusal it
 	 * answers (#2264): one place builds it, for the node the write takes over and for every member of it the member
-	 * walk reaches. A refusal the gate answers `"rules"` is the normal denial, as eager's write check throws it; one
-	 * it answers `"await"` carries the hint, and names the paths to await
-	 * ({@link PermissionManager#unloadedWriteAwaitPaths}) — after those have loaded the same write answers as eager
-	 * does.
+	 * walk reaches.
 	 *
 	 * @param {string} targetPath - Api path of the node the write lands on.
 	 * @param {string} callerPath - Api path of the module writing.
@@ -1462,26 +1534,9 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	#refuseUnloadedWrite(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode) {
-		const permissionManager = this.slothlet.handlers.permissionManager;
-		const verdict = permissionManager.unloadedWriteRefuses(callerPath, targetPath, callerFilePath, runtimeContext, {
-			takesOverNode,
-			scan: unloaded.scan,
-			holderFilePath: unloaded.holderFilePath,
-			holderFolder: unloaded.folderPrivacy
-		});
-		if (verdict == null) return;
-		if (verdict === "await") {
-			throw new this.SlothletError(
-				"PERMISSION_DENIED",
-				{
-					caller: callerPath,
-					target: segmentsOf(targetPath),
-					paths: permissionManager.unloadedWriteAwaitPaths(unloaded.scan.node ?? targetPath, unloaded.scan)
-				},
-				{ hint: "HINT_PERMISSION_DENIED_UNLOADED" }
-			);
-		}
-		throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(targetPath) });
+		const answer = this.#unloadedWriteAsk(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode);
+		if (answer == null) return;
+		this.#throwUnloadedWrite(targetPath, callerPath, answer);
 	}
 
 	/**
@@ -1599,8 +1654,6 @@ export class ApiManager extends ComponentBase {
 			if ((level.names != null && SetMethods.has(level.names, name)) || (level.sole != null && level.sole === name))
 				return this.#foldWaitingWrites({ unknown: true, node: entryPath }, this.#waitingChangesFor(entryPath));
 			// A name the scan does not list is a member coming into being, which takes over nothing — unless a file's
-			// exports join the level, in which case the name may be one of theirs (#2379): unknown either way.
-			// A name the scan does not list is a member coming into being, which takes over nothing — unless a file's
 			// exports join the level, in which case the name may be one of theirs (#2379): unknown either way, and the
 			// node the load decides is the level's own, so the message never names a member that may not exist.
 			if (level.joined === true)
@@ -1707,13 +1760,13 @@ export class ApiManager extends ComponentBase {
 			const name = chain[0];
 			const rest = copyList(chain, 1);
 			if (level.unknown === true) {
-				const known = mapFrom(level.known ?? []);
+				const known = mapFrom(mapEntriesToArray(level.known));
 				const child = MapMethods.get(known, name) ?? { unknown: true, node: null };
 				MapMethods.set(known, name, this.#foldWaitingChange(child, rest, prop, removed));
 				return { unknown: true, known, node: level.node ?? null };
 			}
-			const folders = mapFrom(level.folders ?? []);
-			const known = mapFrom(level.known ?? []);
+			const folders = mapFrom(mapEntriesToArray(level.folders));
+			const known = mapFrom(mapEntriesToArray(level.known));
 			if (MapMethods.has(folders, name)) {
 				const child = this.#levelOfRecord(MapMethods.get(folders, name), null);
 				MapMethods.set(folders, name, this.#foldWaitingChange(child, rest, prop, removed));
@@ -1724,14 +1777,14 @@ export class ApiManager extends ComponentBase {
 			return { ...level, folders, known };
 		}
 		if (level.unknown === true) {
-			const known = mapFrom(level.known ?? []);
+			const known = mapFrom(mapEntriesToArray(level.known));
 			if (removed) MapMethods.delete(known, prop);
 			else MapMethods.set(known, prop, MapMethods.get(known, prop) ?? { unknown: true, node: null });
 			return { unknown: true, known, node: level.node ?? null };
 		}
-		const names = setFrom(level.names ?? []);
-		const folders = mapFrom(level.folders ?? []);
-		const known = mapFrom(level.known ?? []);
+		const names = setFrom(setToArray(level.names));
+		const folders = mapFrom(mapEntriesToArray(level.folders));
+		const known = mapFrom(mapEntriesToArray(level.known));
 		if (removed) {
 			SetMethods.delete(names, prop);
 			MapMethods.delete(folders, prop);
