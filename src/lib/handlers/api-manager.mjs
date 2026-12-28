@@ -8378,10 +8378,9 @@ export class ApiManager extends ComponentBase {
 		// Another module replaced this whole namespace (forceOverwrite / a "replace" add) and still holds it:
 		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
 		if (placement == null ? undefined : SetMethods.has(placement.held, apiPath)) return;
-		// An array is one value, replaced whole: set apart member by member it would be rebuilt as a plain object with no
-		// length, and read as an empty array.
+		// Only a namespace is set apart member by member: any other value is replaced whole.
 		const split =
-			forceReplace && !Arrays.isArray(wrapper.____slothletInternal.impl)
+			forceReplace && !unifiedWrapperOwn.UnifiedWrapper._isOneValue(wrapper.____slothletInternal.impl)
 				? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement)
 				: null;
 		const freshContribution = implForReload;
@@ -8491,7 +8490,7 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * The impl to rebuild a shared subfolder from: the module's rebuilt node at that path, as a plain
-	 * object of its children (or its function, for a callable node). A lazy node is materialized
+	 * object of its children (or its function, for a callable node, or the one value it holds). A lazy node is materialized
 	 * first; a module that no longer contributes there yields an empty object (#525).
 	 * @param {*} node - The rebuilt module's value at the subfolder's path, if any.
 	 * @returns {Promise<*>} The impl to apply.
@@ -8504,7 +8503,7 @@ export class ApiManager extends ComponentBase {
 			await nodeWrapper.___materialize();
 		}
 		const impl = nodeWrapper.____slothletInternal.impl;
-		if (typeof impl === "function") return impl;
+		if (typeof impl === "function" || unifiedWrapperOwn.UnifiedWrapper._isOneValue(impl)) return impl;
 		const children = {};
 		for (let ofIndex = 0, ofList = memberKeys(nodeWrapper); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
