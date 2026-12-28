@@ -252,6 +252,7 @@ let reservedKeysOwn,
 	HOST_READER,
 	UNATTRIBUTED_READER,
 	runKeptMemberWrite,
+	runKeptMember,
 	NODE_TARGETS,
 	snapshotPrototype,
 	checkpointHandout,
@@ -273,6 +274,7 @@ let reservedKeysOwn,
 	behindGivenView,
 	prototypeGiven,
 	inRunTree,
+	standsForSameValue,
 	hostFront,
 	ownRunTreeArray,
 	markRunTreeHeld,
@@ -1043,6 +1045,15 @@ function defineOnSealedShell(wrapper, target, prop, descriptor) {
 	} else if (!("get" in descriptor) && !("set" in descriptor)) {
 		attributes = { ...descriptor };
 		mirrored = { ...descriptor };
+		// A definition whose value stands for the member the shell holds — a view of it, the value itself — changes
+		// nothing of it: the shell keeps the member's own value, as the same definition of the open node does (#1917).
+		if (
+			"value" in descriptor &&
+			"value" in current &&
+			!Objects.is(current.value, descriptor.value) &&
+			standsForSameValue(current.value, descriptor.value)
+		)
+			attributes.value = current.value;
 		// A member made read-only is pinned as the node holds it now: an earlier write through the node reached the
 		// module's value, not the shell's copy. The module's array keeps its own value, not the api node.
 		if (current.writable && descriptor.writable === false && !("value" in descriptor)) {
@@ -1066,7 +1077,16 @@ function defineOnSealedShell(wrapper, target, prop, descriptor) {
 	// Both are checked before either changes, so a refusal by one leaves the other as it was.
 	if (!canDefine(target, prop, attributes) || (mirrors && !canDefine(holder, prop, mirrored))) return false;
 	// A value goes through the node's own write while the member is writable, so the module's value takes it.
-	if ("value" in descriptor && current.writable && !Reflect.set(wrapper.____slothletInternal.proxy, prop, descriptor.value)) return false;
+	// A value the member already holds takes no write: the node's own write stores the value's wrapped form where
+	// the definition pins the value itself, and the engine's check of the definition would then see a member the
+	// definition did not define (#1917).
+	if (
+		"value" in descriptor &&
+		current.writable &&
+		!Objects.is(current.value, descriptor.value) &&
+		!Reflect.set(wrapper.____slothletInternal.proxy, prop, attributes.value)
+	)
+		return false;
 	if (mirrors) Reflect.defineProperty(holder, prop, mirrored);
 	Reflect.defineProperty(target, prop, attributes);
 	return true;
@@ -1878,6 +1898,7 @@ export function TrapsLayer(Base) {
 					checkpointHandout = methods.checkpoint.handout;
 					guardPromotedResult = methods.run.guardPromotedResult;
 					inRunTree = methods.run.inRunTree;
+					standsForSameValue = methods.views.sameStandingValue;
 					hostFront = methods.run.hostFront;
 					markRunTreeHeld = methods.run.markRunTreeHeld;
 					ownRunTreeArray = methods.run.ownRunTreeArray;
@@ -1886,6 +1907,7 @@ export function TrapsLayer(Base) {
 					snapshotPrototype = methods.run.snapshotPrototype;
 					takeRunWrite = methods.run.takeRunWrite;
 					runKeptMemberWrite = methods.run.runKeptMemberWrite;
+					runKeptMember = methods.run.runKeptMember;
 					unwrapError = methods.run.unwrapError;
 					hasOwn = methods.has.own;
 					INTRINSIC_HAS_INSTANCE = methods.views.INTRINSIC_HAS_INSTANCE;
@@ -4911,6 +4933,20 @@ export function TrapsLayer(Base) {
 							ownAccessor !== undefined &&
 							!("value" in ownAccessor) &&
 							(WeakSetMethods.has(INSTANCE_FORWARDERS, ownAccessor.get) || WeakSetMethods.has(LIVE_FORWARDERS, ownAccessor.get));
+						// A member the run running now defined answers the write as the member the run's view shows, not as
+						// the node's own does: a data member it defined takes the write only when it is writable, and an
+						// accessor it defined only through the setter it holds (#1917).
+						const kept = runKeptMember(wrapper.____slothlet, wrapper.____slothletInternal.apiPath, prop);
+						if (kept !== undefined && kept.op === "define") {
+							if ("value" in kept.descriptor) {
+								if (kept.descriptor.writable !== true) return false;
+							} else {
+								if (typeof kept.descriptor.set !== "function") return false;
+								landed();
+								FunctionMethods.call(kept.descriptor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
+								return true;
+							}
+						}
 						const forwardRunSink = isFrameworkForward ? takeRunWrite(wrapper, prop) : null;
 						if (ownAccessor && !("value" in ownAccessor) && !forwardsToShared && forwardRunSink === null) {
 							if (!ownAccessor.set) return false;
@@ -4924,7 +4960,10 @@ export function TrapsLayer(Base) {
 						// module's object cannot take, refuses it as it would here.
 						const runSink = forwardRunSink ?? takeRunWrite(wrapper, prop);
 						if (runSink !== null) {
-							if (!reportsWritable(wrapper, prop)) return false;
+							// A member the running run holds as its own takes the write as its record decides it: a definition it
+							// kept was judged writable above, and one it wrote or removed is the run's own data — not the member
+							// the node still reports (#1917).
+							if (kept === undefined && !reportsWritable(wrapper, prop)) return false;
 							const runModuleObject = moduleObjectOf(wrapper, prop);
 							if (runModuleObject !== null && !hasOwn(runModuleObject, prop) && !Reflect.isExtensible(runModuleObject)) return false;
 							return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
@@ -5810,6 +5849,21 @@ export function TrapsLayer(Base) {
 								"value" in descriptor &&
 								!hasOwnMember(wrapper, key);
 							const isArrayAccessor = (Arrays.isArray(target) || frontsModuleObject) && !("value" in descriptor);
+							// A node of a run's own tree is the run's own data: a closing of it seals and freezes it as a plain
+							// object does — every member non-configurable, an accessor keeping its halves as the node holds them —
+							// not as an instance node keeps the halves it reports open (#1917). A definition the closing's own
+							// loop makes (a freeze's `writable: false`) then takes on members the shell already holds fixed.
+							const runTreeClosing = inRunTree(wrapper);
+							if (runTreeClosing && !("value" in descriptor)) {
+								Reflect.defineProperty(target, key, {
+									__proto__: null,
+									get: descriptor.get,
+									set: descriptor.set,
+									enumerable: descriptor.enumerable,
+									configurable: false
+								});
+								continue;
+							}
 							// Any other node's accessor, one a module exported or one defined on the node, stays the accessor it is, as
 							// closing an object keeps its getters and setters (#970): the halves the node describes, which run as the
 							// node's module. A member the node only reads through to its value (a field of a class instance written
@@ -5852,7 +5906,7 @@ export function TrapsLayer(Base) {
 											// one writable key a class node documents.
 											writable: functionOwnKey && key === "prototype" ? true : descriptor.writable !== false,
 											enumerable: descriptor.enumerable,
-											configurable: !(functionOwnKey && key === "prototype")
+											configurable: runTreeClosing ? false : !(functionOwnKey && key === "prototype")
 										}
 							);
 						}
@@ -6100,7 +6154,22 @@ export function TrapsLayer(Base) {
 							}
 							// A sealed node holds its members on the shell (see the preventExtensions trap), where a definition
 							// changes them as it would on the object, a value going through the node's own write.
-							if (!Reflect.isExtensible(target)) return defineOnSealedShell(wrapper, target, prop, descriptor);
+							if (!Reflect.isExtensible(target)) {
+								// A definition whose value stands for the member the shell holds — a view of it, the value itself —
+								// changes nothing of it: the definition carries the shell's own value, so the engine's check of the
+								// definition sees the member the shell holds, which the definition leaves as it is (#1917).
+								if ("value" in descriptor) {
+									const held = Reflect.getOwnPropertyDescriptor(target, prop);
+									if (
+										held !== undefined &&
+										"value" in held &&
+										!Objects.is(held.value, descriptor.value) &&
+										standsForSameValue(held.value, descriptor.value)
+									)
+										descriptor = { __proto__: null, ...descriptor, value: held.value };
+								}
+								return defineOnSealedShell(wrapper, target, prop, descriptor);
+							}
 							const internal = wrapper.____slothletInternal;
 							// As the set trap does: a lazy node loads first, so loading does not overwrite the definition.
 							if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
