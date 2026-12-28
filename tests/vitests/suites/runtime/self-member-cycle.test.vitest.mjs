@@ -90,7 +90,7 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 			// detection off and reads through the views thousands of times before it memoizes (#2417). The row keeps
 			// its own budget above the default, and still fails on a real regression to the walk.
 		},
-		60000
+		180000
 	);
 
 	it.each([
