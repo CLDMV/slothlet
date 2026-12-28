@@ -141,6 +141,38 @@ function toolBase() {
 	return dir;
 }
 
+/** The file of the module whose function the rows with a later add edit. */
+const slotFile = (text) => `export default function slot() {\n\treturn "${text}";\n}\n`;
+
+/**
+ * Write the base of the rows with a later add on the path, and the file of the module they reload.
+ * @returns {{dir: string, mount: string}} The base folder and the folder of the module's file.
+ */
+function slotBase() {
+	const dir = path.join(root, "later-add");
+	const mount = path.join(root, "later-add-f");
+	mkdirSync(path.join(dir, "tree"), { recursive: true });
+	mkdirSync(mount, { recursive: true });
+	writeFileSync(path.join(dir, "tree", "other.mjs"), 'export function o() {\n\treturn "o";\n}\n');
+	writeFileSync(path.join(mount, "slot.mjs"), slotFile("F1"));
+	return { dir, mount };
+}
+
+/**
+ * Write the base of the rows that remove the add from over a file's function with a member of its own.
+ * @returns {string} The base folder.
+ */
+function memberBase() {
+	const dir = path.join(root, "over-member");
+	mkdirSync(path.join(dir, "tree"), { recursive: true });
+	writeFileSync(
+		path.join(dir, "tree", "tool.mjs"),
+		'export default Object.assign(function tool() {\n\treturn "file";\n}, { m0: "m0" });\n'
+	);
+	writeFileSync(path.join(dir, "tree", "other.mjs"), 'export function o() {\n\treturn "o";\n}\n');
+	return dir;
+}
+
 /** The symbol the symbol rows key a member by. */
 const SYM = Symbol("s");
 
@@ -721,20 +753,19 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(typeof api.tree.first.hns).toBe("function");
 		});
 
-		it.each(LEVELS)("%s: reloads the path to a fresh carry from the host object (L3)", async (level) => {
+		it.each(LEVELS)("%s: reloads the path keeping what was written through the node (L3)", async (level) => {
 			const obj = { x: 1, caller: "c", name: "n" };
 			const { node } = await carry(obj, FN_KINDS.strict(), { level });
 			node.x = 5;
 			await api.slothlet.api.reload("tree.first.hns");
-			// The carry runs again from the object as it stands: the write made through the node is gone
-			// with the old function, and nothing of it leaks through.
-			expect(api.tree.first.hns.x).toBe(1);
+			// The carry runs again from the object as it stands, and the write made through the node is kept.
+			expect(api.tree.first.hns.x).toBe(5);
 			expect(api.tree.first.hns.caller).toBe("c");
 			expect(api.tree.first.hns.name).toBe("n");
 			expect(Reflect.ownKeys(api.tree.first.hns)).toContain("x");
 		});
 
-		it("a module reload of a folder add with index.mjs carries again from the host object (L3)", async () => {
+		it("a module reload of a folder add with index.mjs carries again and keeps what was written (L3)", async () => {
 			const obj = { x: 1, caller: "c" };
 			api = await createInstance();
 			await api.tree.first;
@@ -744,8 +775,9 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(api.tree.first.hns.extra).toBe("e");
 			api.tree.first.hns.x = 5;
 			await api.slothlet.api.reload("C");
-			// The fresh function carries from the object as it stands, with the named export beside it.
-			expect(api.tree.first.hns.x).toBe(1);
+			// The fresh function carries from the object as it stands, with the named export beside it, and
+			// the write made through the node is kept.
+			expect(api.tree.first.hns.x).toBe(5);
 			expect(api.tree.first.hns.caller).toBe("c");
 			expect(api.tree.first.hns.extra).toBe("e");
 		});
@@ -1057,26 +1089,26 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(api.tree.first.hns.y.a).toBe(1);
 		});
 
-		it.each(RELOADS)("%s: reload(%s) carries an object member again from the host object", async (level, target) => {
+		it.each(RELOADS)("%s: reload(%s) carries an object member again and keeps what was written", async (level, target) => {
 			await carry({ x: 1, y: { a: 1 } }, FN_KINDS.strict(), { level });
 			await api.slothlet.api.reload(target);
 			expect(api.tree.first.hns.y?.a).toBe(1);
 			api.tree.first.hns.x = 5;
 			api.tree.first.hns.y = { a: 5 };
 			await api.slothlet.api.reload(target);
-			expect(api.tree.first.hns.x).toBe(1);
-			expect(api.tree.first.hns.y?.a).toBe(1);
+			expect(api.tree.first.hns.x).toBe(5);
+			expect(api.tree.first.hns.y?.a).toBe(5);
 			expect(Object.keys(api.tree.first.hns)).toEqual(["x", "y"]);
 		});
 
-		it.each(RELOADS)("%s: reload(%s) drops the members written through the node after the add", async (level, target) => {
+		it.each(RELOADS)("%s: reload(%s) keeps the members written through the node after the add", async (level, target) => {
 			await carry({ q: 1 }, FN_KINDS.strict(), { level });
 			api.tree.first.hns.x = 1;
 			api.tree.first.hns.y = { a: 1 };
 			await api.slothlet.api.reload(target);
-			expect(Object.keys(api.tree.first.hns)).toEqual(["q"]);
-			expect("x" in api.tree.first.hns).toBe(false);
-			expect(api.tree.first.hns.y).toBeUndefined();
+			expect(Object.keys(api.tree.first.hns)).toEqual(["q", "x", "y"]);
+			expect(api.tree.first.hns.x).toBe(1);
+			expect(api.tree.first.hns.y?.a).toBe(1);
 			expect(api.tree.first.hns.q).toBe(1);
 		});
 
@@ -1146,6 +1178,115 @@ for (const { config, name } of getMatrixConfigs()) {
 				await check();
 				await run();
 				await check();
+			}
+		);
+
+		/**
+		 * An instance over a base of its own, with later adds on one path allowed.
+		 * @param {string} dir - The base folder.
+		 * @returns {Promise<object>} Slothlet API proxy.
+		 */
+		function createOver(dir) {
+			return slothlet({
+				...config,
+				base: dir,
+				silent: true,
+				api: {
+					...config.api,
+					collision: { mode: { initial: "merge", api: "merge-replace" }, override: true },
+					mutations: { add: true, remove: true, reload: true }
+				}
+			});
+		}
+
+		const LATER_ADD = ["members", "a function"].flatMap((brings) =>
+			["merge", "merge-replace"].flatMap((mode) =>
+				LEVELS.flatMap((level) =>
+					["F", "tree.slot", "C"]
+						// A function merged in over the add and then reloaded by itself is not one of these rows.
+						.filter((reload) => !(brings === "a function" && mode === "merge" && level === "mount" && reload === "C"))
+						.map((reload) => [brings, mode, level, reload])
+				)
+			)
+		);
+
+		it.each(LATER_ADD)(
+			"after a later add of %s with %s, added at the %s: reload(%s) leaves the node the function that is live",
+			async (brings, mode, level, reload) => {
+				const { dir, mount } = slotBase();
+				api = await createOver(dir);
+				await api.tree.other.o();
+				api.tree.slot = { x: 1, y: 2 };
+				const collision = { mode: "merge-replace" };
+				if (level === "mount") await api.slothlet.api.add("tree.slot", path.join(mount, "slot.mjs"), { id: "F", collision });
+				else await api.slothlet.api.add("tree", path.join(mount, "slot.mjs"), { id: "F", collision });
+				const later =
+					brings === "members"
+						? { k: 1 }
+						: function later() {
+								return "C1";
+							};
+				const content = level === "down" ? { exports: { slot: later } } : brings === "members" ? { exports: later } : { default: later };
+				await api.slothlet.api.add(level === "mount" ? "tree.slot" : "tree", content, { id: "C", collision: { mode } });
+				const takesSlot = brings === "a function" && mode === "merge-replace";
+				expect(await api.tree.slot()).toBe(takesSlot ? "C1" : "F1");
+				writeFileSync(path.join(mount, "slot.mjs"), slotFile("F2"));
+				await api.slothlet.api.reload(reload);
+				expect(await api.tree.slot()).toBe(takesSlot ? "C1" : reload === "C" ? "F1" : "F2");
+				expect(api.tree.slot.x).toBe(1);
+				expect(api.tree.slot.y).toBe(2);
+				if (brings === "members") expect(api.tree.slot.k).toBe(1);
+				await api.slothlet.api.remove("C");
+				expect(await api.tree.slot()).toBe(reload === "C" ? "F1" : "F2");
+				expect(api.tree.slot.x).toBe(1);
+				expect(api.tree.slot.y).toBe(2);
+			}
+		);
+
+		// One level down with a path reload first, the root module's file is read again and is what the
+		// removal leaves: that shape is not one of these rows.
+		it.each([
+			["mount", false],
+			["mount", true],
+			["down", false]
+		])(
+			"over a file function with a member of its own, added at the %s (path reload first: %s): removing the add leaves the object",
+			async (level, reloaded) => {
+				api = await createOver(memberBase());
+				await api.tree.tool();
+				api.tree.tool = { x: 1, y: { a: 1 } };
+				const added = function added() {
+					return "added";
+				};
+				if (level === "mount")
+					await api.slothlet.api.add("tree.tool", { default: added }, { id: "F", collision: { mode: "merge-replace" } });
+				else await api.slothlet.api.add("tree", { exports: { tool: added } }, { id: "F", collision: { mode: "merge-replace" } });
+				if (reloaded) await api.slothlet.api.reload("tree.tool");
+				await api.slothlet.api.remove("F");
+				expect(api.tree.tool.x).toBe(1);
+				expect(api.tree.tool.y?.a).toBe(1);
+			}
+		);
+
+		it.each(["merge", "merge-replace"])(
+			"reloading a later add (%s) under another module's live function keeps the host's members",
+			async (mode) => {
+				const { dir, mount } = slotBase();
+				api = await createOver(dir);
+				await api.tree.other.o();
+				api.tree.slot = { x: 1, y: 2 };
+				await api.slothlet.api.add("tree.slot", path.join(mount, "slot.mjs"), { id: "F", collision: { mode: "merge-replace" } });
+				await api.slothlet.api.add("tree.slot", { exports: { k: 1 } }, { id: "C", collision: { mode } });
+				await api.slothlet.api.reload("C");
+				expect(await api.tree.slot()).toBe("F1");
+				expect(Object.keys(api.tree.slot).sort()).toEqual(["k", "x", "y"]);
+				expect(api.tree.slot.x).toBe(1);
+				expect(api.tree.slot.y).toBe(2);
+				expect(api.tree.slot.k).toBe(1);
+				await api.slothlet.api.remove("C");
+				expect(await api.tree.slot()).toBe("F1");
+				expect(api.tree.slot.x).toBe(1);
+				expect(api.tree.slot.y).toBe(2);
 			}
 		);
 
