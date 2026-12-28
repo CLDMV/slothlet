@@ -1,4 +1,19 @@
 /**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/typegen/typegen-inline-add-origin.test.vitest.mjs
+ *	@Date: 2026-12-22T16:56:34-08:00 (1797987394)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-27T20:05:54-08:00 (1798430754)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
  * @fileoverview Typegen types the members of an inline add as unknown, with the note (#1951).
  *
  * @description
