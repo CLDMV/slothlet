@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T23:58:33-08:00 (1797839913)
+ *	@Last modified time: 2026-12-25T18:55:54-08:00 (1798253754)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -537,10 +537,12 @@ export class OwnershipManager extends ComponentBase {
 	getOrigin(apiPath) {
 		const owner = this.getCurrentOwner(apiPath);
 		if (!owner) return null;
+		// An inline add's members are built under a `synthetic:` sentinel, which is no file to take an export path in.
+		const inline = typeof owner.filePath === "string" && StringMethods.startsWith(owner.filePath, "synthetic:");
 		return {
 			moduleID: owner.moduleID,
 			filePath: owner.filePath ?? null,
-			exportPath: owner.exportPath ? copyList(owner.exportPath) : null,
+			exportPath: owner.exportPath && !inline ? copyList(owner.exportPath) : null,
 			members: owner.memberExportPaths ?? null
 		};
 	}
