@@ -411,6 +411,7 @@ const RELOAD_COPY_FIELDS = [
 	"_ownBuiltins",
 	"_moduleIncarnations",
 	"_retiredIncarnations",
+	"_removals",
 	"_lazyTally",
 	"_totalLazyCount",
 	"_unmaterializedLazyCount",
@@ -1081,6 +1082,14 @@ class Slothlet {
 		// The last token of each id whose module was removed, until a module is mounted under the id again: what that
 		// module subscribed still hears about its own removal (#625).
 		this._retiredIncarnations = new Map();
+		// The paths removals took from the tree, each with the removals of it in the order of all of them: the removal's
+		// number, and `stayed`, the modules whose member stood beneath what it took and so is still there. A removal is
+		// written once, in the call that makes it (ApiManager#queuedTaking), and never updated. It says what that removal
+		// found then, and nothing may ask it who owns, wrote or comes next at a path now: that is ownership's to answer.
+		// Only ApiManager#firstRemoval, #isTaken and #stayedThrough look at `stayed`. Kept across a reload; a restart
+		// starts over.
+		this._removals = new Map();
+		this._removalSeq = 0;
 		// In-flight restart() promise — concurrent calls share it.
 		this._restartPromise = null;
 		// True for the duration of restart() (tags the `shutdown` / `init` lifecycle events).
@@ -3451,7 +3460,15 @@ class Slothlet {
 			// A run reading a tree another run owns (the run it was opened in): the copy takes that tree as this run read
 			// it, as of its start on it (#1281).
 			const outer = asOf === null ? this.#outerStartOf(holder, view) : null;
-			const next = await this.#buildCopy(view, history, kept?.instanceID, asOf, this.#builtinsOf(holder, view, asOf), outer);
+			const next = await this.#buildCopy(
+				view,
+				history,
+				kept?.instanceID,
+				asOf,
+				this.#builtinsOf(holder, view, asOf),
+				outer,
+				holder.removalHorizon
+			);
 			if (holder.torn === true) {
 				this.#retireTree(next);
 				return;
@@ -3662,10 +3679,11 @@ class Slothlet {
 	 *   tree holds (see {@link Slothlet#builtinsOf}).
 	 * @param {{snap: object, owner: object, start: number}|null} [outer=null] - For a run's copy of a tree another run
 	 *   owns, what the copy is carried as of (see {@link Slothlet#outerStartOf}).
+	 * @param {number} [horizon=Infinity] - For a run's copy, the last of the copied set's removals the run reads.
 	 * @returns {Promise<object>} The new set.
 	 * @private
 	 */
-	async #buildCopy(view, history, loadID, asOf = null, builtinsOf = asOf, outer = null) {
+	async #buildCopy(view, history, loadID, asOf = null, builtinsOf = asOf, outer = null, horizon = Infinity) {
 		const next = this.#copyOfFields(view);
 		const epoch = --this.#copyEpochs;
 		next._buildEpoch = epoch;
@@ -3683,6 +3701,7 @@ class Slothlet {
 		next._materializeCallbackCalled = true;
 		next._moduleIncarnations = this.#copyMap(view._moduleIncarnations);
 		next._retiredIncarnations = this.#copyMap(view._retiredIncarnations);
+		next._removals = this.#copyRemovals(view._removals, horizon);
 		const mark = {
 			copyOf: this,
 			next,
@@ -3777,6 +3796,38 @@ class Slothlet {
 		const copy = new Map();
 		if (map) for (const entry of mapEntries(map)) MapMethods.set(copy, entry[0], entry[1]);
 		return copy;
+	}
+
+	/**
+	 * A copy of a set's record of removed paths, up to `horizon`, for a tree a run changes on its own.
+	 * @param {Map<string, Array<{seq: number, stayed: Array<object>}>>} removals - The record.
+	 * @param {number} horizon - The last removal taken.
+	 * @returns {Map<string, Array<{seq: number, stayed: Array<object>}>>} The copy.
+	 * @private
+	 */
+	#copyRemovals(removals, horizon) {
+		const copy = new Map();
+		for (const entry of mapEntries(removals))
+			MapMethods.set(
+				copy,
+				entry[0],
+				filterList(entry[1], (take) => take.seq <= horizon)
+			);
+		return copy;
+	}
+
+	/**
+	 * The last removal the calling code reads in the record its tree has: every one, except for a full-isolation run with
+	 * no tree of its own, which reads those made before it started.
+	 * @returns {number} The removal's place in the order of all of them.
+	 * @internal
+	 *
+	 * @example
+	 * const read = seq <= slothlet._removalHorizon();
+	 */
+	_removalHorizon() {
+		const record = this.#runRecord();
+		return record === null || record.ownsTree === true ? Infinity : (record.removalHorizon ?? Infinity);
 	}
 
 	/**
@@ -4920,6 +4971,7 @@ class Slothlet {
 			// A restart mounts none of the modules added before it: a module added later under one of their ids is new.
 			this._moduleIncarnations = new Map();
 			this._retiredIncarnations = new Map();
+			this._removals = new Map();
 			// As the host too: the rebuild is framework work. A module's call that triggered the restart belongs to the
 			// instance it was made in, which is still this one, so without this the new copy would be built as that module
 			// — removed by the teardown above, and refused every read of the framework's own surface.

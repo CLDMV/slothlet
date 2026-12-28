@@ -1210,6 +1210,23 @@ function pinReader(wrapper, access) {
 }
 
 /**
+ * Whether a delete of a member of a node is one made by code, which retires what it takes as `api.remove()` does: not
+ * one of the framework's own, a build's or a run tree's.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {string|symbol} key - The member.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function deletedByCode(wrapper, key) {
+	return (
+		typeof key === "string" &&
+		!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+		!(wrapper.____slothlet.____buildDepth > 0) &&
+		!inRunTree(wrapper)
+	);
+}
+
+/**
  * A member as the node holds it now, to tell a change of its value or presence from one of its other attributes: an
  * array node's element or `length` is its array's (see `___runtimeMember` in `unified-wrapper/materialize`), any other
  * member the node's own store holds first, then its value. Undefined when the node holds no member there.
@@ -1857,6 +1874,7 @@ export function TrapsLayer(Base) {
 				Base.define("hooks", { reader: inspectHookReader, answer: takenAnswer });
 				Base.define("traps", {
 					liveReceiver,
+					deletedByCode,
 					heldMemberDescriptor,
 					memberUnchanged,
 					noteRuntimeChange,
@@ -5350,12 +5368,7 @@ export function TrapsLayer(Base) {
 				 * @returns {void}
 				 */
 				const retireMember = (childRaw, key) => {
-					if (
-						typeof key !== "string" ||
-						MapMethods.has(FRAMEWORK_WRITES, wrapper) ||
-						wrapper.____slothlet.____buildDepth > 0 ||
-						inRunTree(wrapper)
-					) {
+					if (!deletedByCode(wrapper, key)) {
 						childRaw.___invalidate();
 						return;
 					}

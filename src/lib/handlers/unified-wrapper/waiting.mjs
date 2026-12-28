@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T05:44:54+00:00 (1798091094)
+ *	@Last modified time: 2026-12-27T16:08:02-08:00 (1798416482)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -138,7 +138,8 @@ let trustedRootOwn,
 	inherits,
 	noteRuntimeChange,
 	inspectHookReader,
-	takenAnswer;
+	takenAnswer,
+	deletedByCode;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -659,7 +660,7 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 			// The change keeps its place in the order it was made in (#1132): what it waits for goes with it, so a change
 			// that was waiting for a call still does at the node it lands on. One made now, not off the queue, carries no
 			// `after` and is placed by the queue it lands on.
-			nodeWrapper.___queueStandInChange({ chain: [], op, prop, payload, after: change.after });
+			nodeWrapper.___queueStandInChange({ chain: [], op, prop, payload, after: change.after, taken: change.taken });
 		} finally {
 			replayHolders = null;
 		}
@@ -711,6 +712,9 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 		else if (op === "defineProperty") Objects.defineProperty(node, prop, payload);
 		else if (op === "deleteProperty") delete node[prop];
 		else Objects.setPrototypeOf(node, payload);
+		// A queued delete that went through is recorded here, under the number it was queued with, so it stands whatever
+		// the node's trap recorded: a load inside a build records nothing there. One handed to a stand-in is queued again.
+		if (change.taken && !standIn) wrapper.____slothlet.handlers.apiManager.recordQueuedTakes([change]);
 		// The change is noted with the state the node was built with, read before it lands (#1132).
 		if (noted && changed(before, memberState())) noteRuntimeChange(holder, prop, before ?? undefined);
 		return true;
@@ -810,6 +814,7 @@ export function WaitingLayer(Base) {
 					isClassInstance = methods.is.classInstance;
 					inherits = methods.values.inherits;
 					noteRuntimeChange = methods.traps.noteRuntimeChange;
+					deletedByCode = methods.traps.deletedByCode;
 				});
 			}
 
@@ -2845,6 +2850,17 @@ export function WaitingLayer(Base) {
 				const wrapper = this;
 				if (!wrapper.____slothletInternal.pendingChanges) wrapper.____slothletInternal.pendingChanges = [];
 				const captured = wrapper.___captureChange(change);
+				// A delete by code is accepted here and made when the node loads: what it takes goes with it, so the nodes under
+				// that path are removed while it waits, as after a delete made at once.
+				// What it takes is answered once, from what was queued before it: null when it takes nothing of the module's, so a
+				// change moving down to another queue is not asked again.
+				if (captured.op === "deleteProperty" && captured.taken === undefined && deletedByCode(wrapper, captured.prop)) {
+					const { apiManager } = wrapper.____slothlet.handlers;
+					const path = concatLists(captured.chain, [captured.prop]);
+					captured.taken = apiManager.takesModulesMember(wrapper, path, null, wrapper.____slothletInternal.pendingChanges)
+						? apiManager.queuedTaking(standInPath(wrapper, path))
+						: null;
+				}
 				// A replayed change that moves down to a node further down keeps the nodes it was queued on before.
 				if (replayHolders) captured.holders = replayHolders;
 				// A change made while calls through stand-ins of unloaded nodes are still waiting applies once they have
@@ -2880,6 +2896,8 @@ export function WaitingLayer(Base) {
 				if (!pending) return;
 				const kept = filterList(pending, (change) => !(change.op === op && change.prop === prop && (change.chain ?? []).length === 0));
 				if (kept.length === pending.length) return;
+				// A delete a write lands over was made before the write: what it takes is recorded as it leaves the queue.
+				wrapper.____slothlet.handlers.apiManager.recordQueuedTakes(filterList(pending, (change) => !ArrayMethods.includes(kept, change)));
 				if (kept.length > 0) wrapper.____slothletInternal.pendingChanges = kept;
 				else {
 					wrapper.____slothletInternal.pendingChanges = null;

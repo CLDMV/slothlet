@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T23:58:33-08:00 (1797839913)
+ *	@Last modified time: 2026-12-25T18:55:54-08:00 (1798253754)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1860,6 +1860,41 @@ export class OwnershipManager extends ComponentBase {
 			}
 		}
 		return snapshot;
+	}
+
+	/**
+	 * Which modules' members stand beneath what stands at an api path (#1528), and so stay when that is taken off: the
+	 * ones under another module's, at the path and below it, and those of a folder above it that a cross-module `replace`
+	 * took off whole.
+	 * @param {string} apiPath - The path.
+	 * @returns {Array<{path: string, moduleID: string, whole: boolean}>} Each member's path and module, and whether
+	 *   everything below that path stands beneath as well.
+	 * @public
+	 *
+	 * @description
+	 * Beneath stand an entry a `replace` took off the api, one that lost a merge, and a leaf value under another module's
+	 * leaf value. Two namespaces at one path are both live. What a `replace` took off, it took with everything below, also
+	 * members that have not loaded and have no entry; the others say nothing of what is below them.
+	 *
+	 * @example
+	 * ownership.standingBeneath("m.sub"); // [{ path: "m.sub", moduleID: "mid", whole: true }]
+	 */
+	standingBeneath(apiPath) {
+		const beneath = [];
+		for (const ofEntry of mapEntries(this.pathToModule)) {
+			const path = ofEntry[0],
+				stack = ofEntry[1];
+			const above = StringMethods.startsWith(apiPath, `${path}.`);
+			if (!above && path !== apiPath && !StringMethods.startsWith(path, `${apiPath}.`)) continue;
+			const current = above || stack.length === 1 ? undefined : this.#currentEntry(stack);
+			for (let index = 0; index < stack.length; index++) {
+				const entry = stack[index];
+				const whole = entry.shadowedBy !== undefined;
+				const under = !above && entry !== current && (entry.isMergeLoss || (isLeafValue(entry.value) && isLeafValue(current?.value)));
+				if (whole || under) listPush(beneath, { path, moduleID: entry.moduleID, whole });
+			}
+		}
+		return beneath;
 	}
 
 	/**

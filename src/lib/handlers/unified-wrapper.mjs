@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T13:07:11-08:00 (1798405631)
+ *	@Last modified time: 2026-12-27T14:52:46-08:00 (1798411966)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -44,6 +44,7 @@ import {
 	filterList,
 	FunctionMethods,
 	Map,
+	listPush,
 	mapList,
 	MapMethods,
 	Math,
@@ -213,6 +214,37 @@ function releaseStandInChanges(slothlet) {
 	for (const holder of setValues(WeakMapMethods.get(PENDING_CHANGES, slothlet))) holder.____slothletInternal.pendingChanges = null;
 	WeakMapMethods.delete(PENDING_CHANGES, slothlet);
 	WeakMapMethods.delete(REFUSED_CHANGES, slothlet);
+}
+
+/**
+ * What {@link queuedTakes} answers with nothing queued.
+ * @type {ReadonlyArray<{path: string, seq: number, stayed: Array<object>}>}
+ * @private
+ */
+const NO_TAKES = Objects.freeze([]);
+
+/**
+ * What the deletes an instance has queued for nodes that have not loaded take (see {@link ApiManager#queuedTaking}).
+ * @param {object} slothlet - The instance.
+ * @param {boolean} [onTree=false] - Only the deletes queued on a node still on the tree, which can still be made.
+ * @returns {Array<{path: string, seq: number, stayed: Array<object>}>} One for each delete waiting.
+ * @internal
+ * @example
+ * queuedTakes(slothlet); // [{ path: "a.x", seq: 1 }]
+ */
+function queuedTakes(slothlet, onTree = false) {
+	const pending = WeakMapMethods.get(PENDING_CHANGES, slothlet);
+	// Asked for every re-pointed node a query walks: with nothing queued, nothing is built.
+	if (pending === undefined || SetMethods.size(pending) === 0) return NO_TAKES;
+	const takes = [];
+	const holders = setToArray(pending);
+	for (let index = 0; index < holders.length; index++) {
+		// A node a reload put another in place of keeps what was queued on it, and never loads to make it.
+		if (onTree && nodeAtPath(slothlet, holders[index].____slothletInternal.apiPath) !== holders[index]) continue;
+		const changes = holders[index].____slothletInternal.pendingChanges ?? [];
+		for (let at = 0; at < changes.length; at++) if (changes[at].taken) listPush(takes, changes[at].taken);
+	}
+	return takes;
 }
 
 /**
@@ -1630,6 +1662,12 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.waitingProxyCacheByContext = new WeakMap(); // context object → inner Map of cache key → waiting proxy
 		internal.pendingChanges = null; // Changes made through stand-ins while it has not loaded, made once it has (#653)
 		internal.changeGeneration = 0; // Bumped when the node is reloaded or removed, so its old refusals are not its own (#653)
+		// What a re-pointed node holds of the removals (see ApiManager#tookPath): the number of the first one that took its
+		// path, as of the removal count it was looked up at, and the node standing in for it (see ApiManager#stoodFor).
+		internal.takenFirst = undefined;
+		internal.takenAsked = undefined;
+		internal.takenOf = null;
+		internal.standIn = null;
 		// Set while a module's write at the top of the api gives this new node its value: the root's placement announces
 		// that member, so the value set announces nothing in public (see ApiManager#setOwnedProperty, #1717).
 		internal.announcedByPlacement = false;
@@ -2389,6 +2427,9 @@ export function internals(consumer) {
 				unwrapSelfView,
 				unwrapStoredView,
 				settleStandInChanges,
+				queuedTakes,
+				// Read when called: the node layer hands nodeAtPath over once the layers are composed.
+				nodeAtPath: (slothlet, apiPath) => nodeAtPath(slothlet, apiPath),
 				treeWrites,
 				keepTreeWrites,
 				nodeVersion,

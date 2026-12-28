@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T09:11:43-08:00 (1798218703)
+ *	@Last modified time: 2026-12-27T14:52:46-08:00 (1798411966)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -7754,6 +7754,54 @@ function runtime_sameRun(built, instance) {
 }
 
 /**
+ * Leave out a node a removal took where another node stands in for it (see ApiManager#standsInFor): code of the file is
+ * that one's, as it is once a removal has retired a node on the tree. A node a reload re-pointed is off the tree, where
+ * the removal could not reach it, so it is told by the removals made since (see ApiManager#tookPath). One nothing stands
+ * in for stays, and the code it stands for is refused through it.
+ * @param {object} slothlet - The instance.
+ * @param {Array<object>} leaves - The nodes built from the file.
+ * @returns {Array<object>} The nodes code of the file is placed on.
+ * @private
+ */
+function runtime_withoutSupplanted(slothlet, leaves) {
+	const apiManager = slothlet.handlers?.apiManager;
+	if (leaves.length < 2 || !apiManager?.tookPath) return leaves;
+	// Run on every query, over every node of the file: only a re-pointed node can have been taken, and nothing past this
+	// pass is built unless one was. The taken ones are held by path.
+	let taken = null;
+	for (let index = 0; index < leaves.length; index++) {
+		const leaf = leaves[index];
+		const internal = leaf.____slothletInternal;
+		if (internal.repointed !== true || apiManager.tookPath(leaf) !== true) continue;
+		taken ??= new Map();
+		const held = MapMethods.get(taken, internal.apiPath);
+		if (held === undefined) MapMethods.set(taken, internal.apiPath, [leaf]);
+		else listPush(held, leaf);
+	}
+	if (taken === null) return leaves;
+	// The other nodes at those paths, then what of each path's taken ones none of them stands in for.
+	const others = new Map();
+	for (let index = 0; index < leaves.length; index++) {
+		const leaf = leaves[index];
+		const path = leaf.____slothletInternal.apiPath;
+		const atPath = MapMethods.get(taken, path);
+		if (atPath === undefined || ArrayMethods.includes(atPath, leaf)) continue;
+		const held = MapMethods.get(others, path);
+		if (held === undefined) MapMethods.set(others, path, [leaf]);
+		else listPush(held, leaf);
+	}
+	if (MapMethods.size(others) === 0) return leaves;
+	const supplanted = new Set();
+	for (let ofIndex = 0, ofList = mapEntriesToArray(others); ofIndex < ofList.length; ofIndex++) {
+		const path = ofList[ofIndex][0],
+			candidates = ofList[ofIndex][1];
+		for (let index = 0, atPath = MapMethods.get(taken, path); index < atPath.length; index++)
+			if (apiManager.stoodFor(atPath[index], candidates)) SetMethods.add(supplanted, atPath[index]);
+	}
+	return SetMethods.size(supplanted) === 0 ? leaves : filterList(leaves, (leaf) => !SetMethods.has(supplanted, leaf));
+}
+
+/**
  * The leaves of an instance built from a file, of the instance and mount given when they are (see
  * {@link runtime_leavesAt}): with its permission system on, only those still in the tree.
  * @param {object} slothlet - The instance.
@@ -7803,7 +7851,7 @@ function runtime_leavesAtFile(slothlet, path, instance, mount, restartReplaced =
 		if (instance && !mount && wrapper.____slothletInternal.moduleID) continue;
 		listPush(leaves, wrapper);
 	}
-	return leaves;
+	return keepGone ? leaves : runtime_withoutSupplanted(slothlet, leaves);
 }
 
 /**
