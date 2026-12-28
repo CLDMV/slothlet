@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:44:36-08:00 (1798411476)
+ *	@Last modified time: 2026-12-27T18:12:15-08:00 (1798423935)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -139,7 +139,7 @@ let runtime_unwrapClassInstance,
 	dataKind,
 	nodeWrapperOf,
 	nodeAtPath,
-	isDataMemberNode,
+	isModuleDataMember,
 	GIVEN_VIEWS,
 	prototypeGiven,
 	ownsPrototype,
@@ -929,6 +929,10 @@ function resultWithheld(record, key, inherited = false) {
 	}
 	if (!("value" in descriptor)) return !resultCodeAllowed(record, key);
 	const member = descriptor.value;
+	// A run with its own tree holds its copy of a built-in data value behind a view of its own, which is data like the
+	// value it copies, decided by its path: asked before the view is taken for a module's own Proxy.
+	const behind = member !== null && typeof member === "object" ? unwrapSelfView(rawBehind(member)) : member;
+	if (behind !== member && isTerminalData(behind)) return !resultDecision(record, key).allowed;
 	// A member that is a module's own Proxy is code to the view: its key is decided for the call of the object that
 	// holds it and the probe beneath it, before any trap of it runs. An exact deny on the Proxy's own path covers the
 	// path alone (#1994 own-path rule) — what the Proxy answers is decided fresh, member by member, once the reader
@@ -939,32 +943,23 @@ function resultWithheld(record, key, inherited = false) {
 	}
 	if (member !== null && typeof member === "object" && !isTerminalData(member) && resolveWrapper(member) === null) {
 		// The self form's snapshot is the maker's own traversal: what the snapshot lists is what the reader may read
-		// of it. A member of it the rules leave the reader nothing of is left out rather than listed and copied as an
-		// empty object (see the read gate: what the host's JSON.stringify gives less the members the reader may not
-		// read, the framework's own namespace included); one with something readable of it stays listed, and the view
-		// over the member decides each member of it for whoever reads it now (#803). The member is asked as it is held
-		// — the live one, whose functions the snapshot copy carries none of — the same questions the self proxy's own
-		// listing asks its keys (see selfFormReadable), so a listing and the copy it serializes agree. Another
-		// record's member the reader may read nothing beneath is left out, as a listing leaves it out.
+		// of it. A data member of it the rules leave the reader nothing of is left out rather than listed and copied as
+		// an empty object; one with something readable of it stays listed, and the view over the member decides each
+		// member of it for whoever reads it now (#803). The member is asked as it is held — the live one, whose
+		// functions the snapshot copy carries none of — the same questions the self proxy's own listing asks its keys
+		// (see selfFormReadable), so a listing and the copy it serializes agree. Another record's data member the
+		// reader may read nothing beneath is left out, as a listing leaves it out.
+		const memberPath = record.path === "" ? String(key) : `${record.path}.${String(key)}`;
+		// A folder, a file and a namespace are listed by name whatever the rules on their paths say, their members
+		// decided beneath. The self form's snapshot holds a plain copy, so there the member is asked as the api holds
+		// it; below it only a member a node stands for can be one, and a node holding a built-in data value is none.
+		const node = nodeAtPath(record.wrapper.____slothlet, memberPath);
+		if (record.self || (node !== null && !isTerminalData(node.____slothletInternal.impl))) {
+			const described = record.self ? Reflect.getOwnPropertyDescriptor(record.origin, key) : undefined;
+			if (!isModuleDataMember(record.wrapper, memberPath, described && "value" in described ? described.value : member)) return false;
+		}
 		if (record.self) {
-			// A node of the module's own tree the member stands for — a file's node, a folder's, a function's — is
-			// traversal, listed whatever the rules on its path say, its members decided beneath (the same carve-out
-			// the read gate's `readsNothingBeneath` makes for a listing). The bare default policy lists it with
-			// nothing of it readable, as the self form's own rows hold; a rule naming it drops it (see
-			// `ruleRefusesRead`, which tells the policy's own refusal from a rule's by the decision's event).
-			const memberPath = record.path === "" ? String(key) : `${record.path}.${String(key)}`;
-			const memberNode = nodeAtPath(record.wrapper.____slothlet, memberPath);
-			const decision = resultDecision(record, key);
-			if (
-				memberNode !== null &&
-				!isDataMemberNode(memberNode) &&
-				!decision.allowed &&
-				!record.wrapper.____slothlet.handlers.permissionManager.ruleRefusesRead(decision.caller, memberPath)
-			)
-				return false;
-			// A member the rules refuse at its own path is dropped only where the copy of it holds nothing the reader may
-			// read, so there the copy's own members are asked: the functions beneath it are no part of a copy.
-			const live = decision.allowed ? record.origin : null;
+			const live = resultDecision(record, key).allowed ? record.origin : null;
 			const held = live !== null && typeof live === "object" ? Reflect.getOwnPropertyDescriptor(live, key) : undefined;
 			return !selfFormReadable(record.wrapper, memberPath, held && "value" in held ? held.value : member, record.kept);
 		}
@@ -5222,7 +5217,7 @@ export function MembraneLayer(Base) {
 					dataKind = methods.values.dataKind;
 					nodeWrapperOf = methods.node.wrapperOf;
 					nodeAtPath = methods.node.atPath;
-					isDataMemberNode = methods.is.dataMemberNode;
+					isModuleDataMember = methods.read.isModuleDataMember;
 					readGateFor = methods.read.gateFor;
 					runAsMaker = methods.run.asMaker;
 					snapshotBarrier = methods.run.snapshotBarrier;
