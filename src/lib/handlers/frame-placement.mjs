@@ -7220,10 +7220,12 @@ function runtime_helperModules(helper) {
  * The definer of a helper file's code that no leaf's code called (#726): a helper file has no leaf of its own, so only
  * the files importing it can stand for it. With one api file importing the helper, that file's module. With several,
  * nothing on the stack says which of them the code runs for, so it is held to every one of them: the first is the
- * definer and the others come as its `callers`, which have to be allowed as well. Undefined when no api file is
- * recorded as importing it. With the permission system off nothing is checked, and the first gives the code its context.
+ * definer and the others come as its `callers`, which have to be allowed as well, and `several` says that the frames
+ * name more than one importer (`callers` alone does not: it also lists the leaves further out on the stack). Undefined
+ * when no api file is recorded as importing it. With the permission system off nothing is checked, and the first gives
+ * the code its context.
  * @param {{slothlet: object, path: string}} helper - The helper.
- * @returns {{wrapper: object, callers: Array<object>}|undefined} The definer.
+ * @returns {{wrapper: object, callers: Array<object>, several: boolean}|undefined} The definer.
  * @private
  */
 function runtime_leafOfHelper(helper) {
@@ -7231,7 +7233,7 @@ function runtime_leafOfHelper(helper) {
 		first = unpacked1[0],
 		others = copyList(unpacked1, 1);
 	if (!first) return undefined;
-	return { wrapper: first, callers: runtime_checksPermissions(helper.slothlet) ? others : [] };
+	return { wrapper: first, callers: runtime_checksPermissions(helper.slothlet) ? others : [], several: others.length !== 0 };
 }
 
 /**

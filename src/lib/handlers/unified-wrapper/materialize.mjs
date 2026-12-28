@@ -2634,7 +2634,8 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
-			 * Put the members in the order given, when they do not stand in it already.
+			 * Put the members in the order given, when they do not stand in it already. A member can only move to the end, and
+			 * one that is not configurable cannot move, so it and every member of its kind (string or symbol) before it stay.
 			 * @private
 			 */
 			___orderMembers(order) {
@@ -2645,7 +2646,16 @@ export function MaterializeLayer(Base) {
 					return ArrayMethods.some(wanted, (key, index) => key !== held[index]);
 				};
 				if (!differs(named) && !differs((key) => typeof key === "symbol")) return;
+				const held = memberKeys(this);
+				const stays = new Set();
+				const fixedAfter = new Set();
+				for (let index = held.length - 1; index >= 0; index--) {
+					const key = held[index];
+					if (!Objects.getOwnPropertyDescriptor(this, key).configurable) SetMethods.add(fixedAfter, typeof key);
+					if (SetMethods.has(fixedAfter, typeof key)) SetMethods.add(stays, key);
+				}
 				for (let index = 0; index < order.length; index++) {
+					if (SetMethods.has(stays, order[index])) continue;
 					const descriptor = Objects.getOwnPropertyDescriptor(this, order[index]);
 					if (descriptor === undefined || !descriptor.configurable) continue;
 					Reflect.deleteProperty(this, order[index]);
