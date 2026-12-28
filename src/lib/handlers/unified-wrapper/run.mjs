@@ -5617,14 +5617,19 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// A member's node read again below itself is the view already met on the way, as outside a run.
 			for (let at = over; WeakMapMethods.has(KEY_MEMBER, at); at = WeakMapMethods.get(KEY_MEMBER, at).holder)
 				if (behindKey(at) === node) return at === over ? view : referenceView(node, host, at, readerOf(node, access));
+			// What the run put at the member is not the member the node has. A node of another path is read as itself, and
+			// a function put there is used by the rules of the member's path alone, as outside a run.
+			const entry = own(prop);
+			const placed = entry !== undefined && nodeOfMember(Reflect.getOwnPropertyDescriptor(instanceNodeOf(real), prop)?.value) !== node;
+			if (placed && referencePathOf(node) !== `${referencePathOf(behindKey(over))}.${String(prop)}`)
+				return referenceView(node, host, undefined, readerOf(node, access));
 			const at = keyMemberNode(over, prop, node, () => {
-				const entry = own(prop);
 				const getter =
 					entry === undefined
 						? viewAccessor(instanceNodeOf(real), prop) !== null
 						: entry.descriptor !== null && !("value" in entry.descriptor);
 				const itself = node === behindKey(over);
-				return { asks: callable && !getter && !itself, runs: callable && !itself };
+				return { asks: callable && !getter && !itself && !placed, runs: callable && !itself };
 			});
 			return referenceView(node, host, at, readerOf(node, access));
 		};
@@ -6991,7 +6996,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					readThroughOuter(() => Reflect.get(real, prop, readOn))
 				: // A getter the chain holds runs with the receiver of the read as `this` here too (#1445). The reads the
 					// snapshot answers above already do (see inheritedRead); this is the read the snapshot does not reach.
-					throughRunView(() => readWithAccess(access, nodeWrapperOf(real) ?? real, real, prop, readOn));
+					// Handed an access only for a view at a key: the stack of an ordinary read holds no frame for one, since a
+					// caller told by its frames is read within a window of them.
+					throughRunView(
+						access === null
+							? () => Reflect.get(real, prop, readOn)
+							: () => readWithAccess(access, nodeWrapperOf(real) ?? real, real, prop, readOn)
+					);
 			if (value === readOn && readOn !== receiver) return receiver;
 			if (
 				isRunViewReceiver(value) &&
@@ -7076,7 +7087,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					("value" in descriptor || ("writable" in descriptor && descriptor.writable === false))
 				) {
 					const moved = { __proto__: null, ...have };
-					if ("value" in descriptor) moved.value = given === true ? descriptor.value : readMember(prop, view);
+					if ("value" in descriptor) moved.value = given === true || over !== undefined ? descriptor.value : readMember(prop, view);
 					if ("writable" in descriptor && descriptor.writable === false) moved.writable = false;
 					Reflect.defineProperty(shell, prop, shellAtKey(prop, moved));
 				}
@@ -7117,13 +7128,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				"writable" in descriptor ? descriptor.writable === true : before !== undefined && "value" in before && before.writable === true;
 			// A write a view passes on for a run whose record holds it names the value the keeping run's record
 			// holds — this view's reads answer nothing of the member yet — so the pin takes the definition's own
-			// value, the one the trap reports (#1601).
+			// value, the one the trap reports (#1601). A view at a key pins that value too: what it reads of the
+			// member is a view of the value, which the engine refuses to take for it.
 			Reflect.defineProperty(
 				shell,
 				prop,
 				shellAtKey(prop, {
 					__proto__: null,
-					value: "value" in descriptor ? (given === true ? descriptor.value : readMember(prop, view)) : before?.value,
+					value: "value" in descriptor ? (given === true || over !== undefined ? descriptor.value : readMember(prop, view)) : before?.value,
 					writable,
 					enumerable,
 					configurable: false
@@ -8009,68 +8021,71 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const callTraps = callable
 			? {
 					// Called with one of the run's views as its receiver, the function runs on that view (see runViewFunction).
-					apply: (_t, thisArg, args) =>
-						callInRunOf(record, !host, () =>
-							callAtKey(
-								args,
-								thisArg,
-								(args) => {
-									// What the caller hands the call it holds as itself: kept or returned, it comes back as it was given.
-									noteHandedIn(snap, args);
-									// Once the run has a tree of its own the call goes to that tree's node as before: a receiver that is one of
-									// the run's views is the node that view reads through.
-									if (forked()) {
-										// A `#private` class's method runs on the instance itself there too (see callOnRunView).
-										const instance = privateCallReceiverOf(thisArg);
-										if (instance !== null) return privateCallResult(Reflect.apply(current(), instance, args), instance, thisArg);
-										// A view of another run reaches the method as given: it stands for that run's world, not this run's node.
-										const receiver =
-											WeakMapMethods.get(RUN_OF_VIEW, thisArg) === run ? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg) : thisArg;
-										// What the call hands back is held as a call through the view holds it (runResult): an object the
-										// module returned as itself is the run's view of it, read as of the run's start, also once the run
-										// has a tree of its own (#1269) — as the call's own route holds it (see runRoute).
-										return runResult(Reflect.apply(current(), receiver, args));
-									}
-									let instance = null;
-									const result = throughRunView(() => {
-										instance = privateCallReceiverOf(thisArg);
-										// With no run borrowing there is no pass to set.
-										if (slothlet._borrowers === 0) return forwardedTo(real, () => Reflect.apply(real, instance ?? thisArg, args));
-										// The one trap this call makes on a node the run borrows answers as the node itself (see VIEW_PASS).
-										const previousPass = VIEW_PASS;
-										VIEW_PASS = nodeWrapperOf(real);
-										try {
-											return forwardedTo(real, () => Reflect.apply(real, instance ?? thisArg, args));
-										} finally {
-											VIEW_PASS = previousPass;
-										}
-									});
-									// Run on the instance, what it returns reaches the caller as outside a run (see callOnRunView).
-									return instance === null ? runResult(result) : privateCallResult(result, instance, thisArg);
-								},
-								true
-							)
-						),
-					// `new` on the view makes a real instance of the class (the class's own prototype) and hands out the run's view
-					// of it, which reads what the run wrote to the prototype (see constructedView). A subclass's own constructor
-					// is its own new target, as before.
-					construct: (_t, args, newTarget) =>
-						callInRunOf(record, !host, () =>
-							callAtKey(args, undefined, () => {
-								const node = forked() ? current() : real;
+					apply: (_t, thisArg, args) => {
+						// The arguments the call is made with: what the hooks on a key left, when it goes through one.
+						let given = args;
+						const made = () => {
+							const args = given;
+							// What the caller hands the call it holds as itself: kept or returned, it comes back as it was given.
+							noteHandedIn(snap, args);
+							// Once the run has a tree of its own the call goes to that tree's node as before: a receiver that is one of
+							// the run's views is the node that view reads through.
+							if (forked()) {
+								// A `#private` class's method runs on the instance itself there too (see callOnRunView).
+								const instance = privateCallReceiverOf(thisArg);
+								if (instance !== null) return privateCallResult(Reflect.apply(current(), instance, args), instance, thisArg);
+								// A view of another run reaches the method as given: it stands for that run's world, not this run's node.
+								const receiver =
+									WeakMapMethods.get(RUN_OF_VIEW, thisArg) === run ? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg) : thisArg;
+								// What the call hands back is held as a call through the view holds it (runResult): an object the
+								// module returned as itself is the run's view of it, read as of the run's start, also once the run
+								// has a tree of its own (#1269) — as the call's own route holds it (see runRoute).
+								return runResult(Reflect.apply(current(), receiver, args));
+							}
+							let instance = null;
+							const result = throughRunView(() => {
+								instance = privateCallReceiverOf(thisArg);
+								// With no run borrowing there is no pass to set.
+								if (slothlet._borrowers === 0) return forwardedTo(real, () => Reflect.apply(real, instance ?? thisArg, args));
+								// The one trap this call makes on a node the run borrows answers as the node itself (see VIEW_PASS).
 								const previousPass = VIEW_PASS;
-								VIEW_PASS = slothlet._borrowers !== 0 && !forked() ? nodeWrapperOf(real) : null;
+								VIEW_PASS = nodeWrapperOf(real);
 								try {
-									if (newTarget !== view) return forwardedTo(node, () => Reflect.construct(node, args, newTarget));
-									return constructedView(
-										node,
-										forwardedTo(node, () => Reflect.construct(node, args))
-									);
+									return forwardedTo(real, () => Reflect.apply(real, instance ?? thisArg, args));
 								} finally {
 									VIEW_PASS = previousPass;
 								}
-							})
-						)
+							});
+							// Run on the instance, what it returns reaches the caller as outside a run (see callOnRunView).
+							return instance === null ? runResult(result) : privateCallResult(result, instance, thisArg);
+						};
+						// Only a call through a key goes through callAtKey: an ordinary call's stack holds no frame for it.
+						return callInRunOf(
+							record,
+							!host,
+							over === undefined ? made : () => callAtKey(args, thisArg, (left) => ((given = left), made()), true)
+						);
+					},
+					// `new` on the view makes a real instance of the class (the class's own prototype) and hands out the run's view
+					// of it, which reads what the run wrote to the prototype (see constructedView). A subclass's own constructor
+					// is its own new target, as before.
+					construct: (_t, args, newTarget) => {
+						const made = () => {
+							const node = forked() ? current() : real;
+							const previousPass = VIEW_PASS;
+							VIEW_PASS = slothlet._borrowers !== 0 && !forked() ? nodeWrapperOf(real) : null;
+							try {
+								if (newTarget !== view) return forwardedTo(node, () => Reflect.construct(node, args, newTarget));
+								return constructedView(
+									node,
+									forwardedTo(node, () => Reflect.construct(node, args))
+								);
+							} finally {
+								VIEW_PASS = previousPass;
+							}
+						};
+						return callInRunOf(record, !host, over === undefined ? made : () => callAtKey(args, undefined, made));
+					}
 				}
 			: {};
 		// A brand call on the view is the node's, made as the view's own reads are: through the run's view of it (or the
