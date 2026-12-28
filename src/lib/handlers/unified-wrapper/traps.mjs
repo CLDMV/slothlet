@@ -351,6 +351,7 @@ let reservedKeysOwn,
 	frameworkWrite,
 	givenAsIs,
 	givenViewOn,
+	resultViews,
 	SEALED_SHELL_READER,
 	standInAnswer,
 	callingModule,
@@ -379,10 +380,6 @@ let reservedKeysOwn,
 	isCallerLocked,
 	INHERITED_MEMBER_NODES,
 	EMPTY_INHERITED_NODES,
-	readGateDecision,
-	readsNothingBeneath,
-	serializesItself,
-	nothingRefusedBeneath,
 	PENDING_INVARIANT_READ,
 	HAS_INSTANCE_BY_IMPL,
 	selfHasInstance,
@@ -574,56 +571,6 @@ function holdsFixed(wrapper, target, prop) {
 	if (target !== wrapper && isFixedOnTarget(wrapper, prop)) return true;
 	const impl = wrapper.____slothletInternal.impl;
 	return impl !== null && typeof impl === "object" && !util.types.isProxy(impl) && isFixedOnTarget(impl, prop);
-}
-
-/**
- * A serialized snapshot of the wrapper tree with the terminal leaves the reader may not read left out.
- *
- * `toJSON` reconstructs the underlying data directly from the impl tree, so it bypasses the
- * proxy traps entirely — without this, `JSON.stringify(namespace)` would hand a gated caller
- * every terminal value beneath a namespace it cannot read. The snapshot shares the module's own objects, so
- * an object that loses a leaf, or holds an array, is copied rather than changed: serializing never edits a
- * module's data, frozen or not. Plain objects are recursed into, as their traversal is ungated by design. An
- * array in the snapshot is the module's own array (#602): the copy holds its api node instead, so
- * `JSON.stringify` reads each element through the node, gated as the value it reads at that moment, as
- * `JSON.stringify` of the array member does (#603 review).
- *
- * The walk and its copies are {@link ___redactCopy}'s; this decides what happens to a member of a node's snapshot.
- *
- * @param {object} wrapper - Wrapper the snapshot was extracted from.
- * @param {*} data - Extracted snapshot; never changed.
- * @param {string} basePath - Api path corresponding to `data`.
- * @param {object} node - The api node corresponding to `data`.
- * @param {object} walk - The walk this member is part of (see {@link ___redactWalk}).
- * @returns {*} `data`, or a copy of it with what the reader may not read left out.
- * @private
- */
-function redactSerialized(wrapper, data, basePath, node, walk) {
-	if (!data || typeof data !== "object" || Arrays.isArray(data)) return data;
-	return wrapper.___redactCopy(data, walk, (key, value, own) => {
-		const targetPath = `${basePath}.${key}`;
-		if (isTerminalData(value)) {
-			if (!walk.refused((reader) => !readGateDecision(wrapper, targetPath, reader, walk.kept).allowed)) return;
-			delete own()[key];
-		} else if (
-			value !== null &&
-			typeof value === "object" &&
-			walk.refused((reader) => readsNothingBeneath(wrapper, targetPath, reader, walk.kept, null, value))
-		) {
-			// An object member the rules leave the reader nothing of is left out, as a value it may not read is.
-			delete own()[key];
-		} else if (Arrays.isArray(value)) {
-			own()[key] = node[key];
-		} else if (serializesItself(value)) {
-			own()[key] = wrapper.___serializedHolder(value, targetPath, walk);
-		} else {
-			// A function is no object to walk: the copy holds it as the original does, so JSON.stringify leaves it out.
-			if (typeof value !== "object") return;
-			const beneath = node[key];
-			return wrapper.___redactMember(own, key, value, walk, (on) => redactSerialized(wrapper, value, targetPath, beneath, on));
-		}
-		walk.redactions++;
-	});
 }
 
 /**
@@ -2038,10 +1985,7 @@ export function TrapsLayer(Base) {
 					isCallerLocked = methods.is.callerLocked;
 					INHERITED_MEMBER_NODES = methods.values.INHERITED_MEMBER_NODES;
 					EMPTY_INHERITED_NODES = methods.values.EMPTY_INHERITED_NODES;
-					readGateDecision = methods.read.gateDecision;
-					readsNothingBeneath = methods.rules.readsNothingBeneath;
-					serializesItself = methods.values.serializesItself;
-					nothingRefusedBeneath = methods.values.nothingRefusedBeneath;
+					resultViews = methods.given.results;
 					PENDING_INVARIANT_READ = methods.views.PENDING_INVARIANT_READ;
 					HAS_INSTANCE_BY_IMPL = methods.views.HAS_INSTANCE_BY_IMPL;
 					selfHasInstance = methods.self.hasInstance;
@@ -2749,7 +2693,7 @@ export function TrapsLayer(Base) {
 						}
 						// The snapshot for the given readers (`undefined` for whoever is reading now), read through `node`: a
 						// module's kept node serializes for that module and for the module serializing it.
-						const serialize = (readers, node, kept = null) => {
+						const serialize = (readers, ___node, kept = null) => {
 							// A getter is read through its node as whoever serializes now; one that reader may not run is left out,
 							// as a member the reader may not read is.
 							let asks = false;
@@ -2771,14 +2715,7 @@ export function TrapsLayer(Base) {
 							}
 							// The snapshot is rebuilt straight from the impl tree, so it bypasses the read
 							// gate on getTrap. Strip leaves this caller may not read before handing it over.
-							const pm = wrapper.____slothlet.handlers?.permissionManager;
-							if (pm && pm.isEnabled() && pm.isReadGatingEnabled()) {
-								if (!data || typeof data !== "object" || Arrays.isArray(data)) return data;
-								const path = wrapperInternal.apiPath;
-								const walk = wrapper.___redactWalk(readers, kept, path, true, asks);
-								return nothingRefusedBeneath(wrapper, data, walk) ? data : redactSerialized(wrapper, data, path, node, walk);
-							}
-							return data;
+							return resultViews(wrapper, data, wrapperInternal.apiPath, readers, kept);
 						};
 						const toJSON = () => serialize([undefined], wrapperInternal.proxy);
 						WeakMapMethods.set(SERIALIZERS, toJSON, serialize);
