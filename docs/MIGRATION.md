@@ -297,7 +297,7 @@ If a module legitimately rewrites members it may not read, grant it with a `:wri
 
 ```javascript
 delete self.ext.box; // PERMISSION_DENIED: ext.box has not loaded yet
-await api.ext.box; // the path the refusal names
+await api.ext.box.p; // the leaf the refusal names — with ext.box.q beside it, both, in one go
 delete self.ext.box; // allowed — or refused as eager refuses it
 ```
 
