@@ -977,7 +977,9 @@ describe.each(["eager", "lazy"])("a reload of a module keeps which values the ap
 			read: (host) => host.gone.one.first
 		},
 		"a key added to its folder": { write: (host, fn) => (host.gone.extra = fn), read: (host) => host.gone.extra },
-		"a key added to the root": { write: (host, fn) => (host.extra = fn), read: (host) => host.extra }
+		"a key added to the root": { write: (host, fn) => (host.extra = fn), read: (host) => host.extra },
+		"one of its folders": { write: (host, fn) => (host.gone.sub = fn), read: (host) => host.gone.sub },
+		"the mounted folder itself": { write: (host, fn) => (host.gone = fn), read: (host) => host.gone }
 	};
 	const CASES = Object.keys(RELOADS).flatMap((how) => Object.keys(WRITES).map((where) => [how, where]));
 
@@ -996,6 +998,22 @@ describe.each(["eager", "lazy"])("a reload of a module keeps which values the ap
 		expect(await written()).toBe("host");
 		Object.freeze(written);
 		expect(Object.isFrozen(written)).toBe(true);
+	});
+
+	it("a function a run wrote over the mounted folder closes in the run, and the folder outside is refused as before", async () => {
+		await mounted();
+		const seen = await api.slothlet.context.scope({
+			context: {},
+			isolation: "full",
+			self: true,
+			fn: (view) => {
+				view.gone = () => "host";
+				Object.freeze(view.gone);
+				return Object.isFrozen(view.gone);
+			}
+		});
+		expect(seen).toBe(true);
+		expect(() => Object.freeze(api.gone)).toThrow(REFUSED);
 	});
 
 	it.each(Object.keys(RELOADS))("after a reload %s, a module's own functions and folders are still refused", async (how) => {
