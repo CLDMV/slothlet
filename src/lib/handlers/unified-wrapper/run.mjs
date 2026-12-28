@@ -9449,7 +9449,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// What the walk built is held to the rules on the view's keys as the node's own `toJSON` result is at its path.
 			let answer = shape;
 			eachKey("read", (holder) => {
-				answer = holder.___redactSerializedResult(answer, holder.____slothletInternal.apiPath, new WeakSet(), undefined);
+				// The walk next's `toJSON` answer takes (see ___redactToJSONResult): the reader is whoever serializes now.
+				answer = holder.___redactToJSONResult(answer, holder.____slothletInternal.apiPath, [undefined], null);
 			});
 			return answer;
 		};
