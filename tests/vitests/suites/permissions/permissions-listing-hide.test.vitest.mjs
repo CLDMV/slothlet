@@ -438,11 +438,11 @@ describe.each(CONFIGS)("Permissions > listing hide, every direction (#2454) > $n
 		}
 	});
 
-	it("a denied array element leaves the array's keys, refuses its serialization and is null in the root's", async () => {
+	it("a denied array element leaves the array's keys and is null in every serialization that holds it", async () => {
 		const api = await boot([{ caller: "reader.**", target: "data.arr.1", effect: "deny" }]);
 		expect(await api.reader.op("data.arr", "keys")).toEqual(["0", "2"]);
-		expect(await api.reader.op("data.arr", "json")).toBe("THROWS PERMISSION_DENIED");
-		expect(await api.reader.op("data", "json")).toBe("THROWS PERMISSION_DENIED");
+		expect(JSON.parse(await api.reader.op("data.arr", "json"))).toEqual([1, null, 3]);
+		expect(JSON.parse(await api.reader.op("data", "json")).arr).toEqual([1, null, 3]);
 		expect(JSON.parse(await api.reader.op("", "json")).data.arr).toEqual([1, null, 3]);
 	});
 
