@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T18:12:15-08:00 (1798423935)
+ *	@Last modified time: 2026-12-28T04:55:12-08:00 (1798462512)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2185,7 +2185,7 @@ export function TrapsLayer(Base) {
 								// path, so a refused one is written as `null`, as it is under a namespace, instead of JSON
 								// throwing on the element the node reads (a refused element is absent, and the view's `has` of
 								// it is false). The scan asks what the view asks, one decision per index; when nothing is
-								// refused, JSON goes on reading the elements through the node, as it does without this. An own
+								// refused, JSON reads the elements through the node. An own
 								// or inherited `toJSON` the array holds is no scan: it is handed out as the member it is, and
 								// runs as its module's when called. The walk takes no `toJSON` of its own: the node's
 								// serializer is what answers, never a scan of it.
@@ -2200,8 +2200,7 @@ export function TrapsLayer(Base) {
 											// is refused. The scan is the module reader's alone.
 											if (record.made.currentWrapper === null) return undefined;
 											// No rule of the reader's reaches this subtree, and the view was made with no ceiling:
-											// no index can be withheld, and JSON reads the elements through the node as it does
-											// with no scan. The one rule-set question, cached, instead of one decision per
+											// no index can be withheld, and JSON reads the elements through the node. The one rule-set question, cached, instead of one decision per
 											// element — a long array serialized to a module reader costs no per-index walk
 											// (the long-array guard row).
 											if (

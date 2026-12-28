@@ -3675,13 +3675,14 @@ function runtime_outerHelperModules(frames, index, slothlet) {
  * (evaluated code, a package's or the host's own, a frame past the stand-in's entry), the stack cannot tell, and the
  * stand-in's record is read as before.
  * @param {{wrapper: object, ceiling?: object|null}} record - The stand-in's call.
+ * @param {boolean} [far=false] - Read the stack deep, after a short capture ended before the code's frame.
  * @returns {{wrapper: object, ceiling: object|ReadonlyArray<object>|null}|null|undefined} The definer the stack names,
  *   null when it is the recorded one, or undefined when the stack cannot tell.
  * @private
  */
-function runtime_madeCodeDefiner(record) {
+function runtime_madeCodeDefiner(record, far = false) {
 	const recorded = record.wrapper;
-	const frames = runtime_captureFrames(24);
+	const frames = runtime_captureFrames(far ? FAR_FRAMES : 24);
 	let index = -1;
 	// Slothlet's own frames are passed over by their path, the script they run in, and what they enter, so they are read no further.
 	for (const frame of framesOf(!Arrays.isArray(frames) && typeof frames.lean === "function" ? frames.lean() : frames)) {
@@ -3703,7 +3704,9 @@ function runtime_madeCodeDefiner(record) {
 			ceiling: Reflect.apply(combineCeilings, undefined, concatLists([record.ceiling ?? null], copyList(definers, 1)))
 		};
 	}
-	return undefined;
+	// Cut off inside slothlet's own frames (a read through views and nodes can stack more of them than the first capture
+	// holds), the code's own frame lies further out: the stack is read again deeper, once.
+	return frames.truncated && !far ? runtime_madeCodeDefiner(record, true) : undefined;
 }
 
 /**

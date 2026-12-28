@@ -1460,6 +1460,27 @@ function codeMemberAllowed(decideMember, decideHolderCall) {
 }
 
 /**
+ * Run code a node holds as a call of that node: as the node's module, under no ceiling of whoever reads or writes (see
+ * `runAsMaker`). A node's accessor or Proxy trap and the code a serialized value holds are run by it.
+ * @param {object} wrapper - The node the code belongs to.
+ * @param {Function} fn - The code.
+ * @param {*} thisArg - Its receiver.
+ * @param {Array<*>} args - Its arguments.
+ * @param {boolean} attribute - Hand what it returns back as the module's.
+ * @param {boolean} [saved=true] - Whether the file's exports are saved for the open runs first: the code changes what
+ *   the file exports through its own variables as a call of the file does, so while a run is open they are saved before
+ *   it runs outside every run (a call inside a run saves nothing). A walk of the framework's own saves nothing.
+ * @returns {*} What it returned.
+ * @private
+ */
+function runNodeCode(wrapper, fn, thisArg, args, attribute, saved = true) {
+	if (saved && anyRunOpen()) wrapper.___checkpointFile();
+	return wrapper.____slothlet._borrowers !== 0
+		? treeBorrow.outside(runAsMaker, wrapper, fn, thisArg, args, attribute, true)
+		: runAsMaker(wrapper, fn, thisArg, args, attribute, true);
+}
+
+/**
  * Whether a member whose read runs code — a getter of its own or one the value inherits, or a member that is a
  * module's own Proxy — is there for the reader of a node (see {@link codeMemberAllowed}). Nothing of the member runs
  * before the rule allows it (see the walk's `makerRead`, which asks the same verdicts).
@@ -1476,11 +1497,9 @@ function codeReadAllowed(wrapper, key, reader, kept = null) {
 	const nodePath = String(wrapper.____slothletInternal?.apiPath ?? "");
 	const decide = (at, operation) => readGateDecision(wrapper, at, reader, kept, null, null, operation);
 	const impl = wrapper.____slothletInternal?.impl;
-	if (moduleProxyMember(impl))
-		return moduleProxyMemberOpen(wrapper, path, nodePath, decide, {
-			array: Arrays.isArray(impl),
-			answer: () => Reflect.getOwnPropertyDescriptor(impl, key)?.value
-		});
+	// What a module's Proxy answers is decided where it is read, on that one answer (see `___runAccessor`): asked here
+	// is only whether its traps may run and whether anything at or beneath the path is left.
+	if (moduleProxyMember(impl)) return moduleProxyMemberOpen(wrapper, path, nodePath, decide, { array: Arrays.isArray(impl) });
 	return codeMemberAllowed(
 		(operation) => decide(path, operation),
 		() => decide(nodePath, "call")
@@ -3589,6 +3608,7 @@ export function RulesLayer(Base) {
 					isModuleDataMember,
 					codeReadAllowed,
 					codeMemberAllowed,
+					runNodeCode,
 					moduleProxyCallOpen,
 					moduleProxyMemberOpen,
 					gateFor: readGateFor,
@@ -3783,13 +3803,7 @@ export function RulesLayer(Base) {
 					if (!open.allowed)
 						throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: open.caller, target: segmentsOf(memberPath) });
 				}
-				// The module's accessor changes what the file exports through its own variables as a call of the file does: while a run
-				// is open, the file's exports are saved before it runs outside every run (a call inside a run saves nothing).
-				if (anyRunOpen() && !bookRead) wrapper.___checkpointFile();
-				const run = () =>
-					wrapper.____slothlet._borrowers !== 0
-						? treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true)
-						: runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
+				const run = () => runNodeCode(wrapper, accessor, thisArg, args, attribute, !bookRead);
 				// What the Proxy answers is then decided as the same member of a plain object is: a terminal value by the read
 				// of its own path (an exact deny on the node's own path covers the path alone and reaches no member under
 				// it); an object is handed on where something of it may be read, its members decided at their own paths; a
