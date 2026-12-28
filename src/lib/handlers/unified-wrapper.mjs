@@ -771,6 +771,7 @@ let isPrototypeHandle,
 	PENDING_CALLS,
 	standInPath,
 	fillPrototype,
+	isKeyView,
 	moduleObjectFor,
 	releaseModuleObjectNodes,
 	releaseReplacedSubtree,
@@ -1373,6 +1374,7 @@ class UnifiedWrapper extends TrapsLayer(
 			hasOwnMember = methods.has.ownMember;
 			registerLeafFunction = methods.rules.registerLeafFunction;
 			fillPrototype = methods.run.fillPrototype;
+			isKeyView = methods.run.isKeyView;
 			capturedViewTargets = methods.captured.viewTargets;
 			RUN_VIEWS = methods.views.RUN_VIEWS;
 			HOST_FRONTS = methods.views.HOST_FRONTS;
@@ -1907,8 +1909,9 @@ setModuleNodeResolver(nodeAtPath);
 setApiValueCheck(
 	(value) => isRegisteredProxy(value) || WeakSetMethods.has(capturedViewSet, value),
 	nodeHarborsCode,
-	// A stand-in stored under a key is held behind a composition layer, which hands a read of its name on to it (#2370).
-	(value) => isLazyStandIn(layerUnderlying(value))
+	// A stand-in stored under a key is held behind a composition layer, which hands a read of its name on to it (#2370). So
+	// is a run's view of a key's node an object holds, whose rules name the frame again as its own name is read.
+	(value) => isLazyStandIn(layerUnderlying(value)) || isKeyView(layerUnderlying(value))
 );
 
 // Wire Node's `util.inspect.custom` hook to the (internal) `____inspectCustom`

@@ -1509,16 +1509,18 @@ function asBookRead(read) {
  * @param {*} value - The member read.
  * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (see
  *   {@link resolveEnforcedCaller}).
+ * @param {{wrapper: object, ceiling: object|null}|null} [handed] - The reader that handed the member on, asked as well.
  * @returns {void}
  * @throws {SlothletError} PERMISSION_DENIED when the reader may not call the node.
  * @private
  */
-function enforceCodeMember(wrapper, value, kept = null) {
+function enforceCodeMember(wrapper, value, kept = null, handed = null) {
 	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
 	if (!permissionManager?.isEnabled()) return;
 	if (!memberHoldsCode(value, searchDepth(wrapper.____slothlet) + 1, searchBudget(wrapper.____slothlet))) return;
 	if (accessorReader === undefined) enforcePermission(wrapper, [], false, kept);
 	else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, []);
+	if (handed !== null) wrapper.___enforceCapturedPair(handed.wrapper, handed.ceiling, undefined, []);
 }
 
 /**
@@ -2423,8 +2425,6 @@ function callerCouldBeRefused(wrapper, permissionManager, targetPath, callArgs, 
  *   resolved and the store it resolved it on, so the call can be entered with it instead of reading it again.
  * @param {{store: object|null, identity: object}|null} [preResolved=null] - A caller identity resolved for this
  *   call before an await (see applyWithEntry), enforced instead of reading the identity again.
- * @param {string} [targetPath] - The path the call is a call of, when it is not the wrapper's own: a member below a
- *   function a run holds at a second key.
  * @returns {Promise<void>|undefined} `undefined` when the gate was decided synchronously; a Promise
  *   when `promote` is set and a required principal is stale — it resolves once the principals are
  *   current and the call is allowed, and rejects with PERMISSION_DENIED otherwise.
@@ -2433,19 +2433,11 @@ function callerCouldBeRefused(wrapper, permissionManager, targetPath, callArgs, 
  * @throws {SlothletError} PERMISSION_DENIED when the call/construct is denied by a rule.
  * @private
  */
-function enforcePermission(
-	wrapper,
-	callArgs,
-	promote = false,
-	kept = null,
-	resolved = null,
-	preResolved = null,
-	thisArg = undefined,
-	targetPath = wrapper.____slothletInternal.apiPath
-) {
+function enforcePermission(wrapper, callArgs, promote = false, kept = null, resolved = null, preResolved = null, thisArg = undefined) {
 	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
 	if (!permissionManager || !permissionManager.isEnabled()) return;
 
+	const targetPath = wrapper.____slothletInternal.apiPath;
 	// #455: resource-scoped gate metadata — the call's own args + the concrete target path — forwarded
 	// to any function condition on a matching rule as its second argument.
 	const callMeta = { args: callArgs, target: targetPath };

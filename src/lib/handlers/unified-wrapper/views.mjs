@@ -4391,15 +4391,16 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
  * host is reading.
  *
  * @param {object} wrapper - Wrapper being read.
+ * @param {object|null} [access=null] - The access the read is part of, which knows who makes it (see {@link beginAccess}).
  * @returns {{wrapper: object, ceiling: object|null}|null} The reading module's wrapper, with the call it read
  *   inside when the reading code was supplied to that call (#597).
  * @private
  */
-function capturedReader(wrapper) {
+function capturedReader(wrapper, access = null) {
 	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
 	if (!permissionManager || !permissionManager.isEnabled()) return null;
 	if (permissionManager.isCaptureEnabled?.() === false) return null;
-	const identity = wrapper.____slothlet.contextManager?.getCallerIdentity?.();
+	const identity = accessIdentity(access, wrapper.____slothlet.contextManager);
 	return identity?.currentWrapper ? { wrapper: identity.currentWrapper, ceiling: identity.ceiling ?? null } : null;
 }
 
