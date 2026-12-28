@@ -252,6 +252,8 @@ let reservedKeysOwn,
 	valueOfFor,
 	NODE_MEMBER,
 	holdsDataKind,
+	dataHandout,
+	dataNodeHandout,
 	frontedDataMember,
 	NO_STORED_VALUE,
 	placingTrap,
@@ -1941,6 +1943,8 @@ export function TrapsLayer(Base) {
 					definitionBindsTarget = methods.values.definitionBindsTarget;
 					dataKind = methods.values.dataKind;
 					defineProxyInspect = methods.values.defineProxyInspect;
+					dataHandout = methods.views.dataHandout;
+					dataNodeHandout = methods.views.dataNodeHandout;
 					frontedDataMember = methods.values.frontedDataMember;
 					holdsDataKind = methods.holds.dataKind;
 					inheritedEngineMember = methods.inherited.engineMember;
@@ -2146,7 +2150,12 @@ export function TrapsLayer(Base) {
 			___brandRoute() {
 				const wrapper = this;
 				const route = objectRoute({
-					raw: () => wrapper.____slothletInternal.impl,
+					// A brand call on the node (`Map.prototype.set.call(api.data.dmap)`) runs the language's member on
+					// what reading the node hands out (#2367): the value itself to a reader that may write the node's
+					// path, and that reader's data view otherwise, whose own record decides each change the way the
+					// plain write of the path is. The reader is the one who read the node the call runs on — a node a
+					// module kept says who it reads for.
+					raw: () => dataNodeHandout(wrapper, takeCapturedAccess(wrapper)?.reader ?? null),
 					gate: (prop) => {
 						const kept = takeCapturedAccess(wrapper);
 						if (kept) withKeptAccessorRead(kept, () => gateDataNodeMember(wrapper, prop, kept, null));
@@ -2474,9 +2483,10 @@ export function TrapsLayer(Base) {
 							// member → fall through to the child-wrapping path below, with the value just read.
 						}
 					}
-					// A node of a built-in data object answers what its kind defines from the object, as the object does.
-					const fronted = frontedDataMember(wrapper, prop);
-					if (fronted !== NODE_MEMBER && !retiredHostRead) return fronted;
+				// A node of a built-in data object answers what its kind defines from the object, as the object does,
+				// per the reader's write standing at the node's path (#2367).
+				const fronted = frontedDataMember(wrapper, prop, access);
+				if (fronted !== NODE_MEMBER && !retiredHostRead) return fronted;
 					// #475 / #571: a member whose name collides with a property this trap otherwise answers
 					// itself (`name`, `length`, `toString`, …) — a module export, or a folder entry such as
 					// `session/name/` — takes the ordinary child path below: reachable, and read-gated like any
@@ -3112,6 +3122,8 @@ export function TrapsLayer(Base) {
 						// A raw cached built-in (Buffer/Map/Date/…) is gated; child wrappers are not.
 						enforceReadGate(wrapper, prop, cached, kept, access, extract);
 						return cached;
+						// handed out per the reader's write standing at its path (#2367).
+						return dataKind(cached) !== null ? dataHandout(wrapper, prop, cached, access) : cached;
 					}
 
 					// CRITICAL: Check if ____impl is already set (matches v2's state.materialized check)
@@ -3209,6 +3221,8 @@ export function TrapsLayer(Base) {
 							}
 							enforceReadGate(wrapper, prop, cached, kept, access, extract);
 							return cached;
+							// Built-in data is handed out per the reader's write standing at its path (#2367).
+							return dataKind(cached) !== null ? dataHandout(wrapper, prop, cached, access) : cached;
 						}
 					}
 
@@ -3341,6 +3355,7 @@ export function TrapsLayer(Base) {
 					}
 
 					// Return built-in objects that require proper 'this' binding directly without wrapping.
+					// an error value are handed out per the reader's write standing at its path (#2367), as `self` hands them.
 					// A walk takes a module's own Proxy as the reference it is: no trap of it runs while the walk builds,
 					// and the view over what the walk builds decides each of its keys by path before Get runs. This decides
 					// alone, with reason: it is the walk's take, made before any view exists — the reader's hand-out is the
@@ -3348,7 +3363,7 @@ export function TrapsLayer(Base) {
 					if (extract && typeof value === "object" && util.types.isProxy(value)) return value;
 					if (dataKind(value) !== null || isErrorValue(value)) {
 						forgetAnswerNode(wrapper, prop);
-						return value;
+						return dataHandout(wrapper, prop, value, access);
 					}
 
 					// Return custom Proxy objects directly without wrapping
@@ -6484,10 +6499,18 @@ export function TrapsLayer(Base) {
 					getOwnPropertyDescriptor: (target, prop) => {
 						const access = takeAccess(wrapper);
 						if (runTreeHides(wrapper, prop) && !isFixedOnTarget(target, prop)) return undefined;
+						// Taken before the description runs: the inner trap clears the mark when it answers the ask.
+						const asHeld = rulesShared.describingAsHeld?.wrapper === wrapper && rulesShared.describingAsHeld.prop === prop;
 						const descriptor = getOwnPropertyDescriptorTrap(target, prop, true, access);
 						if (!descriptor || !("value" in descriptor)) return descriptor;
 						const fixed = target !== wrapper ? Reflect.getOwnPropertyDescriptor(target, prop) : undefined;
 						if (fixed && "value" in fixed && !fixed.configurable && !fixed.writable) return descriptor;
+						// Built-in data is described holding what reading it hands out (#2367) — the comment above promises
+						// it — unless the description is asked as the member is held (a view of `self` describing its own
+						// member needs the raw value there, or a kept node gets the wrong reader's view), or the shell
+						// holds the member fixed (the invariants require the shell's own value).
+						if (dataKind(descriptor.value) !== null && !asHeld && !isFixedOnTarget(target, prop))
+							return { __proto__: null, ...descriptor, value: dataHandout(wrapper, prop, descriptor.value, access) };
 						const bound = bindCapturedIdentity(wrapper, prop, descriptor.value, access);
 						return bound === descriptor.value ? descriptor : { __proto__: null, ...descriptor, value: bound };
 					},

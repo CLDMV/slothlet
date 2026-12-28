@@ -938,6 +938,21 @@ function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode 
 }
 
 /**
+ * The plain write's own decision at `parts`, for a view a refused hand-out is made for ({@link RUNNING_READER} in
+ * views, #2367): the module executing, its ceilings and the calls it acts for, the host with none running — the same
+ * answer a plain write of the path gets, wherever the view reached the writer from.
+ * @param {object} slothlet - The instance.
+ * @param {string[]} parts - Segments of the api path the write is made at.
+ * @returns {void}
+ * @throws {SlothletError} `LOOSE_SET_NOT_OWNED`, `LOOSE_SET_UNATTRIBUTED`, or `PERMISSION_DENIED`, as
+ *   {@link assertOwnedWriteAt}.
+ * @private
+ */
+function assertOwnedWriteRunning(slothlet, parts) {
+	assertOwnedWriteAt(rootGate(slothlet), parts, null);
+}
+
+/**
  * The access a node a module kept is making into the node it stands for, while it makes it: that node, and the
  * module the kept node reads for. Read once, by the check of that node it is making (see
  * {@link resolveEnforcedCaller}).
@@ -3615,6 +3630,7 @@ export function RulesLayer(Base) {
 					placingTrap,
 					assertOwnedWrite,
 					assertOwnedWriteAt,
+					assertOwnedWriteRunning,
 					enforceCallAtPath,
 					enforceUnloadedCall,
 					rulesShared,
