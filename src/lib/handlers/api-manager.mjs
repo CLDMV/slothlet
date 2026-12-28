@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T21:14:03-08:00 (1798434843)
+ *	@Last modified time: 2026-12-27T21:41:10-08:00 (1798436470)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -8635,7 +8635,7 @@ export class ApiManager extends ComponentBase {
 				continue;
 			}
 			const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, childPath);
-			const history = prior ? mapList(prior, ({ entry }) => entry) : (ownership?.getPathHistory(childPath) ?? []);
+			const history = this.#historyAt(childPath, ownershipBefore);
 			const contributors =
 				history.length > 0
 					? mapList(history, (entry) => entry.moduleID)
@@ -8685,14 +8685,11 @@ export class ApiManager extends ComponentBase {
 	_rootKeyContribution(wrapper, key, reloadGroup, ownershipBefore, placement) {
 		if (wrapper.____slothletInternal.userAssigned) return "own";
 		if (placement == null ? undefined : SetMethods.has(placement.held, key)) return "held";
-		const hostsForeignMount =
-			(placement == null ? undefined : ArrayMethods.some(placement.mounts, (mount) => StringMethods.startsWith(mount, `${key}.`))) ?? false;
-		if (hostsForeignMount) return "shared";
+		if (this.#hostsForeignMount(key, placement)) return "shared";
 		// Any member of the namespace another module contributes, at any depth, makes it shared.
 		const ownership = this.slothlet.handlers.ownership;
 		const contributorsOf = (path, node) => {
-			const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, path);
-			const history = prior ? mapList(prior, ({ entry }) => entry) : (ownership?.getPathHistory(path) ?? []);
+			const history = this.#historyAt(path, ownershipBefore);
 			if (history.length > 0) return mapList(history, (entry) => entry.moduleID);
 			return ownership ? [node.____slothletInternal.moduleID] : this._subtreeModuleIDs(node);
 		};
@@ -9027,6 +9024,9 @@ export class ApiManager extends ComponentBase {
 			// Nested path - get existing wrapper and update its implementation
 			// This preserves the wrapper structure while updating the contained API
 			let existing = this.getValueAtPath(this.slothlet.api, parts);
+			// A node that holds a number, a string or `null` answers that value, not itself: the node is what its holder holds
+			// (#2535). A value the host wrote there is what the holder holds, and stands.
+			if (resolveWrapper(existing) === null) existing = this.#memberAtPath(this.slothlet.api, parts) ?? existing;
 			const standing = existing ? resolveWrapper(existing) : null;
 
 			// The impl the rebuilt files make at this endpoint: the fresh wrapper's full impl, or the
@@ -9086,8 +9086,8 @@ export class ApiManager extends ComponentBase {
 						} else if (
 							!dupHasSiblings &&
 							dupWrapperForDedup.___holdsValue() &&
-							!ArrayMethods.some(this.#historyAt(endpoint, ownershipBefore), (entry) => entry.moduleID !== moduleID) &&
-							!this.#hostsForeignMount(endpoint, placement)
+							(standing === null ||
+								this._rootKeyContribution(standing, endpoint, setFrom([moduleID]), ownershipBefore, placement) === "own")
 						) {
 							// A primitive, null or undefined alone at the mount holds no member to hoist: it is the mount's value,
 							// and its build's own node is what stands there, as the add mounted it.
