@@ -7491,11 +7491,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							const made = change("define", prop, descriptor);
 							// A definition that fixes the member (`configurable: false`) is on the shell too, the target the proxy's
 							// invariants are checked against: the view reports a fixed member only when its target holds it (#936).
-							// A definition naming no value keeps the member's, which the shell holds as the view reads it after the change.
+							// The shell holds the value as the view reads it after the change. In the run's own tree a value the definition
+							// names is held as it was given, since the view answers what the shell holds there.
 							if (made && complete !== null && !complete.configurable)
 								fixOnShell(
 									prop,
-									forked() && "value" in complete && !("value" in descriptor)
+									"value" in complete && !(forked() && "value" in descriptor)
 										? { __proto__: null, ...complete, value: readNow(prop) }
 										: complete
 								);

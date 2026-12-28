@@ -8390,7 +8390,7 @@ export class ApiManager extends ComponentBase {
 		// Only a namespace is set apart member by member: any other value is replaced whole.
 		const split =
 			forceReplace && !unifiedWrapperOwn.UnifiedWrapper._isOneValue(wrapper.____slothletInternal.impl)
-				? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement, previousApi)
+				? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement)
 				: null;
 		const freshContribution = implForReload;
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
@@ -8682,7 +8682,7 @@ export class ApiManager extends ComponentBase {
 	 *   (`shared`), and the namespace's key order before they were set aside.
 	 * @private
 	 */
-	_partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement, previousApi = null) {
+	_partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) {
 		const foreign = new Map();
 		const shared = new Map();
 		const ownership = this.slothlet.handlers.ownership;
@@ -8728,11 +8728,6 @@ export class ApiManager extends ComponentBase {
 				}
 				const owner = prior ? ownership.snapshotOwner(prior) : ownership.getCurrentOwner(childPath)?.moduleID;
 				if (SetMethods.has(reloadGroup, owner)) continue;
-				// A leaf that still stands as the reloading module built it follows its file, unless a module mounted on the
-				// api holds it: the record naming the root load is what a write over the api leaves.
-				const held = this.slothlet.handlers.apiCacheManager.get(owner);
-				const atRoot = held === undefined || held.endpoint === "." || held.endpoint === "";
-				if (atRoot && this.#standsAsBuilt(wrapper, previousApi, key, descriptor)) continue;
 			}
 			MapMethods.set(foreign, key, descriptor);
 			// Adopted children are configurable, so this removes them. Were one not, the replace could
