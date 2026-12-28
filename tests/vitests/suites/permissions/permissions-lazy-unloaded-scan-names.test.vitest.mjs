@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T23:43:52-08:00 (1798443832)
+ *	@Last modified time: 2026-12-28T02:02:40-08:00 (1798452160)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -193,16 +193,15 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			);
 		});
 
-		it("a new member on the folder that is its own file waits for the load too (self.ns.solo.fresh)", async () => {
-			// A name the scan does not list is a member coming into being — unless the level composes a sole file,
-			// whose other exports are the folder's members: `fresh` may be one of theirs, so the write waits where a
-			// creation on a two-file folder does not (B2). The load settles it to eager's answer, which is done —
-			// the creation takes over nothing.
+		it("a new member on the folder that is its own file is a creation the deny beside it does not hold (self.ns.solo.fresh)", async () => {
+			// A name the scan does not list is a member coming into being, which takes over nothing: the deny names
+			// `ns.solo.label`, a member the sole file brings, and nothing beneath the member written — so the write
+			// answers as eager does in every state, done, as eager and next answer it.
 			await caseStates(
 				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.solo.label", effect: "deny" }] },
 				"putSoloFresh",
 				"done",
-				"PERMISSION_DENIED",
+				"done",
 				"ns.solo.x"
 			);
 		});
@@ -398,6 +397,198 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 				"PERMISSION_DENIED",
 				"ns.deep"
 			);
+		});
+
+		it("a deny beside the member written does not hold the write (deny ns.leaf.sub.x, self.ns.leaf.nu)", async () => {
+			// Nothing beneath the member written can be refused by the deny: it names a member beside `nu`, and the
+			// write answers as eager does in every state, done — a member that does not exist yet takes over nothing.
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.leaf.sub.x", effect: "deny" }] },
+				"putLeafNu",
+				"done",
+				"done",
+				"ns.leaf"
+			);
+		});
+
+		it("the same hold on a definition beside the denied member (deny ns.leaf.sub.x, defineProperty)", async () => {
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.leaf.sub.x", effect: "deny" }] },
+				"putLeafNuDefine",
+				"done",
+				"done",
+				"ns.leaf"
+			);
+		});
+
+		it("a deny on the member's own file path does not hold the write beside it (deny ns.leaf.sub)", async () => {
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.leaf.sub", effect: "deny" }] },
+				"putLeafNu",
+				"done",
+				"done",
+				"ns.leaf"
+			);
+		});
+
+		it("a deny naming no member of the file does not hold the write beside it (deny ns.leaf.zz)", async () => {
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.leaf.zz", effect: "deny" }] },
+				"putLeafNu",
+				"done",
+				"done",
+				"ns.leaf"
+			);
+		});
+
+		it("a deny beneath a member the file brings does not hold the write of another (deny ns.leaf.sub.x, self.ns.leaf.sub.y)", async () => {
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.leaf.sub.x", effect: "deny" }] },
+				"putLeafSubY",
+				"done",
+				"done",
+				"ns.leaf.sub"
+			);
+		});
+
+		it("a deny on one member of a plain folder does not hold the write or delete of another (deny ns.multi.one.x)", async () => {
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.multi.one.x", effect: "deny" }] },
+				"putMultiTwo",
+				"done",
+				"done",
+				"ns.multi"
+			);
+		});
+
+		it("the same hold on the delete of the other member (deny ns.multi.one.x, delete self.ns.multi.two)", async () => {
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.multi.one.x", effect: "deny" }] },
+				"delMultiTwo",
+				"done",
+				"done",
+				"ns.multi"
+			);
+		});
+
+		it("a deny on a member of a loaded-tree folder does not hold the write beside it (deny ns.deep.inner.label)", async () => {
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.deep.inner.label", effect: "deny" }] },
+				"putDeepInnerNu",
+				"done",
+				"done",
+				"ns.deep"
+			);
+		});
+
+		it("a deny on a member the self-named file brings does not hold the write beside it (deny ns.selfn.label)", async () => {
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.selfn.label", effect: "deny" }] },
+				"putSelfnNu",
+				"done",
+				"done",
+				"ns.selfn"
+			);
+		});
+
+		it("a deny beneath the self-named file's other file does not hold the write beside it (deny ns.selfn.b.v)", async () => {
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.selfn.b.v", effect: "deny" }] },
+				"putSelfnNu",
+				"done",
+				"done",
+				"ns.selfn"
+			);
+		});
+
+		it("a deny on a member the sole file brings does not hold the write beside it (deny ns.one.label)", async () => {
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.one.label", effect: "deny" }] },
+				"putOneNu",
+				"done",
+				"done",
+				"ns.one"
+			);
+		});
+
+		it("policy deny holds an allowed write on a member the self-named file may bring to the load (allow ns.selfn.nu:full)", async () => {
+			// The write waits for the load all the same: whether `nu` is one of the self-named file's own is the
+			// file's to answer, so the read it is held to is in doubt — the refusal names the file the scan lists,
+			// whose load answers for the folder — and after the await the write is done, as eager does it at once.
+			await withSuppressedSlothletErrorOutput(async () => {
+				const outcomeWith = async (instance) => {
+					try {
+						await instance.mod.putSelfnNu();
+						return { result: "done", error: null };
+					} catch (error) {
+						return { result: error?.code ?? String(error), error };
+					}
+				};
+				const permissions = { policy: "deny", rules: [{ caller: "mod.**", target: "ns.selfn.nu", effect: "allow", level: "full" }] };
+				expect((await outcomeWith(await boot("eager", permissions))).result).toBe("done");
+				const early = await boot("lazy", permissions);
+				const earlyRun = await outcomeWith(early);
+				expect(earlyRun.result).toBe("PERMISSION_DENIED");
+				expect(earlyRun.error?.details?.paths).toEqual(["ns.selfn.b"]);
+				expect(String(earlyRun.error?.hint)).toContain("Await");
+				const settled = await boot("lazy", permissions);
+				let node = settled;
+				for (const segment of "ns.selfn.b".split(".")) node = await node[segment];
+				await expect(outcomeWith(settled).then((r) => r.result)).resolves.toBe("done");
+			});
+		});
+
+		it("policy deny holds an allowed write on a sole folder's new member to its read (allow ns.one.nu:full)", async () => {
+			// Whether `nu` is one of the sole file's own is the file's to answer, so the read the write is held to
+			// is in doubt and the write waits for the load, the refusal naming the file — after which it is done,
+			// as eager does it at once.
+			await caseStates(
+				{ policy: "deny", rules: [{ caller: "mod.**", target: "ns.one.nu", effect: "allow", level: "full" }] },
+				"putOneNu",
+				"done",
+				"PERMISSION_DENIED",
+				"ns.one.x"
+			);
+		});
+
+		it("a write on a member the host wrote before a reload is held to the deny after it (self.math.label)", async () => {
+			// The node loads, the host writes a member of it, the reload unloads it again — and the module's write to
+			// that member is refused, the value it wrote standing, the same answer eager gives (#2379).
+			await withSuppressedSlothletErrorOutput(async () => {
+				const settled = await boot("lazy", { policy: "deny", rules: [] });
+				await settled.math;
+				settled.math.host = "host";
+				await settled.slothlet.reload(".");
+				await expect(outcome(settled, "putMathLabel")).resolves.toBe("PERMISSION_DENIED");
+				expect(await settled.math.label).toBe("math");
+			});
+		});
+
+		it("an allow on the member holds the write after a reload to the load, which answers done (allow math.label)", async () => {
+			// The allow grants the read of the member written, so after the reload the write waits for the file it
+			// names, and after the await it is done — as eager does it at once.
+			await withSuppressedSlothletErrorOutput(async () => {
+				const permissions = { policy: "deny", rules: [{ caller: "mod.**", target: "math.label", effect: "allow" }] };
+				const outcomeWith = async (instance) => {
+					try {
+						await instance.mod.putMathLabel();
+						return { result: "done", error: null };
+					} catch (error) {
+						return { result: error?.code ?? String(error), error };
+					}
+				};
+				const settled = await boot("lazy", permissions);
+				await settled.math;
+				settled.math.host = "host";
+				await settled.slothlet.reload(".");
+				const refused = await outcomeWith(settled);
+				expect(refused.result).toBe("PERMISSION_DENIED");
+				expect(refused.error?.details?.paths).toEqual(["math.label"]);
+				expect(String(refused.error?.hint)).toContain("Await");
+				let node = settled;
+				for (const segment of "math.label".split(".")) node = await node[segment];
+				await expect(outcomeWith(settled).then((r) => r.result)).resolves.toBe("done");
+			});
 		});
 	}
 );
