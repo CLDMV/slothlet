@@ -120,14 +120,17 @@ const WRITES = [
 ];
 
 /**
- * The writes a config's rows make. A lazy module at a path of its own drops a write on a class instance, or a
- * deletion below an array element, at a reload, so those are left out there (#2393).
- * @param {{mode: string}} cfg - The row's config.
+ * The writes a config's rows make. In lazy mode, a module at a path of its own drops a write on a class instance, or a
+ * deletion below an array element, at a reload, unless partial isolation shares the module's data with a run that has no
+ * tree of its own; the other runs leave those out (#2393). A write below an instance (`inst.o.a`, `items[0].o.a`) is
+ * not covered in this file.
+ * @param {{mode: string, isolation: string}} cfg - The row's config.
  * @param {string} place - Where the module mounts.
+ * @param {boolean} own - Whether the run has a tree of its own before the write.
  * @returns {Array<Array<*>>} The writes.
  */
-function writesFor(cfg, place) {
-	if (cfg.mode !== "lazy" || place !== "at a path of its own") return WRITES;
+function writesFor(cfg, place, own) {
+	if (cfg.mode !== "lazy" || place !== "at a path of its own" || (cfg.isolation === "partial" && !own)) return WRITES;
 	return WRITES.filter(([name, label]) => !["items", "inst", "deep"].includes(name) && label !== "a deletion below an element");
 }
 
@@ -188,7 +191,7 @@ describe.each(CONFIGS)("$mode/$runtime/$isolation: a reload a run makes", (cfg) 
 		});
 
 		describe.each([true, false])("with a tree of the run's own before the write: %s", (own) => {
-			it.each(writesFor(cfg, place))("keeps %s after %s, in the run alone when it is isolated", async (name, _label, change) => {
+			it.each(writesFor(cfg, place, own))("keeps %s after %s, in the run alone when it is isolated", async (name, _label, change) => {
 				const plain = content();
 				change(plain);
 				const expected = READ[name](plain);
