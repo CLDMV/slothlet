@@ -4429,12 +4429,15 @@ class Slothlet {
 		);
 		// The changes made in a node are kept the same way: a member removed and added again while the reload ran is another node
 		// by the swap, so the changes made in the one that stood at the capture are not made in it.
+		const heldNode = (value) => resolveWrapper(value) ?? value;
 		for (let index = 0, list = mapEntriesToArray(runtimeWrites.nodes); index < list.length; index++) {
 			const key = list[index][0];
 			const seen = MapMethods.get(runtimeWrites.held, key);
 			const now = Reflect.getOwnPropertyDescriptor(replacedApi, key);
-			if (now === undefined || seen === undefined || !Objects.is(now.value, seen.value) || now.get !== seen.get || now.set !== seen.set)
-				MapMethods.delete(runtimeWrites.nodes, key);
+			// The node is told by itself, not by its proxy: a lazy node that ends loading meanwhile stands there with
+			// another proxy (see ___settleLazyProxy), and is the node the changes were made in (#2400).
+			const same = now !== undefined && seen !== undefined && Objects.is(heldNode(now.value), heldNode(seen.value));
+			if (!same || now.get !== seen.get || now.set !== seen.set) MapMethods.delete(runtimeWrites.nodes, key);
 		}
 		// A lazy node the reload kept writes on stays unloaded, and replays them when it is first touched (#1937).
 		this.#keepRuntimeWrites(this.api, runtimeWrites);

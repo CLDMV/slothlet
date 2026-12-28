@@ -209,5 +209,21 @@ for (const { mode, runtime, permissions, name } of CONFIGS) {
 			await api.math;
 			expect(api.math.customFlag, "the early write after the load").toBe("early");
 		});
+
+		it("a write of a new member onto a file nobody has loaded is kept across a full reload", async () => {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
+			// The math file has never loaded: the full reload keeps the write, and the node is told by itself, not
+			// by its proxy, so the record survives the swap (#2400).
+			api.math.n1 = "h";
+			await api.slothlet.reload();
+			await api.math;
+			expect(api.math.n1, "the early new member after the full reload").toBe("h");
+		});
 	});
 }
