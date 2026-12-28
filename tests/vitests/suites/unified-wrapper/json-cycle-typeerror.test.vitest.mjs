@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T04:28:28-08:00 (1798460908)
+ *	@Last modified time: 2026-12-28T04:41:30-08:00 (1798461690)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -470,16 +470,17 @@ const RING_DIR = path.resolve(ROOT, "api_tests/api_test_2050_ring_web/api");
 const RING_SCRIPT = `
 	import slothlet from "@cldmv/slothlet";
 	const keep = setInterval(() => {}, 1000);
-	const { base, deny, asks } = JSON.parse(process.env.RING_ROW);
+	const { base, deny, asks, count } = JSON.parse(process.env.RING_ROW);
 	// The work a serialization does, counted so that no row depends on how fast the machine is: how often a getter of
-	// the data runs, and how often the rule on the hidden member of an object is asked.
+	// the data runs, and, in a row that counts them, how often the rule on the hidden member of an object is asked.
+	// Only there does that rule carry a condition: a rule with one is asked at every decision.
 	const counted = { getters: 0, hidden: 0 };
 	const define = Object.defineProperty;
 	Object.defineProperty = (object, name, given) =>
 		define(object, name, name === "via" && given.get ? { ...given, get() { counted.getters++; return given.get.call(this); } } : given);
 	const rule = (target) => ({
 		caller: "callers.**", target, effect: "deny",
-		...(target === "g.**.hidden" ? { condition: () => (counted.hidden++, true) } : {})
+		...(count && target === "g.**.hidden" ? { condition: () => (counted.hidden++, true) } : {})
 	});
 	const counting = async (answer) => {
 		const before = { ...counted };
@@ -592,15 +593,16 @@ const RING_SCRIPT = `
  * @param {string} ringCase - The web, as the fixture's `RING_CASE` names it.
  * @param {string[]} deny - What the caller is denied beside `vault.key`.
  * @param {string[]} asks - What is asked of it.
+ * @param {boolean} [count=false] - Whether to count how often the rule on a hidden member is asked.
  * @returns {object} What each ask gave.
  */
-function askRing(ringCase, deny, asks) {
+function askRing(ringCase, deny, asks, count = false) {
 	const child = spawnSync(process.execPath, ["--conditions=slothlet-dev", "--input-type=module", "-e", RING_SCRIPT], {
 		cwd: ROOT,
 		encoding: "utf8",
 		timeout: 90000,
 		maxBuffer: 32 * 1024 * 1024,
-		env: { ...process.env, RING_CASE: ringCase, RING_ROW: JSON.stringify({ base: RING_DIR, deny, asks }) }
+		env: { ...process.env, RING_CASE: ringCase, RING_ROW: JSON.stringify({ base: RING_DIR, deny, asks, count }) }
 	});
 	const line = String(child.stdout)
 		.split("\n")
@@ -668,19 +670,21 @@ describe("A replacer that cuts the links back writes plain JS's text for a gated
 });
 
 describe("JSON of objects that all refer to each other (#2050)", () => {
-	// The most often each web asks the rule on a hidden member. The export's own data is rebuilt with each object once and
-	// its members are left for later past a budget; what a module's own `toJSON` gives is walked once along every path.
-	// A web whose data holds getters is refused before it is walked and before any of them runs.
+	// The most times each web asks the rule on a hidden member. The export's own data is rebuilt with each object once and
+	// its members are left for later past a budget; what a module's own `toJSON` gives is walked once along every path,
+	// with getters (`getring`) as without (`tjring`), and the getters run along the way. A web whose own data holds
+	// getters (`getnode`) is refused before it is walked and before any of them runs.
 	const DECISIONS = { ring6: 326, ring8: 1008, tjring6: 326, tjring8: 13700, getnode6: 0, getnode8: 0, getring6: 326, getring8: 13700 };
 
 	it.each(Object.keys(DECISIONS))(
 		"throws JSON's TypeError for %s with a member denied",
 		(ringCase) => {
-			const given = askRing(ringCase, ["g.**.hidden"], ["stringify"]).stringify;
+			const given = askRing(ringCase, ["g.**.hidden"], ["stringify"], true).stringify;
 			expect(given.answer).toBe("TypeError");
 			expect(given.hidden).toBeLessThanOrEqual(DECISIONS[ringCase]);
 			if (DECISIONS[ringCase] > 0) expect(given.hidden).toBeGreaterThan(0);
 			if (ringCase.startsWith("getnode")) expect(given.getters).toBe(0);
+			if (ringCase.startsWith("getring")) expect(given.getters).toBeGreaterThan(0);
 		},
 		120000
 	);
@@ -736,10 +740,12 @@ describe("JSON of objects that all refer to each other (#2050)", () => {
 	)(
 		"throws JSON's TypeError for %s before any getter runs, for %s",
 		(ringCase, _, deny, ask) => {
-			const given = askRing(ringCase, deny, [ask])[ask];
+			// The rule on a hidden member can only be asked where the caller is a module the rules deny that member.
+			const denied = ask === "stringify" && deny?.includes("g.**.hidden") === true;
+			const given = askRing(ringCase, deny, [ask], denied)[ask];
 			expect(given.answer).toBe("TypeError");
 			expect(given.getters).toBe(0);
-			expect(given.hidden).toBe(0);
+			if (denied) expect(given.hidden).toBe(0);
 		},
 		120000
 	);
