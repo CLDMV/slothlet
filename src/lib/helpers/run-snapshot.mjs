@@ -1775,6 +1775,18 @@ function makeBuiltinCopy(snap, raw, source) {
 }
 
 /**
+ * Whether a value is a run's own copy of a built-in (see {@link builtinCopy}) that no longer holds what the object it was
+ * made from holds, so the object cannot stand in for it.
+ * @param {*} value - A value.
+ * @returns {boolean} False for anything that is no run's copy.
+ * @internal
+ */
+export function builtinWritten(value) {
+	const origin = builtinOrigin(value);
+	return origin !== undefined && !sameBuiltin(WeakMapMethods.get(OWN_BUILTINS, value), value, origin);
+}
+
+/**
  * The object a run's own copy of a built-in (see {@link builtinCopy}) was made from, followed out to the instance's:
  * what the copy stands for. Undefined for anything that is no run's copy.
  * @param {*} value - A value.

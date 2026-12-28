@@ -50,7 +50,7 @@ import {
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { dataMemberOf, isFrameworkName, memberKeys } from "#helpers/reserved-keys";
-import { builtinCopy, CURRENT, handOutRaw, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
+import { builtinCopy, builtinWritten, CURRENT, handOutRaw, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
 import { copyForComposition, isCompositionLayer } from "#helpers/composition";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
@@ -8190,6 +8190,8 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	#plainWasOurs(previousHolder, key, value) {
+		// A built-in a run wrote is its copy, not the value the build put there: the write is carried.
+		if (builtinWritten(value)) return false;
 		if (!previousHolder || (typeof previousHolder !== "object" && typeof previousHolder !== "function")) {
 			return false;
 		}
@@ -8388,15 +8390,18 @@ export class ApiManager extends ComponentBase {
 		// keys set aside (implForReload is never null here — the caller checked the build).
 		// An add merges only the enumerable string keys of a later module onto the node, so a reload of one puts no other
 		// member there than the node holds.
+		// null, a primitive, a function and one value (see `_isOneValue`) are replaced whole: no member is taken off them.
+		const byMember =
+			implForReload !== null && typeof implForReload === "object" && !unifiedWrapperOwn.UnifiedWrapper._isOneValue(implForReload);
 		const unmerged =
-			typeof implForReload === "object" && this.#addedLater(apiPath, moduleID, ownershipBefore)
+			byMember && this.#addedLater(apiPath, moduleID, ownershipBefore)
 				? filterList(
 						memberKeys(implForReload),
 						(k) => !(typeof k === "string" && Objects.getOwnPropertyDescriptor(implForReload, k).enumerable) && !Objects.hasOwn(wrapper, k)
 					)
 				: [];
 		const setsAside = !!split && (MapMethods.size(split.foreign) > 0 || MapMethods.size(split.shared) > 0);
-		if ((setsAside || unmerged.length > 0) && typeof implForReload === "object") {
+		if ((setsAside || unmerged.length > 0) && implForReload !== null && typeof implForReload === "object") {
 			const withoutSetAside = {};
 			for (let ofIndex = 0, ofList = memberKeys(implForReload); ofIndex < ofList.length; ofIndex++) {
 				const k = ofList[ofIndex];
