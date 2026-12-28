@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T23:55:55-08:00 (1798444555)
+ *	@Last modified time: 2026-12-28T04:41:34-08:00 (1798461694)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -524,6 +524,7 @@ function keepRootWrites(api, writes) {
 				? { __proto__: null, ...descriptor, value: current.value }
 				: descriptor;
 		if (!Reflect.defineProperty(api, key, kept)) continue;
+		resolveWrapper(kept.value)?.___takeRebuilt(current);
 		if (attributesOnly) noteRootKey(ROOT_ATTRIBUTES, api, key);
 		else forgetRootKey(ROOT_ATTRIBUTES, api, key);
 		noteRootKey(ROOT_WRITES, api, key);

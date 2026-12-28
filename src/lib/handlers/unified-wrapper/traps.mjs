@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T23:55:55-08:00 (1798444555)
+ *	@Last modified time: 2026-12-28T04:41:34-08:00 (1798461694)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1251,8 +1251,12 @@ function heldMemberDescriptor(wrapper, prop) {
 	}
 	const descriptor = Reflect.getOwnPropertyDescriptor(wrapper, prop);
 	if (descriptor !== undefined) return descriptor;
+	// A carry layer (#1732) holds the node's members the way a plain object does: what it answers runs no module code.
 	const holdsIt =
-		impl !== null && (typeof impl === "object" || typeof impl === "function") && !util.types.isProxy(impl) && Objects.hasOwn(impl, prop);
+		impl !== null &&
+		(typeof impl === "object" || typeof impl === "function") &&
+		(!util.types.isProxy(impl) || isCarryLayer(impl)) &&
+		Objects.hasOwn(impl, prop);
 	return holdsIt ? (Reflect.getOwnPropertyDescriptor(impl, prop) ?? undefined) : undefined;
 }
 
