@@ -6031,6 +6031,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return wrapper !== null && wrapper.____slothletInternal.mode === "lazy" && wrapper.____slothletInternal.state?.materialized === false;
 		};
 		/**
+		 * Run a getter the view holds for a member: as the node's module when a node stands at the view, and as it is when
+		 * none does (a view over an outer run's view holds that view's halves, which run their own way).
+		 * @param {object|null} gate - The node's wrapper, or null when the view stands for none.
+		 * @param {Function} getter - The getter.
+		 * @param {*} receiver - The `this` it runs with.
+		 * @returns {*} What it answered.
+		 */
+		const runGetter = (gate, getter, receiver) =>
+			gate
+				? runViewAccessor({ wrapper: gate }, getter, receiver, [])
+				: slothlet._borrowers !== 0
+					? treeBorrow.outside(Reflect.apply, getter, receiver, [])
+					: Reflect.apply(getter, receiver, []);
+		/**
 		 * What a read of a getter of the node hands the run (#1469): its answer, as the same value stored at the member
 		 * would be handed. A terminal answer is gated as data at the member's path; an object, array or function is
 		 * handed out as the node standing for it at that path (see answerNode in values), read through the run's view
@@ -6173,9 +6187,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						if (gate) enforceRead(gate, prop, undefined);
 						const getter = entry.descriptor.get;
 						if (typeof getter !== "function") return undefined;
-						return gate
-							? runViewAccessor({ wrapper: gate }, getter, receiver, [])
-							: treeBorrow.outside(Reflect.apply, getter, receiver, []);
+						return runGetter(gate, getter, receiver);
 					}
 					gateShadow(prop, undefined);
 					return typeof entry.descriptor.get === "function" ? Reflect.apply(entry.descriptor.get, receiver, []) : undefined;
@@ -6285,15 +6297,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						if (gate) enforceRead(gate, prop, undefined);
 						return undefined;
 					}
-					return getterAnswer(
-						gate,
-						prop,
-						gate
-							? runViewAccessor({ wrapper: gate }, getter, receiver, [])
-							: slothlet._borrowers !== 0
-								? treeBorrow.outside(Reflect.apply, getter, receiver, [])
-								: Reflect.apply(getter, receiver, [])
-					);
+					return getterAnswer(gate, prop, runGetter(gate, getter, receiver));
 				} else if (!held.live) {
 					const live = throughRunView(() => Reflect.get(real, prop));
 					if (sameSnapshotMember(live, held.value)) return handOut(prop, live, local);
@@ -7521,7 +7525,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									// (#1192) — the shell's own accessor would run for whoever read it, ungated.
 									const gate = nodeWrapperOf(real);
 									if (gate) enforceRead(gate, prop, undefined);
-									return handOut(prop, getterCopy(prop, runViewAccessor({ wrapper: gate }, held.get, receiver, [])), local);
+									return handOut(prop, getterCopy(prop, runGetter(gate, held.get, receiver)), local);
 								}
 								return Reflect.get(shell, prop, receiver);
 							}
