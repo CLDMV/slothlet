@@ -807,7 +807,7 @@ export class ApiAssignment extends ComponentBase {
 						const mergedImpl = { ...(existingImpl || {}), ...value };
 						// The merged impl replaces the one the node held: a node that held a value the api was handed holds this one.
 						const heldInternal = existingWrapper.____slothletInternal;
-						existingWrapper.___setImpl(mergedImpl, null, false, false, holdsHanded(heldInternal) ? heldInternal.handed : null);
+						existingWrapper.___setImpl(mergedImpl, null, false, false, false, holdsHanded(heldInternal) ? heldInternal.handed : null);
 						return true;
 					}
 				} else if (!existingIsWrapper && valueIsWrapper) {

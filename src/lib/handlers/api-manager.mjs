@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T10:35:34-08:00 (1798396534)
+ *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1041,7 +1041,7 @@ export class ApiManager extends ComponentBase {
 			try {
 				// The value a module hands the api is data, with everything in it (#1464): the set records it with the impl it holds. A
 				// value that is a node already is an alias, judged by the node it fronts, and is handed nothing.
-				wrapper.___setImpl(value, callerModuleID, false, false, own === null ? handedNow(this.slothlet) : null);
+				wrapper.___setImpl(value, callerModuleID, false, false, false, own === null ? handedNow(this.slothlet) : null);
 			} finally {
 				wrapper.____slothletInternal.announcedByPlacement = false;
 			}
