@@ -8718,6 +8718,7 @@ export class ApiManager extends ComponentBase {
 	 * @param {*} implForReload - The module's rebuilt contribution at this level.
 	 * @param {string} moduleID - The module being restored.
 	 * @param {object} scope - Reload scope.
+	 * @param {Function} [scope.call] - The function the add put on the mount from a self-named file, which answers it.
 	 * @param {*} scope.previousApi - The module's contribution at this level before the reload. Its
 	 *   descriptors are the exact record of what the module contributed here, which the accessor
 	 *   carry reads to skip members the module's own new file dropped (#2138).
@@ -8728,7 +8729,7 @@ export class ApiManager extends ComponentBase {
 	 * @returns {Promise<void>}
 	 * @private
 	 */
-	async _applyScopedImpl(wrapper, apiPath, implForReload, moduleID, { previousApi, ownershipBefore, placement }) {
+	async _applyScopedImpl(wrapper, apiPath, implForReload, moduleID, { call, previousApi, ownershipBefore, placement }) {
 		// Another module replaced this whole namespace (forceOverwrite / a "replace" add) and still holds it:
 		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
 		const ownership = this.slothlet.handlers.ownership;
@@ -8843,6 +8844,9 @@ export class ApiManager extends ComponentBase {
 				typeof freshContribution === "function" ? freshContribution : wrapper.____slothletInternal.impl
 			);
 			this.#answerWith(wrapper, apiPath, standing);
+		} else if (call !== undefined) {
+			ownership?.recordContribution(moduleID, apiPath, call);
+			this.#answerWith(wrapper, apiPath, { call });
 		} else if (keepForeignCallable) {
 			wrapper.____slothletInternal.impl = previousImpl;
 			wrapper.____slothletInternal.adoptedCallableFrom = adoptedCallableBefore;
@@ -9505,6 +9509,8 @@ export class ApiManager extends ComponentBase {
 			// What the files make at the mount: the self-named entry's node when the add mounted that, else the build as
 			// it stands here.
 			let mountsDup = false;
+			// The function the add put on the mount from a self-named file, which answers the mount's calls.
+			let mountedCall;
 			if (parts.length > 0 && implForReload && typeof implForReload === "object") {
 				const lastEndpointPart = parts[parts.length - 1];
 				if (lastEndpointPart && Objects.hasOwn(implForReload, lastEndpointPart)) {
@@ -9517,6 +9523,7 @@ export class ApiManager extends ComponentBase {
 						const dupImpl = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(dupWrapperForDedup);
 						const dupHasSiblings = ArrayMethods.some(Objects.keys(implForReload), (k) => k !== lastEndpointPart);
 						mountsDup = this.#mountsSelfNamed(dupWrapperForDedup, dupHasSiblings);
+						if (mountsDup && typeof dupImpl === "function") mountedCall = dupImpl;
 						const dupValueHeld = dupWrapperForDedup.____slothletInternal.impl;
 						if (dupHasSiblings && this.#isPrimitiveEntry(dupValueHeld)) {
 							implForReload = this.#primitiveMount(dupValueHeld, implForReload, lastEndpointPart);
@@ -9610,6 +9617,7 @@ export class ApiManager extends ComponentBase {
 				// Apply the rebuilt contribution, rebuilding only this module's: every other
 				// module's children here — and inside any subfolder both contribute to — are kept as they are.
 				await this._applyScopedImpl(wrapper, endpoint, implForReload, moduleID, {
+					call: mountedCall,
 					previousApi,
 					ownershipBefore,
 					placement
