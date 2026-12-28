@@ -192,6 +192,7 @@ let trustedRootOwn,
 	registerRunView,
 	isLazyStandIn,
 	isModuleProxy,
+	isRefusal,
 	isModuleProxyMember,
 	isModuleStandIn,
 	rootGate,
@@ -8656,9 +8657,35 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (!heldAsData(gate, name) || !gateDecision(gate, path).allowed) return WALK_ABSENT;
 				return view[name];
 			}
-			const got = view[name];
+			let got;
+			try {
+				got = view[name];
+			} catch (error) {
+				// A module's own Proxy answers what the rules refuse the module making the walk: the walk has nothing of that
+				// member. A refusal of anything else is the trap's own code being refused, and propagates.
+				if (gate === null || gate === undefined || !refusesMember(gate, name, error)) throw error;
+				return WALK_ABSENT;
+			}
 			if (codeKeys !== null) listPush(codeKeys, String(name));
 			return got;
+		};
+		/**
+		 * Whether an error is the refusal of a read of this member of a node that stands for a module's own Proxy: a
+		 * PERMISSION_DENIED whose target is the member's own path and whose caller is the module making the walk.
+		 * @param {object} gate - The node's wrapper.
+		 * @param {string|symbol} name - The member.
+		 * @param {*} error - What the read threw.
+		 * @returns {boolean} Whether it is.
+		 */
+		const refusesMember = (gate, name, error) => {
+			if (!isRefusal(error) || !isModuleProxyMember(gate.____slothletInternal.impl)) return false;
+			const holder = String(gate.____slothletInternal.apiPath ?? "");
+			const path = holder === "" ? String(name) : `${holder}.${String(name)}`;
+			const caller = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID)?.currentWrapper;
+			return (
+				ArrayMethods.join(error.details.target ?? [], ".") === path &&
+				error.details.caller === (caller?.____slothletInternal?.apiPath ?? null)
+			);
 		};
 		/**
 		 * Take a member for the walk's shape: its data as `memberFor` takes it, and a code member through `makerRead`.
@@ -9636,6 +9663,7 @@ export function RunLayer(Base) {
 					registerRunView = methods.rules.registerRunView;
 					isLazyStandIn = methods.is.lazyStandIn;
 					isModuleProxy = methods.is.moduleProxy;
+					isRefusal = methods.is.refusal;
 					isModuleProxyMember = methods.membrane.isModuleProxyMember;
 					isModuleStandIn = methods.is.moduleStandIn;
 					rootGate = methods.root.gate;
