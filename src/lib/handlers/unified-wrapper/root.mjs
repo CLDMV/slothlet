@@ -90,6 +90,7 @@ let trustedRootOwn,
 	takeRunWrite,
 	pendingRunWriteRecord,
 	pendingRunOpeningDescriptor,
+	runWriteRefused,
 	hostOnInstance,
 	hostChange,
 	hostFront,
@@ -1319,25 +1320,9 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	const runOpening = op === "set" ? pendingRunOpeningDescriptor(slothlet.boundApi, prop, prop) : undefined;
 	const runSink = takeRunWrite(slothlet.boundApi, prop);
 	if (runSink !== null) {
-		if (op === "set") {
-			if (recordWritable === false) return false;
-			if (recordWritable !== true) {
-				const apiObject = slothlet.api;
-				// What the run started on decides before what the instance holds now: a change made outside after the run
-				// opened refuses no write of the run's the record has nothing for (#1601).
-				const held =
-					runOpening !== undefined ? runOpening : apiObject == null ? undefined : Reflect.getOwnPropertyDescriptor(apiObject, prop);
-				// Null is a member the run's opening held nothing of (#1601): no descriptor refuses the write, and a new
-				// key takes only where the root takes one, as the opening left it.
-				const refused =
-					(held !== undefined && held !== null && ("value" in held ? !held.writable : held.set === undefined)) ||
-					((held === undefined || held === null) &&
-						apiObject != null &&
-						!Reflect.isExtensible(apiObject) &&
-						!Objects.hasOwn(apiObject, prop));
-				if (refused) return false;
-			}
-		}
+		// The one decision every route that sinks a run's write at the root shares (see runWriteRefused): the record's
+		// answer, then the run's opening, then the api object as it stands (#1601).
+		if (op === "set" && runWriteRefused(slothlet.api, prop, recordWritable, runOpening)) return false;
 		return runSink(op === "set" ? { op: "set", value: stored } : { op: "define", descriptor });
 	}
 	const apiManager = slothlet.handlers.apiManager;
@@ -2322,6 +2307,7 @@ export function RootLayer(Base) {
 					takeRunWrite = methods.run.takeRunWrite;
 					pendingRunWriteRecord = methods.run.pendingRunWriteRecord;
 					pendingRunOpeningDescriptor = methods.run.pendingRunOpeningDescriptor;
+					runWriteRefused = methods.run.runWriteRefused;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
 					hostFront = methods.run.hostFront;

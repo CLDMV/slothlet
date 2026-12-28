@@ -1063,23 +1063,9 @@ export class ApiManager extends ComponentBase {
 		const runOpening = unifiedWrapperOwn.pendingRunOpeningDescriptor(this.slothlet.boundApi, coercedPath, finalKey);
 		const runSink = unifiedWrapperOwn.takeRunWrite(this.slothlet.boundApi, coercedPath);
 		if (runSink !== null) {
-			if (runRecord === false) return false;
-			if (parts.length === 1 && runRecord !== true) {
-				const apiObject = this.slothlet.api;
-				// What the run started on decides before what the instance holds now: a change made outside after the run
-				// opened refuses no write of the run's the record has nothing for (#1601).
-				const held =
-					runOpening !== undefined ? runOpening : apiObject == null ? undefined : Reflect.getOwnPropertyDescriptor(apiObject, finalKey);
-				// Null is a member the run's opening held nothing of (#1601): no descriptor refuses the write, and a new
-				// key takes only where the root takes one, as the opening left it.
-				const refused =
-					(held !== undefined && held !== null && ("value" in held ? !held.writable : held.set === undefined)) ||
-					((held === undefined || held === null) &&
-						apiObject != null &&
-						!Reflect.isExtensible(apiObject) &&
-						!Objects.hasOwn(apiObject, finalKey));
-				if (refused) return false;
-			}
+			// The one decision every route that sinks a run's write at the root shares (see runWriteRefused): the
+			// record's answer, then the run's opening, then the api object as it stands (#1601).
+			if (parts.length === 1 && unifiedWrapperOwn.runWriteRefused(this.slothlet.api, finalKey, runRecord, runOpening)) return false;
 			return runSink({ op: "set", parts, value: stored, created: placed?.created ? placed.owner : null });
 		}
 		// Walk to the parent container, creating namespace wrappers as needed.
