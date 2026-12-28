@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T23:55:55-08:00 (1798444555)
+ *	@Last modified time: 2026-12-28T14:26:24-08:00 (1798496784)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -364,6 +364,7 @@ let reservedKeysOwn,
 	givenAsIs,
 	givenViewOn,
 	resultViews,
+	resultPreWalk,
 	viewRecordOf,
 	withheldOf,
 	SEALED_SHELL_READER,
@@ -2041,6 +2042,7 @@ export function TrapsLayer(Base) {
 					INHERITED_MEMBER_NODES = methods.values.INHERITED_MEMBER_NODES;
 					EMPTY_INHERITED_NODES = methods.values.EMPTY_INHERITED_NODES;
 					resultViews = methods.given.results;
+					resultPreWalk = methods.given.preWalk;
 					viewRecordOf = methods.given.viewRecord;
 					withheldOf = methods.given.withheld;
 					PENDING_INVARIANT_READ = methods.views.PENDING_INVARIANT_READ;
@@ -2855,7 +2857,12 @@ export function TrapsLayer(Base) {
 							}
 							// The snapshot is rebuilt straight from the impl tree, so it bypasses the read
 							// gate on getTrap. Strip leaves this caller may not read before handing it over.
-							return resultViews(wrapper, data, wrapperInternal.apiPath, readers, kept);
+							const viewed = resultViews(wrapper, data, wrapperInternal.apiPath, readers, kept);
+							// The getters the rebuild ran were run as whoever serializes, and a member met again in the
+							// serialization answers the view already built for it when nothing can be refused (#2418).
+							// What is handed is the view: it decides member by member, for whoever reads it now.
+							resultPreWalk(viewed);
+							return viewed;
 						};
 						const toJSON = () => serialize([undefined], wrapperInternal.proxy);
 						WeakMapMethods.set(SERIALIZERS, toJSON, serialize);

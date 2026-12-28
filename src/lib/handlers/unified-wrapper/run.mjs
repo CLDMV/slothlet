@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-28T14:26:24-08:00 (1798496784)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -79,7 +79,6 @@ import {
 	mapKeys,
 	setValues,
 	mapEntriesToArray,
-	mapValues,
 	listUnshift,
 	String,
 	StringMethods,
@@ -6375,33 +6374,39 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (inherited !== undefined && inherited.found) return inheritedRead(prop, inherited.from, receiver, extract);
 					return undefined;
 				}
-				if (entry.op === "define" && !("value" in entry.descriptor)) {
-					// The getter is the run's own code: the walk runs none of it, and reads it through the gated read it
-					// makes as its module instead (see `makerRead`), the key marked code for the view over the shape.
+				if (!("value" in recorded)) {
+					// The getter is code: the walk runs none of it, and reads it through the gated read it makes as its
+					// module instead (see `makerRead`), the key marked code for the view over the shape.
 					if (extract) return WALK_CODE;
-					// While runs borrow nodes: the getter is the run's own, held to the member's path, and run as the node's module, as an
-					// accessor defined on a node is, outside the view's trap (#936). No node member is read: a getter the node holds
-					// at the same key would run as well.
-					if (slothlet._borrowers !== 0) {
-						const gate =
-							real === undefined || real === null || typeof prop !== "string"
-								? null
-								: atInstanceRoot
-									? rootGate(slothlet)
-									: nodeWrapperOf(real);
-						if (gate) enforceRead(gate, prop, undefined);
-						const getter = entry.descriptor.get;
-						if (typeof getter !== "function") return undefined;
-						return gate
-							? runViewAccessor({ wrapper: gate }, getter, receiver, [])
-							: treeBorrow.outside(Reflect.apply, getter, receiver, []);
+					const base = descriptorBeneathRecord(prop);
+					// A getter the member's own sources hold — the node's, the outer view's or one the outer run's
+					// record holds, named by no definition of the record's own — runs the way a read of a member the
+					// record has nothing for runs, below (#1601). One the record holds itself runs here, as the run's
+					// own code: while runs borrow nodes it is held to the member's path, and run as the node's module,
+					// as an accessor defined on a node is, outside the view's trap (#936). No node member is read: a
+					// getter the node holds at the same key would run as well.
+					if (!(base !== null && !("value" in base) && base.get === recorded.get)) {
+						if (slothlet._borrowers !== 0) {
+							const gate =
+								real === undefined || real === null || typeof prop !== "string"
+									? null
+									: atInstanceRoot
+										? rootGate(slothlet)
+										: nodeWrapperOf(real);
+							if (gate) enforceRead(gate, prop, undefined);
+							const getter = recorded.get;
+							if (typeof getter !== "function") return undefined;
+							return gate
+								? runViewAccessor({ wrapper: gate }, getter, receiver, [])
+								: treeBorrow.outside(Reflect.apply, getter, receiver, []);
+						}
+						gateShadow(prop, undefined);
+						return typeof recorded.get === "function" ? Reflect.apply(recorded.get, receiver, []) : undefined;
 					}
-					gateShadow(prop, undefined);
-					return typeof entry.descriptor.get === "function" ? Reflect.apply(entry.descriptor.get, receiver, []) : undefined;
+				} else {
+					gateShadow(prop, recorded.value, extract);
+					return handOut(prop, recorded.value, true);
 				}
-				const value = entry.op === "define" ? entry.descriptor.value : entry.value;
-				gateShadow(prop, value, extract);
-				return handOut(prop, value, true);
 			}
 			// A member the node does not hold itself is inherited from the prototype the run gave it, if it gave one: a namespace
 			// only the run wrote holds nothing else.
@@ -8487,7 +8492,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const enumerableOf = (prop) => {
 			const entry = own(prop);
-			if (entry !== undefined) return entry.op === "define" ? entry.descriptor.enumerable !== false : true;
+			if (entry !== undefined) return entry.descriptor !== null && entry.descriptor.enumerable !== false;
 			if (WeakMapMethods.has(RUN_OF_VIEW, real)) {
 				const outer = WeakMapMethods.get(RUN_MEMBER_ENUMS, real);
 				return outer === undefined ? undefined : outer(prop);
@@ -8523,7 +8528,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const listing = node === null || node === undefined ? setFrom([]) : setFrom(Reflect.ownKeys(node));
 			const entries = MapMethods.get(run.entries, key);
 			const gone = setFrom([]);
-			if (entries !== undefined) for (const entry of mapValues(entries)) if (entry.op === "delete") SetMethods.add(gone, entry.prop);
+			const recorded = entries === undefined ? [] : mapEntriesToArray(entries);
+			for (let index = 0; index < recorded.length; index++)
+				if (recorded[index][1].descriptor === null) SetMethods.add(gone, recorded[index][0]);
 			for (let index = 0, heldList = setToArray(listing); index < heldList.length; index++) {
 				const held = heldList[index];
 				if (
@@ -8543,7 +8550,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			} catch (error) {
 				if (error?.code !== "PERMISSION_DENIED") throw error;
 				added = [];
-				if (entries !== undefined) for (const entry of mapValues(entries)) if (entry.op !== "delete") listPush(added, entry.prop);
+				for (let index = 0; index < recorded.length; index++)
+					if (recorded[index][1].descriptor !== null) listPush(added, recorded[index][0]);
 			}
 			// The order is the view's own, the value's, where the view lists every member: the node holds a member from its
 			// first read on, so the order of its keys is that of the reads. A view that leaves members out for the maker does
@@ -8658,25 +8666,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const entry = listed[index][1];
 				if (typeof prop !== "string") continue;
 				____noteJsonWalkRead();
-				if (entry.op === "delete") {
+				// The member's own attributes decide before what it holds is read: one the run removed, or the record leaves
+				// non-enumerable, is listed by no serialization, accessor or data alike (#1601).
+				if (entry.descriptor === null || entry.descriptor.enumerable === false) {
 					Reflect.deleteProperty(shape, prop);
 					continue;
 				}
-				if (entry.op === "define") {
-					if (!("value" in entry.descriptor)) {
-						// An accessor the run defined is code: read as the module making the walk reads it.
-						const made = makerRead(prop, codeKeys);
-						if (made !== WALK_ABSENT) putMember(shape, prop, made);
-						continue;
-					}
-					if (entry.descriptor.enumerable === false) {
-						Reflect.deleteProperty(shape, prop);
-						continue;
-					}
-					putMember(shape, prop, takeMember(prop, codeKeys));
-					continue;
-				}
-				putMember(shape, prop, takeMember(prop, codeKeys));
+				// An accessor the run defined is code: read as the module making the walk reads it, and absent when that
+				// module is refused it, whatever the node held there before.
+				const taken = takeMember(prop, codeKeys);
+				if (taken === WALK_ABSENT) Reflect.deleteProperty(shape, prop);
+				else putMember(shape, prop, taken);
 			}
 			return true;
 		};
@@ -9123,7 +9123,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const read = (prop, receiver, known) => {
 			const entry = own(prop);
 			if (entry !== undefined) {
-				if (entry.op === "delete") return inherited(prop, receiver);
+				if (entry.descriptor === null) return inherited(prop, receiver);
 				if (!("value" in entry.descriptor)) {
 					return typeof entry.descriptor.get === "function" ? Reflect.apply(entry.descriptor.get, receiver, []) : undefined;
 				}

@@ -7,7 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+<<<<<<< HEAD
  *	@Last modified time: 2026-12-28T05:52:47-08:00 (1798465967)
+||||||| parent of 66b6ece08 (fix(permissions): the serializer's hand-out is composed in one deciding function (#2418))
+ *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
+=======
+ *	@Last modified time: 2026-12-28T14:26:22-08:00 (1798496782)
+>>>>>>> 66b6ece08 (fix(permissions): the serializer's hand-out is composed in one deciding function (#2418))
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

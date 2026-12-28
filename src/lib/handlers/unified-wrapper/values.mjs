@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
+ *	@Last modified time: 2026-12-28T14:26:24-08:00 (1798496784)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -162,6 +162,7 @@ let trustedRootOwn,
 	readGateDecision,
 	resultViews,
 	isResultView,
+	resultPreWalk,
 	enforceCodeMember,
 	enforceRead,
 	hostRunDefiner,
@@ -4739,6 +4740,7 @@ export function ValuesLayer(Base) {
 					readGateDecision = methods.read.gateDecision;
 					resultViews = methods.given.results;
 					isResultView = methods.given.isView;
+					resultPreWalk = methods.given.preWalk;
 					readsNothingBeneath = methods.rules.readsNothingBeneath;
 					moduleProxyMemberOpen = methods.read.moduleProxyMemberOpen;
 					capturedViewChildren = methods.captured.viewChildren;
@@ -4985,7 +4987,12 @@ export function ValuesLayer(Base) {
 			 */
 			___redactToJSONResult(result, path, readers, kept) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
-				return resultViews(this, result, path, readers, kept);
+				const viewed = resultViews(this, result, path, readers, kept);
+				// The getters the serialization runs run when it is made, decided for the reader it is made for, and a
+				// member met again in it answers the view already built for it when nothing can be refused (#2418).
+				// What is handed is the view: it decides member by member, for whoever reads it now.
+				resultPreWalk(viewed);
+				return viewed;
 			}
 
 			/**
