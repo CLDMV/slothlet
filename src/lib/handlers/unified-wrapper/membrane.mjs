@@ -140,6 +140,8 @@ let runtime_unwrapClassInstance,
 	nodeWrapperOf,
 	nodeAtPath,
 	isModuleDataMember,
+	codeMemberAllowed,
+	moduleProxyCallOpen,
 	GIVEN_VIEWS,
 	prototypeGiven,
 	ownsPrototype,
@@ -545,6 +547,8 @@ function givenViewOn(holder, gate, node, prototype, reader, assertWrite) {
 
 /**
  * The record behind each view of a serialized value (see {@link resultView}).
+ * Kept apart from `GIVEN_VIEWS`, which records the views of given prototypes: that record says who a node's prototype
+ * was handed to, this one the path each member of a value is decided at, and no view is both.
  * @type {WeakMap<object, object>}
  * @private
  */
@@ -748,17 +752,36 @@ function resultReadsNothingBeneathPath(record, path, ownPathAlone = false) {
 }
 
 /**
- * Whether a code member of a serialized value is there for the reader: the read of the member's path, and the call of
- * the object that holds it — the call a node read checks for a getter, at the holder's own path (the object the getter
- * is read off is what is called, not the member).
+ * Whether a member of a serialized value that is the module's own Proxy is absent for the reader: nothing at or beneath
+ * its path is readable, or nothing lets the Proxy be asked for it, as the node's listing decides it
+ * (`moduleProxyCallOpen`).
  * @param {object} record - The view's record.
  * @param {string} key - The member's key.
- * @returns {boolean} Whether the reader may read it and call its holder.
+ * @returns {boolean} True when it is absent.
+ * @private
+ */
+function resultProxyUnreadable(record, key) {
+	if (resultReadsNothingBeneath(record, key, true)) return true;
+	if (!readGatingOn(record.wrapper.____slothlet.handlers.permissionManager)) return false;
+	const path = record.path === "" ? String(key) : `${record.path}.${String(key)}`;
+	const decideCall = (at) => resultDecisionPath(record, at, { operation: "call" });
+	return moduleProxyCallOpen(record.wrapper, `${path}.${ANY_MEMBER_SEGMENT}`, path, path, decideCall) === null;
+}
+
+/**
+ * Whether a code member of a serialized value is there for the reader: the rule a node's code member is decided by
+ * (`codeMemberAllowed`), asked at the view's path.
+ * @param {object} record - The view's record.
+ * @param {string} key - The member's key.
+ * @returns {boolean} Whether the reader may have the member's code run.
  * @private
  */
 function resultCodeAllowed(record, key) {
-	if (!resultDecision(record, key).allowed) return false;
-	return resultDecision(record, key, { holder: true, operation: "call" }).allowed;
+	return codeMemberAllowed(
+		(operation) => resultDecision(record, key, { operation }),
+		() => resultDecision(record, key, { holder: true, operation: "call" }),
+		record.proxy === true
+	);
 }
 
 /**
@@ -933,14 +956,11 @@ function resultWithheld(record, key, inherited = false) {
 	// value it copies, decided by its path: asked before the view is taken for a module's own Proxy.
 	const behind = member !== null && typeof member === "object" ? unwrapSelfView(rawBehind(member)) : member;
 	if (behind !== member && isTerminalData(behind)) return !resultDecision(record, key).allowed;
-	// A member that is a module's own Proxy is code to the view: its key is decided for the call of the object that
-	// holds it and the probe beneath it, before any trap of it runs. An exact deny on the Proxy's own path covers the
-	// path alone (#1994 own-path rule) — what the Proxy answers is decided fresh, member by member, once the reader
-	// is handed it (see the view over it).
-	if (member !== null && typeof member === "object" && isModuleProxyMember(member)) {
-		if (!resultDecision(record, key, { holder: true, operation: "call" }).allowed) return true;
-		return resultReadsNothingBeneath(record, key, true);
-	}
+	// A member that is a module's own Proxy is there where it can be read: the read of its path and the probe beneath it,
+	// before any trap of it runs, as the node's read and listing decide it. An exact deny, the holder's included, covers
+	// the path it names alone (#1994) — what the Proxy answers is decided fresh, member by member, once the reader is
+	// handed it (see the view over it).
+	if (member !== null && typeof member === "object" && isModuleProxyMember(member)) return resultProxyUnreadable(record, key);
 	if (member !== null && typeof member === "object" && !isTerminalData(member) && resolveWrapper(member) === null) {
 		// The self form's snapshot is the maker's own traversal: what the snapshot lists is what the reader may read
 		// of it. A data member of it the rules leave the reader nothing of is left out rather than listed and copied as
@@ -1002,12 +1022,10 @@ function resultEntry(record, key, entry) {
 	if (entry === null || (typeof entry !== "object" && typeof entry !== "function"))
 		return resultDecision(record, key).allowed ? entry : undefined;
 	if (!standsAlone(entry)) {
-		// An entry that is a module's own Proxy is code like an accessor: decided for the call of the collection that
-		// holds it and the probe beneath it (an exact deny on the Proxy's own path covers the path alone, #1994),
-		// before any trap of it runs.
+		// An entry that is a module's own Proxy is decided as such a member is (see `resultWithheld`), before any trap of
+		// it runs.
 		if (typeof entry === "object" && isModuleProxyMember(entry)) {
-			if (!resultDecision(record, key, { holder: true, operation: "call" }).allowed) return undefined;
-			return resultReadsNothingBeneath(record, key, true) ? undefined : resultMember(record, key, entry);
+			return resultProxyUnreadable(record, key) ? undefined : resultMember(record, key, entry);
 		}
 		if (typeof entry === "object" && !isTerminalData(entry) && resultReadsNothingBeneath(record, key)) return undefined;
 		if (isTerminalData(entry) && !resultDecision(record, key).allowed) return undefined;
@@ -5218,6 +5236,8 @@ export function MembraneLayer(Base) {
 					nodeWrapperOf = methods.node.wrapperOf;
 					nodeAtPath = methods.node.atPath;
 					isModuleDataMember = methods.read.isModuleDataMember;
+					codeMemberAllowed = methods.read.codeMemberAllowed;
+					moduleProxyCallOpen = methods.read.moduleProxyCallOpen;
 					readGateFor = methods.read.gateFor;
 					runAsMaker = methods.run.asMaker;
 					snapshotBarrier = methods.run.snapshotBarrier;
