@@ -1721,8 +1721,6 @@ export class OwnershipManager extends ComponentBase {
 		if (value === undefined && !accessor) return false;
 		const held = currentOwner.value;
 		const calls = isCallableValue(value);
-		// A merge-replace that brings no function leaves the one held where it is; its members join it (O09).
-		if (collisionMode === "merge-replace") return isCallableValue(held) && isPlainContainer(value);
 		if (collisionMode !== "merge") return false;
 		if (currentOwner.kind === "accessor" || isLeafValue(held) || isCallableValue(held)) return true;
 		if (typeof held !== "object" || held === null || calls || typeof value === "function") return false;

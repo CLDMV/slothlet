@@ -1,0 +1,113 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/ownership/ownership-after-removal.test.vitest.mjs
+ *	@Date: 2026-12-27T00:00:00-08:00 (1798358400)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-27T00:00:00-08:00 (1798358400)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview What a path holds after a removal (#2139): the remaining module's value with every member in the form it
+ * had, or nothing where no remaining module holds anything, by id and by path, and the same after a full reload.
+ * @module tests/vitests/suites/ownership/ownership-after-removal
+ */
+
+process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
+
+import path from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { describe, it, expect, beforeEach, afterEach, afterAll } from "vitest";
+import slothlet from "@cldmv/slothlet";
+import { suppressSlothletDebugOutput } from "../../setup/vitest-helper.mjs";
+
+const ROOT = path.join(process.cwd(), "tmp", "2139-after-removal");
+let seq = 0;
+
+afterAll(() => {
+	rmSync(ROOT, { recursive: true, force: true });
+});
+
+/** Read a dotted path, loading each step. */
+const hop = async (api, dotted) => {
+	let value = api;
+	for (const key of dotted.split(".")) value = await value?.[key];
+	return value;
+};
+
+/** Each form `slot` can have, its export and what a read of it answers. */
+const FORMS = [
+	["a plain object", '{ k: "a" }', async (slot) => [typeof slot, await slot.k], ["object", "a"]],
+	["a class instance", 'new (class Held { k = "a"; })()', async (slot) => [typeof slot, await slot.k], ["object", "a"]],
+	["an array", '["a", "c"]', async (slot) => [Array.isArray(slot), await slot[0], slot.length], [true, "a", 2]],
+	["a nested object", '{ o: { k: "a" } }', async (slot) => [typeof slot, await (await slot.o).k], ["object", "a"]],
+	["an object with a method", '{ f() { return "f"; } }', async (slot) => [typeof slot, await slot.f()], ["object", "f"]],
+	["an object with a getter", '{ get g() { return "g"; } }', async (slot) => [typeof slot, await slot.g], ["object", "g"]],
+	["an object holding null", "{ n: null }", async (slot) => [typeof slot, await slot.n], ["object", null]]
+];
+
+/** How the replacing module is removed. */
+const ROUTES = [
+	["by id", (api, id) => api.slothlet.api.remove(id)],
+	["by path", (api, _, at) => api.slothlet.api.remove(at)]
+];
+
+describe.each([["eager"], ["lazy"]])("what a path holds after a removal (%s)", (mode) => {
+	let api;
+	let dir;
+	let restoreDebugOutput;
+
+	beforeEach(() => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		dir = path.join(ROOT, `${mode}-${seq++}`);
+	});
+	afterEach(async () => {
+		await api?.shutdown();
+		api = null;
+		restoreDebugOutput();
+	});
+
+	const write = (file, body) => {
+		mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+		writeFileSync(path.join(dir, file), body);
+	};
+	const boot = async () => {
+		write("base/core/alpha.mjs", 'export const alpha = () => "base";\n');
+		return slothlet({ base: path.join(dir, "base"), mode, silent: true, api: { collision: { override: true } } });
+	};
+	const add = (at, folder, id, how) =>
+		api.slothlet.api.add(at, path.join(dir, folder), { id, ...(how ? { collision: { mode: how } } : {}) });
+	const replace = (at, folder, id) => add(at, folder, id, "replace");
+	const SLOT = "h.t.table.slot";
+
+	/** `a` with `slot`, then `b` over it with `replace`. */
+	const layered = async (slot, fn = 'export default () => "b";\n', fixed = false) => {
+		write(
+			"a/t.mjs",
+			fixed
+				? `export const table = {};\nObject.defineProperty(table, "slot", { value: ${slot}, enumerable: true });\n`
+				: `export const table = { slot: ${slot} };\n`
+		);
+		write("b/slot.mjs", fn);
+		api = await boot();
+		await add("h", "a", "a");
+		await replace(SLOT, "b", "b");
+	};
+
+	it("leaves the function when the path it shares with a merge-replace namespace is removed", async () => {
+		write("pb/x.mjs", 'export const x = () => "b-x";\n');
+		write("pa/extra.mjs", 'export const extra = () => "a-extra";\n');
+		api = await boot();
+		await add("plugins", "pb", "b");
+		await add("plugins.x", "pa", "a", "merge-replace");
+		await api.slothlet.api.remove("plugins.x");
+		const x = await hop(api, "plugins.x");
+		expect([await x(), Object.keys(x)]).toEqual(["b-x", []]);
+	});
+});
