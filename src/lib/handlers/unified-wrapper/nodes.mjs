@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T21:45:05-08:00 (1798436705)
+ *	@Last modified time: 2026-12-28T07:10:06+00:00 (1798441806)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -96,6 +96,7 @@ let trustedRootOwn,
 	selfMemberView,
 	holderFilePath,
 	selfView,
+	unwrapSelfView,
 	STAND_INS,
 	enforceNodeReportRead,
 	defineAdoptedAccessor,
@@ -915,6 +916,22 @@ function isModuleAdoptedAccessor(wrapper, key, descriptor) {
 }
 
 /**
+ * Whether a half is one of the node's own: a half an adoption put on a wrapper, or a checking half one of its
+ * descriptions handed out, which stands for itself (see {@link checkedAccessorHalf} in materialize). A half in its
+ * `self` view is taken out of the view first — a module's half is handed out as a member view, and the view comes
+ * off only in the trap (#1470).
+ * @param {Function} half - The half.
+ * @returns {boolean} Whether it is the node's own.
+ * @private
+ *
+ * @example
+ * ownHalf(descriptor.get);
+ */
+function ownHalf(half) {
+	return typeof half === "function" && WeakMapMethods.has(ADOPTED_ACCESSORS, unwrapSelfView(half));
+}
+
+/**
  * Whether a node has the prototype it was given through the node (`Object.setPrototypeOf(node, …)`), rather than the
  * one its value came with (see {@link ownsPrototype}).
  * @param {object} wrapper - The node's wrapper.
@@ -1635,8 +1652,8 @@ function reportsWritable(wrapper, prop) {
  */
 function originalAccessor(descriptor) {
 	return {
-		get: (descriptor.get && WeakMapMethods.get(ADOPTED_ACCESSORS, descriptor.get)) ?? descriptor.get,
-		set: (descriptor.set && WeakMapMethods.get(ADOPTED_ACCESSORS, descriptor.set)) ?? descriptor.set
+		get: (descriptor.get && WeakMapMethods.get(ADOPTED_ACCESSORS, unwrapSelfView(descriptor.get))) ?? descriptor.get,
+		set: (descriptor.set && WeakMapMethods.get(ADOPTED_ACCESSORS, unwrapSelfView(descriptor.set))) ?? descriptor.set
 	};
 }
 
@@ -2404,8 +2421,8 @@ function nodeHarborsCode(value) {
 			const descriptor = Reflect.getOwnPropertyDescriptor(impl, key);
 			if (!descriptor) continue;
 			if (
-				(typeof descriptor.get === "function" && !WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.get)) ||
-				(typeof descriptor.set === "function" && !WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.set))
+				(typeof descriptor.get === "function" && !ownHalf(descriptor.get)) ||
+				(typeof descriptor.set === "function" && !ownHalf(descriptor.set))
 			)
 				return true;
 			if (typeof key === "symbol" && typeof descriptor.value === "function" && !isFrameworkReservedKey(key)) return true;
@@ -2612,6 +2629,7 @@ export function NodesLayer(Base) {
 					ADOPTED_ACCESSORS,
 					MODULE_ADOPTED_ACCESSORS,
 					isModuleAdoptedAccessor,
+					ownHalf,
 					RECONSTRUCTED_FROM,
 					NO_NODE_PRIMITIVE,
 					followModuleObject,
@@ -2710,6 +2728,7 @@ export function NodesLayer(Base) {
 					selfModuleReader = methods.self.moduleReader;
 					selfView = methods.self.view;
 					SELF_MEMBER_VIEWS = methods.views.SELF_MEMBER_VIEWS;
+					unwrapSelfView = methods.views.unwrapSelfView;
 					SELF_VIEW_NODES = methods.views.SELF_VIEW_NODES;
 					SELF_VIEW_READERS = methods.views.SELF_VIEW_READERS;
 					STAND_INS = methods.views.STAND_INS;
