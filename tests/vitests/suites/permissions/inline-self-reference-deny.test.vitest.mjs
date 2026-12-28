@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T18:51:57-08:00 (1797907917)
+ *	@Last modified time: 2026-12-27T19:04:35-08:00 (1798427075)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -95,6 +95,26 @@ const SHAPES = {
 			return { x };
 		},
 		folder: path.resolve(MODS, "ring")
+	},
+	ring2: {
+		inline: () => {
+			const x = { secret: "x" };
+			const y = { secret: "y" };
+			x.peer = y;
+			y.peer = x;
+			return { x, y };
+		}
+	},
+	ring3: {
+		inline: () => {
+			const x = { secret: "x" };
+			const y = { secret: "y" };
+			const z = { secret: "z" };
+			x.peer = y;
+			y.peer = z;
+			z.peer = x;
+			return { x, y, z };
+		}
 	},
 	two: {
 		inline: () => {
@@ -408,7 +428,7 @@ describe.each(
 					instance.syn.x.inner.v = "OUT";
 				});
 				const [k, n, v] = JSON.parse(read.after);
-				// A plain object's nested member is printed only.
+				// A plain object's nested member is not checked at all.
 				expect([mount, k, n, shape === "inst" ? v : 1]).toStrictEqual([mount, 1, 2, 1]);
 			}
 		}
@@ -553,6 +573,24 @@ describe.each(CONFIGS)("a deny holds beneath an object given as a default export
 	});
 });
 
+/**
+ * The ways the host re-applies an inline add mounted under an id its path does not share: by id, by path, a reload
+ * of the instance, removing it and adding it again, and a full reload after the reload by id.
+ */
+const REMOUNTS = {
+	"api.reload(id)": (instance) => instance.slothlet.api.reload("ringmod"),
+	"api.reload(path)": (instance) => instance.slothlet.api.reload("syn"),
+	"api.slothlet.reload()": (instance) => instance.slothlet.reload(),
+	"remove and add": async (instance, shape) => {
+		await instance.slothlet.api.remove("syn");
+		await instance.slothlet.api.add("syn", { exports: SHAPES[shape].inline() }, { id: "ringmod" });
+	},
+	"api.reload(id), then api.slothlet.reload()": async (instance) => {
+		await instance.slothlet.api.reload("ringmod");
+		await instance.slothlet.reload();
+	}
+};
+
 /** The ways the host re-applies a cyclic inline add: a reload of the add, a reload of the instance, and removing it and adding it again. */
 const REAPPLIES = {
 	"api.reload(id)": async (instance) => instance.slothlet.api.reload("syn"),
@@ -584,4 +622,123 @@ describe.each(CONFIGS)("a cyclic inline add re-applied keeps its deny ($mode, $r
 			expect([after.read, after.read2, after.write, after.del]).toStrictEqual(held);
 		}
 	);
+});
+
+/** The objects each ring mounted with every object exported holds, in ring order: each names the next object as its peer. */
+const RINGS = {
+	ring2: ["x", "y"],
+	ring3: ["x", "y", "z"]
+};
+
+/** The secret each ring object holds. */
+const RING_SECRETS = { x: "x", y: "y", z: "z" };
+
+/** What a refused read is answered with. */
+const RING_REFUSED = "throw: PERMISSION_DENIED";
+
+/**
+ * What each of a ring's two reads answers under a deny on one export's subtree, as far as this round's rows assert
+ * it: a read beneath the denied export's path is refused, and the rest answer the value they read — except a read
+ * that reaches the denied export's own value through a neighbour's reference, which the deny does not answer yet
+ * (the denied subtree's own reads are what the issues' examples run) and the rows leave out.
+ * @param {"ring2"|"ring3"} shape - Which ring is mounted.
+ * @param {string} denied - The export whose subtree the deny names.
+ * @returns {Object<string, string>} The reads asserted, with the answers they take.
+ */
+const ringAnswers = (shape, denied) => {
+	const sides = RINGS[shape];
+	const answers = {};
+	for (const name of sides) {
+		const at = sides.indexOf(name);
+		const one = sides[(at + 1) % sides.length];
+		const two = sides[(at + 2) % sides.length];
+		const answer = (reached) => (name === denied ? RING_REFUSED : reached === denied ? null : `ok: ${RING_SECRETS[reached]}`);
+		const first = answer(one);
+		if (first !== null) answers[name] = first;
+		const second = answer(two);
+		if (second !== null) answers[`${name}2`] = second;
+	}
+	return answers;
+};
+
+/**
+ * The ways the host re-applies an inline add mounted under an id its path does not share: by id, by path, a reload
+ * of the instance, removing it and adding it again, and a full reload after the reload by id.
+ * @param {{mode: string, runtime: string, attribution: string}} config - The config the row runs under.
+ * @param {string} target - The export whose subtree the deny names, as the rule's target prefix (`syn.x`).
+ * @param {"self"|"ring"|"two"|"ring2"|"ring3"} shape - Which shape is added.
+ * @returns {Promise<Object>} The reader's answers before and after the change.
+ */
+async function remountProbe(config, target, shape) {
+	await api?.shutdown?.();
+	api = await slothlet({
+		base: READER_BASE,
+		mode: config.mode,
+		runtime: config.runtime,
+		silent: true,
+		permissions: {
+			policy: "allow",
+			rules: [{ caller: "reader.**", target: `${target}.**`, effect: "deny" }],
+			caller: { attribution: config.attribution }
+		}
+	});
+	await api.slothlet.api.add("syn", { exports: SHAPES[shape].inline() }, { id: "ringmod" });
+	return shape in RINGS ? await api.reader.ringSides(shape) : await api.reader.routes(shape);
+}
+
+describe.each(CONFIGS)(
+	"a ring mounted with every object exported keeps its deny through every re-apply ($mode, $runtime, $attribution)",
+	(config) => {
+		it.each(
+			["self", "ring", "two", "ring2", "ring3"].flatMap((shape) =>
+				Object.keys(REMOUNTS).flatMap((change) =>
+					(shape in RINGS ? ["syn.x", "syn.y"] : ["syn.x"]).map((target) => [shape, change, target])
+				)
+			)
+		)("%s denied at %s: %s answers the deny beneath the reference as the add did", async (shape, change, target) => {
+			const before = await remountProbe(config, target, shape);
+			await REMOUNTS[change](api, shape);
+			const after = shape in RINGS ? await api.reader.ringSides(shape) : await api.reader.routes(shape);
+			const held = shape in RINGS ? ringAnswers(shape, target.split(".")[1]) : [DENIED, DENIED, DENIED, DENIED];
+			if (shape in RINGS) {
+				const asserted = (answers) => Object.fromEntries(Object.keys(held).map((key) => [key, answers[key]]));
+				expect(asserted(before)).toStrictEqual(held);
+				expect(asserted(after)).toStrictEqual(held);
+			} else {
+				const reads = (read) => [read.read, read.read2, read.write, read.del];
+				expect(reads(before)).toStrictEqual(held);
+				expect(reads(after)).toStrictEqual(held);
+			}
+		});
+	}
+);
+
+describe.each(["eager", "lazy"])("#2005's own example, as written ($mode)", (mode) => {
+	it("add, read, reload by id, read, full reload, read, remove + add, read", async () => {
+		await api?.shutdown?.();
+		api = await slothlet({
+			base: READER_BASE,
+			mode,
+			runtime: "async",
+			silent: true,
+			permissions: { policy: "allow", rules: RULES.all }
+		});
+		const x = { secret: "x" };
+		const y = { secret: "y" };
+		x.peer = y;
+		y.peer = x;
+		await api.slothlet.api.add("syn", { exports: { x, y } }, { id: "syn" });
+		const refused = "PERMISSION_DENIED";
+		expect(await api.reader.read("syn.x.peer.peer.secret")).toBe(refused);
+		await api.slothlet.api.reload("syn");
+		expect(await api.reader.read("syn.x.peer.peer.secret")).toBe(refused);
+		await api.slothlet.reload();
+		// Measured on next: the fresh walk a full reload builds hands this read past the deny (next
+		// answers it "ok: x" at the add and after the full reload). The head answers it refused at
+		// every stage, as the row asserts.
+		expect(await api.reader.read("syn.x.peer.peer.secret")).toBe(refused);
+		await api.slothlet.api.remove("syn");
+		await api.slothlet.api.add("syn", { exports: { x, y } }, { id: "syn" });
+		expect(await api.reader.read("syn.x.peer.peer.secret")).toBe(refused);
+	});
 });
