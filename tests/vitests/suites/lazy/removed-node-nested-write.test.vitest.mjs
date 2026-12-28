@@ -96,3 +96,81 @@ describe.each(CONFIGS)("a nested object the runtime wrote below a parked folder 
 		}
 	}
 });
+
+describe.each(CONFIGS)("a written object that contains itself, below a parked folder (#1452) > $name", ({ mode, runtime }) => {
+	let api = null;
+	let root = null;
+
+	afterEach(async () => {
+		if (api) await api.slothlet.shutdown();
+		api = null;
+		if (root) rmSync(root, { recursive: true, force: true });
+		root = null;
+	});
+
+	it("dies with the folder", async () => {
+		root = makeTestTmpDirSync("removed-node-nested-write");
+		mkdirSync(path.join(root, "d1", "d2", "d3"), { recursive: true });
+		writeFileSync(path.join(root, "d1", "d2", "d3", "deep.mjs"), LEAF("deep"));
+		api = await slothlet({ base: root, mode, runtime, silent: true, api: { mutations: { add: true, remove: true, reload: true } } });
+		expect(await api.d1.d2.d3.deep.f()).toBe("deep");
+		const written = { inner: { r: () => "r" } };
+		written.self = written;
+		written.inner.back = written;
+		api.d1.d2.d3.w3 = written;
+		const { inner, self } = api.d1.d2.d3.w3;
+		const { inner: again } = self;
+		await api.slothlet.api.reload("d1.d2");
+		await api.slothlet.api.remove("d1");
+		expect([inner.r, again.r]).toEqual([undefined, undefined]);
+	});
+});
+
+describe.each(CONFIGS)("what a written member holds from outside the removed folder stays (#625) > $name", ({ mode, runtime }) => {
+	let api = null;
+	let root = null;
+
+	afterEach(async () => {
+		if (api) await api.slothlet.shutdown();
+		api = null;
+		if (root) rmSync(root, { recursive: true, force: true });
+		root = null;
+	});
+
+	/**
+	 * Load a base holding `d1.d2.d3` and a second folder, `other`, outside it.
+	 * @returns {Promise<object>} The instance.
+	 */
+	async function open() {
+		root = makeTestTmpDirSync("removed-node-nested-write");
+		mkdirSync(path.join(root, "d1", "d2", "d3"), { recursive: true });
+		mkdirSync(path.join(root, "other"), { recursive: true });
+		writeFileSync(path.join(root, "d1", "d2", "d3", "deep.mjs"), LEAF("deep"));
+		writeFileSync(path.join(root, "other", "tool.mjs"), `export const box = { s: () => "s" };\n`);
+		api = await slothlet({ base: root, mode, runtime, silent: true, api: { mutations: { add: true, remove: true, reload: true } } });
+		expect(await api.d1.d2.d3.deep.f()).toBe("deep");
+		expect(await api.other.tool.box.s()).toBe("s");
+		return api;
+	}
+
+	it("another folder's node, written as a member and inside a written object", async () => {
+		await open();
+		const box = api.other.tool.box;
+		api.d1.d2.d3.w4 = box;
+		api.d1.d2.d3.w3 = { ref: box };
+		await api.slothlet.api.reload("d1.d2");
+		await api.slothlet.api.remove("d1");
+		expect([await box.s(), await api.other.tool.box.s()]).toEqual(["s", "s"]);
+	});
+
+	it("an object written below the removed folder and outside it too", async () => {
+		await open();
+		const shared = { inner: { r: () => "r" } };
+		api.d1.d2.d3.w3 = shared;
+		api.kept = shared;
+		const { inner } = api.kept;
+		await api.slothlet.api.reload("d1.d2");
+		await api.slothlet.api.remove("d1");
+		expect([await inner.r(), await api.kept.inner.r()]).toEqual(["r", "r"]);
+	});
+});
