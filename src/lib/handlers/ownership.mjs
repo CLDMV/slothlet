@@ -1947,6 +1947,36 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether an entry holds something at its path: content that was recorded, or an object a module created at runtime,
+	 * which is recorded without its value.
+	 * @param {object|undefined|null} entry - An ownership entry.
+	 * @returns {boolean} Whether it does.
+	 * @public
+	 */
+	holdsSomething(entry) {
+		return entry != null && (entry.kind !== undefined || entry.created === true);
+	}
+
+	/**
+	 * Whether what is left at a path is claims that hold nothing, with nothing beneath it either.
+	 * @param {string} apiPath - The path.
+	 * @param {Array<object>} stack - The entries left at it.
+	 * @param {string} leaving - The module being removed, whose entries beneath do not count.
+	 * @returns {boolean} Whether nothing stands at the path or beneath it.
+	 * @private
+	 */
+	#onlyClaimed(apiPath, stack, leaving) {
+		const stands = (entry) => this.holdsSomething(entry);
+		if (ArrayMethods.some(stack, stands)) return false;
+		const prefix = `${apiPath}.`;
+		return !ArrayMethods.some(mapEntriesToArray(this.pathToModule), (pair) => {
+			return (
+				StringMethods.startsWith(pair[0], prefix) && ArrayMethods.some(pair[1], (entry) => entry.moduleID !== leaving && stands(entry))
+			);
+		});
+	}
+
+	/**
 	 * @param {string} apiPath - API path to modify.
 	 * @param {string|null} [moduleID=null] - Module to remove (defaults to current owner).
 	 * @returns {{ action: "delete"|"none"|"restore", removedModuleId: string|null,
@@ -2001,6 +2031,17 @@ export class OwnershipManager extends ComponentBase {
 			if (SetMethods.size(pathSet) === 0) {
 				MapMethods.delete(this.moduleToPath, removedModuleId);
 			}
+		}
+
+		// Claims that hold nothing go with the last content at the path and beneath it (#2196).
+		if (this.#onlyClaimed(apiPath, stack, removedModuleId)) {
+			for (let i = 0; i < stack.length; i++) {
+				const paths = MapMethods.get(this.moduleToPath, stack[i].moduleID);
+				if (!paths) continue;
+				SetMethods.delete(paths, apiPath);
+				if (SetMethods.size(paths) === 0) MapMethods.delete(this.moduleToPath, stack[i].moduleID);
+			}
+			listSplice(stack, 0, stack.length);
 		}
 
 		// If stack empty, delete path entirely

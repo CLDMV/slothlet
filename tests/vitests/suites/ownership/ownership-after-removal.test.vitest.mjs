@@ -100,6 +100,69 @@ describe.each([["eager"], ["lazy"]])("what a path holds after a removal (%s)", (
 		await replace(SLOT, "b", "b");
 	};
 
+	/** `ha/x.mjs` becomes `h` itself, so only `o` puts anything at `h.x`. */
+	const claimed = async (value) => {
+		write("ha/x.mjs", 'export default () => "a-fn";\n');
+		write("ho/x.mjs", `export default ${value};\n`);
+		api = await boot();
+		await add("h", "ha", "a");
+		await api.slothlet.api.add("h.x", path.join(dir, "ho", "x.mjs"), { id: "o", collision: { mode: "replace" } });
+	};
+	const nothingAtX = async () => {
+		const h = await api.h;
+		expect([await h.x, Object.keys(h).includes("x"), await h()]).toEqual([undefined, false, "a-fn"]);
+	};
+
+	describe.each(ROUTES)("removing the only module that put anything at a path, %s", (_route, remove) => {
+		it.each([
+			["an object", "{ v: 1 }"],
+			["a function", '() => "o"'],
+			["an array", "[1, 2]"]
+		])("leaves nothing there where it put %s, and after a full reload", async (_form, value) => {
+			await claimed(value);
+			await remove(api, "o", "h.x");
+			await nothingAtX();
+
+			await api.slothlet.reload();
+			await nothingAtX();
+		});
+
+		it("leaves nothing there the second time either", async () => {
+			await claimed("{ v: 1 }");
+			await remove(api, "o", "h.x");
+			await api.slothlet.api.add("h.x", path.join(dir, "ho", "x.mjs"), { id: "o", collision: { mode: "replace" } });
+			expect(await (await hop(api, "h.x")).v).toBe(1);
+
+			await remove(api, "o", "h.x");
+			await nothingAtX();
+		});
+	});
+
+	it("keeps a module mounted below a path when the one that put the value there is removed", async () => {
+		write("d/leaf.mjs", 'export const leaf = () => "d";\n');
+		await claimed("{ v: 1 }");
+		await add("h.x.sub", "d", "d");
+		await api.slothlet.api.remove("o");
+		const x = await hop(api, "h.x");
+		expect([Object.keys(x), await (await x.sub).leaf()]).toEqual([["sub"], "d"]);
+
+		await api.slothlet.api.remove("d");
+		await nothingAtX();
+	});
+
+	it("gives back an object a module created at runtime when the module over it is removed", async () => {
+		write("ha/x.mjs", 'export default () => "a-fn";\n');
+		write("ha/make.mjs", `import { self } from "@cldmv/slothlet/runtime";\nexport const make = () => { self.h.y = { r: 1 }; };\n`);
+		write("ho/y.mjs", 'export default () => "o";\n');
+		api = await boot();
+		await add("h", "ha", "a");
+		await (await api.h).make();
+		await api.slothlet.api.add("h.y", path.join(dir, "ho", "y.mjs"), { id: "o", collision: { mode: "replace" } });
+		await api.slothlet.api.remove("o");
+		const y = await hop(api, "h.y");
+		expect([typeof y, y?.r]).toEqual(["object", 1]);
+	});
+
 	it("leaves the function when the path it shares with a merge-replace namespace is removed", async () => {
 		write("pb/x.mjs", 'export const x = () => "b-x";\n');
 		write("pa/extra.mjs", 'export const extra = () => "a-extra";\n');

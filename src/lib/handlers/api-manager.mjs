@@ -6454,8 +6454,17 @@ export class ApiManager extends ComponentBase {
 			}
 		}
 		const own = live.____slothletInternal.proxy ?? live;
-		const standing = ownership.standingAt(apiPath);
+		let standing = ownership.standingAt(apiPath);
 		if (standing === null) return { member: own };
+		// A claim that stays only for what is beneath it is an empty namespace: nothing of the removed module stays on it.
+		if (
+			standing.node === null &&
+			standing.content === undefined &&
+			standing.call === undefined &&
+			SetMethods.has(context.removedPaths, apiPath) &&
+			!ownership.holdsSomething(ownership.getCurrentOwner(apiPath))
+		)
+			standing = { ...standing, content: {} };
 		if (this.#needsNewMember(live, apiPath, standing)) {
 			const { parts } = this.normalizeApiPath(apiPath);
 			const key = parts[parts.length - 1];
