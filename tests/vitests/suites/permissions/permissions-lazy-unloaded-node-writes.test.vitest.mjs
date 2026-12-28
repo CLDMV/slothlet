@@ -14,12 +14,10 @@
  */
 
 /**
- * @fileoverview A module's write on a member of a node that has not loaded yet is judged from the rules alone
- * (#2264): under a deny default the write is refused at the write, also when the member would turn out to be new,
- * because nobody can tell before the file loads what the module's own file brings — the refusal's hint (the error's
- * `hint`, not its message) says the node has not loaded and to await it first. An explicit allow rule still allows
- * it, the host is never refused, and with the system off or disabled nothing is refused. Once the node has loaded,
- * the write answers as it does on a loaded node.
+ * @fileoverview A module's write on a member of a node that has not loaded yet (#2264). A member the file does not
+ * have takes over nothing, so the write is the writer's own: it goes through, and reading it back is the read
+ * gate's to answer. An explicit deny on the write, a kept member's refused delete and another module's write are
+ * refused as on a loaded node; the host is never refused, and with the system off or disabled nothing is refused.
  *
  * Fixture: written at `tmp/permissions-lazy-unloaded-node-writes` by the suite, so the writer module is the suite's
  * own.
@@ -51,10 +49,7 @@ beforeAll(() => {
 	mkdirSync(WRITER, { recursive: true });
 	writeFileSync(path.join(BASE, "math", "pi.mjs"), "export const pi = 3;\n");
 	// The writer of the base module, and one mounted as its own module by `add()`, for the ownership rows.
-	writeFileSync(
-		path.join(BASE, "writer", "writer.mjs"),
-		WRITER_CODE(["writeOwn", "writeExisting", "defineExisting", "deleteExisting", "dropKept"])
-	);
+	writeFileSync(path.join(BASE, "writer", "writer.mjs"), WRITER_CODE(["writeOwn", "writeExisting", "dropKept"]));
 	writeFileSync(path.join(WRITER, "writer.mjs"), WRITER_CODE(["writeExisting"]));
 });
 
@@ -89,26 +84,6 @@ function WRITER_CODE(names) {
 			"\t}",
 			"}"
 		],
-		defineExisting: [
-			"export function defineExisting() {",
-			"\ttry {",
-			'\t\tObject.defineProperty(self.math, "pi", { value: "mod", configurable: true });',
-			"\t\treturn `done: ${self.math.pi}`;",
-			"\t} catch (error) {",
-			'\t\treturn `refused: ${error.code ?? error.name}: ${error.message}${error.hint ? ` — ${error.hint}` : ""}`;',
-			"\t}",
-			"}"
-		],
-		deleteExisting: [
-			"export function deleteExisting() {",
-			"\ttry {",
-			"\t\tdelete self.math.pi;",
-			"\t\treturn `done: ${String(self.math.pi)}`;",
-			"\t} catch (error) {",
-			'\t\treturn `refused: ${error.code ?? error.name}: ${error.message}${error.hint ? ` — ${error.hint}` : ""}`;',
-			"\t}",
-			"}"
-		],
 		dropKept: [
 			"export function dropKept() {",
 			"\ttry {",
@@ -122,10 +97,6 @@ function WRITER_CODE(names) {
 	};
 	return ['import { self } from "@cldmv/slothlet/runtime";', ...names.flatMap((name) => members[name]), ""].join("\n");
 }
-
-afterAll(() => {
-	rmSync(ROOT, { recursive: true, force: true });
-});
 
 const CONFIGS = [
 	{ runtime: "async", name: "async" },

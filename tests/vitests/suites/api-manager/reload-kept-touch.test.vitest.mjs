@@ -14,8 +14,8 @@
  */
 
 /**
- * @fileoverview A reload keeps the writes the host made on a lazy node, and the node stays unloaded: the kept write
- * replays on the node's first touch, and the touch loads the node (#1937). The rows cover each first-touch kind — a
+ * @fileoverview A reload keeps the writes the host made on a lazy node, and the node stays unloaded: the kept member
+ * sits on the node from the reset on, and the node's first touch answers it and loads the node (#1937). The rows cover each first-touch kind — a
  * read, an `in`, a listing, a write of another member, a call, an await — across eager and lazy mode, both runtimes
  * and every permission mode, and pin what the host writes after the reload and the second reload do. An eager reload
  * is unchanged: it materializes its nodes and puts the kept writes on them there.

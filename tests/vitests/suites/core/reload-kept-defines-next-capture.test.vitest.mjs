@@ -443,7 +443,7 @@ describe.each(configs)("a write through a placed member keeps it — $name", ({ 
 				expect(descriptor?.value).toBe(5);
 			});
 
-			it("a member put back to what the module has answers the file's new value after the file changes", async () => {
+			it("a member assigned back to what the module has keeps the assignment after the file changes", async () => {
 				// A folder whose only file's default export is an object shows the file's node as its member, not the
 				// file's members (docs/API-RULES.md): the put-back member lies at the inner file's node, and only the
 				// leaf's member is the node's own.
@@ -476,7 +476,7 @@ describe.each(configs)("a write through a placed member keeps it — $name", ({ 
 					writeFileSync(file, sourceTwo);
 					await api.slothlet.reload();
 					node = await nodeAt(api, memberSegments);
-					expect(node[member]).toBe(2);
+					expect(node[member]).toBe(1);
 				} finally {
 					writeFileSync(file, sourceReset);
 				}
