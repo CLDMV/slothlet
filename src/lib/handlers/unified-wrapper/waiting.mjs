@@ -1427,6 +1427,13 @@ export function WaitingLayer(Base) {
 									if (!wrapper.____slothletInternal.state.materialized) {
 										await ___awaitLoad(wrapper.___materialize());
 									}
+									// A reload took the node off the tree while it loaded: the await goes on from the node at its path (#1693).
+									if (wrapper.____slothletInternal.repointed === true) {
+										let live = wrapper.___resolveRestartTarget([], true);
+										for (let index = 0; index < propChain.length && live !== null && live !== undefined; index++)
+											live = live[propChain[index]];
+										return live;
+									}
 
 									// Walk propChain through wrapper/impl to resolve the value
 									let current = wrapper;
