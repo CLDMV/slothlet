@@ -6240,6 +6240,20 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether code wrote or deleted a member, which then stands as code left it: no record is put over it.
+	 * @param {object} wrapper - The raw wrapper holding the member.
+	 * @param {string} key - The member.
+	 * @returns {boolean} Whether it did.
+	 * @private
+	 */
+	#writtenByCode(wrapper, key) {
+		if (wrapper.___holdsRuntimeWrite(key)) return true;
+		// A noted member the node no longer has was deleted.
+		const noted = wrapper.____slothletInternal.runtimeKeys;
+		return noted != null && SetMethods.has(noted, key) && Reflect.getOwnPropertyDescriptor(wrapper, key) === undefined;
+	}
+
+	/**
 	 * Put every recorded member of a namespace on its node: each getter, setter or plain value that stands there.
 	 * @param {object} wrapper - The namespace's raw wrapper.
 	 * @param {string} apiPath - Its path.
@@ -6250,8 +6264,11 @@ export class ApiManager extends ComponentBase {
 		const keys = setFrom(concatLists(Objects.keys(wrapper), this.slothlet.handlers.ownership?.keysBelow(apiPath) ?? []));
 		for (let ofIndex = 0, ofList = setToArray(keys); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
-			if (isFrameworkReservedKey(key)) continue;
-			const member = this.#recordedMember(wrapper, `${apiPath}.${key}`, Objects.getOwnPropertyDescriptor(wrapper, key));
+			if (isFrameworkReservedKey(key) || this.#writtenByCode(wrapper, key)) continue;
+			const current = Objects.getOwnPropertyDescriptor(wrapper, key);
+			// The pass puts a record on a member the reload left there: one it did not build, or code deleted, stays off.
+			if (current === undefined || !current.configurable) continue;
+			const member = this.#recordedMember(wrapper, `${apiPath}.${key}`, current);
 			if (member !== null) frameworkWrite(wrapper, () => Objects.defineProperty(wrapper, key, member));
 		}
 	}
@@ -6620,7 +6637,7 @@ export class ApiManager extends ComponentBase {
 		);
 		for (let ofIndex = 0, ofList = setToArray(named); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
-			if (SetMethods.has(customKeys, key) || isFrameworkReservedKey(key)) continue;
+			if (SetMethods.has(customKeys, key) || isFrameworkReservedKey(key) || this.#writtenByCode(live, key)) continue;
 			const index = ArrayMethods.findIndex(layout, (member) => member[0] === key);
 			const current = index === -1 ? MapMethods.get(liveChildren, key) : layout[index][1];
 			const member = this.#recordedMember(live, `${apiPath}.${key}`, current);
