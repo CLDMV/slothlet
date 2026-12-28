@@ -70,6 +70,9 @@ export const SEQUENCES = {
 	"get: undefined then a set over an accessor": { member: "acc", defs: [{ get: "u" }, { set: "S" }] },
 	"a value over an accessor": { member: "acc", defs: [{ value: 5 }] },
 	"a writable value over an accessor": { member: "acc", defs: [{ value: 5, writable: true }] },
+	"a value not enumerable over an accessor": { member: "acc", defs: [{ value: 5, enumerable: false }] },
+	"a value not configurable over an accessor": { member: "acc", defs: [{ value: 5, configurable: false }] },
+	"a get not configurable over data": { member: "dat", defs: [{ get: "G", configurable: false }] },
 	"a get over data": { member: "dat", defs: [{ get: "G" }] },
 	"enumerable alone over an accessor": { member: "acc", defs: [{ enumerable: false }] },
 	"configurable alone over an accessor": { member: "acc", defs: [{ configurable: false }] },
@@ -93,7 +96,8 @@ export const SEQUENCES = {
 	"a freeze after a define": { member: "acc", defs: [{ set: "S" }], then: "freeze", notIn: ["a run inside a run", "a module's run inside a run"]},
 	"a seal after a define": { member: "dat", defs: [{ enumerable: false }], then: "seal", notIn: ["a run inside a run", "a module's run inside a run"]},
 	"a freeze": { member: "dat", defs: [], then: "freeze", notIn: ["a run inside a run", "a module's run inside a run"]},
-	"a seal": { member: "dat", defs: [], then: "seal", notIn: ["a run inside a run", "a module's run inside a run"]}
+	"a seal": { member: "dat", defs: [], then: "seal", notIn: ["a run inside a run", "a module's run inside a run"]},
+	"a new member, then a seal": { member: "nu", defs: [{ value: 6, enumerable: true }], then: "seal", notIn: ["a run inside a run", "a module's run inside a run"]}
 };
 
 const build = (def, log) => {
@@ -150,6 +154,9 @@ export function play(view, name) {
 		out.closing = attempt(() => (then === "freeze" ? Object.freeze(target) : Object.seal(target)) === target);
 		out.closed = then === "freeze" ? Object.isFrozen(target) : Object.isSealed(target);
 		out.after = describeMember(target, key);
+		// The order the members list in is the order plain JS keeps: a member a define added before the seal is
+		// listed where it was added, not first (#1917 review, fault G).
+		out.order = Reflect.ownKeys(target).map(String).join(",");
 		out.json = serialize(target, at);
 		out.add = attempt(() => Object.defineProperty(target, "late", { value: 1 }) === target);
 	}
@@ -176,6 +183,25 @@ const OBJ_SOURCE = [
 	'Object.defineProperty(holder, "locked", { value: 1, writable: false, enumerable: true, configurable: false });',
 	"",
 	"export default holder;"
+].join("\n");
+
+const MOB_SOURCE = [
+	'import { self } from "@cldmv/slothlet/runtime";',
+	"",
+	"/** A write the rules judge at the member's own path: answered as accepted or as the code that refused it. */",
+	"export async function write(value) {",
+	"\ttry {",
+	"\t\tself.data.obj.dat = value;",
+	'\t\treturn "accepted";',
+	"\t} catch (error) {",
+	"\t\treturn error?.code ?? error?.constructor?.name;",
+	"\t}",
+	"}",
+	"",
+	"/** A read of the member the write rules cover. */",
+	"export function read() {",
+	"\treturn self.data.obj.dat;",
+	"}"
 ].join("\n");
 
 const MOD_SOURCE = [
@@ -208,6 +234,38 @@ const MOD_SOURCE = [
 	"\tout.deleted = attempt(() => delete self.data.obj.acc);",
 	'\tout.holds = attempt(() => "acc" in self.data.obj);',
 	"\treturn out;",
+	"}",
+	"",
+	"/** A write the rules judge at the member's own path: answered as accepted or as the code that refused it. */",
+	"export async function write(value) {",
+	"\ttry {",
+	"\t\tself.data.obj.dat = value;",
+	'\t\treturn "accepted";',
+	"\t} catch (error) {",
+	"\t\treturn error?.code ?? error?.constructor?.name;",
+	"\t}",
+	"}",
+	"",
+	"/** A read of the member the write rules cover. */",
+	"export function read() {",
+	"\treturn self.data.obj.dat;",
+	"}",
+	"",
+	"/** A member the module makes, stored on the instance, then written below. */",
+	"export function made() {",
+	"\tconst made = { n: 1 };",
+	"\tself.data.obj.made = made;",
+	"\tself.data.obj.made.n = 3;",
+	"\treturn [made.n, self.data.obj.made.n].join();",
+	"}",
+	"",
+	"/** The same, with a write made back on the made object itself. */",
+	"export function madeBack() {",
+	"\tconst made = { n: 1 };",
+	"\tself.data.obj.made = made;",
+	"\tself.data.obj.made.n = 3;",
+	"\tmade.n = 4;",
+	"\treturn [made.n, self.data.obj.made.n].join();",
 	"}"
 ].join("\n");
 
@@ -232,6 +290,7 @@ beforeAll(() => {
 	mkdirSync(path.join(BASE, "data"), { recursive: true });
 	writeFileSync(path.join(BASE, "data", "obj.mjs"), OBJ_SOURCE + "\n");
 	writeFileSync(path.join(BASE, "mod.mjs"), MOD_SOURCE + "\n");
+	writeFileSync(path.join(BASE, "mob.mjs"), MOB_SOURCE + "\n");
 });
 
 afterAll(() => {
@@ -300,6 +359,26 @@ const boot = async ({ mode, runtime }, deny) => {
 	return api;
 };
 
+/**
+ * Boot the fixture with rules of the caller's own, and the modules the rules name loaded.
+ * @param {{mode: string, runtime: string}} config - The load mode and the runtime.
+ * @param {Array<object>} given - The rules.
+ * @returns {Promise<object>} The api.
+ */
+const bootRules = async ({ mode, runtime }, given) => {
+	const api = await slothlet({
+		base: BASE,
+		mode,
+		runtime,
+		silent: true,
+		permissions: { mode: "on", policy: "allow", rules: given }
+	});
+	await api.data.obj;
+	await api.mod;
+	await api.mob;
+	return api;
+};
+
 describe.each(matrix)("a define in a run is kept as the merged member > $mode / $runtime", (config) => {
 	describe.each(Object.entries(FLOWS))("%s", (_flow, open) => {
 		it.each(
@@ -354,6 +433,26 @@ describe.each(matrix)("a define in a run is kept as the merged member > $mode / 
 					(o) => Object.defineProperty(o, "acc", { configurable: false }),
 					(o) => Object.defineProperty(o, "acc", { enumerable: true })
 				]
+			},
+			"a write before the add reads after it": {
+				before: [(o) => (o.dat = 2)],
+				after: [(o) => o.dat]
+			},
+			"a define before the add reads after it": {
+				before: [(o) => Object.defineProperty(o, "nu", { value: 5, enumerable: true })],
+				after: [(o) => o.nu, (o) => "nu" in o]
+			},
+			"a delete before the add stays after it": {
+				before: [(o) => delete o.dat],
+				after: [(o) => o.dat]
+			},
+			"a key the run adds lists after the add": {
+				before: [(o) => (o.nu = 2)],
+				after: [(o) => Reflect.ownKeys(o).map(String).join()]
+			},
+			"an object member made read-only reads its member after the add": {
+				before: [(o) => Object.defineProperty(o, "child", { writable: false })],
+				after: [(o) => o.child.n]
 			}
 		};
 		const settle = (object, calls) => {
@@ -434,6 +533,122 @@ describe.each(matrix)("a define in a run is kept as the merged member > $mode / 
 			const api = await boot(config, true);
 			const answers = JSON.parse(JSON.stringify(await open(api)));
 			expect(answers).toEqual({ first: { ok: true }, second: { ok: true }, deleted: { ok: true }, holds: { ok: false } });
+			await api.shutdown();
+		});
+	});
+
+	describe("under a deny on the member's write", () => {
+		const RULES = [
+			{ caller: "mob.**", target: "data.**:write", effect: "allow" },
+			{ caller: "mod.**", target: "data.obj.dat:write", effect: "deny" }
+		];
+		it("a write the host made first holds, and the module's denied write is refused", async () => {
+			const api = await bootRules(config, RULES);
+			const answers = await api.slothlet.context.run.self({}, async (view) => {
+				view.data.obj.dat = 5;
+				return [await view.mod.write(9), await view.mod.read(), view.data.obj.dat];
+			});
+			expect(answers).toEqual(["PERMISSION_DENIED", 5, 5]);
+			await api.shutdown();
+		});
+
+		it("a write another module made first holds, and the denied write is refused", async () => {
+			const api = await bootRules(config, RULES);
+			const answers = await api.slothlet.context.run({}, async () => [
+				await api.mob.write(5),
+				await api.mod.write(9),
+				await api.mob.read()
+			]);
+			expect(answers).toEqual(["accepted", "PERMISSION_DENIED", 5]);
+			await api.shutdown();
+		});
+
+		it("a denied write with nothing written first is refused", async () => {
+			const api = await bootRules(config, RULES);
+			const answers = await api.slothlet.context.run({}, async () => [await api.mod.write(9), await api.mod.read()]);
+			expect(answers).toEqual(["PERMISSION_DENIED", 1]);
+			await api.shutdown();
+		});
+
+		it("a denied write outside a run is refused", async () => {
+			const api = await bootRules(config, RULES);
+			expect(await api.mod.write(9)).toEqual("PERMISSION_DENIED");
+			await api.shutdown();
+		});
+	});
+
+	describe("an object the run made", () => {
+		const OPENERS = {
+			"the host's view": (api) =>
+				api.slothlet.context.run.self({}, (view) => {
+					const made = { n: 1 };
+					view.data.obj.made = made;
+					view.data.obj.made.n = 3;
+					return [made.n, view.data.obj.made.n].join();
+				}),
+			"module code": (api) => api.slothlet.context.run({}, () => api.mod.made()),
+			"module code, written back": (api) => api.slothlet.context.run({}, () => api.mod.madeBack())
+		};
+		it.each(Object.entries(OPENERS))("a write below it reaches it in %s", async (_name, open) => {
+			const api = await boot(config, false);
+			const answers = await open(api);
+			expect(answers).toEqual(_name === "module code, written back" ? "4,4" : "3,3");
+			await api.shutdown();
+		});
+	});
+
+	describe("two definitions across runs", () => {
+		const attempt = (step) => {
+			try {
+				return { ok: step() };
+			} catch (error) {
+				return { threw: error?.code ?? error?.constructor?.name };
+			}
+		};
+		/**
+		 * The two-step shapes a run's merge must answer as plain JS does: each steps the first definition, the second
+		 * one, then a read (the last case's read is the write plain JS refuses).
+		 * @type {Record<string, {first: Function, second: Function, read: Function}>}
+		 */
+		const CASES = {
+			"a symbol member made writable, then read-only": {
+				first: (o) => attempt(() => Object.defineProperty(o, Symbol.for("run-define-f1"), { value: 5, writable: true }) === o),
+				second: (o) => attempt(() => Object.defineProperty(o, Symbol.for("run-define-f1"), { writable: false }) === o),
+				read: (o) => attempt(() => o[Symbol.for("run-define-f1")])
+			},
+			"a new member made not writable, then not configurable": {
+				first: (o) => attempt(() => Object.defineProperty(o, "f2", { value: 5, writable: false, enumerable: true }) === o),
+				second: (o) => attempt(() => Object.defineProperty(o, "f2", { configurable: false }) === o),
+				read: (o) => attempt(() => o.f2)
+			},
+			"data made not enumerable and fixed, then given a value": {
+				first: (o) => attempt(() => Object.defineProperty(o, "dat", { enumerable: false, configurable: false }) === o),
+				second: (o) => attempt(() => Object.defineProperty(o, "dat", { value: 5, writable: false }) === o),
+				read: (o) => attempt(() => o.dat)
+			},
+			"a member holding a function, made read-only, then a write": {
+				first: (o) => attempt(() => Object.defineProperty(o, "f4", { value: () => "F", writable: true, configurable: false }) === o),
+				second: (o) => attempt(() => Object.defineProperty(o, "f4", { writable: false }) === o),
+				read: (o) => attempt(() => (o.f4 = 9))
+			}
+		};
+		const OPENERS = {
+			"in one run": (api, steps) =>
+				api.slothlet.context.run.self({}, (view) => [steps.first(view.data.obj), steps.second(view.data.obj), steps.read(view.data.obj)]),
+			"the second in an inner run": (api, steps) =>
+				api.slothlet.context.run.self({}, (outer) => {
+					const first = steps.first(outer.data.obj);
+					return api.slothlet.context.run.self({}, (inner) => [first, steps.second(inner.data.obj), steps.read(inner.data.obj)]);
+				})
+		};
+		it.each(Object.entries(OPENERS))("%s answer as the plain object does", async (_name, open) => {
+			const api = await boot(config, false);
+			for (const steps of Object.values(CASES)) {
+				const twin = (await plainApi()).data.obj;
+				const wanted = JSON.parse(JSON.stringify([steps.first(twin), steps.second(twin), steps.read(twin)]));
+				const got = JSON.parse(JSON.stringify(await open(api, steps)));
+				expect(got).toEqual(wanted);
+			}
 			await api.shutdown();
 		});
 	});
