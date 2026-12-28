@@ -1,19 +1,20 @@
 /**
- * Whether a function is a `toString` wrapper this copy of slothlet installed: told by identity, so a function that
- * only carries the patch's marker is not one. It runs none of a module's code, and the handlers treat it as the
- * engine's own `toString`, which it stands in for.
+ * Whether a function is a `toString` wrapper this copy of slothlet installed over the language's own `toString`: told
+ * by identity. It runs none of a module's code, and the handlers treat it as the engine's own `toString`, which it
+ * stands in for. A wrapper of this copy's born over anything else (another copy's wrapper, a host's replacement) is
+ * not one: it is judged as code.
  * @param {*} fn - A function.
- * @returns {boolean} True for this copy's wrapper.
+ * @returns {boolean} True for this copy's wrapper over the language's `toString`.
  * @internal
  * @example
  * isFunctionSourcePatch(Function.prototype.toString); // true while an instance is up
  */
 export function isFunctionSourcePatch(fn: any): boolean;
 /**
- * Whether a function is a `toString` wrapper of any copy of slothlet's, by its marker. For diagnostics and tests only:
- * the marker is a registered symbol any code can put on a function, so nothing is decided from it.
+ * Whether a function is a `toString` wrapper this copy of slothlet installed, wherever it was born. For diagnostics
+ * and tests: nothing is decided from it.
  * @param {*} fn - A function.
- * @returns {boolean} True for one carrying the marker.
+ * @returns {boolean} True for this copy's wrapper.
  * @internal
  * @example
  * isFunctionSourcePatched(Function.prototype.toString); // true while an instance with the patch is up

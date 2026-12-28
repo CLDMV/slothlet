@@ -1,16 +1,16 @@
 /**
+ * The ownership source of a member module code created at runtime: the module that wrote it owns it, as a module owns
+ * what it loads, until it is deleted, its module is removed, or the api is rebuilt.
+ * @type {string}
+ */
+export const CREATED_SOURCE: string;
+/**
  * Summary result of an unregister operation.
  * @typedef {Object} UnregisterResult
  * @property {string[]} removed - API paths that were removed.
  * @property {Array<{apiPath: string, restoredTo: string, wasCurrent: boolean}>} rolledBack - Entries that were rolled back
  *   to a previous owner; `wasCurrent` says whether the removed module's value was the live one there.
  */
-/**
- * The ownership source of a member module code created at runtime: the module that wrote it owns it, as a module owns
- * what it loads, until it is deleted, its module is removed, or the api is rebuilt.
- * @type {string}
- */
-export const CREATED_SOURCE: string;
 /**
  * Tracks which modules own which API paths for hot reload and rollback
  * @class OwnershipManager
@@ -402,16 +402,33 @@ export class OwnershipManager extends ComponentBase {
      * Whether closing a node is closing api structure (#1464): the node itself is judged, or for an alias the node it stands
      * for, never the path it was reached on.
      * 1. A node whose impl is another node (see `frontedNodeOf` in `#helpers/structure-close`) is that node.
-     * 2. The node's own answer: a node that holds a value the api was handed is judged by the entries mounted after the
-     *    value was written (`entry.rank` above `handed.after`); any other node by the live entries at its own path; a path
-     *    with no entry is data, unless slothlet made the node to hold a mount.
+     * 2. The node's own answer: a node a delete or a removal took off the api is judged by what stands at its path now
+     *    (nothing standing there is data); a node that holds a value the api was handed by the entries mounted after the
+     *    value was written (`entry.rank` above `handed.after`); a node that has not loaded is structure; any other node
+     *    by the live entries at its own path, where a path with no entry is data unless slothlet made the node to hold a
+     *    mount.
      * 3. Whatever that answer is, a node with structure standing below it can't be closed. The walk reads each member by its
      *    descriptor, so no getter runs, and takes only nodes that stand at this node's path plus the key, not the ones stored there from elsewhere.
+     * A node a reader holds as it was (`readAs` gives its saved content) is judged by that content: the kind it had and
+     * the members it held.
      * @param {object} wrapper - The node's wrapper.
+     * @param {((function(object): (object|null))|null)} [readAs=null] - The saved content of a node, or null to read it as it is.
      * @returns {boolean} Whether the node is api structure.
      * @public
      */
-    public nodeIsStructure(wrapper: object): boolean;
+    public nodeIsStructure(wrapper: object, readAs?: (((arg0: object) => (object | null)) | null)): boolean;
+    /**
+     * The node's own kind, apart from what stands below it: the answer of point 2 of
+     * {@link OwnershipManager#nodeIsStructure}. A closing made now reads it, and so does what is saved of a node for a
+     * reader that holds it as it was.
+     * @param {object} wrapper - The node's wrapper.
+     * @returns {"structure"|"data"} The node's kind.
+     * @public
+     *
+     * @example
+     * ownership.ownKind(resolveWrapper(api.data.cfg)); // "data": an object default closes as plain data does
+     */
+    public ownKind(wrapper: object): "structure" | "data";
     /**
      * Set the kind of a module's entry at `apiPath` once the node it stands for has loaded (#1464): the only change an
      * entry's kind meets after it is pushed, and only for an entry that had none (a lazy node not loaded when its entry

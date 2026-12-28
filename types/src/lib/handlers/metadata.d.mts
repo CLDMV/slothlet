@@ -18,7 +18,7 @@ export const MODULE_ID_SEPARATOR: string;
  */
 export const MODULE_MANIFEST: symbol;
 export class Metadata extends ComponentBase {
-    [x: symbol]: () => Metadata;
+    [x: number]: () => Metadata;
     static slothletProperty: string;
     /**
      * Create Metadata instance
@@ -298,9 +298,13 @@ export class Metadata extends ComponentBase {
     /**
      * The API function that called the current function, as a caller object ({ path, module, metadata, version }).
      *
-     * Reads `callerWrapper` from the active context-manager store.
-     * Returns `null` when there is no caller in context (e.g. the function
-     * was invoked directly from outside the API).
+     * For the running leaf's own code this is the leaf's caller, read from the active context-manager store. For code
+     * another module defined running inside a leaf's call — a closure the leaf keeps or was handed — the function that
+     * called the current function is the leaf running it, the same caller the access checks enforce; the identity
+     * already tells the two apart the way `self()` reports the executing code, and no read beyond its own is taken.
+     * Code run by the host with no leaf running keeps the answer plain host code gets: no caller.
+     *
+     * Returns `null` when there is no caller in context (e.g. the function was invoked directly from outside the API).
      *
      * Called by the `api.slothlet.metadata.caller()` closure injected in
      * `slothlet.injectRuntimeMetadataFunctions()`.

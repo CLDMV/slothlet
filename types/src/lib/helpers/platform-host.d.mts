@@ -43,6 +43,8 @@ export let createHook: any;
 /** @type {any} */
 export let createRequire: any;
 /** @type {any} */
+export let registerHooks: any;
+/** @type {any} */
 export let vm: any;
 /** @type {any} */
 export let childProcess: any;
@@ -173,4 +175,19 @@ export function useNodeBuiltins(modules: {
  * @internal
  */
 export function useBrowserStandIns(): void;
+/**
+ * Whether a value is a generator object, judged by its prototypes alone (the browser has no brand check of one). The check
+ * is prototype-based, so it cannot tell a real generator from an object that only inherits a generator prototype: an
+ * `Object.create(generatorFunction.prototype)`, an `Object.create(asyncGeneratorFunction.prototype)` and a Proxy of a
+ * generator all read as generators, and a real generator given its own `next`, `return` or `throw` reads as not one. Steps
+ * of a generator are the engine's own, found on the intrinsic generator prototype: a value that inherits that prototype but
+ * answers `next`, `return` or `throw` from anywhere else is not taken for a generator. Reading goes by descriptors, so no
+ * getter of the value runs. A stand-in made for a value this takes wrongly steps as the raw value would (see the membrane's
+ * generator stand-in).
+ * @param {*} value - The value.
+ * @param {object[]} prototypes - The intrinsic generator and async generator prototypes.
+ * @returns {boolean} True for a value that inherits one of them and uses its steps.
+ * @internal
+ */
+export function isGeneratorLike(value: any, prototypes: object[]): boolean;
 //# sourceMappingURL=platform-host.d.mts.map
