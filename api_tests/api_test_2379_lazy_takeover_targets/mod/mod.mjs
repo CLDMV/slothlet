@@ -94,6 +94,14 @@ export const addForeignPlANu = () => {
 	self.foreign.pl.a.nu = 1;
 	return "done";
 };
+export const delForeignSelfnCfg = () => {
+	delete self.foreign.selfn.cfg;
+	return "done";
+};
+export const putForeignSelfnCfg = () => {
+	self.foreign.selfn.cfg = { written: 1 };
+	return "done";
+};
 export const repDualLabel = () => {
 	self.ns.dual.label = "replaced";
 	return "done";
