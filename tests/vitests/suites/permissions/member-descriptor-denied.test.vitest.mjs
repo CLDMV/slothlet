@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T04:22:38+00:00 (1798431758)
+ *	@Last modified time: 2026-12-28T08:11:30+00:00 (1798445490)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -284,8 +284,7 @@ describe.each(getMatrixConfigs({}))(
 			expect(allowed.lookupSet).toBe("ran");
 			// The refused module's read and assignment are refused, and the description it is given holds halves that
 			// refuse it at their call, as a member of the node's own (#1470). Before the node holds the member, its
-			// lookups still hand the class's own halves out ungated — that leak is not this PR's (next answers it the
-			// same) and is reported for filing with this round.
+			// lookups still hand the class's own halves out ungated — the class's lookups are not the node's.
 			const row = await api.user.probeMark();
 			expect(row.read).toBe("PERMISSION_DENIED");
 			expect(row.assign).toBe("PERMISSION_DENIED");

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T07:10:06+00:00 (1798441806)
+ *	@Last modified time: 2026-12-28T08:42:10+00:00 (1798447330)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -46,6 +46,11 @@ export function probeBox() {
 /** Take the halves of the accessor's own description. @param {string} [key] - The accessor's key. @returns {object} Whether a description was given, and its halves. */
 export function keepHalves(key = "total") {
 	return keepHalvesOf(self.shop, key);
+}
+
+/** Take the getter of a member of this module's own node, as this module's describe hands it out. @param {string} key - The member. @returns {function|null} The getter, or null when the member holds none. */
+export function takeOwnHalf(key) {
+	return Object.getOwnPropertyDescriptor(self.user, key)?.get ?? null;
 }
 
 /** Run a getter handed to this module. @param {function} getter - The getter. @returns {string} What it did. */
