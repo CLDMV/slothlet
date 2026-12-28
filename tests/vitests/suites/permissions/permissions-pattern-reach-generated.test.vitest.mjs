@@ -196,14 +196,14 @@ describe("a pattern's reach answers from the same parse as its matcher (#2379)",
 			["**", "a.b", true, true],
 			["a.**", "a", true, true],
 			["ns.d**", "ns.deep", true, true],
-			// `**.` — a dot after the star-star: the last segment does not end in `**`, so nothing is covered (B3).
+			// `**.` — a dot after the star-star: the last segment does not end in `**`, so nothing is covered.
 			["a.**.", "a", true, false],
 			["**.", "a.b", true, false],
 			["a.**.b", "a", true, false],
-			// An unclosed `{` is the literal it is: the reach reads it, not a may for every path (B4).
+			// An unclosed `{` is the literal it is: the reach reads it, not a may for every path.
 			["a.{b", "a", true, null],
 			["a.{b", "zzz", false, null],
-			// `{}` expands to nothing: the empty segment contributes the dot and nothing else, so the answer is no (B5).
+			// `{}` expands to nothing: the empty segment contributes the dot and nothing else, so the answer is no.
 			["a.{}", "a", false, null],
 			["ns.{}", "ns", false, null]
 		];
