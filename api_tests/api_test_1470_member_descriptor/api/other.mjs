@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T04:22:38+00:00 (1798431758)
+ *	@Last modified time: 2026-12-28T07:10:06+00:00 (1798441806)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,6 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 
+import * as kit from "../lib/probes.mjs";
 import { keepHalvesOf, probeOf, runGivenGetOf, runGivenSetOf, takeHalfThrough } from "../lib/probes.mjs";
 
 /**
@@ -95,4 +96,17 @@ export function readCp() {
 /** Run the copied member's getter as this module's own call. @param {Function} get - The getter. @returns {string} What it answered. */
 export function runCpHalf(get) {
 	return runGivenGetOf(get);
+}
+
+/** Run one of the shared probes as this module's own call (#597). @param {string} name - The probe's name. @param {...*} args - Its arguments. @returns {*} What it gave. */
+export function call(name, ...args) {
+	return kit[name](self, ...args);
+}
+
+/** Put an object holding the accessor's own description, as this module's take, onto `obj`. @returns {string} Whether it was stored. */
+export function storeViewHolder() {
+	const holder = {};
+	Object.defineProperty(holder, "cp", Object.getOwnPropertyDescriptor(self.shop, "total"));
+	self.obj.holder = holder;
+	return "stored";
 }

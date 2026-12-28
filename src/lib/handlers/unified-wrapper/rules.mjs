@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-28T07:10:06+00:00 (1798441806)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -115,7 +115,7 @@ let trustedRootOwn,
 	holdsAssignedData,
 	isDataMemberNode,
 	isBuiltinFunctionMember,
-	ADOPTED_ACCESSORS,
+	ownHalf,
 	PINNED_CODE_MEMBERS,
 	checkedStandIn,
 	behindPinnedCode,
@@ -3350,7 +3350,7 @@ export function RulesLayer(Base) {
 					isSharedValue = methods.is.sharedValue;
 					isSlothletValue = methods.is.slothletValue;
 					isTerminalData = methods.is.terminalData;
-					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
+					ownHalf = methods.nodes.ownHalf;
 					makerOf = methods.nodes.makerOf;
 					nodeAtPath = methods.node.atPath;
 					nodeInCycle = methods.node.inCycle;
@@ -3576,8 +3576,11 @@ export function RulesLayer(Base) {
 						}
 						const descriptor = Reflect.getOwnPropertyDescriptor(holder, prop);
 						if (descriptor) {
+							// The accessor is the node's own only where each half that exists is the node's own: a mixed one — a
+							// copied half beside a fresh one — has a half that is not the node's, and runs as the node's own routing
+							// runs it, as the node's module, each half deciding as it holds (#1470).
 							const adopted =
-								WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.get) || WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.set);
+								(descriptor.get === undefined || ownHalf(descriptor.get)) && (descriptor.set === undefined || ownHalf(descriptor.set));
 							return !adopted && (typeof descriptor.get === "function" || typeof descriptor.set === "function")
 								? { descriptor, receiver }
 								: null;

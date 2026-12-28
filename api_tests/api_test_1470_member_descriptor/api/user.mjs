@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T04:22:38+00:00 (1798431758)
+ *	@Last modified time: 2026-12-28T07:10:06+00:00 (1798441806)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,6 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 
+import * as kit from "../lib/probes.mjs";
 import { keepHalvesOf, probeOf, runGivenGetOf, runGivenSetOf } from "../lib/probes.mjs";
 
 /**
@@ -75,8 +76,18 @@ export function back(cb) {
 /** Read the member the host copied onto this node, as this module's read. @returns {string} What the read answered. */
 export function readOwnCp() {
 	try {
-		return String(self.cp);
+		return String(self.user.cp);
 	} catch (error) {
 		return error?.code ?? "threw";
 	}
+}
+
+/** Have `shop` define its accessor's own description back on its own object, inside this module's call. @returns {string} Whether it was taken. */
+export function adoptShopSelf() {
+	return self.shop.takeBack();
+}
+
+/** Run one of the shared probes as this module's own call (#597). @param {string} name - The probe's name. @param {...*} args - Its arguments. @returns {*} What it gave. */
+export function call(name, ...args) {
+	return kit[name](self, ...args);
 }
