@@ -7692,6 +7692,42 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				} else {
 					sinkMemo = kept;
 				}
+				// What the key holds, and for whom, decided here for every value a run stores under a key of its own or of a node
+				// (#1567, #1577, #1580), by the run that stores it and by none the change only passes through. A node of the
+				// instance, or a view of one of this run or of one above it, is a reference to it: the entry keeps the node, and the
+				// key reads as the run's view of the node at its own path (see referenceView), so a change made below it stays in the
+				// run instead of reaching the instance. Only a node counts: a framework view (of a namespace object, a prototype, a
+				// function the root holds) reads through a real that is no node, and keeping it as one would hand the real out bare,
+				// where a write made below the key reaches the instance unrecorded. It is kept as itself, whose own traps keep its
+				// changes in the run. A view of a run opened in this one, or beside it, is what the key holds as it is: it reads
+				// what that run changed, which no node holds.
+				const held =
+					op === "set"
+						? payload
+						: op === "define" && payload !== null && typeof payload === "object" && "value" in payload
+							? payload.value
+							: undefined;
+				if (delegatedRunSink === null && held !== null && (typeof held === "object" || typeof held === "function")) {
+					const stored = referenceNodeOf(held);
+					if (stored !== undefined || underOwnViews(held) === null) {
+						const passed = sinkMemo;
+						sinkMemo = (made) => {
+							const value = made.op === "define" ? made.descriptor.value : made.value;
+							if (stored === undefined)
+								return passed(
+									made.op === "define"
+										? { __proto__: null, ...made, descriptor: { __proto__: null, ...made.descriptor, value: held } }
+										: { __proto__: null, ...made, value: held }
+								);
+							// A second key of a node holds a node of its own over it, whose checks a change through the key meets (see
+							// BEHIND_KEY).
+							const behind = unwrapStoredView(unwrapSelfView(held));
+							if (value !== null && (typeof value === "object" || typeof value === "function") && unwrapSelfView(value) !== behind)
+								WeakMapMethods.set(BEHIND_KEY, value, behind);
+							return passed({ __proto__: null, ...made, node: stored });
+						};
+					}
+				}
 				return sinkMemo;
 			};
 			// A member that stands fixed (`configurable: false` — the run's, or one beneath it) takes a definition or a
@@ -7720,60 +7756,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// A run opened in this one keeps the change in its own record: the node checks it and makes none (see runWrite).
 				if (delegatedRunSink === null || nodeWrapperOf(real) === null) return apply(real);
 			}
-			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made, standsFor));
-			// A change to an array is made on the run's own copy of it, once the node has let it through.
-			if (arrayView && delegatedRunSink === null) {
-				const copy = takeArrayCopy();
-				const kept = sink;
-				sink = (made) => {
-					// A run opened in this one reads the copy as it was when it opened.
-					if (snap !== null) beforeChange(snap, copy, shallowCopy);
-					const done =
-						made.op === "set"
-							? Reflect.set(copy, prop, made.value)
-							: made.op === "define"
-								? Reflect.defineProperty(copy, prop, made.descriptor)
-								: Reflect.deleteProperty(copy, prop);
-					if (done) kept(made);
-					return done;
-				};
-			}
-			// What the key holds, and for whom, decided here for every value a run stores under a key of its own or of a node
-			// (#1567, #1577, #1580), by the run that stores it and by none the change only passes through. A node of the
-			// instance, or a view of one of this run or of one above it, is a reference to it: the entry keeps the node, and the
-			// key reads as the run's view of the node at its own path (see referenceView), so a change made below it stays in the
-			// run instead of reaching the instance. Only a node counts: a framework view (of a namespace object, a prototype, a
-			// function the root holds) reads through a real that is no node, and keeping it as one would hand the real out bare,
-			// where a write made below the key reaches the instance unrecorded. It is kept as itself, whose own traps keep its
-			// changes in the run. A view of a run opened in this one, or beside it, is what the key holds as it is: it reads
-			// what that run changed, which no node holds.
-			const held =
-				op === "set"
-					? payload
-					: op === "define" && payload !== null && typeof payload === "object" && "value" in payload
-						? payload.value
-						: undefined;
-			if (delegatedRunSink === null && held !== null && (typeof held === "object" || typeof held === "function")) {
-				const stored = referenceNodeOf(held);
-				if (stored !== undefined || underOwnViews(held) === null) {
-					const passed = sink;
-					sink = (made) => {
-						const value = made.op === "define" ? made.descriptor.value : made.value;
-						if (stored === undefined)
-							return passed(
-								made.op === "define"
-									? { __proto__: null, ...made, descriptor: { __proto__: null, ...made.descriptor, value: held } }
-									: { __proto__: null, ...made, value: held }
-							);
-						// A second key of a node holds a node of its own over it, whose checks a change through the key meets (see
-						// BEHIND_KEY).
-						const behind = unwrapStoredView(unwrapSelfView(held));
-						if (value !== null && (typeof value === "object" || typeof value === "function") && unwrapSelfView(value) !== behind)
-							WeakMapMethods.set(BEHIND_KEY, value, behind);
-						return passed({ __proto__: null, ...made, node: stored });
-					};
-				}
-			}
+			const sink = sinkOf();
 			// An outer run's view: the change goes through it, kept by this run. A change the host made on the instance already
 			// (#936) is only kept: the outer view would make it a second time, running a setter again.
 			if (instanceMade && WeakMapMethods.has(RUN_OF_VIEW, real)) {
