@@ -100,6 +100,52 @@ describe.each([["eager"], ["lazy"]])("what a path holds after a removal (%s)", (
 		await replace(SLOT, "b", "b");
 	};
 
+	describe.each(ROUTES)("removing the replacing module %s", (_route, remove) => {
+		it.each(FORMS)("gives back %s with every member, and after a full reload", async (_form, source, view, expected) => {
+			await layered(source);
+			expect(await (await hop(api, SLOT))()).toBe("b");
+
+			await remove(api, "b", SLOT);
+			expect(await view(await hop(api, SLOT))).toEqual(expected);
+
+			await api.slothlet.reload();
+			expect(await view(await hop(api, SLOT))).toEqual(expected);
+		});
+
+		it.each(FORMS)("gives back %s where the module's own member is not configurable", async (_form, source, view, expected) => {
+			await layered(source, undefined, true);
+			await remove(api, "b", SLOT);
+			expect(await view(await hop(api, SLOT))).toEqual(expected);
+		});
+
+		it("takes the replacing function's own member with it", async () => {
+			await layered('{ k: "a" }', 'export default Object.assign(() => "b", { own: 1 });\n');
+			await remove(api, "b", SLOT);
+			const slot = await hop(api, SLOT);
+			expect([typeof slot, await slot.k, slot.own]).toEqual(["object", "a", undefined]);
+		});
+
+		it("answers the same to a module reading through self", async () => {
+			write(
+				"r/read.mjs",
+				`import { self } from "@cldmv/slothlet/runtime";\nexport const read = async () => { const slot = await self.h.t.table.slot; return [typeof slot, await slot.k]; };\n`
+			);
+			await layered('{ k: "a" }');
+			await add("r", "r", "r");
+			await remove(api, "b", SLOT);
+			expect(await (await api.r).read()).toEqual(["object", "a"]);
+		});
+	});
+
+	it("leaves the replacing function when the module below it is removed first, then nothing", async () => {
+		await layered('{ k: "a" }');
+		await api.slothlet.api.remove("a");
+		expect(await (await hop(api, SLOT))()).toBe("b");
+
+		await api.slothlet.api.remove("b");
+		expect(await hop(api, SLOT)).toBeUndefined();
+	});
+
 	/** `ha/x.mjs` becomes `h` itself, so only `o` puts anything at `h.x`. */
 	const claimed = async (value) => {
 		write("ha/x.mjs", 'export default () => "a-fn";\n');

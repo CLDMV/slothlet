@@ -6402,6 +6402,12 @@ export class ApiManager extends ComponentBase {
 				if (entries[i][1] !== null) Reflect.defineProperty(made, entries[i][0], entries[i][1]);
 		}
 		repointTree(live, made);
+		// What another module's replace holds off the api under the old node is put back on the new one.
+		const { parts } = this.normalizeApiPath(apiPath);
+		const old = mapList([this.slothlet.api, this.slothlet.boundApi], (tree) => resolveWrapper(this.#memberAtPath(tree, parts)));
+		for (const shadows of mapValues(this.state.replaceShadows))
+			for (let i = 0; i < shadows.length; i++)
+				if (shadows[i].container === live || ArrayMethods.includes(old, shadows[i].container)) shadows[i].container = fresh;
 		return made;
 	}
 
@@ -6474,7 +6480,11 @@ export class ApiManager extends ComponentBase {
 			if (parent !== null && this.#takesMember(parent, key)) {
 				const member = this.#newMember(parent, key, live, apiPath, standing);
 				const fresh = resolveWrapper(member);
-				if (fresh !== null) SetMethods.add(context.restored, fresh);
+				// The new node holds the content already, so it is the node that stands; its members are laid out from the
+				// record, with or without sources. An array's members are its array's.
+				if (fresh !== null && (sources.length > 0 || !Arrays.isArray(member)))
+					await this.#restoreInto(fresh, sources, apiPath, context, { ...standing, node: fresh });
+				else if (fresh !== null) SetMethods.add(context.restored, fresh);
 				if (holder === null) this.#holdMember(parts, member);
 				return { member };
 			}
