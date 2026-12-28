@@ -1041,7 +1041,7 @@ export class ApiManager extends ComponentBase {
 			try {
 				// The value a module hands the api is data, with everything in it (#1464): the set records it with the impl it holds. A
 				// value that is a node already is an alias, judged by the node it fronts, and is handed nothing.
-				wrapper.___setImpl(value, callerModuleID, false, false, own === null ? handedNow(this.slothlet) : null);
+				wrapper.___setImpl(value, callerModuleID, false, false, false, own === null ? handedNow(this.slothlet) : null);
 			} finally {
 				wrapper.____slothletInternal.announcedByPlacement = false;
 			}
