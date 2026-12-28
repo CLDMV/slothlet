@@ -3283,13 +3283,29 @@ function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
  * Object.defineProperty(api, "acc", { configurable: false });            // an existing accessor: fixed
  */
 function refuseRootFixedAccessorDefinition(slothlet, prop, descriptor, holder) {
-	if (!slothlet.handlers?.permissionManager?.isEnabled()) return;
+	if (rootFixedAccessorRuleApplies(slothlet, prop, descriptor, holder)) refuseFixedAccessorDefinition(slothlet, "", prop, descriptor, true);
+}
+
+/**
+ * Whether the root's rule for a fixed accessor judges a definition: the permission system is on, the definition fixes
+ * the member, and the member is not one the invariants already bind.
+ * @param {object} slothlet - The instance.
+ * @param {string|symbol} prop - The member defined at the root.
+ * @param {PropertyDescriptor} descriptor - The definition.
+ * @param {object|Function} holder - What the definition lands on, holding the member as it is now.
+ * @returns {boolean} True when the rule judges it.
+ * @private
+ *
+ * @example
+ * rootFixedAccessorRuleApplies(slothlet, "acc", { get, configurable: false }, api); // true while permissions are on
+ */
+function rootFixedAccessorRuleApplies(slothlet, prop, descriptor, holder) {
+	if (!slothlet.handlers?.permissionManager?.isEnabled()) return false;
 	// A member the invariants already bind is the engine's to judge. Omitted `configurable` is `false` for a member that
 	// does not exist yet, and the held one for one that does.
 	const held = Reflect.getOwnPropertyDescriptor(holder, prop);
-	if (held !== undefined && held.configurable !== true) return;
-	const fixes = "configurable" in descriptor ? !descriptor.configurable : held === undefined;
-	refuseFixedAccessorDefinition(slothlet, "", prop, descriptor, fixes);
+	if (held !== undefined && held.configurable !== true) return false;
+	return "configurable" in descriptor ? !descriptor.configurable : held === undefined;
 }
 
 /**
@@ -3823,6 +3839,7 @@ export function RulesLayer(Base) {
 					refuseFixedObjectDefinition,
 					refuseFixedAccessorDefinition,
 					refuseRootFixedAccessorDefinition,
+					rootFixedAccessorRuleApplies,
 					withRestartForwarding,
 					forwardHandlerTo,
 					DATA_NODE_IMPLS,
