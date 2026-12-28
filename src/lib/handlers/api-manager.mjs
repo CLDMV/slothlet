@@ -340,6 +340,17 @@ function carryMember(target, source, key) {
 }
 
 /**
+ * Whether a removal of `at` takes `path`: the path itself, or one below it.
+ * @param {string} at - The removed path.
+ * @param {string} path - The path asked about.
+ * @returns {boolean} Whether it does.
+ * @private
+ */
+function pathCovers(at, path) {
+	return path === at || StringMethods.startsWith(path, `${at}.`);
+}
+
+/**
  * Manages runtime API component lifecycle (add/remove/reload).
  * @class ApiManager
  * @extends ComponentBase
@@ -2473,16 +2484,45 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether taking a member off takes what the module put at its path, the one answer a removal, a delete and a delete
+	 * queued for a node's load give. It does not where a value written over the module's member stands there, or where
+	 * a queued change made before this one has written or deleted the member or one above it: what a written value takes
+	 * off with it is only itself.
+	 * @param {object|null} holder - The wrapper the path is read below; not asked when the member's node is given.
+	 * @param {Array<string|symbol>} path - The member, as the members leading to it below the holder.
+	 * @param {object|null} node - The member's node, or null when it has none or is not loaded.
+	 * @param {Array<object>} [earlier] - The changes queued on the holder before this one.
+	 * @returns {boolean} Whether it does.
+	 * @public
+	 *
+	 * @example
+	 * apiManager.takesModulesMember(holder, ["d2", "a"], null, pending);
+	 */
+	takesModulesMember(holder, path, node, earlier = []) {
+		if (node !== null) return node.____slothletInternal.userAssigned !== true;
+		const before = ArrayMethods.some(earlier, (change) => {
+			if (change.op !== "set" && change.op !== "defineProperty" && change.op !== "deleteProperty") return false;
+			const at = concatLists(change.chain, [change.prop]);
+			return at.length <= path.length && ArrayMethods.every(at, (key, index) => key === path[index]);
+		});
+		if (before) return false;
+		const assigned = holder?.____slothletInternal.userAssignedKeys;
+		return !(assigned != null && SetMethods.has(assigned, path[0]));
+	}
+
+	/**
 	 * Retire what a removal or a delete by code took off the tree, the one place both do it: the path is recorded for the
 	 * nodes a reload left off the tree (see {@link ApiManager#tookPath}), and the node on the tree gives up the records it
 	 * filled (#1375, #1041) and is retired with the nodes under it.
 	 * @param {object|null} wrapper - The node's wrapper, or null when what was taken off is not a node.
 	 * @param {string|null} atPath - The path to record, or null to record none.
+	 * @param {boolean} [modules] - Whether the module's own member went (see {@link ApiManager#takesModulesMember}); only
+	 * then is the path recorded. Read off the node when not given.
 	 * @returns {void}
 	 * @private
 	 */
-	#retireTaken(wrapper, atPath) {
-		if (atPath !== null) this.#recordRemoval(atPath);
+	#retireTaken(wrapper, atPath, modules = this.takesModulesMember(null, [], wrapper)) {
+		if (atPath !== null && modules) this.#recordRemoval(atPath);
 		if (wrapper === null) return;
 		releaseReplacedSubtree(wrapper);
 		this.#retireNode(wrapper);
@@ -2512,7 +2552,7 @@ export class ApiManager extends ComponentBase {
 		const owner = this.slothlet.handlers.ownership?.getCurrentOwner(atPath)?.moduleID;
 		if (owner !== undefined) this.slothlet.handlers.routineManager?.pruneSubtree?.(atPath, owner);
 		// As the removal retires it, first: the members under it are still on it, so they are marked with it.
-		this.#retireTaken(wrapper, wrapper.____slothletInternal.userAssigned === true ? null : atPath);
+		this.#retireTaken(wrapper, atPath);
 		// Then what a delete has always let go of: its file references, its lazy count and the changes queued for it.
 		wrapper.___invalidate();
 		return true;
@@ -2648,9 +2688,8 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Record what the deletes among changes leaving a node's queue unmade take, where what takes them off the queue
-	 * carries their delete out all the same: a write of the member landing over it, or a reload putting another node in
-	 * the node's place.
+	 * Record what the deletes among changes leaving a node's queue take, where their delete is carried out: by its replay
+	 * at the node's load, or by a write of the member landing over it.
 	 * @param {Array<object>} changes - The changes leaving the queue.
 	 * @returns {void}
 	 * @internal
@@ -2705,17 +2744,25 @@ export class ApiManager extends ComponentBase {
 			internal.takenAsked = slothlet._removalSeq;
 			internal.takenOf = slothlet._removals;
 		}
-		if (internal.takenFirst !== undefined && internal.takenFirst <= slothlet._removalHorizon()) return true;
-		// A delete still waiting for its node to load counts too.
-		const queued = queuedTakes(slothlet);
+		return this.#isTaken(internal.takenFirst, internal.apiPath, internal.repointedSeq);
+	}
+
+	/**
+	 * Whether a path was taken after the removal numbered `since`, in what the calling code reads: by a removal made, or
+	 * by a delete still waiting for its node to load.
+	 * @param {number|undefined} first - The number of the first removal made after `since` of the path or one above it.
+	 * @param {string} apiPath - The path.
+	 * @param {number} since - The last removal not asked about.
+	 * @returns {boolean} Whether it was.
+	 * @private
+	 */
+	#isTaken(first, apiPath, since) {
+		if (first !== undefined && first <= this.slothlet._removalHorizon()) return true;
+		const queued = queuedTakes(this.slothlet);
 		if (queued.length === 0) return false;
-		const horizon = slothlet._removalHorizon();
-		const path = String(internal.apiPath ?? "");
-		return ArrayMethods.some(
-			queued,
-			(take) =>
-				take.seq > internal.repointedSeq && take.seq <= horizon && (path === take.path || StringMethods.startsWith(path, `${take.path}.`))
-		);
+		const horizon = this.slothlet._removalHorizon();
+		const path = String(apiPath ?? "");
+		return ArrayMethods.some(queued, (take) => take.seq > since && take.seq <= horizon && pathCovers(take.path, path));
 	}
 
 	/**
@@ -2784,10 +2831,7 @@ export class ApiManager extends ComponentBase {
 		if (internal.apiPath !== gone.apiPath || internal.moduleID !== gone.moduleID || internal.incarnation !== gone.incarnation) return false;
 		if (nodeAtPath(this.slothlet, internal.apiPath) !== node) return false;
 		const path = String(internal.apiPath);
-		return !ArrayMethods.some(
-			queuedTakes(this.slothlet, true),
-			(take) => path === take.path || StringMethods.startsWith(path, `${take.path}.`)
-		);
+		return !ArrayMethods.some(queuedTakes(this.slothlet, true), (take) => pathCovers(take.path, path));
 	}
 
 	/**
@@ -2801,20 +2845,7 @@ export class ApiManager extends ComponentBase {
 	 * apiManager.removedSince("plugins.tools", 0);
 	 */
 	removedSince(apiPath, since) {
-		const removals = this.slothlet._removals;
-		// The removals made, and the deletes waiting for a node to load.
-		const queued = queuedTakes(this.slothlet);
-		if (MapMethods.size(removals) === 0 && queued.length === 0) return false;
-		const horizon = this.slothlet._removalHorizon();
-		const taken = (seq) => seq > since && seq <= horizon;
-		const segments = splitText(String(apiPath ?? ""), ".");
-		for (let length = 1; length <= segments.length; length++) {
-			const prefix = ArrayMethods.join(copyList(segments, 0, length), ".");
-			const seqs = MapMethods.get(removals, prefix);
-			if (seqs !== undefined && ArrayMethods.some(seqs, taken)) return true;
-			if (ArrayMethods.some(queued, (change) => change.path === prefix && taken(change.seq))) return true;
-		}
-		return false;
+		return this.#isTaken(this.#firstRemoval(apiPath, since), apiPath, since);
 	}
 
 	/**
@@ -4081,6 +4112,11 @@ export class ApiManager extends ComponentBase {
 		// An alias removed is only the member holding it: the node it stands for is another node, left whole (#625).
 		const removesAlias = isAlias(current, finalKey, apiPath);
 
+		const removedNode =
+			removedImpl && (typeof removedImpl === "object" || typeof removedImpl === "function") ? resolveWrapper(removedImpl) : null;
+		// Asked while the holder still has the member and what it knows of it.
+		const modules = this.takesModulesMember(resolveWrapper(current), [finalKey], removedNode);
+
 		// Emit lifecycle event for removal BEFORE deletion
 		if (removedImpl && !removesAlias && this.slothlet.handlers?.lifecycle) {
 			const metadata = this.slothlet.handlers.metadata?.getSystemMetadata?.(removedImpl);
@@ -4128,9 +4164,7 @@ export class ApiManager extends ComponentBase {
 		// stays whole (#625). The removal runs for the api and for its bound root, and records the path once. A version
 		// dispatcher removed with the last version is not a wrapper.
 		if (!removesAlias) {
-			const removedNode =
-				removedImpl && (typeof removedImpl === "object" || typeof removedImpl === "function") ? resolveWrapper(removedImpl) : null;
-			this.#retireTaken(removedNode, root === this.slothlet.api ? apiPath : null);
+			this.#retireTaken(removedNode, root === this.slothlet.api ? apiPath : null, modules);
 		}
 
 		// Clean up user metadata for removed impl using root segment; an alias removed takes none with it.
