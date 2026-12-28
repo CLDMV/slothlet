@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T13:53:17-08:00 (1798408397)
+ *	@Last modified time: 2026-12-27T18:17:34-08:00 (1798424254)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,6 +28,17 @@ const web = (n) => {
 	for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (i !== j) t[`k${i}`][`o${j}`] = t[`k${j}`];
 	return t;
 };
+
+// One class instance held twice, a member beneath it leading back to it.
+class Held {
+	constructor() {
+		this.v = 1;
+		this.n = { up: this };
+	}
+}
+const held = new Held();
+const twice = { pub: "p", a: held, b: held };
+twice.k0 = { parent: twice };
 
 const two = { secret: "s", pub: "p" };
 two.k0 = { v: 0, parent: two, up: two };
@@ -51,6 +62,7 @@ export default {
 	star16: family(16),
 	star40: family(40),
 	web4: web(4),
+	twice,
 	two,
 	lst,
 	got

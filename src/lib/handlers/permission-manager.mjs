@@ -995,7 +995,7 @@ export class PermissionManager extends ComponentBase {
 
 	/** Per pair of paths to one object, where the rules can tell them apart (see `#wayRoundPlan`): rule facts, no caller. @type {Map<string, object[]>} @private */
 	#wayRoundCache = new Map();
-	/** What is left of the rules at a path ({@link PermissionManager#wayRoundState}), per path. */
+	/** What is left of the rules at a path ({@link PermissionManager#wayRoundLeft}), per path. */
 	#wayRoundStates = new Map();
 
 	/**
@@ -3181,15 +3181,14 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
-	 * What decides the reads and writes at and beneath a path a member leads back through, as one text: what is left there
-	 * of every rule that still matches there or can further down, and the module that owns the path. Two paths with equal
-	 * texts are answered alike from there on, so a way round keeps one of two such starts (see `startOf`). It is the state the
-	 * search of {@link PermissionManager#wayRoundRefuses} walks, taken at one path.
+	 * What is left at a path of every rule of {@link #wayRoundRules} that still matches there or can
+	 * further down, as one text; empty when none does. Read from the rule set alone, so kept until the rules change.
 	 *
 	 * @param {string} walked - The path.
 	 * @returns {string} The text.
+	 * @private
 	 */
-	wayRoundState(walked) {
+	#wayRoundLeft(walked) {
 		let rules = MapMethods.get(this.#wayRoundStates, walked);
 		if (rules === undefined) {
 			const left = [];
@@ -3204,6 +3203,20 @@ export class PermissionManager extends ComponentBase {
 			if (MapMethods.size(this.#wayRoundStates) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#wayRoundStates);
 			MapMethods.set(this.#wayRoundStates, walked, rules);
 		}
+		return rules;
+	}
+
+	/**
+	 * What decides the reads and writes at and beneath a path a member leads back through, as one text: what is left there
+	 * of every rule that still matches there or can further down, and the module that owns the path. Two paths with equal
+	 * texts are answered alike from there on, so a way round keeps one of two such starts (see `startOf`). It is the state the
+	 * search of {@link PermissionManager#wayRoundRefuses} walks, taken at one path.
+	 *
+	 * @param {string} walked - The path.
+	 * @returns {string} The text.
+	 */
+	wayRoundState(walked) {
+		const rules = this.#wayRoundLeft(walked);
 		// Ownership changes without the rules changing, so it is asked for each time.
 		const ownership = this.slothlet.handlers.ownership;
 		const exact = `${ownership.getCurrentOwner(walked)?.moduleID ?? ""},${this.#frontingOwner(ownership, walked) ?? ""}`;
@@ -3422,6 +3435,8 @@ export class PermissionManager extends ComponentBase {
 	 */
 	tellsWayRound(own, walked) {
 		if (!this.#enabled) return false;
+		// No rule matches at or beneath either path, so none can tell them apart: there is no plan to search for.
+		if (this.#wayRoundLeft(own) === "" && this.#wayRoundLeft(walked) === "") return false;
 		const plan = this.#wayRoundPlan(own, walked);
 		return plan.entries.length !== 0 || !plan.complete;
 	}

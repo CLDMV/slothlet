@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:58:50-08:00 (1798412330)
+ *	@Last modified time: 2026-12-27T18:17:34-08:00 (1798424254)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -117,6 +117,47 @@ export const walk = (path) => {
 		}
 	}
 	return { objects: seen.size, secrets };
+};
+
+/**
+ * Set or delete a member of the value at a path below `things`.
+ * @param {string} path - The path below `things`.
+ * @param {string} name - The member.
+ * @param {*} [value] - What to set; left out, the member is deleted.
+ * @returns {void}
+ */
+export const change = (path, name, value) => {
+	if (value === undefined) delete at(path)[name];
+	else at(path)[name] = value;
+};
+
+/** The members a plain copy and the JSON beside it leave out: those that lead back. */
+const BACK = ["parent", "up"];
+
+/**
+ * A plain copy of a value, made by reading it one member at a time, without its members that lead back or its functions.
+ * @param {*} value - The value.
+ * @returns {*} The copy.
+ */
+const copy = (value) =>
+	value === null || typeof value !== "object"
+		? value
+		: Object.fromEntries(
+				Object.keys(value)
+					.filter((key) => !BACK.includes(key) && typeof value[key] !== "function")
+					.map((key) => [key, copy(value[key])])
+			);
+
+/**
+ * The members at two paths below the value at a path below `things`, once as its JSON shows them and once as plain reads
+ * of the same value show them.
+ * @param {string} path - The path below `things`.
+ * @param {string[]} names - The two members.
+ * @returns {{json: object[], read: object[]}} What each way shows.
+ */
+export const beside = (path, names) => {
+	const parsed = JSON.parse(JSON.stringify(at(path), (key, value) => (BACK.includes(key) ? undefined : value)));
+	return { json: names.map((name) => parsed[name]), read: names.map((name) => copy(at(path)[name])) };
 };
 
 let kept;

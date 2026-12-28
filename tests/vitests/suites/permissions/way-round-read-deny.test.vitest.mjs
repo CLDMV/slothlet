@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:58:50-08:00 (1798412330)
+ *	@Last modified time: 2026-12-27T18:17:34-08:00 (1798424254)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1293,6 +1293,34 @@ describe.each(RULED_CONTEXTS)("objects whose members point back to them ($mode, 
 		it.each(["star16", "star40", "web4"])("throws the circular TypeError for the JSON of %s", async (name) => {
 			await row([PARENTS(name)], async () => {
 				expect(await api.reader.json(`fam.${name}.k0.parent`)).toBe("TypeError");
+			});
+		});
+
+		it.each([
+			["a member is set", () => api.reader.change("fam.twice.a", "v", 9), (a) => expect(a.v).toBe(9)],
+			["a member is deleted", () => api.reader.change("fam.twice.a", "v"), (a) => expect(a.v).toBe(undefined)],
+			["a member is added", () => api.reader.change("fam.twice.b.n", "z", 9), (_, b) => expect(b.n.z).toBe(9)],
+			[
+				"api.add mounts beneath one",
+				() => api.slothlet.api.add("things.fam.twice.a.ext", resolve("api_tests/api_test_2180_way_round_rules/extra")),
+				(a) => expect(a.ext).not.toBe(undefined)
+			]
+		])("shows in the JSON what a plain read shows at each of two paths to one instance, after %s", async (_, change, changed) => {
+			await row([PARENTS("twice")], async () => {
+				await change();
+				const { json, read } = await api.reader.beside("fam.twice.k0.parent", ["a", "b"]);
+				changed(...read);
+				expect(json).toEqual(read);
+			});
+		});
+
+		it("holds the way round to a rule added after a read no rule reached", async () => {
+			await row([], async () => {
+				expect(await get("star4.k0.parent.pub")).toBe("p");
+				expect(await get("star4.k0.parent.secret")).toBe("s");
+				api.slothlet.permissions.rules.add(deny("star4.k0.parent.secret:read"));
+				expect(await get("star4.k0.parent.secret")).toBe(D);
+				expect(await get("star4.secret")).toBe("s");
 			});
 		});
 
