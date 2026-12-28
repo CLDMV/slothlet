@@ -875,6 +875,7 @@ function enforceUnloadedCall(wrapper, targetPath, args) {
  * @param {{store: object|null|undefined, identity: object}|null} [by=null] - The module making the change, when the
  *   same synchronous call has resolved it already; `null` to resolve it here.
  * @param {object|null} [on=null] - The node the change is made on, when it answers for the paths around it (see `dataReadOptions`).
+ * @param {boolean} [wayRound=false] - Whether `parts` leads back to the member, whose owner its own path tells.
  * @returns {void}
  * @throws {SlothletError} `LOOSE_SET_NOT_OWNED`, `LOOSE_SET_UNATTRIBUTED`, or `PERMISSION_DENIED`, as
  *   {@link assertOwnedWrite}.
@@ -1595,7 +1596,7 @@ function enforceWayWrite(record, prop) {
 	for (let i = 0; i < record.ways.length; i++) {
 		const parts = splitText(record.ways[i].path, ".");
 		if (typeof prop === "string") listPush(parts, prop);
-		assertOwnedWriteAt(record.node, parts, null, true);
+		assertOwnedWriteAt(record.node, parts, null, null, true);
 	}
 }
 
