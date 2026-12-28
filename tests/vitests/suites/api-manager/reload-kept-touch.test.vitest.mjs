@@ -157,5 +157,57 @@ for (const { mode, runtime, permissions, name } of CONFIGS) {
 			expect(api.math.customFlag, "the kept member on the first touch").toBe("preserved");
 			expect(await api.math.add(1, 1), "the module's function answers").toBe(2);
 		});
+
+		it("a push onto a kept array member survives the reload and the load", async () => {
+			// The push mutates the kept array itself — no set records it — so the load replaying the kept write
+			// has to replay the array as it stands, push included, in both modes and runtimes.
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
+			await api.math;
+			api.math.list = ["a"];
+			await api.slothlet.api.reload(".");
+			api.math.list.push("b");
+			expect(api.math.list, "the push before the load").toEqual(["a", "b"]);
+			await api.math;
+			expect(api.math.list, "the push after the node loaded").toEqual(["a", "b"]);
+		});
+
+		it("a kept write of an object value comes back whole", async () => {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
+			await api.math;
+			const kept = { tag: "kept" };
+			api.math.held = kept;
+			await api.slothlet.api.reload(".");
+			await api.math;
+			// The api hands the member back as its wrapped view, so the answer is the value, not the reference.
+			expect(api.math.held, "the value the writer stored").toStrictEqual(kept);
+		});
+
+		it("a write made before the node has ever loaded is kept across a reload", async () => {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(PERMISSIONS[permissions] === null ? {} : { permissions: PERMISSIONS[permissions] })
+			});
+			// The node has not loaded: the host's write is held by the record the reload then keeps, and the
+			// first load answers it.
+			api.math.customFlag = "early";
+			await api.slothlet.api.reload(".");
+			await api.math;
+			expect(api.math.customFlag, "the early write after the load").toBe("early");
+		});
 	});
 }
