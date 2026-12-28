@@ -2334,6 +2334,62 @@ function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, a
 }
 
 /**
+ * Whether the reader may read something of a member of the self form: the read of the member's path, and for an
+ * object member — the member itself, as it is held, whose functions a snapshot copy carries none of — something of
+ * it. Its own members are asked what the read gate asks of them, a data member by the read of its path, an accessor
+ * also by the call of the object that holds it, an object member by its own members; a member that is a Proxy is
+ * decided by path like a module's own Proxy is, its kind left unread, so no trap of it runs for the listing. The
+ * first member that survives answers. String keys only: a symbol key reaches neither a listing nor a copy through.
+ * @param {object} wrapper - The node the member is read off (the api root's, for the self form).
+ * @param {string} path - The member's api path.
+ * @param {*} value - The member's value, as it is held.
+ * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making.
+ * @param {object|null} [access] - The read this is part of, when it was resolved already.
+ * @param {Set<*>} [seen] - The values asked on the way down, against a cycle.
+ * @returns {boolean} Whether anything of the member survives for the reader.
+ * @private
+ *
+ * @example
+ * // rules: deny reader.** → slothlet.**
+ * // the reader's listing and copy of `self` hold no `slothlet`, and a getter it may not call is
+ * // left out of both, rather than listed and copied as an empty object
+ */
+function selfFormReadable(wrapper, path, value, kept = null, access = null, seen = new Set()) {
+	if (value === null || typeof value !== "object" || SetMethods.has(seen, value)) {
+		return readGateDecision(wrapper, path, undefined, kept, access).allowed;
+	}
+	SetMethods.add(seen, value);
+	const subkeys = Objects.keys(value);
+	for (let ofIndex = 0; ofIndex < subkeys.length; ofIndex++) {
+		const subkey = subkeys[ofIndex];
+		const joined = path === "" ? subkey : `${path}.${subkey}`;
+		const descriptor = Reflect.getOwnPropertyDescriptor(value, subkey);
+		if (descriptor && !("value" in descriptor)) {
+			// An accessor the copy would run: the read of its path and the call of the object that holds it.
+			if (
+				readGateDecision(wrapper, joined, undefined, kept, access).allowed &&
+				readGateDecision(wrapper, path, undefined, kept, access, null, "call").allowed
+			)
+				return true;
+			continue;
+		}
+		const member = descriptor?.value;
+		if (member !== null && typeof member === "object") {
+			// A Proxy beneath: decided by path, its kind left unread, so no trap of it runs for the listing.
+			if (util.types.isProxy(member)) {
+				if (!readGateDecision(wrapper, path, undefined, kept, access, null, "call").allowed) continue;
+				if (readsNothingBeneath(wrapper, joined, undefined, kept, access, member, true)) continue;
+				return true;
+			}
+			if (selfFormReadable(wrapper, joined, member, kept, access, seen)) return true;
+			continue;
+		}
+		if (readGateDecision(wrapper, joined, undefined, kept, access).allowed) return true;
+	}
+	return false;
+}
+
+/**
  * Refuse a change module code makes to the api root that the same change at a node would be refused: a member
  * assigned, defined or deleted is a write at its name, and a change to the root itself (its prototype, its
  * extensibility) or under a symbol a write at the root's own path, which only who owns the whole tree may make. The
@@ -3403,6 +3459,7 @@ export function RulesLayer(Base) {
 				Base.define("read", {
 					withAccess: readWithAccess,
 					gateDecision: readGateDecision,
+					selfFormReadable,
 					codeReadAllowed,
 					gateFor: readGateFor,
 					onBehalf: readOnBehalf,
@@ -3676,18 +3733,6 @@ export function RulesLayer(Base) {
 			}
 
 			/**
-			 * Read a member of a wrapper's impl, running an accessor it holds or inherits as the module the node belongs to (see
-			 * {@link runAccessor}) rather than as whoever reads it (#597), and a module's Proxy among them likewise.
-			 * @param {object} wrapper - The node's wrapper.
-			 * @param {PropertyKey} prop - The member's key.
-			 * @param {object|function} [receiver] - The receiver the read was made on, when the language handed one that is
-			 *   not the node itself: an object that inherits from the node reading a member of it (#1278). The accessor and
-			 *   the prototypes the read reaches run with it as `this`, as plain JS runs them. Undefined, or the node's own,
-			 *   keeps the receiver the accessor's own holds.
-			 * @returns {*} The member's value.
-			 * @private
-			 */
-			/**
 			 * The node's data for a walk inside a run: the reconstruction its own serializer builds (see
 			 * `UnifiedWrapper._extractFullImpl`), read with no gate and none of the module's code run — the private
 			 * route beside `serialize` that hands the walk the data without the view over it. A member whose read would
@@ -3722,6 +3767,18 @@ export function RulesLayer(Base) {
 				return data;
 			}
 
+			/**
+			 * Read a member of a wrapper's impl, running an accessor it holds or inherits as the module the node belongs to (see
+			 * {@link runAccessor}) rather than as whoever reads it (#597), and a module's Proxy among them likewise.
+			 * @param {object} wrapper - The node's wrapper.
+			 * @param {PropertyKey} prop - The member's key.
+			 * @param {object|function} [receiver] - The receiver the read was made on, when the language handed one that is
+			 *   not the node itself: an object that inherits from the node reading a member of it (#1278). The accessor and
+			 *   the prototypes the read reaches run with it as `this`, as plain JS runs them. Undefined, or the node's own,
+			 *   keeps the receiver the accessor's own holds.
+			 * @returns {*} The member's value.
+			 * @private
+			 */
 			___readImplMember(prop, receiver, extract = false) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
