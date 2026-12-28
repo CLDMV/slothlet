@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T10:35:34-08:00 (1798396534)
+ *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -8028,7 +8028,8 @@ export class ApiManager extends ComponentBase {
 						return;
 					}
 					if (entry.op === "define") {
-						const descriptor = { __proto__: null, ...entry.descriptor };
+						// The definition as the run's code gave it, so a field it does not name is left as the tree holds it.
+						const descriptor = { __proto__: null, ...(entry.given ?? entry.descriptor) };
 						if ("value" in descriptor) descriptor.value = value = carried(descriptor.value);
 						Reflect.defineProperty(parent, key, descriptor);
 						return;

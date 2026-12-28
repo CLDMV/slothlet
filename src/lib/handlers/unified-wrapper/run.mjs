@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T13:07:10-08:00 (1798405630)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5280,6 +5280,28 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const names = typeof prop === "string" ? MapMethods.get(run.below, key) : undefined;
 			return names !== undefined && SetMethods.has(names, prop);
 		};
+		// The order the source of a closing listed its members in: a fixed one is on the shell already and a closing
+		// fills the rest after it, so the shell's own order is not the order the view listed.
+		let closingOrder = null;
+		/**
+		 * List the members a closing shell is filled from, keeping their order for the closed view.
+		 * @param {object|Function} source - What the shell is filled from.
+		 * @returns {(string|symbol)[]} Its members.
+		 */
+		const listForClosing = (source) => (closingOrder = Reflect.ownKeys(source));
+		/**
+		 * The members a closed view lists: what its shell holds, in the order the view listed them before closing.
+		 * @returns {(string|symbol)[]} The members.
+		 */
+		const closedKeys = () => {
+			if (closingOrder === null) return Reflect.ownKeys(shell);
+			const held = setFrom(Reflect.ownKeys(shell));
+			const listed = [];
+			for (let index = 0; index < closingOrder.length; index++)
+				if (SetMethods.delete(held, closingOrder[index])) listPush(listed, closingOrder[index]);
+			for (const name of setValues(held)) listPush(listed, name);
+			return listed;
+		};
 		let syncing = false;
 		/**
 		 * Give this view what the view that closed the node holds (see closedAt): its members, prototype and closing.
@@ -5289,7 +5311,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const syncShell = (other) => {
 			syncing = true;
 			try {
-				const keys = Reflect.ownKeys(other);
+				const keys = listForClosing(other);
 				const held = setFrom(keys);
 				for (let index = 0, mine = Reflect.ownKeys(shell); index < mine.length; index++)
 					if (!SetMethods.has(held, mine[index])) Reflect.deleteProperty(shell, mine[index]);
@@ -5312,7 +5334,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const mirrorNode = (node) => {
 			syncing = true;
 			try {
-				const keys = Reflect.ownKeys(node);
+				const keys = listForClosing(node);
 				const held = setFrom(keys);
 				for (let index = 0, mine = Reflect.ownKeys(shell); index < mine.length; index++)
 					if (!SetMethods.has(held, mine[index])) Reflect.deleteProperty(shell, mine[index]);
@@ -5435,7 +5457,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			syncing = true;
 			try {
 				if (arrayView) shell.length = Reflect.get(view, "length");
-				const keys = Reflect.ownKeys(view);
+				const keys = listForClosing(view);
 				for (let index = 0; index < keys.length; index++) {
 					const held = memberForShell(keys[index]);
 					if (held !== undefined) {
@@ -6616,9 +6638,26 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			 * @returns {object|undefined} The descriptor.
 			 */
 			const found = () => (before ??= { member: withOwnHalves(prop, held === undefined ? shownBefore(prop) : held) ?? undefined }).member;
+			// A definition of a root accessor is asked of the root's rule here (#2057), with the member the run shows: the
+			// root is handed a fixing definition as one that does not fix, and holds no member of the run's. One naming no
+			// `configurable` takes the member's own, as it would on an object.
+			if (
+				op === "define" &&
+				atRoot &&
+				delegatedRunSink === null &&
+				!forked() &&
+				("get" in payload || "set" in payload) &&
+				!SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)
+			) {
+				// The write rules answer first, so a caller they deny learns nothing of the member.
+				refused(prop);
+				refuseFixedAccessorDefinition(slothlet, prop, payload, view);
+				const shown = "configurable" in payload ? undefined : found();
+				if (shown !== undefined) payload = { __proto__: null, ...payload, configurable: shown.configurable === true };
+			}
 			/**
 			 * Whether a write makes the member: neither the run nor the loaded node, now or as of the run's start, holds one,
-			 * so it takes the shape a written member has and the view is not read for it.
+			 * so there is nothing to complete from and the view is not read for it.
 			 * @returns {boolean} True for a new member; false also where only a read of the view can say.
 			 */
 			const madeNew = () => {
@@ -6629,6 +6668,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const version = snapshotOf();
 				return version === null || !MapMethods.has(version.members, prop);
 			};
+			/**
+			 * The member a change completes from: none for one the change makes, else what the change finds.
+			 * @returns {object|undefined} The descriptor.
+			 */
+			const memberBefore = () => (madeNew() ? undefined : found());
 			const apply = (target) =>
 				op === "set"
 					? Reflect.set(target, prop, payload)
@@ -6753,18 +6797,19 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				return apply(real) || refused(prop);
 			}
 			// The run keeps the member whole (#2057): a definition that names only some fields is completed from the member it
-			// changes, and a write leaves the member the shape it had.
+			// changes, and a write leaves the member the shape it had. A completed definition keeps the one that was given
+			// beside it: that one is made again on a tree the run gets later, where a field it does not name stays the member's.
 			const whole = (made) => {
 				if (made.op === "define") {
 					// One that names every field of its kind completes itself, so the member is not read for it.
 					const { descriptor } = made;
 					const kind = "get" in descriptor && "set" in descriptor ? true : "value" in descriptor && "writable" in descriptor;
 					if (kind && "enumerable" in descriptor && "configurable" in descriptor) return made;
-					return { ...made, descriptor: completeDefinition(descriptor, found()) };
+					return { ...made, descriptor: completeDefinition(descriptor, memberBefore()), given: descriptor };
 				}
 				// A write through the root names its whole path: it is this member unless the name itself holds a path.
 				const here = made.parts === undefined || (made.parts.length === parts.length + 1 && made.parts[parts.length] === prop);
-				const member = made.op === "set" && here && !madeNew() ? found() : undefined;
+				const member = made.op === "set" && here ? memberBefore() : undefined;
 				return member === undefined
 					? made
 					: { __proto__: null, ...made, enumerable: member.enumerable === true, configurable: member.configurable === true };
@@ -7686,7 +7731,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							return WeakMapMethods.has(RUN_OF_VIEW, real) ? readThroughOuter(() => prop in real) : prop in real;
 						},
 						ownKeys() {
-							if (closed()) return Reflect.ownKeys(shell);
+							if (closed()) return closedKeys();
 							const node = forked() ? current() : real;
 							const copy = forked() ? undefined : arrayCopy();
 							if (copy !== undefined) {
@@ -7936,7 +7981,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// Closing the node is a write at its path, checked before the view closes.
 							if (!forked() && !nodeChange("close")) return false;
 							if (arrayView) shell.length = Reflect.get(view, "length");
-							const keys = Reflect.ownKeys(view);
+							const keys = listForClosing(view);
 							for (let index = 0; index < keys.length; index++) {
 								let described;
 								try {
