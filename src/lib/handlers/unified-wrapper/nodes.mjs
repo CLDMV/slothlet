@@ -2080,6 +2080,7 @@ export function NodesLayer(Base) {
 					followModuleObject,
 					reportsWritable,
 					originalAccessor,
+					viewNodePath,
 					MAKERS,
 					nodesShared,
 					makerOf,
