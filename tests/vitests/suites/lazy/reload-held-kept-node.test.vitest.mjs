@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T23:58:22-08:00 (1798444702)
+ *	@Last modified time: 2026-12-28T11:46:24-08:00 (1798487184)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -183,9 +183,13 @@ describe.each(["async", "live"])("a node held across a reload, lazy as eager (#1
 		expect(out[0]).toEqual(out[1]);
 	});
 
+	// A held reference follows the reload (the row above it holds that), and the removal then takes the node:
+	// "A write held by reference dies with its module, by path and by id, eager and lazy (as #1795). Do not build
+	// 'keeps answering'." (user, 2026-12-24, files/1603-round2.md) - the ruled shape #retireNode implements (#1603):
+	// every node under the removed path is retired, so the read answers undefined in both modes.
 	for (const [mode, expected] of [
 		["lazy", undefined],
-		["eager", "2"]
+		["eager", undefined]
 	]) {
 		for (const removed of ["pkg.ns.data", "pkg.ns"]) {
 			it(`${mode}: a removal right after a reload leaves no content from before the reload: ${removed}`, async () => {
