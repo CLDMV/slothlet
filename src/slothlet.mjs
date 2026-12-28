@@ -1522,7 +1522,7 @@ class Slothlet {
 					});
 					// So does what it records while a reload places its rebuild: the build before is no longer what it
 					// contributes (#2196). A removal putting content back leaves the record it reads from as it is.
-					if (data.rebuilt === true)
+					if (data.reload === true)
 						ownership.recordContribution(
 							data.moduleID,
 							data.apiPath,

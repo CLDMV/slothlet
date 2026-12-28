@@ -908,6 +908,35 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether a value can be put on a member of a holder: one not there yet, or one that keeps its place.
+	 * @param {function|object|null} holder - What holds the member.
+	 * @param {string} key - The member.
+	 * @returns {boolean} Whether it can.
+	 * @private
+	 */
+	#takesMember(holder, key) {
+		return Reflect.getOwnPropertyDescriptor(holder, key) === undefined || this.#keepsPlace(holder, key);
+	}
+
+	/**
+	 * Put a value on a member of a holder, where the member stands: it keeps its place among the holder's keys and its
+	 * attributes. A member the holder does not have yet is added as the framework places one. A reload and a removal both
+	 * place a member here.
+	 * @param {function|object} holder - What holds the member.
+	 * @param {string} key - The member.
+	 * @param {*} value - The value.
+	 * @returns {void}
+	 * @private
+	 */
+	#putMember(holder, key, value) {
+		this.#beforeRootChange(holder);
+		const added = Reflect.getOwnPropertyDescriptor(holder, key)
+			? null
+			: { __proto__: null, writable: false, enumerable: true, configurable: true };
+		frameworkWrite(holder, () => Reflect.defineProperty(holder, key, { __proto__: null, ...added, value }));
+	}
+
+	/**
 	 * Take the node at a member off the tree a reload rebuilt, and put the rebuilt value on the standing member, which keeps
 	 * its place among the holder's keys and its attributes (see {@link ApiManager#keepsPlace}). With no value the member is
 	 * deleted.
@@ -926,7 +955,7 @@ export class ApiManager extends ComponentBase {
 				if (holders[index]) frameworkWrite(holders[index], () => Reflect.deleteProperty(holders[index], key));
 		}
 		standing.___leaveTree(kept);
-		if (value !== undefined) frameworkWrite(holders[0], () => Reflect.defineProperty(holders[0], key, { __proto__: null, value }));
+		if (value !== undefined) this.#putMember(holders[0], key, value);
 	}
 
 	/**
@@ -4006,7 +4035,7 @@ export class ApiManager extends ComponentBase {
 			if (standing !== null && standing.content !== undefined && this.#formOf(standing.content) !== "plain") {
 				const node = resolveWrapper(value);
 				const holder = resolveWrapper(parent);
-				if (node !== null && holder !== null && this.#needsNewMember(node, path, standing))
+				if (node !== null && holder !== null && this.#takesMember(holder, key) && this.#needsNewMember(node, path, standing))
 					this.#holdMember(copyList(parts, 0, i + 1), this.#newMember(holder, key, node, path, standing));
 				break;
 			}
@@ -6415,7 +6444,8 @@ export class ApiManager extends ComponentBase {
 			const key = parts[parts.length - 1];
 			const parent = holder ?? resolveWrapper(this.#memberAtPath(this.slothlet.api, copyList(parts, 0, -1)));
 			// A member at the top of the api has no node holding it, and keeps the one it has.
-			if (parent !== null) {
+			// A member nothing can be put on keeps its node, which takes the content below.
+			if (parent !== null && this.#takesMember(parent, key)) {
 				const member = this.#newMember(parent, key, live, apiPath, standing);
 				const fresh = resolveWrapper(member);
 				if (fresh !== null) SetMethods.add(context.restored, fresh);
@@ -6442,11 +6472,7 @@ export class ApiManager extends ComponentBase {
 		const key = parts[parts.length - 1];
 		for (let i = 0, trees = [this.slothlet.api, this.slothlet.boundApi]; i < trees.length; i++) {
 			const holder = resolveWrapper(this.#memberAtPath(trees[i], copyList(parts, 0, -1)));
-			if (holder === null) continue;
-			this.#beforeRootChange(holder);
-			frameworkWrite(holder, () =>
-				Objects.defineProperty(holder, key, { __proto__: null, value: member, writable: false, enumerable: true, configurable: true })
-			);
+			if (holder !== null) this.#putMember(holder, key, member);
 		}
 	}
 
