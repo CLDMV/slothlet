@@ -961,3 +961,51 @@ describe.each(["eager", "lazy"])("a reference kept to what was taken off the api
 		expect(Object.isExtensible(kept)).toBe(true);
 	});
 });
+
+describe.each(["eager", "lazy"])("a reload of a module keeps which values the api was handed (%s)", (mode) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+	});
+
+	const RELOADS = { "by id": "gone-id", "by path": "gone" };
+	const WRITES = {
+		"a member of one of its files": {
+			write: (host, fn) => (host.gone.one.first = fn),
+			read: (host) => host.gone.one.first
+		},
+		"a key added to its folder": { write: (host, fn) => (host.gone.extra = fn), read: (host) => host.gone.extra },
+		"a key added to the root": { write: (host, fn) => (host.extra = fn), read: (host) => host.extra }
+	};
+	const CASES = Object.keys(RELOADS).flatMap((how) => Object.keys(WRITES).map((where) => [how, where]));
+
+	const mounted = async () => {
+		api = await slothlet({ base: BASE, mode, silent: true });
+		await api.slothlet.api.add("gone", resolve(BASE, "ns"), { id: "gone-id" });
+		await reach(api, "gone.sub.two");
+		await reach(api, "gone.one");
+	};
+
+	it.each(CASES)("after a reload %s, a function written as %s still closes", async (how, where) => {
+		await mounted();
+		WRITES[where].write(api, () => "host");
+		await api.slothlet.api.reload(RELOADS[how]);
+		const written = WRITES[where].read(api);
+		expect(await written()).toBe("host");
+		Object.freeze(written);
+		expect(Object.isFrozen(written)).toBe(true);
+	});
+
+	it.each(Object.keys(RELOADS))("after a reload %s, a module's own functions and folders are still refused", async (how) => {
+		await mounted();
+		await api.slothlet.api.reload(RELOADS[how]);
+		await reach(api, "gone.sub.two");
+		await reach(api, "gone.one");
+		for (const node of [api.gone, api.gone.sub, api.gone.sub.two, api.gone.sub.two.third, api.gone.one.first]) {
+			expect(() => Object.freeze(node)).toThrow(REFUSED);
+			expect(Object.isExtensible(node)).toBe(true);
+		}
+	});
+});
