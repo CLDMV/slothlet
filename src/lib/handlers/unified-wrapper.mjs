@@ -1489,7 +1489,7 @@ class UnifiedWrapper extends TrapsLayer(
 			// `{ value }` for a node built from a file whose module value is `null` or `undefined` (#792): a read of
 			// the node answers that value (see holdsNullish). initialImpl alone cannot say which it was.
 			nullishDefault = null,
-			// Whether the set building this wrapper creates the member it places (#1741): carried on the construction
+			// Whether the set building this wrapper creates the member it places (#1736): carried on the construction
 			// event, so the ownership subscriber registers nothing beside the set path's own created record — one
 			// write, one record. The event itself still fires, and still announces the member.
 			recordsCreation = false
@@ -1693,7 +1693,7 @@ class UnifiedWrapper extends TrapsLayer(
 				filePath,
 				// Whether the set building this wrapper creates the member it places: the set path records that one
 				// creation itself, so the ownership subscriber registers nothing beside it — one write, one record
-				// (#1741). The event still fires and still announces the member.
+				// (#1736). The event still fires and still announces the member.
 				recordsCreation,
 				exportPath: internal.exportPath,
 				memberExportPaths: internal.memberExportPaths,

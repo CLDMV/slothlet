@@ -44,7 +44,7 @@ export const label = () => "a-label";
 
 /**
  * A nested member of the first module's data, for rows that keep a created member of the second module's beneath
- * it while the removal of the first module prunes its own members at each level (#1741).
+ * it while the removal of the first module prunes its own members at each level (#1736).
  * @type {{side: string, b: {side: string, c: {side: string}}}}
  */
 export const a = { side: "a1", b: { side: "a2", c: { side: "a3" } } };

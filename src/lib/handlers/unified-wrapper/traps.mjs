@@ -4912,7 +4912,7 @@ export function TrapsLayer(Base) {
 							if (runModuleObject !== null && !hasOwn(runModuleObject, prop) && !Reflect.isExtensible(runModuleObject)) return false;
 							// A set that creates the member (no own member stands at the key) is one the run's replay records
 							// the creation for; the wrap is told so its construction event registers nothing beside it — one
-							// write, one record (#1741). Cleared with the wrap, like placeAs clears its own.
+							// write, one record (#1736). Cleared with the wrap, like placeAs clears its own.
 							const createsMember = ownAccessor === undefined;
 							const priorCreates = wrapper.____slothletInternal.createsMember === true;
 							if (createsMember) wrapper.____slothletInternal.createsMember = true;
@@ -5351,7 +5351,7 @@ export function TrapsLayer(Base) {
 						if (removed && hasOwn(wrapper, prop)) {
 							// An accessor is removed as the member alone: what its getter answers is another member's
 							// node, never read into a child here, so the read below runs for nothing an accessor holds
-							// and its answer is never invalidated with the member (#1741).
+							// and its answer is never invalidated with the member (#1736).
 							const held = Objects.getOwnPropertyDescriptor(wrapper, prop);
 							const childWrapper = held !== undefined && (held.get !== undefined || held.set !== undefined) ? undefined : wrapper[prop];
 							const childWrapperRaw = childWrapper === undefined ? null : resolveWrapper(childWrapper);
@@ -5417,7 +5417,7 @@ export function TrapsLayer(Base) {
 					// by the accessor's own gate. It is resolved before anything is removed, so a refused delete leaves
 					// the member in place (#1391). What the getter answers is another member's node, never a child of
 					// this one: the removal of the member alone leaves it whole, so an accessor's read is never
-					// invalidated with the member (#1741).
+					// invalidated with the member (#1736).
 					const isOwnMember = !isInternal && hasOwn(wrapper, prop);
 					const childWrapper = isOwnMember ? wrapper[prop] : undefined;
 					const accessorMember =
