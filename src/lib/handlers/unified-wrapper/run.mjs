@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-27T13:07:10-08:00 (1798405630)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -7143,6 +7143,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		};
 
 		/**
+		 * The value a member has through the view now: read on the run's own tree once it has one, since what the run
+		 * recorded before is not kept up from then on, else as {@link readMember} reads it.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {*} The value.
+		 */
+		const readNow = (prop) => {
+			if (!forked()) return readMember(prop, view);
+			const node = current();
+			return node === null || node === undefined ? undefined : forkedHandOut(prop, Reflect.get(node, prop, node));
+		};
+
+		/**
 		 * The run's view of an object `new` made through the view: the object is a real instance of the class, with the
 		 * class's own prototype, so `instanceof` holds for it everywhere and `Object.getPrototypeOf` reports that
 		 * prototype. A member it does not hold itself is read from the run's view of the class's prototype, so it reads
@@ -7524,7 +7536,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									// the view's read of it, and what it answers is handed out as the reader's read of it is
 									// (#1192) — the shell's own accessor would run for whoever read it, ungated.
 									const gate = nodeWrapperOf(real);
-									if (gate) enforceRead(gate, prop, undefined);
+									// In a run opened in another the view reads through the outer run's view: the rule is the node's behind it.
+									const reads = nodeWrapperOf(instanceNodeOf(real));
+									if (reads) enforceRead(reads, prop, undefined);
 									return handOut(prop, getterCopy(prop, runGetter(gate, held.get, receiver)), local);
 								}
 								return Reflect.get(shell, prop, receiver);
@@ -7687,7 +7701,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									prop,
 									"value" in full && !forked()
 										? { __proto__: null, ...full, value: "value" in descriptor ? descriptor.value : readMember(prop, view) }
-										: full
+										: forked() && "value" in full && !("value" in descriptor)
+											? { __proto__: null, ...full, value: readNow(prop) }
+											: full
 								);
 							return made;
 						},

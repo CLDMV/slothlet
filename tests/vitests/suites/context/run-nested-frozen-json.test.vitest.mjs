@@ -15,9 +15,10 @@
 
 /**
  * @fileoverview `JSON.stringify` of an object a run closed reads its accessors, in a run and in a run opened in one, as
- * on a plain object taken through the same steps.
+ * on a plain object taken through the same steps. A module denied the read of an accessor is refused it.
  *
- * Fixture (written at run time): `api/data/obj.mjs` exports an object with a data member and an accessor.
+ * Fixture (written at run time): `api/data/obj.mjs` exports an object with a data member and an accessor, and `api/mod.mjs`
+ * reads them as module code.
  */
 import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -33,6 +34,13 @@ beforeAll(() => {
 	writeFileSync(
 		path.join(BASE, "data", "obj.mjs"),
 		"let stored = 1;\nexport default { dat: 1, get acc() { return stored; }, set acc(value) { stored = value; } };\n"
+	);
+	writeFileSync(
+		path.join(BASE, "mod.mjs"),
+		`import { self } from "@cldmv/slothlet/runtime";
+export const read = () => self.data.obj.acc;
+export const json = () => JSON.stringify(self.data.obj);
+`
 	);
 });
 
@@ -95,3 +103,44 @@ describe.each(CONFIGS)("$mode/$runtime / permissions $guarded: JSON of an object
 		});
 	});
 });
+
+describe.each(CONFIGS.filter((config) => config.guarded))(
+	"$mode/$runtime: a module denied an accessor of an object a run closed",
+	(config) => {
+		const WAYS = [
+			["the run that closed it", (api, close, body) => api.slothlet.context.run.self({}, (view) => (close(view), body()))],
+			[
+				"a run opened in the one that closed it",
+				(api, close, body) => api.slothlet.context.run.self({}, (view) => (close(view), api.slothlet.context.run.self({}, body)))
+			]
+		];
+		describe.each(WAYS)("in %s", (_way, open) => {
+			it.each(STEPS)("is refused the read after %s", async (_name, steps) => {
+				const api = await slothlet({
+					base: BASE,
+					mode: config.mode,
+					runtime: config.runtime,
+					silent: true,
+					permissions: { mode: "on", policy: "allow", rules: [{ caller: "mod.**", target: "data.obj.acc:read", effect: "deny" }] }
+				});
+				await api.data.obj;
+				await api.mod;
+				const answered = (read) => {
+					try {
+						return read();
+					} catch (error) {
+						return error.code ?? error.constructor.name;
+					}
+				};
+				const seen = await open(
+					api,
+					(view) => steps(view.data.obj),
+					() => [answered(() => api.mod.read()), answered(() => api.mod.json())]
+				);
+				// The closed view serializes by reading each member, so a denied one refuses the whole JSON.
+				expect(seen).toEqual(["PERMISSION_DENIED", "PERMISSION_DENIED"]);
+				await api.slothlet.shutdown();
+			});
+		});
+	}
+);
