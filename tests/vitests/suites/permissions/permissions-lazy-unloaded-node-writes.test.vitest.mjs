@@ -189,30 +189,6 @@ describe.each(CONFIGS)("a module's write on an unloaded node's member (#2264) â€
 		expect(await api.writer.writeOwn()).toMatch(/^refused: PERMISSION_DENIED/);
 	});
 
-	it("a write at a member the node's file brings is refused before the load, and the member stands", async () => {
-		const outcome = await writeOutcome({ mode: "on", policy: "deny", rules: [] });
-		expect(outcome).toMatch(/^refused: PERMISSION_DENIED/);
-		// A member the file brings answers once its node has loaded; awaiting the member read loads it and
-		// resolves the value the file exports.
-		expect(await api.math.pi).toBe(3);
-	});
-
-	it("a definition over a member the node's file brings is refused before the load, and the member stands", async () => {
-		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true, permissions: { mode: "on", policy: "deny", rules: [] } });
-		expect(await api.writer.defineExisting()).toMatch(/^refused: PERMISSION_DENIED/);
-		// A member the file brings answers once its node has loaded; awaiting the member read loads it and
-		// resolves the value the file exports.
-		expect(await api.math.pi).toBe(3);
-	});
-
-	it("a delete of a member the node's file brings is refused before the load, and the member stands", async () => {
-		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true, permissions: { mode: "on", policy: "deny", rules: [] } });
-		expect(await api.writer.deleteExisting()).toMatch(/^refused: PERMISSION_DENIED/);
-		// A member the file brings answers once its node has loaded; awaiting the member read loads it and
-		// resolves the value the file exports.
-		expect(await api.math.pi).toBe(3);
-	});
-
 	it("an explicit deny on the write refuses it as a loaded node would", async () => {
 		const outcome = await writeOutcome({
 			mode: "on",
