@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T04:21:54-08:00 (1797942114)
+ *	@Last modified time: 2026-12-27T21:02:08-08:00 (1798434128)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -439,7 +439,7 @@ describe.each(CONFIGS)("a reload keeps, replaces or drops each member against th
 		const rootDir = makeTestTmpDirSync("reload-eager-member-diff-root-frozen");
 		try {
 			writeFileSync(path.join(rootDir, "m.mjs"), "export const v = 1;\n");
-			api = await slothlet({ base: rootDir, mode, runtime, silent: true });
+			api = await slothlet({ base: rootDir, mode, runtime, silent: true, api: { mutations: { freeze: true } } });
 			const held = await api.m;
 			Object.freeze(held);
 			writeFileSync(path.join(rootDir, "m.mjs"), "export const v = 2;\n");
@@ -980,7 +980,13 @@ describe.each(["eager", "lazy"])("a reload puts the rebuilt value where the old 
 	 * @returns {Promise<object>} The api.
 	 */
 	async function load(at) {
-		const api = await slothlet({ base: path.join(root, "base"), mode, runtime: "async", silent: true });
+		const api = await slothlet({
+			base: path.join(root, "base"),
+			mode,
+			runtime: "async",
+			silent: true,
+			api: { mutations: { freeze: true } }
+		});
 		open.push(api);
 		if (at !== null) {
 			await api.slothlet.api.add(`${at}b`, path.join(root, "B"), { id: "B" });
