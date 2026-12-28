@@ -473,6 +473,19 @@ function runtime_patternReaches(pattern, target, beneath = false) {
 }
 
 /**
+ * Whether a pattern could match a path ending in one of the names: false only when it ends in a plain name that is none
+ * of them.
+ * @param {string} pattern - The pattern.
+ * @param {Set<string>} names - The names.
+ * @returns {boolean} Whether it could.
+ * @private
+ */
+function runtime_endsInOneOf(pattern, names) {
+	const last = StringMethods.slice(pattern, StringMethods.lastIndexOf(pattern, ".") + 1);
+	return StringMethods.includes(pattern, "!") || RegExpMethods.exec(/^[\w$-]+$/, last) === null || SetMethods.has(names, last);
+}
+
+/**
  * Whether a write pattern matches the path `target` and every path beneath it (#667): one of its alternatives ends in
  * `.**` (or is `**`), and what comes before matches the path or a path above it. It answers yes only when sure.
  * @param {string} pattern - The write pattern, without `:write`.
@@ -2949,28 +2962,31 @@ export class PermissionManager extends ComponentBase {
 	 *
 	 * @param {string} callerPath - Api path of the module reading.
 	 * @param {string} targetPath - Api path of the subtree's root (`""` for the api root).
+	 * @param {Set<string>|null} [names=null] - The names of every key beneath the path, when they are known: a rule ending in
+	 *   another plain name can't match there.
 	 * @returns {boolean} True when some read could be refused; false while the system is off.
 	 * @example
 	 * pm.readMayRefuseBeneath("reader.at", "zz"); // true under { caller: "reader.**", target: "zz.tag", effect: "deny" }
 	 */
-	readMayRefuseBeneath(callerPath, targetPath) {
+	readMayRefuseBeneath(callerPath, targetPath, names = null) {
 		if (!this.#enabled) return false;
 		if (this.#defaultPolicy !== "allow") return true;
 		const cacheKey = `${callerPath}\u0000${targetPath}`;
 		const cached = MapMethods.get(this.#readSubtreeCache, cacheKey);
-		if (cached !== undefined) return cached;
+		if (cached === false || (cached === true && names === null)) return cached;
 		const target = filterList(splitText(targetPath, "."), Boolean);
 		let refuses = false;
 		for (const entry of mapValues(this.#callRules)) {
 			if (entry.hookType != null || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
 			if (entry.effect !== "deny" && entry.condition == null && entry.requires == null) continue;
 			if (!this.#getCompiledPattern(entry.caller)(callerPath)) continue;
+			if (names !== null && !runtime_endsInOneOf(entry.pathPattern, names)) continue;
 			if (runtime_patternReaches(entry.pathPattern, target)) {
 				refuses = true;
 				break;
 			}
 		}
-		MapMethods.set(this.#readSubtreeCache, cacheKey, refuses);
+		if (names === null) MapMethods.set(this.#readSubtreeCache, cacheKey, refuses);
 		return refuses;
 	}
 
