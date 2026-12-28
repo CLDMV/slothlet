@@ -6900,10 +6900,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return false;
 		};
 		/**
-		 * Hold a member the run fixed (`configurable: false`) on the shell, which the proxy's invariants are checked against.
+		 * The member the shell holds fixed read-only.
 		 * @param {string|symbol} prop - The member.
-		 * @param {object} full - Its complete descriptor, a value in it as the view hands it out.
-		 * @returns {void}
+		 * @returns {PropertyDescriptor|undefined} Its descriptor, or undefined when the shell holds it otherwise or not at all.
 		 */
 		const pinnedOnShell = (prop) => {
 			const held = Reflect.getOwnPropertyDescriptor(shell, prop);
@@ -6926,6 +6925,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			return { __proto__: null, ...shape, value };
 		};
+		/**
+		 * Hold a member the run fixed (`configurable: false`) on the shell, which the proxy's invariants are checked against.
+		 * @param {string|symbol} prop - The member.
+		 * @param {object} full - Its complete descriptor, a value in it as the view hands it out.
+		 * @returns {void}
+		 */
 		const fixOnShell = (prop, full) => {
 			const { enumerable } = full;
 			Reflect.defineProperty(
@@ -7462,20 +7467,25 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					? Reflect.getOwnPropertyDescriptor(real, prop)
 					: undefined;
 			const nodeFixes = onNode !== undefined && !onNode.configurable;
+			// Where the node is handed a definition without what fixes the member, what the run's record would leave fixed is asked
+			// of the rule the instance asks, with the definition as written and the member as the run holds it (#2057, #2149).
+			// Answered here, asked once the node's checks have let the write through.
+			const fixingRule = () => {
+				if (!("value" in payload) || node === null || node === undefined) return () => {};
+				const written = completeDefinition({ __proto__: null, ...payload, value: unwrapSelfView(payload.value) }, found());
+				return atInstanceRoot
+					? () => refuseFixingDefinition(slothlet, null, shell, prop, written, shell)
+					: () => refuseFixingDefinition(slothlet, node, node, prop, written);
+			};
 			// A definition that fixes the member is checked by the node, at the root of the run's tree as at its nodes (#2057).
 			if (op === "define" && payload.configurable === false && !nodeFixes) {
-				// The node is handed the definition without its fixing, so what it would leave fixed is asked of the node's rule here,
-				// with the member as the run holds it, once the node's checks have let the write through.
-				const fixing =
-					"value" in payload && typeof node?.___definitionFixes === "function"
-						? completeDefinition({ __proto__: null, ...payload, value: unwrapSelfView(payload.value) }, found())
-						: null;
+				const askFixing = fixingRule();
 				return runWrite(
 					node,
 					prop,
 					(made) => {
 						if (made.op !== "define") return sink(made);
-						if (fixing !== null) refuseFixingDefinition(node, node, prop, fixing);
+						askFixing();
 						return sink({ ...made, descriptor: { __proto__: null, ...made.descriptor, configurable: false } });
 					},
 					() => Reflect.defineProperty(real, prop, { __proto__: null, ...payload, configurable: true })

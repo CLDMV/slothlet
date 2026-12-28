@@ -119,7 +119,8 @@ let trustedRootOwn,
 	assertRootChange,
 	assertOwnedWriteAt,
 	enforcePermission,
-	refuseFixedObjectDefinition,
+	refuseFixingDefinition,
+	rootDefinitionShape,
 	refuseFixedAccessorDefinition,
 	inspectLabel,
 	inspectSafe,
@@ -1305,15 +1306,8 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		// A fixed member takes no definition that would change it, as on a plain object: answered before the rule below,
 		// which judges only a definition the member could take (#1737).
 		if (refusedByFixedMember(fixedCurrent, descriptor)) return false;
-		const current = Reflect.getOwnPropertyDescriptor(api, prop);
-		// A member the target holds fixed (the root function's own `prototype`) stays fixed whatever the api object says.
-		const configurable =
-			Reflect.getOwnPropertyDescriptor(target, prop)?.configurable !== false &&
-			("configurable" in descriptor ? descriptor.configurable : (current?.configurable ?? false));
-		const writable = "writable" in descriptor ? descriptor.writable : current && "value" in current ? current.writable : false;
-		// The value a fixed member already holds, named again, fixes nothing new: judged as a definition naming none.
-		const unchanged = fixedCurrent !== undefined && "value" in fixedCurrent && Objects.is(fixedCurrent.value, value);
-		if (!configurable && !writable && !unchanged) refuseFixedObjectDefinition(slothlet, "", prop, value);
+		const { configurable, writable } = rootDefinitionShape(api, target, prop, descriptor);
+		refuseFixingDefinition(slothlet, null, target, prop, descriptor, api);
 		// A node's proxy a definition hands in that was made for this very path is the member's own node: held as
 		// it is. A node's proxy of another path is held as a node fronting it (#1394).
 		const arriving = resolveWrapper(value);
@@ -2317,7 +2311,8 @@ export function RootLayer(Base) {
 					enforceRead = methods.rules.enforceRead;
 					memberHoldsCode = methods.rules.memberHoldsCode;
 					pinnedCodeMember = methods.rules.pinnedCodeMember;
-					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
+					refuseFixingDefinition = methods.rules.refuseFixingDefinition;
+					rootDefinitionShape = methods.rules.rootDefinitionShape;
 					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
 					takeRunWrite = methods.run.takeRunWrite;
 					pendingRunWriteRecord = methods.run.pendingRunWriteRecord;

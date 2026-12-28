@@ -2815,20 +2815,52 @@ function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 }
 
 /**
- * Refuse a definition of a node's member that fixes it read-only holding an object or function in one step (see
- * {@link refuseFixedObjectDefinition}). The one decision for a definition made on a node and for one a run keeps of it.
- * The framework's own writes are never refused.
- * @param {UnifiedWrapper} wrapper - The node.
- * @param {object} target - What holds the node's fixed members (its proxy target, or the node itself).
+ * What a definition leaves a member of the api root as: what it names, else what the root holds, else the language's
+ * `false`. A member the root's target holds fixed (the root function's own `prototype`) stays fixed whatever the api
+ * object says.
+ * @param {object} holder - What holds the root's members as they are now.
+ * @param {object|Function} target - The root proxy's target.
  * @param {string|symbol} prop - The member.
  * @param {PropertyDescriptor} descriptor - The definition.
+ * @returns {{configurable: boolean, writable: boolean}} The attributes once applied.
+ * @private
+ */
+function rootDefinitionShape(holder, target, prop, descriptor) {
+	const current = Reflect.getOwnPropertyDescriptor(holder, prop);
+	const configurable =
+		Reflect.getOwnPropertyDescriptor(target, prop)?.configurable !== false &&
+		("configurable" in descriptor ? descriptor.configurable : (current?.configurable ?? false));
+	const writable = "writable" in descriptor ? descriptor.writable : current && "value" in current ? current.writable : false;
+	return { __proto__: null, configurable, writable };
+}
+
+/**
+ * Refuse a definition that fixes a member read-only holding an object or function in one step (see
+ * {@link refuseFixedObjectDefinition}). The one decision for a member of a node and of the api root, for a definition
+ * made on it and for one a run keeps of it. The framework's own writes are never refused.
+ * @param {object} slothlet - The instance.
+ * @param {UnifiedWrapper|null} wrapper - The node; null for the api root.
+ * @param {object|Function} target - What holds the node's fixed members (its proxy target, or the node itself), or the
+ *   root proxy's target.
+ * @param {string|symbol} prop - The member.
+ * @param {PropertyDescriptor} descriptor - The definition.
+ * @param {object} [holder] - For the api root, what holds its members as they are now.
  * @returns {void}
  * @throws {SlothletTypeError} `PERMISSION_MEMBER_FIXED_OBJECT` (a `TypeError`) when the definition is refused.
  * @private
  */
-function refuseFixingDefinition(wrapper, target, prop, descriptor) {
-	if ("value" in descriptor && !MapMethods.has(FRAMEWORK_WRITES, wrapper) && wrapper.___definitionFixes(target, prop, descriptor))
-		refuseFixedObjectDefinition(wrapper.____slothlet, wrapper.____slothletInternal.apiPath, prop, descriptor.value);
+function refuseFixingDefinition(slothlet, wrapper, target, prop, descriptor, holder) {
+	if (!("value" in descriptor)) return;
+	if (wrapper !== null) {
+		if (MapMethods.has(FRAMEWORK_WRITES, wrapper) || !wrapper.___definitionFixes(target, prop, descriptor)) return;
+	} else {
+		const { configurable, writable } = rootDefinitionShape(holder, target, prop, descriptor);
+		if (configurable || writable) return;
+		// The value a fixed member already holds, named again, fixes nothing new.
+		const held = Reflect.getOwnPropertyDescriptor(holder, prop);
+		if (held !== undefined && !held.configurable && "value" in held && Objects.is(held.value, descriptor.value)) return;
+	}
+	refuseFixedObjectDefinition(slothlet, wrapper === null ? "" : wrapper.____slothletInternal.apiPath, prop, descriptor.value);
 }
 
 /**
@@ -3341,8 +3373,8 @@ export function RulesLayer(Base) {
 					bindCapturedIdentity,
 					canDefine,
 					shellValue,
-					refuseFixedObjectDefinition,
 					refuseFixingDefinition,
+					rootDefinitionShape,
 					refuseFixedAccessorDefinition,
 					withRestartForwarding,
 					forwardHandlerTo,

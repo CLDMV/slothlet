@@ -1054,7 +1054,7 @@ describe.each(DENY_CONFIGS)(
 );
 
 describe.each(DENY_CONFIGS)(
-	"a definition a run opened in another makes keeps next's answer for its own member alone — $mode / $runtime / $attribution attribution",
+	"a definition a run opened in another makes leaves another instance's accessor whole — $mode / $runtime / $attribution attribution",
 	({ mode, runtime, attribution }) => {
 		let api;
 		let other;
@@ -1254,3 +1254,116 @@ describe.each(DENY_CONFIGS)(
 		});
 	}
 );
+
+describe.each(configs)("a run fixing a member of the api root answers as the same call outside a run — $name", (config) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+	});
+
+	// With the permission system on, a member fixed in one step holding a function or an object is refused.
+	const guarded = config.name.endsWith("permissions on");
+
+	const values = [
+		["a function", () => () => 3],
+		["an object", () => ({ hidden: "H" })],
+		["an array", () => [{ hidden: "H" }]],
+		[
+			"a class instance",
+			() =>
+				new (class Held {
+					hidden = "H";
+				})()
+		],
+		["a class", () => class Made {}]
+	];
+
+	/** What the member holds before, and the definition that fixes it. */
+	const shapes = [
+		["a new member, naming configurable: false", () => {}, (value) => ({ value, configurable: false })],
+		["a new member, naming writable and configurable false", () => {}, (value) => ({ value, writable: false, configurable: false })],
+		[
+			"an assigned member",
+			(holder) => {
+				holder.zk = 1;
+			},
+			(value) => ({ value, writable: false, configurable: false })
+		],
+		[
+			"a member fixed writable, made read-only",
+			(holder) => Object.defineProperty(holder, "zk", { value: 1, writable: true, enumerable: true, configurable: false }),
+			(value) => ({ value, writable: false })
+		]
+	];
+
+	const inRun = (fn) => api.slothlet.context.run.self({}, fn);
+
+	const places = [
+		["a run", inRun],
+		["a run opened in another", (fn) => inRun(() => inRun(fn))],
+		[
+			"a run with a tree of its own",
+			(fn) =>
+				inRun(async (view) => {
+					await view.slothlet.api.add("extra2057", EXTRA, { id: "extra2057" });
+					return fn(view);
+				})
+		]
+	];
+
+	/**
+	 * Fix the member on a holder and report how that went and what the holder then reports of it.
+	 * @param {object} holder - The api, or a run's view of it.
+	 * @param {function(object): *} prepare - What makes the member before.
+	 * @param {PropertyDescriptor} definition - The definition.
+	 * @returns {object} The answer and the member's attributes.
+	 */
+	const fixedOn = (holder, prepare, definition) => {
+		prepare(holder);
+		let answer = "taken";
+		try {
+			Object.defineProperty(holder, "zk", definition);
+		} catch (error) {
+			answer = error.code ?? error.constructor.name;
+		}
+		const d = Object.getOwnPropertyDescriptor(holder, "zk");
+		return { answer, writable: d?.writable, configurable: d?.configurable };
+	};
+
+	// A run with a tree of its own throws a proxy TypeError for a fixing definition at the root while nothing refuses it
+	// (#2149), so it has rows only where one is refused.
+	describe.each(guarded ? places : places.slice(0, 2))("in %s", (place, open) => {
+		// There the first of a member fixed writable's two definitions throws that TypeError itself (#2149).
+		const rows = place === "a run with a tree of its own" ? shapes.slice(0, 3) : shapes;
+
+		describe.each(rows)("%s", (_shape, prepare, definition) => {
+			it.each(values)("holding %s", async (_name, make) => {
+				await load();
+				const outside = fixedOn(api, prepare, definition(make()));
+				if (guarded) expect(outside.answer).toBe("PERMISSION_MEMBER_FIXED_OBJECT");
+				await api.slothlet.shutdown();
+				await load();
+				await open((view) => {
+					expect(fixedOn(view, prepare, definition(make()))).toEqual(outside);
+				});
+			});
+		});
+	});
+
+	/**
+	 * Load the fixture with the config's mode and runtime, and the permission system where the config has it.
+	 * @returns {Promise<object>} The api.
+	 */
+	async function load() {
+		api = await slothlet({
+			base: BASE,
+			mode: config.mode,
+			runtime: config.runtime,
+			silent: true,
+			...(config.settings ? { permissions: config.settings } : {})
+		});
+		return api;
+	}
+});
