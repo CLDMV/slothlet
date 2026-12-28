@@ -123,6 +123,8 @@ let trustedRootOwn,
 	registerProxy,
 	captureFile,
 	runTreeHides,
+	runTreeHolds,
+	inRunTree,
 	heldMemberDescriptor,
 	memberUnchanged,
 	noteRuntimeChange,
@@ -132,6 +134,7 @@ let trustedRootOwn,
 	isWrapper,
 	noteInstanceSource;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
+let ownRunTreeArray;
 let realClass;
 
 /**
@@ -237,6 +240,19 @@ function adoptAccessor(wrapper, { get, set }) {
  * @private
  */
 const ADOPTIONS = new WeakMap();
+
+/**
+ * Whether an impl holds an object or function under a key as data, read off the descriptor: nothing runs.
+ * @param {*} impl - The impl.
+ * @param {string|symbol} key - The member.
+ * @returns {boolean} True when it does; false for a Proxy, whose members are its own to answer.
+ * @private
+ */
+function holdsDataObject(impl, key) {
+	if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || util.types.isProxy(impl)) return false;
+	const value = Reflect.getOwnPropertyDescriptor(impl, key)?.value;
+	return value !== null && (typeof value === "object" || typeof value === "function");
+}
 
 /**
  * A module's Proxy export as its node holds it (#597): its stand-in — under the layer the build laid over it, when it
@@ -995,6 +1011,9 @@ export function MaterializeLayer(Base) {
 					registerProxy = methods.values.registerProxy;
 					captureFile = methods.run.captureFile;
 					runTreeHides = methods.run.treeHides;
+					runTreeHolds = methods.nodes.runTreeHolds;
+					inRunTree = methods.run.inRunTree;
+					ownRunTreeArray = methods.run.ownRunTreeArray;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					memberUnchanged = methods.traps.memberUnchanged;
 					noteRuntimeChange = methods.traps.noteRuntimeChange;
@@ -1280,7 +1299,55 @@ export function MaterializeLayer(Base) {
 
 				// A class instance is not adopted (#589), so it is intact too. Rebuilding it as a plain object
 				// would drop its prototype, and with it the methods and getters the instance answers.
-				if (isClassInstance(impl)) return impl;
+				// What a run wrote on one in a tree of its own, or deleted from it, is held by the node, not by the module's
+				// instance: serialized, a copy with the instance's prototype holds it over the instance's members.
+				if (isClassInstance(impl)) {
+					// Only what the run holds or removed: any other member on the wrapper is a cache of an earlier read, which the
+					// instance may have moved on from. No node outside a run's tree holds either.
+					const { runHeldKeys: extractFullImpl_held, runHiddenKeys: extractFullImpl_hidden } = wrapper.____slothletInternal;
+					// An instance with its own toJSON, met inside what holds it, serializes through its node, as it does alone.
+					if (
+						readMember !== null &&
+						typeof impl.toJSON === "function" &&
+						(extractFullImpl_held !== undefined || extractFullImpl_hidden !== undefined)
+					) {
+						const own = readMember(wrapper, "toJSON");
+						return own.withheld ? impl : { toJSON: own.value };
+					}
+					if (readMember === null || typeof impl.toJSON === "function" || !inRunTree(wrapper)) return impl;
+					const extractFullImpl_written = filterList(Objects.keys(wrapper), (key) => runTreeHolds(wrapper, key));
+					const extractFullImpl_kept = filterList(Objects.keys(impl), (key) => !runTreeHides(wrapper, key));
+					const extractFullImpl_instance = Objects.create(Reflect.getPrototypeOf(impl));
+					const extractFullImpl_put = (key, value) =>
+						Objects.defineProperty(extractFullImpl_instance, key, {
+							__proto__: null,
+							value,
+							writable: true,
+							enumerable: true,
+							configurable: true
+						});
+					const extractFullImpl_ownWritten = (key) => {
+						const held = wrapper[key];
+						const child = resolveWrapper(held);
+						extractFullImpl_put(key, child ? UnifiedWrapper._extractFullImpl(child, readMember) : held);
+					};
+					for (let ofIndex = 0; ofIndex < extractFullImpl_kept.length; ofIndex++) {
+						const key = extractFullImpl_kept[ofIndex];
+						if (!runTreeHolds(wrapper, key)) {
+							const cached = hasOwn(wrapper, key) ? resolveWrapper(wrapper[key]) : null;
+							extractFullImpl_put(
+								key,
+								cached && cached.____slothletInternal.sourceValue === impl[key]
+									? UnifiedWrapper._extractFullImpl(cached, readMember)
+									: impl[key]
+							);
+						} else if (Reflect.getOwnPropertyDescriptor(wrapper, key)?.enumerable) extractFullImpl_ownWritten(key);
+					}
+					for (let ofIndex = 0; ofIndex < extractFullImpl_written.length; ofIndex++)
+						if (!hasOwn(extractFullImpl_instance, extractFullImpl_written[ofIndex]))
+							extractFullImpl_ownWritten(extractFullImpl_written[ofIndex]);
+					return extractFullImpl_instance;
+				}
 
 				// Arrays are never depleted (their indices aren't adopted as children), so the impl is the
 				// faithful array. It is copied with its own members and their descriptors, as an array export is
@@ -1299,6 +1366,20 @@ export function MaterializeLayer(Base) {
 					(key) =>
 						!SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key) && !(extractFullImpl_isPlainArray && (key === "length" || isPosition(key)))
 				);
+				if (readMember !== null && extractFullImpl_isPlainArray && !extractFullImpl_hasMembers && inRunTree(wrapper)) {
+					let extractFullImpl_copy = null;
+					for (let ofIndex = 0; ofIndex < impl.length; ofIndex++) {
+						const child = hasOwn(wrapper, String(ofIndex)) ? resolveWrapper(wrapper[ofIndex]) : null;
+						if (!child || child.____slothletInternal.sourceValue !== impl[ofIndex]) continue;
+						if (extractFullImpl_copy === null) {
+							extractFullImpl_copy = [];
+							extractFullImpl_copy.length = impl.length;
+							for (let at = 0; at < impl.length; at++) if (hasOwn(impl, String(at))) extractFullImpl_copy[at] = impl[at];
+						}
+						extractFullImpl_copy[ofIndex] = UnifiedWrapper._extractFullImpl(child, readMember);
+					}
+					if (extractFullImpl_copy !== null) return extractFullImpl_copy;
+				}
 				if (Arrays.isArray(impl) && !isCompositionLayer(impl) && !extractFullImpl_hasMembers) return impl;
 				if (isCompositionLayer(impl) || Arrays.isArray(impl)) {
 					const extractFullImpl_layer = copyForComposition(impl, {
@@ -1532,6 +1613,23 @@ export function MaterializeLayer(Base) {
 				// A node's file path is set by the loader when the node is built, never taken from its impl: what a module
 				// exports must not choose which file the node is attributed to.
 				this.___adoptImplChildren(forceReuseChildren, reload);
+			}
+
+			/**
+			 * Whether an impl is one value rather than a namespace of members: a Proxy that is no composition layer, an array,
+			 * an EventEmitter or a class instance (a `Map`, a `Date`). A node takes no members off one, and a reload replaces it
+			 * whole; set apart member by member it would be rebuilt as a plain object, without its prototype or its length.
+			 * @param {*} impl - The impl.
+			 * @returns {boolean} True for one value; false for a namespace, and for null or a primitive.
+			 * @private
+			 *
+			 * @example
+			 * UnifiedWrapper._isOneValue(new Map()); // true
+			 */
+			static _isOneValue(impl) {
+				if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return false;
+				if (!isCompositionLayer(impl) && util.types.isProxy(impl)) return true;
+				return Arrays.isArray(impl) || Boolean(EventEmitter && inherits(impl, EventEmitter)) || isClassInstance(impl);
 			}
 
 			/**
@@ -2623,8 +2721,11 @@ export function MaterializeLayer(Base) {
 					if (!("value" in descriptor)) return descriptor;
 					const value = descriptor.value;
 					const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-					if (child !== null && child.____slothlet === this.____slothlet && child.____slothletInternal.userAssigned !== true)
-						return undefined;
+					if (child !== null && child.____slothlet === this.____slothlet && child.____slothletInternal.userAssigned !== true) {
+						// In a run's tree a written primitive stands as a node over it, which holds no write of its own.
+						const primitive = inRunTree(this) ? this.___writtenPrimitive(key, child) : undefined;
+						return primitive === undefined ? undefined : { __proto__: null, ...descriptor, value: primitive };
+					}
 					return descriptor;
 				}
 				const holdsIt =
@@ -2675,12 +2776,43 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
+			 * What the node's own build noted it put at a key, as a data descriptor, or undefined when it noted nothing there.
+			 * @private
+			 */
+			___builtRecord(key) {
+				const built = this.____slothletInternal.builtMembers;
+				return built != null && MapMethods.has(built, key) ? { __proto__: null, value: MapMethods.get(built, key) } : undefined;
+			}
+
+			/**
+			 * Whether two descriptors of a member stand for the same member (see `memberUnchanged` in the traps).
+			 * @private
+			 */
+			___unchanged(before, after) {
+				return memberUnchanged(before, after);
+			}
+
+			/**
 			 * Whether the value a node holds at a key is the one its own build put there.
 			 * @private
 			 */
 			___builtMember(key, value) {
-				const built = this.____slothletInternal.builtMembers;
-				return built != null && MapMethods.has(built, key) && Objects.is(MapMethods.get(built, key), value);
+				const built = this.___builtRecord(key);
+				return built !== undefined && Objects.is(built.value, value);
+			}
+
+			/**
+			 * The primitive code wrote at a member that stands as a node over it, as a run's tree can hold one.
+			 * @param {string|symbol} key - The member.
+			 * @param {object} child - The member's node.
+			 * @returns {*} The primitive, or undefined for a member not noted or whose node holds no primitive.
+			 * @private
+			 */
+			___writtenPrimitive(key, child) {
+				const noted = this.____slothletInternal.runtimeKeys;
+				if (noted == null || !SetMethods.has(noted, key)) return undefined;
+				const held = child.___holdsValue() ? child.___heldValue() : undefined;
+				return held === null ? undefined : held;
 			}
 
 			/**
@@ -2807,7 +2939,13 @@ export function MaterializeLayer(Base) {
 				this.___keepRuntimeMembers(writes.changed);
 				for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++) {
 					const entry = list[index];
-					const descriptor = Reflect.getOwnPropertyDescriptor(this, entry[0]);
+					let descriptor = Reflect.getOwnPropertyDescriptor(this, entry[0]);
+					// A node makes a member's node on the first read of it, and a rebuilt one has read none yet: the writes kept for
+					// the member are made on that node, so it is read here. Only a data member's object is read: no getter runs.
+					if (descriptor === undefined && holdsDataObject(this.____slothletInternal.impl, entry[0])) {
+						Reflect.get(this.___createProxy(), entry[0]);
+						descriptor = Reflect.getOwnPropertyDescriptor(this, entry[0]);
+					}
 					const value = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
 					const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 					if (child !== null && child.____slothlet === this.____slothlet) child.___keepRuntimeWrites(entry[1], refused);
@@ -2827,6 +2965,9 @@ export function MaterializeLayer(Base) {
 			___keepRuntimeMembers(changed) {
 				if (changed === undefined || changed.size === 0) return;
 				const internal = this.____slothletInternal;
+				// A node of a run's tree writes its own copy of the array, as a write through it does: the array may be the
+				// module's, which the instance reads.
+				if (inRunTree(this)) ownRunTreeArray(this);
 				const impl = internal.impl;
 				const array = Arrays.isArray(impl) ? (isCompositionLayer(impl) ? layerUnderlying(impl) : impl) : null;
 				let length;
@@ -2961,33 +3102,13 @@ export function MaterializeLayer(Base) {
 				// named exports it holds are adopted like any member, and what it answers from the value under it
 				// is left to its traps, as for any other Proxy.
 				const uw_isLayer = isCompositionLayer(this.____slothletInternal.impl);
-				if (!uw_isLayer && util.types.isProxy(this.____slothletInternal.impl)) return;
 
-				// Arrays are transparent data leaves, not namespaces to compose. Adopting their indices as
-				// child wrappers would rebuild them as array-likes ({0,1,length:0}, Array.isArray false) and
-				// drop primitive members. Leave the array impl intact; ___createProxy gives it an array target
-				// and getTrap delegates reads to it, so the wrapper stays opaque/faithful to the outside.
-				if (Arrays.isArray(this.____slothletInternal.impl)) return;
-
-				// An EventEmitter-derived impl (a real net.Socket, or any user class extending it) is
-				// likewise never a namespace to eagerly decompose (#340) — regardless of deferChildAdopt,
-				// i.e. regardless of whether it arrived via wrap-on-set or api.add(). Its own internal graph
-				// (_events, _readableState, _handle, …) is deep and genuinely circular; walking it here is
-				// exactly the #330 hang (a missing cycle guard originally, now a cycle guard that still has
-				// to traverse a large native object graph before it can even detect anything). Skipping
-				// adoption costs nothing: a named method (a custom subclass's own method, or an inherited
-				// one like `.on`) still resolves correctly on actual access via getTrap's own per-property
-				// lazy `___createChildWrapper` call — the exact same path arrays rely on for `.push` etc. —
-				// so self/permission treatment is unaffected; only the eager, upfront, whole-object walk is
-				// skipped. This also guarantees such an impl is never "depleted" by adoption's own
-				// delete-on-adopt step, which is what makes the applyTrap `thisArg` substitution below safe
-				// to extend to this same condition.
-				if (EventEmitter && inherits(this.____slothletInternal.impl, EventEmitter)) return;
-				// A class instance is a live object too (#589, #590): its methods and getters live on its prototype
-				// and read and write the instance's own fields through `this`. Adopting would copy those fields
-				// onto the wrapper and empty the impl, so methods would read nothing and the api would serve
-				// stale copies. Members resolve per access through the get trap instead, against the instance.
-				if (isClassInstance(this.____slothletInternal.impl)) return;
+				// One value is no namespace to decompose (see _isOneValue). A Proxy's members are its own to answer. An array
+				// would be rebuilt as an array-like ({0,1,length:0}, Array.isArray false) without its primitive members. An
+				// EventEmitter's graph is deep and circular, and walking it hangs (#330, #340). A class instance's methods
+				// read and write its own fields through `this` (#589, #590), so moving them to the wrapper would empty it. Their
+				// members resolve per access through the get trap, against the value.
+				if (UnifiedWrapper._isOneValue(this.____slothletInternal.impl)) return;
 
 				// impl is confirmed adoptable (object/function, not proxy/array): allocate the cycle-guard set
 				// now if one wasn't threaded in from a parent adopt — lazy so primitive leaves pay nothing (#330 review).

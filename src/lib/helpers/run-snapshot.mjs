@@ -1715,6 +1715,12 @@ function sameBuiltin(snap, copy, source) {
 		const length = TypedArrayMethods.length(source);
 		if (TypedArrayMethods.length(copy) !== length) return false;
 		for (let index = 0; index < length; index++) if (!Objects.is(copy[index], source[index])) return false;
+	} else if (kind === "regexp") {
+		const parts = [PrototypeFunctions.RegExp.source, PrototypeFunctions.RegExp.flags];
+		for (let index = 0; index < parts.length; index++)
+			if (FunctionMethods.call(parts[index], copy) !== FunctionMethods.call(parts[index], source)) return false;
+	} else if (kind === "buffer" || kind === "dataview") {
+		if (!sameBytes(bytesOf(copy, kind), bytesOf(source, kind))) return false;
 	} else return false;
 	if (Reflect.getPrototypeOf(copy) !== Reflect.getPrototypeOf(source)) return false;
 	if (Reflect.isExtensible(copy) !== Reflect.isExtensible(source)) return false;
@@ -1733,6 +1739,37 @@ function sameBuiltin(snap, copy, source) {
 }
 
 /**
+ * The bytes an `ArrayBuffer` holds, or the ones a `DataView` looks at.
+ * @param {ArrayBuffer|DataView} value - The buffer or view.
+ * @param {"buffer"|"dataview"} kind - Which it is.
+ * @returns {Uint8Array} The bytes, read in place.
+ * @private
+ */
+function bytesOf(value, kind) {
+	if (kind === "buffer") return new Uint8Array(value);
+	const view = PrototypeFunctions.DataView;
+	return new Uint8Array(
+		FunctionMethods.call(view.buffer, value),
+		FunctionMethods.call(view.byteOffset, value),
+		FunctionMethods.call(view.byteLength, value)
+	);
+}
+
+/**
+ * Whether two byte arrays hold the same.
+ * @param {Uint8Array} held - One.
+ * @param {Uint8Array} other - The other.
+ * @returns {boolean} True when they do.
+ * @private
+ */
+function sameBytes(held, other) {
+	const length = TypedArrayMethods.length(held);
+	if (TypedArrayMethods.length(other) !== length) return false;
+	for (let index = 0; index < length; index++) if (held[index] !== other[index]) return false;
+	return true;
+}
+
+/**
  * Give the run's own copy of a built-in what `source` holds now (see {@link currentBuiltinCopy}), in place.
  * @param {RunSnapshot} snap - The run.
  * @param {object} copy - The run's copy.
@@ -1745,6 +1782,8 @@ function refillBuiltin(snap, copy, source) {
 	// keeps what it holds.
 	if (!Reflect.isExtensible(copy)) return;
 	const kind = builtinKind(source);
+	// A regular expression, a buffer or a view keeps the content it was copied with.
+	if (kind !== "map" && kind !== "set" && kind !== "date" && kind !== "typed") return;
 	if (kind === "map") {
 		MapMethods.clear(copy);
 		for (const entry of mapEntries(source)) MapMethods.set(copy, entry[0], handOutRaw(snap, entry[1]));
@@ -1806,6 +1845,20 @@ function makeBuiltinCopy(snap, raw, source) {
 	WeakMapMethods.set(snap.builtins, raw, copy);
 	listPush(snap.copyList, copy);
 	return copy;
+}
+
+/**
+ * Whether a value is a run's own copy of a built-in (see {@link builtinCopy}) that no longer holds what the object it was
+ * made from held when the run started, so the object cannot stand in for it.
+ * @param {*} value - A value.
+ * @returns {boolean} False for anything that is no run's copy.
+ * @internal
+ */
+export function builtinWritten(value) {
+	const origin = builtinOrigin(value);
+	if (origin === undefined) return false;
+	const snap = WeakMapMethods.get(OWN_BUILTINS, value);
+	return !sameBuiltin(snap, value, rawContent(snap, origin));
 }
 
 /**

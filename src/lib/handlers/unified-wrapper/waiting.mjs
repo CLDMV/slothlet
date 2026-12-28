@@ -35,7 +35,7 @@ import {
 } from "#helpers/promise-context";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
-import { isCompositionLayer, layerMethodOriginal } from "#helpers/composition";
+import { completeDefinition, isCompositionLayer, layerMethodOriginal } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
 import {
@@ -484,7 +484,19 @@ const RESTART_FORWARD_TRAPS = {
 		// stays as it was. A target that passed the check takes the definition.
 		if ((bindsTarget && !canDefine(target, prop, descriptor)) || !canDefine(NativeObject(live), prop, descriptor)) return false;
 		if (!Reflect.defineProperty(NativeObject(live), prop, descriptor)) return false;
-		if (bindsTarget) Reflect.defineProperty(target, prop, descriptor);
+		if (bindsTarget) {
+			// The target holds the member as the live node does, what a partial definition leaves out included: the engine
+			// checks what a later read answers against it.
+			const whole = "value" in descriptor || "get" in descriptor || "set" in descriptor;
+			const now = whole ? undefined : Reflect.getOwnPropertyDescriptor(NativeObject(live), prop);
+			Reflect.defineProperty(
+				target,
+				prop,
+				now === undefined
+					? descriptor
+					: completeDefinition(descriptor, "value" in now ? { __proto__: null, ...now, value: live[prop] } : now)
+			);
+		}
 		return true;
 	},
 	ownKeys: (live, target) => {
