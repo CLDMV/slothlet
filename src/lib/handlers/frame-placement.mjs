@@ -7479,7 +7479,10 @@ function registerLeafFile(wrapper, at = undefined) {
 		const replaced = held.replaced;
 		if (replaced !== undefined) {
 			held.replaced = undefined;
-			for (const gone of setValues(replaced)) if (gone !== wrapper) dropLeafFileReferences(gone);
+			for (const reference of setValues(replaced)) {
+				const gone = WeakRefMethods.deref(reference);
+				if (gone !== undefined && gone !== wrapper) dropLeafFileReferences(gone);
+			}
 		}
 	}
 }
@@ -7490,8 +7493,8 @@ function registerLeafFile(wrapper, at = undefined) {
  * reference leaves the same way a dead one goes), and a file entry left holding nothing goes with its last one.
  * @param {object} wrapper - The wrapper released.
  * @param {boolean} [whenReplaced=false] - Keep them until newer code of the file is indexed: a lazy reload loads nothing,
- *   so until the node now at the path loads, the replaced node's code is the file's only code (#1937). The file holds the
- *   node itself meanwhile, since nothing else need: one replaced generation at most.
+ *   so until the node now at the path loads, the replaced node's code is the file's only code (#1937). The file doesn't
+ *   hold the node: one that nothing holds is collected, and the file's recorded paths answer for its code from then on.
  * @returns {void}
  * @internal
  *
@@ -7508,7 +7511,7 @@ function dropLeafFileReferences(wrapper, whenReplaced = false) {
 	if (whenReplaced) {
 		for (const ofEntry of mapEntries(recorded)) {
 			const held = MapMethods.get(files, ofEntry[0]);
-			if (held) SetMethods.add((held.replaced ??= new Set()), wrapper);
+			if (held) SetMethods.add((held.replaced ??= new Set()), ofEntry[1]);
 		}
 		return;
 	}

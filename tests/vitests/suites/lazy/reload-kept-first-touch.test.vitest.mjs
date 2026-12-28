@@ -322,12 +322,12 @@ describe.each(CONFIGS)("a member put back to the module's own is no change — $
 		expect(api.data.counter.count).toBe(2);
 	});
 
-	it("a redefinition put back with an assignment lets the file's new value win (#1132)", async () => {
+	it("a member assigned back keeps the assignment after the file changes", async () => {
 		await setBack("assign");
 		writeFileSync(path.join(BASE, "data", "counter.mjs"), "export const pi = 3;\nexport const count = 2;\n");
 		await api.slothlet.api.reload("data.counter");
 		await api.data.counter;
-		expect(api.data.counter.count).toBe(2);
+		expect(api.data.counter.count).toBe(1);
 	});
 
 	it("a redefinition kept stands over the file's member, also eager", async () => {

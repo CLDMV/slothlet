@@ -1751,6 +1751,24 @@ const INSTANCE_FORWARDERS = new WeakSet();
 const LIVE_FORWARDERS = new WeakSet();
 
 /**
+ * Whether a member a node holds is only the framework's forward to the value it fronts, which answers it: nothing of the
+ * node's own, and nothing it can answer while the value is not there.
+ * @param {PropertyDescriptor|undefined} descriptor - The member as the node holds it.
+ * @returns {boolean} True for such a forward.
+ * @private
+ *
+ * @example
+ * isForward(Object.getOwnPropertyDescriptor(wrapper, "n")); // true after `api.instance.n = 5`
+ */
+function isForward(descriptor) {
+	return (
+		descriptor !== undefined &&
+		typeof descriptor.get === "function" &&
+		(WeakSetMethods.has(INSTANCE_FORWARDERS, descriptor.get) || WeakSetMethods.has(LIVE_FORWARDERS, descriptor.get))
+	);
+}
+
+/**
  * Build this layer of the wrapper class over `Base`, once (see `unified-wrapper.mjs`).
  * @param {Function} Base - The class below this layer.
  * @returns {Function} The layer's class.
@@ -1764,6 +1782,7 @@ export function TrapsLayer(Base) {
 			static {
 				Base.define("traps", {
 					liveReceiver,
+					isForward,
 					heldMemberDescriptor,
 					memberUnchanged,
 					noteRuntimeChange,
@@ -4279,8 +4298,7 @@ export function TrapsLayer(Base) {
 					const forwarded =
 						!isInternal &&
 						hasOwn(wrapper, prop) &&
-						(WeakSetMethods.has(INSTANCE_FORWARDERS, Objects.getOwnPropertyDescriptor(wrapper, prop).get) ||
-							WeakSetMethods.has(LIVE_FORWARDERS, Objects.getOwnPropertyDescriptor(wrapper, prop).get)) &&
+						isForward(Objects.getOwnPropertyDescriptor(wrapper, prop)) &&
 						onImpl(wrapper, (impl) => hasOwn(impl, prop));
 					if (!isInternal && !forwarded && hasOwn(wrapper, prop)) {
 						const desc = Objects.getOwnPropertyDescriptor(wrapper, prop);
@@ -4890,11 +4908,7 @@ export function TrapsLayer(Base) {
 						// class-instance member the host wrote, #589): the forward would land the write on the impl itself.
 						// It is kept in the run's record instead, as a write to a data member is (#1625) — the checks and the
 						// record are the shared ones below, so the accessor's setter does not run for the write.
-						const isFrameworkForward =
-							ownAccessor !== undefined &&
-							!("value" in ownAccessor) &&
-							(WeakSetMethods.has(INSTANCE_FORWARDERS, ownAccessor.get) || WeakSetMethods.has(LIVE_FORWARDERS, ownAccessor.get));
-						const forwardRunSink = isFrameworkForward ? takeRunWrite(wrapper, prop) : null;
+						const forwardRunSink = isForward(ownAccessor) ? takeRunWrite(wrapper, prop) : null;
 						if (ownAccessor && !("value" in ownAccessor) && !forwardsToShared && forwardRunSink === null) {
 							if (!ownAccessor.set) return false;
 							landed();
@@ -5996,6 +6010,9 @@ export function TrapsLayer(Base) {
 							const definedBeforeLoad = () =>
 								wrapper.____slothletInternal.mode === "lazy" &&
 								!wrapper.____slothletInternal.state.materialized &&
+								// A node a reload kept something on puts its definitions back over the file's members itself, as
+								// definitions (see ___adoptLoaded).
+								wrapper.____slothletInternal.keptWrites == null &&
 								wrapper.____slothlet.____buildDepth === 0 &&
 								!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
 								("value" in raw || "get" in raw || "set" in raw);

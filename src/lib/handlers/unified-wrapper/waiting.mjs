@@ -135,7 +135,7 @@ let trustedRootOwn,
 	isWrapper,
 	isClassInstance,
 	inherits,
-	noteRuntimeChange;
+	noteMemberChange;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -708,14 +708,11 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 		else if (op === "defineProperty") Objects.defineProperty(node, prop, payload);
 		else if (op === "deleteProperty") delete node[prop];
 		else Objects.setPrototypeOf(node, payload);
-		// The change is noted with the state the node was built with, read before it lands (#1132). A member already
-		// noted stays a change: its note carries the state it was built with, which a write that puts the member back
-		// is judged against — the stand-in's own before is the member as the node holds it now, which for a kept
-		// member is the kept one, not the module's.
+		// The change is noted with the state the node was built with, read before it lands (#1132); a member noted already
+		// keeps its note (see noteMemberChange).
 		if (noted && changed(before, memberState())) {
-			const notedAlready =
-				holder.____slothletInternal.runtimeBuilt != null && MapMethods.has(holder.____slothletInternal.runtimeBuilt, prop);
-			if (!notedAlready) noteRuntimeChange(holder, prop, before ?? undefined);
+			const built = holder.____slothletInternal.runtimeBuilt;
+			noteMemberChange(holder, prop, before ?? undefined, built != null && MapMethods.has(built, prop), op === "deleteProperty");
 		}
 		return true;
 	}
@@ -794,7 +791,7 @@ export function WaitingLayer(Base) {
 					isWrapper = methods.brand.isWrapper;
 					isClassInstance = methods.is.classInstance;
 					inherits = methods.values.inherits;
-					noteRuntimeChange = methods.traps.noteRuntimeChange;
+					noteMemberChange = methods.traps.noteMemberChange;
 				});
 			}
 

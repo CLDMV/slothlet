@@ -29,9 +29,10 @@
  *   keeps no call before it, and the file's index entry count stays bounded across repeated reloads. What a
  *   consumer holds keeps answering with the permission system off (keep-gone, #726), and code an old generation
  *   handed out — a closure, and a timer it armed — is allowed and denied by the rules after the reloads (guards).
- * - A reload loads nothing for the writes it keeps (#1937): a lazy node the reload reset stays unloaded, and a read
- *   of a kept member — a write, a delete or a definition — answers the kept value on the node's first touch, which
- *   is what loads the node. Nodes with nothing kept stay unloaded, so their files are not imported again.
+ * - A reload loads nothing for the writes it keeps (#1937): a lazy node the reload reset stays unloaded, and a kept
+ *   member — a write or a definition — sits on the node from the reset on, so a read answers it without a load. The
+ *   load brings the file's members and places what was kept on the nodes below. Nodes with nothing kept stay
+ *   unloaded, so their files are not imported again.
  *
  * The forked child reports one result line; the rows assert on it, never on a time.
  * @module tests/vitests/suites/api-manager/reload-lazy-generations

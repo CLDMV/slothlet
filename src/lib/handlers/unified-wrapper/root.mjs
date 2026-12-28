@@ -573,9 +573,7 @@ function treeWrites(root, rootOnly = false) {
 		}
 		const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 		if (wrapper === null || wrapper.____slothletInternal?.userAssigned === true) continue;
-		// The read is the reload's own, which is followed by the reload: a member judged no change comes off the node
-		// as well, and the value's member answers again (#1132).
-		const below = wrapper.___runtimeWrites?.(undefined, true) ?? null;
+		const below = wrapper.___runtimeWrites?.() ?? null;
 		if (below === null) continue;
 		MapMethods.set(nodes, key, below);
 		// What the root held at the key when the changes were read, for a reload to tell a node it replaced from the one they were made on.
@@ -587,7 +585,7 @@ function treeWrites(root, rootOnly = false) {
 /**
  * Put what {@link treeWrites} kept back onto a reloaded tree: the root's members first, over what the modules put
  * there (a node one of them holds is the one written, kept as it was), then each node's at the same key (#707, #1132).
- * A lazy node holds them until it loads, and replays them when it is first touched (#1937).
+ * A lazy node holds them until it loads.
  * @param {object|Function|null} root - The reloaded tree's root.
  * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - What was kept.
  * @returns {void}
@@ -604,8 +602,7 @@ function keepTreeWrites(root, writes) {
 			continue;
 		}
 		const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-		if (wrapper === null) continue;
-		wrapper.___keepRuntimeWrites?.(list[index][1]);
+		if (wrapper !== null) wrapper.___keepRuntimeWrites?.(list[index][1]);
 	}
 }
 
