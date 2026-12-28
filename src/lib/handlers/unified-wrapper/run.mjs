@@ -6852,7 +6852,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (op === "define" && payload.configurable === false && !nodeFixes) {
 				// The node is handed the definition without its fixing, so what it would leave fixed is asked of the node's rule here,
 				// with the member as the run holds it, once the node's checks have let the write through.
-				const fixing = "value" in payload && typeof node?.___definitionFixes === "function" ? completeDefinition(payload, found()) : null;
+				const fixing =
+					"value" in payload && typeof node?.___definitionFixes === "function"
+						? completeDefinition({ __proto__: null, ...payload, value: unwrapSelfView(payload.value) }, found())
+						: null;
 				return runWrite(
 					node,
 					prop,
