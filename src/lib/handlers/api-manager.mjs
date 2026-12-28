@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T21:41:10-08:00 (1798436470)
+ *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -8277,6 +8277,24 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether a module is alone at a mount: no other module is recorded there or mounted below it, none has a member in what
+	 * stands there, and the host wrote no value over it.
+	 * @param {?object} node - The raw wrapper standing at the mount, or null.
+	 * @param {string} endpoint - The mount's path.
+	 * @param {string} moduleID - The module.
+	 * @param {?Map<string, Array<{entry: Object}>>} ownershipBefore - Ownership stacks from before the rebuild.
+	 * @param {?{held: Set<string>, mounts: string[]}} placement - Other modules' mounts (from `_foreignPlacement`).
+	 * @returns {boolean} Whether it is.
+	 * @private
+	 */
+	#aloneAt(node, endpoint, moduleID, ownershipBefore, placement) {
+		if (ArrayMethods.some(this.#historyAt(endpoint, ownershipBefore), (entry) => entry.moduleID !== moduleID)) return false;
+		if (node === null) return !this.#hostsForeignMount(endpoint, placement);
+		if (node.____slothletInternal.userAssigned) return false;
+		return this._rootKeyContribution(node, endpoint, setFrom([moduleID]), ownershipBefore, placement) === "own";
+	}
+
+	/**
 	 * Whether a module outside the reload cycle is mounted somewhere below a path.
 	 * @param {string} apiPath - The path.
 	 * @param {?{mounts: string[]}} placement - Other modules' mounts (from `_foreignPlacement`).
@@ -9026,7 +9044,11 @@ export class ApiManager extends ComponentBase {
 			let existing = this.getValueAtPath(this.slothlet.api, parts);
 			// A node that holds a number, a string or `null` answers that value, not itself: the node is what its holder holds
 			// (#2535). A value the host wrote there is what the holder holds, and stands.
-			if (resolveWrapper(existing) === null) existing = this.#memberAtPath(this.slothlet.api, parts) ?? existing;
+			// Only where this module alone is at the mount: with another one there, or a value the host wrote, the reload
+			// goes on from what the read answers.
+			const held = this.#memberAtPath(this.slothlet.api, parts);
+			const alone = this.#aloneAt(resolveWrapper(held), endpoint, moduleID, ownershipBefore, placement);
+			if (alone && resolveWrapper(existing) === null) existing = held ?? existing;
 			const standing = existing ? resolveWrapper(existing) : null;
 
 			// The impl the rebuilt files make at this endpoint: the fresh wrapper's full impl, or the
@@ -9083,12 +9105,7 @@ export class ApiManager extends ComponentBase {
 						const dupValueHeld = dupWrapperForDedup.____slothletInternal.impl;
 						if (dupHasSiblings && this.#isPrimitiveEntry(dupValueHeld)) {
 							implForReload = this.#primitiveMount(dupValueHeld, implForReload, lastEndpointPart);
-						} else if (
-							!dupHasSiblings &&
-							dupWrapperForDedup.___holdsValue() &&
-							(standing === null ||
-								this._rootKeyContribution(standing, endpoint, setFrom([moduleID]), ownershipBefore, placement) === "own")
-						) {
+						} else if (alone && !dupHasSiblings && dupWrapperForDedup.___holdsValue()) {
 							// A primitive, null or undefined alone at the mount holds no member to hoist: it is the mount's value,
 							// and its build's own node is what stands there, as the add mounted it.
 							implForReload = dupWrapperForDedup.___heldValue();
