@@ -219,7 +219,7 @@ function releaseStandInChanges(slothlet) {
 
 /**
  * What {@link queuedTakes} answers with nothing queued.
- * @type {ReadonlyArray<{path: string, seq: number}>}
+ * @type {ReadonlyArray<{path: string, seq: number, stayed: Array<object>}>}
  * @private
  */
 const NO_TAKES = Objects.freeze([]);
@@ -228,7 +228,7 @@ const NO_TAKES = Objects.freeze([]);
  * What the deletes an instance has queued for nodes that have not loaded take (see {@link ApiManager#queuedTaking}).
  * @param {object} slothlet - The instance.
  * @param {boolean} [onTree=false] - Only the deletes queued on a node still on the tree, which can still be made.
- * @returns {Array<{path: string, seq: number}>} One for each delete waiting.
+ * @returns {Array<{path: string, seq: number, stayed: Array<object>}>} One for each delete waiting.
  * @internal
  * @example
  * queuedTakes(slothlet); // [{ path: "a.x", seq: 1 }]
