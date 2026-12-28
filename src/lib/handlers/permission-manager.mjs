@@ -2983,10 +2983,11 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether the call and read rules could refuse `callerPath` a call or read at `targetPath` or anywhere beneath it,
-	 * read from the rule set alone: a deny `policy`, or a deny or conditional rule for the caller whose target
-	 * pattern can reach the subtree. A value held as itself takes no check of its own, so a reader is handed one that
-	 * reaches a node's own members only when no read of them could be refused. Hook-target rules decide no read.
+	 * Whether the call and read rules could refuse `callerPath` a call or read at `targetPath`, on any ancestor of
+	 * it, or anywhere beneath it, read from the rule set alone: a deny `policy`, or a deny or conditional rule for
+	 * the caller whose target pattern can reach the subtree or one of its ancestors (a deny on the subtree's parent
+	 * refuses every read beneath it). A value held as itself takes no check of its own, so a reader is handed one
+	 * that reaches a node's own members only when no read of them could be refused. Hook-target rules decide no read.
 	 *
 	 * @param {string} callerPath - Api path of the module reading.
 	 * @param {string} targetPath - Api path of the subtree's root (`""` for the api root).
@@ -2995,6 +2996,7 @@ export class PermissionManager extends ComponentBase {
 	 * @returns {boolean} True when some read could be refused; false while the system is off.
 	 * @example
 	 * pm.readMayRefuseBeneath("reader.at", "zz"); // true under { caller: "reader.**", target: "zz.tag", effect: "deny" }
+	 * pm.readMayRefuseBeneath("reader.at", "zz.deep"); // also true under { target: "zz", effect: "deny" }
 	 */
 	readMayRefuseBeneath(callerPath, targetPath, names = null) {
 		if (!this.#enabled) return false;
@@ -3009,18 +3011,20 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether any rule, for any caller, could refuse a read at `targetPath` or anywhere beneath it, read from the rule
-	 * set alone: a deny `policy`, or a deny or conditional rule whose target pattern can reach the subtree, whoever it
-	 * names. The callerless question of a per-read fast path: a read no rule of any caller can refuse is allowed
-	 * without resolving who reads it or walking the rules for it, so serializing a long array to a module reader costs
-	 * no per-index rule walk (the array scan's one rule-set question, asked here of the node's own path once per node).
-	 * A rule for one caller alone still answers true, so a caller the rules name takes the ordinary decision.
-	 * Hook-target rules decide no read.
+	 * Whether any rule, for any caller, could refuse a read at `targetPath`, on any ancestor of it, or anywhere
+	 * beneath it, read from the rule set alone: a deny `policy`, or a deny or conditional rule whose target pattern
+	 * can reach the subtree or one of its ancestors (a deny on the subtree's parent refuses every read beneath it),
+	 * whoever it names. The callerless question of a per-read fast path: a read no rule of any caller can refuse is
+	 * allowed without resolving who reads it or walking the rules for it, so serializing a long array to a module
+	 * reader costs no per-index rule walk. A rule for one caller alone still answers true, so a caller the rules name
+	 * takes the ordinary decision. Hook-target rules decide no read.
 	 *
 	 * @param {string} targetPath - Api path of the subtree's root (`""` for the api root).
-	 * @returns {boolean} True when some read beneath could be refused for some caller; false while the system is off.
+	 * @returns {boolean} True when some read there, beneath it, or of an ancestor-covering rule could be refused for
+	 *   some caller; false while the system is off.
 	 * @example
 	 * pm.readMayRefuseBeneathAnyCaller("zz"); // true under { caller: "other.**", target: "zz.tag", effect: "deny" }
+	 * pm.readMayRefuseBeneathAnyCaller("zz.deep"); // also true under { target: "zz", effect: "deny" }
 	 */
 	readMayRefuseBeneathAnyCaller(targetPath) {
 		if (!this.#enabled) return false;
@@ -3036,10 +3040,13 @@ export class PermissionManager extends ComponentBase {
 
 	/**
 	 * The rule scan both subtree questions share: whether a deny or conditional call rule's target pattern reaches
-	 * `target`, filtered to `callerPath` when it is given (null names every caller).
+	 * `target`, or reaches a proper prefix of it — a rule set on an ancestor of the subtree (a deny on the subtree's
+	 * parent, say) refuses every read beneath that ancestor, so the subtree's reads are refusable even though the
+	 * pattern never reaches the subtree root itself — filtered to `callerPath` when it is given (null names every
+	 * caller).
 	 * @param {string[]} target - The subtree root's path segments.
 	 * @param {string|null} callerPath - The caller's api path to filter by, or null for any caller.
-	 * @returns {boolean} True when some such rule reaches the subtree.
+	 * @returns {boolean} True when some such rule reaches the subtree or one of its ancestors.
 	 * @private
 	 */
 	#callRulesMayRefuseSubtree(target, callerPath, names = null) {
@@ -3049,6 +3056,9 @@ export class PermissionManager extends ComponentBase {
 			if (callerPath !== null && !this.#getCompiledPattern(entry.caller)(callerPath)) continue;
 			if (names !== null && !runtime_endsInOneOf(entry.pathPattern, names)) continue;
 			if (runtime_patternReaches(entry.pathPattern, target)) return true;
+			for (let length = 1; length < target.length; length++) {
+				if (runtime_patternReaches(entry.pathPattern, copyList(target, 0, length))) return true;
+			}
 		}
 		return false;
 	}
