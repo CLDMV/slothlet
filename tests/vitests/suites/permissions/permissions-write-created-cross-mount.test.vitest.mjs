@@ -1308,6 +1308,103 @@ describe.each(CONFIGS)("a created member under other modules' adds and removes �
 		["a function", () => "K"],
 		["an array", [2]],
 		["an object", { n: 2 }]
+	])("keeps the member the replacing module's only when nothing read it before the creator is removed — %s", async (_label, value) => {
+		for (const byPath of [false, true]) {
+			await load();
+			create();
+			await over("K");
+			expect(node().putK(MADE, "v", value)).toBe("done");
+			await (byPath ? api.slothlet.api.remove(MADE, "C") : api.slothlet.api.remove("C"));
+			// Two reads: what the first one builds is `K`'s.
+			expect(typeof node().v).toBe(typeof value);
+			expect({ byPath, kind: typeof node().v, owners: ownersOf(`${MADE}.v`) }).toEqual({ byPath, kind: typeof value, owners: ["K"] });
+			if (byPath) expect(writeC()).toBe("LOOSE_SET_NOT_OWNED");
+			expect(node().putK(MADE, "v", 8)).toBe("done");
+		}
+	});
+
+	it.each([
+		["a number", 7],
+		["a function", () => "host"],
+		["an object", { n: 2 }]
+	])("keeps the member the host wrote on the replacing module's node when the creator is removed — %s", async (_label, value) => {
+		for (const byPath of [false, true])
+			for (const read of [false, true]) {
+				await load();
+				create();
+				await over("K");
+				node().v = value;
+				if (read) expect(typeof node().v).toBe(typeof value);
+				await (byPath ? api.slothlet.api.remove(MADE, "C") : api.slothlet.api.remove("C"));
+				expect({ byPath, read, kind: typeof node().v, owners: ownersOf(`${MADE}.v`) }).toEqual({
+					byPath,
+					read,
+					kind: typeof value,
+					owners: []
+				});
+				if (byPath) expect(writeC()).toBe("LOOSE_SET_NOT_OWNED");
+			}
+	});
+
+	it.each([
+		["a number", 7],
+		["a function", () => "L"],
+		["an object", { n: 2 }]
+	])("keeps the member a module merged onto the replacing one wrote when the creator is removed — %s", async (_label, value) => {
+		for (const byPath of [false, true])
+			for (const withK of [false, true])
+				for (const read of [false, true]) {
+					await load();
+					create();
+					await over("K");
+					await over("L", "setter.mjs", "merge");
+					if (!withK) await api.slothlet.api.remove("K");
+					expect(node().putK(MADE, "v", value)).toBe("done");
+					const [owner] = ownersOf(`${MADE}.v`).filter((id) => id !== "C");
+					if (read) expect(typeof node().v).toBe(typeof value);
+					await (byPath ? api.slothlet.api.remove(MADE, "C") : api.slothlet.api.remove("C"));
+					expect({ byPath, withK, read, kind: typeof node().v, owners: ownersOf(`${MADE}.v`) }).toEqual({
+						byPath,
+						withK,
+						read,
+						kind: typeof value,
+						owners: [owner]
+					});
+					if (byPath) expect(writeC()).toBe("LOOSE_SET_NOT_OWNED");
+				}
+	});
+
+	it.each([
+		["a number", 7],
+		["a function", () => "L"],
+		["an object", { n: 2 }]
+	])(
+		"keeps the member written on the second replacing module's node when the module both replaced is removed — %s",
+		async (_label, value) => {
+			// By id only: a removal by path and id takes the value with it whether or not a module was added over it.
+			for (const early of [false, true])
+				for (const host of [false, true])
+					for (const read of [false, true]) {
+						await load();
+						await api.slothlet.api.add(MADE, { exports: { default: { v: 1 } } }, { id: "C2" });
+						await over("K");
+						await over("L");
+						if (!early) await api.slothlet.api.remove("K");
+						if (host) node().v = value;
+						else expect(node().putK(MADE, "v", value)).toBe("done");
+						if (early) await api.slothlet.api.remove("K");
+						if (read) expect(typeof node().v).toBe(typeof value);
+						await api.slothlet.api.remove("C2");
+						expect({ early, host, read, kind: typeof node().v }).toEqual({ early, host, read, kind: typeof value });
+						expect(ownersOf(`${MADE}.v`)).not.toContain("C2");
+					}
+		}
+	);
+
+	it.each([
+		["a function", () => "K"],
+		["an array", [2]],
+		["an object", { n: 2 }]
 	])("keeps what the replacing module set across its reload and a full reload — %s", async (_label, value) => {
 		for (const reload of ["K", "full"]) {
 			await load();

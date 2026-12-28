@@ -2183,11 +2183,36 @@ export class ApiManager extends ComponentBase {
 	#forgetGoneCreations(replacedPaths) {
 		if (SetMethods.size(replacedPaths) === 0) return;
 		for (let index = 0, made = this.slothlet.handlers.ownership.createdPaths(); index < made.length; index++) {
-			const parts = splitText(made[index], ".");
+			// Every creation on record passes here on each removal: only one below a replaced path is split into its parts.
 			let below = false;
-			for (let length = parts.length - 1; length > 0 && !below; length--)
-				below = SetMethods.has(replacedPaths, ArrayMethods.join(copyList(parts, 0, length), "."));
-			if (below && !this.#memberAt(parts).held) this.forgetCreated(parts, true);
+			for (
+				let end = StringMethods.lastIndexOf(made[index], ".");
+				end > 0 && !below;
+				end = StringMethods.lastIndexOf(made[index], ".", end - 1)
+			)
+				below = SetMethods.has(replacedPaths, StringMethods.slice(made[index], 0, end));
+			if (!below) continue;
+			const parts = splitText(made[index], ".");
+			if (!this.#memberAt(parts).held) this.forgetCreated(parts, true);
+		}
+		// The created object itself left with the node the replace took: with another module's content standing there and
+		// none of its members left, its creator has nothing at the path.
+		const ownership = this.slothlet.handlers.ownership;
+		for (const path of setValues(replacedPaths)) {
+			const history = ownership.getStoredHistory(path);
+			const standing = ownership.standingEntry(history);
+			if (standing === null || standing.source === CREATED_SOURCE) continue;
+			const keys = ownership.createdKeys(path);
+			const gone = filterList(
+				history,
+				(entry) =>
+					entry.source === CREATED_SOURCE &&
+					entry.value === undefined &&
+					!ArrayMethods.some(keys, (key) =>
+						ArrayMethods.some(ownership.getStoredHistory(`${path}.${key}`), (below) => below.moduleID === entry.moduleID)
+					)
+			);
+			for (let index = 0; index < gone.length; index++) ownership.removePath(path, gone[index].moduleID);
 		}
 	}
 
@@ -6343,6 +6368,51 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether the node at a path already shows what stands there once a module's record is gone, so the removal changes
+	 * nothing of it: the module's record is hidden by another module's replace, or another module's entry stands on the
+	 * path's stack, before and after, and a replace placed over the module's record left nothing of it on the node. A
+	 * module merged on later doesn't change that. What a module's mount brought beneath a node such a replace took over
+	 * is off the node as well, unless the module's own node stands there. Both removals (by id and by path) ask it for
+	 * every path before the first record goes.
+	 * @param {string} apiPath - The path.
+	 * @param {string} moduleID - The module being removed.
+	 * @returns {boolean} True when the node stays as it is.
+	 * @private
+	 */
+	#standsWithout(apiPath, moduleID) {
+		const ownership = this.slothlet.handlers.ownership;
+		const history = ownership.getPathHistory(apiPath);
+		// Off the api already: what the node holds here now, the host's value included, isn't this module's.
+		if (ArrayMethods.some(history, (entry) => entry.moduleID === moduleID && entry.shadowedBy !== undefined)) return true;
+		const standing = ownership.standingEntry(history);
+		if (standing === null) return false;
+		if (standing.moduleID === moduleID) {
+			const lastDot = StringMethods.lastIndexOf(apiPath, ".");
+			// A created member is marked by every replace above it, so standing here it was made after the last one.
+			if (lastDot === -1 || standing.source === CREATED_SOURCE) return false;
+			const live = resolveWrapper(this.#memberAtPath(this.slothlet.api, this.normalizeApiPath(apiPath).parts))?.____slothletInternal;
+			if (live && !live.userAssigned && splitText(String(live.moduleID), MODULE_ID_SEPARATOR)[0] === moduleID) return false;
+			const parentPath = StringMethods.slice(apiPath, 0, lastDot);
+			return (
+				ArrayMethods.some(ownership.getPathHistory(parentPath), (entry) => entry.moduleID === moduleID) &&
+				this.#standsWithout(parentPath, moduleID)
+			);
+		}
+		let over = false;
+		for (let index = history.length - 1, above = true; index >= 0; index--) {
+			const entry = history[index];
+			if (entry.moduleID === moduleID) {
+				above = false;
+				continue;
+			}
+			// Held off the api by this module alone, the entry comes back with the removal.
+			if (entry.shadowedBy && ArrayMethods.every(entry.shadowedBy, (id) => id === moduleID)) return false;
+			if ((above || entry === standing) && ownership.getPlacementMode(entry.moduleID, apiPath) === "replace") over = true;
+		}
+		return over;
+	}
+
+	/**
 	 * The wrappers the modules still owning `apiPath` contributed there, other than the live one (#531).
 	 * @param {string} apiPath - A rolled-back path.
 	 * @param {object} live - The live (raw) wrapper at `apiPath`.
@@ -6946,6 +7016,7 @@ export class ApiManager extends ComponentBase {
 				this.#forgetRemovedModule(scopedModuleIDKey, recordHistory);
 			}
 			const restoreContext = { restored: new Set(), removedPaths: setFrom(targets), removedModuleID: scopedModuleIDKey };
+			const unchangedAt = setFrom(filterList(targets, (path) => this.#standsWithout(path, scopedModuleIDKey)));
 			for (let ofIndex = 0, ofList = targets; ofIndex < ofList.length; ofIndex++) {
 				const target = ofList[ofIndex];
 				const targetParts = this.normalizeApiPath(target).parts;
@@ -6963,6 +7034,7 @@ export class ApiManager extends ComponentBase {
 							? liveNodes[0] !== null && !ArrayMethods.includes(this.#survivingNodes(target, scopedModuleIDKey), liveNodes[0])
 							: resolveWrapper(entry.value) !== null && resolveWrapper(entry.value) === liveNodes[0])
 				);
+				const unchanged = SetMethods.has(unchangedAt, target);
 				const scopedResult = ownership.removePath(target, scopedModuleIDKey);
 				// A merge-loser's raw routine contribution at this exact path is never pruned by
 				// impl:removed on a "restore" outcome (the live tree already showed the current
@@ -6970,8 +7042,8 @@ export class ApiManager extends ComponentBase {
 				// removal path above (#372). Reuses onImplRemoved()'s own (apiPath, moduleID)
 				// filter; harmless no-op when impl:removed already pruned it via a real "delete".
 				this.slothlet.handlers.routineManager?.onImplRemoved?.({ apiPath: target, moduleID: scopedModuleIDKey });
-				if (scopedResult.action === "restore" && scopedResult.wasCurrent === false && this.#replaceStandsAt(target)) {
-					// Another module's replace is what stands there: nothing of it changes.
+				if (scopedResult.action === "restore" && unchanged) {
+					// Nothing of this module's is on the node: it stays as it is.
 					ownership.unshadowSubtree(target, scopedModuleIDKey);
 				} else if (scopedResult.action === "restore") {
 					// What this module's replace took off the api under the node comes back with the revert.
@@ -7021,10 +7093,10 @@ export class ApiManager extends ComponentBase {
 						for (const owned of setValues(set)) if (StringMethods.startsWith(owned, `${target}.`)) return true;
 						return false;
 					});
-					if (!stillHasChild) {
+					if (!unchanged && !stillHasChild) {
 						await this.deletePath(this.slothlet.api, targetParts);
 						await this.deletePath(this.slothlet.boundApi, targetParts);
-					} else await this.#dropKeptFunction(target);
+					} else if (!unchanged) await this.#dropKeptFunction(target);
 					// A member another module's replace held off the api is removed there too, or removing that module
 					// would bring it back.
 					this.#forgetHiddenMember(target, scopedModuleIDKey);
@@ -7147,7 +7219,9 @@ export class ApiManager extends ComponentBase {
 			// getModuleMounts above already needs the ownership handler, and unregister() always returns a result object, so
 			// the fallback is unreachable.
 			// Where the module's own replace stands, read before its records go.
-			const replacedAt = this.#replacedBy(moduleIDKey, this.slothlet.handlers.ownership.getModulePaths(moduleIDKey));
+			const heldPaths = this.slothlet.handlers.ownership.getModulePaths(moduleIDKey);
+			const replacedAt = this.#replacedBy(moduleIDKey, heldPaths);
+			const unchangedAt = setFrom(filterList(heldPaths, (path) => this.#standsWithout(path, moduleIDKey)));
 			const result = /* v8 ignore next */ this.slothlet.handlers.ownership?.unregister?.(moduleIDKey) || { removed: [], rolledBack: [] };
 			// A merge-loser's raw routine contribution is never pruned by impl:removed (it was never
 			// the live property at its path), so it must be pruned explicitly here alongside the
@@ -7222,7 +7296,7 @@ export class ApiManager extends ComponentBase {
 					listPush(pathsToRollback, {
 						apiPath: path,
 						restoredTo: currentOwner.moduleID,
-						untouched: !SetMethods.has(takenOverPaths, path) && this.#replaceStandsAt(path)
+						untouched: SetMethods.has(unchangedAt, path)
 					});
 				} else if (!hasChildrenWithOtherOwners) {
 					// No owner (or self-ownership) and no children with other owners → safe to delete
@@ -7276,6 +7350,7 @@ export class ApiManager extends ComponentBase {
 				// What of it another module's replace holds off the api goes too: the detached node it sits on is what
 				// removing that module restores from, and would bring it back.
 				this.#forgetHiddenMember(removedPath, moduleIDKey);
+				if (SetMethods.has(unchangedAt, removedPath)) continue;
 				if (ArrayMethods.some(restoredRoots, (prefix) => StringMethods.startsWith(removedPath, prefix))) continue;
 				const { parts } = this.normalizeApiPath(removedPath);
 				// A member of a value the module holds (what an object it created holds) leaves the api with the node above
