@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:52:46-08:00 (1798411966)
+ *	@Last modified time: 2026-12-27T16:08:02-08:00 (1798416482)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -87,6 +87,11 @@ beforeAll(() => {
 	writeFileSync(
 		path.join(BACK, "d1", "d2", "a.mjs"),
 		`import { self } from "@cldmv/slothlet/runtime";\nexport function a() {\n\treturn "a";\n}\na.make = () => () => self.vault.secret();\n`
+	);
+	mkdirSync(path.join(BACK, "d1", "d2", "d3"), { recursive: true });
+	writeFileSync(
+		path.join(BACK, "d1", "d2", "d3", "c.mjs"),
+		`import { self } from "@cldmv/slothlet/runtime";\nexport function c() {\n\treturn "c";\n}\nc.make = () => () => self.vault.secret();\n`
 	);
 	for (const dir of [MOD, MOD_COPY]) {
 		mkdirSync(path.join(dir, "sub"), { recursive: true });
@@ -721,5 +726,70 @@ describe.each(configs)("a delete stays made however it is carried out (#1528) $n
 				});
 			});
 		}
+	}
+});
+
+describe.each(configs)("what a delete takes off is the same however the member was written over (#1528) $name", ({ mode, runtime }) => {
+	const other = () => "written";
+	const cases = [
+		{
+			name: "written over, then removed",
+			file: "a",
+			change: async (api) => {
+				await api.d1.d2.a();
+				api.d1.d2.a = other;
+				await api.slothlet.api.remove("d1.d2.a");
+			}
+		},
+		{
+			name: "written over with data, then removed",
+			file: "a",
+			change: async (api) => {
+				await api.d1.d2.a();
+				api.d1.d2.a = 5;
+				await api.slothlet.api.remove("d1.d2.a");
+			}
+		},
+		{
+			name: "written over, then deleted twice",
+			file: "a",
+			change: (api) => {
+				api.d1.d2.a = other;
+				delete api.d1.d2.a;
+				delete api.d1.d2.a;
+			}
+		},
+		{
+			name: "the folder above written over, then deleted",
+			file: "d3",
+			change: (api) => {
+				api.d1.d2.d3 = { c: other };
+				delete api.d1.d2.d3.c;
+			}
+		},
+		{
+			name: "the folder above written over, then deleted twice",
+			file: "d3",
+			change: (api) => {
+				api.d1.d2.d3 = { c: other };
+				delete api.d1.d2.d3.c;
+				delete api.d1.d2.d3.c;
+			}
+		}
+	];
+	for (const { name, file, change } of cases) {
+		it(`leaves the module's own function answering (${name})`, async () => {
+			await withApi({ mode, runtime, perms: true, base: BACK }, async (api) => {
+				const made = file === "a" ? await api.d1.d2.a.make() : await api.d1.d2.d3.c.make();
+				await api.slothlet.api.reload("d1");
+				await change(api);
+				await api.d1.d2;
+				await answered(() => api.d1.d2.leaf.f());
+				expect(await answered(() => made())).toBe("SECRET");
+				expect(await answered(() => made())).toBe("SECRET");
+				await api.slothlet.api.reload("d1");
+				expect(await answered(() => made())).toBe("SECRET");
+			});
+		});
 	}
 });
