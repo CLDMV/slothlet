@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:29:43-08:00 (1795868983)
+ *	@Last modified time: 2026-12-27T20:05:54-08:00 (1798430754)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -62,6 +62,23 @@ export function cycle() {
 		twoStep: conn.self.loop.back === conn.self,
 		reread: self.things.x.conn.self === conn.self,
 		deepEqual: attempt(() => isDeepStrictEqual(conn.self, expected))
+	};
+}
+
+/**
+ * Read the cyclic node twice through `self` and compare each lap to the node itself (#2009): after the folder add,
+ * the module's own reads hand back the same view the lap went through, with the node's identity intact.
+ * @returns {Record<string, boolean>} Each identity comparison.
+ * @example
+ * identity(); // { selfIsSelf: true, loopBackIsSelf: true, twoReadsSameView: true }
+ */
+export function identity() {
+	const conn = self.things.x.conn;
+	const again = self.things.x.conn;
+	return {
+		selfIsSelf: conn.self === conn,
+		loopBackIsSelf: conn.loop.back === conn,
+		twoReadsSameView: conn === again
 	};
 }
 
