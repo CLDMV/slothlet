@@ -6053,20 +6053,11 @@ export class ApiManager extends ComponentBase {
 				collisionMode: collisionMode,
 				// For single file loading, pass file filter
 				fileFilter: fileFilter,
-				// A single-file / synthetic mount exposes the file's exports directly at the mount path
-				// (the intermediate filename key is unwrapped below), so the builder must not path that
-				// level either — otherwise every leaf keeps a filename segment the api never exposes.
-				rootUnwrap: isFile || isSynthetic,
 				cacheBust,
 				hidden: restOptions.hidden ?? null,
-				// Synthetic / in-memory leaf (#117): supply the raw inline exports + a name for the
-				// intermediate key (unwrapped below, exactly like a single file).
-				...(isSynthetic
-					? {
-							syntheticExports,
-							syntheticName: parts.length ? parts[parts.length - 1] : "synthetic"
-						}
-					: {})
+				// Synthetic / in-memory leaf (#117): supply the raw inline exports; the builder takes the
+				// intermediate key's name from the mount path itself.
+				...(isSynthetic ? { syntheticExports } : {})
 			});
 		} catch (err) {
 			revertSpeculativeState();
