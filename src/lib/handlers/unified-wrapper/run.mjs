@@ -6287,6 +6287,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {*} The value.
 		 */
 		const readMember = (prop, receiver, extract = false) => {
+			// A walk takes a node the node holds with no read made, so what it takes is the node itself. A view built over it is
+			// kept and handed to the reader that reads the member next, so the walk builds it over the form a read through
+			// `self` hands that reader: the node itself shows its every member to whoever asks Node to print it.
+			const asRead = (value) => (extract && isApiNode(value) ? selfView(value) : value);
 			// The `toJSON` of a node made to stand for what the run held serializes for whoever calls it, as a node's does outside
 			// a run: the view it gives is read as each reader may read it. The module that read it stands for a call no flow
 			// accounts for (a callback run later), where the caller cannot be told.
@@ -6518,7 +6522,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// The walk takes the member's data by the node's extract read, with no getter run and no gate made.
 					const read = extract ? WeakMapMethods.get(EXTRACT_MEMBERS, nodeWrapperOf(instanceNodeOf(real)) ?? real) : undefined;
 					const live = read !== undefined ? read(prop) : throughRunView(() => Reflect.get(real, prop));
-					if (sameSnapshotMember(live, held.value)) return handOut(prop, live, local);
+					if (sameSnapshotMember(live, held.value)) return handOut(prop, asRead(live), local);
 					const gate = nodeWrapperOf(real);
 					if (gate && !extract) enforceRead(gate, prop, unwrapSelfView(held.value));
 					const handed = snapshotValue(held.value);
@@ -6582,7 +6586,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (fixed !== undefined && !fixed.configurable && "value" in fixed && fixed.writable === false)
 					return handOut(prop, fixed.value, local);
 			}
-			return handOut(prop, value, local);
+			return handOut(prop, asRead(value), local);
 		};
 		/**
 		 * Bring a change the run made through a view the content's closing closed onto the shell, whose members the view
@@ -8493,7 +8497,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const outer = WeakMapMethods.get(RUN_MEMBER_ENUMS, real);
 				return outer === undefined ? undefined : outer(prop);
 			}
-			const described = real === undefined || real === null ? undefined : Reflect.getOwnPropertyDescriptor(real, prop);
+			// A closed node describes a member by a read made as the reader, refused to one that may not read it: nothing
+			// here answers then, and the walk takes the member for the view over its shape to decide.
+			let described;
+			try {
+				described = real === undefined || real === null ? undefined : Reflect.getOwnPropertyDescriptor(real, prop);
+			} catch (error) {
+				if (error?.code !== "PERMISSION_DENIED") throw error;
+			}
 			return described === undefined ? undefined : described.enumerable;
 		};
 		const fillShape = (shape, codeKeys) => {
@@ -8518,7 +8529,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				)
 					SetMethods.delete(listing, held);
 			}
-			for (let index = 0, heldList = Reflect.ownKeys(view); index < heldList.length; index++) SetMethods.add(listing, heldList[index]);
+			// A closed node's listing describes each member it holds, by a read made as the reader, and is refused to one
+			// that may not read a member. The walk reads as nobody, so there the names the run wrote are taken from its own
+			// record of them.
+			let added;
+			try {
+				added = Reflect.ownKeys(view);
+			} catch (error) {
+				if (error?.code !== "PERMISSION_DENIED") throw error;
+				added = [];
+				if (entries !== undefined) for (const entry of mapValues(entries)) if (entry.op !== "delete") listPush(added, entry.prop);
+			}
+			for (let index = 0; index < added.length; index++) SetMethods.add(listing, added[index]);
 			const names = setToArray(listing);
 			for (let index = 0; index < names.length; index++) {
 				const name = names[index];

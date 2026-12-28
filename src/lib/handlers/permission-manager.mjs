@@ -7,13 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
-<<<<<<< HEAD
  *	@Last modified time: 2026-12-28T05:52:47-08:00 (1798465967)
-||||||| parent of bd3db3d91 (fix(permissions): decide a read through a held Proxy at the member read, before and after its traps)
- *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
-=======
- *	@Last modified time: 2026-12-27T14:44:34-08:00 (1798411474)
->>>>>>> bd3db3d91 (fix(permissions): decide a read through a held Proxy at the member read, before and after its traps)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -450,7 +444,6 @@ function runtime_patternReaches(pattern, target, beneath = false) {
 }
 
 /**
-<<<<<<< HEAD
  * Whether a pattern could match a path ending in one of the names: false only when it ends in a plain name that is none
  * of them.
  * @param {string} pattern - The pattern.
@@ -464,8 +457,6 @@ function runtime_endsInOneOf(pattern, names) {
 }
 
 /**
-||||||| parent of 77b761aa9 (fix: a member the module's own Proxy answers is decided at its own path once the plain instance has answered (#1994))
-=======
  * Whether a pattern matches the path `target` or a proper ancestor of it (#667, #2418): one of its alternatives is
  * consumed at or before the path ends, every segment of it matching on the way — a deny on an ancestor of the path
  * refuses every read beneath that ancestor, so the reads of the path are refusable by it. A pattern that reaches
@@ -504,7 +495,6 @@ function runtime_patternReachesAbove(pattern, target) {
 }
 
 /**
->>>>>>> 77b761aa9 (fix: a member the module's own Proxy answers is decided at its own path once the plain instance has answered (#1994))
  * Whether a write pattern matches the path `target` and every path beneath it (#667): one of its alternatives ends in
  * `.**` (or is `**`), and what comes before matches the path or a path above it. It answers yes only when sure.
  * @param {string} pattern - The write pattern, without `:write`.

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:49:30-08:00 (1798411770)
+ *	@Last modified time: 2026-12-27T18:12:15-08:00 (1798423935)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,8 +18,8 @@
  * reader's own rules (docs/PERMISSIONS.md, "The api root is no exception").
  *
  * Expectations come from docs/PERMISSIONS.md, "Read-Level Gating": `JSON.stringify(self)` gives what `JSON.stringify(api)` gives the
- * host less the members this reader may not read, the framework's own `slothlet` namespace included, and never throws
- * for a member the reader did not name. A getter of a root member the host defines is listed only to a caller whose
+ * host less the members this reader may not read, and never throws for a member the reader did not name; the
+ * framework's own `slothlet` namespace and a module's namespace stay in it, holding what the reader may read there. A getter of a root member the host defines is listed only to a caller whose
  * rules allow both the read and the call of its path, and deciding whether to walk a value runs none of a
  * module's own Proxy's traps.
  */
@@ -86,7 +86,7 @@ describe.each(matrix)("what a module's self serializes ($mode, $runtime, $attrib
 				expect(typeof text, where).toBe("string");
 				const parsed = JSON.parse(text);
 				// PERMISSIONS.md, "Read-Level Gating": what JSON.stringify(api) gives the host, less the members this reader may not read,
-				// the framework's own slothlet namespace included, and never a throw for a member the reader did not name.
+				// the framework's own slothlet namespace kept, and never a throw for a member the reader did not name.
 				expect(parsed.slothlet, where).toBeTruthy();
 				const hostKeys = Object.keys(JSON.parse(JSON.stringify(api)).slothlet ?? {});
 				for (const key of Object.keys(parsed.slothlet)) expect(hostKeys, `${where}: ${key}`).toContain(key);
@@ -98,12 +98,12 @@ describe.each(matrix)("what a module's self serializes ($mode, $runtime, $attrib
 		}
 	});
 
-	it("a reader denied the namespace is left it out of every listing and serialization, and nothing throws", async () => {
+	it("a reader denied everything beneath the framework's namespace still serializes it, holding none of that", async () => {
 		await load([...allowAll, deny("slothlet.**")], "deny");
 		await everywhere(async (where) => {
 			const text = await api.reader.json();
 			expect(typeof text, where).toBe("string");
-			expect(text.includes('"slothlet"'), where).toBe(false);
+			expect(JSON.parse(text).slothlet, where).toEqual({ hook: {}, metadata: {}, event: {} });
 		});
 	});
 
@@ -132,16 +132,12 @@ describe.each(matrix)("what a module's self serializes ($mode, $runtime, $attrib
 		// The function root's JSON.stringify is undefined (JSON.stringify of a function is), so the check runs on the
 		// object root only; the function root's listing is pinned by the row above it. The expected names are written
 		// down: the host's own form's members — the walk leaves a function member out, so a root module that is a
-		// function is not listed — less the members this reader may not read.
-		for (const [rules, denied] of [
-			[allowAll, []],
-			[[...allowAll, deny("slothlet.**")], ["slothlet"]]
-		]) {
+		// function is not listed. A namespace keeps its name whatever the rules refuse beneath it.
+		for (const rules of [allowAll, [...allowAll, deny("slothlet.**")]]) {
 			await load(rules, "deny");
 			await everywhere(async (where) => {
 				const jsonKeys = Object.keys(JSON.parse(await api.reader.json())).sort();
-				const expected = ["owner", "reader", "slothlet"].filter((key) => !denied.includes(key));
-				expect(jsonKeys, where).toEqual(expected);
+				expect(jsonKeys, where).toEqual(["owner", "reader", "slothlet"]);
 			});
 		}
 	});
@@ -165,12 +161,12 @@ describe.each(matrix)("what a module's self serializes ($mode, $runtime, $attrib
 		});
 	});
 
-	it("a reader denied a module's namespace is left it out of the self form in a nested run too, the rest of it present", async () => {
+	it("a reader denied a module's namespace finds it in the self form holding no data, in a nested run too", async () => {
 		await load([...allowAll, deny("owner.**")], "deny");
 		await everywhere(async (where) => {
-			const jsonKeys = Object.keys(JSON.parse(await api.reader.json())).sort();
-			const expected = ["owner", "reader", "slothlet"].filter((key) => key !== "owner");
-			expect(jsonKeys, where).toEqual(expected);
+			const parsed = JSON.parse(await api.reader.json());
+			expect(Object.keys(parsed).sort(), where).toEqual(["owner", "reader", "slothlet"]);
+			expect(parsed.owner, where).toEqual({});
 		});
 	});
 
