@@ -8884,6 +8884,10 @@ export class ApiManager extends ComponentBase {
 		const cacheManager = this.slothlet.handlers.apiCacheManager;
 		const addOrder = (id) => this.#addOrder(id);
 		const covers = (outer, inner) => outer === "." || inner === outer || StringMethods.startsWith(inner, `${outer}.`);
+		const holdsUnder = (endpoint) =>
+			ArrayMethods.some(mapEntriesToArray(ownershipBefore ?? new Map()), (ofEntry) => {
+				return covers(endpoint, ofEntry[0]) && ArrayMethods.some(ofEntry[1], (pair) => pair.entry.moduleID === moduleID);
+			});
 		const held = new Set();
 		const mounts = [];
 		for (let ofIndex = 0, ofList = cacheManager.getAllModuleIDs(); ofIndex < ofList.length; ofIndex++) {
@@ -8895,8 +8899,10 @@ export class ApiManager extends ComponentBase {
 			if (ownership) {
 				const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, entry.endpoint);
 				const owner = prior ? ownership.snapshotOwner(prior) : ownership.getCurrentOwner(entry.endpoint)?.moduleID;
-				// A module added after the one whose replace stands is not held off by it: what it adds there is live.
-				if (owner === id && !(addOrder(moduleID) > addOrder(id))) SetMethods.add(held, entry.endpoint);
+				// A module added after the one whose replace stands is not held off by it: what it adds there is live. One a
+				// removal took off the endpoint holds nothing there any more, and stays off.
+				const addedOver = addOrder(moduleID) > addOrder(id) && holdsUnder(entry.endpoint);
+				if (owner === id && !addedOver) SetMethods.add(held, entry.endpoint);
 				continue;
 			}
 			const own = cacheManager.get(moduleID);
