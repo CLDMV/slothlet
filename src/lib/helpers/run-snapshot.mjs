@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:31:07-08:00 (1798083067)
+ *	@Last modified time: 2026-12-27T21:45:05-08:00 (1798436705)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -117,6 +117,8 @@ class Domain {
 	constructor() {
 		/** The last tick handed out. */
 		this.clock = 0;
+		/** How many runs under full isolation are open (see {@link noteFullRun}). */
+		this.fullRuns = 0;
 		/** How many times an object's stamp has been written: it differs between two reads only if an object changed between them. */
 		this.saves = 0;
 		/** Start → how many open runs started on it. */
@@ -236,6 +238,18 @@ export function anyRunOpen() {
  */
 export function runsOpen(domain) {
 	return domain !== null && domain.live !== 0;
+}
+
+/**
+ * Note that a run's snapshot is a full-isolation run's: only those read what an accessor's object held at their start.
+ * @param {RunSnapshot|null|undefined} snap - The snapshot.
+ * @returns {void}
+ * @internal
+ */
+export function noteFullRun(snap) {
+	if (snap === null || snap === undefined || snap.full) return;
+	snap.full = true;
+	snap.instance.fullRuns++;
 }
 
 /**
@@ -489,6 +503,8 @@ class RunSnapshot extends Domain {
 		/** An object the run's code handed a call as itself → true: the run holds it as itself (see {@link noteHandedIn}). */
 		this.handedIn = new WeakMap();
 		this.closed = false;
+		// Whether the run is under full isolation (see noteFullRun).
+		this.full = false;
 		openSnapshots++;
 		// What the run it was opened in holds in its own copies is saved now, as of this run's start: the outer run changes
 		// them as itself, where nothing sees the change.
@@ -521,6 +537,7 @@ export function closeRunSnapshot(snap) {
 	if (snap === null || snap === undefined || snap.closed) return;
 	snap.closed = true;
 	openSnapshots--;
+	if (snap.full) snap.instance.fullRuns--;
 	if (snap.parent !== null) {
 		dropStart(snap.parent, snap.start);
 		dropStart(snap.instance, snap.base);

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T13:07:09-08:00 (1798405629)
+ *	@Last modified time: 2026-12-27T21:45:05-08:00 (1798436705)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,6 +32,7 @@ import { util, EventEmitter } from "#helpers/platform";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { copySourceOf, isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
+import { CURRENT, versionAt } from "#helpers/run-snapshot";
 import {
 	ArrayMethods,
 	Arrays,
@@ -299,6 +300,117 @@ function accessorAtHolder(holder, prop) {
 	return accessorHeld(holder, prop);
 }
 
+/**
+ * The wrappers of each instance that hold a recorded accessor: what a run's window saves the answers of (#1823). Held
+ * weakly, so a node removed from the instance is not kept by the list.
+ * @type {WeakMap<object, Set<WeakRef<object>>>}
+ * @private
+ */
+const ACCESSOR_NODES = new WeakMap();
+
+/**
+ * Put a wrapper on its instance's list of wrappers that hold a recorded accessor.
+ * @param {object} wrapper - The wrapper.
+ * @returns {void}
+ * @internal
+ */
+function noteAccessorNode(wrapper) {
+	let nodes = WeakMapMethods.get(ACCESSOR_NODES, wrapper.____slothlet);
+	if (nodes === undefined) WeakMapMethods.set(ACCESSOR_NODES, wrapper.____slothlet, (nodes = new Set()));
+	SetMethods.add(nodes, new WeakRef(wrapper));
+}
+
+/**
+ * An instance's list of wrappers, also the subject a window's save of their answers is kept under.
+ * @param {object} instance - The instance.
+ * @returns {Set<WeakRef<object>>|undefined} The list.
+ * @internal
+ */
+function accessorList(instance) {
+	return WeakMapMethods.get(ACCESSOR_NODES, instance);
+}
+
+/**
+ * {@link heldAccessors} for every wrapper on an instance's list, saved before the instance's code runs outside every run so
+ * that a run open then keeps the accessors it started with. Only {@link accessorAtStart} reads it.
+ * @param {object} instance - The instance.
+ * @returns {Map<object, Map<string|symbol, *>>} The answers, by wrapper.
+ * @internal
+ */
+function instanceAccessors(instance) {
+	const saved = new Map();
+	const nodes = WeakMapMethods.get(ACCESSOR_NODES, instance);
+	for (const reference of setValues(nodes)) {
+		const wrapper = WeakRefMethods.deref(reference);
+		if (wrapper === undefined) SetMethods.delete(nodes, reference);
+		else if (!wrapper.____slothletInternal.invalid) {
+			const answers = heldAccessors(wrapper);
+			if (answers !== undefined) MapMethods.set(saved, wrapper, answers);
+		}
+	}
+	return saved;
+}
+
+/**
+ * What the object an accessor was taken from held at `prop` when a run started: the only answer to that question
+ * (#1823). The instance's save of its recorded accessors is asked first, then the node's saved version, whose own member
+ * stands for one it has no answer for.
+ * @param {object} wrapper - The wrapper.
+ * @param {string|symbol} prop - The member's key.
+ * @param {object|null|undefined} snap - The run's snapshot.
+ * @param {object|null} [version=null] - The node's saved version for the run.
+ * @returns {{answer: ({descriptor: PropertyDescriptor}|{proxy: boolean}|null)}|null} The answer, or null when nothing
+ *   was saved, so the object is asked as it is now.
+ * @internal
+ */
+function accessorAtStart(wrapper, prop, snap, version = null) {
+	if (snap === null || snap === undefined || snap.closed) return null;
+	const nodes = WeakMapMethods.get(ACCESSOR_NODES, wrapper.____slothlet);
+	const saved = nodes === undefined ? CURRENT : versionAt(snap.instance, nodes, snap.base);
+	const own = saved === CURRENT ? undefined : MapMethods.get(saved, wrapper);
+	if (own !== undefined) return { answer: MapMethods.get(own, prop) ?? null };
+	if (version === null || version === undefined) return null;
+	if (version.accessors !== undefined && MapMethods.has(version.accessors, prop))
+		return { answer: MapMethods.get(version.accessors, prop) };
+	const member = MapMethods.get(version.members, prop);
+	if (member === undefined || member.accessor === undefined) return { answer: null };
+	return { answer: { descriptor: originalAccessor(member.accessor) } };
+}
+
+/**
+ * Whether a wrapper holds a recorded accessor at a key.
+ * @param {object} wrapper - The wrapper.
+ * @param {string|symbol} key - The member's key.
+ * @returns {boolean} True when it does.
+ * @internal
+ */
+function moduleAdopts(wrapper, key) {
+	return adoptedRecordOf(wrapper, key) !== undefined;
+}
+
+/**
+ * What a write to an accessor the build took from a module's object is made with: the accessor that object holds, or a
+ * plain data write when it holds none (#1823).
+ * @param {object} wrapper - The wrapper holding the accessor.
+ * @param {string|symbol} key - The member's key.
+ * @param {{get?: Function, set?: Function}} descriptor - The accessor the node holds.
+ * @param {{answer: *}|null} [atStart=null] - What a run started with (see {@link accessorAtStart}); null asks the object
+ *   as it is now.
+ * @returns {{data: true}|{get?: Function, set?: Function, replaced: boolean}|null} The decision, or null for an accessor
+ *   that is the node's own.
+ * @internal
+ */
+function moduleWriteDecision(wrapper, key, descriptor, atStart = null) {
+	if (!isModuleAdoptedAccessor(wrapper, key, descriptor)) return null;
+	const held = atStart !== null ? atStart.answer : implAccessorAt(wrapper, key);
+	if (held === null || held.proxy === true) return { data: true };
+	const own = originalAccessor(descriptor);
+	return {
+		get: held.descriptor.get,
+		set: held.descriptor.set,
+		replaced: held.descriptor.get !== own.get || held.descriptor.set !== own.set
+	};
+}
 /**
  * The record the build made for the accessor a wrapper adopted at a key (see `MODULE_ADOPTED_ACCESSORS`).
  * @param {object} wrapper - The wrapper.
@@ -2436,6 +2548,12 @@ export function NodesLayer(Base) {
 				Base.define("nodes", {
 					valueOfFor,
 					implAccessorAt,
+					noteAccessorNode,
+					accessorList,
+					instanceAccessors,
+					accessorAtStart,
+					moduleAdopts,
+					moduleWriteDecision,
 					dropAdoptedRecord,
 					replacedAccessor,
 					accessorHolderOf,
