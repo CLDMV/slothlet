@@ -1444,7 +1444,14 @@ While the permission system is on, a definition by the host or by module code th
 
 On a sealed or frozen root, whatever the permission mode, `self` holds the stand-ins its descriptions hand out, so module code redefines an accessor by the description it reads: `Object.defineProperty(self, "acc", Object.getOwnPropertyDescriptor(self, "acc"))` is taken, and a definition naming the original functions again throws a `TypeError`, also in the module that defined them.
 
-An accessor a node holds as a member of its own — `shop.total` on a module node, or an accessor on a class instance's prototype beneath it — follows the same shape ([#1470](https://github.com/CLDMV/slothlet/issues/1470)). A reader the member's read refuses is handed a description whose halves decide at their call: the getter runs the member's code and holds what it answered to the member's read rule for the module that took the description, and the setter runs the member's write check before it runs the member's code — so a half the refused reader was handed, took from a description or kept from one refuses whoever runs it, the reader itself, the host or another module alike, while a module the rules allow, and the host, run the member's code as a direct read or write of the member runs it. The member stays out of the listings that read no value and out of the plural `Object.getOwnPropertyDescriptors`, as a denied data member does. As at the root, describing decides silently and calling a refused half emits one `permission:denied` event.
+An accessor a node holds as a member of its own — `shop.total` on a module node — is described the same way ([#1470](https://github.com/CLDMV/slothlet/issues/1470)):
+
+- The description is given. Its `get` holds what the member's getter answered to the member's read rule, decided twice: for whoever runs the half, as a read of the member through the node is, and for the module that took the description, and the calls that module's code ran inside when it took it — each must be allowed. A half a refused module takes refuses the module itself, the host and an allowed module alike; a half an allowed module keeps refuses a reader the rules refuse.
+- Its `set` decides the same way by the write: the write check runs for whoever runs the half and for the module that took it, and the calls its code ran inside, before the member's code runs.
+- Where the node holds the accessor non-configurable (a sealed or frozen node, or a non-configurable accessor the module holds), the description cannot re-half the member: it names the halves the node holds, and a half runs as the reader calling it is — the host running a half a refused module took is answered, as the read of a fixed member is.
+- The member stays out of the listings that read no value and out of the plural `Object.getOwnPropertyDescriptors`, as a denied data member does.
+
+As at the root, describing decides silently, and calling a refused half emits one `permission:denied` event.
 
 To gate **calls only** and leave data-value reads unchecked, opt out with `gating.read: false`:
 
