@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-27T21:47:52-08:00 (1798436872)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -77,6 +77,7 @@ let trustedRootOwn,
 	FRAMEWORK_WRITES,
 	ROOT_PROXIES,
 	isUnchangingDefinition,
+	memberUnchanged,
 	HOST_READER,
 	SEALED_SHELL_READER,
 	unwrapSelfView,
@@ -1306,6 +1307,10 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	const heard = named && (!own || ownedWrite !== null) && heardRootChange(slothlet);
 	// What the member holds before the change, for the reload record: reading a descriptor runs no getter.
 	const prior = Reflect.getOwnPropertyDescriptor(api, prop);
+	// A writable member written the value it holds keeps what stands there, by the host or by module code: nothing is
+	// stored and no reload has a write to keep, so the file's new value wins (#2536).
+	const rewritten =
+		op === "set" && prior !== undefined && prior.writable === true && memberUnchanged(prior, { __proto__: null, value: stored });
 	const before = heard ? Reflect.getOwnPropertyDescriptor(api, prop) : null;
 	// A definition that creates the member is announced whatever it describes: a generic one ({ enumerable: true }) places
 	// the member holding undefined, as on a plain object.
@@ -1337,7 +1342,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// Both are written before anything records the change.
 	let held;
 	if (op === "set") {
-		if (!Reflect.set(api, prop, stored)) return false;
+		if (!rewritten && !Reflect.set(api, prop, stored)) return false;
 		// The api holds the key as its own once the write stands, as on a plain object. A set an inherited setter
 		// answers (a `__proto__` set on any object, a member's own setter on a prototype) changes what the setter
 		// changes and places no member the api holds, so it notes nothing and announces nothing (#1717).
@@ -1376,7 +1381,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// there is no member for a reload to keep or a later write to replace (#1717).
 	if (held !== undefined) {
 		const attributesOnly = prior !== undefined && "value" in prior && "value" in held && sameHeld(prior.value, held.value);
-		noteRootWrite(slothlet, api, prop, true, attributesOnly);
+		if (!rewritten) noteRootWrite(slothlet, api, prop, true, attributesOnly);
 	}
 	// 9. The event, once the change stands: a member written at runtime is announced as one placed by a load is (#1717). A
 	// definition is reported by what the member holds after it: its value, or an accessor's getter (its setter when it has
@@ -2269,6 +2274,7 @@ export function RootLayer(Base) {
 					isRootFunctionAnswer = methods.is.rootFunctionAnswer;
 					isTerminalData = methods.is.terminalData;
 					isUnchangingDefinition = methods.is.unchangingDefinition;
+					memberUnchanged = methods.traps.memberUnchanged;
 					makerInstanceID = methods.nodes.makerInstanceID;
 					prototypeForReader = methods.prototype.forReader;
 					enforcePermission = methods.rules.enforcePermission;

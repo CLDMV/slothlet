@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-27T21:47:52-08:00 (1798436872)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1187,6 +1187,9 @@ function memberUnchanged(before, after) {
 	if ("value" in before !== "value" in after) return false;
 	if ("value" in before) {
 		if (Objects.is(before.value, after.value)) return true;
+		// A node holding a primitive or a nullish value holds that value, `undefined` included.
+		const node = resolveWrapper(before.value);
+		if (node?.___holdsValue() === true && Objects.is(node.___heldValue(), after.value)) return true;
 		const held = heldValueOf(before.value);
 		if (held === undefined) return false;
 		return Objects.is(held, after.value) || Objects.is(held, heldValueOf(after.value));
@@ -5055,6 +5058,11 @@ export function TrapsLayer(Base) {
 							hasOwn(wrapper, prop)
 						)
 							return false;
+
+						// A writable member written the value it holds keeps what stands there, as at the root: nothing is stored and no
+						// reload has a write to keep (#2536). The module's own object has taken the write above.
+						const before = ownWrite || runTreeNode || queuedDelete ? undefined : heldMemberDescriptor(wrapper, prop);
+						if (before !== undefined && reportsWritable(wrapper, prop) && memberUnchanged(before, { __proto__: null, value })) return true;
 
 						// A member the node already holds is replaced where it stands (the definition below), so it keeps its
 						// place among the node's keys, as an assignment to an object's member does (#746).
