@@ -218,6 +218,18 @@ describe.each(configs)("$mode / permissions $guarded", ({ mode, guarded }) => {
 			expect(await inRun((view) => view.mod.freeze())).toBe("taken");
 		});
 
+		it("reads a root member the host fixed once the run makes it read-only", async () => {
+			await load();
+			Object.defineProperty(api, "zk", { value: 1, writable: true, enumerable: true, configurable: false });
+			const seen = await inRun(async (view) => {
+				await mount();
+				Object.defineProperty(view, "zk", { writable: false });
+				return { read: view.zk, described: Object.getOwnPropertyDescriptor(view, "zk") };
+			});
+			expect(seen).toEqual({ read: 1, described: { value: 1, writable: false, enumerable: true, configurable: false } });
+			expect(api.zk).toBe(1);
+		});
+
 		it("takes a new root member naming a value alone, fixed", async () => {
 			await load();
 			const seen = await inRun(async (view) => {
