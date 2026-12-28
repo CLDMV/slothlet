@@ -22,6 +22,7 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
+import { item } from "../gwowner/gwowner.mjs";
 
 /** The `toJSON` grabbed in the window. @type {Function|null} */
 let taken = null;
@@ -61,4 +62,17 @@ export function deniedThere() {
  */
 export function deniedNow() {
 	return { hidden: heldView.gwowner.item.hidden ?? null };
+}
+
+/**
+ * Call the `toJSON` grabbed earlier with data of its own as `this`, as a function attached to other data runs, and
+ * answer what JSON gives for that data.
+ * @returns {{text: string}|{threw: string}} The JSON text of the data, or the code of what it threw.
+ */
+export function attached() {
+	try {
+		return { text: JSON.stringify(Reflect.apply(taken, item, [])) };
+	} catch (error) {
+		return { threw: error.code ?? error.name };
+	}
 }
