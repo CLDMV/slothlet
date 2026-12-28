@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T16:21:16-08:00 (1798244476)
+ *	@Last modified time: 2026-12-28T10:34:25-08:00 (1798482865)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3852,6 +3852,19 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			__proto__: null,
 			value: function (depth, options, inspect = util.inspect) {
 				try {
+					// A reader the rules refuse a read of the node at the path it was reached through (#1577) is not
+					// handed the node's print: the print would name members the reader's own reads are refused
+					// (#1400). Node reads a view's hook off its target, so the ask is made here, where the reached
+					// path is the view's own — a read at the node's own path is asked by nodeReadable below.
+					if (
+						inner.____slothlet?.handlers?.permissionManager?.isEnabled?.() &&
+						!readGateDecision(inner, String(inner.____slothletInternal.apiPath ?? ""), {
+							currentWrapper: capturedCaller,
+							ceiling,
+							context: inner.____slothlet.contextManager?.tryGetContext?.()?.context ?? null
+						}).allowed
+					)
+						return out;
 					return asKept(() => {
 						const hook = shownInner.___valueInspectHook();
 						if (hook !== null && hook !== VALUE_REVOKED) {
@@ -4391,15 +4404,16 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
  * host is reading.
  *
  * @param {object} wrapper - Wrapper being read.
+ * @param {object|null} [access=null] - The access the read is part of, which knows who makes it (see {@link beginAccess}).
  * @returns {{wrapper: object, ceiling: object|null}|null} The reading module's wrapper, with the call it read
  *   inside when the reading code was supplied to that call (#597).
  * @private
  */
-function capturedReader(wrapper) {
+function capturedReader(wrapper, access = null) {
 	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
 	if (!permissionManager || !permissionManager.isEnabled()) return null;
 	if (permissionManager.isCaptureEnabled?.() === false) return null;
-	const identity = wrapper.____slothlet.contextManager?.getCallerIdentity?.();
+	const identity = accessIdentity(access, wrapper.____slothlet.contextManager);
 	return identity?.currentWrapper ? { wrapper: identity.currentWrapper, ceiling: identity.ceiling ?? null } : null;
 }
 

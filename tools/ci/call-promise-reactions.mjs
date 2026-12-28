@@ -126,6 +126,7 @@ export const ALLOWED = {
 	],
 	"handlers/unified-wrapper/run.mjs": [
 		{ line: /const read = PromiseMethods\.then\(loaded, /, why: "a run's view of a stand-in: the node's load" },
+		{ line: /PromiseMethods\.then\(gate, theirs\)/, why: GATE },
 		{ line: /return PromiseMethods\.then\(read, onFulfilled, onRejected\)/, why: "a run's view of a stand-in: the node's load" },
 		{ line: /await wrapper\.___materialize\(\);$/, why: LOAD },
 		{

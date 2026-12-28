@@ -1509,16 +1509,18 @@ function asBookRead(read) {
  * @param {*} value - The member read.
  * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (see
  *   {@link resolveEnforcedCaller}).
+ * @param {{wrapper: object, ceiling: object|null}|null} [handed] - The reader that handed the member on, asked as well.
  * @returns {void}
  * @throws {SlothletError} PERMISSION_DENIED when the reader may not call the node.
  * @private
  */
-function enforceCodeMember(wrapper, value, kept = null) {
+function enforceCodeMember(wrapper, value, kept = null, handed = null) {
 	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
 	if (!permissionManager?.isEnabled()) return;
 	if (!memberHoldsCode(value, searchDepth(wrapper.____slothlet) + 1, searchBudget(wrapper.____slothlet))) return;
 	if (accessorReader === undefined) enforcePermission(wrapper, [], false, kept);
 	else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, []);
+	if (handed !== null) wrapper.___enforceCapturedPair(handed.wrapper, handed.ceiling, undefined, []);
 }
 
 /**
