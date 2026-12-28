@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T15:39:47-08:00 (1798414787)
+ *	@Last modified time: 2026-12-28T01:56:47-08:00 (1798451807)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1504,14 +1504,19 @@ export class ApiManager extends ComponentBase {
 	 */
 	#unloadedWriteAsk(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode) {
 		const permissionManager = this.slothlet.handlers.permissionManager;
-		// A write on a member of a node the scan answers for is judged at the node itself (#2379): the deny a file's
-		// exports may bring reaches the folder or the file, not the member path — a deny beside the member would
-		// never reach the member path, though the load may judge the member by it. The member a scan does not list
-		// is one coming into being, which takes over nothing, so the private-member wait does not hold it; a write
-		// beneath a file's unknown members takes the file over and is held to the wait as any takeover is.
-		const nodePath = unloaded.scan.node ?? targetPath;
-		const createsMember = nodePath !== targetPath && unloaded.scan.unknown !== true;
-		const verdict = permissionManager.unloadedWriteRefuses(callerPath, nodePath, callerFilePath, runtimeContext, {
+		// The ask is about the path written (#2379), as the read the write is held to is the read of that path. A
+		// name a folder's sole file composes is one coming into being until the file loads — but a creation takes
+		// over nothing, so the wait for another module's private member does not hold it; a self-named file's
+		// exports join the folder's own and a name beneath a file may be one of the file's, so those keep the wait.
+		const level = unloaded.scan;
+		const createsMember =
+			level != null &&
+			level.unknown !== true &&
+			level.joined !== true &&
+			level.sole != null &&
+			level.node != null &&
+			level.node !== targetPath;
+		const verdict = permissionManager.unloadedWriteRefuses(callerPath, targetPath, callerFilePath, runtimeContext, {
 			takesOverNode: createsMember ? false : takesOverNode,
 			scan: unloaded.scan,
 			holderFilePath: unloaded.holderFilePath,
@@ -1521,7 +1526,7 @@ export class ApiManager extends ComponentBase {
 		if (verdict !== "await") return { verdict, paths: [] };
 		return {
 			verdict,
-			paths: permissionManager.unloadedWriteAwaitPaths(nodePath, unloaded.scan)
+			paths: permissionManager.unloadedWriteAwaitPaths(unloaded.scan.node ?? targetPath, unloaded.scan)
 		};
 	}
 

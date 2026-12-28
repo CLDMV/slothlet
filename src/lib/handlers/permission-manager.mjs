@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T15:39:49-08:00 (1798414789)
+ *	@Last modified time: 2026-12-28T01:56:50-08:00 (1798451810)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2983,7 +2983,7 @@ export class PermissionManager extends ComponentBase {
 	 *   lists sits in the caller's own folder), for the folder privacy scope.
 	 * @returns {string|null} `"rules"` or `"await"`, or null when nothing refuses; null while the system is off.
 	 * @example
-	 * pm.unloadedWriteRefuses("mod.mod", "ns.deep"); // "rules" under a deny on ns.deep.inner.label
+	 * pm.unloadedWriteRefuses("mod.mod", "ns.deep"); // "await" under a deny on ns.deep.inner.label, nothing loaded yet
 	 */
 	unloadedWriteRefuses(callerPath, targetPath, callerFilePath = null, runtimeContext = null, options = null) {
 		if (!this.#enabled) return null;
