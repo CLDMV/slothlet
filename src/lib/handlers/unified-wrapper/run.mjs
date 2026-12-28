@@ -347,18 +347,6 @@ function refuseRunProxyChange(node) {
 }
 
 /**
- * Whether the run running now holds the member as data of its own view: a member the run set or deleted, or defined
- * with a descriptor that holds no getter, is data of the run's view (the run's kept writes, `record[RUN_SELF]`'s
- * entries, keyed by the node's api path), not the accessor the node itself still holds, so a delete the run makes of it
- * is of the run's own data and answers no accessor's gate. A getter-bearing define the run kept is an accessor, and a
- * delete of it answers the holder's call rule as outside a run (#1624).
- * @param {object} slothlet - The instance.
- * @param {string} apiPath - The node's api path.
- * @param {string|symbol} prop - The member.
- * @param {PropertyDescriptor} [held] - The descriptor the node itself holds for the member, which a partial define the run kept is merged into.
- * @returns {boolean} Whether the running run holds the member as data of its own.
- * @internal
- */
 /**
  * The member the run running now keeps at an api path's member: the entry it holds there (`{op, descriptor}` for a
  * definition, `{op, value}` for a write, `{op: "delete"}`), or undefined when no run holds one. What the run's view
@@ -377,6 +365,19 @@ function runKeptMember(slothlet, apiPath, prop) {
 	if (members === undefined) return undefined;
 	return MapMethods.get(members, prop);
 }
+/**
+ * Whether the run running now holds the member as data of its own view: a member the run set or deleted, or defined
+ * with a descriptor that holds no getter, is data of the run's view (the run's kept writes, `record[RUN_SELF]`'s
+ * entries, keyed by the node's api path), not the accessor the node itself still holds, so a delete the run makes of it
+ * is of the run's own data and answers no accessor's gate. A getter-bearing define the run kept is an accessor, and a
+ * delete of it answers the holder's call rule as outside a run (#1624).
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The node's api path.
+ * @param {string|symbol} prop - The member.
+ * @param {PropertyDescriptor} [held] - The descriptor the node itself holds for the member, which a partial define the run kept is merged into.
+ * @returns {boolean} Whether the running run holds the member as data of its own.
+ * @internal
+ */
 function runKeptMemberWrite(slothlet, apiPath, prop, held) {
 	const entry = runKeptMember(slothlet, apiPath, prop);
 	if (entry === undefined) return false;
@@ -391,15 +392,6 @@ function runKeptMemberWrite(slothlet, apiPath, prop, held) {
 	return !keepsGetter;
 }
 
-/**
- * Run one half of an accessor {@link viewAccessor} found, as the module the node belongs to, on `receiver`.
- * @param {{wrapper: object}} accessor - The accessor.
- * @param {Function} half - Its getter or setter.
- * @param {*} receiver - The `this` it runs with.
- * @param {Array<*>} args - Its arguments.
- * @returns {*} What it returned.
- * @internal
- */
 /**
  * The member a definition makes, as plain JS merges the definition into the member already there: a field the
  * definition names replaces the member's, one it leaves out stays, and a definition over no member takes the
@@ -429,16 +421,17 @@ function runMergedDefine(held, descriptor) {
 			__proto__: null,
 			get: descriptor.get,
 			set: descriptor.set,
-			enumerable: held.enumerable === true,
-			configurable: held.configurable === true
+			// A field the definition names is taken from it, as plain JS takes it; the rest stays as the member held it.
+			enumerable: "enumerable" in descriptor ? descriptor.enumerable === true : held.enumerable === true,
+			configurable: "configurable" in descriptor ? descriptor.configurable === true : held.configurable === true
 		};
 	if (!accessor && heldAccessor && ("value" in descriptor || "writable" in descriptor))
 		return {
 			__proto__: null,
 			value: descriptor.value,
 			writable: descriptor.writable === true,
-			enumerable: held.enumerable === true,
-			configurable: held.configurable === true
+			enumerable: "enumerable" in descriptor ? descriptor.enumerable === true : held.enumerable === true,
+			configurable: "configurable" in descriptor ? descriptor.configurable === true : held.configurable === true
 		};
 	return heldAccessor
 		? {
@@ -457,6 +450,15 @@ function runMergedDefine(held, descriptor) {
 			};
 }
 
+/**
+ * Run one half of an accessor {@link viewAccessor} found, as the module the node belongs to, on `receiver`.
+ * @param {{wrapper: object}} accessor - The accessor.
+ * @param {Function} half - Its getter or setter.
+ * @param {*} receiver - The `this` it runs with.
+ * @param {Array<*>} args - Its arguments.
+ * @returns {*} What it returned.
+ * @internal
+ */
 function runViewAccessor(accessor, half, receiver, args, attribute = true) {
 	const slothlet = accessor.wrapper.____slothlet;
 	// An accessor of an instance of a class that declares `#private` fields runs on the instance itself, where they are,
@@ -6406,8 +6408,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return true;
 				}
 				// A data member the run defined is the run's own too: the write is kept as the member the definition left,
-				// not made on the member the node holds beneath it, which the view no longer shows (#1917).
+				// not made on the member the node holds beneath it, which the view no longer shows (#1917). It is still a
+				// write at the member's own path: the same ownership check every write there takes decides it first — once
+				// another write has filled the record, a denied write must stay denied.
 				if (recorded !== undefined && recorded.op === "define" && "value" in recorded.descriptor) {
+					const holder = nodeWrapperOf(effective);
+					if (holder !== null) assertOwnedWrite(holder, prop);
+					else {
+						const gate = real === undefined ? null : nodeWrapperOf(instanceNodeOf(real));
+						assertOwnedWriteAt(gate ?? rootGate(slothlet), typeof prop === "string" ? concatLists(parts, [prop]) : parts);
+					}
 					if (recorded.descriptor.writable !== true) return false;
 					// The run's own copy of an array takes the write, as every write to it does.
 					if (arrayView && delegatedRunSink === null) {
@@ -6507,23 +6517,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				delegatedRunSink ?? ((made) => keep(parts, prop, made, made.op === "define" || made.op === "set" ? shownBefore(prop) : undefined));
 			if (forked()) {
 				refuseRunProxyChange(current());
-				// The change is offered to the tree node's own traps, which hand it to the run's record and make none of
-				// it: the node's later writes are judged by the member the record holds, and one applied without the
-				// record would leave the record stale (#1917). A definition that fixes the member is presented to the
-				// node's trap as one that does not, as every definition a node's own trap decides is (#1917).
-				const nodeFixing = op === "define" && payload !== null && typeof payload === "object" && payload.configurable === false;
-				return runWrite(
-					nodeWrapperOf(current()) ?? current(),
-					prop,
-					nodeFixing
-						? (made) =>
-								sink(made.op === "define" ? { ...made, descriptor: { __proto__: null, ...made.descriptor, configurable: false } } : made)
-						: sink,
-					() =>
-						op === "define"
-							? Reflect.defineProperty(current(), prop, nodeFixing ? { __proto__: null, ...payload, configurable: true } : payload)
-							: apply(current())
-				);
+				// Once the run has a tree of its own the tree is the one source: the change is made on the tree node, by the
+				// node's own checks, as next makes it, and the run's reads read the tree — a change kept in the record alone
+				// is lost to them, and one kept beside it leaves the node's own judgement judging a member the record held
+				// before it (#1917 review, faults A and C).
+				return apply(current());
 			}
 			// A node the run wrote is the run's own: the change is made on it, by its own checks. A node of the run's own
 			// tree is a plain copy with no traps of its own; a node the instance holds still has them (a member the run
@@ -6724,10 +6722,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return done;
 				}
 			}
-			return runWrite(node, prop, sink, () => {
-				const done = apply(real);
-				return done;
-			});
+			return runWrite(node, prop, sink, () => apply(real));
 		};
 		/**
 		 * The accessor a node's value inherits for a member, from where the run reads the chain as of its start (see
@@ -8714,6 +8709,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				for (let index = 0; index < nsLogs.length; index++) carryFrameworkWrites(nsLogs[index]);
 			})
 		);
+		// What the run kept now stands on its tree: the tree is the one source from here on, so the record lets the
+		// carried members go — the run's reads answer the tree, and the node's own judgement of the changes after this
+		// judges the member as the tree holds it, not as the record held it before the carry (#1917 review, faults A and
+		// C). The logs stay: an adopt collects only the runs that have no tree yet (see above).
+		for (const members of mapValues(run.entries)) MapMethods.clear(members);
+		MapMethods.clear(run.entries);
+		MapMethods.clear(run.below);
+		for (const members of mapValues(run.nsEntries)) MapMethods.clear(members);
+		MapMethods.clear(run.nsEntries);
 		run.forked = true;
 	};
 	// The run's view of a key it borrows (#936), as the run's root view hands it out.
