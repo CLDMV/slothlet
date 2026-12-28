@@ -182,6 +182,13 @@ describe.each(matrix)("members of a serialized value ($mode, $runtime, $attribut
 		});
 	});
 
+	it("a Promise in a value that also holds a function of the api can be awaited", async () => {
+		await load([]);
+		await everywhere(async (where) => {
+			expect(await api.reader.settled("owner.awaited"), where).toBe(7);
+		});
+	});
+
 	it("self and the node write a module's Proxy alike", async () => {
 		for (const target of ["owner.proxied.p", "owner.proxied.p.*", "owner.proxied.p.**", "owner.proxied.p.b"]) {
 			await load([deny(target)]);

@@ -83,6 +83,7 @@ export const through = () => [
 	outcome(() => self.circle.loop[2].toJSON().up[0]),
 	outcome(() => self.circle.loop[2].toJSON().up[1])
 ];
+export const settled = async (path) => await at(path).toJSON().prom;
 export const viewed = (path) => {
 	const view = () => at(path).toJSON();
 	return { read: outcome(() => view().g), keys: outcome(() => Object.keys(view())), json: outcome(() => JSON.stringify(view())) };

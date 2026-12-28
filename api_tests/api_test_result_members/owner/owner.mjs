@@ -44,6 +44,10 @@ export const getter = {
 		return "G";
 	}
 };
+export function own() {
+	return "own";
+}
+export const awaited = { toJSON: () => ({ prom: Promise.resolve(7), run: own }) };
 export const proxied = { a: 1, p: new Proxy({ b: 2 }, {}) };
 export const made = {
 	toJSON: () => ({
