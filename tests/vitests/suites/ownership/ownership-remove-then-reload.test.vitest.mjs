@@ -1053,3 +1053,56 @@ describe.each([["eager"], ["lazy"]])("the host's removal of one of two merged mo
 		expect(await (await api.h.shared.box).plain).toBe("a1");
 	});
 });
+
+describe.each([["eager"], ["lazy"]])("a module removed by path stays off the api after a reload (%s)", (mode) => {
+	let api;
+	let dir;
+	let restoreDebugOutput;
+
+	beforeEach(() => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		dir = path.join(ROOT, `removed-stays-${mode}-${seq++}`);
+	});
+	afterEach(async () => {
+		await api?.shutdown();
+		api = null;
+		restoreDebugOutput();
+	});
+
+	const write = (name, shape, version) => {
+		for (const [file, body] of Object.entries(SHAPES[shape](name, version))) {
+			const target = path.join(dir, name, file);
+			mkdirSync(path.dirname(target), { recursive: true });
+			writeFileSync(target, body);
+		}
+	};
+
+	it.each([
+		["a base folder, a callable and the removed module", ["a", "b"], "reload b"],
+		["a base folder, a callable and the removed module", ["a", "b"], "reload h"],
+		["three modules, the callable in the middle", ["a", "b", "c"], "reload c"],
+		["three modules, the callable in the middle", ["a", "b", "c"], "reload h"]
+	])("%s: remove(path), then %s", async (title, names, step) => {
+		const callable = names.length === 2 ? "a" : "b";
+		for (const name of names) write(name, name === callable ? "callable" : "leaf", 1);
+		mkdirSync(path.join(dir, "base", "h"), { recursive: true });
+		writeFileSync(path.join(dir, "base", "h", "x.mjs"), 'export const x = () => "base";\n');
+		api = await slothlet({
+			base: path.join(dir, "base"),
+			mode,
+			silent: true,
+			api: { collision: { override: true } },
+			permissions: { policy: "deny", owner: true }
+		});
+		for (const name of names) await api.slothlet.api.add("h", path.join(dir, name), { id: name, collision: { mode: "replace" } });
+
+		const removed = names[names.length - 1];
+		await api.slothlet.api.remove("h");
+		await api.slothlet.api.reload(step.split(" ")[1]);
+
+		const standing = names[names.length - 2];
+		expect(Object.keys(api.h)).not.toContain(`only${removed}`);
+		expect(await (await api.h.shared.box).plain).toBe(`${standing}1`);
+		expect(resolveWrapper(api.h).____slothlet.handlers.ownership.getCurrentOwner(`h.only${removed}`)).toBeNull();
+	});
+});
