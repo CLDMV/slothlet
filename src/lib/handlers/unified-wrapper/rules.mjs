@@ -3607,7 +3607,7 @@ export function RulesLayer(Base) {
 			 * @throws {SlothletError} PERMISSION_DENIED when who is reading cannot be told.
 			 * @private
 			 */
-			___runAccessor(accessor, thisArg, args, attribute = true) {
+			___runAccessor(accessor, thisArg, args, attribute = true, proxyMember = undefined) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
 				const contextManager = wrapper.____slothlet.contextManager;
@@ -3643,7 +3643,21 @@ export function RulesLayer(Base) {
 						// (#1994), and the members under it are decided fresh at their own paths — the call of the node is
 						// not asked against a deny on the node itself, whose members the Proxy's own traps answer. Every
 						// other node keeps the call in the read of a member that runs its code.
-						if (!moduleProxyMember(wrapper.____slothletInternal?.impl)) enforcePermission(wrapper, args, false, kept);
+						if (!moduleProxyMember(wrapper.____slothletInternal?.impl)) {
+							enforcePermission(wrapper, args, false, kept);
+						} else if (proxyMember !== undefined) {
+							// A member the module's own Proxy answers is decided fresh at its own path (#1994 own-path
+							// rule): the read of the member's path, never the call of the node an exact deny on its own
+							// path covers alone. The member's own path takes every rule that reaches it, so a read the
+							// rules refuse is refused here, before any trap of the Proxy runs.
+							const memberPath = memberPathOf(wrapper, proxyMember);
+							const decision = readGateDecision(wrapper, memberPath, undefined, kept, null, null, "read");
+							if (!decision.allowed)
+								throw new wrapper.____SlothletError("PERMISSION_DENIED", {
+									caller: decision.caller,
+									target: segmentsOf(memberPath)
+								});
+						}
 					} else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
 				}
 				// The module's accessor changes what the file exports through its own variables as a call of the file does: while a run
@@ -3823,8 +3837,8 @@ export function RulesLayer(Base) {
 				if (extract && accessor) return WALK_CODE;
 				if (accessor?.proxy)
 					return moduleProxyRoute(impl, prop) !== null
-						? wrapper.___runAccessor(() => (accessor.underlying ?? impl)[prop], undefined, [], true)
-						: wrapper.___runAccessor(() => impl[prop], undefined, [], true);
+						? wrapper.___runAccessor(() => (accessor.underlying ?? impl)[prop], undefined, [], true, prop)
+						: wrapper.___runAccessor(() => impl[prop], undefined, [], true, prop);
 				if (accessor)
 					return typeof accessor.descriptor.get === "function"
 						? // What the getter answers is the member the node holds, as a data member is: handed out as the member
