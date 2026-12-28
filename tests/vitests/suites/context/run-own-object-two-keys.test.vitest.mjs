@@ -16,8 +16,9 @@
 /**
  * @fileoverview In a run opened in another run, one object held at two keys stays one object: a nested write, a push, a
  * definition and a deletion made through either key are read at both, and so are a freeze and a prototype. What an inner
- * run changes on an object a run above it made stays in the inner run (#1970). An object that is not on the api is shared
- * by every run that is handed it, as by any other code.
+ * run changes on an object a run above it made stays in the inner run (#1970), and an inner run's view of the object
+ * handed to a run above reads what the inner run changed. An object that is not on the api is shared by every run that is
+ * handed it, as by any other code.
  *
  * Expected answers are plain JavaScript's: the same steps on a plain object, a run opened in another working on a copy.
  *
@@ -108,6 +109,21 @@ function plain(place, change) {
 	place.store(world);
 	return changeBoth(world, place, change);
 }
+
+class Held {
+	constructor() {
+		this.in = { n: 1 };
+	}
+}
+
+// The object an inner run changes, and the part of it that is changed.
+const SHAPES = {
+	"a plain object": { make: () => ({ in: { n: 1 } }), part: (o) => o.in },
+	"an array": { make: () => [{ n: 1 }], part: (o) => o[0] },
+	"a class instance": { make: () => new Held(), part: (o) => o.in }
+};
+
+const HANDOVERS = ["by assignment", "by define", "by return value"];
 
 /** An object as both keys read it when nothing changed it. */
 const untouched = () => [json(make()), json(make())];
@@ -262,6 +278,85 @@ describe.each(CONFIGS)("one object at two keys in nested runs ($mode, $runtime, 
 				return [...inside, outer.t.given];
 			});
 			expect(got).toEqual([1, 1, undefined]);
+		});
+	});
+
+	describe.each(Object.keys(SHAPES))("%s an inner run changes", (name) => {
+		const shape = SHAPES[name];
+
+		it.each(["the outer run's view", "the inner run's view"])(
+			"is a reference under a key of the inner run, handed to it as %s",
+			async (from) => {
+				await boot();
+				const got = await full(async (outer) => {
+					outer.t = shape.make();
+					const inside = await full((inner) => {
+						inner.got = from === "the outer run's view" ? outer.t : inner.t;
+						shape.part(inner.got).n = 5;
+						return [shape.part(inner.got).n, shape.part(inner.t).n];
+					});
+					return [...inside, shape.part(outer.t).n];
+				});
+				expect(got).toEqual([5, 5, 1]);
+			}
+		);
+	});
+
+	/**
+	 * In a run of its own, do something and hand the run's view of `res` or of another member to a run above.
+	 * @param {object} target - The view of the run above.
+	 * @param {string} how - The way it is handed over.
+	 * @param {Function} body - Changes the inner run's view and answers the view to hand over.
+	 * @returns {Promise<void>} Settles when the inner run has ended.
+	 */
+	const handOverFrom = async (target, how, body) => {
+		const got = await full((w) => {
+			const view = body(w);
+			if (how === "by assignment") target.got = view;
+			if (how === "by define") Object.defineProperty(target, "got", { value: view, writable: true, enumerable: true, configurable: true });
+			return view;
+		});
+		if (how === "by return value") target.got = got;
+	};
+	const makeRes = (w) => {
+		w.res = { n: 1, in: { n: 1 }, list: [1] };
+		w.res.in.n = 5;
+		w.res.list.push(2);
+		return w.res;
+	};
+	const readGot = (view) => [view.got.in.n, JSON.stringify(view.got.list)];
+
+	describe.each(HANDOVERS)("an object the inner run made, handed to the run above %s", (how) => {
+		it("reads what the inner run left in it, and is no member of the run above", async () => {
+			await boot();
+			const got = await full(async (outer) => {
+				await handOverFrom(outer, how, makeRes);
+				return [...readGot(outer), "res" in outer];
+			});
+			expect(got).toEqual([5, "[1,2]", false]);
+		});
+
+		it("takes the outer run's writes, and is still no member of the run above", async () => {
+			await boot();
+			const got = await full(async (outer) => {
+				await handOverFrom(outer, how, makeRes);
+				outer.got.in.n = 7;
+				outer.got.list.push(3);
+				return [...readGot(outer), "res" in outer];
+			});
+			expect(got).toEqual([7, "[1,2,3]", false]);
+		});
+
+		it("leaves the run above its own member of the same name", async () => {
+			await boot();
+			const got = await full(async (outer) => {
+				outer.res = { in: { n: 0 }, list: [] };
+				await handOverFrom(outer, how, makeRes);
+				const before = [...readGot(outer), outer.res.in.n];
+				outer.got.in.n = 7;
+				return [...before, outer.got.in.n, outer.res.in.n, JSON.stringify(outer.res.list)];
+			});
+			expect(got).toEqual([5, "[1,2]", 0, 7, 0, "[]"]);
 		});
 	});
 

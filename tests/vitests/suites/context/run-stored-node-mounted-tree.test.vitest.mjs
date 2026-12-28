@@ -79,7 +79,7 @@ const SCENARIOS = {
 		await mount(v);
 		v.x = v.data.box;
 		v.x.inner.n = 5;
-		const first = [v.data.box.inner.n, twoViews(shape) || same(v.x, v.data.box)];
+		const first = [v.data.box.inner.n, twoViews(shape) || oneNode(v, shape, same, v.x, v.data.box)];
 		v.data.box.inner.n = 6;
 		return [first, v.x.inner.n];
 	},
@@ -112,7 +112,7 @@ const SCENARIOS = {
 		v.a = v.data.box;
 		v.b = v.data.box;
 		v.a.inner.n = 4;
-		return [v.a.inner.n, v.b.inner.n, twoViews(shape) || same(v.a, v.b)];
+		return [v.a.inner.n, v.b.inner.n, oneNode(v, shape, same, v.a, v.b)];
 	},
 	"a node stored under one of its own members is the node": async (v, mount, same, mounted, shape) => {
 		await mount(v);
@@ -120,12 +120,12 @@ const SCENARIOS = {
 		v.data.box.me.inner.n = 5;
 		return [v.data.box.inner.n, twoViews(shape) || same(v.data.box.me, v.data.box), twoViews(shape) || same(v.data.box.me.me, v.data.box)];
 	},
-	"a node stored under one of its own members through the run's key is the node": async (v, mount, same, mounted, shape) => {
+	"a node stored under one of its own members through the run's key is the node": async (v, mount, same) => {
 		await mount(v);
 		v.x = v.data.box;
 		v.x.me = v.x;
 		v.x.me.inner.n = 5;
-		return [v.data.box.inner.n, v.x.me.me.inner.n, twoViews(shape) || same(v.x.me, v.x), "me" in v.data.box];
+		return [v.data.box.inner.n, v.x.me.me.inner.n, same(v.x.me, v.x), "me" in v.data.box];
 	},
 	"a module handed a node stored under one of its own members writes through it": async (v, mount) => {
 		await mount(v);
@@ -158,7 +158,7 @@ const UNMOUNTED = {
 		v.x = v.data.box;
 		await mount(v);
 		v.data.box.inner.n = 6;
-		return [v.x.inner.n, twoViews(shape) || same(v.x, v.data.box)];
+		return [v.x.inner.n, twoViews(shape) || oneNode(v, shape, same, v.x, v.data.box)];
 	},
 	"a node stored under a key of an object the run made": async (v, mount, same, mounted, shape) => {
 		v.ns = {};
@@ -211,6 +211,21 @@ function makeTwin() {
  */
 function twoViews(shape) {
 	return shape !== undefined && /inside a run/.test(shape) && !/mounts/.test(shape);
+}
+
+/**
+ * Whether two names of a stored node answer as one node. In a run with no tree, and in a nested run that mounts nothing,
+ * a stored key answers through a view of its own, so `===` is false there, and `self.slothlet.same` says they are one node.
+ * @param {object} v - The run's view, or the plain twin.
+ * @param {string|undefined} shape - The shape's name; undefined for the plain twin.
+ * @param {Function} same - The identity comparison.
+ * @param {*} first - What the key answers.
+ * @param {*} second - What the path answers.
+ * @returns {boolean} True when they are one.
+ */
+function oneNode(v, shape, same, first, second) {
+	const ownViews = shape === "a run with no tree" || twoViews(shape);
+	return ownViews ? !same(first, second) && v.slothlet.same(first, second) : same(first, second);
 }
 
 describe.each(CONFIGS)(
