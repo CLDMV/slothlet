@@ -230,6 +230,23 @@ let trustedRootOwn,
 let realClass;
 
 /**
+ * The framework's own serializer a node answers `toJSON` with, or undefined where it has none for the asking: a node
+ * whose `toJSON` is the module's member, and one whose `toJSON` the reader is refused, an array node's among them.
+ * @param {object|null|undefined} wrapper - The node's wrapper.
+ * @returns {Function|undefined} The serializer.
+ * @private
+ */
+function frameworkSerializerOf(wrapper) {
+	if (wrapper === null || wrapper === undefined) return undefined;
+	try {
+		const raw = Reflect.get(wrapper.____slothletInternal.proxy, "toJSON");
+		return typeof raw === "function" && WeakSetMethods.has(FRAMEWORK_SERIALIZERS, raw) ? raw : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * Whether a function runs none of a module's code of its own: the engine's (`Function.prototype.toString` reports
  * native code), a bound function among them. A bound function whose target is a module's function runs that function,
  * whose frames attribute what it does whatever {@link ACTING_FOR} holds. Decided from the source text alone, so nothing
@@ -7174,15 +7191,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								// The node of the run's own tree answers its framework serializer for what the run's tree holds, which leaves out
 								// what an outer run wrote in its own tree (#1367): the view walks itself, as an unforked one does.
 								if (prop === "toJSON" && !host && own(prop) === undefined) {
-									let raw;
-									try {
-										const wrapper = nodeWrapperOf(node);
-										raw = wrapper === null ? undefined : Reflect.get(wrapper.____slothletInternal.proxy, prop);
-									} catch {
-										raw = undefined;
-									}
 									if (
-										(typeof raw === "function" && WeakSetMethods.has(FRAMEWORK_SERIALIZERS, raw)) ||
+										frameworkSerializerOf(nodeWrapperOf(node)) !== undefined ||
 										(typeof value === "function" && WeakSetMethods.has(VIEW_SERIALIZERS, value))
 									)
 										return viewToJSON;
@@ -7214,14 +7224,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									}
 									if (typeof upstream === "function" && WeakSetMethods.has(VIEW_SERIALIZERS, upstream)) return viewToJSON;
 								}
-								let raw;
-								try {
-									const wrapper = nodeWrapperOf(real);
-									raw = wrapper === null ? undefined : Reflect.get(wrapper.____slothletInternal.proxy, prop);
-								} catch {
-									raw = undefined;
-								}
-								if (typeof raw === "function" && WeakSetMethods.has(FRAMEWORK_SERIALIZERS, raw)) return viewToJSON;
+								if (frameworkSerializerOf(nodeWrapperOf(real)) !== undefined) return viewToJSON;
 								return answer;
 							}
 							return readMember(prop, receiver);
@@ -7785,8 +7788,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				added = [];
 				if (entries !== undefined) for (const entry of mapValues(entries)) if (entry.op !== "delete") listPush(added, entry.prop);
 			}
-			for (let index = 0; index < added.length; index++) SetMethods.add(listing, added[index]);
-			const names = setToArray(listing);
+			// The order is the view's own, the value's, where the view lists every member: the node holds a member from its
+			// first read on, so the order of its keys is that of the reads. A view that leaves members out for the maker does
+			// not say where they belong, so there the node's order stands.
+			const viewed = setFrom(added);
+			const held = setToArray(listing);
+			let whole = true;
+			for (let index = 0; whole && index < held.length; index++) whole = SetMethods.has(viewed, held[index]);
+			const ordered = whole ? viewed : listing;
+			for (let index = 0; index < added.length; index++) SetMethods.add(ordered, added[index]);
+			const names = setToArray(ordered);
 			for (let index = 0; index < names.length; index++) {
 				const name = names[index];
 				if (typeof name !== "string") continue;
@@ -7842,8 +7853,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const described = Reflect.getOwnPropertyDescriptor(wrapper, store[index]);
 				if (described !== undefined && !("value" in described)) return false;
 			}
-			const raw = Reflect.get(wrapper.____slothletInternal.proxy, "toJSON");
-			if (typeof raw !== "function" || !WeakSetMethods.has(FRAMEWORK_SERIALIZERS, raw)) return false;
+			if (frameworkSerializerOf(wrapper) === undefined) return false;
 			let base;
 			try {
 				// The node's data for the walk: the reconstruction its own serializer builds, taken with no gate and none
@@ -7919,6 +7929,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const memberFor = (prop) => readMember(prop, view, true);
 		/**
+		 * Whether the value a node stands for holds a member as data, by its description, with nothing of it run.
+		 * @param {object} gate - The node's wrapper.
+		 * @param {string|symbol} name - The member.
+		 * @returns {boolean} Whether it does; false where that is not known without running the module's code.
+		 */
+		const heldAsData = (gate, name) => {
+			const held = madeOriginal(gate.____slothletInternal.impl);
+			if (held === null || typeof held !== "object" || util.types.isProxy(held)) return false;
+			const described = Reflect.getOwnPropertyDescriptor(held, name);
+			return described !== undefined && "value" in described;
+		};
+		/**
 		 * Read a member the walk found to be code — a getter the node or the run holds — as the module making the walk,
 		 * through the view's own read. The member's own gate is decided first, at the member's path and the call of the
 		 * object that holds it, as a node read decides a getter: a getter that module may not read, or may not call at
@@ -7932,7 +7954,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const gate = real === undefined || real === null ? null : atInstanceRoot ? rootGate(slothlet) : nodeWrapperOf(instanceNodeOf(real));
 			// The read of the member's path, and the call of the object that holds it, as a node read checks a getter —
 			// one helper with the serialize walk's read (see `codeReadAllowed`).
-			if (gate !== null && gate !== undefined && !codeReadAllowed(gate, String(name))) return WALK_ABSENT;
+			if (gate !== null && gate !== undefined && !codeReadAllowed(gate, String(name))) {
+				// Data the walk could not take as it is held is no code: it is read, and decided by the view, as data.
+				const holder = String(gate.____slothletInternal.apiPath ?? "");
+				const path = holder === "" ? String(name) : `${holder}.${String(name)}`;
+				if (!heldAsData(gate, name) || !gateDecision(gate, path).allowed) return WALK_ABSENT;
+				return view[name];
+			}
 			const got = view[name];
 			if (codeKeys !== null) listPush(codeKeys, String(name));
 			return got;
@@ -7961,9 +7989,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const serializerOrCallable = (atRoot = false) => {
 			if (!atRoot && untouched()) {
-				const wrapper = nodeWrapperOf(instanceNodeOf(real));
-				const raw = wrapper === null || wrapper === undefined ? undefined : Reflect.get(wrapper.____slothletInternal.proxy, "toJSON");
-				if (typeof raw === "function" && WeakSetMethods.has(FRAMEWORK_SERIALIZERS, raw)) return { handled: true, answer: raw() };
+				const serializer = frameworkSerializerOf(nodeWrapperOf(instanceNodeOf(real)));
+				if (serializer !== undefined) return { handled: true, answer: serializer() };
 			}
 			// A callable node serializes as the function it is: the reader's JSON leaves a function member out.
 			if (callable) return { handled: true, answer: undefined };
@@ -8259,9 +8286,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * of it.
 		 * @param {string|symbol} prop - The member.
 		 * @param {*} value - What was read.
+		 * @param {object|undefined} described - The member's descriptor as `content()` holds it, as the caller has just read
+		 *   it: what the view reads through may be an outer run's view, whose every answer is itself such a read, so a second
+		 *   ask of the same member here multiplies with each run around this one.
 		 * @returns {*} The value handed out.
 		 */
-		const handOutMember = (prop, value) => {
+		const handOutMember = (prop, value, described) => {
 			// A symbol-keyed method runs for the view's run, as handOut makes it for a node's (#1277).
 			if (typeof prop === "symbol" && typeof value === "function" && !runsNoModuleCode(value)) return actingFunction(record, value);
 			if (typeof prop !== "string" || value === null || (typeof value !== "object" && typeof value !== "function")) return value;
@@ -8271,7 +8301,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// A function's own `prototype` is fixed on it, but no member of the view's target: it is the run's view of it too.
 				if (prop === "prototype" && typeof real === "function") return frameworkViewAt(concatLists(parts, [prop]), value, false, true);
 			}
-			const described = Reflect.getOwnPropertyDescriptor(content(), prop);
 			// A member fixed on the namespace is handed out as it is: a proxy must report a fixed member as the object
 			// holds it.
 			if (!described || !("value" in described) || (!described.configurable && !described.writable)) return value;
@@ -8282,7 +8311,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const proto = given !== null ? given.prototype : Reflect.getPrototypeOf(content());
 			return proto === null ? undefined : Reflect.get(proto, prop, receiver);
 		};
-		const read = (prop, receiver) => {
+		/**
+		 * Read `prop` as the view answers it.
+		 * @param {string|symbol} prop - The member.
+		 * @param {*} receiver - What the read was made on.
+		 * @param {object} [known] - The member's attributes, where the caller has just read them (see `attributes`).
+		 * @returns {*} The value.
+		 */
+		const read = (prop, receiver, known) => {
 			const entry = own(prop);
 			if (entry !== undefined) {
 				if (entry.op === "delete") return inherited(prop, receiver);
@@ -8292,7 +8328,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				return entry.descriptor.value;
 			}
 			const held = content();
-			const described = Reflect.getOwnPropertyDescriptor(held, prop);
+			const described = known ?? Reflect.getOwnPropertyDescriptor(held, prop);
 			if (described === undefined && given !== null) return inherited(prop, receiver);
 			if (described && !("value" in described)) {
 				return typeof described.get === "function" ? Reflect.apply(described.get, receiver, []) : undefined;
@@ -8300,8 +8336,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// A member a value a node holds inherits (a class's prototype inheriting a built-in's accessor, `size`), read
 			// through an object inheriting from the view (an instance the run made), runs its getter on that object, as on
 			// an ordinary object.
-			if (described === undefined && detached && receiver !== view) return handOutMember(prop, Reflect.get(held, prop, receiver));
-			return handOutMember(prop, Reflect.get(held, prop));
+			if (described === undefined && detached && receiver !== view)
+				return handOutMember(prop, Reflect.get(held, prop, receiver), described);
+			return handOutMember(prop, Reflect.get(held, prop), described);
 		};
 		/**
 		 * Define `prop` in the run as the language defines it on an ordinary object: refused on a closed object or a fixed
@@ -8357,7 +8394,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (field in descriptor) made[field] = descriptor[field];
 				}
 				if ("value" in made && !("value" in descriptor) && !heldAccessor && own(prop) === undefined)
-					made.value = handOutMember(prop, held.value);
+					made.value = handOutMember(prop, held.value, held);
 			}
 			const kept = keepChange(prop, { op: "define", descriptor: made });
 			// A member defined non-configurable, one the shell already holds so, and every member of a shell the value's
@@ -8575,11 +8612,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (fixed && !fixed.configurable && !shellLength) return fixed;
 					const held = forked() ? Reflect.getOwnPropertyDescriptor(current(), prop) : attributes(prop);
 					if (held === undefined) return undefined;
-					if (shellLength) return { __proto__: null, ...held, value: forked() ? held.value : read(prop, view), configurable: false };
+					if (shellLength) return { __proto__: null, ...held, value: forked() ? held.value : read(prop, view, held), configurable: false };
 					// Reported configurable: the shell holds none of the members, so a fixed one could not be reported (proxy
 					// invariant); a change to it is still refused by the view.
 					if (!("value" in held)) return { __proto__: null, ...held, configurable: true };
-					return { __proto__: null, ...held, value: forked() ? held.value : read(prop, view), configurable: true };
+					return { __proto__: null, ...held, value: forked() ? held.value : read(prop, view, held), configurable: true };
 				},
 				getPrototypeOf() {
 					if (closed()) return Reflect.getPrototypeOf(shell);
