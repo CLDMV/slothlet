@@ -799,7 +799,7 @@ const MODULE_ADOPTED_ACCESSORS = new WeakMap();
  * The nodes holding an accessor a merge took from another module's object, by instance: the file that object belongs to
  * does not list them (see `fileNodes`), and its code changes what they answer by. `answers` keeps which of them each
  * file's code can change (see {@link nodesMergedFrom}), until a node is noted or a noted node takes a new record.
- * @type {WeakMap<object, {nodes: Set<WeakRef<object>>, noted: WeakSet<object>, answers: Map<string, WeakRef<object>[]>}>}
+ * @type {WeakMap<object, {nodes: Set<WeakRef<object>>, noted: WeakSet<object>, answers: Map<string, Array<WeakRef<object>>>}>}
  * @private
  */
 const MERGED_ACCESSOR_NODES = new WeakMap();

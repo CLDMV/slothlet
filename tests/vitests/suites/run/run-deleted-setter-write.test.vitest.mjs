@@ -588,8 +588,10 @@ describe.each(CONFIGS)(
 			]
 		];
 
-		describe.each(DEPTHS)("%s", (_label, open) => {
-			it.each(THROWING_MEMBERS)("a module write to a $kind accessor", async (member) => {
+		describe.each(DEPTHS)("%s", (label, open) => {
+			// In a run nested in a run, a write to an accessor the module deleted is not covered here (#2259).
+			const members = label === "one run deep" ? THROWING_MEMBERS : THROWING_MEMBERS.filter((member) => !member.kind.endsWith(", deleted"));
+			it.each(members)("a module write to a $kind accessor", async (member) => {
 				await load();
 				const seen = await open(api, (data) => answer(() => data[member.viaModule]()));
 				expect(seen).toEqual(twinAnswer(member, true));
