@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T21:26:07-08:00 (1798435567)
+ *	@Last modified time: 2026-12-28T01:16:32-08:00 (1798449392)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -821,6 +821,71 @@ describe.each(CONFIGS)("every read beneath a denied member stays refused, furthe
 			expect(await reads()).toStrictEqual(refused);
 			await BENEATH_CHANGES[change](api, shape);
 			expect(await reads()).toStrictEqual(refused);
+		}
+	);
+});
+
+/** The fixture whose files export `null`, `undefined` and a number as their default. */
+const NULL_DEFAULTS = path.resolve("api_tests/api_test_null_default");
+
+/** The ways the host re-reads a mounted add: by its path, by its module id, and by a reload of the instance. */
+const RELOADS = {
+	"api.reload(path)": (instance) => instance.slothlet.api.reload("zz"),
+	"api.reload(id)": (instance) => instance.slothlet.api.reload("holds"),
+	"api.slothlet.reload()": (instance) => instance.slothlet.reload()
+};
+
+/** What is added at `zz` under the id `holds`, and what each of its members reads as. */
+const NO_OBJECT = {
+	"files with a null, an undefined and a number as their default": {
+		content: () => NULL_DEFAULTS,
+		reads: [
+			["pnull", null],
+			["pundef", undefined],
+			["pnum", 7]
+		]
+	},
+	"a cyclic inline add holding a null, an undefined and a number": {
+		content: () => {
+			const x = { none: null, missing: undefined, count: 5 };
+			x.self = x;
+			return { exports: { x } };
+		},
+		reads: [
+			["x.none", null],
+			["x.missing", undefined],
+			["x.count", 5],
+			["x.self.none", null]
+		]
+	}
+};
+
+describe.each(CONFIGS)("a reused node holding no object is read again after a reload ($mode, $runtime, $attribution)", (config) => {
+	it.each(Object.keys(NO_OBJECT).flatMap((name) => Object.keys(RELOADS).map((change) => [name, change])))(
+		"%s: %s",
+		async (name, change) => {
+			const { content, reads } = NO_OBJECT[name];
+			api = await slothlet({
+				base: READER_BASE,
+				mode: config.mode,
+				runtime: config.runtime,
+				silent: true,
+				permissions: { policy: "allow", rules: [], caller: { attribution: config.attribution } }
+			});
+			await api.slothlet.api.add("zz", content(), { id: "holds" });
+			const read = async () => {
+				const answers = [];
+				for (const [route] of reads) {
+					const segments = route.split(".");
+					// A lazy node loads on the await, and every read from then on is the value.
+					await segments.reduce((node, key) => node[key], api.zz);
+					answers.push([route, segments.reduce((node, key) => node[key], api.zz)]);
+				}
+				return answers;
+			};
+			expect(await read()).toStrictEqual(reads);
+			await RELOADS[change](api);
+			expect(await read()).toStrictEqual(reads);
 		}
 	);
 });
