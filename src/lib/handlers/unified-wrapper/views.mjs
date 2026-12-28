@@ -19,7 +19,8 @@
  * Upward services (from layers above this one, reached through the method table): CROSSINGS (membrane),
  *  CROSSING_ORIGINS (membrane), INSPECT_CUSTOM (membrane), SEALED_SHELL_READER (membrane),
  *  STAND_IN_RECORDS (membrane), checkedStandIn (waiting), crossTo (membrane), frontingNodeNow (membrane),
- *  knownPrototype (membrane), methodHolderOf (membrane), ownArguments (membrane), recordOrigin (membrane).
+ *  knownPrototype (membrane), methodHolderOf (membrane), ownArguments (membrane), recordOrigin (membrane),
+ *  takenAnswer (traps).
  * @module @cldmv/slothlet/handlers/unified-wrapper/views
  * @internal
  */
@@ -221,6 +222,7 @@ let runtime_unwrapClassInstance,
 	standInPath;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
+let takenAnswer, textAnswer;
 
 /**
  * Check OWN properties only (not inherited from ComponentBase prototype).
@@ -3885,15 +3887,22 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		Reflect.setPrototypeOf(out, hookProto);
 		return out;
 	};
+	// What the closed node's print shows: a reader's closed view, wrapped as Node shows a hook-less proxy's target.
+	const shownClosed = () => new NativeProxy(shown(true), {});
 	Reflect.defineProperty(shadow, util.inspect.custom, {
 		__proto__: null,
+		// A closed node's ask is answered as any node's is: a module only text, through the function that answers the
+		// node's own hook. While the rules are on, a hook a module read stays its reader's, whoever calls it.
 		// Called by hand, with none of inspect's arguments, it shows the node as `util.inspect` would. A node
 		// the closing closed prints wrapped, as Node shows a hook-less proxy's target (#1192) — over what the
 		// reader may read of it, member by member, as before; the child's own shell is not this reader's.
-		value: (depth, options, inspect = util.inspect) =>
-			Reflect.isExtensible(child)
-				? inspect(shown(), depth === undefined ? { ...options } : { ...options, depth })
-				: inspect(new NativeProxy(shown(true), {}), depth === undefined ? { ...options } : { ...options, depth }),
+		value: (depth, options, inspect = util.inspect) => {
+			if (Reflect.isExtensible(child)) return inspect(shown(), depth === undefined ? { ...options } : { ...options, depth });
+			if (inner.____slothlet?.handlers?.permissionManager?.isEnabled?.())
+				return takenAnswer(inner, { wrapper: capturedCaller, ceiling }, [depth, options, inspect], shownClosed);
+			if (inner.___inspectReaderIsModule()) return textAnswer(inner, [depth, options, inspect], shownClosed);
+			return inspect(shownClosed(), depth === undefined ? { ...options } : { ...options, depth });
+		},
 		configurable: true
 	});
 	// What the view hands out for a member it read: terminal data read-gated against the reader, a child node as its
@@ -4590,6 +4599,8 @@ export function ViewsLayer(Base) {
 				});
 				Base.linkLayer(this, (methods, registered) => {
 					isRestartStale = methods.is.restartStale;
+					takenAnswer = methods.hooks.answer;
+					textAnswer = methods.inspect.textAnswer;
 					standInPath = methods.stand.inPath;
 					standInNode = methods.stand.inNode;
 					WAITING_CHAINS = methods.nodes.WAITING_CHAINS;

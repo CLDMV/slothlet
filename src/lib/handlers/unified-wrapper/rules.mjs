@@ -1634,13 +1634,15 @@ function frontsLiveValue(wrapper) {
  *   `ceiling`, who else the code is held to. With `write` true the question is asked for a write.
  * @param {object|undefined|null} [identityRead=null] - The caller identity a read moments before resolved, in the same
  *   synchronous flow (see resolveEnforcedCaller); taken instead of resolving who is calling again.
+ * @param {boolean} [always=false] - Name the module whether or not rules are active: who a print hook answers does not
+ *  depend on them.
  * @returns {object|null} The definer's wrapper.
  * @private
  */
-function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = resolved, identityRead = null) {
+function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = resolved, identityRead = null, always = false) {
 	const contextManager = slothlet?.contextManager;
-	if (!contextManager?.runInContext || !slothlet.handlers?.permissionManager?.isEnabled?.()) return null;
-	if (slothlet.config?.permissions?.caller?.provenance === false) return null;
+	if (!contextManager?.runInContext || (!always && !slothlet.handlers?.permissionManager?.isEnabled?.())) return null;
+	if (!always && slothlet.config?.permissions?.caller?.provenance === false) return null;
 	// An identity read moments before, in the same synchronous flow, is taken as it was resolved: resolving
 	// who is calling once more reads the stack again, and the answer is the same one (see
 	// resolveEnforcedCaller, the only caller that hands one in).
