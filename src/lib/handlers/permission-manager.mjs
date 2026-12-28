@@ -444,8 +444,10 @@ function runtime_segmentMatches(segment, name) {
 /**
  * Whether a write pattern can match the path `target` or one beneath it (#667). It answers for what a pattern could
  * reach, so it errs toward yes: a `**` segment stands for any number of segments, and a `**` beside other characters
- * in one segment (`x**`) matches the segment it sits at and spans the ones after — and a pattern negated whole
- * (`!pattern`) reaches everything.
+ * in one segment (`x**`) matches a run of whole segments joined by a dot — the way the compiled matcher reads it,
+ * dots included — the run running past the path's own end too, so a member beneath is one the segment could end at;
+ * and a pattern negated whole (`!pattern`) reaches what its pattern does not, certainly only when an alternative of
+ * it covers the target and everything beneath it (see {@link runtime_negationReaches}).
  * @param {string} pattern - The write pattern, without `:write`.
  * @param {string[]} target - The path's segments.
  * @param {boolean} [beneath=false] - Whether only a path strictly beneath `target` counts.
@@ -456,7 +458,8 @@ function runtime_segmentMatches(segment, name) {
  * runtime_patternReaches("owner.Foo.prototype", ["owner", "Foo", "prototype"], true); // false
  */
 function runtime_patternReaches(pattern, target, beneath = false) {
-	if (StringMethods.startsWith(pattern, "!") && !StringMethods.startsWith(pattern, "!(")) return true;
+	if (StringMethods.startsWith(pattern, "!") && !StringMethods.startsWith(pattern, "!("))
+		return runtime_negationReaches(StringMethods.slice(pattern, 1), target);
 	for (let ofIndex = 0, ofList = expandBraces(pattern); ofIndex < ofList.length; ofIndex++) {
 		const alternative = ofList[ofIndex];
 		const segments = splitText(alternative, ".");
@@ -467,20 +470,23 @@ function runtime_patternReaches(pattern, target, beneath = false) {
 			if (i === segments.length) return false;
 			const key = i * (target.length + 1) + j;
 			// A guard against re-walking a state. No state is entered twice today: between two `**` segments the walk is
-			// one diagonal per start, and a `**` state always answers yes once it runs to the end of the path, so the
-			// search stops before any second visit. Kept so a change to either rule cannot make the walk exponential.
+			// one diagonal per start, and a `x**` state's runs each move the walk a whole run forward, so the search
+			// stops before any second visit. Kept so a change to either rule cannot make the walk exponential.
 			/* v8 ignore if */
 			if (SetMethods.has(seen, key)) return false;
 			SetMethods.add(seen, key);
 			if (segments[i] === "**") return reaches(i + 1, j) || reaches(i, j + 1);
-			// A `**` beside other characters in one segment (`x**`) matches the segment it sits at first, the way the
-			// compiled matcher reads it, and the span it opens then reaches over any number of segments — the rest of
-			// the pattern matches from any later segment on, and a span with nothing left of the pattern covers the
-			// rest of the path (#2379). It never matches a segment its own text does not.
+			// A `**` beside other characters in one segment (`x**`) matches a run of whole segments joined by a dot —
+			// the way the compiled matcher reads it, dots included — and the rest of the pattern continues after the
+			// run (#2379). The run may also run past the path's own end, so a member beneath is one the segment could
+			// end at: sure when its span takes whatever comes, and in the reach's err toward yes whenever its
+			// language holds a string that starts where the run does.
 			if (StringMethods.includes(segments[i], "**")) {
-				if (!runtime_segmentMatches(segments[i], target[j])) return false;
-				for (let at = j + 1; at <= target.length; at++) if (reaches(i + 1, at)) return true;
-				return i === segments.length - 1;
+				for (let at = j + 1; at <= target.length; at++) {
+					if (!runtime_segmentMatches(segments[i], ArrayMethods.join(copyList(target, j, at), "."))) continue;
+					if (reaches(i + 1, at)) return true;
+				}
+				return runtime_spanExtends(segments[i], ArrayMethods.join(copyList(target, j, target.length), "."));
 			}
 			return runtime_segmentMatches(segments[i], target[j]) && reaches(i + 1, j + 1);
 		};
@@ -525,6 +531,71 @@ function runtime_patternCovers(pattern, target, compiled) {
 		for (let length = 1; length < target.length; length++) if (above(ArrayMethods.join(copyList(target, 0, length), "."))) return true;
 	}
 	return false;
+}
+
+/**
+ * The compiled matchers of whole patterns, kept per pattern: the negation reach below asks one for the part that
+ * stands before an alternative's `.**`.
+ * @type {Map<string, function(string): boolean>}
+ * @private
+ */
+const PATTERN_MATCHERS = new Map();
+
+/**
+ * The compiled matcher of a whole pattern, kept per pattern (see {@link PATTERN_MATCHERS}).
+ * @param {string} pattern - The pattern.
+ * @returns {function(string): boolean} The matcher.
+ * @private
+ */
+function runtime_compiledPattern(pattern) {
+	let matcher = MapMethods.get(PATTERN_MATCHERS, pattern);
+	if (!matcher) MapMethods.set(PATTERN_MATCHERS, pattern, (matcher = compilePattern(pattern)));
+	return matcher;
+}
+
+/**
+ * Whether a `x**` segment's language holds a string that starts with the run `joined` (#2379): the part of the
+ * segment before its first `**` sits at the run's start, so it matches a prefix of the run, or the run sits inside
+ * what it matches when the part's own wildcards keep matching past it — and everything from the `**` on is free, the
+ * run ending wherever the path beneath does. It errs toward yes: an unsure run counts as one that keeps going.
+ * @param {string} segment - The `x**` segment.
+ * @param {string} joined - The run's text, whole segments joined by a dot.
+ * @returns {boolean} Whether the run could keep going beneath the segment.
+ * @private
+ * @example
+ * runtime_spanExtends("**Secret", "Foo.prototype"); // true — the run may end at a member named …Secret
+ * runtime_spanExtends("x**", "deep.inner"); // false — the run cannot start with anything but `x`
+ */
+function runtime_spanExtends(segment, joined) {
+	const head = StringMethods.slice(segment, 0, StringMethods.indexOf(segment, "**"));
+	if (head === "") return true;
+	for (let length = 0; length <= joined.length; length++)
+		if (runtime_segmentMatches(head, StringMethods.slice(joined, 0, length))) return true;
+	return StringMethods.startsWith(head, joined);
+}
+
+/**
+ * Whether a pattern negated whole (`!pattern`) can match the path `target` or one beneath it (#2379): the negation
+ * matches what its pattern does not, so it reaches only when some path there stands outside the pattern. That is
+ * sure only when an alternative of the pattern covers the target and everything beneath it — one alternative ending
+ * in `.**` over the target or a path above it, or `**` alone — and any finer cover counts as unsure, the negation
+ * reaching. It errs toward yes, as {@link runtime_patternReaches} does.
+ * @param {string} pattern - The negated pattern, without the leading `!`.
+ * @param {string[]} target - The path's segments.
+ * @returns {boolean} Whether it can.
+ * @private
+ * @example
+ * runtime_negationReaches("ns.**", ["ns", "deep"]); // false — every path beneath ns is covered
+ * runtime_negationReaches("ns.deep", ["ns", "deep"]); // true — a member beneath escapes the pattern
+ */
+function runtime_negationReaches(pattern, target) {
+	for (let ofIndex = 0, ofList = expandBraces(pattern); ofIndex < ofList.length; ofIndex++) {
+		// `above.**` covers the target itself too once `above` matches it, which `runtime_patternCovers` answers only
+		// for a path strictly beneath — so the question is asked of a member of the target's own the pattern cannot
+		// name, the way the covers-beneath ask of the write gate reads it.
+		if (runtime_patternCovers(ofList[ofIndex], concatLists(target, ["\u0000member"]), runtime_compiledPattern)) return false;
+	}
+	return true;
 }
 
 /**
@@ -3060,11 +3131,11 @@ export class PermissionManager extends ComponentBase {
 			if (!this.#conditionMatches(entry, runtimeContext, null)) continue;
 			if (entry.effect === "deny") {
 				const reach = this.#patternReachesBeneath(entry.pathPattern, target, scan);
-				if (reach !== false) listPush(contenders, { entry, reach });
+				if (reach !== false) listPush(contenders, { entry, reach, layerRank: entry.layerRank, registrationSeq: entry.registrationSeq });
 			} else if (entry.effect === "allow") {
 				if (this.#patternCoversBeneath(entry.pathPattern, target)) {
 					listPush(coveringAllows, entry);
-					listPush(contenders, { entry, reach: "match" });
+					listPush(contenders, { entry, reach: "match", layerRank: entry.layerRank, registrationSeq: entry.registrationSeq });
 				}
 			}
 		}
@@ -3176,9 +3247,10 @@ export class PermissionManager extends ComponentBase {
 	 * when no path beneath it can match. A known folder level is walked: a segment naming one of its file entries
 	 * reaches (the file's members are unknown), one naming a subfolder is followed into it, and `**` spans the levels
 	 * both ways. Over the target's own segments the prefix is matched the way `runtime_patternReaches` matches one: a
-	 * `**` may consume them or stop there, a `**` beside other characters in one segment (`x**`) matches the segment
-	 * it sits at and spans the ones after, and a literal, `*`, `?` or `!(…)` segment matches the segment it sits at. A
-	 * pattern negated whole (`!…`) reaches everything.
+	 * `**` may consume them or stop there, a `**` beside other characters in one segment (`x**`) matches a run of
+	 * whole segments joined by a dot, and a literal, `*`, `?` or `!(…)` segment matches the segment it sits at. A
+	 * pattern negated whole (`!…`) reaches what its pattern does not, certainly only when an alternative of it covers
+	 * the target and everything beneath it (see {@link runtime_negationReaches}) — unsure, it may.
 	 *
 	 * @param {string} pattern - The rule's path pattern, level or hook suffix left off.
 	 * @param {string[]} target - The target path's segments.
@@ -3187,7 +3259,8 @@ export class PermissionManager extends ComponentBase {
 	 * @private
 	 */
 	#patternReachesBeneath(pattern, target, scan) {
-		if (StringMethods.startsWith(pattern, "!") && !StringMethods.startsWith(pattern, "!(")) return "match";
+		if (StringMethods.startsWith(pattern, "!") && !StringMethods.startsWith(pattern, "!("))
+			return runtime_negationReaches(StringMethods.slice(pattern, 1), target) ? "doubt" : false;
 		const alternatives = expandBraces(pattern);
 		let best = false;
 		for (let at = 0; at < alternatives.length; at++) {
@@ -3209,49 +3282,52 @@ export class PermissionManager extends ComponentBase {
 	 */
 	#alternativeReachesBeneath(segments, target, scan) {
 		if (scan == null) return runtime_patternReaches(ArrayMethods.join(segments, "."), target, true) ? "doubt" : false;
-		// Which pattern indices can sit at the boundary, having matched exactly the target's own segments: a `**`
-		// consumes one and stays, or stops here; a `**` beside other characters matches the segment it sits at and
-		// opens a span that eats the rest; any other segment matches the segment it sits at. A negative state is the
-		// span a `x**` segment opened: it eats whatever comes, so the pattern's segments after it match from any
+		// Which pattern indices can sit where over the target's own segments, walked with a memo so a state is never
+		// answered twice: a `**` consumes one segment and stays, or stops here; a `**` beside other characters matches
+		// a run of whole segments joined by a dot — the way the compiled matcher reads it, dots included — and the
+		// run may run past the target's own end; any other segment matches the segment it sits at. A negative state is
+		// the span a `x**` segment opened: it eats whatever comes, so the pattern's segments after it match from any
 		// segment on, the way the compiled matcher reads it (#2379).
-		let states = [0];
-		for (let at = 0; at < target.length; at++) {
-			const next = [];
-			const offer = (index) => {
-				if (!ArrayMethods.includes(next, index)) listPush(next, index);
-			};
-			for (let atState = 0; atState < states.length; atState++) {
-				const index = states[atState];
-				if (index < 0) {
-					offer(index);
-					offer(-index);
-					continue;
-				}
-				const segment = segments[index];
-				if (segment === undefined) continue;
-				if (segment === "**") {
-					offer(index);
-					offer(index + 1);
-				} else if (StringMethods.includes(segment, "**")) {
-					if (runtime_segmentMatches(segment, target[at])) {
-						offer(index + 1);
-						offer(-(index + 1));
-					}
-				} else if (runtime_segmentMatches(segment, target[at])) {
-					offer(index + 1);
-				}
+		const seen = new Set();
+		const walk = (index, at) => {
+			// The target's own segments are spent: what the segments from `index` on reach beneath the scan answers,
+			// a span still open reading as the span it is.
+			if (at === target.length)
+				return index < 0 ? this.#scanReaches(segments, -index, scan, true) : this.#scanReaches(segments, index, scan, false);
+			const key = index * (target.length + 1) + at;
+			// A guard against re-walking a state. No state is entered twice today: every move the walk makes goes a
+			// whole run forward, so the search stops before any second visit. Kept so a change to that rule cannot
+			// make the walk exponential.
+			/* v8 ignore if */
+			if (SetMethods.has(seen, key)) return false;
+			SetMethods.add(seen, key);
+			if (index < 0) {
+				// The span eats this segment: it stays open, or it ends here and the next segment matches the next.
+				return this.#betterReach(walk(index, at + 1), walk(-index, at + 1));
 			}
-			if (next.length === 0) return false;
-			states = next;
-		}
-		let best = false;
-		for (let atState = 0; atState < states.length; atState++) {
-			const state = states[atState];
-			const reach = state < 0 ? this.#scanReaches(segments, -state, scan, true) : this.#scanReaches(segments, state, scan, false);
-			if (reach === "match") return "match";
-			if (reach === "doubt") best = "doubt";
-		}
-		return best;
+			const segment = segments[index];
+			if (segment === undefined) return false;
+			if (segment === "**") return this.#betterReach(walk(index, at + 1), walk(index + 1, at + 1));
+			if (StringMethods.includes(segment, "**")) {
+				let best = false;
+				// The segment matches a run of whole segments joined by a dot, and the rest of the pattern continues
+				// after the run (#2379).
+				for (let end = at + 1; end <= target.length; end++) {
+					if (!runtime_segmentMatches(segment, ArrayMethods.join(copyList(target, at, end), "."))) continue;
+					best = this.#betterReach(best, walk(index + 1, end));
+					if (best === "match") return best;
+				}
+				// The run may also run past the target's own end: certainly, when the segment's span takes whatever
+				// comes, and in doubt when what stands after its span must still match the deeper path (#2379).
+				if (runtime_spanExtends(segment, ArrayMethods.join(copyList(target, at, target.length), "."))) {
+					if (StringMethods.endsWith(segment, "**")) return this.#betterReach(best, walk(-(index + 1), at + 1));
+					return "doubt";
+				}
+				return best;
+			}
+			return runtime_segmentMatches(segment, target[at]) ? walk(index + 1, at + 1) : false;
+		};
+		return walk(0, 0);
 	}
 
 	/**
@@ -3333,8 +3409,11 @@ export class PermissionManager extends ComponentBase {
 				best = "doubt";
 			}
 		} else if (spans) {
-			// A `x**` segment matches an entry it names and opens its span there: the rest of the pattern matches
-			// beneath the entry, or the span goes on eating beneath it.
+			// A `x**` segment matches a run of whole segments joined by a dot: it names the entry the run starts at
+			// and opens its span there — the rest of the pattern matches beneath the entry, or the span goes on eating
+			// beneath it. A run it does not name outright can still start at an entry and go on into what the entry
+			// holds, which a file's unknown exports leave unsure (#2379) — reaching beneath it in doubt, never
+			// certainly.
 			const match = (childReach) => {
 				const reach = last ? "match" : childReach;
 				if (reach === "match") return "match";
@@ -3342,20 +3421,28 @@ export class PermissionManager extends ComponentBase {
 			};
 			if (scan.names != null) {
 				for (const name of setValues(scan.names)) {
-					if (!runtime_segmentMatches(segment, name)) continue;
+					if (!runtime_segmentMatches(segment, name)) {
+						if (runtime_spanExtends(segment, name)) best = "doubt";
+						continue;
+					}
 					const reach = match("doubt");
 					if (reach === "match") return "match";
 					if (reach === "doubt") best = "doubt";
 				}
 			}
-			if (scan.sole != null && runtime_segmentMatches(segment, scan.sole)) {
-				const reach = match("doubt");
-				if (reach === "match") return "match";
-				if (reach === "doubt") best = "doubt";
+			if (scan.sole != null) {
+				if (runtime_segmentMatches(segment, scan.sole)) {
+					const reach = match("doubt");
+					if (reach === "match") return "match";
+					if (reach === "doubt") best = "doubt";
+				} else if (runtime_spanExtends(segment, scan.sole)) best = "doubt";
 			}
 			if (scan.known != null) {
 				for (let at = 0, names = mapKeysToArray(scan.known); at < names.length; at++) {
-					if (!runtime_segmentMatches(segment, names[at])) continue;
+					if (!runtime_segmentMatches(segment, names[at])) {
+						if (runtime_spanExtends(segment, names[at])) best = "doubt";
+						continue;
+					}
 					const reach = match("doubt");
 					if (reach === "match") return "match";
 					if (reach === "doubt") best = "doubt";
