@@ -874,10 +874,11 @@ describe.each(matrix)(
 			expect(await api.modb.look(made)).toEqual(lookOf({ hidden: "H" }, ["pub", "hidden"], '{"pub":1,"hidden":"H"}'));
 		});
 
-		it("decides a member that is a module's own Proxy for the read of its path and the call of the object that holds it", async () => {
+		it("lists a member that is a module's own Proxy in a view under an exact call deny on the object that holds it", async () => {
 			await build([deny("modb.**", "owner.pxnode:call")]);
 			const made = await api.moda.make("pxnode");
-			expect(await api.modb.look(made)).toEqual(lookOf({ a: 1 }, ["a"], '{"a":1}'));
+			// An exact deny covers the path it names alone: the member reads, so it is listed.
+			expect(await api.modb.look(made)).toEqual(lookOf({ a: 1 }, ["a", "p"], '{"a":1,"p":{"secret":"SECRET","b":2}}'));
 		});
 
 		it("ignores what a caller hands a toJSON beside its key, and fills none of its results map", async () => {
@@ -954,12 +955,11 @@ describe.each(matrix)(
 			expect(await run(async () => api.moda.keys("owner.pxnode"))).toEqual(["a"]);
 		});
 
-		it("decides a member that is the module's own Proxy for the call of the object that holds it in a listing too", async () => {
+		it("lists a member that is the module's own Proxy under an exact call deny on the object that holds it, as it reads it", async () => {
 			await build([deny("moda.**", "owner.pxnode:call")]);
-			// The listing decides the member as a result view does (the holder's call is refused, so the member is left
-			// out), and what the Proxy answers is decided fresh once the reader is handed it (#1994).
-			expect(await api.moda.keys("owner.pxnode")).toEqual(["a"]);
-			expect(await run(async () => api.moda.keys("owner.pxnode"))).toEqual(["a"]);
+			// The deny covers the path it names alone, so the member reads and is listed (#1994).
+			expect(await api.moda.keys("owner.pxnode")).toEqual(["a", "p"]);
+			expect(await run(async () => api.moda.keys("owner.pxnode"))).toEqual(["a", "p"]);
 		});
 
 		it("runs none of the module's own Proxy's traps to decide a listing", async () => {

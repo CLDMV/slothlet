@@ -184,6 +184,8 @@ let trustedRootOwn,
 	hasOwnMember,
 	prototypeChain,
 	readsNothingBeneath,
+	moduleProxyCallOpen,
+	ANY_MEMBER_SEGMENT,
 	memberPathOf,
 	capturedViewChildren,
 	TYPE_STATES,
@@ -3128,16 +3130,12 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	if (listing && "value" in desc && typeof prop === "string") {
 		const member = unwrapLeafValue(desc.value);
 		if (member !== null && typeof member === "object" && !isTerminalData(member)) {
-			// A module's own Proxy answers with the module's traps, so reading through it is a call of its node (#632):
-			// its key is decided for the call of the object that holds it — at the holder's own path, as a result view
-			// decides the member — and the probe beneath the member's own path decides the rest: an exact deny on the
-			// Proxy's own path covers the path alone (#1994), so what the Proxy answers is decided fresh once the reader
-			// is handed it.
+			// A module's own Proxy is listed where it can be read: something beneath its path is readable and may be asked
+			// of it, as a result view decides the member. An exact deny, the holder's included, covers the path it names
+			// alone (#1994), so what the Proxy answers is decided fresh once the reader is handed it.
 			const proxyMember = moduleProxyMember(member);
-			if (
-				proxyMember &&
-				!readGateDecision(wrapper, String(wrapper.____slothletInternal?.apiPath ?? ""), undefined, kept, access, null, "call").allowed
-			)
+			const decideCall = (path) => readGateDecision(wrapper, path, undefined, kept, access, null, "call", true, "none");
+			if (proxyMember && moduleProxyCallOpen(wrapper, `${targetPath}.${ANY_MEMBER_SEGMENT}`, targetPath, targetPath, decideCall) === null)
 				return true;
 			if (readsNothingBeneath(wrapper, targetPath, undefined, kept, access, member, proxyMember)) return true;
 			return (
@@ -4875,6 +4873,8 @@ export function ValuesLayer(Base) {
 					resultViews = methods.given.results;
 					isResultView = methods.given.isView;
 					readsNothingBeneath = methods.rules.readsNothingBeneath;
+					moduleProxyCallOpen = methods.read.moduleProxyCallOpen;
+					ANY_MEMBER_SEGMENT = methods.membrane.ANY_MEMBER_SEGMENT;
 					capturedViewChildren = methods.captured.viewChildren;
 					hasOwn = methods.has.own;
 					NODE_MEMBER = methods.views.NODE_MEMBER;
