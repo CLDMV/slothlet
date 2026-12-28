@@ -118,6 +118,8 @@ let trustedRootOwn,
 	forwardHandlerTo,
 	enforceRead,
 	assertOwnedWrite,
+	capturedReader,
+	readAsReader,
 	defineProxyInspect,
 	UnifiedWrapper,
 	isClassInstance,
@@ -279,34 +281,49 @@ const CHECKED_TO_ADOPTED = new WeakMap();
  * @param {Function} adopted - The adopted half (see {@link adoptAccessor}).
  * @param {"get"|"set"} kind - Which half it is.
  * @param {string|symbol} prop - The member's key.
+ * @param {{wrapper: object, ceiling: object|null}|null} taker - The module the description is made for (see
+ *   {@link capturedReader}), whose standing each half decides the access by, or null when the host took it and the
+ *   half decides by whoever runs it.
  * @returns {Function} The half a description hands out.
  * @private
  *
  * @example
- * checkedAccessorHalf(wrapper, adopted.get, "get", "total");
+ * checkedAccessorHalf(wrapper, adopted.get, "get", "total", capturedReader(wrapper));
  */
-function checkedAccessorHalf(wrapper, adopted, kind, prop) {
+function checkedAccessorHalf(wrapper, adopted, kind, prop, taker) {
 	const table = kind === "get" ? CHECKED_ACCESSOR_GETS : CHECKED_ACCESSOR_SETS;
 	let byProp = WeakMapMethods.get(table, adopted);
 	if (byProp === undefined) WeakMapMethods.set(table, adopted, (byProp = new Map()));
-	let checked = MapMethods.get(byProp, prop);
+	let byTaker = MapMethods.get(byProp, prop);
+	if (byTaker === undefined) MapMethods.set(byProp, prop, (byTaker = new Map()));
+	let checked = MapMethods.get(byTaker, taker?.wrapper ?? null);
 	if (checked !== undefined) return checked;
 	checked =
 		kind === "get"
 			? function () {
 					const answer = Reflect.apply(adopted, this, arguments);
-					// What the getter answered is the member read: held to the member's read rule for whoever ran the
-					// half (#1470), as a read of the member through the node is.
+					// What the getter answered is the member read, held to the member's read rule for whoever ran the
+					// half (#1470), as a read of the member through the node is - and to the module that took the
+					// description: both must be allowed, so a half a refused module took refuses whoever runs it, the
+					// host and an allowed module alike, and a half an allowed module keeps refuses a reader the rules
+					// refuse. A half the host took is held to whoever runs it.
 					enforceRead(wrapper, prop, answer);
-					return answer;
+					return taker ? readAsReader(wrapper, prop, answer, taker) : answer;
 				}
 			: function (value) {
-					// The write the half stands for is held to the member's write rule for whoever ran it (#1470), as an
-					// assignment to the member through the node is.
+					// The write the half stands for is held to whoever ran it (#1470), as an assignment to the member
+					// through the node is - and to the module that took the description: both must be allowed (see the
+					// getter).
 					assertOwnedWrite(wrapper, prop);
+					if (taker) {
+						const slothlet = wrapper.____slothlet;
+						const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), (segment) => segment !== "");
+						if (typeof prop === "string") listPush(parts, prop);
+						slothlet.handlers.apiManager.assertOwnedWrite(parts, taker.wrapper);
+					}
 					return Reflect.apply(adopted, this, [value]);
 				};
-	MapMethods.set(byProp, prop, checked);
+	MapMethods.set(byTaker, taker?.wrapper ?? null, checked);
 	WeakMapMethods.set(CHECKED_TO_ADOPTED, checked, adopted);
 	return checked;
 }
@@ -344,11 +361,16 @@ function ownAccessorHalf(half) {
 function checkedAccessorHalves(wrapper, prop, descriptor) {
 	if (!descriptor || (typeof descriptor.get !== "function" && typeof descriptor.set !== "function")) return descriptor;
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
-	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return descriptor;
+	if (!pm || !pm.isEnabled()) return descriptor;
+	// The module the description is made for is the taker of its halves (#1470): each half decides the access it
+	// stands for as the taker's, whoever runs it. The setter's check is a write rule, so the halves are checked
+	// whenever the permission system is on, read gating on or off - a module refused only a write takes no setter
+	// that runs.
+	const taker = capturedReader(wrapper);
 	const adopted = adoptAccessor(wrapper, descriptor);
 	const out = { __proto__: null, ...descriptor };
-	if (typeof descriptor.get === "function") out.get = checkedAccessorHalf(wrapper, adopted.get, "get", prop);
-	if (typeof descriptor.set === "function") out.set = checkedAccessorHalf(wrapper, adopted.set, "set", prop);
+	if (typeof descriptor.get === "function") out.get = checkedAccessorHalf(wrapper, adopted.get, "get", prop, taker);
+	if (typeof descriptor.set === "function") out.set = checkedAccessorHalf(wrapper, adopted.set, "set", prop, taker);
 	return out;
 }
 
@@ -1092,6 +1114,8 @@ export function MaterializeLayer(Base) {
 					forwardHandlerTo = methods.rules.forwardHandlerTo;
 					enforceRead = methods.rules.enforceRead;
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
+					capturedReader = methods.captured.reader;
+					readAsReader = methods.read.asReader;
 					frameworkWrite = methods.framework.write;
 					registerLeafFunction = methods.rules.registerLeafFunction;
 					withRestartForwarding = methods.rules.withRestartForwarding;
