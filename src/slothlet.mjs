@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T09:33:11-08:00 (1798392791)
+ *	@Last modified time: 2026-12-25T18:26:43-08:00 (1798252003)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1083,7 +1083,8 @@ class Slothlet {
 		// module subscribed still hears about its own removal (#625).
 		this._retiredIncarnations = new Map();
 		// The paths removals took from the tree, each with the removals' places in the order of all of them (see
-		// ApiManager#tookPath). Kept across a reload; a restart starts over.
+		// ApiManager#tookPath). Kept across a reload; a restart starts over. It answers only whether a path was taken off,
+		// never who owns a path or who comes next.
 		this._removals = new Map();
 		this._removalSeq = 0;
 		// In-flight restart() promise — concurrent calls share it.

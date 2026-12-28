@@ -2486,8 +2486,8 @@ export class ApiManager extends ComponentBase {
 	/**
 	 * Whether taking a member off takes what the module put at its path, the one answer a removal, a delete and a delete
 	 * queued for a node's load give. It does not where a value written over the module's member stands there, or where
-	 * a queued change made before this one has written or deleted the member or one above it: what a written value takes
-	 * off with it is only itself.
+	 * a queued change made before this one, or one a reload kept for a node that has not loaded again, has written or
+	 * deleted the member or one above it: what a written value takes off with it is only itself.
 	 * @param {object|null} holder - The wrapper the path is read below; not asked when the member's node is given.
 	 * @param {Array<string|symbol>} path - The member, as the members leading to it below the holder.
 	 * @param {object|null} node - The member's node, or null when it has none or is not loaded.
@@ -2506,8 +2506,16 @@ export class ApiManager extends ComponentBase {
 			return at.length <= path.length && ArrayMethods.every(at, (key, index) => key === path[index]);
 		});
 		if (before) return false;
-		const assigned = holder?.____slothletInternal.userAssignedKeys;
-		return !(assigned != null && SetMethods.has(assigned, path[0]));
+		const internal = holder?.____slothletInternal;
+		if (internal?.userAssignedKeys != null && SetMethods.has(internal.userAssignedKeys, path[0])) return false;
+		// A folder a reload reset, and that has not loaded since, holds what was written below it here (#707).
+		let kept = internal?.keptWrites ?? null;
+		for (let index = 0; kept !== null && index < path.length; index++) {
+			if (MapMethods.has(kept.own, path[index])) return false;
+			if (kept.changed != null && MapMethods.has(kept.changed, path[index])) return false;
+			kept = MapMethods.get(kept.children, path[index]) ?? null;
+		}
+		return true;
 	}
 
 	/**
@@ -2684,6 +2692,8 @@ export class ApiManager extends ComponentBase {
 		// The count moves with every record, a queued delete's included, so what nodes keep of the record is asked anew.
 		const seq = ++this.slothlet._removalSeq;
 		listPush(seqs, queuedAs ?? seq);
+		// A queued delete noted what stays when it was queued: whose member it takes is settled then.
+		if (queuedAs === undefined) this.slothlet.handlers.ownership?.noteStayed(apiPath, seq);
 		MapMethods.set(removals, apiPath, seqs);
 	}
 
@@ -2717,7 +2727,9 @@ export class ApiManager extends ComponentBase {
 	 * const taken = apiManager.queuedTaking("plugins.tools");
 	 */
 	queuedTaking(apiPath) {
-		return { path: apiPath, seq: ++this.slothlet._removalSeq };
+		const seq = ++this.slothlet._removalSeq;
+		this.slothlet.handlers.ownership?.noteStayed(apiPath, seq);
+		return { path: apiPath, seq };
 	}
 
 	/**
@@ -2740,11 +2752,11 @@ export class ApiManager extends ComponentBase {
 		// until another removal is made or queued. Which of them the calling code reads is asked each time.
 		// A run's own tree has its own record of removals.
 		if (internal.takenAsked !== slothlet._removalSeq || internal.takenOf !== slothlet._removals) {
-			internal.takenFirst = this.#firstRemoval(internal.apiPath, internal.repointedSeq);
+			internal.takenFirst = this.#firstRemoval(internal.apiPath, internal.repointedSeq, internal.moduleID);
 			internal.takenAsked = slothlet._removalSeq;
 			internal.takenOf = slothlet._removals;
 		}
-		return this.#isTaken(internal.takenFirst, internal.apiPath, internal.repointedSeq);
+		return this.#isTaken(internal.takenFirst, internal.apiPath, internal.repointedSeq, internal.moduleID);
 	}
 
 	/**
@@ -2753,26 +2765,43 @@ export class ApiManager extends ComponentBase {
 	 * @param {number|undefined} first - The number of the first removal made after `since` of the path or one above it.
 	 * @param {string} apiPath - The path.
 	 * @param {number} since - The last removal not asked about.
+	 * @param {string} [moduleID] - Leave out what this module's member stayed through; every one counts when not given.
 	 * @returns {boolean} Whether it was.
 	 * @private
 	 */
-	#isTaken(first, apiPath, since) {
+	#isTaken(first, apiPath, since, moduleID) {
 		if (first !== undefined && first <= this.slothlet._removalHorizon()) return true;
 		const queued = queuedTakes(this.slothlet);
 		if (queued.length === 0) return false;
 		const horizon = this.slothlet._removalHorizon();
 		const path = String(apiPath ?? "");
-		return ArrayMethods.some(queued, (take) => take.seq > since && take.seq <= horizon && pathCovers(take.path, path));
+		return ArrayMethods.some(
+			queued,
+			(take) => take.seq > since && take.seq <= horizon && pathCovers(take.path, path) && !this.#stayedThrough(path, moduleID, take.seq)
+		);
+	}
+
+	/**
+	 * Whether a module's member stood beneath the one a removal took, and stayed: ownership's answer.
+	 * @param {string} apiPath - The member's path.
+	 * @param {string|undefined} moduleID - The module; without one nothing stayed.
+	 * @param {number} seq - The removal's number.
+	 * @returns {boolean} Whether it did.
+	 * @private
+	 */
+	#stayedThrough(apiPath, moduleID, seq) {
+		return moduleID != null && this.slothlet.handlers.ownership?.stayedThrough(apiPath, moduleID, seq) === true;
 	}
 
 	/**
 	 * The number of the first removal made after the one numbered `since` of a path, or of one above it.
 	 * @param {string} apiPath - The path.
 	 * @param {number} since - The last removal not asked about.
+	 * @param {string} [moduleID] - Leave out what this module's member stayed through; every one counts when not given.
 	 * @returns {number|undefined} The number, or undefined when none was made.
 	 * @private
 	 */
-	#firstRemoval(apiPath, since) {
+	#firstRemoval(apiPath, since, moduleID) {
 		const removals = this.slothlet._removals;
 		let first;
 		if (MapMethods.size(removals) === 0) return first;
@@ -2780,7 +2809,8 @@ export class ApiManager extends ComponentBase {
 		for (let length = 1; length <= segments.length; length++) {
 			const seqs = MapMethods.get(removals, ArrayMethods.join(copyList(segments, 0, length), "."));
 			for (let index = 0; seqs !== undefined && index < seqs.length; index++)
-				if (seqs[index] > since && (first === undefined || seqs[index] < first)) first = seqs[index];
+				if (seqs[index] > since && (first === undefined || seqs[index] < first) && !this.#stayedThrough(apiPath, moduleID, seqs[index]))
+					first = seqs[index];
 		}
 		return first;
 	}
