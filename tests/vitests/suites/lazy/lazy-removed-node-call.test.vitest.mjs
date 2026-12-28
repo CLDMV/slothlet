@@ -49,6 +49,12 @@ const BACK_SIDE_SOURCE = `export function bf() {\n\treturn "bf";\n}\n`;
 /** A module mounted by id whose folder `sub` loads apart from it, and a copy of it in another folder. */
 const MOD = path.join(ROOT, "mod");
 const MOD_COPY = path.join(ROOT, "mod-copy");
+/** Modules laid over the one above (`oth`, `third`) and over the base's folder `d1.d2` (`dover`). */
+const OTH = path.join(ROOT, "oth");
+const THIRD = path.join(ROOT, "third");
+const DOVER = path.join(ROOT, "dover");
+/** A base with a folder `d1.d2` and a target `v` its files are allowed to call. */
+const ISSUE = path.join(ROOT, "issue");
 
 /** The source of the fixture file whose members a queued delete names and which is broken and repaired again. */
 const BACK_SOURCE = `import { self } from "@cldmv/slothlet/runtime";\nexport function f() {\n\treturn "leaf";\n}\nexport function make() {\n\treturn () => self.vault.secret();\n}\nexport const box = Object.defineProperty({}, "kept", { value: { k: () => "kept" }, enumerable: true });\n`;
@@ -102,6 +108,28 @@ beforeAll(() => {
 		writeFileSync(path.join(dir, "sub", "side.mjs"), `export function t() {\n\treturn "t";\n}\n`);
 		writeFileSync(path.join(dir, "side.mjs"), `export function s() {\n\treturn "s";\n}\n`);
 	}
+});
+
+beforeAll(() => {
+	const runtimeImport = `import { self } from "@cldmv/slothlet/runtime";\n`;
+	const make = `export function make() {\n\treturn () => self.vault.secret();\n}\n`;
+	for (const [dir, name] of [
+		[path.join(OTH, "sub"), "oth"],
+		[path.join(THIRD, "sub"), "third"],
+		[DOVER, "dover"]
+	]) {
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(path.join(dir, "leaf.mjs"), `${runtimeImport}export function f() {\n\treturn "${name}";\n}\n${make}`);
+	}
+	writeFileSync(path.join(OTH, "sub", "own.mjs"), `${runtimeImport}export function o() {\n\treturn "o";\n}\n${make}`);
+	mkdirSync(path.join(ISSUE, "d1", "d2"), { recursive: true });
+	mkdirSync(path.join(ISSUE, "v"), { recursive: true });
+	writeFileSync(
+		path.join(ISSUE, "d1", "d2", "leaf.mjs"),
+		`${runtimeImport}export const f = () => "leaf";\nexport const make = () => () => self.v.s.secret();\n`
+	);
+	writeFileSync(path.join(ISSUE, "d1", "d2", "side.mjs"), `export const side = () => "side";\n`);
+	writeFileSync(path.join(ISSUE, "v", "s.mjs"), `export const secret = () => "SECRET";\n`);
 });
 
 afterAll(() => {
@@ -790,6 +818,289 @@ describe.each(configs)("what a delete takes off is the same however the member w
 				await api.slothlet.api.reload("d1");
 				expect(await answered(() => made())).toBe("SECRET");
 			});
+		});
+	}
+});
+
+/** A member of `d1.d2`: an ordinary file, or (lazy only) a file whose export is a function. */
+const members = [
+	{ file: "leaf", over: configs },
+	{ file: "a", over: configs.filter(({ mode }) => mode === "lazy") }
+];
+
+/** The ways a value is written over a member of `d1.d2`, or over the folder above it. */
+const writesOver = {
+	"a function": (api, key) => void (api.d1.d2[key] = () => "written"),
+	data: (api, key) => void (api.d1.d2[key] = 5),
+	"a defined value": (api, key) =>
+		void Object.defineProperty(api.d1.d2, key, { value: () => "written", writable: true, enumerable: true, configurable: true }),
+	"a getter": (api, key) =>
+		void Object.defineProperty(api.d1.d2, key, { get: () => () => "written", enumerable: true, configurable: true }),
+	"the folder above": (api, key) => void (api.d1.d2 = { [key]: () => "written" })
+};
+
+/** Reload by path, or everything when no path is given. */
+const reloadAt = (api, at) => (at === null ? api.slothlet.reload() : api.slothlet.api.reload(at));
+
+for (const { file, over } of members) {
+	describe.each(over)(`a delete after a reload takes the value written over ${file} only (#1528) $name`, ({ mode, runtime }) => {
+		for (const [name, write] of Object.entries(writesOver)) {
+			for (const reload of ["d1", "d1.d2", null]) {
+				for (const load of [false, true]) {
+					// A full reload does not keep a write over a folder that has not loaded, in lazy: nothing written stands there.
+					if (mode === "lazy" && name === "the folder above" && !load && reload === null) continue;
+					it(`leaves the module's own function answering (${name}, loaded ${load}, reload ${reload})`, async () => {
+						await withApi({ mode, runtime, perms: true, base: BACK }, async (api) => {
+							const made = await api.d1.d2[file].make();
+							await api.slothlet.api.reload("d1");
+							if (load) await answered(() => api.d1.d2.leaf.f());
+							write(api, file);
+							await answered(() => reloadAt(api, reload));
+							await takeOff(api, "delete", `d1.d2.${file}`);
+							expect(await answered(() => made())).toBe("SECRET");
+							await answered(() => api.d1.d2.leaf.f());
+							expect(await answered(() => made())).toBe("SECRET");
+						});
+					});
+				}
+			}
+		}
+
+		it("refuses the module's function when only the member's attributes changed", async () => {
+			await withApi({ mode, runtime, perms: true, base: BACK }, async (api) => {
+				const made = await api.d1.d2[file].make();
+				await api.slothlet.api.reload("d1");
+				await answered(() => api.d1.d2.leaf.f());
+				Object.defineProperty(api.d1.d2, file, { enumerable: false });
+				await api.slothlet.api.reload("d1");
+				await takeOff(api, "delete", `d1.d2.${file}`);
+				await answered(() => api.d1.d2.leaf.f());
+				expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+			});
+		});
+
+		it("refuses the module's function when the member was deleted before the write", async () => {
+			await withApi({ mode, runtime, perms: true, base: BACK }, async (api) => {
+				const made = await api.d1.d2[file].make();
+				await api.slothlet.api.reload("d1");
+				await takeOff(api, "delete", `d1.d2.${file}`);
+				await api.slothlet.api.reload("d1");
+				api.d1.d2[file] = () => "written";
+				await api.slothlet.api.reload("d1");
+				await takeOff(api, "delete", `d1.d2.${file}`);
+				await answered(() => api.d1.d2.leaf.f());
+				expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+			});
+		});
+	});
+}
+
+/** The deletes a second module's member at `m` is taken off with. */
+const TAKEN = ["m.sub.leaf", "m.sub", "m"];
+
+/**
+ * Mount `mid` at `m`, hold a function its file made, reload it, and lay `oth` over it.
+ * @param {object} api - The instance.
+ * @param {string} collision - The collision mode `oth` is added with.
+ * @returns {Promise<Function>} The function `mid`'s file made.
+ */
+async function laidOver(api, collision) {
+	await api.slothlet.api.add("m", MOD, { id: "mid" });
+	const made = await api.m.sub.leaf.make();
+	await api.slothlet.api.reload("m");
+	await api.slothlet.api.add("m", OTH, { id: "oth", collision: { mode: collision } });
+	return made;
+}
+
+/** Load what stands at `m`, when anything does. */
+const settled = async (api) => {
+	await answered(() => api.m.sub);
+	await answered(() => api.m.sub.leaf.f());
+};
+
+describe.each(configs)("a delete takes another module's member and not the one beneath it (#1528) $name", ({ mode, runtime }) => {
+	const options = { mode, runtime, perms: true, override: true, base: BACK };
+	for (const collision of ["replace", "merge-replace"]) {
+		for (const at of TAKEN) {
+			for (const [name, before, after] of [
+				["no further reload", undefined, undefined],
+				["the other loaded", "load", undefined],
+				["a reload of m before", "m", undefined],
+				["a full reload before", null, undefined],
+				["a reload of m after", undefined, "m"],
+				["a reload of oth after", undefined, "oth"]
+			]) {
+				it(`leaves the first module's function answering (${collision}, delete ${at}, ${name})`, async () => {
+					await withApi(options, async (api) => {
+						const made = await laidOver(api, collision);
+						if (before === "load") await answered(() => api.m.sub.leaf.f());
+						else if (before !== undefined) await reloadAt(api, before);
+						await takeOff(api, "delete", at);
+						expect(await answered(() => made())).toBe("SECRET");
+						if (after !== undefined) await answered(() => reloadAt(api, after));
+						await settled(api);
+						expect(await answered(() => made())).toBe("SECRET");
+					});
+				});
+			}
+		}
+
+		it(`leaves the first module's function answering after a removal (${collision})`, async () => {
+			await withApi(options, async (api) => {
+				const made = await laidOver(api, collision);
+				await api.slothlet.api.remove("m.sub.leaf");
+				await settled(api);
+				expect(await answered(() => made())).toBe("SECRET");
+			});
+		});
+
+		it(`leaves the first module's function answering under three modules (${collision})`, async () => {
+			await withApi(options, async (api) => {
+				const made = await laidOver(api, collision);
+				await api.slothlet.api.add("m", THIRD, { id: "third", collision: { mode: collision } });
+				await takeOff(api, "delete", "m.sub.leaf");
+				await settled(api);
+				expect(await answered(() => made())).toBe("SECRET");
+			});
+		});
+
+		it(`leaves the base's function answering under a module over its folder (${collision})`, async () => {
+			await withApi(options, async (api) => {
+				const made = await api.d1.d2.leaf.make();
+				await api.slothlet.api.reload("d1");
+				await api.slothlet.api.add("d1.d2", DOVER, { id: "dov", collision: { mode: collision } });
+				await answered(() => api.d1.d2.leaf.f());
+				await takeOff(api, "delete", "d1.d2.leaf");
+				await answered(() => api.d1.d2.leaf.f());
+				expect(await answered(() => made())).toBe("SECRET");
+			});
+		});
+
+		it(`leaves the first module's function answering in a run opened before the delete (${collision})`, async () => {
+			await withApi(options, async (api) => {
+				const made = await laidOver(api, collision);
+				let open;
+				const gate = new Promise((resolve) => (open = resolve));
+				const run = api.slothlet.context.run({ a: 1 }, async () => {
+					await gate;
+					return answered(() => made());
+				});
+				await takeOff(api, "delete", "m.sub.leaf");
+				open();
+				expect(await run).toBe("SECRET");
+				await settled(api);
+				expect(await answered(() => made())).toBe("SECRET");
+			});
+		});
+
+		it(`refuses the first module's function when its delete waited before the other was added (${collision})`, async () => {
+			await withApi(options, async (api) => {
+				await api.slothlet.api.add("m", MOD, { id: "mid" });
+				const made = await api.m.sub.leaf.make();
+				await api.slothlet.api.reload("m");
+				await takeOff(api, "delete", "m.sub.leaf");
+				await api.slothlet.api.add("m", OTH, { id: "oth", collision: { mode: collision } });
+				await settled(api);
+				expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+			});
+		});
+	}
+
+	for (const at of TAKEN) {
+		it(`refuses the first module's function when both were merged (delete ${at})`, async () => {
+			await withApi(options, async (api) => {
+				const made = await laidOver(api, "merge");
+				await takeOff(api, "delete", at);
+				await settled(api);
+				expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+			});
+		});
+
+		it(`refuses the function of a module alone at its path after a full reload (delete ${at})`, async () => {
+			await withApi(options, async (api) => {
+				await api.slothlet.api.add("m", MOD, { id: "mid" });
+				const made = await api.m.sub.leaf.make();
+				await api.slothlet.api.reload("m");
+				await takeOff(api, "delete", at);
+				await api.slothlet.reload();
+				await settled(api);
+				expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+			});
+		});
+	}
+
+	for (const at of ["m.sub", "m"]) {
+		it(`refuses a merged module's own function once a folder holding it is deleted (${at})`, async () => {
+			await withApi(options, async (api) => {
+				await laidOver(api, "merge");
+				const made = await api.m.sub.own.make();
+				await api.slothlet.api.reload("m");
+				await takeOff(api, "delete", at);
+				await settled(api);
+				expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+			});
+		});
+	}
+
+	for (const collision of ["replace", "merge-replace"]) {
+		it(`refuses the first module's function once it is removed after the delete (${collision})`, async () => {
+			await withApi(options, async (api) => {
+				const made = await laidOver(api, collision);
+				await takeOff(api, "delete", "m.sub.leaf");
+				await api.slothlet.api.remove("mid");
+				await settled(api);
+				expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+			});
+		});
+	}
+});
+
+describe.each(configs)("a delete beside a reload leaves the file's function without its rights (#2503) $name", ({ mode, runtime }) => {
+	const boot = () =>
+		slothlet({
+			base: ISSUE,
+			mode,
+			runtime,
+			silent: true,
+			api: { collision: { override: true }, mutations: { add: true, remove: true, reload: true } },
+			permissions: { policy: "deny", rules: [{ caller: "d1.**", target: "v.**", effect: "allow" }] }
+		});
+	const orders = {
+		"the delete after a reload": async (api) => {
+			await api.slothlet.api.reload("d1");
+			delete api.d1.d2.leaf;
+		},
+		"the folder deleted and written again after a reload": async (api) => {
+			await api.slothlet.api.reload("d1");
+			delete api.d1.d2;
+			api.d1.d2 = { mine: 1 };
+		},
+		"the reload after the delete": async (api) => {
+			delete api.d1.d2.leaf;
+			await api.slothlet.api.reload("d1");
+			await api.d1.d2.side();
+		}
+	};
+	for (const [name, order] of Object.entries(orders)) {
+		// Lazy still answers in this order once the folder loads (#2503), so only eager has its row.
+		if (mode === "lazy" && name === "the reload after the delete") continue;
+		it(`refuses it (${name})`, async () => {
+			const api = await boot();
+			try {
+				await api.v.s.secret();
+				await api.d1.d2.leaf.f();
+				const made = await api.d1.d2.leaf.make();
+				await order(api);
+				expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+				await answered(() => api.d1.d2.side());
+				expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+				await api.slothlet.api.reload("d1");
+				expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+				await api.slothlet.reload();
+				expect(await answered(() => made())).toBe("ERR:PERMISSION_DENIED");
+			} finally {
+				await api.slothlet.shutdown();
+			}
 		});
 	}
 });
