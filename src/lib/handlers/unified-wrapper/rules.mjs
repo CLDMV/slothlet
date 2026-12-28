@@ -2845,11 +2845,12 @@ function rootDefinitionShape(holder, target, prop, descriptor) {
  * @param {string|symbol} prop - The member.
  * @param {PropertyDescriptor} descriptor - The definition.
  * @param {object} [holder] - For the api root, what holds its members as they are now.
+ * @param {string} [apiPath] - Where no node stands, the path the definition is made at (`""` for the root).
  * @returns {void}
  * @throws {SlothletTypeError} `PERMISSION_MEMBER_FIXED_OBJECT` (a `TypeError`) when the definition is refused.
  * @private
  */
-function refuseFixingDefinition(slothlet, wrapper, target, prop, descriptor, holder) {
+function refuseFixingDefinition(slothlet, wrapper, target, prop, descriptor, holder, apiPath = "") {
 	if (!("value" in descriptor)) return;
 	if (wrapper !== null) {
 		if (MapMethods.has(FRAMEWORK_WRITES, wrapper) || !wrapper.___definitionFixes(target, prop, descriptor)) return;
@@ -2860,7 +2861,7 @@ function refuseFixingDefinition(slothlet, wrapper, target, prop, descriptor, hol
 		const held = Reflect.getOwnPropertyDescriptor(holder, prop);
 		if (held !== undefined && !held.configurable && "value" in held && Objects.is(held.value, descriptor.value)) return;
 	}
-	refuseFixedObjectDefinition(slothlet, wrapper === null ? "" : wrapper.____slothletInternal.apiPath, prop, descriptor.value);
+	refuseFixedObjectDefinition(slothlet, wrapper === null ? apiPath : wrapper.____slothletInternal.apiPath, prop, descriptor.value);
 }
 
 /**
