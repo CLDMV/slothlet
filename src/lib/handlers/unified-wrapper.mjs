@@ -6,8 +6,8 @@
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
- *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:52:46-08:00 (1798411966)
+ *	@Last modified by: Shinrai <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-28T08:09:50-08:00 (1798474190)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1201,6 +1201,15 @@ function runtimeTraps(contextManager, runtime) {
 }
 
 /**
+ * Forwards to the Run layer's `sharedRunView`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function sharedRunView(node) {
+	return M.run.sharedRunView(node);
+}
+
+/**
  * Forwards to the Run layer's `makeRunSelf`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -1265,6 +1274,25 @@ function followPosition(internal, parent, key, byIndex) {
 	// an element read from one keeps the index it was read at, as one it supplied from a trap does (#1469).
 	const proxied = byIndex && Arrays.isArray(parentArray) && util.types.isProxy(layerUnderlying(parentArray));
 	const isVirtual = byIndex && !proxied && Arrays.isArray(parentArray) && elementAt(parentArray, key) !== internal.sourceValue;
+	// Where the element stands in its array now, or null once it has left it.
+	const position = () => {
+		if (proxied) return index;
+		const array = parent.____slothletInternal.impl;
+		// The array is read through its own descriptors, so resolving a path never runs the array's code:
+		// not an `indexOf` it holds, nor an element's getter (#603 review). An element held through a getter
+		// keeps the index it was read at.
+		if (Arrays.isArray(array) && elementAt(array, index) !== internal.sourceValue) {
+			const current = elementDescriptor(array, index);
+			if (current && !("value" in current)) return index;
+			const found = indexOfElement(array, internal.sourceValue);
+			// Resolving a path runs none of the array's code: an element it supplied from a trap keeps its index.
+			if (found === null) return isVirtual ? index : null;
+			index = found;
+		}
+		return index;
+	};
+	// An element of an array that has itself left its array has left with it.
+	internal.hasLeftArray = () => (byIndex && position() === null) || parent.____slothletInternal.hasLeftArray?.() === true;
 	Objects.defineProperty(internal, "apiPath", {
 		__proto__: null,
 		configurable: true,
@@ -1272,20 +1300,8 @@ function followPosition(internal, parent, key, byIndex) {
 		get() {
 			const base = parent.____slothletInternal.apiPath;
 			if (!byIndex) return `${base}.${typeof key === "symbol" ? String(key) : key}`;
-			if (proxied) return `${base}.${index}`;
-			const array = parent.____slothletInternal.impl;
-			// The array is read through its own descriptors, so resolving a path never runs the array's code:
-			// not an `indexOf` it holds, nor an element's getter (#603 review). An element held through a getter
-			// keeps the index it was read at.
-			if (Arrays.isArray(array) && elementAt(array, index) !== internal.sourceValue) {
-				const current = elementDescriptor(array, index);
-				if (current && !("value" in current)) return `${base}.${index}`;
-				const found = indexOfElement(array, internal.sourceValue);
-				// Resolving a path runs none of the array's code: an element it supplied from a trap keeps its index.
-				if (found === null) return isVirtual ? `${base}.${index}` : base;
-				index = found;
-			}
-			return `${base}.${index}`;
+			const at = position();
+			return at === null ? base : `${base}.${at}`;
 		}
 	});
 }
@@ -2432,6 +2448,7 @@ export function internals(consumer) {
 		case "lib/builders/api_builder":
 			return {
 				resolveWrapper,
+				sharedRunView,
 				makeRunSelf,
 				// Read when called: the node layer hands nodeAtPath over once the layers are composed.
 				nodeAtPath: (slothlet, apiPath) => nodeAtPath(slothlet, apiPath),
