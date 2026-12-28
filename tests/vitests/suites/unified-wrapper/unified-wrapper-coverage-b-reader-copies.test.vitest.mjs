@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:13-08:00 (1795869193)
+ *	@Last modified time: 2026-12-27T18:22:35-08:00 (1798424555)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,7 +53,7 @@ describe.each([["eager"], ["lazy"]])("descriptor copies a module takes (%s)", (m
 
 	it("the inspect hook a module copies shows the node's data", async () => {
 		api = await slothlet({ mode, base: BASE, silent: true, permissions: { policy: "allow" } });
-		expect(await api.reader.inspectCopy()).toEqual({ count: 1, nested: { deep: true } });
+		expect(await api.reader.inspectCopy()).toBe("{ count: 1, nested: { deep: true } }");
 	});
 
 	it("the host reads an accessor element's descriptor and its getter", async () => {
