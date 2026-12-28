@@ -408,6 +408,19 @@ export class ApiManager extends ComponentBase {
      */
     public incarnationOf(moduleID: string | null | undefined): object | undefined;
     /**
+     * Before a reload replays an add, take what the rebuild put where that add took a member code had written or deleted
+     * (#1733), so the add merges there as it did when it ran. Done once, at the start: what any other add places while the
+     * replayed one loads, or after it, is merged by the collision mode. A path an add made during this reload reaches is
+     * left as it is.
+     * @param {Array<string[]>|null|undefined} paths - The add's record.
+     * @returns {Promise<void>}
+     * @private
+     *
+     * @example
+     * await apiManager.takeOffForReplay([["pair", "second"]]);
+     */
+    private takeOffForReplay;
+    /**
      * Retire the node a delete by code took off the tree, as `remove()` retires the node it takes off: its records are
      * released, it is marked removed with the nodes under it and then invalidated, so a reference held to it reads as
      * after a removal and storing it back is refused. Called once the delete has succeeded, for a delete that is neither
