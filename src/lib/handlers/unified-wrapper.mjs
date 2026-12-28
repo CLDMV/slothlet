@@ -25,7 +25,13 @@
 // resolveWrapper(), so only arbitrary USER proxies (rare in browser) lose detection.
 
 import { isNode, util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
-import { isCompositionLayer, layerUnderlying, internals as compositionInternals } from "#helpers/composition";
+import {
+	isCarryLayer,
+	isPlainHostObject,
+	isCompositionLayer,
+	layerUnderlying,
+	internals as compositionInternals
+} from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { isFrameworkReservedKey, internals as reservedKeysInternals } from "#helpers/reserved-keys";
 import { internals as classInstanceWrapperInternals } from "#helpers/class-instance-wrapper";
@@ -2464,6 +2470,9 @@ export function internals(consumer) {
 					return UnifiedWrapper;
 				},
 				resolveWrapper,
+				isCompositionLayer,
+				isCarryLayer,
+				isPlainHostObject,
 				standInApiPath,
 				releaseModuleMakers,
 				releaseModuleObjectNodes: releaseReplacedModuleObjectNodes,

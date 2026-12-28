@@ -228,6 +228,8 @@ await api.slothlet.api.reload(pathOrModuleID, options);
 
 An add of a single file reloads by its moduleID or its path like any other: the file is read again and its exports stay where the add mounted them.
 
+A `merge-replace` add over a host object the tree held before the add carries the object's own members onto the incoming function as a layer over it: reads, `in`, key lists, spread and JSON answer the carried members, and writes made through the node go to the layer, never to the function. On a full reload the add is replayed and the carry runs again from the node as it stands, so writes made through the node stay. A reload by path or module ID of the module that supplies the node's function resets the node to the object the host's write pinned and carries from it as it stands, then puts back what code wrote through the node. A reload of another module that holds the path leaves the node as it is. A reload a run makes keeps what that run wrote through the node, whether or not the run has a tree of its own. The carried values are never stored: if the host edited the object directly after the add (`obj.x = 7`, not through the api), a path reload carries 7 where the tree read 1 before it, and a full reload keeps what the node read before it. Where the add came in one level down over a file's own export, a reload by the node's own path keeps the 1: the node carries on from itself there. An incoming function that holds a key non-configurable (a plain function's or a class's `prototype`, a sloppy CommonJS function's `caller`/`arguments`) or is closed to new keys keeps its own key and leaves the host's member hidden until the add is removed.
+
 **Resolution order for path-based reload:**
 
 1. Exact cache endpoint match
