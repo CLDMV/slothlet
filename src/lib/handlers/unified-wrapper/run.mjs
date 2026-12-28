@@ -149,6 +149,7 @@ const { isCallerLocked } = callerPinningInternals("lib/handlers/unified-wrapper/
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let trustedRootOwn,
+	hostRunDefiner,
 	fileNodes,
 	outerCallerCeiling,
 	hasOwn,
@@ -1146,6 +1147,32 @@ function actingStore(record) {
 }
 
 /**
+ * Who the code using a view outside any flow is, read before the view's run is entered (#2565): null for the host's own
+ * code, and the module where the frames name the code as a module's, so that through the view it gets the answer it
+ * gets through the api. The live runtime tells the caller from the frames at the access itself, and is left as it is.
+ * Read once per use, from the stack alone: no answer is shared and none is kept. Code nothing places in one module
+ * names nobody here, and the access is decided by the gates it reaches.
+ * @param {object} slothlet - The instance the view belongs to.
+ * @param {boolean} [write=false] - Asked for a change made through the view, which is answered as a write is.
+ * @returns {{wrapper: object, ceiling: object|null}|null} The caller, or null where none is named.
+ * @private
+ */
+function rvTold(slothlet, write = false) {
+	if (slothlet.contextManager.kind === "live") return null;
+	const held = { write };
+	let wrapper;
+	try {
+		wrapper = hostRunDefiner(slothlet, false, null, held);
+	} catch (error) {
+		// `hostRunDefiner` weighs no rule, so a refusal of it with no caller says only that nobody can be named: code it
+		// cannot place, or a stack slothlet cannot read. The gates the access reaches then decide it.
+		if (error?.code !== "PERMISSION_DENIED" || error.details?.caller !== null) throw error;
+		return null;
+	}
+	return wrapper === null ? null : { wrapper, ceiling: held.ceiling ?? null };
+}
+
+/**
  * Run `fn` for the run a view belongs to: its `self`, context and tree, with the identity of the code making the call (a
  * view gives its caller nothing). Code running in that run already, or a run that is over, runs `fn` as it is (#1277).
  * @param {object|null} record - The record of the run the view belongs to.
@@ -1157,7 +1184,7 @@ function inRunOf(record, fn) {
 	const store = actingStore(record);
 	if (store === undefined) return fn();
 	const slothlet = record.owner;
-	return slothlet.contextManager.runInRunStore(slothlet.instanceID, store, fn);
+	return slothlet.contextManager.runInRunStore(slothlet.instanceID, store, fn, () => rvTold(slothlet));
 }
 
 /**
@@ -1176,7 +1203,12 @@ function callInRunOf(record, acts, fn) {
 	if (takeForward(record) || !acts) return asUserCode(slothlet, fn);
 	const store = actingStore(record);
 	if (store === undefined) return asUserCode(slothlet, fn);
-	const result = slothlet.contextManager.runInRunStore(slothlet.instanceID, store, () => asUserCode(slothlet, fn));
+	const result = slothlet.contextManager.runInRunStore(
+		slothlet.instanceID,
+		store,
+		() => asUserCode(slothlet, fn),
+		() => rvTold(slothlet)
+	);
 	return util.types.isGeneratorObject(result) ? stepsInRunOf(record, result) : result;
 }
 
@@ -1700,6 +1732,7 @@ function viewTraps(record, handler, acts = true) {
 			traps[name] = trap;
 			continue;
 		}
+		const writes = name === "set" || name === "defineProperty" || name === "deleteProperty" || name === "setPrototypeOf";
 		traps[name] = function slothlet_runViewTrap(a, b, c, d) {
 			// A view another run's view forwarded to is that run's own access, and answers for that run (see takeForward).
 			const forwarded = record !== null && takeForward(record);
@@ -1713,8 +1746,11 @@ function viewTraps(record, handler, acts = true) {
 			try {
 				return store === undefined
 					? FunctionMethods.call(trap, handler, a, b, c, d)
-					: record.owner.contextManager.runInRunStore(record.owner.instanceID, store, () =>
-							FunctionMethods.call(trap, handler, a, b, c, d)
+					: record.owner.contextManager.runInRunStore(
+							record.owner.instanceID,
+							store,
+							() => FunctionMethods.call(trap, handler, a, b, c, d),
+							() => rvTold(record.owner, writes)
 						);
 			} finally {
 				if (owner !== undefined) owner._viewRun = previous;
@@ -8620,6 +8656,7 @@ export function RunLayer(Base) {
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
 					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
 					enforceCallAtPath = methods.rules.enforceCallAtPath;
+					hostRunDefiner = methods.rules.hostRunDefiner;
 					readOnBehalf = methods.read.onBehalf;
 					gateDecision = methods.read.gateDecision;
 					hasOwn = methods.has.own;
