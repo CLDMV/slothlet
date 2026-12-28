@@ -441,7 +441,8 @@ function shellHalves(wrapper, prop, described) {
  * node's (see {@link adoptAccessor}), so a run tells it from an accessor the run wrote itself (#1470). Two routes
  * stay raw, and "not ours = the run wrote it" is not always true there, neither of them this function's own change:
  * a run opened inside a run has no wrapper standing for the node (`nodeWrapperOf` is null), and a member closed
- * while the permission system is off keeps its raw half on the shell (see `F/2482-filing-half-taken-while-off.md`).
+ * while the permission system is off keeps its raw half on the shell, which runs as its module once the system is
+ * on again.
  * @param {object|null} wrapper - The node's wrapper, or null when no wrapper stands for the value.
  * @param {PropertyDescriptor|undefined} described - The member as the content holds it.
  * @returns {PropertyDescriptor|undefined} The member with its halves adopted.
@@ -1271,7 +1272,6 @@ export function MaterializeLayer(Base) {
 					contentHalves,
 					recordedHalves,
 					runHeldHalf,
-					isCheckedHalf,
 					adoptArrayIntegrity,
 					syncArrayIntegrity,
 					checkpointLoaded

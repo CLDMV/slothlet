@@ -123,6 +123,7 @@ describe.each(getMatrixConfigs({}))(
 			await api.obj;
 			await api.inst;
 			await api.prox;
+			await api.tp;
 			await api.arr;
 			await api.deep.fn;
 			return api;
@@ -406,9 +407,8 @@ describe.each(getMatrixConfigs({}))(
 				}
 			});
 			// In a full run the assignment through the copy is kept as the run's own data: nothing is thrown and the
-			// member's own value stays, and a reader the rules allow runs the copy's setter. What reading the copy
-			// itself gives back is not this row's cell: on next, `other` and `user` read it back as 9, and #1601's
-			// record answers F there - reported to #1601.
+			// member's own value stays, and a reader the rules allow runs the copy's setter. Reading the copy itself
+			// back inside the run answers the member's own value for `other` and `user`.
 			await api.slothlet.context.scope({
 				context: {},
 				isolation: "full",
@@ -418,6 +418,15 @@ describe.each(getMatrixConfigs({}))(
 				}
 			});
 			expect(rd("shop", "total")).toBe("9");
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: async () => {
+					expect(await api.other.call("wr", "obj.m", "cp", 9)).toBe("ran");
+					expect(await api.other.call("rd", "obj.m", "cp")).toBe("9");
+					expect(await api.user.call("rd", "obj.m", "cp")).toBe("9");
+				}
+			});
 			await api.slothlet.context.scope({
 				context: {},
 				isolation: "full",
@@ -701,15 +710,35 @@ describe.each(getMatrixConfigs({}))(
 			expect(await api.user.call("dg", "inst.constructor", "stat")).toBe("DENIED");
 		});
 
-		it("a copy on the module's own Proxy is decided for whoever touches it, by reading and through the description's getter", async () => {
-			await build(denyHolder("prox"));
-			Object.defineProperty(api.prox, "cp", Object.getOwnPropertyDescriptor(api.shop, "total"));
-			expect(rd("prox", "cp")).toBe("7");
-			expect(await api.other.call("rd", "prox", "cp")).toBe("7");
-			expect(await api.user.call("rd", "prox", "cp")).toBe("DENIED");
-			expect(dg("prox", "cp")).toBe("7");
-			expect(await api.other.call("dg", "prox", "cp")).toBe("7");
-			expect(await api.user.call("dg", "prox", "cp")).toBe("DENIED");
+		it("a member of the module's own Proxy is read through its `get` trap alone, whoever reads", async () => {
+			await build();
+			const seen = globalThis[Symbol.for("t2482.tpTrap")];
+			seen.length = 0;
+			expect(rd("tp", "a")).toBe("1");
+			expect(seen.join(",")).toBe("get:a");
+			seen.length = 0;
+			expect(await api.other.call("rd", "tp", "a")).toBe("1");
+			expect(await api.user.call("rd", "tp", "a")).toBe("1");
+			expect(seen.join(",")).toBe("get:a,get:a");
+		});
+
+		it("a copy a module makes onto a node it seals in a full run is read through the run's view", async () => {
+			await build(denyHolder("obj"));
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: async () => {
+					expect(await api.other.call("copy", "shop", "total", "obj", "cp")).toBe("ok");
+					expect(await api.other.call("close", "obj")).toBe("ok");
+					expect(rd("obj", "cp")).toBe("undef");
+					expect(dg("obj", "cp")).toBe("nodesc");
+					expect(await api.other.call("rd", "obj", "cp")).toBe("7");
+					expect(await api.other.call("dg", "obj", "cp")).toBe("7");
+					expect(await api.user.call("rd", "obj", "cp")).toBe("DENIED");
+					expect(await api.user.call("dg", "obj", "cp")).toBe("DENIED");
+					return "ok";
+				}
+			});
 		});
 
 		it("one checking half held as both halves of a copy is decided for whoever runs it", async () => {
@@ -765,9 +794,10 @@ describe.each(getMatrixConfigs({}))(
 					return "ok";
 				}
 			});
-			// The set runs for the host; whether the write it makes lands on the member's own value is not this
-			// row's cell - the head's answer and next's differ there, and it goes to claude with the prints.
+			// The set runs for the host and the write it makes lands on the member's own value, on the node and on
+			// the module's own object alike.
 			expect(hostRuns()).toEqual(["7", "ran"]);
+			expect(rd("shop", "total")).toBe("9");
 		});
 	}
 );
