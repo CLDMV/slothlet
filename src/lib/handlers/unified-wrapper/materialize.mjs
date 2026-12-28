@@ -134,6 +134,7 @@ let trustedRootOwn,
 	isWrapper,
 	noteInstanceSource;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
+let ownRunTreeArray;
 let realClass;
 
 /**
@@ -1012,6 +1013,7 @@ export function MaterializeLayer(Base) {
 					runTreeHides = methods.run.treeHides;
 					runTreeHolds = methods.nodes.runTreeHolds;
 					inRunTree = methods.run.inRunTree;
+					ownRunTreeArray = methods.run.ownRunTreeArray;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					memberUnchanged = methods.traps.memberUnchanged;
 					noteRuntimeChange = methods.traps.noteRuntimeChange;
@@ -1611,6 +1613,23 @@ export function MaterializeLayer(Base) {
 				// A node's file path is set by the loader when the node is built, never taken from its impl: what a module
 				// exports must not choose which file the node is attributed to.
 				this.___adoptImplChildren(forceReuseChildren, reload);
+			}
+
+			/**
+			 * Whether an impl is one value rather than a namespace of members: a Proxy that is no composition layer, an array,
+			 * an EventEmitter or a class instance (a `Map`, a `Date`). A node takes no members off one, and a reload replaces it
+			 * whole; set apart member by member it would be rebuilt as a plain object, without its prototype or its length.
+			 * @param {*} impl - The impl.
+			 * @returns {boolean} True for one value; false for a namespace, and for null or a primitive.
+			 * @private
+			 *
+			 * @example
+			 * UnifiedWrapper._isOneValue(new Map()); // true
+			 */
+			static _isOneValue(impl) {
+				if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return false;
+				if (!isCompositionLayer(impl) && util.types.isProxy(impl)) return true;
+				return Arrays.isArray(impl) || Boolean(EventEmitter && inherits(impl, EventEmitter)) || isClassInstance(impl);
 			}
 
 			/**
@@ -2902,6 +2921,9 @@ export function MaterializeLayer(Base) {
 			___keepRuntimeMembers(changed) {
 				if (changed === undefined || changed.size === 0) return;
 				const internal = this.____slothletInternal;
+				// A node of a run's tree writes its own copy of the array, as a write through it does: the array may be the
+				// module's, which the instance reads.
+				if (inRunTree(this)) ownRunTreeArray(this);
 				const impl = internal.impl;
 				const array = Arrays.isArray(impl) ? (isCompositionLayer(impl) ? layerUnderlying(impl) : impl) : null;
 				let length;
@@ -3036,33 +3058,13 @@ export function MaterializeLayer(Base) {
 				// named exports it holds are adopted like any member, and what it answers from the value under it
 				// is left to its traps, as for any other Proxy.
 				const uw_isLayer = isCompositionLayer(this.____slothletInternal.impl);
-				if (!uw_isLayer && util.types.isProxy(this.____slothletInternal.impl)) return;
 
-				// Arrays are transparent data leaves, not namespaces to compose. Adopting their indices as
-				// child wrappers would rebuild them as array-likes ({0,1,length:0}, Array.isArray false) and
-				// drop primitive members. Leave the array impl intact; ___createProxy gives it an array target
-				// and getTrap delegates reads to it, so the wrapper stays opaque/faithful to the outside.
-				if (Arrays.isArray(this.____slothletInternal.impl)) return;
-
-				// An EventEmitter-derived impl (a real net.Socket, or any user class extending it) is
-				// likewise never a namespace to eagerly decompose (#340) — regardless of deferChildAdopt,
-				// i.e. regardless of whether it arrived via wrap-on-set or api.add(). Its own internal graph
-				// (_events, _readableState, _handle, …) is deep and genuinely circular; walking it here is
-				// exactly the #330 hang (a missing cycle guard originally, now a cycle guard that still has
-				// to traverse a large native object graph before it can even detect anything). Skipping
-				// adoption costs nothing: a named method (a custom subclass's own method, or an inherited
-				// one like `.on`) still resolves correctly on actual access via getTrap's own per-property
-				// lazy `___createChildWrapper` call — the exact same path arrays rely on for `.push` etc. —
-				// so self/permission treatment is unaffected; only the eager, upfront, whole-object walk is
-				// skipped. This also guarantees such an impl is never "depleted" by adoption's own
-				// delete-on-adopt step, which is what makes the applyTrap `thisArg` substitution below safe
-				// to extend to this same condition.
-				if (EventEmitter && inherits(this.____slothletInternal.impl, EventEmitter)) return;
-				// A class instance is a live object too (#589, #590): its methods and getters live on its prototype
-				// and read and write the instance's own fields through `this`. Adopting would copy those fields
-				// onto the wrapper and empty the impl, so methods would read nothing and the api would serve
-				// stale copies. Members resolve per access through the get trap instead, against the instance.
-				if (isClassInstance(this.____slothletInternal.impl)) return;
+				// One value is no namespace to decompose (see _isOneValue). A Proxy's members are its own to answer. An array
+				// would be rebuilt as an array-like ({0,1,length:0}, Array.isArray false) without its primitive members. An
+				// EventEmitter's graph is deep and circular, and walking it hangs (#330, #340). A class instance's methods
+				// read and write its own fields through `this` (#589, #590), so moving them to the wrapper would empty it. Their
+				// members resolve per access through the get trap, against the value.
+				if (UnifiedWrapper._isOneValue(this.____slothletInternal.impl)) return;
 
 				// impl is confirmed adoptable (object/function, not proxy/array): allocate the cycle-guard set
 				// now if one wasn't threaded in from a parent adopt — lazy so primitive leaves pay nothing (#330 review).
