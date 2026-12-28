@@ -66,7 +66,7 @@ export type SlothletOptions = {
      * - `"lazy"` — modules are loaded on first access via a Proxy.
      * Also accepted: `"immediate"` / `"preload"` (eager aliases); `"deferred"` / `"proxy"` (lazy aliases).
      */
-    mode?: "eager" | "lazy" | undefined;
+    mode?: "lazy" | "eager" | undefined;
     /**
      * - Context propagation runtime.
      * - `"async"` — AsyncLocalStorage (Node.js built-in, recommended for production).

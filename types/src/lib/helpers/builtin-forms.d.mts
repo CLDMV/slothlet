@@ -25,4 +25,10 @@ export function isLanguageNameDescriptor(prop: PropertyKey, descriptor: Property
  * @returns {string} Its form.
  */
 export function codeLabel(fn: Function): string;
+/**
+ * A function's own `name` when it is a data property holding a string, read by its descriptor so no getter runs.
+ * @param {Function} fn - A function that is not a Proxy.
+ * @returns {string} The name, empty when there is none.
+ */
+export function dataName(fn: Function): string;
 //# sourceMappingURL=builtin-forms.d.mts.map

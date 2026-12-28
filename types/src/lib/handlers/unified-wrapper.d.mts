@@ -1,4 +1,19 @@
 /**
+ * Whether a value is a Proxy the wrapper registry holds — a node's proxy, or a view of a node one of the
+ * framework's own views stands for — or one of the framework's own views of its members (`self.slothlet.*`,
+ * `shutdown`, `destroy`), from any instance: the registry and the framework-view table are statics of the
+ * wrapper class, so an entry outlives the instance it was made for, and both are as answerable in the
+ * browser as on Node.
+ * @param {*} value - The value.
+ * @returns {boolean} True for one of slothlet's own proxies. False before the wrapper class has built, which
+ * is before anything of slothlet's own exists to be registered.
+ * @internal
+ *
+ * @example
+ * if (isWrapperRegistryProxy(value)) return value;
+ */
+export function isWrapperRegistryProxy(value: any): boolean;
+/**
  * Whether a value is a stand-in a lazy node handed out for a member it has not loaded (#653): a change made through
  * one is made on the node it stands for once that node loads.
  * @param {*} value - The value.
@@ -175,8 +190,8 @@ export function isCallableValue(value: unknown): Promise<boolean>;
 export function internals(consumer: string): object;
 export { IMPL_METADATA_KEYS } from "#helpers/reserved-keys";
 export namespace TYPE_STATES {
-    let UNMATERIALIZED: symbol;
-    let IN_FLIGHT: symbol;
+    let UNMATERIALIZED: any;
+    let IN_FLIGHT: any;
 }
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 /** @type {typeof refusedChangeCount} */
@@ -244,7 +259,22 @@ declare class UnifiedWrapper {
      *   folder (sanitized), when the build already listed them. A member by one of these names wins over
      *   anything the wrapper or its proxy target would answer for it (`session/name/` →
      *   `api.session.name`, `session/prototype/` → `api.session.prototype`), including before an
-     *   unloaded lazy wrapper has loaded (#571).
+     *   unloaded lazy wrapper has loaded (#571), and is what the folder lists before it loads (#1248).
+     * @param {Map<string, {names: Set<string>, sole: string|null, self: boolean, folders: Map<string, object>}>|null} [options.entryFolders=null] -
+     *   The folder entries of this wrapper's folder, when the build already scanned them (#1248): each
+     *   subdirectory's member names, the file a subfolder composes as its own module (Rule 8, F05), and
+     *   its own folder entries the same way. What a stand-in for a member of this folder lists while it
+     *   has not loaded, since the stood-for wrapper does not exist yet; a file's exports are known only
+     *   once its module loads, so files record nothing.
+     * @param {string|null} [options.soleEntry=null] - The file this wrapper's folder composes as its own
+     *   module (Rule 8, F05): its only file, with no subfolder beside it, neither named after the folder
+     *   nor generically named. Its exports are the folder's members, known only once it loads, so its
+     *   name is not one the folder lists before the load (#1248) — though it stays in `memberNames`,
+     *   which decides member reads, not listings (#571).
+     * @param {boolean} [options.selfFile=false] - Whether this wrapper's folder holds a file it composes as
+     *   itself beside its other entries: a self-named or `addapi` file. What the folder loads as is then
+     *   known only once it loads, so it lists the function form it stands in as before the load (#1293).
+     * @param {boolean} [options.__quiet=false] - Internal: the node stands for what a run held, so it emits no event and registers no owner.
      * @param {WeakSet<object>|null} [options.__adoptVisited=null] - Internal: one-shot cycle-guard set
      *   threaded through the eager child-adoption recursion so a self-referential value cannot recurse
      *   forever (#330). Set only on nested wrappers built during a single adopt traversal; null for a
@@ -260,7 +290,9 @@ declare class UnifiedWrapper {
      * @param {{after: number}|null} [options.handed=null] - Internal: the node holds a value the api was handed; `after` is the
      *   last placement number given when it was written. One object is shared by the node and every node made below it (#1464).
      * @param {boolean} [options.holdsMounts=false] - Internal: slothlet made the node to hold a mount (#1464).
-     * @param {boolean} [options.belowInline=false] - Internal: the node lies below an export of an inline add (#1464).
+     * @param {boolean} [options.belowData=false] - Internal: the node is a member of a value that is data (see `holdsData`) (#1464).
+     * @param {boolean} [options.__unindexed=false] - Internal: the node stands for what a getter answered, or lies below
+     *   one, so it is not indexed at its file nor recorded as its function's node.
      *
      * @description
      * Creates a unified wrapper instance for a specific API path. Extends ComponentBase
@@ -274,7 +306,7 @@ declare class UnifiedWrapper {
      * 	materializeFunc: async () => import("./math.mjs")
      * });
      */
-    constructor(slothlet: Object, { mode, apiPath, initialImpl, materializeFunc, isCallable, filePath, exportPath, moduleID, sourceFolder, memberNames, __adoptVisited, deferChildAdopt, __position, nullishDefault, handed, holdsMounts, belowInline }: {
+    constructor(slothlet: Object, { mode, apiPath, initialImpl, materializeFunc, isCallable, filePath, exportPath, moduleID, sourceFolder, memberNames, entryFolders, soleEntry, selfFile, __adoptVisited, __quiet, deferChildAdopt, __position, __unindexed, nullishDefault, handed, holdsMounts, belowData }: {
         mode: string;
         apiPath: string;
         initialImpl?: Object | Function | null | undefined;
@@ -285,6 +317,15 @@ declare class UnifiedWrapper {
         moduleID?: string | undefined;
         sourceFolder?: string | undefined;
         memberNames?: Iterable<string> | null | undefined;
+        entryFolders?: Map<string, {
+            names: Set<string>;
+            sole: string | null;
+            self: boolean;
+            folders: Map<string, object>;
+        }> | null | undefined;
+        soleEntry?: string | null | undefined;
+        selfFile?: boolean | undefined;
+        __quiet?: boolean | undefined;
         __adoptVisited?: WeakSet<object> | null | undefined;
         deferChildAdopt?: boolean | undefined;
         __position?: {
@@ -297,7 +338,8 @@ declare class UnifiedWrapper {
             after: number;
         } | null | undefined;
         holdsMounts?: boolean | undefined;
-        belowInline?: boolean | undefined;
+        belowData?: boolean | undefined;
+        __unindexed?: boolean | undefined;
     });
     /**
      * Internal state accessor used by framework-internal code only.

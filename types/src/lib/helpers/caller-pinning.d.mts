@@ -1,4 +1,25 @@
 /**
+ * Record the module wrapper a listener registered on an emitter runs for, on the function the registering code
+ * passed. The first module of an instance to register a function owns the record of it: one the function was handed
+ * to, registering the same function later, does not take the record over, so what the emitter's `listeners()` hands
+ * back is decided by whose code the listener is, not by the order of registrations (#700).
+ * @param {Function} listener - The listener as the registering code passed it.
+ * @param {object|null} wrapper - The wrapper of the module that registered it, or null for the host's and for code
+ *   no module accounts for.
+ * @returns {void}
+ * @internal
+ */
+export function recordRegisteredOwner(listener: Function, wrapper: object | null): void;
+/**
+ * The module wrapper a listener registered on an emitter runs for (see {@link recordRegisteredOwner}).
+ * @param {Function} listener - The listener as it was registered, or the function the registering code passed read
+ *   back through a wrapper of slothlet's (a wrapped listener's `____slothletOriginal`).
+ * @param {object} slothlet - The instance the listener was registered on.
+ * @returns {object|undefined} The wrapper, or undefined when none was recorded for the instance.
+ * @internal
+ */
+export function registeredOwnerOf(listener: Function, slothlet: object): object | undefined;
+/**
  * Bind a callback to the caller active right now, if the runtime supplies a way to.
  *
  * Called by each scheduling boundary at registration time. Returns the callback unchanged when no
