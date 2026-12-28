@@ -3143,7 +3143,9 @@ describe.each(CONFIGS)(
 				["ns", prefix + RUN_FIXED_OF[flowName]]
 			]);
 
-		it.each(runFixedOn("r"))(
+		// Not covered here: in a run or full scope nested in a run, a run's first fixed definition of a new member of
+		// a node.
+		it.each(runFixedOn("r").filter(([flowName]) => !flowName.endsWith("nested in a run")))(
 			"in %s, a read-only definition with another value over the namespace member the run made fixed is refused",
 			async (_flowName, _shape, flow, memberPath) => {
 				const made = await flow(api, async () => {
@@ -3684,3 +3686,122 @@ describe.each(CONFIGS)(
 		);
 	}
 );
+
+describe.each(
+	["eager", "lazy"].flatMap((mode) =>
+		[
+			["no permissions", {}],
+			["permissions off", { permissions: { mode: "off" } }],
+			["permissions disabled", { permissions: { mode: "disabled" } }],
+			["permissions on", { permissions: { mode: "on", policy: "allow", rules: [{ caller: "d.**", target: "**:write", effect: "allow" }] } }]
+		].map(([label, permissions]) => [`${mode}, ${label}`, { mode, ...permissions }])
+	)
+)("Context > a nested run's definition on a value the outer run stored leaves the member readable (#1601) — %s", (_name, config) => {
+	const DIR = path.join(ROOT, "stored-definition");
+
+	beforeAll(() => {
+		mkdirSync(DIR, { recursive: true });
+		writeFileSync(
+			path.join(DIR, "d.mjs"),
+			[
+				'import { self } from "@cldmv/slothlet/runtime";',
+				"export const f = Object.assign(function f() { return 1; }, { n: 1 });",
+				"export const box = { n: 1 };",
+				"export const arr = [1];",
+				"const VALUES = { function: () => () => 6, object: () => ({ k: 1 }), array: () => [1, 2], primitive: () => 9 };",
+				"const show = (get) => {",
+				"\ttry {",
+				"\t\tconst value = get();",
+				'\t\treturn typeof value === "function" ? `fn:${value()}` : (JSON.stringify(value) ?? "undefined");',
+				"\t} catch (error) {",
+				"\t\treturn error.constructor.name + (/'(\\w+)' on proxy/.exec(error.message)?.[1] ?? \"\");",
+				"\t}",
+				"};",
+				"const OWN = { ownBox: () => ({ n: 1 }), ownArr: () => [1] };",
+				"export function put(source) {",
+				"\tself.x = Object.hasOwn(OWN, source) ? OWN[source]() : self.d[source];",
+				"}",
+				"export function define(key, kind, configurable) {",
+				"\treturn show(() => {",
+				"\t\tObject.defineProperty(self.x, key, { value: VALUES[kind](), writable: false, enumerable: true, configurable });",
+				'\t\treturn "made";',
+				"\t});",
+				"}",
+				"export function look(key) {",
+				"\treturn [",
+				"\t\tshow(() => self.x[key]),",
+				"\t\tshow(() => self.x[key]),",
+				"\t\tshow(() => Object.getOwnPropertyDescriptor(self.x, key)?.value),",
+				"\t\tshow(() => Object.keys(self.x).includes(key))",
+				'\t].join(",");',
+				"}",
+				""
+			].join("\n")
+		);
+	});
+
+	/** What the four reads of a member answer when it holds nothing, and when it holds the host's own 1. */
+	const ABSENT = "undefined,undefined,undefined,false";
+	const HOST_ONE = "1,1,1,true";
+
+	/** What the four reads answer once the member holds the defined value: a function is read and called. */
+	const DEFINED = {
+		function: "fn:6,fn:6,fn:6,true",
+		object: '{"k":1},{"k":1},{"k":1},true',
+		array: "[1,2],[1,2],[1,2],true",
+		primitive: "9,9,9,true"
+	};
+
+	it.each([
+		["a function", "f", "a new", "ob"],
+		["a function", "f", "an existing", "n"],
+		["an object", "box", "a new", "ob"],
+		["an object", "box", "an existing", "n"],
+		["an array", "arr", "a new", "ob"],
+		["an array", "arr", "another new", "n"],
+		["an object of the run's own", "ownBox", "a new", "ob"],
+		["an object of the run's own", "ownBox", "an existing", "n"],
+		["an array of the run's own", "ownArr", "a new", "ob"],
+		["an array of the run's own", "ownArr", "another new", "n"]
+	])("on a stored member holding %s (%s), a definition of %s member reads in both runs", async (_holds, source, _which, key) => {
+		const made = {};
+		const expected = {};
+		for (const kind of Object.keys(DEFINED)) {
+			for (const configurable of [false, true]) {
+				// The node's exports the outer run stored: its own read of them never shows the nested definition.
+				const exported = source === "box" || source === "arr";
+				const before = source === "box" && key === "n" ? HOST_ONE : ABSENT;
+				// With permissions on, a definition that fixes an object, array or function on a node is refused; on a
+				// stored function or an object of the run's own it is left out.
+				const refused = config.permissions?.mode === "on" && !configurable && kind !== "primitive";
+				if (refused && !exported) continue;
+				const api = await slothlet({ ...config, base: DIR, silent: true });
+				const cell = `${kind}, configurable ${configurable}`;
+				const answers = await api.slothlet.context.run({}, async () => {
+					await api.d.put(source);
+					const inner = await api.slothlet.context.run({}, async () => ({
+						defined: await api.d.define(key, kind, configurable),
+						inner: await api.d.look(key)
+					}));
+					return { ...inner, outer: await api.d.look(key) };
+				});
+				await api.slothlet.shutdown();
+				made[cell] = { inner: answers.inner };
+				expected[cell] = { inner: refused ? before : DEFINED[kind] };
+				// The definition is made wherever it leaves the member configurable, and on a stored function or an
+				// object of the run's own for any value but a function; the other cells' own answer is left out.
+				if (refused || configurable || (!exported && kind !== "function")) {
+					made[cell].defined = answers.defined;
+					expected[cell].defined = refused ? "SlothletTypeError" : '"made"';
+				}
+				// The outer run's read of a stored function or of an object of the run's own is left out: the nested
+				// run shares the value itself.
+				if (exported) {
+					made[cell].outer = answers.outer;
+					expected[cell].outer = before;
+				}
+			}
+		}
+		expect(made).toEqual(expected);
+	});
+});
