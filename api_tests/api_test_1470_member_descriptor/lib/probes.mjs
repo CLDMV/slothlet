@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T03:38:41+00:00 (1798429121)
+ *	@Last modified time: 2026-12-28T07:10:06+00:00 (1798441806)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -164,4 +164,90 @@ export function takeHalfThrough(shop, user, where) {
 		return half;
 	}
 	return Object.getOwnPropertyDescriptor(shop, "total").get;
+}
+
+/**
+ * The probes a definition or a copy made through a module's own call is checked with: each answers what the probe
+ * got back, the code it was refused with, `"undef"` when it answered nothing, or `"object"` when it answered an
+ * object, so a row can pin the cells a definition and a copy take. Each is run inside a call of the module that
+ * hands it over, as that module's own code (#597).
+ */
+
+/** What a probe's answer prints as. @param {*} value - The answer. @returns {string} Its printed form. */
+function shown(value) {
+	if (value === undefined) return "undef";
+	if (value === null) return "null";
+	return typeof value === "object" ? "object" : String(value);
+}
+
+/** What a refused probe reports. @param {unknown} error - What it threw. @returns {string} `"DENIED"` for a refusal, its code otherwise, or `"threw"`. */
+function refused(error) {
+	return error?.code === "PERMISSION_DENIED" ? "DENIED" : (error?.code ?? `${error?.name}: ${String(error?.message).slice(0, 60)}`);
+}
+
+/** The view at a path of the root the probe was handed. @param {object} root - The root (`self`). @param {string} path - The dot path, `""` for the root. @returns {*} The view. */
+export function at(root, path) {
+	return path === "" ? root : path.split(".").reduce((holder, key) => holder[key], root);
+}
+
+/** Read a member of the view at a path, as the module's own read. @param {object} root - The root. @param {string} path - The dot path. @param {string|symbol} key - The member. @returns {string} What the read answered. */
+export function rd(root, path, key) {
+	try {
+		return shown(at(root, path)[key]);
+	} catch (error) {
+		return refused(error);
+	}
+}
+
+/** Assign a member of the view at a path, as the module's own write. @param {object} root - The root. @param {string} path - The dot path. @param {string|symbol} key - The member. @param {*} value - The value to write. @returns {string} What the write did. */
+export function wr(root, path, key, value) {
+	try {
+		at(root, path)[key] = value;
+		return "ran";
+	} catch (error) {
+		return refused(error);
+	}
+}
+
+/** Describe a member of the view at a path and run the getter it holds, as the module's own read. @param {object} root - The root. @param {string} path - The dot path. @param {string|symbol} key - The member. @returns {string} What the description and its getter answered. */
+export function dg(root, path, key) {
+	try {
+		const descriptor = Object.getOwnPropertyDescriptor(at(root, path), key);
+		if (descriptor === undefined) return "nodesc";
+		return descriptor.get === undefined ? "data" : shown(descriptor.get());
+	} catch (error) {
+		return refused(error);
+	}
+}
+
+/** Copy a member of the view at one path onto the view at another, as the module's own definition. @param {object} root - The root. @param {string} from - The dot path to copy from. @param {string|symbol} fromKey - The member to copy. @param {string} to - The dot path to copy onto. @param {string|symbol} key - The key to copy it to. @returns {string} What the copy did. */
+export function copy(root, from, fromKey, to, key) {
+	try {
+		Object.defineProperty(at(root, to), key, Object.getOwnPropertyDescriptor(at(root, from), fromKey));
+		return "ok";
+	} catch (error) {
+		return refused(error);
+	}
+}
+
+/** Define a fresh getter that reads the root's `shop.total` on the view at a path, as the module's own definition. @param {object} root - The root. @param {string} path - The dot path. @returns {string} Whether the definition held the getter as written, and what the member reads. */
+export function deff(root, path) {
+	try {
+		const getter = () => root.shop.total;
+		Object.defineProperty(at(root, path), "f", { get: getter, enumerable: true, configurable: true });
+		const held = Object.getOwnPropertyDescriptor(at(root, path), "f");
+		return (held.get === getter) + " " + rd(root, path, "f");
+	} catch (error) {
+		return refused(error);
+	}
+}
+
+/** Close (seal) the view at a path, as the module's own write. @param {object} root - The root. @param {string} path - The dot path. @returns {string} What the closing did. */
+export function close(root, path) {
+	try {
+		Object.seal(at(root, path));
+		return "ok";
+	} catch (error) {
+		return refused(error);
+	}
 }

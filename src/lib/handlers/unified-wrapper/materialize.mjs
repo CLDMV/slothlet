@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T04:22:38+00:00 (1798431758)
+ *	@Last modified time: 2026-12-28T07:10:06+00:00 (1798441806)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -101,6 +101,8 @@ let trustedRootOwn,
 	releaseReplacedSubtree,
 	registerModuleObject,
 	originalAccessor,
+	ownHalf,
+	unwrapSelfView,
 	isModuleProxy,
 	makerOf,
 	permissionsOn,
@@ -154,9 +156,21 @@ let realClass;
  * defineAdoptedAccessor(wrapper, "total", descriptor);
  */
 function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true) {
+	// A half the member's own object holds that is a checking half of this node's member stands for the half the node
+	// holds (see nodeOriginalHalf), as a description given back does at the defineProperty trap; a half in its `self`
+	// view is taken out of the view first (#1470). Every other half is adopted as it is.
+	const given = { __proto__: null };
+	if (typeof accessor?.get === "function") {
+		const bare = unwrapSelfView(accessor.get);
+		given.get = nodeOriginalHalf(wrapper, key, bare) ?? bare;
+	}
+	if (typeof accessor?.set === "function") {
+		const bare = unwrapSelfView(accessor.set);
+		given.set = nodeOriginalHalf(wrapper, key, bare) ?? bare;
+	}
 	Objects.defineProperty(wrapper, key, {
 		__proto__: null,
-		...adoptAccessor(wrapper, accessor),
+		...adoptAccessor(wrapper, given),
 		enumerable,
 		configurable: true
 	});
@@ -199,10 +213,12 @@ function adoptAccessor(wrapper, { get, set }) {
 	const node = () => wrapper.____slothletInternal.proxy ?? wrapper;
 	let cache = WeakMapMethods.get(ADOPTIONS, wrapper);
 	if (!cache) WeakMapMethods.set(ADOPTIONS, wrapper, (cache = { get: new WeakMap(), set: new WeakMap() }));
-	// The same half of the same accessor is adopted once per node, so describing it twice gives the same function.
+	// The same half of the same accessor is adopted once per node, so describing it twice gives the same function. A
+	// half the node's own already — an adopted one, or a checking half one of its descriptions handed out, which
+	// stands for itself — is kept as it is, in its `self` view when it is handed in one (#1470).
 	const adopt = (half, kind, make) => {
 		if (typeof half !== "function") return undefined;
-		if (WeakMapMethods.has(ADOPTED_ACCESSORS, half)) return half;
+		if (ownHalf(half)) return half;
 		let adopted = WeakMapMethods.get(cache[kind], half);
 		if (!adopted) {
 			adopted = make(half);
@@ -272,23 +288,13 @@ const CHECKED_ACCESSOR_GETS = new WeakMap();
 const CHECKED_ACCESSOR_SETS = new WeakMap();
 
 /**
- * The half each checking half stands for, by the node and the member it was handed out for: a definition that names a
+ * What each checking half stands for, by the node and the member it was handed out for: a definition that names a
  * checking half for the same node and member defines the half it stands for, as a description given back does at the
  * root (see `rootOriginalHalves` in root); on another node or member the check stays (#1470).
- * @type {WeakMap<object, Map<PropertyKey, WeakMap<Function, Function>>>}
+ * @type {WeakMap<Function, {wrapper: object, prop: string|symbol, half: Function}>}
  * @private
  */
-const CHECKED_ORIGINALS = new WeakMap();
-
-/**
- * The half the node itself holds, for each checking half a description hands out (see {@link CHECKED_ACCESSOR_GETS}):
- * machinery of slothlet's own that runs a half a description holds — a write a run view's set trap routes to an
- * accessor's own setter, a read its get trap routes to an accessor's own getter — runs the node's own half, never the
- * checking one, which decides for a reader who takes a half from a description and runs it as their own access (#1470).
- * @type {WeakMap<Function, Function>}
- * @private
- */
-const CHECKED_TO_ADOPTED = new WeakMap();
+const CHECKED_HALF_RECORDS = new WeakMap();
 
 /**
  * The half of a member accessor a node's description hands out, which decides at its call (#1470): the getter's
@@ -359,20 +365,19 @@ function checkedAccessorHalf(wrapper, adopted, kind, prop, taker) {
 					return Reflect.apply(adopted, this, [value]);
 				};
 	WeakMapMethods.set(byCeiling, ceilingKey, checked);
-	WeakMapMethods.set(CHECKED_TO_ADOPTED, checked, adopted);
-	// The half this checking half stands for, by the node and member it was handed out for (see CHECKED_ORIGINALS):
-	// a definition that names it for the same node and member defines the half it stands for.
-	let originalsByProp = WeakMapMethods.get(CHECKED_ORIGINALS, wrapper);
-	if (originalsByProp === undefined) WeakMapMethods.set(CHECKED_ORIGINALS, wrapper, (originalsByProp = new Map()));
-	let originals = MapMethods.get(originalsByProp, prop);
-	if (originals === undefined) MapMethods.set(originalsByProp, prop, (originals = new WeakMap()));
-	WeakMapMethods.set(originals, checked, adopted);
+	// The checking half stands for itself, as every half the node's adoptions hold does (see ADOPTED_ACCESSORS): an
+	// "is it ours?" test answers yes for it, so a definition naming it is adopted as it is — the check stays — and
+	// what the node holds of it is the half it stands for, which a definition given back names (#1470).
+	WeakMapMethods.set(ADOPTED_ACCESSORS, checked, checked);
+	// What this checking half stands for, by the node and member it was handed out for (see CHECKED_HALF_RECORDS): a
+	// definition that names it for the same node and member defines the half it stands for.
+	WeakMapMethods.set(CHECKED_HALF_RECORDS, checked, { wrapper, prop, half: adopted });
 	return checked;
 }
 
 /**
  * The half a checking half stands for, when the half a definition names is one the node's descriptions handed out for
- * the same member (see {@link CHECKED_ORIGINALS}): a description given back defines the accessor it was handed out
+ * the same member (see {@link CHECKED_HALF_RECORDS}): a description given back defines the accessor it was handed out
  * for, as the same definition does at the root (see `rootOriginalHalves` in root), and on another node or member the
  * check stays (#1470).
  * @param {object} wrapper - The node's wrapper.
@@ -385,28 +390,22 @@ function checkedAccessorHalf(wrapper, adopted, kind, prop, taker) {
  * nodeOriginalHalf(wrapper, "total", defined.get);
  */
 function nodeOriginalHalf(wrapper, prop, half) {
-	const byProp = WeakMapMethods.get(CHECKED_ORIGINALS, wrapper);
-	if (byProp === undefined) return null;
-	const originals = MapMethods.get(byProp, prop);
-	if (originals === undefined) return null;
-	const adopted = WeakMapMethods.get(originals, half);
-	return adopted === undefined ? null : adopted;
+	const record = WeakMapMethods.get(CHECKED_HALF_RECORDS, half);
+	return record !== undefined && record.wrapper === wrapper && record.prop === prop ? record.half : null;
 }
 
 /**
- * The half the node itself holds, for a half a description of its accessor holds out (see {@link CHECKED_TO_ADOPTED}):
- * a checking half answers the adopted half it checks, any other half as it is. Machinery of slothlet's own that runs a
- * half a description holds asks here first, so an access the node routes itself never runs a half that decides for a
- * reader (#1470) — the read or write it is part of is already the node's own decision.
- * @param {Function} half - The half a description holds.
- * @returns {Function} The half the node holds.
+ * Whether a half is a checking half one of the node's descriptions handed out (see {@link CHECKED_HALF_RECORDS}),
+ * which a definition naming it for another node or member keeps, and which runs as whoever runs it (#1470).
+ * @param {Function} half - The half.
+ * @returns {boolean} Whether it is a checking half.
  * @private
  *
  * @example
- * runSetter(ownAccessorHalf(held.set), view, payload);
+ * isCheckedHalf(held.set);
  */
-function ownAccessorHalf(half) {
-	return (typeof half === "function" ? WeakMapMethods.get(CHECKED_TO_ADOPTED, half) : undefined) ?? half;
+function isCheckedHalf(half) {
+	return typeof half === "function" && WeakMapMethods.has(CHECKED_HALF_RECORDS, half);
 }
 
 /**
@@ -438,22 +437,8 @@ function checkedAccessorHalves(wrapper, prop, descriptor) {
 	// keeps the check it was defined with, so the description's half runs it for whoever runs it, and this member's
 	// own rules gate the answer around it. It is never adopted as this node's own, which would run the check as this
 	// node's module and refuse readers the half it stands for allows.
-	if (typeof descriptor.get === "function")
-		out.get = checkedAccessorHalf(
-			wrapper,
-			ownAccessorHalf(descriptor.get) !== descriptor.get ? descriptor.get : adopted.get,
-			"get",
-			prop,
-			taker
-		);
-	if (typeof descriptor.set === "function")
-		out.set = checkedAccessorHalf(
-			wrapper,
-			ownAccessorHalf(descriptor.set) !== descriptor.set ? descriptor.set : adopted.set,
-			"set",
-			prop,
-			taker
-		);
+	if (typeof descriptor.get === "function") out.get = checkedAccessorHalf(wrapper, unwrapSelfView(adopted.get), "get", prop, taker);
+	if (typeof descriptor.set === "function") out.set = checkedAccessorHalf(wrapper, unwrapSelfView(adopted.set), "set", prop, taker);
 	return out;
 }
 
@@ -1165,7 +1150,8 @@ export function MaterializeLayer(Base) {
 					defineAdoptedAccessor,
 					adoptAccessor,
 					checkedAccessorHalves,
-					ownAccessorHalf,
+					checkedAccessorHalf,
+					isCheckedHalf,
 					nodeOriginalHalf,
 					adoptArrayIntegrity,
 					syncArrayIntegrity,
@@ -1195,6 +1181,8 @@ export function MaterializeLayer(Base) {
 					releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
 					registerModuleObject = methods.module.registerModuleObject;
 					originalAccessor = methods.nodes.originalAccessor;
+					ownHalf = methods.nodes.ownHalf;
+					unwrapSelfView = methods.views.unwrapSelfView;
 					forwardHandlerTo = methods.rules.forwardHandlerTo;
 					enforceRead = methods.rules.enforceRead;
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
