@@ -1388,12 +1388,12 @@ function readGateDecision(
 	if (wrapper.____slothlet.handlers.apiManager.isRemovedCaller(callerWrapper)) {
 		return { allowed: false, caller: String(callerWrapper.____slothletInternal.apiPath ?? "") };
 	}
-	let verdict = readGateFor(wrapper, targetPath, callerWrapper, ctx, operation);
+	let verdict = readGateFor(wrapper, targetPath, callerWrapper, ctx, operation, callerOverride?.heldData);
 	// Both the supplier of the code reading and every call of its ceiling have to be allowed (#597).
 	for (let i = 0; i < ceilings.length; i++) {
 		const ceiling = ceilings[i];
 		if (!verdict.allowed) return verdict;
-		verdict = readGateFor(wrapper, targetPath, ceiling, ctx, operation);
+		verdict = readGateFor(wrapper, targetPath, ceiling, ctx, operation, callerOverride?.heldData);
 	}
 	return verdict;
 }
@@ -1408,7 +1408,7 @@ function readGateDecision(
  * @returns {{allowed: boolean, caller: string|null}} Verdict and the caller's path.
  * @private
  */
-function readGateFor(wrapper, targetPath, callerWrapper, ctx, operation = "read") {
+function readGateFor(wrapper, targetPath, callerWrapper, ctx, operation = "read", heldData = null) {
 	// The ?./?? fallbacks are defensive — apiPath/filePath are always set on live wrappers.
 	/* v8 ignore start */
 	const callerPath = callerWrapper.____slothletInternal?.apiPath ?? "";
@@ -1427,7 +1427,7 @@ function readGateFor(wrapper, targetPath, callerWrapper, ctx, operation = "read"
 		/* v8 ignore next */
 		ctx.context ?? null,
 		null,
-		operation === "read" ? dataReadOptions(wrapper.____slothlet, wrapper) : null
+		operation === "read" ? dataReadOptions(wrapper.____slothlet, wrapper, heldData) : null
 	);
 	return { allowed, caller: callerPath };
 }

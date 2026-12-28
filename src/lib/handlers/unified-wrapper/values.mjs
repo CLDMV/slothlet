@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T19:11:50-08:00 (1798427510)
+ *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -137,6 +137,7 @@ import { internals as sharedValuesInternals } from "#handlers/shared-values";
 const { recordSharedExports } = sharedValuesInternals("lib/handlers/unified-wrapper/values");
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
+import { identityCeilings } from "#handlers/trusted-root";
 import { codeLabel, dataName, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
@@ -1760,8 +1761,12 @@ const DATA_READ_OPTIONS = new WeakMap();
  * @returns {{operation: "read", dataMember: function(string): boolean}} The options.
  * @private
  */
-function dataReadOptions(slothlet, readOn = null) {
-	if (readOn !== null) return { operation: "read", dataMember: (apiPath) => isDataMemberAt(slothlet, apiPath, readOn) };
+function dataReadOptions(slothlet, readOn = null, heldData = null) {
+	if (readOn !== null)
+		return {
+			operation: "read",
+			dataMember: (apiPath) => isDataMemberAt(slothlet, apiPath, readOn) || (heldData !== null && heldData(apiPath))
+		};
 	let options = WeakMapMethods.get(DATA_READ_OPTIONS, slothlet);
 	if (options === undefined) {
 		options = Objects.freeze({ operation: "read", dataMember: (apiPath) => isDataMemberAt(slothlet, apiPath) });
@@ -4407,6 +4412,178 @@ function defineProxyInspect(wrapper, target) {
 	}
 }
 
+/** How many objects met again a snapshot walk that has met a ring finishes before it leaves the next for later. */
+const RING_BUDGET = 1000;
+
+/**
+ * What a member past the cut answers where finishing it would run a module's code for whoever reads it.
+ * @returns {never} Nothing: it throws.
+ * @throws {TypeError} Always, as JSON does for the ring.
+ * @private
+ */
+const circular = () => {
+	throw new TypeError("Converting circular structure to JSON");
+};
+
+/**
+ * One question asked of every reader of a walk: whether any of them is refused.
+ * @param {Array<object|null>} told - The readers.
+ * @returns {function(function(object|null): boolean): boolean} Asks them.
+ * @private
+ */
+const refusedAny = (told) => (refuses) => ArrayMethods.some(told, refuses);
+
+/**
+ * Count one more object member against the cut. Only a node's snapshot is cut, and only an object met again by another
+ * path counts, never a first visit: a long list whose rows point back to it is finished whole. What a module's own
+ * `toJSON` gives is walked in full.
+ * @param {{snapshot: boolean, ringed: boolean, past: number, free: (boolean|undefined), walked: Set<object>,
+ *   building: Map<object, object>}} walk - The walk.
+ * @param {object} value - The member's value.
+ * @returns {boolean} Whether the member is left for later: the walk has met a ring, has walked the object before and is
+ *   past its budget.
+ * @private
+ */
+function pastRing(walk, value) {
+	if (!walk.snapshot || !walk.ringed || walk.free || !SetMethods.has(walk.walked, value) || MapMethods.has(walk.building, value))
+		return false;
+	return ++walk.past > RING_BUDGET;
+}
+
+/**
+ * Put a member on a copy as an accessor that finishes it when it is read, and is a plain member from then on.
+ * @param {object} out - The copy.
+ * @param {PropertyKey} key - The member.
+ * @param {function(): *} finish - Gives the member's value.
+ * @returns {void}
+ * @private
+ */
+function deferMember(out, key, finish) {
+	const plain = (given) => ({ __proto__: null, value: given, writable: true, enumerable: true, configurable: true });
+	let held = null;
+	Objects.defineProperty(out, key, {
+		__proto__: null,
+		get() {
+			if (held !== null) return held.value;
+			held = { value: finish() };
+			Reflect.defineProperty(out, key, plain(held.value));
+			return held.value;
+		},
+		set(given) {
+			Objects.defineProperty(this, key, plain(given));
+		},
+		enumerable: true,
+		configurable: true
+	});
+}
+
+/**
+ * The readers of members left for later: they also say which paths held data when the walk was made, so a deny naming
+ * one of those objects still covers it after the module is gone.
+ * @param {object} wrapper - The node being serialized.
+ * @param {{told: Array<object|null>, path: string}} walk - The walk, of a node's snapshot.
+ * @returns {Array<object|null>} The readers.
+ * @private
+ */
+function laterReaders(wrapper, { told, path }) {
+	const segments = splitText(path, ".");
+	const data = new Set();
+	for (let length = 1; length <= segments.length; length++) {
+		const at = ArrayMethods.join(copyList(segments, 0, length), ".");
+		if (isDataMemberAt(wrapper.____slothlet, at, wrapper)) SetMethods.add(data, at);
+	}
+	return mapList(told, (reader) => {
+		if (reader === null) return null;
+		const heldData = (at) => SetMethods.has(data, at) || StringMethods.startsWith(at, `${path}.`) || reader.heldData?.(at) === true;
+		return { ...reader, heldData };
+	});
+}
+
+/**
+ * The function an object serializes itself with, or true when finding that out would run a module's code.
+ * @param {object} value - The object.
+ * @returns {Function|boolean} The function, true, or false when it has none.
+ * @private
+ */
+function serializerOf(value) {
+	for (let on = value; on !== null; on = Objects.getPrototypeOf(on)) {
+		if (util.types.isProxy(on)) return true;
+		const described = Objects.getOwnPropertyDescriptor(on, "toJSON");
+		if (described !== undefined) return "value" in described ? typeof described.value === "function" && described.value : true;
+	}
+	return false;
+}
+
+/**
+ * One look at each object of the data, running none of its code.
+ * @param {object} data - The data.
+ * @param {boolean} snapshot - Whether it is a node's snapshot, whose arrays are read through the node.
+ * @returns {{names: Set<string>|null, asks: boolean, decided: boolean}} The names of its keys (null when some can't be
+ *   known), whether reading it runs a module's code, and whether the walk has to decide it whatever the rules say.
+ * @private
+ */
+function lookOver(data, snapshot) {
+	const names = new Set();
+	const found = { names, asks: false, decided: false };
+	const seen = new Set();
+	const pending = [data];
+	while (pending.length !== 0) {
+		const at = ArrayMethods.pop(pending);
+		if (SetMethods.has(seen, at)) continue;
+		SetMethods.add(seen, at);
+		const serializer = at === data && !util.types.isProxy(at) ? false : serializerOf(at);
+		if (serializer !== false) {
+			if (serializer === true) found.asks = true;
+			found.names = null;
+			continue;
+		}
+		if (snapshot && Arrays.isArray(at)) {
+			found.decided = true;
+			continue;
+		}
+		for (let index = 0, keys = Objects.keys(at); index < keys.length; index++) {
+			const key = keys[index];
+			const parts = StringMethods.includes(key, ".") ? splitText(key, ".") : [key];
+			for (let part = 0; part < parts.length; part++) SetMethods.add(names, parts[part]);
+			if (StringMethods.charCodeAt(parts[parts.length - 1], 0) === 95) found.decided = true;
+			const { value, get } = Objects.getOwnPropertyDescriptor(at, key);
+			if (get !== undefined) {
+				found.asks = true;
+				found.names = null;
+			} else if (value !== null && typeof value === "object" && !isTerminalData(value) && resolveWrapper(value) === null)
+				listPush(pending, value);
+		}
+	}
+	return found;
+}
+
+/**
+ * Whether no rule can refuse one of the walk's readers anything beneath the path, whatever the data leads back to. It
+ * also tells the walk whether it may leave members for later.
+ * @param {object} wrapper - The node being serialized.
+ * @param {object} data - What is about to be walked.
+ * @param {object} walk - The walk (see {@link ___redactWalk}).
+ * @returns {boolean} Whether the data can be handed over as it is.
+ * @private
+ */
+function nothingRefusedBeneath(wrapper, data, walk) {
+	const pm = wrapper.____slothlet.handlers.permissionManager;
+	const { names, asks, decided } = lookOver(data, walk.snapshot);
+	if (asks) walk.asks = true;
+	const reached = (reader) =>
+		reader !== null &&
+		(reader.unresolved === true ||
+			ArrayMethods.some(concatLists([reader.currentWrapper], identityCeilings(reader)), (caller) =>
+				pm.readMayRefuseBeneath(String(caller.____slothletInternal.apiPath ?? ""), walk.path, names)
+			));
+	if (walk.refused(reached)) return false;
+	if (asks) walk.free = true;
+	if (names === null || decided) return false;
+	// A deny on an object above covers what it holds, and a removed caller is refused everything.
+	const probe = `${walk.path}.${ANY_MEMBER_SEGMENT}`;
+	return !walk.refused((reader) => !readGateDecision(wrapper, probe, reader, walk.kept).allowed);
+}
+
 /** Whether {@link ValuesLayer} has built its class: it builds one, for the wrapper's chain. @type {boolean} */
 let built = false;
 
@@ -4484,6 +4661,8 @@ export function ValuesLayer(Base) {
 					NODE_VALUE_OFS,
 					frontedDataMember,
 					dataReadOptions,
+					nothingRefusedBeneath,
+					circular,
 					answerNode,
 					ownObjectSite,
 					ownObjectNode,
@@ -4861,12 +5040,11 @@ export function ValuesLayer(Base) {
 			 * @returns {object} The stand-in.
 			 * @private
 			 */
-			___serializedHolder(value, path, callerOverride, kept) {
+			___serializedHolder(value, path, walk) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
 				const wrapper = this;
 				const holder = Objects.create(null);
-				holder.toJSON = (key) =>
-					wrapper.___redactSerializedResult(Reflect.apply(value.toJSON, value, [key]), path, new WeakSet(), callerOverride, kept);
+				holder.toJSON = (key) => wrapper.___redactToJSONResult(Reflect.apply(value.toJSON, value, [key]), path, walk.readers, walk.kept);
 				return holder;
 			}
 
@@ -4875,14 +5053,11 @@ export function ValuesLayer(Base) {
 			 * member's name, as a node's own members are left out of its serialization (see {@link redactSerialized}):
 			 * an object member the rules leave the reader nothing of goes, arrays are read element by element at `<path>.<i>`,
 			 * and a value inside that serializes through a `toJSON` of its own is held to the same at its path. What the result
-			 * holds is never changed: an object or array that loses a member is copied.
+			 * holds is never changed: an object or array that loses a member is copied (see {@link ___redactCopy}).
 			 * @param {object} wrapper - The node whose `toJSON` gave the result.
 			 * @param {*} data - What the `toJSON` gave.
 			 * @param {string} basePath - Api path the result stands for.
-			 * @param {WeakSet<object>} seen - The objects on the current path.
-			 * @param {{currentWrapper: object, context: object}|undefined} callerOverride - The reader, when it is not the one
-			 *   reading now.
-			 * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making.
+			 * @param {object} walk - The walk this member is part of (see {@link ___redactWalk}).
 			 * @returns {*} `data`, or a copy of it with what the reader may not read left out.
 			 * @private
 			 *
@@ -4890,36 +5065,74 @@ export function ValuesLayer(Base) {
 			 * // rule: deny reader.** → owner.cfg.hidden; owner.cfg.toJSON() gives { pub: 1, hidden: "H" }
 			 * JSON.stringify(self.owner.cfg); // '{"pub":1}'
 			 */
-			___redactSerializedResult(data, basePath, seen, callerOverride, kept = null) {
+			___redactSerializedResult(data, basePath, walk) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
 				const wrapper = this;
 
-				if (!data || typeof data !== "object" || WeakSetMethods.has(seen, data) || isTerminalData(data) || resolveWrapper(data) !== null)
-					return data;
-				WeakSetMethods.add(seen, data);
-				const isList = Arrays.isArray(data);
-				let copy = null;
-				const own = () => (copy ??= isList ? Objects.assign([], data) : Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
-				for (let ofIndex = 0, ofList = Objects.keys(data); ofIndex < ofList.length; ofIndex++) {
-					const key = ofList[ofIndex];
-					const value = data[key];
+				if (!data || typeof data !== "object" || isTerminalData(data) || resolveWrapper(data) !== null) return data;
+				return wrapper.___redactCopy(data, walk, (key, value, own) => {
 					const targetPath = `${basePath}.${key}`;
 					if (isTerminalData(value)) {
-						if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) delete own()[key];
+						if (!walk.refused((reader) => !readGateDecision(wrapper, targetPath, reader, walk.kept).allowed)) return;
+						delete own()[key];
 					} else if (value === null || typeof value !== "object" || resolveWrapper(value) !== null) {
 						// A function is left out by JSON.stringify, and a node serializes for its reader through its own toJSON.
-						continue;
-					} else if (deniedWithNothingBeneath(wrapper, targetPath, callerOverride, kept)) {
+						return;
+					} else if (walk.refused((reader) => deniedWithNothingBeneath(wrapper, targetPath, reader, walk.kept))) {
 						delete own()[key];
 					} else if (serializesItself(value)) {
-						own()[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
+						own()[key] = wrapper.___serializedHolder(value, targetPath, walk);
 					} else {
-						const redacted = wrapper.___redactSerializedResult(value, targetPath, seen, callerOverride, kept);
-						if (redacted !== value) own()[key] = redacted;
+						return wrapper.___redactMember(own, key, value, walk, (on) => wrapper.___redactSerializedResult(value, targetPath, on));
 					}
+					walk.redactions++;
+				});
+			}
+
+			/**
+			 * One object of a redaction walk, for a node's snapshot and a `toJSON` result alike: the object itself, or the copy
+			 * of it with what the reader may not read left out. The objects held are those on the current path only, so an
+			 * object held at two keys is decided at each, by that path's rules. An object is copied only when something beneath
+			 * it is redacted, or when it refers back to an object above it that is copied; otherwise it is handed over as it is,
+			 * private fields and identity with it. A member that refers back to an object on the path is that object's copy,
+			 * never the original, which still holds what the rules deny (#2050).
+			 * @param {object} data - The object or array.
+			 * @param {{building: Map<object, {depth: number, own: function(): object}>, redactions: number, low: number,
+			 *   walked: Set<object>}} walk - The objects on the current path, how many members the walk has redacted, the
+			 *   shallowest depth referred back to beneath the object being walked, and every object walked so far.
+			 * @param {function(string, *, function(): object): void} visit - Decides one member: it writes what changes to the
+			 *   copy (`own()`), and counts a redaction in `walk.redactions`.
+			 * @returns {object} `data`, or its copy.
+			 * @private
+			 */
+			___redactCopy(data, walk, visit) {
+				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
+
+				const onPath = MapMethods.get(walk.building, data);
+				if (onPath !== undefined) {
+					walk.ringed = true;
+					if (onPath.depth < walk.low) walk.low = onPath.depth;
+					return onPath.own();
 				}
-				WeakSetMethods.delete(seen, data);
-				return copy ?? data;
+				SetMethods.add(walk.walked, data);
+				let copy = null;
+				// The copy keeps an array an array and an object's prototype, so a `toJSON` it inherits still serializes it.
+				const own = () =>
+					(copy ??= Arrays.isArray(data) ? Objects.assign([], data) : Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
+				const depth = walk.building.size;
+				const redactions = walk.redactions;
+				const lowAbove = walk.low;
+				walk.low = Infinity;
+				MapMethods.set(walk.building, data, { depth, own });
+				for (let ofIndex = 0, ofList = Objects.keys(data); ofIndex < ofList.length; ofIndex++) {
+					visit(ofList[ofIndex], data[ofList[ofIndex]], own);
+				}
+				MapMethods.delete(walk.building, data);
+				// Nothing redacted beneath and no reference to an object above: a copy made for a member that referred back to
+				// this object, or to one beneath it, is dropped with it.
+				const unchanged = walk.redactions === redactions && walk.low >= depth;
+				if (lowAbove < walk.low) walk.low = lowAbove;
+				return unchanged ? data : (copy ?? data);
 			}
 
 			/**
@@ -4939,12 +5152,71 @@ export function ValuesLayer(Base) {
 				const wrapper = this;
 				const pm = wrapper.____slothlet.handlers?.permissionManager;
 				if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return result;
-				let redacted = result;
-				for (let ofIndex = 0, ofList = readers; ofIndex < ofList.length; ofIndex++) {
-					const reader = ofList[ofIndex];
-					redacted = wrapper.___redactSerializedResult(redacted, path, new WeakSet(), reader, kept);
+				if (!result || typeof result !== "object" || isTerminalData(result) || resolveWrapper(result) !== null) return result;
+				const walk = wrapper.___redactWalk(readers, kept, path, false);
+				return nothingRefusedBeneath(wrapper, result, walk) ? result : wrapper.___redactSerializedResult(result, path, walk);
+			}
+
+			/**
+			 * Start a redaction walk, with who is reading resolved once for all of it.
+			 * @param {Array<object|undefined>} readers - The readers (`undefined` for whoever is reading now).
+			 * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
+			 * @param {string} path - Api path of what is walked.
+			 * @param {boolean} snapshot - Whether it is a node's snapshot.
+			 * @param {boolean} [asks=false] - Whether building what is walked already ran a module's code.
+			 * @returns {object} The walk.
+			 * @private
+			 */
+			___redactWalk(readers, kept, path, snapshot, asks = false) {
+				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
+				const wrapper = this;
+				const told = mapList(readers, (reader) => {
+					if (reader !== undefined) return reader;
+					const { verdict, callerWrapper, identity, ctx } = resolveEnforcedCaller(wrapper, undefined, kept);
+					if (verdict === "enforce") return { currentWrapper: callerWrapper, ceiling: identity.ceiling, context: ctx.context ?? null };
+					return verdict === "deny" ? { unresolved: true } : null;
+				});
+				return {
+					building: new Map(),
+					redactions: 0,
+					low: Infinity,
+					ringed: false,
+					past: 0,
+					walked: new Set(),
+					readers,
+					told,
+					refused: refusedAny(told),
+					kept,
+					path,
+					snapshot,
+					asks
+				};
+			}
+
+			/**
+			 * Walk one object member of a redaction walk, or, in a snapshot far enough past a ring, leave an object walked
+			 * before for when it is read.
+			 * @param {function(): object} own - Gives the copy of the object holding it.
+			 * @param {string} key - The member.
+			 * @param {object} value - Its value.
+			 * @param {object} walk - The walk (see {@link ___redactWalk}).
+			 * @param {function(object): *} redact - Gives the member's value, redacted, for a walk.
+			 * @returns {void}
+			 * @private
+			 */
+			___redactMember(own, key, value, walk, redact) {
+				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
+				if (!pastRing(walk, value)) {
+					const redacted = redact(walk);
+					if (redacted !== value) own()[key] = redacted;
+					return;
 				}
-				return redacted;
+				walk.redactions++;
+				if (walk.asks) return deferMember(own(), key, circular);
+				const told = (walk.later ??= laterReaders(this, walk));
+				const above = mapEntriesToArray(walk.building);
+				const later = { ...walk, readers: told, told, refused: refusedAny(told), redactions: 0, low: Infinity, ringed: false, past: 0 };
+				deferMember(own(), key, () => redact({ ...later, building: mapFrom(above) }));
 			}
 
 			/**
