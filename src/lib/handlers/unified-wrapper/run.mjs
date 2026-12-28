@@ -5286,12 +5286,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		/**
 		 * List the members a closing shell is filled from, keeping their order for the closed view.
 		 * @param {object|Function} source - What the shell is filled from.
-		 * @returns {(string|symbol)[]} Its members.
+		 * @returns {Array<string|symbol>} Its members.
 		 */
 		const listForClosing = (source) => (closingOrder = Reflect.ownKeys(source));
 		/**
 		 * The members a closed view lists: what its shell holds, in the order the view listed them before closing.
-		 * @returns {(string|symbol)[]} The members.
+		 * @returns {Array<string|symbol>} The members.
 		 */
 		const closedKeys = () => {
 			if (closingOrder === null) return Reflect.ownKeys(shell);
