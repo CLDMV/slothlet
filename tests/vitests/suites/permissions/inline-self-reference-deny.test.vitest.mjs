@@ -391,9 +391,7 @@ describe.each(
 	it.runIf(!config.permissions).each(HELD_ROWS)(
 		"%s, a run the %s opens: a write after a remove stays in the run",
 		async (shape, opener) => {
-			const folder = await held(config, "folder", shape, opener, remove, true);
 			const inline = await held(config, "inline", shape, opener, remove, true);
-			console.log("OWNWRITE", JSON.stringify([config, shape, opener, { folder: folder.after, inline: inline.after }]));
 			expect(inline.givenAfter).toBe(inline.given);
 			// The nested write is the run's own to read back.
 			if (shape !== "fn") expect(JSON.parse(inline.after)[shape === "array" ? 1 : 2]).toBe("RUN");
@@ -409,7 +407,6 @@ describe.each(
 					instance.syn.x.k = "OUTTOP";
 					instance.syn.x.inner.v = "OUT";
 				});
-				console.log("RELOADWRITE", JSON.stringify([config, shape, opener, mount, read.after]));
 				const [k, n, v] = JSON.parse(read.after);
 				// A plain object's nested member is printed only.
 				expect([mount, k, n, shape === "inst" ? v : 1]).toStrictEqual([mount, 1, 2, 1]);
@@ -431,6 +428,7 @@ const DEFAULT_MOUNTS = {
 		shapes: ["array", "plain"]
 	},
 	"a default object at syn.x": { at: "syn.x", exports: (x) => ({ default: x, named: { v: 7 } }), shapes: ["plain"] },
+	"a default object at syn.x without a named export": { at: "syn.x", exports: (x) => ({ default: x }), shapes: ["plain"] },
 	"the default object itself at syn": { at: "syn", exports: (x) => ({ default: x, named: { v: 7 } }), shapes: ["plain"], read: "top" }
 };
 
@@ -553,4 +551,37 @@ describe.each(CONFIGS)("a deny holds beneath an object given as a default export
 		const read = await api.reader.probe();
 		expect([read.direct, read.selfRead, read.selfTwice, read.selfWrite, read.selfDelete]).toStrictEqual(Array(5).fill(DENIED));
 	});
+});
+
+/** The ways the host re-applies a cyclic inline add: a reload of the add, a reload of the instance, and removing it and adding it again. */
+const REAPPLIES = {
+	"api.reload(id)": async (instance) => instance.slothlet.api.reload("syn"),
+	"api.slothlet.reload()": (instance) => instance.slothlet.reload(),
+	"remove and add": async (instance, shape) => {
+		await instance.slothlet.api.remove("syn");
+		await instance.slothlet.api.add("syn", { exports: SHAPES[shape].inline() }, { id: "syn" });
+	}
+};
+
+describe.each(CONFIGS)("a cyclic inline add re-applied keeps its deny ($mode, $runtime, $attribution)", (config) => {
+	it.each(["self", "ring", "two"].flatMap((shape) => Object.keys(REAPPLIES).map((change) => [shape, change])))(
+		"%s: %s answers the deny beneath the reference as the add did",
+		async (shape, change) => {
+			await api?.shutdown?.();
+			api = await slothlet({
+				base: READER_BASE,
+				mode: config.mode,
+				runtime: config.runtime,
+				silent: true,
+				permissions: { policy: "allow", rules: RULES.all, caller: { attribution: config.attribution } }
+			});
+			await api.slothlet.api.add("syn", { exports: SHAPES[shape].inline() }, { id: "syn" });
+			const before = await api.reader.routes(shape);
+			await REAPPLIES[change](api, shape);
+			const after = await api.reader.routes(shape);
+			const held = [DENIED, DENIED, DENIED, DENIED];
+			expect([before.read, before.read2, before.write, before.del]).toStrictEqual(held);
+			expect([after.read, after.read2, after.write, after.del]).toStrictEqual(held);
+		}
+	);
 });
