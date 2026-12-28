@@ -7272,6 +7272,12 @@ export class ApiManager extends ComponentBase {
 			await this.deletePath(this.slothlet.boundApi, parts, { leaving, context });
 			return false;
 		}
+		// An accessor stands as the accessor the record holds (#2196): it is defined, never swapped, and holds
+		// no members of its own.
+		if (now.kind === "accessor" && now.descriptor !== null && now.descriptor !== undefined && !("value" in now.descriptor)) {
+			await this.#defineMember(apiPath, this.#memberByDescriptor(apiPath), now, context, leaving);
+			return true;
+		}
 		const byDescriptor = this.#memberByDescriptor(apiPath);
 		const liveNodes = mapList(byDescriptor.members, (member) => member.node);
 		const node = liveNodes.length > 0 ? liveNodes[0] : null;
@@ -7296,7 +7302,10 @@ export class ApiManager extends ComponentBase {
 			// or a fresh one built. The content is set without re-adopting children — the members were laid
 			// out at their own paths above, and re-adopting would build new wrappers over them (#2196).
 			if (node && this.#sameForm(node, now)) {
-				node.___setImpl(now.content, now.moduleID, false, false, rebuilt);
+				// The members were laid out at their own paths above, so the content is set without re-adopting
+				// them — re-adopting an accessor would put the standing content's own getter back over the one the
+				// record's member put-back defined (#2196). Data children keep today's adoption.
+				node.___setImpl(now.content, now.moduleID, false, false, rebuilt, true);
 				if (now.filePath !== null && now.filePath !== undefined) node.____slothletInternal.filePath = now.filePath;
 				this.#answerWith(node, apiPath, now);
 			} else if (now.content !== null && now.content !== undefined) {
@@ -7362,6 +7371,48 @@ export class ApiManager extends ComponentBase {
 	 */
 	async #defineMember(apiPath, byDescriptor, now, context = null, leaving = null) {
 		const { parts, key, members } = byDescriptor;
+		// An accessor goes on with defineAdoptedAccessor (#2196): the getter the module's own build holds is
+		// defined on the holder in both trees, unread, and runs as the node's. No fresh node; a node the slot
+		// held is retired, so a reference to it answers none of the leaving module's code.
+		if (now.kind === "accessor" && now.descriptor !== null && now.descriptor !== undefined && !("value" in now.descriptor)) {
+			// The accessor answers by the object it was taken from (#1823): the accessor belongs to the module the
+			// record holds it for, and the node's standing content may be another module's — so the read and the
+			// write answer by that module's own build object, never by what the node fronts (#2196). Only a
+			// container another module stands on needs the object named; where the node fronts the accessor's own
+			// module's content, the default answer is already that object's.
+			const lastDot = StringMethods.lastIndexOf(apiPath, ".");
+			const parentPath = lastDot === -1 ? null : StringMethods.slice(apiPath, 0, lastDot);
+			const parentStandsElsewhere =
+				parentPath !== null && (this.slothlet.handlers.ownership.getCurrentOwner(parentPath)?.moduleID ?? null) !== now.moduleID;
+			const parentWrapper =
+				parentPath === null
+					? null
+					: resolveWrapper(
+							ArrayMethods.find(this.slothlet.handlers.ownership.getPathHistory(parentPath), (held) => held.moduleID === now.moduleID)
+								?.value
+						);
+			const accessorHolder =
+				!parentStandsElsewhere || parentWrapper === null || parentWrapper === undefined
+					? undefined
+					: parentWrapper.____slothletInternal?.moduleObject;
+			for (let memberIndex = 0; memberIndex < members.length; memberIndex++) {
+				const member = members[memberIndex];
+				if (member.node) member.node.___retireChanges();
+				const holder = resolveWrapper(member.holder) ?? member.holder;
+				unifiedWrapperOwn.defineAdoptedAccessor(holder, key, now.descriptor, now.descriptor.enumerable !== false, accessorHolder);
+			}
+			if (members.length < 2) {
+				for (let treeIndex = 0, trees = [this.slothlet.api, this.slothlet.boundApi]; treeIndex < trees.length; treeIndex++) {
+					const tree = trees[treeIndex];
+					const holder =
+						resolveWrapper(this.#memberAtPath(tree, copyList(parts, 0, -1))) ?? this.#memberAtPath(tree, copyList(parts, 0, -1));
+					if (holder === undefined || holder === null) continue;
+					if (ArrayMethods.some(members, (member) => member.holder === holder)) continue;
+					unifiedWrapperOwn.defineAdoptedAccessor(holder, key, now.descriptor, now.descriptor.enumerable !== false, accessorHolder);
+				}
+			}
+			return true;
+		}
 		// The recorded node itself takes the slot when the entry records one: that is the object references held.
 		const standingNode = now.node;
 		const { descriptor } = members[0] ?? { descriptor: undefined };
@@ -9815,6 +9866,13 @@ export class ApiManager extends ComponentBase {
 		// The module's own contribution first, so its members are recorded from its own code (#2196).
 		wrapper.___setImpl(implForReload, moduleID, false, true, forceReplace);
 
+		// The rebuild decides what the record keeps (#2196): members the fresh build no longer holds drop from
+		// the module's record here, everything below a dropped member with them, and the put-back decides the
+		// surface.
+		if (typeof implForReload === "object" && implForReload !== null && ownership) {
+			ownership.dropMissing(moduleID, apiPath, setFrom(filterList(memberKeys(implForReload), (k) => typeof k === "string")));
+		}
+
 		if (split && MapMethods.size(split.foreign) + MapMethods.size(split.shared) > 0) this._reattachSetAsideChildren(wrapper, split);
 		if (answeredByOther) {
 			// What the module contributes here, read before the other module's function goes on the node (#2196).
@@ -9873,6 +9931,13 @@ export class ApiManager extends ComponentBase {
 		for (let ofIndex = 0, ofList = memberKeys(nodeWrapper); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
 			const described = Objects.getOwnPropertyDescriptor(nodeWrapper, key);
+			// An accessor is carried as the descriptor the node holds it by, never read (#2196): running it
+			// here would run user code during a reload, and the rebuild must hold the accessor, not a value
+			// read out of it.
+			if (described && !("value" in described)) {
+				Objects.defineProperty(children, key, described);
+				continue;
+			}
 			if (typeof key === "string" && described.enumerable) {
 				children[key] = nodeWrapper[key];
 				continue;

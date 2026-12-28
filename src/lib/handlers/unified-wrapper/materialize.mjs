@@ -1652,7 +1652,7 @@ export function MaterializeLayer(Base) {
 			 * @param {boolean} [rebuilt=false] - Whether a reload is placing its module's rebuild (see ___setImpl).
 			 * @private
 			 */
-			___applyNewImpl(newImpl, forceReuseChildren = false, rebuilt = false) {
+			___applyNewImpl(newImpl, forceReuseChildren = false, rebuilt = false, keepAccessors = false) {
 				// What the node holds at its path changes: the host's fronts cache what they stand for by the tree and the
 				// structure version (see `pathPlace` in handlers/unified-wrapper/run).
 				this.____slothlet._bumpFrontEpoch();
@@ -1733,7 +1733,7 @@ export function MaterializeLayer(Base) {
 
 				// A node's file path is set by the loader when the node is built, never taken from its impl: what a module
 				// exports must not choose which file the node is attributed to.
-				this.___adoptImplChildren(forceReuseChildren, rebuilt);
+				this.___adoptImplChildren(forceReuseChildren, rebuilt, keepAccessors);
 			}
 
 			/**
@@ -2026,7 +2026,14 @@ export function MaterializeLayer(Base) {
 			 *   reused child's own call, never kept on the node, so nothing else running meanwhile reads it (#2196).
 			 * @private
 			 */
-			___setImpl(newImpl, moduleID = null, forceReuseChildren = false, attributeChildren = false, rebuilt = attributeChildren) {
+			___setImpl(
+				newImpl,
+				moduleID = null,
+				forceReuseChildren = false,
+				attributeChildren = false,
+				rebuilt = attributeChildren,
+				keepAccessors = false
+			) {
 				// A run that started before this change reads the node as it was (see helpers/run-snapshot).
 				snapshotBarrier(this);
 				if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
@@ -2062,7 +2069,7 @@ export function MaterializeLayer(Base) {
 				const priorAdoptOwner = this.____slothletInternal.adoptOwner;
 				if (attributeChildren && moduleID) this.____slothletInternal.adoptOwner = moduleID;
 				try {
-					this.___applyNewImpl(newImpl, forceReuseChildren, rebuilt);
+					this.___applyNewImpl(newImpl, forceReuseChildren, rebuilt, keepAccessors);
 				} finally {
 					this.____slothletInternal.adoptOwner = priorAdoptOwner;
 				}
@@ -3148,7 +3155,7 @@ export function MaterializeLayer(Base) {
 			 * @example
 			 * wrapper.___adoptImplChildren();
 			 */
-			___adoptImplChildren(forceReuseChildren = false, rebuilt = false) {
+			___adoptImplChildren(forceReuseChildren = false, rebuilt = false, keepAccessors = false) {
 				const preExistingKeys = filterList(Objects.keys(this), (k) => !isFrameworkReservedKey(k));
 				this.____slothlet.debug("wrapper", {
 					key: "DEBUG_MODE_ADOPT_START",
@@ -3394,6 +3401,12 @@ export function MaterializeLayer(Base) {
 					// so a getter reading `this.items` would find them gone on the impl.
 					if (typeof descriptor.get === "function" || typeof descriptor.set === "function") {
 						SetMethods.add(observedKeys, key);
+						// The put-back laid the members out at their own paths before the container's content was set
+						// (#2196): an accessor the wrapper already holds stays the one the record put back, and the
+						// standing content's own accessor for the key is left on the impl, never re-defined over it.
+						if (keepAccessors && hasOwn(this, key)) {
+							continue;
+						}
 						// A member the other side of a collision won (`collisionMergedKeys`) keeps its place, as a data
 						// member does below; the getter is left unadopted (#585 review).
 						if (
