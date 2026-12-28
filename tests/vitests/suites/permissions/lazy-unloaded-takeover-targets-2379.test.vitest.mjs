@@ -1153,7 +1153,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 );
 
 describe.each([{ runtime: "async" }, { runtime: "live" }])(
-	"the round's findings: the reach matcher, the rule order, the negated deny, the message, and the host's member (#2379) — $runtime",
+	"the reach matcher, the rule order, the negated deny, the message, and the host's member (#2379) — $runtime",
 	({ runtime }) => {
 		/** The api of the row in flight. @type {object|null} */
 		let api = null;
@@ -1221,7 +1221,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 					expect(earlyRun.error?.details?.paths).toEqual(paths);
 					expect(String(earlyRun.error?.hint)).toContain("Await");
 				}
-				const settled = await boot("lazy", permissions);
+				const settled = await boot("lazy", permissions, foreign);
 				const firstRun = await runOp(settled, op, mount);
 				for (const awaitPath of firstRun.error?.details?.paths ?? []) {
 					let node = settled;
@@ -1247,8 +1247,8 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 
 		it("the same deny reaches the write made through a function the module hands out", async () => {
 			// Eager refuses the write at the member's own path. Before the load the write through the handed-out
-			// prototype neither goes through nor is refused — the answer the base gives unloaded too — so the row
-			// pins that answer instead of eager's, which the write's own ask answers once the module has loaded.
+			// prototype neither goes through nor is refused, so the row pins that answer instead of eager's, which
+			// the write's own ask answers once the module has loaded.
 			await withSuppressedSlothletErrorOutput(async () => {
 				expect(
 					(
@@ -1346,16 +1346,106 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 
 		it("a member the host wrote onto the unloaded node does not hide the members its file brings", async () => {
 			// The host's write queues on the node while it waits; the file's own members are still what the deny
-			// reads, so the delete waits for the load and is refused as eager refuses it.
+			// reads, so the delete waits for the load and is refused as eager refuses it — after the named paths
+			// have been awaited too, the answer stays eager's own.
 			await withSuppressedSlothletErrorOutput(async () => {
-				const early = await boot("lazy", {
-					policy: "allow",
-					rules: [{ caller: "mod.**", target: "ns.deep.inner.label", effect: "deny" }]
-				});
+				const rules = { policy: "allow", rules: [{ caller: "mod.**", target: "ns.deep.inner.label", effect: "deny" }] };
+				const eager = await boot("eager", rules);
+				api.ns.deep.other = 1;
+				expect((await runOp(eager, "delDeep")).result).toBe("PERMISSION_DENIED");
+				const early = await boot("lazy", rules);
 				api.ns.deep.other = 1;
 				const earlyRun = await runOp(early, "delDeep");
 				expect(earlyRun.result).toBe("PERMISSION_DENIED");
+				const settled = await boot("lazy", rules);
+				api.ns.deep.other = 1;
+				const firstRun = await runOp(settled, "delDeep");
+				for (const awaitPath of firstRun.error?.details?.paths ?? []) {
+					let node = settled;
+					for (const segment of awaitPath.split(".")) node = await node[segment];
+				}
+				expect((await runOp(settled, "delDeep")).result).toBe("PERMISSION_DENIED");
 			});
+		});
+
+		it("a member the host wrote onto an unloaded file does not hide the members its file brings", async () => {
+			// The host's write queues on the file while it waits; a level whose members are unknown never answers a
+			// sure no for a segment none of the written members matches — the file's own are still unknown — so the
+			// delete waits for the load before it goes through, and answers as eager does after.
+			await withSuppressedSlothletErrorOutput(async () => {
+				const rules = { policy: "allow", rules: [{ caller: "mod.**", target: "ns.leaf.sub.x", effect: "deny" }] };
+				const eager = await boot("eager", rules);
+				api.ns.leaf.other = 1;
+				expect((await runOp(eager, "delLeaf")).result).toBe("done");
+				const early = await boot("lazy", rules);
+				api.ns.leaf.other = 1;
+				const earlyRun = await runOp(early, "delLeaf");
+				expect(earlyRun.result).toBe("PERMISSION_DENIED");
+				expect(earlyRun.error?.details?.paths).toEqual(["ns.leaf"]);
+				const settled = await boot("lazy", rules);
+				api.ns.leaf.other = 1;
+				const firstRun = await runOp(settled, "delLeaf");
+				for (const awaitPath of firstRun.error?.details?.paths ?? []) {
+					let node = settled;
+					for (const segment of awaitPath.split(".")) node = await node[segment];
+				}
+				expect((await runOp(settled, "delLeaf")).result).toBe("done");
+			});
+		});
+
+		it("a deny beside a star-star reaches the static member it names", async () => {
+			// `**Static` matches hiStatic, a plain value on the class: the read is refused in every state, as eager's
+			// own read of it is.
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "shapes2.**Static", effect: "deny" }] },
+				"readStatic",
+				"PERMISSION_DENIED",
+				"PERMISSION_DENIED"
+			);
+		});
+
+		it("a deny with a question mark and a star-star in one segment reaches beneath the run it names", async () => {
+			// `F???o**` matches a run the question marks carry into: the dot after `Foo` is one a `?` matches, so the
+			// deny reaches beneath o.Foo and outranks the broad allow, as next answers the write.
+			const { resolveWrapper } = await import("#handlers/unified-wrapper");
+			await withSuppressedSlothletErrorOutput(async () => {
+				const rules = {
+					policy: "allow",
+					rules: [
+						{ caller: "mod.**", target: "o.**:write", effect: "allow" },
+						{ caller: "mod.**", target: "o.F???o**:write", effect: "deny" }
+					]
+				};
+				const api2 = await boot("eager", rules);
+				const manager = resolveWrapper(api2.mod).____slothlet.handlers.permissionManager;
+				expect(manager.writeSubtree("mod.op", "o.Foo")).toBe("deny");
+				await caseStates(rules, "writeFooOX", "PERMISSION_DENIED", "PERMISSION_DENIED");
+			});
+		});
+
+		it("a question mark and a star-star in one segment reach what sits at the path too", async () => {
+			// `???**` matches whatever the three slots take and whatever follows, the dot included: the deny reaches
+			// a member two segments under the root, as next answers it.
+			const { resolveWrapper } = await import("#handlers/unified-wrapper");
+			await withSuppressedSlothletErrorOutput(async () => {
+				const api2 = await boot("eager", {
+					policy: "allow",
+					rules: [{ caller: "mod.**", target: "api.???**:write", effect: "deny" }]
+				});
+				const manager = resolveWrapper(api2.mod).____slothlet.handlers.permissionManager;
+				expect(manager.writeSubtree("mod.op", "api.db")).toBe("deny");
+			});
+		});
+
+		it("a star-star beside letters with two segments after it reaches the member beneath", async () => {
+			// `ns.d**.inner.label` spans the run and names what sits beneath it: the deny reaches the delete of the
+			// folder two levels down, as eager answers it, and the walk over the scan asks one state twice on the way.
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.d**.inner.label", effect: "deny" }] },
+				"delInner",
+				"PERMISSION_DENIED",
+				"PERMISSION_DENIED"
+			);
 		});
 
 		it("a delete of a member a self-named file brings is held to the rule beneath it", async () => {
