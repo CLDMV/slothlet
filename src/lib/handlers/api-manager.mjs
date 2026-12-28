@@ -2591,8 +2591,9 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Drop what a removed node a reload took off its parent still holds from before that reload: no load answered for it.
-	 * What was written at runtime is kept as it is for any other removed node.
+	 * Drop what a removed node a reload took off its parent still holds from before that reload: no load answered for it,
+	 * and what was written below it was re-pointed with it, so that goes with the path the removal empties. A node written
+	 * on a reset node itself was not re-pointed, and is kept as it is for any other removed node.
 	 * @param {object} wrapper - The node's wrapper.
 	 * @param {string} root - The removed node's api path.
 	 * @returns {void}
@@ -2601,9 +2602,12 @@ export class ApiManager extends ComponentBase {
 	#dropUnread(wrapper, root) {
 		if (wrapper.____slothletInternal.userAssigned === true || wrapper.____slothletInternal.invalid === true) return;
 		for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
-			if (isFrameworkReservedKey(ofList[ofIndex])) continue;
-			const child = resolveWrapper(dataMemberOf(wrapper, ofList[ofIndex]));
-			if (subtreeChildUnder(child, root)) this.#dropUnread(child, root);
+			const key = ofList[ofIndex];
+			if (isFrameworkReservedKey(key)) continue;
+			const child = resolveWrapper(dataMemberOf(wrapper, key));
+			if (!subtreeChildUnder(child, root)) continue;
+			if (wrapper.___isUserAssignedKey(key)) child.___invalidate();
+			else this.#dropUnread(child, root);
 		}
 		wrapper.___invalidate();
 	}
