@@ -20,7 +20,7 @@
  *  CROSSINGS (membrane), CROSSING_ORIGINS (membrane), INBOUND_VIEWS (membrane), INSPECT_CUSTOM (membrane),
  *  NODE_MEMBER (views), PROTOTYPE_HANDLE_READER (views), SELF_MEMBER_VIEWS (views), SELF_VIEW_NODES (views),
  *  STAND_IN_RECORDS (membrane), WAITING_CHAINS (nodes), asOneModule (membrane), capturedViewChildren (views),
- *  enforceCodeMember (rules), functionOf (views), hasOwn (views), hasOwnMember (rules), memberHoldsCode (rules),
+ *  enforceCodeMember (rules), enforceRead (rules), functionOf (views), hasOwn (views), hasOwnMember (rules), memberHoldsCode (rules),
  *  memberPathOf (membrane), moduleKey (nodes), moduleObjectOf (nodes), holdsMemberAt (nodes), nodeAtPath (nodes), nodeWrapperOf (nodes),
  *  prototypeChain (nodes), prototypeHandleOf (nodes), readGateDecision (rules), readsNothingBeneath (rules),
  *  recordedPrototype (run), resolveEnforcedCaller (rules), sameLookup (nodes), searchBudget (membrane), searchDepth
@@ -162,6 +162,8 @@ let trustedRootOwn,
 	resolveEnforcedCaller,
 	readGateDecision,
 	enforceCodeMember,
+	enforceRead,
+	hostRunDefiner,
 	moduleObjectOf,
 	STAND_IN_RECORDS,
 	INBOUND_VIEWS,
@@ -3205,6 +3207,141 @@ function registerInspectHook(hook) {
 	return hook;
 }
 
+/** The engine's own print, taken as this file loads: no caller's `inspect` is ever handed what a node fronts. */
+const ENGINE_INSPECT = util.inspect;
+
+/** The nodes being written out as text right now, each with whether the print met the node again. */
+const textRendering = new WeakMap();
+
+/** The print options of Node's `util.inspect` a module's ask may set, each as a primitive. */
+const PRINT_OPTIONS = [
+	"showHidden",
+	"depth",
+	"colors",
+	"maxArrayLength",
+	"maxStringLength",
+	"breakLength",
+	"compact",
+	"sorted",
+	"getters",
+	"numericSeparator"
+];
+
+/**
+ * Rewrite what a caller passed a display hook into what the print of a module's answer may be given, in place, so that
+ * nothing the caller passed is handed an object of the print. Node calls `stylize` as a method of its print context,
+ * which holds the objects being printed, so a caller's `stylize` and `sorted` are called with no `this`, with strings
+ * only, and their answers are turned into what the print expects. Every other option is taken only as a primitive, and
+ * the `inspect` is slothlet's own. `showProxy` and `customInspect` are fixed: otherwise the print would skip a node's
+ * hook and read what stands behind the node.
+ * @param {Array<*>} args - The hook's arguments (`depth`, `options`, `inspect`).
+ * @returns {void}
+ * @private
+ */
+function keepSafeArguments(args) {
+	const depth = args[0];
+	const given = args[1];
+	const options = { showProxy: false, customInspect: true };
+	if (given !== null && typeof given === "object") {
+		for (let ofIndex = 0; ofIndex < PRINT_OPTIONS.length; ofIndex++) {
+			const key = PRINT_OPTIONS[ofIndex];
+			const value = given[key];
+			if (value !== undefined && (value === null || (typeof value !== "object" && typeof value !== "function"))) options[key] = value;
+		}
+		const sorted = given.sorted,
+			stylize = given.stylize;
+		if (typeof sorted === "function")
+			options.sorted = (first, second) => Number(Reflect.apply(sorted, undefined, [String(first), String(second)]));
+		if (typeof stylize === "function")
+			options.stylize = (value, style) => String(Reflect.apply(stylize, undefined, [String(value), String(style)]));
+	}
+	args[0] = depth === null || typeof depth === "number" ? depth : undefined;
+	args[1] = options;
+	args[2] = ENGINE_INSPECT;
+}
+
+/**
+ * Refuse a direct call of a display hook for an array node where reading the hook off the node is refused: the same
+ * member, the same decision (see enforceRead). A plain array holds no such member; one that does is read as any member it holds.
+ * @param {object} wrapper - The node's wrapper, or the instance for the root.
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED when the rules refuse the reader that read.
+ * @private
+ */
+function enforceArrayHookRead(wrapper) {
+	const impl = wrapper.____slothletInternal?.impl;
+	if (!Arrays.isArray(impl) || !wrapper.____slothlet.handlers?.permissionManager?.isEnabled?.()) return;
+	if (!isArrayMember(impl, util.inspect.custom)) enforceRead(wrapper, util.inspect.custom, undefined);
+}
+
+/**
+ * What a display hook's answer reads as in text, at the depth and with the options the ask passed.
+ * @param {object} wrapper - The node's wrapper, or the instance for the root.
+ * @param {Array<*>} args - The hook's arguments.
+ * @param {function(): *} produce - Gives what is shown.
+ * @returns {string} The text; `[Object]` when the reader is refused what the print reads.
+ * @throws {SlothletError} PERMISSION_DENIED for a direct call on an array node the reader is refused (see
+ * enforceArrayHookRead).
+ * @private
+ */
+function asText(wrapper, args, produce) {
+	keepSafeArguments(args);
+	// A call with a `stylize` is a print (the engine passes one): it shows what the reader may read, as an object's does.
+	if (typeof args[1].stylize !== "function") enforceArrayHookRead(wrapper);
+	try {
+		const shown = produce();
+		if (typeof shown === "string") return shown;
+		// A host with no print of its own (a browser) has a stand-in for `util.inspect`, which answers what it is
+		// given: the answer is slothlet's own text there.
+		if (!isNode) return typeof shown === "function" ? codeLabel(shown) : "[Object]";
+		const options = { ...args[1] };
+		let depth = args[0] === undefined ? args[1]?.depth : args[0];
+		// The engine's print passes `stylize`, and past its depth limit the answer prints as the limit does. A hook
+		// called directly is answered as plain JavaScript answers it: the value, printed at the default depth.
+		if (depth < 0 && typeof args[1]?.stylize !== "function") {
+			depth = undefined;
+			delete options.depth;
+		}
+		if (depth !== undefined) options.depth = depth;
+		return ENGINE_INSPECT(shown, options);
+	} catch (error) {
+		if (error?.code !== "PERMISSION_DENIED") throw error;
+		return "[Object]";
+	}
+}
+
+/**
+ * A node's display for a module, or a reader that cannot be told: the one exit it leaves by, always as text, so no
+ * such reader is handed the node's value or a copy of it. The engine's print of what is shown starts over in a print of
+ * its own, so a repeat of the node inside it is marked here.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {Array<*>} args - The hook's arguments.
+ * @param {function(): *} produce - Gives what is shown.
+ * @returns {string} The text.
+ * @private
+ */
+function textAnswer(wrapper, args, produce) {
+	const rendering = WeakMapMethods.get(textRendering, wrapper);
+	if (rendering !== undefined) {
+		rendering.repeated = true;
+		return "[Circular *1]";
+	}
+	const state = { repeated: false };
+	WeakMapMethods.set(textRendering, wrapper, state);
+	try {
+		const text = asText(wrapper, args, () => {
+			const shown = produce();
+			// A value's own hook can answer the node itself, which prints as the node's members.
+			return shown !== null && (typeof shown === "object" || typeof shown === "function") && resolveWrapper(shown) === wrapper
+				? wrapper.___inspectMembers()
+				: shown;
+		});
+		return state.repeated ? `<ref *1> ${text}` : text;
+	} finally {
+		WeakMapMethods.delete(textRendering, wrapper);
+	}
+}
+
 /**
  * Whether a wrapper belongs to an api tree that a restart() has since replaced (#504).
  *
@@ -3653,6 +3790,7 @@ function ownHookShown(wrapper, hook, receiver, args) {
  * @param {object} wrapper - The node's wrapper.
  * @param {Array<*>} args - The hook's arguments (`depth`, `options`, `inspect`).
  * @param {boolean} [forModule] - Show it as to a module, whoever is reading.
+ * @param {boolean} [asText] - Write it out as text, as a module asking is answered.
  * @returns {*} What is shown.
  * @private
  */
@@ -3727,7 +3865,21 @@ function membersOnInstance(members, impl) {
 	return shown;
 }
 
-function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModule()) {
+function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModule(), asText = forModule) {
+	if (asText) return textAnswer(wrapper, args, () => shownValue(wrapper, args, forModule, asText));
+	return shownValue(wrapper, args, forModule, asText);
+}
+
+/**
+ * What {@link inspectShown} shows, before a module's answer is written out as text.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {Array<*>} args - The hook's arguments.
+ * @param {boolean} forModule - Whether a module, or a reader that cannot be told, is shown it.
+ * @param {boolean} asText - Whether it is written out as text afterwards.
+ * @returns {*} What is shown.
+ * @private
+ */
+function shownValue(wrapper, args, forModule, asText) {
 	const internal = wrapper.____slothletInternal;
 	// A reference kept from before the node's folder loaded stands for the node at its path, which its reads
 	// answer once that node has loaded: so does its print (#1400). One still waiting shows the waiting form.
@@ -3744,7 +3896,7 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 			atInternal.impl !== undefined &&
 			atInternal.state?.materialized
 		) {
-			return inspectShown(atWrapper, args, forModule);
+			return inspectShown(atWrapper, args, forModule, asText);
 		}
 	}
 	// A hook the node's value holds under the symbol is the value's own (#1285): the ask of the value runs it,
@@ -3837,7 +3989,8 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 		!holdsOwnMembers &&
 		(!forModule || !memberHoldsCode(internal.impl, searchDepth(wrapper.____slothlet) + 1, searchBudget(wrapper.____slothlet)))
 	)
-		return internal.impl;
+		// The value as it is: to a module, only when its rules let it read the node.
+		return forModule && !readGateDecision(wrapper, String(internal.apiPath ?? "")).allowed ? "[Object]" : internal.impl;
 	// The node's own members, read through it as the module reading them may.
 	if (typeof internal.impl !== "function") {
 		const members = wrapper.___inspectMembers();
@@ -4166,6 +4319,49 @@ function inspectSafe(value, args, forModule, slothlet) {
 }
 
 /**
+ * What an array node's display hook shows: the value's own hook's answer, or the node's elements as they are read.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {Array<*>} args - The hook's arguments.
+ * @returns {*} What is shown.
+ * @private
+ */
+function arrayShown(wrapper, args) {
+	const own = wrapper.___valueInspectHook();
+	if (own !== null && own !== VALUE_REVOKED) {
+		try {
+			enforceCodeMember(wrapper, own, null);
+			// A module's ask runs the hook once, with the receiver the reader's hold of the value answers
+			// it with (#1400 #1401); the host's ask runs it on the receiver plain JS gives it (#1395).
+			return ownHookShown(
+				wrapper,
+				own,
+				wrapper.___inspectReaderIsModule() ? inspectHookReceiver(wrapper, own) : inspectReceiver(wrapper),
+				args
+			);
+		} catch (error) {
+			if (error?.code !== "PERMISSION_DENIED") throw error;
+		}
+	}
+	const node = wrapper.____slothletInternal.proxy;
+	const shown = [];
+	// The ask's collapse context, built once: the elements' collapse matches by the node's own value and
+	// its ancestors, which the walk does not read again per element (#1845).
+	const context = memberShownContext(wrapper);
+	for (let ofIndex = 0, ofList = Objects.keys(node); ofIndex < ofList.length; ofIndex++) {
+		const key = ofList[ofIndex];
+		// An element read as the caller reading it may, collapsed the way a member's display is (#1845): an
+		// element whose value is the node's own value or an ancestor node's reads as a plain copy of it, and
+		// shown as the copy it prints the node a second time where plain JS prints `[Circular *N]`.
+		shown[key] = inspectMemberShown(wrapper, node[key], context);
+	}
+	shown.length = node.length;
+	// Held as the members are (#1275): an element the collapse hands back to the node itself is asked again
+	// by the render, and one ask of the node must answer with the very display the render is walking, or
+	// the element's copy is printed a second time at every level without end.
+	return stableShown(wrapper.____slothletInternal.impl ?? wrapper, shown, () => shown);
+}
+
+/**
  * Give a wrapper's proxy target the custom `util.inspect` hook that shows the wrapper's children
  * (or its impl), unless the target already has one.
  *
@@ -4187,46 +4383,12 @@ function defineProxyInspect(wrapper, target) {
 	if (Arrays.isArray(target)) {
 		Objects.defineProperty(target, util.inspect.custom, {
 			__proto__: null,
-			// A hook of the value's own answers first, as an object's print answers its own (#1400): the reader the
-			// ask runs for is shown what the value answers, gated as a module's ask is, and one the rules refuse —
-			// or cannot be told for — is shown the members walk below, the hook unrun. The value's hook runs on the
-			// receiver a method called on the node runs on (#1400), so its `this` reads the members as it does.
-			// Shown through the node otherwise, so each element is read as the caller reading it may: the caller's
-			// `inspect` is not trusted with the backing array, which a callback that returns its argument would take.
+			// A module's ask, and one no one can be told for, is answered as text (see textAnswer); the host is answered
+			// with what arrayShown shows. Shown through the node, so each element is read as the caller reading it may: the
+			// caller's `inspect` is not trusted with the backing array, which a callback that returns its argument would take.
 			value: registerInspectHook(function (...args) {
-				const own = wrapper.___valueInspectHook();
-				if (own !== null && own !== VALUE_REVOKED) {
-					try {
-						enforceCodeMember(wrapper, own, null);
-						// A module's ask runs the hook once, with the receiver the reader's hold of the value answers
-						// it with (#1400 #1401); the host's ask runs it on the receiver plain JS gives it (#1395).
-						return ownHookShown(
-							wrapper,
-							own,
-							wrapper.___inspectReaderIsModule() ? inspectHookReceiver(wrapper, own) : inspectReceiver(wrapper),
-							args
-						);
-					} catch (error) {
-						if (error?.code !== "PERMISSION_DENIED") throw error;
-					}
-				}
-				const node = wrapper.____slothletInternal.proxy;
-				const shown = [];
-				// The ask's collapse context, built once: the elements' collapse matches by the node's own value and
-				// its ancestors, which the walk does not read again per element (#1845).
-				const context = memberShownContext(wrapper);
-				for (let ofIndex = 0, ofList = Objects.keys(node); ofIndex < ofList.length; ofIndex++) {
-					const key = ofList[ofIndex];
-					// An element read as the caller reading it may, collapsed the way a member's display is (#1845): an
-					// element whose value is the node's own value or an ancestor node's reads as a plain copy of it, and
-					// shown as the copy it prints the node a second time where plain JS prints `[Circular *N]`.
-					shown[key] = inspectMemberShown(wrapper, node[key], context);
-				}
-				shown.length = node.length;
-				// Held as the members are (#1275): an element the collapse hands back to the node itself is asked again
-				// by the render, and one ask of the node must answer with the very display the render is walking, or
-				// the element's copy is printed a second time at every level without end.
-				return stableShown(wrapper.____slothletInternal.impl ?? wrapper, shown, () => shown);
+				if (wrapper.___inspectReaderIsModule()) return textAnswer(wrapper, args, () => arrayShown(wrapper, args));
+				return arrayShown(wrapper, args);
 			}),
 			writable: false,
 			enumerable: false,
@@ -4351,7 +4513,9 @@ export function ValuesLayer(Base) {
 					TYPED_ARRAY_BYTE_LENGTH,
 					TYPED_ARRAY_LENGTH,
 					serializesItself,
-					registerInspectHook
+					registerInspectHook,
+					asText,
+					textAnswer
 				});
 				Base.define("is", {
 					registeredProxy: isRegisteredProxy,
@@ -4426,7 +4590,9 @@ export function ValuesLayer(Base) {
 					stable: stableShown,
 					form: membersOnForm,
 					collides: formCollides,
-					composing: inspectComposing
+					composing: inspectComposing,
+					asText,
+					textAnswer
 				});
 				Base.define("is", { wrapper: (value) => value !== null && typeof value === "object" && #brand in value });
 				Base.linkLayer(this, (methods, registered) => {
@@ -4449,6 +4615,8 @@ export function ValuesLayer(Base) {
 					WAITING_CHAINS = methods.nodes.WAITING_CHAINS;
 					resolveEnforcedCaller = methods.rules.resolveEnforcedCaller;
 					enforceCodeMember = methods.rules.enforceCodeMember;
+					enforceRead = methods.rules.enforceRead;
+					hostRunDefiner = methods.rules.hostRunDefiner;
 					hasOwnMember = methods.has.ownMember;
 					memberHoldsCode = methods.rules.memberHoldsCode;
 					readGateDecision = methods.read.gateDecision;
@@ -4829,7 +4997,15 @@ export function ValuesLayer(Base) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
 				const wrapper = this;
 				const identity = wrapper.____slothlet?.contextManager?.getCallerIdentity?.(wrapper.____slothlet.instanceID);
-				return Boolean(identity?.currentWrapper || identity?.unresolved);
+				if (identity?.currentWrapper || identity?.unresolved) return true;
+				// Module code no flow names a caller for (a display hook or a handed-out function the host runs) is told
+				// by its frames, as the member read gate tells it (see resolveEnforcedCaller): one answer to who is asking.
+				try {
+					return hostRunDefiner(wrapper.____slothlet, false, null, {}, identity, true) !== null;
+				} catch (error) {
+					if (error?.code !== "PERMISSION_DENIED") throw error;
+					return true;
+				}
 			}
 		}
 	);
