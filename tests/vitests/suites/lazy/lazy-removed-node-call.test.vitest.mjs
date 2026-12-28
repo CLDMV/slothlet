@@ -53,6 +53,8 @@ const MOD_COPY = path.join(ROOT, "mod-copy");
 const OTH = path.join(ROOT, "oth");
 const THIRD = path.join(ROOT, "third");
 const DOVER = path.join(ROOT, "dover");
+/** A module like `mid` whose folder `sub` holds three files. */
+const MOD3 = path.join(ROOT, "mod3");
 /** A base with a folder `d1.d2` and a target `v` its files are allowed to call. */
 const ISSUE = path.join(ROOT, "issue");
 
@@ -122,6 +124,10 @@ beforeAll(() => {
 		writeFileSync(path.join(dir, "leaf.mjs"), `${runtimeImport}export function f() {\n\treturn "${name}";\n}\n${make}`);
 	}
 	writeFileSync(path.join(OTH, "sub", "own.mjs"), `${runtimeImport}export function o() {\n\treturn "o";\n}\n${make}`);
+	mkdirSync(path.join(MOD3, "sub"), { recursive: true });
+	writeFileSync(path.join(MOD3, "sub", "leaf.mjs"), `${runtimeImport}export function f() {\n\treturn "leaf";\n}\n${make}`);
+	writeFileSync(path.join(MOD3, "sub", "two.mjs"), `export function t() {\n\treturn "two";\n}\n`);
+	writeFileSync(path.join(MOD3, "sub", "three.mjs"), `export function h() {\n\treturn "three";\n}\n`);
 	mkdirSync(path.join(ISSUE, "d1", "d2"), { recursive: true });
 	mkdirSync(path.join(ISSUE, "v"), { recursive: true });
 	writeFileSync(
@@ -699,6 +705,9 @@ describe.each(configs)("a delete stays made however it is carried out (#1528) $n
 	for (const at of ["d1.d2.leaf", "d1.d2"]) {
 		for (const reload of ["d1", "d1.d2", "d1.br", null]) {
 			for (const load of [false, true]) {
+				// In a file of its own (lazy-removed-node-call-loaded-folder): beside the other rows of this one, what it
+				// answers depends on which nodes of the fixture's earlier loads the process still holds.
+				if (at === "d1.d2" && reload === "d1" && load) continue;
 				it(`refuses what the module made (delete ${at}, loaded ${load}, then reload ${reload})`, async () => {
 					await withApi({ mode, runtime, perms: true, base: BACK }, async (api) => {
 						const made = await api.d1.d2.leaf.make();
@@ -904,8 +913,8 @@ const TAKEN = ["m.sub.leaf", "m.sub", "m"];
  * @param {string} collision - The collision mode `oth` is added with.
  * @returns {Promise<Function>} The function `mid`'s file made.
  */
-async function laidOver(api, collision) {
-	await api.slothlet.api.add("m", MOD, { id: "mid" });
+async function laidOver(api, collision, mid = MOD) {
+	await api.slothlet.api.add("m", mid, { id: "mid" });
 	const made = await api.m.sub.leaf.make();
 	await api.slothlet.api.reload("m");
 	await api.slothlet.api.add("m", OTH, { id: "oth", collision: { mode: collision } });
@@ -928,7 +937,8 @@ describe.each(configs)("a delete takes another module's member and not the one b
 				["a reload of m before", "m", undefined],
 				["a full reload before", null, undefined],
 				["a reload of m after", undefined, "m"],
-				["a reload of oth after", undefined, "oth"]
+				["a reload of oth after", undefined, "oth"],
+				["a full reload after", undefined, null]
 			]) {
 				it(`leaves the first module's function answering (${collision}, delete ${at}, ${name})`, async () => {
 					await withApi(options, async (api) => {
@@ -1053,6 +1063,121 @@ describe.each(configs)("a delete takes another module's member and not the one b
 			});
 		});
 	}
+});
+
+/**
+ * What a function answers in a run that builds its own tree (by adding a module of its own).
+ * @param {object} api - The instance, or a run's view.
+ * @param {Function} made - The function.
+ * @param {number} [depth] - How many runs, one inside the other.
+ * @returns {Promise<*>} What it answered.
+ */
+const inOwnTree = (api, made, depth = 1) =>
+	answered(() =>
+		api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add(`extra${depth}`, OVER, { id: `extra${depth}` });
+			return depth > 1 ? inOwnTree(view, made, depth - 1) : answered(() => made());
+		})
+	);
+
+describe.each(configs)("what stood beneath a delete stays, in every tree built afterwards (#1528) $name", ({ mode, runtime }) => {
+	const options = { mode, runtime, perms: true, override: true, base: BACK };
+	for (const collision of ["replace", "merge-replace"]) {
+		for (const called of [false, true]) {
+			for (const at of ["m.sub.leaf", "m.sub"]) {
+				const taken = async (api) => {
+					const made = await laidOver(api, collision);
+					await takeOff(api, "delete", at);
+					if (called) await answered(() => made());
+					return made;
+				};
+				for (const load of [false, true]) {
+					for (const depth of [1, 2]) {
+						it(`answers in a run with its own tree (${collision}, delete ${at}, called ${called}, loaded ${load}, runs ${depth})`, async () => {
+							await withApi(options, async (api) => {
+								const made = await taken(api);
+								if (load) await answered(() => api.m.sub.leaf.f());
+								expect(await inOwnTree(api, made, depth)).toBe("SECRET");
+								expect(await answered(() => made())).toBe("SECRET");
+							});
+						});
+					}
+				}
+
+				it(`answers after full reloads, before and after the folder loads (${collision}, delete ${at}, called ${called})`, async () => {
+					await withApi(options, async (api) => {
+						const made = await taken(api);
+						await api.slothlet.reload();
+						expect(await answered(() => made())).toBe("SECRET");
+						await settled(api);
+						expect(await answered(() => made())).toBe("SECRET");
+						expect(await inOwnTree(api, made)).toBe("SECRET");
+						await api.slothlet.reload();
+						expect(await answered(() => made())).toBe("SECRET");
+					});
+				});
+			}
+
+			for (const [name, mid, neighbour] of [
+				["the folder is left empty", MOD, "m.sub.side"],
+				["a third file stays", MOD3, "m.sub.two"]
+			]) {
+				for (const load of [false, true]) {
+					it(`answers after a neighbour of the deleted member is removed (${collision}, ${name}, called ${called}, loaded ${load})`, async () => {
+						await withApi(options, async (api) => {
+							const made = await laidOver(api, collision, mid);
+							await takeOff(api, "delete", "m.sub.leaf");
+							if (called) await answered(() => made());
+							if (load) await answered(() => api.m.sub.leaf.f());
+							await api.slothlet.api.remove(neighbour);
+							expect(await answered(() => made())).toBe("SECRET");
+							await settled(api);
+							expect(await answered(() => made())).toBe("SECRET");
+						});
+					});
+				}
+			}
+
+			it(`answers under three modules, the last one merged (${collision}, called ${called})`, async () => {
+				await withApi(options, async (api) => {
+					const made = await laidOver(api, collision);
+					await api.slothlet.api.add("m", THIRD, { id: "third", collision: { mode: "merge" } });
+					await takeOff(api, "delete", "m.sub.leaf");
+					if (called) await answered(() => made());
+					await api.slothlet.reload();
+					expect(await answered(() => made())).toBe("SECRET");
+					expect(await inOwnTree(api, made)).toBe("SECRET");
+				});
+			});
+
+			it(`answers for the base's function under a module over its folder (${collision}, called ${called})`, async () => {
+				await withApi(options, async (api) => {
+					const made = await api.d1.d2.leaf.make();
+					await api.slothlet.api.reload("d1");
+					await api.slothlet.api.add("d1.d2", DOVER, { id: "dov", collision: { mode: collision } });
+					await answered(() => api.d1.d2.leaf.f());
+					await takeOff(api, "delete", "d1.d2.leaf");
+					if (called) await answered(() => made());
+					expect(await inOwnTree(api, made)).toBe("SECRET");
+					await api.slothlet.reload();
+					expect(await answered(() => made())).toBe("SECRET");
+				});
+			});
+		}
+	}
+});
+
+describe.each(configs)("a written node dies with the folder removed above it after a reload by path (#1528) $name", ({ mode, runtime }) => {
+	it("throws once the folder above is removed", async () => {
+		await withApi({ mode, runtime, perms: false }, async (api) => {
+			await api.d1.d2.leaf.f();
+			api.d1.d2.w3 = { q: () => "q" };
+			const w3 = api.d1.d2.w3;
+			await api.slothlet.api.reload("d1.d2");
+			await api.slothlet.api.remove("d1");
+			expect(await answered(() => w3.q())).toBe("ERR:TypeError");
+		});
+	});
 });
 
 describe.each(configs)("a delete beside a reload leaves the file's function without its rights (#2503) $name", ({ mode, runtime }) => {
