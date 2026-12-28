@@ -166,7 +166,7 @@ describe.each(COMBOS)(
 						api.gb.store.x = 6;
 					})
 				)
-			).toEqual(["written", expect.any(Number)]);
+			).toEqual(["written", 6]);
 		});
 
 		it("the host's own assignments on the api are not refused, in and out of run.self", async () => {
@@ -176,6 +176,8 @@ describe.each(COMBOS)(
 			await api.slothlet.context.run.self({}, (view) => {
 				api.extra = 2;
 				view.other = 3;
+				expect(api.extra).toBe(2);
+				expect(view.other).toBe(3);
 			});
 		});
 

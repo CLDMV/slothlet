@@ -563,8 +563,7 @@ describe.each(COMBOS)(
 			expect(seen).toBe(2);
 		});
 
-		// On the async runtime a kept view runs the function as the host: its own fix, not this one.
-		it.runIf(runtime === "live")("a view the host keeps from its run refuses a denied module's write after the run ended", async () => {
+		it("a view the host keeps from its run refuses a denied module's write after the run ended", async () => {
 			api = await makeApi(ALLOW_GA_DENY_GB);
 			const gbNested = await codeOf(() => api.gb.makeNestedCb());
 			let kept = null;
@@ -594,7 +593,7 @@ describe.each(COMBOS)(
 	}
 );
 
-describe("with the permission system off, nothing is checked and every write lands", () => {
+describe.each(["disabled", "off"])("with the permissions mode %s, nothing is checked and every write lands", (off) => {
 	afterEach(async () => {
 		await api?.slothlet.shutdown();
 		api = null;
@@ -603,13 +602,13 @@ describe("with the permission system off, nothing is checked and every write lan
 	let api;
 
 	/**
-	 * Make an instance with the permission system off.
+	 * Make an instance in the mode under test.
 	 * @param {string} runtime - The runtime.
 	 * @param {string} mode - The mode.
 	 * @returns {Promise<object>} The instance.
 	 */
 	async function makeApi(runtime, mode) {
-		return slothlet({ base: BASE, runtime, mode, silent: true, permissions: { mode: "disabled" } });
+		return slothlet({ base: BASE, runtime, mode, silent: true, permissions: { mode: off } });
 	}
 
 	it("the handed-out closure writes through the plain api", async () => {
