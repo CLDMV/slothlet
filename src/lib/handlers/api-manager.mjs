@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
+ *	@Last modified time: 2026-12-27T10:35:34-08:00 (1798396534)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -9100,6 +9100,8 @@ export class ApiManager extends ComponentBase {
 			// container path all read the shape it makes, or a mount the add hoisted onto itself (a
 			// self-named file's function, array, Map or instance) reads as an object the standing node
 			// cannot take and is rebuilt below, losing its place (#1935).
+			// The key of the build whose node stands at the endpoint itself, when the build holds it under that name.
+			let selfNamed = null;
 			let dupWrapperForDedup = null;
 			// What the files make at the mount: the self-named entry's node when the add mounted that, else the build as
 			// it stands here.
@@ -9118,6 +9120,7 @@ export class ApiManager extends ComponentBase {
 						const dupImpl = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(dupWrapperForDedup);
 						const dupHasSiblings = ArrayMethods.some(Objects.keys(implForReload), (k) => k !== lastEndpointPart);
 						mountsDup = this.#mountsSelfNamed(dupWrapperForDedup, dupHasSiblings);
+						if (!dupHasSiblings) selfNamed = lastEndpointPart;
 						const dupValueHeld = dupWrapperForDedup.____slothletInternal.impl;
 						if (dupHasSiblings && this.#isPrimitiveEntry(dupValueHeld)) {
 							implForReload = this.#primitiveMount(dupValueHeld, implForReload, lastEndpointPart);
@@ -9163,6 +9166,8 @@ export class ApiManager extends ComponentBase {
 
 			// The kind check reads what will stand on the mount, not the raw build (#1935).
 			const mountValue = mountsDup ? dupWrapperForDedup : implForReload;
+			// The previous build is read at the same node the fresh one is, so it says what this module contributed there.
+			const previousAtEndpoint = selfNamed === null ? previousApi : (this.#previousBuildAt(previousApi, selfNamed) ?? previousApi);
 			// The node the rebuilt one takes the place of, where it cannot become what the files make now.
 			let swap = null;
 			const mountHolders =
@@ -9197,7 +9202,7 @@ export class ApiManager extends ComponentBase {
 				// Members the rebuild would drop that the carry keeps are taken before any modification;
 				// previousApi is this module's previous build at this node — the exact record of what it
 				// contributed (#2138).
-				const customProps = this._collectCustomProperties(existing, freshApi, previousApi);
+				const customProps = this._collectCustomProperties(existing, freshApi, previousAtEndpoint);
 
 				// Conditionally force "replace" mode for reload
 				// forceReplace=true (single-module or first in multi-cache): clear old keys
@@ -9221,7 +9226,7 @@ export class ApiManager extends ComponentBase {
 				await this._applyScopedImpl(wrapper, endpoint, implForReload, moduleID, {
 					forceReplace,
 					reloadGroup,
-					previousApi,
+					previousApi: previousAtEndpoint,
 					ownershipBefore,
 					placement
 				});
