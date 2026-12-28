@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T20:05:54-08:00 (1798430754)
+ *	@Last modified time: 2026-12-28T04:25:04-08:00 (1798460704)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,7 +19,7 @@
  * @internal
  */
 import { ComponentBase } from "#factories/component-base";
-import { Objects, Arrays, splitText } from "#helpers/intrinsics";
+import { Objects, Arrays, ArrayMethods, splitText } from "#helpers/intrinsics";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -74,6 +74,11 @@ export class Builder extends ComponentBase {
 	 * @param {Function|null} [options.fileFilter=null] - Optional filter function (fileName) => boolean to load specific files only
 	 * @param {Object|null} [options.syntheticExports=null] - Inline `{ default?, ...named }` exports to build
 	 *   from instead of scanning `dir` (synthetic / in-memory leaf, #117). When set, `dir` is not required.
+	 * @param {string} [options.syntheticName] - Intermediate key name for the synthetic build; the mount path's
+	 *   last name when not given, or "synthetic" for a mount at the root.
+	 * @param {boolean} [options.rootUnwrap] - The mount exposes the single root entry's exports directly at the
+	 *   mount path, so that entry creates no api level and contributes no path segment. True when not given for a
+	 *   build from one root entry (a file filter or synthetic exports).
 	 * @param {boolean} [options.noBase=false] - Build the empty root of an instance with no base directory
 	 *   (#471); requires `dir === null`. Without it a null `dir` is still rejected.
 	 * @returns {Promise<Object>} Raw API object (unwrapped)
@@ -106,22 +111,17 @@ export class Builder extends ComponentBase {
 			hidden = null,
 			collisionMode = null,
 			syntheticExports = null,
+			// A mount built from one root entry — the single file a file filter names, or the inline exports
+			// of a synthetic one — exposes that entry's exports directly at the mount path (the intermediate
+			// filename / name key is unwrapped). The default is decided here, where the build's own shape is
+			// known, so the add and the reload's rebuild cannot disagree (#2009).
+			rootUnwrap = fileFilter != null || syntheticExports != null,
+			// The intermediate key a synthetic build is flattened under: the mount path's last name, or
+			// "synthetic" for a mount at the root. An empty prefix is a root mount — no parts at all, not a
+			// one-piece split of an empty string, which would name the build "" and fail the check below.
+			syntheticName = (apiPathPrefix === "" ? undefined : ArrayMethods.pop(splitText(apiPathPrefix, "."))) ?? "synthetic",
 			noBase = false
 		} = options;
-		// A mount built from one root entry — the single file a file filter names, or the inline exports
-		// of a synthetic one — exposes that entry's exports directly at the mount path: the entry creates
-		// no api level and contributes no path segment (the intermediate filename / name key is
-		// unwrapped). Decided here once, where the build's own shape is known: the add and the reload's
-		// rebuild both pass a single-entry build, and deciding it at each caller let them disagree
-		// (#2009).
-		const rootUnwrap = fileFilter != null || syntheticExports != null;
-		// The intermediate key a synthetic build is flattened under: the mount path's last name, or
-		// "synthetic" for a mount at the root. Derived here once from the prefix the caller already
-		// passes — the add and the rebuild each kept their own copy of it (#2009). An empty prefix is
-		// a root mount — no parts at all, the shape normalizeApiPath hands over — not a one-piece
-		// split of an empty string, which would name the build "" and fail the key check below.
-		const mountParts = apiPathPrefix === "" ? [] : splitText(apiPathPrefix, ".");
-		const syntheticName = mountParts.length > 0 ? mountParts[mountParts.length - 1] : "synthetic";
 
 		// Synthetic / in-memory build (#117): build the API from supplied exports rather than a
 		// directory. A single synthetic "file" carries the `{ default?, ...named }` exports and
