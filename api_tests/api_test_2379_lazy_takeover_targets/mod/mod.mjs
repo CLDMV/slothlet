@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T18:19:39-08:00 (1798424379)
+ *	@Last modified time: 2026-12-27T20:18:21-08:00 (1798431501)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -114,6 +114,11 @@ export const readProtoStatic = () => self.shapes2.Foo.prototype.constructor.hiSt
 export const readHiSecret = () => self.shapes2.Foo.prototype.hiSecret();
 export const delForeign = () => {
 	delete self.foreign;
+};
+export const readStatic = () => self.shapes2.Foo.hiStatic;
+export const writeFooOX = () => {
+	self.o.Foo.oX.v = 2;
+	return self.o.Foo.oX.v;
 };
 export const delDualObj = () => {
 	delete self.ns.dual.obj;

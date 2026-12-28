@@ -558,7 +558,12 @@ function runtime_spanExtends(segment, joined) {
 	if (head === "") return true;
 	for (let length = 0; length <= joined.length; length++)
 		if (runtime_segmentMatches(head, StringMethods.slice(joined, 0, length))) return true;
-	return StringMethods.startsWith(head, joined);
+	// The run may also keep going past `joined`, and the head's own slots produce its first characters: a literal
+	// matches the character it sits at and a `?` any one of them — the dot that continues the run included — and
+	// everything past the run is free (`**` takes it), so the run extends whenever the head's slots can carry it.
+	let at = 0;
+	for (; at < joined.length && at < head.length; at++) if (head[at] !== "?" && head[at] !== joined[at]) return false;
+	return true;
 }
 
 /**
@@ -3279,10 +3284,9 @@ export class PermissionManager extends ComponentBase {
 			if (at === target.length)
 				return index < 0 ? this.#scanReaches(segments, -index, scan, true) : this.#scanReaches(segments, index, scan, false);
 			const key = index * (target.length + 1) + at;
-			// A guard against re-walking a state. No state is entered twice today: every move the walk makes goes a
-			// whole run forward, so the search stops before any second visit. Kept so a change to that rule cannot
-			// make the walk exponential.
-			/* v8 ignore if */
+			// A guard against re-walking a state: a `x**` span's end-here move can land on a state the segment's own
+			// run loop already visited (`a**.d.x` over `a.b.c.d` walks (d, 2) both ways), so the memo is what keeps
+			// the walk linear.
 			if (SetMethods.has(seen, key)) return false;
 			SetMethods.add(seen, key);
 			if (index < 0) {
@@ -3347,7 +3351,9 @@ export class PermissionManager extends ComponentBase {
 				const reach = this.#scanReaches(segments, index + 1, MapMethods.get(known, names[at]), false);
 				if (reach === "match") return "match";
 			}
-			return best;
+			// A level whose members are unknown never answers a sure no: a segment none of the written members
+			// matches may still name one of the level's own, which only the load can say (#2379).
+			return best === false ? "doubt" : best;
 		}
 		const segment = segments[index];
 		const spans = segment !== "**" && StringMethods.includes(segment, "**");
