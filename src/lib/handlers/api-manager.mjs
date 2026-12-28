@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T10:35:34-08:00 (1798396534)
+ *	@Last modified time: 2026-12-27T21:14:03-08:00 (1798434843)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -8257,10 +8257,34 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	#addedLater(apiPath, moduleID, ownershipBefore) {
-		const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, apiPath);
-		const history = prior ? mapList(prior, ({ entry }) => entry) : (this.slothlet.handlers.ownership?.getPathHistory(apiPath) ?? []);
 		const added = this.#addOrder(moduleID);
-		return ArrayMethods.some(history, (entry) => entry.moduleID !== moduleID && this.#addOrder(entry.moduleID) < added);
+		return ArrayMethods.some(
+			this.#historyAt(apiPath, ownershipBefore),
+			(entry) => entry.moduleID !== moduleID && this.#addOrder(entry.moduleID) < added
+		);
+	}
+
+	/**
+	 * The ownership records of a path as they stood before the rebuild.
+	 * @param {string} apiPath - The path.
+	 * @param {?Map<string, Array<{entry: Object}>>} ownershipBefore - Ownership stacks from before the rebuild.
+	 * @returns {Object[]} The records.
+	 * @private
+	 */
+	#historyAt(apiPath, ownershipBefore) {
+		const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, apiPath);
+		return prior ? mapList(prior, ({ entry }) => entry) : (this.slothlet.handlers.ownership?.getPathHistory(apiPath) ?? []);
+	}
+
+	/**
+	 * Whether a module outside the reload cycle is mounted somewhere below a path.
+	 * @param {string} apiPath - The path.
+	 * @param {?{mounts: string[]}} placement - Other modules' mounts (from `_foreignPlacement`).
+	 * @returns {boolean} Whether one is.
+	 * @private
+	 */
+	#hostsForeignMount(apiPath, placement) {
+		return placement != null && ArrayMethods.some(placement.mounts, (mount) => StringMethods.startsWith(mount, `${apiPath}.`));
 	}
 
 	/**
@@ -8319,7 +8343,7 @@ export class ApiManager extends ComponentBase {
 		const split = forceReplace ? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) : null;
 		const freshContribution = implForReload;
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
-		// keys set aside (implForReload is never null here — the caller checked the build).
+		// keys set aside (a lone value, null included, comes only for a path no other module holds, so neither filter reads it).
 		// An add merges only the enumerable string keys of a later module onto the node, so a reload of one puts no other
 		// member there than the node holds.
 		const unmerged =
@@ -8620,10 +8644,7 @@ export class ApiManager extends ComponentBase {
 						: this._subtreeModuleIDs(child);
 			// Another module mounted somewhere inside this child contributes to it too, whatever the
 			// child's own ownership stack records (a mount registers its own path and below, not its parents).
-			const hostsForeignMount =
-				(placement == null
-					? undefined
-					: ArrayMethods.some(placement.mounts, (mount) => StringMethods.startsWith(mount, `${childPath}.`))) ?? false;
+			const hostsForeignMount = this.#hostsForeignMount(childPath, placement);
 			if (!hostsForeignMount && ArrayMethods.every(contributors, (id) => SetMethods.has(reloadGroup, id))) continue;
 			if (hostsForeignMount || ArrayMethods.some(contributors, (id) => SetMethods.has(reloadGroup, id))) {
 				// Both sides contribute here. A namespace holds children from each, so it is rebuilt level by
@@ -9045,6 +9066,8 @@ export class ApiManager extends ComponentBase {
 			// What the files make at the mount: the self-named entry's node when the add mounted that, else the build as
 			// it stands here.
 			let mountsDup = false;
+			// The build's own node for a value that is alone at the mount.
+			let loneValueNode = null;
 			if (parts.length > 0 && implForReload && typeof implForReload === "object") {
 				const lastEndpointPart = parts[parts.length - 1];
 				if (lastEndpointPart && Objects.hasOwn(implForReload, lastEndpointPart)) {
@@ -9060,6 +9083,16 @@ export class ApiManager extends ComponentBase {
 						const dupValueHeld = dupWrapperForDedup.____slothletInternal.impl;
 						if (dupHasSiblings && this.#isPrimitiveEntry(dupValueHeld)) {
 							implForReload = this.#primitiveMount(dupValueHeld, implForReload, lastEndpointPart);
+						} else if (
+							!dupHasSiblings &&
+							dupWrapperForDedup.___holdsValue() &&
+							!ArrayMethods.some(this.#historyAt(endpoint, ownershipBefore), (entry) => entry.moduleID !== moduleID) &&
+							!this.#hostsForeignMount(endpoint, placement)
+						) {
+							// A primitive, null or undefined alone at the mount holds no member to hoist: it is the mount's value,
+							// and its build's own node is what stands there, as the add mounted it.
+							implForReload = dupWrapperForDedup.___heldValue();
+							loneValueNode = dupValue;
 						} else if (!dupHasSiblings && dupImpl !== null && typeof dupImpl === "object") {
 							// Alone at the mount, the duplicate is the whole mount, as the initial add uses it: the node rebuilt
 							// from it fronts the module's own object (#746), so what the module's code puts in its export later
@@ -9189,7 +9222,7 @@ export class ApiManager extends ComponentBase {
 				// Wrap fresh API - extract properties if buildAPI returned a function. When the dedup
 				// mirror hoisted the self-named node onto the mount, the mount takes the hoisted shape,
 				// not the raw build that fronts it (#1935).
-				const implForContainer = dupWrapperForDedup ? implForReload : freshApi;
+				const implForContainer = loneValueNode ?? (dupWrapperForDedup ? implForReload : freshApi);
 				let apiToSet = implForContainer;
 				if (resolveWrapper(implForContainer) === null) {
 					const containerWrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
