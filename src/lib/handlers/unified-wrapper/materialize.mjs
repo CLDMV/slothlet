@@ -1626,8 +1626,8 @@ export function MaterializeLayer(Base) {
 			/**
 			 * Apply a module's rebuilt function to a node a merge-replace carries the host's members on (#1732): the
 			 * node takes the function as any reloaded node does, and the carry is laid over it again from the value
-			 * the host's write pinned. What the old layer held — the writes made through the node included — goes with
-			 * the old function, the node's caches of those members with it. A tree the host's write was never made
+			 * the host's write pinned. The node's caches of the carried members go with the old function; what code
+			 * wrote through the node is kept. A tree the host's write was never made
 			 * in (a run's own) pinned no value: there the node carries what its layer holds, and keeps what the run
 			 * made of those members. No ownership entry is rewritten: each still holds what its module supplied, for
 			 * a later remove to restore.
@@ -1660,6 +1660,9 @@ export function MaterializeLayer(Base) {
 				if (pinned === undefined && history.length > 0) pinned = history[0].value;
 				const value = pinned === undefined ? undefined : (resolveWrapper(pinned)?.____slothletInternal?.impl ?? pinned);
 				const hostValue = isPlainHostObject(value) ? value : null;
+				// What code wrote through the node is taken before the reset and put back over the fresh carry, as on
+				// any reloaded node.
+				const writes = this.___runtimeWrites();
 				for (let ofIndex = 0, ofList = layerHeldKeys(layer); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
 					if (hostValue === null) {
@@ -1672,6 +1675,7 @@ export function MaterializeLayer(Base) {
 				}
 				this.___setImpl(impl, moduleID, forceReuseChildren, attributeChildren);
 				this.___takeCallable(internal.impl, Objects.keys(impl), hostValue ?? layer);
+				this.___keepRuntimeWrites(writes);
 			}
 
 			/**
