@@ -1246,34 +1246,6 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Ask the read gate whether a write at `parts` on a node that has not loaded yet is refused, the whole question in
-	 * one call (#2379): the node the write lands on, the scan it holds — the waiting changes folded in, the file's
-	 * exports and every file's exports whose joins the scan knows of beside them — and the refusal the gate answers,
-	 * thrown for the caller. The write check asks the same question where the walk reaches the node (see
-	 * {@link #assertWriteAccess}); this is the same ask for a caller outside it.
-	 *
-	 * @param {string[]} parts - Segments of the api path being written.
-	 * @param {object} callerWrapper - The executing module's wrapper.
-	 * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight, as {@link #memberAt} takes it.
-	 * @param {boolean} [takesOverNode=true] - Whether the write takes the node itself over.
-	 * @returns {void}
-	 * @throws {SlothletError} `PERMISSION_DENIED` when the gate refuses.
-	 * @public
-	 */
-	unloadedWriteGate(parts, callerWrapper, inFlight = null, takesOverNode = true) {
-		if (!this.frameworkProtected()) return;
-		const permissionManager = this.slothlet.handlers.permissionManager;
-		if (!permissionManager.isEnabled() || parts.length === 0) return;
-		const internal = callerWrapper.____slothletInternal;
-		const callerPath = String(internal?.apiPath ?? "");
-		const targetPath = ArrayMethods.join(parts, ".");
-		const runtimeContext = this.slothlet.contextManager?.tryGetContext?.(this.slothlet.instanceID)?.context ?? null;
-		const unloaded = this.#unloadedWriteScan(parts, inFlight, internal?.filePath ?? null);
-		if (unloaded === null) return;
-		this.#refuseUnloadedWrite(targetPath, callerPath, internal?.filePath ?? null, runtimeContext, unloaded, takesOverNode);
-	}
-
-	/**
 	 * Refuse a module a write it would not be allowed to read: there is no write without the read.
 	 *
 	 * Replacing, redefining, or deleting a member takes over every later call or read of it, so a module may do it only
