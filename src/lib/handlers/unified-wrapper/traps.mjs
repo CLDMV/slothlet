@@ -1181,7 +1181,7 @@ function writeModuleObject(wrapper, object, prop, value) {
 		const added =
 			Reflect.isExtensible(object) &&
 			Reflect.defineProperty(object, prop, { __proto__: null, value, writable: true, enumerable: true, configurable: true });
-		if (added && typeof prop === "string") SetMethods.add(moduleObjectKeys(object), prop);
+		if (added) SetMethods.add(moduleObjectKeys(object), prop);
 		return added;
 	}
 	if ("value" in held) return held.writable === true && Reflect.defineProperty(object, prop, { __proto__: null, value });
@@ -6263,7 +6263,7 @@ export function TrapsLayer(Base) {
 								return false;
 							if (moduleObject !== null && !Reflect.defineProperty(moduleObject, prop, raw)) return false;
 							if (instance !== null && !Reflect.defineProperty(instance, prop, instanceDescriptor)) return false;
-							if (moduleObject !== null && typeof prop === "string") SetMethods.add(moduleObjectKeys(moduleObject), prop);
+							if (moduleObject !== null) SetMethods.add(moduleObjectKeys(moduleObject), prop);
 							// Whether the member takes a write once defined, as the same definition leaves it on an object (#749): the
 							// node's own store keeps every member read-only, so what was asked for is remembered beside it.
 							const wasData = hasOwn(wrapper, prop) && "value" in Reflect.getOwnPropertyDescriptor(wrapper, prop);
