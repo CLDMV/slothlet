@@ -1654,7 +1654,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @private
 	 */
 	#liftShadow(entry, byModuleID) {
-		if (!entry.shadowedBy) return;
+		if (!entry.shadowedBy || !ArrayMethods.includes(entry.shadowedBy, byModuleID)) return;
 		const left = filterList(entry.shadowedBy, (id) => id !== byModuleID);
 		if (left.length > 0) entry.shadowedBy = left;
 		else delete entry.shadowedBy;
