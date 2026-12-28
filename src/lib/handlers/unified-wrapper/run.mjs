@@ -5271,13 +5271,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// The framework's own inspect member the shell starts with (see runViewShell): what a closing drops, unless the
 		// closing took the value's own over it (#1166).
 		const frameworkInspect = Reflect.getOwnPropertyDescriptor(shell, INSPECT_KEY)?.value;
+		// Whether the run's record answers for `prop`. A run with a tree of its own holds every later change in that tree and
+		// the record is not kept up, except for a key the run borrows, which is read at the root as before.
+		const recordAnswers = (prop) => !forked() || (parts.length === 0 && typeof prop === "string" && keyBorrowed(slothlet, run, prop));
 		const own = (prop) => {
+			if (!recordAnswers(prop)) return undefined;
 			// A run opened in this one reads what this one had written when it opened (see readThroughOuter).
 			const members = outerHeld(MapMethods.get(run.entries, key));
 			return members === undefined ? undefined : MapMethods.get(members, prop);
 		};
 		const below = (prop) => {
-			const names = typeof prop === "string" ? MapMethods.get(run.below, key) : undefined;
+			const names = typeof prop === "string" && recordAnswers(prop) ? MapMethods.get(run.below, key) : undefined;
 			return names !== undefined && SetMethods.has(names, prop);
 		};
 		// The order the source of a closing listed its members in: a fixed one is on the shell already and a closing
@@ -5969,6 +5973,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		};
 		// The prototype the run gave the node, if it gave one.
 		const given = () => {
+			if (!recordAnswers()) return null;
 			const protos = outerHeld(run.protos);
 			return MapMethods.has(protos, key) ? { prototype: MapMethods.get(protos, key) } : null;
 		};
@@ -6031,19 +6036,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return wrapper !== null && wrapper.____slothletInternal.mode === "lazy" && wrapper.____slothletInternal.state?.materialized === false;
 		};
 		/**
-		 * Run a getter the view holds for a member: as the node's module when a node stands at the view, and as it is when
-		 * none does (a view over an outer run's view holds that view's halves, which run their own way).
-		 * @param {object|null} gate - The node's wrapper, or null when the view stands for none.
-		 * @param {Function} getter - The getter.
+		 * Run a getter the view holds for a member as a read of the node's runs it: held to the read rule of the member, then
+		 * run as the node's module, which the reader has to be allowed to call. The node is the one behind the view: a run
+		 * opened in another reads through the outer run's view. Where no node stands behind it the getter runs as it is.
+		 * @param {string|symbol} prop - The member.
+		 * @param {Function|undefined} getter - The getter.
 		 * @param {*} receiver - The `this` it runs with.
-		 * @returns {*} What it answered.
+		 * @param {object|null} [gate] - The wrapper whose rules hold, the node's unless given.
+		 * @returns {*} What it answered, undefined with no getter.
 		 */
-		const runGetter = (gate, getter, receiver) =>
-			gate
-				? runViewAccessor({ wrapper: gate }, getter, receiver, [])
-				: slothlet._borrowers !== 0
-					? treeBorrow.outside(Reflect.apply, getter, receiver, [])
-					: Reflect.apply(getter, receiver, []);
+		const runGetter = (prop, getter, receiver, gate = real === undefined || real === null ? null : nodeWrapperOf(instanceNodeOf(real))) => {
+			if (gate) enforceRead(gate, prop, undefined);
+			if (typeof getter !== "function") return undefined;
+			if (gate) return runViewAccessor({ wrapper: gate }, getter, receiver, []);
+			return slothlet._borrowers !== 0 ? treeBorrow.outside(Reflect.apply, getter, receiver, []) : Reflect.apply(getter, receiver, []);
+		};
 		/**
 		 * What a read of a getter of the node hands the run (#1469): its answer, as the same value stored at the member
 		 * would be handed. A terminal answer is gated as data at the member's path; an object, array or function is
@@ -6178,16 +6185,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// accessor defined on a node is, outside the view's trap (#936). No node member is read: a getter the node holds
 					// at the same key would run as well.
 					if (slothlet._borrowers !== 0) {
-						const gate =
-							real === undefined || real === null || typeof prop !== "string"
-								? null
-								: atInstanceRoot
-									? rootGate(slothlet)
-									: nodeWrapperOf(real);
-						if (gate) enforceRead(gate, prop, undefined);
-						const getter = entry.descriptor.get;
-						if (typeof getter !== "function") return undefined;
-						return runGetter(gate, getter, receiver);
+						return runGetter(prop, entry.descriptor.get, receiver, atInstanceRoot ? rootGate(slothlet) : undefined);
 					}
 					gateShadow(prop, undefined);
 					return typeof entry.descriptor.get === "function" ? Reflect.apply(entry.descriptor.get, receiver, []) : undefined;
@@ -6292,12 +6290,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// An accessor the node held then and the instance deleted since runs as it was then. A plain object it
 					// answers is the run's own copy of it (#1143), as one a getter still held answers.
 					const gate = nodeWrapperOf(real);
-					const getter = held.accessor.get;
-					if (typeof getter !== "function") {
-						if (gate) enforceRead(gate, prop, undefined);
-						return undefined;
-					}
-					return getterAnswer(gate, prop, runGetter(gate, getter, receiver));
+					const answer = runGetter(prop, held.accessor.get, receiver);
+					return typeof held.accessor.get === "function" ? getterAnswer(gate, prop, answer) : undefined;
 				} else if (!held.live) {
 					const live = throughRunView(() => Reflect.get(real, prop));
 					if (sameSnapshotMember(live, held.value)) return handOut(prop, live, local);
@@ -7535,17 +7529,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									// An accessor the closed shell holds runs gated, as an open view's does: the getter runs as
 									// the view's read of it, and what it answers is handed out as the reader's read of it is
 									// (#1192) — the shell's own accessor would run for whoever read it, ungated.
-									const gate = nodeWrapperOf(real);
-									// In a run opened in another the view reads through the outer run's view: the rule is the node's behind it.
-									const reads = nodeWrapperOf(instanceNodeOf(real));
-									if (reads) enforceRead(reads, prop, undefined);
-									return handOut(prop, getterCopy(prop, runGetter(gate, held.get, receiver)), local);
+									return handOut(prop, getterCopy(prop, runGetter(prop, held.get, receiver)), local);
 								}
 								return Reflect.get(shell, prop, receiver);
 							}
 							// A key the run borrows (#936) is read at the root as before the run had a tree of its own: the run's own
 							// copy of a built-in, not a view of the node.
-							if (forked() && !(parts.length === 0 && typeof prop === "string" && keyBorrowed(slothlet, run, prop))) {
+							if (!recordAnswers(prop)) {
 								const node = current();
 								if (node === null || node === undefined) return undefined;
 								// A member the run fixed read-only is read as the shell holds it (proxy invariant).
@@ -7685,6 +7675,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									(!(arrayView && prop === "length") && Reflect.getOwnPropertyDescriptor(shell, prop)?.configurable === false));
 							const shown = fixes && !recorded ? shownBefore(prop) : undefined;
 							const unread = shown === null;
+							// A member the run's tree held before this definition keeps the value the tree holds; one it did not hold,
+							// as on a node read before the run had the tree, keeps the value the view showed.
+							const inTree = fixes && forked() && Objects.hasOwn(current() ?? shell, prop);
 							const made = change("define", prop, descriptor);
 							if (!made || !open) return made;
 							const entry = recorded ? own(prop) : undefined;
@@ -7699,11 +7692,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								// names none keeps the value the view reads.
 								fixOnShell(
 									prop,
-									"value" in full && !forked()
-										? { __proto__: null, ...full, value: "value" in descriptor ? descriptor.value : readMember(prop, view) }
-										: forked() && "value" in full && !("value" in descriptor)
-											? { __proto__: null, ...full, value: readNow(prop) }
-											: full
+									"value" in full && (!forked() || inTree)
+										? { __proto__: null, ...full, value: "value" in descriptor ? descriptor.value : readNow(prop) }
+										: full
 								);
 							return made;
 						},
@@ -7977,7 +7968,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						},
 						setPrototypeOf(_t, prototype) {
 							if (closed()) return Reflect.setPrototypeOf(shell, prototype);
-							if (forked() && given() === null) return Reflect.setPrototypeOf(current(), prototype);
+							if (forked()) return Reflect.setPrototypeOf(current(), prototype);
 							return nodeChange("prototype", prototype);
 						},
 						isExtensible() {
