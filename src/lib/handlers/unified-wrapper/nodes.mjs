@@ -169,8 +169,10 @@ function viewAccessor(node, prop) {
 	const held = Reflect.getOwnPropertyDescriptor(wrapper, prop);
 	if (held !== undefined) {
 		if ("value" in held) return null;
+		// A checking half a copy put here is the node's own too, although it stands for itself: the run runs it with its
+		// view as `this`, like any other (see ownHalf).
+		if (!ownHalf(held.get) && !ownHalf(held.set)) return null;
 		const original = originalAccessor(held);
-		if (original.get === held.get && original.set === held.set) return null;
 		return { wrapper, get: original.get, set: original.set };
 	}
 	// A class instance's own accessor is its class's: the halves the run runs are the class's own code, with the view

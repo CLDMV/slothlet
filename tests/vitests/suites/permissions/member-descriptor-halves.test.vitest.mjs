@@ -267,6 +267,73 @@ describe.each(getMatrixConfigs({}))(
 			});
 		});
 
+		/**
+		 * What a full run sees after `other` assigned a copied accessor that writes `this.x`, and what the node holds after it.
+		 * @param {string} path - The node that holds the copy.
+		 * @returns {Promise<Array<string>>} The assignment, the accessor and `x` in the run, then `x` on the node.
+		 */
+		const assignedInRun = async (path) => {
+			const inRun = await api.slothlet.context.run({}, async () => [
+				await api.other.call("wr", path, "v", 9),
+				await api.other.call("rd", path, "v"),
+				await api.other.call("rd", path, "x")
+			]);
+			return [...inRun, rd(path, "x")];
+		};
+
+		it.each([
+			[
+				"the host copied to a plain object",
+				"dial",
+				() => void Object.defineProperty(api.dial, "v", Object.getOwnPropertyDescriptor(api.meter, "v"))
+			],
+			[
+				"the host copied with all of the node's descriptions",
+				"dial",
+				() => {
+					const { v } = Object.getOwnPropertyDescriptors(api.meter);
+					Object.defineProperties(api.dial, { v });
+				}
+			],
+			[
+				"the host copied to a class instance",
+				"inst",
+				() => void Object.defineProperty(api.inst, "v", Object.getOwnPropertyDescriptor(api.meter, "v"))
+			],
+			[
+				"another module copied to a plain object",
+				"dial",
+				async () => expect(await api.other.call("copy", "meter", "v", "dial", "v")).toBe("ok")
+			]
+		])("an assignment in a full run through an accessor %s stays in the run", async (_, path, copy) => {
+			await build();
+			await api.meter;
+			await api.dial;
+			const before = rd(path, "x");
+			await copy();
+			expect(await assignedInRun(path)).toEqual(["ran", "9", "9", before]);
+		});
+
+		it("an assignment in a full run through an accessor the host copied in that run stays in the run", async () => {
+			await build();
+			await api.meter;
+			await api.dial;
+			await api.slothlet.context.run({}, async () => {
+				Object.defineProperty(api.dial, "v", Object.getOwnPropertyDescriptor(api.meter, "v"));
+				await api.other.call("wr", "dial", "v", 9);
+			});
+			expect(rd("dial", "x")).toBe("100");
+		});
+
+		it("an object that inherits from a node holding a copied accessor assigns and reads it in a full run", async () => {
+			await build();
+			await api.meter;
+			await api.dial;
+			Object.defineProperty(api.dial, "v", Object.getOwnPropertyDescriptor(api.meter, "v"));
+			expect(await api.slothlet.context.run({}, () => api.other.call("inherit", "dial", "v", 9))).toBe("9");
+			expect(rd("dial", "x")).toBe("100");
+		});
+
 		it("a copy on a node the host seals still describes as an accessor and runs for whoever runs it", async () => {
 			await build();
 			Object.defineProperty(api.user, "cp", Object.getOwnPropertyDescriptor(api.shop, "total"));
