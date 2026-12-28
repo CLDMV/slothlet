@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-21T18:51:57-08:00 (1797907917)
+ *	@Last modified time: 2026-12-27T18:44:13-08:00 (1798425853)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -164,6 +164,45 @@ export async function routes(shape) {
 		}),
 		await at("readAfter", () => reference?.secret)
 	]);
+}
+
+/**
+ * Read one dotted path from the module's `self`, as the issue's own reader does, and report the value or the refusal.
+ * @param {string} path - The dotted path to read.
+ * @returns {string} The value as a string, or the code the read was refused with.
+ */
+export function read(path) {
+	try {
+		return String(path.split(".").reduce((o, k) => o[k], self));
+	} catch (e) {
+		return e.code ?? e.name;
+	}
+}
+
+/** The exports each ring mounted with every object exported holds, in ring order. */
+const RING_SIDES = {
+	ring2: ["x", "y"],
+	ring3: ["x", "y", "z"]
+};
+
+/**
+ * Read each export's side of a ring mounted with every object exported: one hop along the ring and two, each ending
+ * in a `.secret` read. A deny on one export's subtree refuses every read beneath it, and the reads that reach the
+ * denied export's own value through a neighbour's reference answer through the node that fronts it — what the rows
+ * assert stays refused through every re-apply.
+ * @param {"ring2"|"ring3"} shape - Which ring is mounted.
+ * @returns {Promise<Object<string, string>>} Per export, `one` and `two`, the two reads' answers.
+ */
+export async function ringSides(shape) {
+	const sides = RING_SIDES[shape];
+	const out = {};
+	for (const name of sides) {
+		const one = ["peer"].reduce((object, key) => object?.[key], self.syn[name]);
+		const two = ["peer", "peer"].reduce((object, key) => object?.[key], self.syn[name]);
+		out[name] = await attempt(() => one?.secret);
+		out[`${name}2`] = await attempt(() => two?.secret);
+	}
+	return out;
 }
 
 /**
