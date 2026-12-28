@@ -20,6 +20,8 @@
 import util from "node:util";
 import { self } from "@cldmv/slothlet/runtime";
 
+const redefine = (value) => Object.defineProperty(self.x, "sub", { value, writable: true, enumerable: true, configurable: true });
+
 const OPS = {
 	"sum()": () => self.x.sum(1, 2),
 	"sub()": () => self.x.sub(),
@@ -79,6 +81,15 @@ const OPS = {
 	"fix sub anew": () => (
 		Object.defineProperty(self.x, "sub", { value: self.data.fn.tagged, enumerable: true, configurable: false, writable: false }),
 		self.x.sub()
+	),
+	"redefine sub()": () => (redefine(self.data.fn.tagged), self.x.sub()),
+	"redefine, handed": () => (redefine(self.data.fn.tagged), self.other.callIt(self.x.sub)),
+	"redefine sub.n": () => (redefine(self.data.fn.tagged), self.x.sub.n),
+	"redefine own function": () => (redefine(() => 8), self.x.sub()),
+	"assign sub()": () => ((self.x.sub = self.data.fn.tagged), self.x.sub()),
+	"fix ob": () => (
+		Object.defineProperty(self.x, "ob", { value: { k: 1 }, writable: false, enumerable: true, configurable: false }),
+		self.x.ob.k
 	),
 	"keys": () => Object.keys(self.x),
 	"frozen": () => Object.isFrozen(self.x),

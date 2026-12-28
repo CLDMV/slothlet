@@ -236,6 +236,31 @@ const ROWS = [
 		]
 	},
 	{
+		name: "a member the module redefined",
+		denied: [["x:call"], ["x.sub:call"], ["x.**:call"], []],
+		rows: [
+			["fn", "redefine sub()", 8],
+			["fn", "redefine, handed", 8],
+			["fn", "redefine sub.n", 1],
+			["fn", "assign sub()", 8]
+		]
+	},
+	{
+		name: "a function the module put at a member",
+		denied: [["x:call"], []],
+		rows: [["fn", "redefine own function", 8]]
+	},
+	{
+		name: "a function the module put at a member, under its path",
+		denied: [["x.sub:call"], ["x.**:call"]],
+		rows: [["fn", "redefine own function", PD]]
+	},
+	{
+		name: "a value fixed at the key",
+		denied: [null],
+		rows: [["fn", "fix ob", 1]]
+	},
+	{
 		name: "a member fixed at the key",
 		denied: [null, []],
 		rows: [["fn", "fix sub", 2]]
@@ -341,8 +366,7 @@ describe.each(CONFIGS)("a member of what a second key holds ($mode, $runtime)", 
 					close(v.x);
 					return [Object.isExtensible(v.x), v.x(), v.x.sub(), v.data.fn.sub()];
 				});
-				// After the mount the key stored before it is no longer a view of the run's own.
-				if (when === "before") expect(got, when).toStrictEqual([extensible, 1, 2, 2]);
+				expect(got, when).toStrictEqual([extensible, 1, 2, 2]);
 				expect(Object.isExtensible(api.data.fn)).toBe(true);
 				await api.slothlet.shutdown();
 			}
