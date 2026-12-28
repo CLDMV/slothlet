@@ -92,8 +92,15 @@ import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
-const { fileNodes, frameDefiner, runtime_codeWritersOnStack, runtime_frameModuleTag, runtime_loadingFileRunning, runtime_loadingHelper } =
-	framePlacementInternals("lib/helpers/capability-context");
+const {
+	fileNodes,
+	frameDefiner,
+	runtime_codeWritersOnStack,
+	runtime_frameModuleTag,
+	runtime_loadingFileRunning,
+	runtime_loadingHelper,
+	runtime_loadingTopLevel
+} = framePlacementInternals("lib/helpers/capability-context");
 
 const { setCapabilityCheck, instanceClaimed, moduleCodeName } = instanceImportsInternals("lib/helpers/capability-context");
 
@@ -1264,7 +1271,22 @@ export function internals(consumer) {
 			holdCapabilityCheck,
 			releaseCapabilityCheck
 		};
-	return { UNATTRIBUTED_READER };
+	return { UNATTRIBUTED_READER, loadingTopLevel };
+}
+
+/**
+ * The load of an instance's file whose top level is running now (see `runtime_loadingTopLevel`), read only while the
+ * instance's loader is loading a file: an access it makes is the file's module path's (#1716).
+ * @param {object} slothlet - The instance.
+ * @param {boolean} [any=false] - Count a function of the file that can be a leaf's own too.
+ * @returns {{path: string|null, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
+ * @internal
+ * @example
+ * loadingTopLevel(slothlet); // { path: "/app/api/sync.mjs", moduleID: null, paths: ["sync"] } while sync.mjs loads
+ */
+function loadingTopLevel(slothlet, any = false) {
+	if (slothlet?.processors?.loader?.isLoading?.() !== true) return null;
+	return runtime_loadingTopLevel(slothlet, any);
 }
 
 /**

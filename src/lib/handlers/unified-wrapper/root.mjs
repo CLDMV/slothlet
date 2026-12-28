@@ -120,6 +120,7 @@ let trustedRootOwn,
 	assertRootChange,
 	assertOwnedWriteAt,
 	enforcePermission,
+	enforceLoadClosedRead,
 	refuseFixedObjectDefinition,
 	refuseFixedAccessorDefinition,
 	inspectLabel,
@@ -941,7 +942,8 @@ function rootMemberNode(slothlet, prop, value, writer = null) {
  * @param {PropertyDescriptor} fixed - The target's own descriptor.
  * @param {boolean} described - Whether the descriptor is asked for (rather than the value read).
  * @returns {*} The value read, or the descriptor.
- * @throws {SlothletError} PERMISSION_DENIED when the reader may not read the member.
+ * @throws {SlothletError} PERMISSION_DENIED when the reader may not read the member, or a loading file's top level takes
+ *   a node a rule could refuse it a call through (#1716).
  * @internal
  */
 function rootFixedMember(slothlet, prop, fixed, described) {
@@ -954,17 +956,23 @@ function rootFixedMember(slothlet, prop, fixed, described) {
 		if (described) return fixed;
 		const decision = rootHalfDecision(slothlet, prop, fixed, "get");
 		if (decision?.allowed === false) refuseRootAccessor(slothlet, prop, decision);
-		return Reflect.get(slothlet.api, prop);
+		const answer = Reflect.get(slothlet.api, prop);
+		// A node a fixed getter answers with is taken off the closed root as a fixed member is.
+		enforceLoadClosedRead(rootGate(slothlet), answer);
+		return answer;
 	}
 	if (!fixed.writable) {
 		// A stand-in for the root function's code is described to anyone: each use of it is checked.
 		if (described && WeakMapMethods.has(PINNED_CODE_MEMBERS, fixed.value)) return fixed;
-		rootMemberRead(slothlet, prop, behindPinnedCode(fixed.value));
+		const value = behindPinnedCode(fixed.value);
+		rootMemberRead(slothlet, prop, value);
+		enforceLoadClosedRead(rootGate(slothlet), value);
 		return described ? fixed : fixed.value;
 	}
 	// A writable member is described with the value the reader may not read withheld, as a node describes one (#825).
 	if (described && rootWithheld(slothlet, prop)) return { __proto__: null, ...fixed, value: undefined };
 	const value = rootMemberRead(slothlet, prop, slothlet.api[prop]);
+	enforceLoadClosedRead(rootGate(slothlet), value);
 	return described ? { __proto__: null, ...fixed, value } : value;
 }
 
@@ -2434,6 +2442,7 @@ export function RootLayer(Base) {
 					makerInstanceID = methods.nodes.makerInstanceID;
 					prototypeForReader = methods.prototype.forReader;
 					enforcePermission = methods.rules.enforcePermission;
+					enforceLoadClosedRead = methods.rules.enforceLoadClosedRead;
 					FRAMEWORK_VIEW_TARGETS = methods.rules.FRAMEWORK_VIEW_TARGETS;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					ROOT_PROXIES = methods.rules.ROOT_PROXIES;
