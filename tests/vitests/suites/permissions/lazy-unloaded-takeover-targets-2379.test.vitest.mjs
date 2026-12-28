@@ -34,8 +34,9 @@
  * holding `a.b.c`, for the patterns the start-up scan answers from. Eager is the reference for every row: the same
  * rules in eager mode give the answers the lazy rows are held to.
  */
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, beforeAll, afterAll } from "vitest";
 import { resolve } from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import slothletInstance from "@cldmv/slothlet";
 import { API_TEST_BASE, withSuppressedSlothletErrorOutput } from "../../setup/vitest-helper.mjs";
 
@@ -1245,6 +1246,55 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			expect(after.result).toBe("clean");
 		});
 
+		it("a deny with a star beside a question mark reaches the prototype member it names (p*?hi**)", async () => {
+			// `p*?hi**` matches the prototype's member the way the matcher reads it: the write is refused in every
+			// state, the write's own answer, nothing to await.
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "shapes2.Foo.p*?hi**:write", effect: "deny" }] },
+				"writeProtoSecret",
+				"PERMISSION_DENIED",
+				"PERMISSION_DENIED"
+			);
+		});
+
+		it("the same hold on the scoped exclusion beside the question mark (!(zz)?hi**)", async () => {
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "shapes2.Foo.!(zz)?hi**:write", effect: "deny" }] },
+				"writeProtoSecret",
+				"PERMISSION_DENIED",
+				"PERMISSION_DENIED"
+			);
+		});
+
+		it("the same hold on the brace list beside the question mark ({p,q}*?hi**)", async () => {
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "shapes2.Foo.{p,q}*?hi**:write", effect: "deny" }] },
+				"writeProtoSecret",
+				"PERMISSION_DENIED",
+				"PERMISSION_DENIED"
+			);
+		});
+
+		it("a deny whose question mark takes the dot names the member without a star-star (p*?hiSecret)", async () => {
+			// The `?` takes the dot between the prototype and the member, so the deny reaches the write the same way
+			// the `**` shapes do, in every state.
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "shapes2.Foo.p*?hiSecret:write", effect: "deny" }] },
+				"writeProtoSecret",
+				"PERMISSION_DENIED",
+				"PERMISSION_DENIED"
+			);
+		});
+
+		it("a deny with the question mark on the dot alone reaches it too (prototype?hiSecret)", async () => {
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "shapes2.Foo.prototype?hiSecret:write", effect: "deny" }] },
+				"writeProtoSecret",
+				"PERMISSION_DENIED",
+				"PERMISSION_DENIED"
+			);
+		});
+
 		it("the same deny reaches the write made through a function the module hands out", async () => {
 			// Eager refuses the write at the member's own path. Before the load the write through the handed-out
 			// prototype neither goes through nor is refused, so the row pins that answer instead of eager's, which
@@ -1459,6 +1509,119 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 				"PERMISSION_DENIED",
 				["geno.obj"]
 			);
+		});
+	}
+);
+
+describe.each([{ runtime: "async" }, { runtime: "live" }])(
+	"a write on a member the node's file brings is refused before the load (#2379) — $runtime",
+	({ runtime }) => {
+		// From #2494's permissions-lazy-unloaded-node-writes suite: these rows test #2379's unloaded-write
+		// gate — a write, a definition or a delete at a member the node's file brings is refused before the
+		// load, and the member stands. The fixture is self-created under tmp/, so the block carries its own
+		// files and needs no repo fixture.
+		const ROOT = resolve(process.cwd(), "tmp", "unloaded-node-writes-for-2379");
+		const BASE = resolve(ROOT, "api");
+		// The writer is its own module of the same base, so its write to `math.pi` is not the owner's: the folder
+		// sits inside the base, and the boot brings it as `api.writer`.
+		const WRITER = resolve(BASE, "writer");
+
+		/** The api under test. @type {object|null} */
+		let api = null;
+
+		beforeAll(() => {
+			rmSync(ROOT, { recursive: true, force: true });
+			mkdirSync(resolve(BASE, "math"), { recursive: true });
+			mkdirSync(WRITER, { recursive: true });
+			writeFileSync(resolve(BASE, "math", "pi.mjs"), "export const pi = 3;\n");
+			writeFileSync(resolve(WRITER, "writer.mjs"), WRITER_CODE(["writeExisting", "defineExisting", "deleteExisting"]));
+		});
+
+		afterAll(() => {
+			rmSync(ROOT, { recursive: true, force: true });
+		});
+
+		afterEach(async () => {
+			if (api?.slothlet.shutdown) await api.slothlet.shutdown();
+			api = null;
+		});
+
+		/**
+		 * The writer module's code, as its own file: every function answers what the write it makes came to.
+		 * @param {string[]} names - The functions the file carries.
+		 * @returns {string} The file's source.
+		 */
+		function WRITER_CODE(names) {
+			const members = {
+				writeExisting: [
+					"export async function writeExisting() {",
+					"\ttry {",
+					'\t\tself.math.pi = "mod";',
+					"\t\treturn `done: ${self.math.pi}`;",
+					"\t} catch (error) {",
+					'\t\treturn `refused: ${error.code ?? error.name}: ${error.message}${error.hint ? ` — ${error.hint}` : ""}`;',
+					"\t}",
+					"}"
+				],
+				defineExisting: [
+					"export function defineExisting() {",
+					"\ttry {",
+					'\t\tObject.defineProperty(self.math, "pi", { value: "mod", configurable: true });',
+					"\t\treturn `done: ${self.math.pi}`;",
+					"\t} catch (error) {",
+					'\t\treturn `refused: ${error.code ?? error.name}: ${error.message}${error.hint ? ` — ${error.hint}` : ""}`;',
+					"\t}",
+					"}"
+				],
+				deleteExisting: [
+					"export function deleteExisting() {",
+					"\ttry {",
+					"\t\tdelete self.math.pi;",
+					"\t\treturn `done: ${String(self.math.pi)}`;",
+					"\t} catch (error) {",
+					'\t\treturn `refused: ${error.code ?? error.name}: ${error.message}${error.hint ? ` — ${error.hint}` : ""}`;',
+					"\t}",
+					"}"
+				]
+			};
+			return ['import { self } from "@cldmv/slothlet/runtime";', ...names.flatMap((name) => members[name]), ""].join("\n");
+		}
+
+		/**
+		 * Boot with the given permissions and answer what the writer module's op came to.
+		 * @param {string} op - The writer module's export to run.
+		 * @param {object} permissions - The permissions config.
+		 * @returns {Promise<string>} The writer's answer.
+		 */
+		async function writeOutcome(op, permissions) {
+			api = await slothletInstance({ base: BASE, mode: "lazy", runtime, silent: true, permissions });
+			return api.writer[op]();
+		}
+
+		it("a write at a member the node's file brings is refused before the load, and the member stands", async () => {
+			// `pi` is what the file brings: the write takes over the read of it, which is the load's to answer,
+			// so the write waits for the load — refused with the paths to await — and the member stands.
+			await withSuppressedSlothletErrorOutput(async () => {
+				const outcome = await writeOutcome("writeExisting", { mode: "on", policy: "deny", rules: [] });
+				expect(outcome).toMatch(/^refused: PERMISSION_DENIED/);
+				expect(await api.math.pi).toBe(3);
+			});
+		});
+
+		it("a definition over a member the node's file brings is refused before the load, and the member stands", async () => {
+			await withSuppressedSlothletErrorOutput(async () => {
+				const outcome = await writeOutcome("defineExisting", { mode: "on", policy: "deny", rules: [] });
+				expect(outcome).toMatch(/^refused: PERMISSION_DENIED/);
+				expect(await api.math.pi).toBe(3);
+			});
+		});
+
+		it("a delete of a member the node's file brings is refused before the load, and the member stands", async () => {
+			await withSuppressedSlothletErrorOutput(async () => {
+				const outcome = await writeOutcome("deleteExisting", { mode: "on", policy: "deny", rules: [] });
+				expect(outcome).toMatch(/^refused: PERMISSION_DENIED/);
+				expect(await api.math.pi).toBe(3);
+			});
 		});
 	}
 );
