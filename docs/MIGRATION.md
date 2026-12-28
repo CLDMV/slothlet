@@ -290,6 +290,19 @@ With the permission system on, every module write that passes the ownership and 
 
 If a module legitimately rewrites members it may not read, grant it with a `:write` rule, which grants the read as well (next section).
 
+### A write on a node that has not loaded yet may wait for the load
+
+- v3: a module write that took another module's unloaded lazy node over — replacing, redefining or deleting it, or writing a member beneath it — was judged from the rules alone, and what the node's file holds was treated as nothing.
+- v4: the write is also held to what the node will hold, which the file decides, so a write whose answer depends on it is refused until awaited, with the message naming the paths to await. A `policy: "deny"` default and the folder privacy scope among them:
+
+```javascript
+delete self.ext.box; // PERMISSION_DENIED: ext.box has not loaded yet
+await api.ext.box.p; // the leaf the refusal names — with ext.box.q beside it, both, in one go
+delete self.ext.box; // allowed — or refused as eager refuses it
+```
+
+A refusal the rules answer certainly — a member code wrote onto the node, for one — refuses at the write as eager does; a name the scan only lists beneath the path written is answered in doubt, and doubt waits for the load. See [PERMISSIONS.md](./PERMISSIONS.md#write-permissions).
+
 ### A root accessor cannot be fixed in one step while permissions are on
 
 - v3: the host's definition that named a `get` or a `set` and fixed a root accessor non-configurable returned without an error, though `in` on that member then threw a `TypeError`.

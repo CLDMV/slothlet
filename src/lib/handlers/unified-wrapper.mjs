@@ -42,6 +42,7 @@ import {
 	copyList,
 	Errors,
 	filterList,
+	concatLists,
 	FunctionMethods,
 	Map,
 	listPush,
@@ -1463,10 +1464,11 @@ class UnifiedWrapper extends TrapsLayer(
 	 *   anything the wrapper or its proxy target would answer for it (`session/name/` →
 	 *   `api.session.name`, `session/prototype/` → `api.session.prototype`), including before an
 	 *   unloaded lazy wrapper has loaded (#571), and is what the folder lists before it loads (#1248).
-	 * @param {Map<string, {names: Set<string>, sole: string|null, self: boolean, folders: Map<string, object>}>|null} [options.entryFolders=null] -
+	 * @param {Map<string, {names: Set<string>, sole: string|null, self: boolean, joined: boolean, folders: Map<string, object>}>|null} [options.entryFolders=null] -
 	 *   The folder entries of this wrapper's folder, when the build already scanned them (#1248): each
-	 *   subdirectory's member names, the file a subfolder composes as its own module (Rule 8, F05), and
-	 *   its own folder entries the same way. What a stand-in for a member of this folder lists while it
+	 *   subdirectory's member names, the file a subfolder composes as its own module (Rule 8, F05), whether
+	 *   a file's exports join the subfolder's own (`joined`, #2379), the subfolder's directory, and its own
+	 *   folder entries the same way. What a stand-in for a member of this folder lists while it
 	 *   has not loaded, since the stood-for wrapper does not exist yet; a file's exports are known only
 	 *   once its module loads, so files record nothing.
 	 * @param {string|null} [options.soleEntry=null] - The file this wrapper's folder composes as its own
@@ -1477,6 +1479,9 @@ class UnifiedWrapper extends TrapsLayer(
 	 * @param {boolean} [options.selfFile=false] - Whether this wrapper's folder holds a file it composes as
 	 *   itself beside its other entries: a self-named or `addapi` file. What the folder loads as is then
 	 *   known only once it loads, so it lists the function form it stands in as before the load (#1293).
+	 * @param {boolean} [options.joinedFile=false] - Whether a file's exports join this wrapper's folder's own beside
+	 *   what the scan lists (#2379): a file named like the folder beside it in the folder's parent, or a generically
+	 *   named file that is the folder's only entry. Unknown until the folder loads.
 	 * @param {boolean} [options.__quiet=false] - Internal: the node stands for what a run held, so it emits no event and registers no owner.
 	 * @param {WeakSet<object>|null} [options.__adoptVisited=null] - Internal: one-shot cycle-guard set
 	 *   threaded through the eager child-adoption recursion so a self-referential value cannot recurse
@@ -1521,6 +1526,7 @@ class UnifiedWrapper extends TrapsLayer(
 			entryFolders = null,
 			soleEntry = null,
 			selfFile = false,
+			joinedFile = false,
 			// One-shot cycle-guard set threaded through the eager child-adoption recursion so a
 			// self-referential value cannot recurse forever (#330). Set only on nested wrappers
 			// built during a single adopt traversal; null for a normal (root / reload) construction.
@@ -1607,6 +1613,9 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.soleEntry = soleEntry ?? null;
 		// Whether the folder holds a self-named or `addapi` file (#1293): what it loads as is known only once it loads.
 		internal.selfFile = selfFile === true;
+		// Whether a file's exports join the folder's own beside what the scan lists (#2379): a file named like the
+		// folder beside it, or a generically named file that is the folder's only entry. Unknown until it loads.
+		internal.joinedFile = joinedFile === true;
 		// Cycle-guard set for this adopt traversal (see the constructor's __adoptVisited note, #330).
 		internal.adoptVisited = __adoptVisited;
 		// Propagated to getTrap-created descendants so a whole wrap-on-set subtree adopts lazily (#329).
@@ -2328,6 +2337,59 @@ function pruneDeadLeafReferences(slothlet) {
 }
 
 /**
+ * The changes waiting on the node at an api path, from the stand-ins the reads handed out (#2379): a write through a
+ * stand-in of a node that has not loaded queues there, and the read question reads the node's members from the same
+ * record. This file hands the pending-change record over (see {@link internals}) before the chain may exist.
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The node's api path.
+ * @returns {Array<object>|null} The waiting changes, or null when nothing waits on the node.
+ * @internal
+ */
+function waitingChangesAt(slothlet, apiPath) {
+	const pending = WeakMapMethods.get(PENDING_CHANGES, slothlet);
+	if (pending == null) return null;
+	const parts = filterList(splitText(apiPath, "."), Boolean);
+	let found = null;
+	for (const wrapper of setValues(pending)) {
+		const internal = wrapper?.____slothletInternal;
+		if (internal?.state?.materialized === true) continue;
+		const at = standInApiPath(wrapper) ?? internal?.apiPath ?? null;
+		if (at == null) continue;
+		const base = filterList(splitText(String(at), "."), Boolean);
+		// The path asked is at or beneath the node the change waits on: the change lands there once the load
+		// replays it down the chain it was queued with, so the question reads it from the same record (#2379).
+		if (base.length > parts.length) continue;
+		let beneath = true;
+		for (let index = 0; index < base.length; index++) {
+			if (base[index] !== parts[index]) {
+				beneath = false;
+				break;
+			}
+		}
+		if (!beneath) continue;
+		const changes = internal?.pendingChanges;
+		if (changes == null || changes.length === 0) continue;
+		for (let index = 0; index < changes.length; index++) {
+			const change = changes[index];
+			const chain = mapList(change?.chain ?? [], String);
+			const full = concatLists(base, chain);
+			if (full.length < parts.length) continue;
+			let reaches = true;
+			for (let at2 = base.length; at2 < parts.length; at2++) {
+				if (full[at2] !== parts[at2]) {
+					reaches = false;
+					break;
+				}
+			}
+			if (!reaches) continue;
+			const rebased = { ...change, chain: copyList(full, parts.length) };
+			found = found == null ? [rebased] : concatLists(found, [rebased]);
+		}
+	}
+	return found;
+}
+
+/**
  * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
  * it loads, and is given only the bindings it uses; anyone else is refused (see `ownBindingsRefusal` in
  * `helpers/instance-imports`).
@@ -2436,6 +2498,7 @@ export function internals(consumer) {
 				sameSnapshotMember,
 				builtinBehind,
 				reportsWritable,
+				waitingChangesAt,
 				originalAccessor: originalAccessorOf
 			};
 		case "lib/handlers/event-manager":
