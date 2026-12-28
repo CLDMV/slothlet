@@ -702,11 +702,14 @@ describe.each(configs)("a run's partial definition completes from what the membe
 		const host = (await api.data).obj;
 		Object.defineProperty(host, "ph", held);
 		expect(Reflect.defineProperty(host, "ph", { configurable: false })).toBe(true);
+		// The node holds a function defined on it as a node of its own, so what it answers is what it answers outside a run.
+		const outside = host.ph === held.value;
 		await inSelfRun(async (view) => {
 			const node = (await view.data).obj;
 			Object.defineProperty(node, "pr", held);
 			expect(Reflect.defineProperty(node, "pr", { configurable: false })).toBe(true);
-			expect(node.pr === held.value).toBe(true);
+			expect(node.pr === held.value).toBe(outside);
+			expect(node.pr()).toBe(3);
 			expect(Object.getOwnPropertyDescriptor(node, "pr")).toMatchObject({ writable: false, configurable: false });
 		});
 	});
