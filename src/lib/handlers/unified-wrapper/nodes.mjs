@@ -1049,15 +1049,25 @@ const MODULE_OBJECT_KEYS = new WeakMap();
 const FRONTS_DIRTY = new WeakMap();
 
 /**
+ * The enumerable own members of a module's object, string-keyed and symbol-keyed.
+ * @param {object} object - The module's object.
+ * @returns {Array<string|symbol>} Their keys.
+ * @private
+ */
+function listedKeys(object) {
+	return filterList(Reflect.ownKeys(object), (key) => Reflect.getOwnPropertyDescriptor(object, key)?.enumerable === true);
+}
+
+/**
  * The members a module's object has held since slothlet first built a node from it (see {@link MODULE_OBJECT_KEYS}).
  * @param {object} object - The module's object.
- * @returns {Set<string>} Its keys, recorded on first sight.
+ * @returns {Set<string|symbol>} Its keys, recorded on first sight.
  * @private
  */
 function moduleObjectKeys(object) {
 	let keys = WeakMapMethods.get(MODULE_OBJECT_KEYS, object);
 	if (keys === undefined) {
-		keys = setFrom(Objects.keys(object));
+		keys = setFrom(listedKeys(object));
 		WeakMapMethods.set(MODULE_OBJECT_KEYS, object, keys);
 	}
 	return keys;
@@ -1068,20 +1078,20 @@ function moduleObjectKeys(object) {
  * followed since (#757). The build decides what a node holds under a key (a collision's winner, a named export beside
  * an object default's member, a co-owner's value after a removal), so a node follows a member only when the module
  * has changed it on its object since: a member the object still holds as the build saw it is left as the build put it.
- * @type {WeakMap<UnifiedWrapper, {object: object, members: Map<string, PropertyDescriptor>}>}
+ * @type {WeakMap<UnifiedWrapper, {object: object, members: Map<string|symbol, PropertyDescriptor>}>}
  * @private
  */
 const MODULE_OBJECT_SEEN = new WeakMap();
 
 /**
- * The enumerable-or-not own string-keyed members of a module's object as they are now, for {@link MODULE_OBJECT_SEEN}.
+ * The enumerable-or-not own members of a module's object as they are now, for {@link MODULE_OBJECT_SEEN}.
  * @param {object} object - The module's object.
- * @returns {Map<string, PropertyDescriptor>} Each member's descriptor.
+ * @returns {Map<string|symbol, PropertyDescriptor>} Each member's descriptor.
  * @private
  */
 function moduleObjectMembers(object) {
 	const members = new Map();
-	for (let ofIndex = 0, ofList = Objects.getOwnPropertyNames(object); ofIndex < ofList.length; ofIndex++) {
+	for (let ofIndex = 0, ofList = Reflect.ownKeys(object); ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
 		MapMethods.set(members, key, Reflect.getOwnPropertyDescriptor(object, key));
 	}
@@ -1127,7 +1137,6 @@ function followModuleObject(wrapper, target, prop, integrity = true) {
 	if (internal.moduleObject === null || internal.moduleObject === undefined) return;
 	// A node of a run's tree holds what the run reads: the tree as of the run's start and what the run wrote since.
 	if (inRunTree(wrapper)) return;
-	if (prop !== undefined && typeof prop !== "string") return;
 	if (
 		internal.followingModule ||
 		internal.integritySyncing ||
@@ -1145,7 +1154,7 @@ function followModuleObject(wrapper, target, prop, integrity = true) {
 			wrapper.___followModuleMember(object, seen, prop);
 			return;
 		}
-		for (let ofIndex = 0, ofList = Objects.keys(object); ofIndex < ofList.length; ofIndex++) {
+		for (let ofIndex = 0, ofList = listedKeys(object); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
 			wrapper.___followModuleMember(object, seen, key);
 		}
@@ -2369,8 +2378,8 @@ export function NodesLayer(Base) {
 			 * own write: the module made the change.
 			 * @param {UnifiedWrapper} wrapper - The node's wrapper.
 			 * @param {object} object - The module's object.
-			 * @param {Set<string>} seen - The members the object has held (see {@link moduleObjectKeys}).
-			 * @param {string} key - The member's key.
+			 * @param {Set<string|symbol>} seen - The members the object has held (see {@link moduleObjectKeys}).
+			 * @param {string|symbol} key - The member's key.
 			 * @returns {void}
 			 * @private
 			 */
