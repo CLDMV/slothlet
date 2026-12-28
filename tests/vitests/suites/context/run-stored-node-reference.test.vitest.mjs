@@ -234,14 +234,14 @@ describe.each(CONFIGS)("a node stored under a key in a run is a reference to it 
 	});
 
 	describe("a node stored as itself", () => {
-		it("a node read from the api and stored under the run's own key is the node", async () => {
+		it("a node read from the api and stored under the run's own key reads and writes as the node, through a view of its own", async () => {
 			await load();
 			const seen = await api.slothlet.context.run.self({}, (v) => {
 				v.saved = v.twin.a;
 				v.saved.store = 5;
-				return [v.twin.a.store, v.saved === v.twin.a];
+				return [v.twin.a.store, v.saved === v.twin.a, v.slothlet.same(v.saved, v.twin.a)];
 			});
-			expect(seen).toEqual([5, true]);
+			expect(seen).toEqual([5, false, true]);
 			await unchanged();
 		});
 
@@ -471,11 +471,11 @@ describe.each(PERMISSION_CONFIGS)(
 				expect(await api.data.raw()).toBe(START.box);
 			});
 
-			it(`${where}, a write through a key is allowed where only the key's own path is denied`, async () => {
+			it(`${where}, a write through a key is refused where only the key's own path is denied, as outside a run`, async () => {
 				await load("x.top:write");
 				const seen = await api.writer.replaced(nested);
 				expect(seen.swap).toEqual({ ok: true, value: true });
-				expect(seen.written).toEqual({ ok: true, value: 3 });
+				expect(seen.written).toEqual(enforced ? { ok: false, code: "PERMISSION_DENIED" } : { ok: true, value: 3 });
 				expect(await api.data.raw()).toBe(START.box);
 			});
 		}
