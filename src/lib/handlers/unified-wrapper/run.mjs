@@ -2017,12 +2017,13 @@ function runCreatedOwner(slothlet, apiPath) {
 	const prop = parts[parts.length - 1];
 	const key = ArrayMethods.join(listCopy(parts, 0, parts.length - 1), RUN_PATH_SEPARATOR);
 	for (; run !== undefined && run !== null && !run.forked; run = run.parent) {
-		const members = MapMethods.get(run.entries, key);
+		const members = MapMethods.get(run.writes, key);
 		const entry = members === undefined ? undefined : MapMethods.get(members, prop);
 		if (entry === undefined) continue;
-		if (entry.op === "delete") return entry.created === null ? null : undefined;
+		// The record holds a deletion as a null descriptor (#1601).
+		if (entry.descriptor === null) return entry.created === null ? null : undefined;
 		if (!entry.created) return undefined;
-		return { moduleID: entry.created, value: entry.op === "define" ? entry.descriptor.value : entry.value };
+		return { moduleID: entry.created, value: entry.descriptor.value };
 	}
 	return undefined;
 }
@@ -5144,7 +5145,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// member's own last name there.
 							stand(prop, parts);
 		const resolved = carried ? resolveDescriptor(() => null, change) : resolveDescriptor(() => standing, change);
-		if (resolved === REFUSED) return false;		// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
+		if (resolved === REFUSED) return false; // A run opened in this one reads what this one had written when it opened: what it held here is kept first.
 		if (snap !== null) beforeChange(snap, members, shallowCopy);
 		listPush(run.log, { __proto__: null, ...change, parts, prop, tick: ++RUN_CHANGE_TICK });
 		// An assignment a setter ran for keeps nothing: the member stands as it is. A setter the view runs (see
