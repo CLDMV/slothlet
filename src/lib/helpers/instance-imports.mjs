@@ -723,6 +723,7 @@ function requireShared(url, stub) {
  */
 const SCRIPTS_READER = Objects.freeze({
 	lookup: (key, hash) => {
+		key = recordKey(key);
 		const hashes = MapMethods.get(LOADED_SCRIPTS, key);
 		const helpers = MapMethods.get(HELPER_SCRIPTS, key);
 		const scoped = MapMethods.get(SCOPED_BY_KEY, key);
@@ -739,13 +740,16 @@ const SCRIPTS_READER = Objects.freeze({
 			...(scope === null ? {} : { scope })
 		};
 	},
-	hashes: (key) =>
-		concatLists(
+	hashes: (key) => {
+		key = recordKey(key);
+		return concatLists(
 			MapMethods.get(LOADED_SCRIPTS, key) ?? [],
 			MapMethods.get(HELPER_SCRIPTS, key) ?? [],
 			setToArray(MapMethods.get(SCOPED_BY_KEY, key) ?? new Set())
-		),
+		);
+	},
 	text: (key, hash) => {
+		key = recordKey(key);
 		const scoped = MapMethods.get(SCOPED_BY_KEY, key);
 		if (hash !== undefined && hash !== null) {
 			const at = MapMethods.get(SCOPE_SCRIPTS, hash);
@@ -1086,7 +1090,7 @@ function sharedState() {
 		imports: IMPORTS_READER,
 		scripts: SCRIPTS_READER,
 		commonJS: COMMONJS_READER,
-		scriptKeyOf: (url) => (SCRIPT_KEY_OF ? SCRIPT_KEY_OF(url) : url),
+		scriptKeyOf: (url) => recordKey(SCRIPT_KEY_OF ? SCRIPT_KEY_OF(url) : url),
 		own: (url) => MapMethods.get(OWN_MODULES, url),
 		claim: claimForCopy,
 		hooks: () => installInstanceImportHooks(NODE_MODULE),
@@ -4106,10 +4110,12 @@ function instanceCommonJSVersion(instanceID) {
  * for its own copies of its files (#597), and its claim. Its ES module copies stay in Node's module cache (which has
  * no eviction) but are no longer reachable from a live instance.
  * @param {string} instanceID - The instance ID.
+ * @param {boolean} [retired=false] - Whether the instance holding the ID lets go of it (its own handle releases it), so
+ *   the sources of an ID a full reload replaced are kept while a later ID of the instance's is claimed.
  * @returns {void}
  * @private
  */
-function releaseScope(instanceID) {
+function releaseScope(instanceID, retired = false) {
 	MapMethods.delete(SCOPES, instanceID);
 	MapMethods.delete(INSTANCE_ESM_URLS, instanceID);
 	for (let ofIndex = 0, ofList = setToArray(LEAF_URLS); ofIndex < ofList.length; ofIndex++) {
@@ -4133,14 +4139,25 @@ function releaseScope(instanceID) {
 	// with the text each ran, so code the scope handed out is still told as that scope's, and placed by the text it ran
 	// (see SCOPE_SCRIPTS).
 	MapMethods.delete(SCOPE_SEALS, String(instanceID));
-	// The scripts this copy recorded for the instance's own copies of its files go with it (#597).
+	// The scripts this copy recorded for the instance's own copies of its files go with it (#597). They are recorded under
+	// the instance's first ID for every ID a full reload gives it (see recordKey), so an ID a reload replaced, or a failed
+	// reload claimed, leaves them while the instance runs on under another ID of its own: the code of the copy the reload
+	// replaced keeps its definer's standing (docs/PERMISSIONS.md), and is told by them to run its file's own source. They
+	// go once the instance lets go of its last ID.
+	const family = scriptIDFamily(instanceID);
+	let familyRuns = false;
+	if (retired) {
+		for (const claimed of mapKeys(CLAIMS)) if (claimed !== instanceID && scriptIDFamily(claimed) === family) familyRuns = true;
+	}
 	for (
 		let ofIndex = 0, ofList = concatLists(mapKeysToArray(LOADED_SCRIPTS), mapKeysToArray(HELPER_SCRIPTS));
 		ofIndex < ofList.length;
 		ofIndex++
 	) {
 		const key = ofList[ofIndex];
-		if (scriptKeyInstance(key) !== String(instanceID)) continue;
+		const owner = scriptKeyInstance(key);
+		if (familyRuns || owner === null) continue;
+		if (owner !== String(instanceID) && !(retired && scriptIDFamily(owner) === family)) continue;
 		MapMethods.delete(LOADED_SCRIPTS, key);
 		MapMethods.delete(LOADED_TEXTS, key);
 		MapMethods.delete(SEALS, key);
@@ -4169,7 +4186,7 @@ function claimHere(instanceID) {
 			return scopeRequire(filePath, instanceID, options);
 		},
 		release: () => {
-			if (MapMethods.get(CLAIMS, instanceID) === handle) releaseScope(instanceID);
+			if (MapMethods.get(CLAIMS, instanceID) === handle) releaseScope(instanceID, true);
 		}
 	});
 	MapMethods.set(CLAIMS, instanceID, handle);
@@ -5141,6 +5158,37 @@ function recordedScriptHashes(url) {
  */
 export function recordedScriptCount() {
 	return sharedState().scripts.count();
+}
+
+/**
+ * The first ID of an instance an ID is one of: a full reload gives the instance a later ID of the same first one.
+ * @param {string} instanceID - The ID.
+ * @returns {string} The first ID.
+ * @private
+ */
+function scriptIDFamily(instanceID) {
+	return splitText(String(instanceID), "_reload_")[0];
+}
+
+/**
+ * The key a script key's sources are recorded under: the same key with its instance tag reduced to the instance's first
+ * ID (see {@link scriptIDFamily}), so every copy of a file the instance loads under the IDs full reloads give it is
+ * recorded under one key, the newest {@link SCRIPTS_PER_KEY} sources each, as a file reloaded under one ID is. A
+ * replaced copy's code keeps its standing while its source is listed, and the records stay as many as the instance's
+ * files however often it reloads. A key with no instance tag is itself.
+ * @param {string} key - A script key: path, instance tag and mount tag, NUL-separated.
+ * @returns {string} The key its sources are recorded under.
+ * @private
+ */
+function recordKey(key) {
+	const first = StringMethods.indexOf(key, "\u0000");
+	if (first === -1) return key;
+	const second = StringMethods.indexOf(key, "\u0000", first + 1);
+	if (second === -1) return key;
+	const tag = StringMethods.slice(key, first + 1, second);
+	if (tag === "") return key;
+	const family = scriptIDFamily(tag);
+	return family === tag ? key : `${StringMethods.slice(key, 0, first + 1)}${family}${StringMethods.slice(key, second)}`;
 }
 
 /**
