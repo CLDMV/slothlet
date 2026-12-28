@@ -4695,7 +4695,7 @@ export function MaterializeLayer(Base) {
 						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0,
 						// Whether the set building this child creates the member it places: the construction event carries
 						// it, so the ownership subscriber registers nothing beside the set path's own created record —
-						// one write, one record (#1741). Set by placeAs around a creating write, and by the run's own
+						// one write, one record (#1736). Set by placeAs around a creating write, and by the run's own
 						// set sink when no own member stands at the key.
 						recordsCreation: this.____slothletInternal.createsMember === true
 					});

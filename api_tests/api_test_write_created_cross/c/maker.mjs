@@ -265,3 +265,44 @@ export function setMadeV() {
 		self.p.store.made.v = 3;
 	});
 }
+
+/**
+ * The values a member is created with where the node is named by its path.
+ * @type {Record<string, function(): *>}
+ */
+const SHAPES = {
+	value: () => 1,
+	big: () => ({ v: 1, only: 1, o: { w: 1, n: { x: 1 } } }),
+	map: () => new Map([["k", 1]]),
+	set: () => new Set([1]),
+	date: () => new Date(0)
+};
+
+/**
+ * Create or write a member of the node at a path.
+ * @param {string} at - The node's api path.
+ * @param {string} key - The member.
+ * @param {string} shape - A key of SHAPES.
+ * @returns {string} Its outcome.
+ * @example
+ * makeAt("p.store", "made", "big"); // "done"
+ */
+export function makeAt(at, key, shape) {
+	return attempt(() => {
+		at.split(".").reduce((node, part) => node[part], self)[key] = SHAPES[shape]();
+	});
+}
+
+/**
+ * Delete a member of the node at a path.
+ * @param {string} at - The node's api path.
+ * @param {string} key - The member.
+ * @returns {string} Its outcome.
+ * @example
+ * deleteAt("p.store.made", "v"); // "done"
+ */
+export function deleteAt(at, key) {
+	return attempt(() => {
+		if (!delete at.split(".").reduce((node, part) => node[part], self)[key]) throw new Error("NOT_DELETED");
+	});
+}

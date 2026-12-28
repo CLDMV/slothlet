@@ -2210,7 +2210,7 @@ function markCreatedChanges(slothlet, changes) {
 	if (ownership === null) return;
 	for (let index = 0; index < changes.length; index++) {
 		const change = changes[index];
-		// A delete notes whether the instance still records a creation at the member it deletes (#1741): when it does
+		// A delete notes whether the instance still records a creation at the member it deletes (#1736): when it does
 		// not — the create and the delete are both in this run, and the delete already dropped the record — the
 		// replay must forget the path it places the member at, or the placement would stand as the holder module's.
 		if (change.op === "delete" && typeof change.prop === "string" && change.created === undefined) {
@@ -2219,8 +2219,8 @@ function markCreatedChanges(slothlet, changes) {
 			continue;
 		}
 		if ((change.op !== "set" && change.op !== "define") || typeof change.prop !== "string" || change.created) continue;
-		// The instance's records answer, not the tree's: the changes are the instance's, carried in. The latest
-		// created entry answers, not the current one: a later registration or a replace leaves the creation standing.
+		// The instance's records answer, not the tree's: the changes are the instance's, carried in. A creation another
+		// module's replace holds off the api is not what was written (see `OwnershipManager#creatorOf`).
 		const creator = ownership.creatorOf(ArrayMethods.join(concatLists(mapList(change.parts, String), [change.prop]), "."));
 		if (creator !== null) change.created = creator;
 	}
@@ -9580,7 +9580,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		if (instanceChanges !== null && instanceChanges.length !== 0) merged = mergeChanges(merged, instanceChanges);
 		// The merged list holds the run's own changes too, and a delete the run noted nothing recorded for — a create
 		// and its delete both the run's own — must be marked before the replay places the member it deletes, or the
-		// placement would stand as the holder module's (#1741). Marking here covers the run's own logs, which
+		// placement would stand as the holder module's (#1736). Marking here covers the run's own logs, which
 		// carryRunChanges never sees; a change it marked is marked once (a marked delete is left as it is).
 		markCreatedChanges(slothlet, merged);
 		const nsLogs = [];

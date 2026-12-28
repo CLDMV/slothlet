@@ -1451,7 +1451,7 @@ class Slothlet {
 					return;
 				}
 				// A set that creates the member records that one creation itself (the created record the set path makes,
-				// replay included) — the construction event registers nothing beside it: one write, one record (#1741).
+				// replay included) — the construction event registers nothing beside it: one write, one record (#1736).
 				// A write over what stands (recordsCreation false) registers here as before: the construction entry is
 				// what names the writer over another module's member, and what puts the replaced member back when the
 				// writer is removed. The event itself still fires and still announces the member either way.
@@ -1480,7 +1480,7 @@ class Slothlet {
 				// A member the root's placement announces itself (a node module code puts back at the top of the api after a
 				// delete, #1717) is not announced again here. A creation the set path records itself is announced from
 				// the construction event: the set path's record lands after the write, so the registry does not name
-				// the creator yet at this moment (#1741).
+				// the creator yet at this moment (#1736).
 				if (
 					data.announced !== true &&
 					(data.recordsCreation === true || ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID)
@@ -4581,7 +4581,7 @@ class Slothlet {
 		const keptWritePaths = this.#runtimeWritePaths(runtimeWrites);
 		const recordPaths = oldHandlers.ownership?.createdPaths?.() ?? [];
 		const putPaths = setToArray(setFrom(concatLists(keptWritePaths, recordPaths)));
-		this.handlers.apiManager?.buildCreatedParents?.(oldHandlers.ownership, this.api, putPaths);
+		this.handlers.apiManager?.buildCreatedParents?.(oldHandlers.ownership, this.api, putPaths, keptWritePaths);
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
 		this.handlers.apiManager?.putCreatedBack?.(oldHandlers.ownership, replacedApi, this.api, putPaths, keptWritePaths);
 		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, putPaths);

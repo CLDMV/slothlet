@@ -755,7 +755,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @param {Object<string, string[]>|null} [options.memberExportPaths=null] - Per-key exportPaths for a
 	 *   value composed from several exports (#484).
 	 * @param {boolean|string[]} [options.beneath=false] - Put the entry beneath what the stack already holds instead
-	 *   of on top of it: a creation put back under the contributions made over it (#1741). A list of
+	 *   of on top of it: a creation put back under the contributions made over it (#1736). A list of
 	 *   `"moduleID/source"` marks names the entries the replaced tree's record showed BELOW the creation — the entry
 	 *   then goes directly above the topmost of them the stack holds now, beneath everything above them; `true` (or
 	 *   an empty list) puts it at the bottom of the stack, which is where it belongs when nothing stood below it.
@@ -1026,15 +1026,15 @@ export class OwnershipManager extends ComponentBase {
 			entry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
 		}
 
-		// A creation put back under contributions made over it since stays under them (#1741): the member stands where
+		// A creation put back under contributions made over it since stays under them (#1736): the member stands where
 		// the later contributions put it, and the creator's entry belongs beneath them, not on top of any one of them —
 		// with two adds over the creation the twin's order is creator, first add, second add, and a put-back that went
 		// under only the top one would answer creator above the first add's. Where the replaced tree's record shows
 		// entries BELOW the creation — an older member of the path that re-lands with its module's reload — the entry
 		// goes directly above the topmost of those the stack holds now, read from the marks the caller passes, not
 		// assumed; with none below it, the bottom of the stack: everything the fresh registry holds at the path was
-		// placed after the creation. One place decides the position; #2196's placement rank replaces this splice when
-		// it lands (slothlet.mjs putCreatedBack and keepCreatedOwners are its callers).
+		// placed after the creation. One place decides the position (slothlet.mjs putCreatedBack and keepCreatedOwners
+		// are its callers).
 		if (beneath) {
 			entry.isMergeLoss = false;
 			let at = 0;
@@ -1113,9 +1113,22 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * The entry of a path's history that is on the api now, as {@link OwnershipManager#getCurrentOwner} answers it for the
+	 * history the registry holds.
+	 * @param {Array<Object>} history - A path's entries, from {@link OwnershipManager#getPathHistory} or a snapshot of it.
+	 * @returns {Object|null} The entry, or null when none is on the api.
+	 * @public
+	 */
+	standingEntry(history) {
+		return history.length === 0 ? null : (this.#currentEntry(history) ?? null);
+	}
+
+	/**
 	 * Mark every entry at `apiPath` and below as taken off the api by a cross-module `replace`.
 	 * @param {string} apiPath - The member the replace removed from the live api; `""` for every path.
 	 * @param {string} byModuleID - The module whose `replace` removed it.
+	 * @param {Set<string>|null} [keys=null] - Only the members of `apiPath` under these keys, and what is below them; the
+	 *   path itself is left as it is. A replace that takes several members off one container marks them in one walk.
 	 * @returns {void}
 	 * @public
 	 *
@@ -1128,18 +1141,28 @@ export class OwnershipManager extends ComponentBase {
 	 * @example
 	 * ownership.shadowSubtree("p.shared.count", "b");
 	 */
-	shadowSubtree(apiPath, byModuleID) {
+	shadowSubtree(apiPath, byModuleID, keys = null) {
 		const prefix = `${apiPath}.`;
 		for (let ofIndex = 0, ofList = mapEntriesToArray(this.pathToModule); ofIndex < ofList.length; ofIndex++) {
 			const ofEntry = ofList[ofIndex],
 				path = ofEntry[0];
 			if (apiPath !== "" && path !== apiPath && !StringMethods.startsWith(path, prefix)) continue;
+			if (keys !== null) {
+				if (path === apiPath) continue;
+				const end = StringMethods.indexOf(path, ".", prefix.length);
+				if (!SetMethods.has(keys, StringMethods.slice(path, prefix.length, end === -1 ? path.length : end))) continue;
+			}
 			for (let i = 0, stack = ofEntry[1]; i < stack.length; i++) {
-				if (stack[i].moduleID !== byModuleID && !stack[i].shadowedBy) {
-					stack[i].shadowedBy = byModuleID;
+				if (stack[i].moduleID === byModuleID) continue;
+				const hiddenBy = stack[i].shadowedBy;
+				if (hiddenBy === undefined) {
+					stack[i].shadowedBy = [byModuleID];
 					// While the entry is shadowed its module's registration is off the api: the replace is a load of
 					// its own, and what its getters ran, or what a caller was told, holds no more (#1606).
 					this.noteModuleLoad(stack[i].moduleID);
+				} else if (!ArrayMethods.includes(hiddenBy, byModuleID)) {
+					// Hidden by an earlier replace already: the member comes back only once every module that hid it is gone.
+					stack[i].shadowedBy = concatLists(hiddenBy, [byModuleID]);
 				}
 			}
 		}
@@ -1163,7 +1186,7 @@ export class OwnershipManager extends ComponentBase {
 				path = ofEntry[0];
 			if (apiPath !== "" && path !== apiPath && !StringMethods.startsWith(path, prefix)) continue;
 			for (let i = 0, stack = ofEntry[1]; i < stack.length; i++) {
-				if (stack[i].shadowedBy === byModuleID) delete stack[i].shadowedBy;
+				this.#liftShadow(stack[i], byModuleID);
 			}
 		}
 	}
@@ -1317,7 +1340,7 @@ export class OwnershipManager extends ComponentBase {
 		this.noteModuleLoad(removedModuleId);
 		// What the removed module's replace had taken off the api at this path is eligible again.
 		for (let i = 0; i < stack.length; i++) {
-			if (stack[i].shadowedBy === removedModuleId) delete stack[i].shadowedBy;
+			this.#liftShadow(stack[i], removedModuleId);
 		}
 		if (removedModuleId && MapMethods.has(this.moduleToPath, removedModuleId)) {
 			const pathSet = MapMethods.get(this.moduleToPath, removedModuleId);
@@ -1552,15 +1575,6 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
-	 * The ownership history the registry itself holds for a path, whatever a run keeps for it (see
-	 * {@link OwnershipManager#getPathHistory}): a delete a full-isolation run made is replayed into the tree the run
-	 * gets while the run still holds its record, and the replay asks what the tree records, as a delete outside a run
-	 * does (#1736).
-	 * @param {string} apiPath - API path to query.
-	 * @returns {Array<Object>} Ownership history stack.
-	 * @public
-	 */
-	/**
 	 * The api paths whose stored history holds a creation record (see `CREATED_SOURCE`): the members a module created
 	 * at runtime that are still recorded, whoever their parent belongs to. The reload's put-back is built from this
 	 * record, not from the kept-write list, so a creation comes back by its own record whatever carried it last.
@@ -1577,19 +1591,48 @@ export class OwnershipManager extends ComponentBase {
 		return made;
 	}
 
+	/**
+	 * The keys of `apiPath`'s own members the registry records a creation for (see {@link OwnershipManager#createdPaths}).
+	 * @param {string} apiPath - The path of the node.
+	 * @returns {string[]} The keys.
+	 * @public
+	 */
+	createdKeys(apiPath) {
+		const prefix = `${apiPath}.`;
+		const keys = [];
+		for (const entry of mapEntries(this.pathToModule)) {
+			const path = entry[0];
+			if (!StringMethods.startsWith(path, prefix) || StringMethods.indexOf(path, ".", prefix.length) !== -1) continue;
+			if (ArrayMethods.some(entry[1], (record) => record.source === CREATED_SOURCE))
+				listPush(keys, StringMethods.slice(path, prefix.length));
+		}
+		return keys;
+	}
+
+	/**
+	 * The ownership history the registry itself holds for a path, whatever a run keeps for it (see
+	 * {@link OwnershipManager#getPathHistory}): a delete a full-isolation run made is replayed into the tree the run
+	 * gets while the run still holds its record, and the replay asks what the tree records, as a delete outside a run
+	 * does (#1736).
+	 * @param {string} apiPath - API path to query.
+	 * @returns {Array<Object>} Ownership history stack.
+	 * @public
+	 */
 	getStoredHistory(apiPath) {
 		return MapMethods.get(this.pathToModule, apiPath) || [];
 	}
 
 	/**
 	 * The module the registry records as having created the member at `apiPath` (ApiManager#recordCreated writes the
-	 * record): the latest entry in the member's history that is a creation. A later registration of the member — the
-	 * node a write over it builds registers it again, a reload does too — and a replace, which transfers nothing,
-	 * stand above the creation without taking it away, so the answer is the creator's whatever was written over it. A
-	 * delete forgets the record (see `ApiManager#forgetCreated`), so a member created anew by someone else answers
-	 * them.
+	 * record), for the creation that is on the api: the latest entry in the member's history that is a creation and
+	 * that no replace holds off the api. A later registration of the member (the node a write over it builds, a
+	 * reload, a module merged onto it) stands above the creation without taking it away. A creation another module's
+	 * replace hid is not what stands at the path, so it answers nobody until that module is removed. A delete forgets
+	 * the record (see `ApiManager#forgetCreated`), so a member created anew by someone else answers them. This is the
+	 * one place that says who created what stands at a path: the reload's put-back, the tree a run gets and the changes
+	 * a run carries into it all ask it.
 	 * @param {string} apiPath - The api path.
-	 * @returns {string|null} The creating module's id, or null when nothing created the member there.
+	 * @returns {string|null} The creating module's id, or null when what stands there was not created at runtime.
 	 * @public
 	 *
 	 * @example
@@ -1597,8 +1640,24 @@ export class OwnershipManager extends ComponentBase {
 	 */
 	creatorOf(apiPath) {
 		const history = this.getPathHistory(apiPath);
-		for (let at = history.length - 1; at >= 0; at--) if (history[at].source === CREATED_SOURCE) return history[at].moduleID;
+		for (let at = history.length - 1; at >= 0; at--)
+			if (history[at].source === CREATED_SOURCE && !history[at].shadowedBy) return history[at].moduleID;
 		return null;
+	}
+
+	/**
+	 * Take one module off the list of those whose replace holds an entry off the api; the entry is back on it once
+	 * none is left.
+	 * @param {Object} entry - The ownership entry.
+	 * @param {string} byModuleID - The module whose replace no longer holds it.
+	 * @returns {void}
+	 * @private
+	 */
+	#liftShadow(entry, byModuleID) {
+		if (!entry.shadowedBy) return;
+		const left = filterList(entry.shadowedBy, (id) => id !== byModuleID);
+		if (left.length > 0) entry.shadowedBy = left;
+		else delete entry.shadowedBy;
 	}
 
 	/**
