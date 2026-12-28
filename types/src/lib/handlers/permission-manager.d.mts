@@ -10,7 +10,7 @@
  */
 export function rulePathPattern(target: string): string;
 export class PermissionManager extends ComponentBase {
-    [x: symbol]: () => PermissionManager;
+    [x: number]: () => PermissionManager;
     /**
      * Property name for auto-discovery by _initializeComponents.
      * @type {string}
@@ -299,6 +299,19 @@ export class PermissionManager extends ComponentBase {
      * const ok = pm.matchesCondition({ role: "admin" }, { role: "admin" });
      */
     matchesCondition(condition: Record<string, unknown> | Function | Array<Record<string, unknown> | Function> | null | undefined, runtimeContext?: object | null): boolean;
+    /**
+     * Make a decision without announcing it: no audit event and no debug record for what it refuses or allows. For a
+     * decision that only shapes what a description holds: nothing was asked to run, so the access it decides is
+     * announced when it is made, by the call that makes it.
+     *
+     * @template T
+     * @param {function(): T} decide - Makes the decision. It runs synchronously.
+     * @returns {T} What it returned.
+     *
+     * @example
+     * const decision = pm.silently(() => pm.decideWrite("reader", "acc"));
+     */
+    silently<T>(decide: () => T): T;
     /**
      * Enforce access: check whether a caller is allowed to access a target and emit audit events.
      * Called at actual module invocation points (applyTrap, enforceInternalPermission).
@@ -598,11 +611,120 @@ export class PermissionManager extends ComponentBase {
      *
      * @param {string} callerPath - Api path of the module reading.
      * @param {string} targetPath - Api path of the subtree's root (`""` for the api root).
+     * @param {Set<string>|null} [names=null] - The names of every key beneath the path, when they are known: a rule ending in
+     *   another plain name can't match there.
      * @returns {boolean} True when some read could be refused; false while the system is off.
      * @example
      * pm.readMayRefuseBeneath("reader.at", "zz"); // true under { caller: "reader.**", target: "zz.tag", effect: "deny" }
      */
-    readMayRefuseBeneath(callerPath: string, targetPath: string): boolean;
+    readMayRefuseBeneath(callerPath: string, targetPath: string, names?: Set<string> | null): boolean;
+    /**
+     * Whether any rule, for any caller, could refuse an unread getter's answer (#1606), read from the rule set alone:
+     * a deny `policy`, or a deny or conditional rule whose target pattern reaches some path. The cheap first question
+     * of a resolution: no rule of the kind means no getter of any module is ever run for one, and the caller is never
+     * resolved. Hook-target rules decide no read.
+     *
+     * @returns {boolean} True when some rule could refuse some answer.
+     */
+    unreadGettersPossible(): boolean;
+    /**
+     * Whether any rule, for any caller, could refuse the answer of the unread getter at `path` (#1606), read from the
+     * rule set alone: a deny `policy`, or a deny or conditional rule whose target pattern reaches the path. The
+     * per-getter question of a derivation: no rule of the kind means the getter is not listed as one that matters.
+     * Hook-target rules decide no read.
+     *
+     * @param {string} path - Api path of the getter (`"ns.go"`).
+     * @returns {boolean} True when some rule could refuse the answer.
+     */
+    unreadGetterMayRefuse(path: string): boolean;
+    /**
+     * Whether `callerPath` may be refused the answer of the unread getter at `path` (#1606): a rule refuses the
+     * caller the getter's own path, or — under an allow policy — some rule beneath it could refuse a read of what it
+     * answers. Under a deny policy the getter counts unless the caller is allowed the whole subtree.
+     *
+     * @param {string} callerPath - Api path of the module using the function.
+     * @param {string} path - Api path of the getter.
+     * @returns {boolean} True when the caller may be refused the answer.
+     */
+    unreadGetterRefuses(callerPath: string, path: string): boolean;
+    /**
+     * What a resolution has done to the unread getter at `node`'s `key` (#1606): `"ran"` once it has run, `"threw"`
+     * once it has run and thrown. A getter runs once; what it answers decides from then on — until the module's code
+     * is another's: a reload keeps the node and replaces its code, and the getter the node holds now has not run, so
+     * the state holds only for the module's ownership generation it ran in.
+     *
+     * @param {object} node - The node the getter belongs to.
+     * @param {string} key - The getter's key.
+     * @returns {string|undefined} The state, or undefined when it has not run, or its module's generation moved on.
+     */
+    unreadGetterState(node: object, key: string): string | undefined;
+    /**
+     * Record that the unread getter at `node`'s `key` ran (#1606), and whether it threw, for the module's ownership
+     * generation it ran in.
+     *
+     * @param {object} node - The node the getter belongs to.
+     * @param {string} key - The getter's key.
+     * @param {boolean} threw - Whether the getter threw.
+     * @returns {void}
+     */
+    unreadGetterMarkRun(node: object, key: string, threw: boolean): void;
+    /**
+     * The generation of a module's unread-getter record (#1606): the count of the loads of the module's own
+     * registrations, kept in the ownership stack and moved when the module's own registration is replaced — a
+     * reload, a cross-module `replace` taking its entries off the api, or a removal (see
+     * `moduleLoadCount` in `handlers/ownership`). Another module merging onto one of the module's paths moves no
+     * generation, and a host `clock` option freezes no count. A reload keeps a module's nodes and replaces their
+     * code, so what a getter ran, or what a caller was told, holds only for the generation its module's records
+     * were touched in — the getter the node holds now has not run, whatever its predecessor did.
+     *
+     * @param {string} moduleID - The module's id.
+     * @returns {number} The generation.
+     */
+    unreadModuleGeneration(moduleID: string): number;
+    /**
+     * The version of a module's unread-getter record (#1606): the module's ownership generation, added to the
+     * version a recorded getter answer bumped. A decision about the module's unread getters holds for the version
+     * it was made in: a reload moves the generation, a recorded answer moves the count.
+     *
+     * @param {string} moduleID - The module's id.
+     * @returns {number} The version.
+     */
+    unreadModuleVersion(moduleID: string): number;
+    /**
+     * What a caller was last told about a module's unread getters (#1606), good for the epoch and module version
+     * given: whether its unidentified functions are refused to the caller, and the getter whose throw said so. The
+     * caller is named by its module: every leaf of the module is told the same.
+     *
+     * @param {string} callerID - The caller module's id.
+     * @param {string} moduleID - The module's id.
+     * @param {number} epoch - The rule epoch the decision would hold for.
+     * @param {number} version - The module version the decision would hold for.
+     * @returns {{refuse: string|null}|undefined} The decision, or undefined when none holds.
+     */
+    unreadMemoGet(callerID: string, moduleID: string, epoch: number, version: number): {
+        refuse: string | null;
+    } | undefined;
+    /**
+     * Keep what a resolution told a caller about a module's unread getters (#1606), for the epoch and module version
+     * it was decided in.
+     *
+     * @param {string} callerID - The caller module's id.
+     * @param {string} moduleID - The module's id.
+     * @param {number} epoch - The rule epoch it was decided in.
+     * @param {number} version - The module version it was decided in.
+     * @param {string|null} refuse - The path of the getter whose throw refuses the caller's unidentified functions,
+     *   or null when nothing refuses them.
+     * @returns {void}
+     */
+    unreadMemoSet(callerID: string, moduleID: string, epoch: number, version: number, refuse: string | null): void;
+    /**
+     * A read of a module recorded what one of its getters answered (#1606): decisions made about the module's unread
+     * getters hold no more, and the next one is made again from the getters as they now stand.
+     *
+     * @param {string} moduleID - The module's id.
+     * @returns {void}
+     */
+    unreadGettersAnswered(moduleID: string): void;
     /**
      * Whether a write rule grants `callerPath` the write to `targetPath` ({@link decideWrite} answering
      * `"grant"`), with no audit.
@@ -991,6 +1113,23 @@ export class PermissionManager extends ComponentBase {
      */
     allowsBeneath(callerPath: string | null, path: string, probePath: string): boolean;
     /**
+     * Whether who calls `targetPath` can matter to the rules: false when no module could be refused the call, so nothing is
+     * lost by not asking who is calling. A call is open to every module when no deny rule, no conditional rule and no
+     * `requires` rule can match the target, whatever caller it names, and the default policy allows it (or an unconditional
+     * allow for every module opens it under a deny policy). Not for a private or framework target, nor while the audit is
+     * verbose (every decision is reported). Kept per path until the rules or the mode change.
+     *
+     * @param {string} targetPath - The called path.
+     * @returns {boolean} True when a caller could be refused, or the answer is not known to be no.
+     * @internal
+     *
+     * @example
+     * // policy "allow", a deny for `guest.**` on `probe.vault`
+     * pm.callerMatters("probe.vault"); // true
+     * pm.callerMatters("probe.open"); // false
+     */
+    callerMatters(targetPath: string): boolean;
+    /**
      * A number that changes whenever the outcome of a rule may have changed: a rule added or removed, the system
      * switched on or off, a module's rules dropped. What was decided from the rules and kept beside a value (whether
      * a function is handed another module's value itself or a view) is good for the epoch it was decided in.
@@ -1001,6 +1140,17 @@ export class PermissionManager extends ComponentBase {
      * pm.ruleEpoch !== before; // true
      */
     get ruleEpoch(): number;
+    /**
+     * Whether an allowed read verdict this manager makes may be kept beside the place it was made for and reused for
+     * the same caller, until a rule changes: false while the audit is verbose (every allowed read is reported), and
+     * while any call or read rule carries a condition or requires a principal, whose verdicts depend on the call's
+     * context. Computed once per rule change.
+     * @returns {boolean} True when verdicts may be kept.
+     * @internal
+     * @example
+     * if (!pm.isVerdictMemoizable()) decideEveryAccess();
+     */
+    isVerdictMemoizable(): boolean;
     /**
      * Emit a debug message. Delegates to slothlet.debug().
      *

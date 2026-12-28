@@ -1,5 +1,5 @@
 export class VersionManager extends ComponentBase {
-    [x: symbol]: () => VersionManager;
+    [x: number]: () => VersionManager;
     static slothletProperty: string;
     /**
      * Create a VersionManager, or a copy of one for a run (see {@link VersionManager#[FORK]}).

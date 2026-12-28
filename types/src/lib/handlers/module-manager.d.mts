@@ -161,7 +161,7 @@ export type AddModulesOptions = {
     /**
      * - Failure policy. `throw` (default): throw on first failure, leave mounted entries in place. `rollback`: throw on first failure, remove every entry mounted in this call. `best-effort`: collect failures, return aggregate `{ mounted, failed }`.
      */
-    failure?: "throw" | "rollback" | "best-effort" | undefined;
+    failure?: "best-effort" | "throw" | "rollback" | undefined;
     /**
      * - Mount concurrency. `1` (default) = serial. Higher values mount in parallel batches.
      */

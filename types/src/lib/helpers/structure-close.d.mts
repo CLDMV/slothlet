@@ -64,6 +64,18 @@ export function isFixedDefinition(holder: object, prop: string | symbol, descrip
  */
 export function closeKindOfInternal(internal: object, wrapper?: object): "structure" | "data" | null;
 /**
+ * Whether what is made below a node is a member of data: the node is data, or it holds an export of an inline add,
+ * which has no file of its own to read an export path from.
+ * @param {object} internal - The holding node's `____slothletInternal`.
+ * @param {object} wrapper - The holding node's wrapper.
+ * @returns {boolean} Whether it is.
+ * @package
+ *
+ * @example
+ * holdsData(arrayNode.____slothletInternal, arrayNode); // true: its elements are data
+ */
+export function holdsData(internal: object, wrapper: object): boolean;
+/**
  * The kind a value registered at a path has, for a registration that carries the value itself rather than a node:
  * a node is judged by its own record, and a raw value by what it is — a function or class a module exported as its
  * own leaf is structure, everything else the api was handed is data.
@@ -103,14 +115,24 @@ export function bindNodeResolver(resolve: (arg0: any) => (object | null)): void;
  */
 export function frontedNodeOf(impl: any): object | null;
 /**
- * The node a closing made on a node is judged by: the node itself, or for an alias the node it stands for, however many
- * aliases lie between.
+ * The nodes a node stands for: itself, then for an alias the node it was stored from, and so on to the node that holds a
+ * value of its own.
  * @param {object} wrapper - The node's wrapper.
- * @returns {object} The wrapper of the node stood for.
+ * @returns {object[]} The wrappers, the node given first.
  * @package
  *
  * @example
- * nodeStoodFor(aliasWrapper) === mathWrapper; // api.ns = api.math
+ * aliasChain(a2Wrapper); // [a2, al, math]: api.al = api.math; api.a2 = api.al
+ */
+export function aliasChain(wrapper: object): object[];
+/**
+ * The node a node stands for: itself unless it is an alias (see {@link aliasChain}).
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {object} The last wrapper of its chain.
+ * @package
+ *
+ * @example
+ * nodeStoodFor(a2Wrapper) === mathWrapper; // api.al = api.math; api.a2 = api.al
  */
 export function nodeStoodFor(wrapper: object): object;
 /**
@@ -159,8 +181,10 @@ export function inlineAddHoldsExports(exports: object): boolean;
  * close its structure is never asked.
  * @param {object} slothlet - The instance the node belongs to.
  * @param {object} wrapper - The node's wrapper.
+ * @param {((function(object): (object|null))|null)} [readAs=null] - For a reader that holds nodes as they were (a run): the
+ *   saved content of a node, or null to read the node as it is.
  * @returns {boolean} Whether the node is api structure.
  * @package
  */
-export function closeKindIsStructure(slothlet: object, wrapper: object): boolean;
+export function closeKindIsStructure(slothlet: object, wrapper: object, readAs?: (((arg0: object) => (object | null)) | null)): boolean;
 //# sourceMappingURL=structure-close.d.mts.map
