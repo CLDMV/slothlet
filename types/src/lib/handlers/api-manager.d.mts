@@ -238,6 +238,8 @@ export class ApiManager extends ComponentBase {
      * @param {object|null} callerWrapper - The executing module's wrapper, or null for host code.
      * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight whose content is
      *   being checked (see {@link ApiManager#ownsPath}).
+     * @param {object|null} [on=null] - The node the write is made on, when it answers for the paths around it: an object a run
+     *   stored holds members the instance's api holds no node for (see `dataReadOptions`).
      * @returns {void}
      * @throws {SlothletError} `PERMISSION_DENIED` when a write rule denies the write or the module would be refused a read
      *   of the member it changes, and `LOOSE_SET_NOT_OWNED` when the path is outside the caller's mount point.
@@ -246,7 +248,7 @@ export class ApiManager extends ComponentBase {
     public assertOwnedWrite(parts: string[], callerWrapper: object | null, inFlight?: {
         moduleID: string;
         prior: Map<string, any>;
-    } | null): void;
+    } | null, on?: object | null): void;
     /**
      * Who owns what a module's write at `parts` stores: the module that owns the member already there, or, for a member
      * that does not exist yet where the module writes by its own mount, the writing module, which creates it. Replacing
@@ -407,6 +409,19 @@ export class ApiManager extends ComponentBase {
      * apiManager.incarnationOf("guest");
      */
     public incarnationOf(moduleID: string | null | undefined): object | undefined;
+    /**
+     * Before a reload replays an add, take what the rebuild put where that add took a member code had written or deleted
+     * (#1733), so the add merges there as it did when it ran. Done once, at the start: what any other add places while the
+     * replayed one loads, or after it, is merged by the collision mode. A path an add made during this reload reaches is
+     * left as it is.
+     * @param {Array<string[]>|null|undefined} paths - The add's record.
+     * @returns {Promise<void>}
+     * @private
+     *
+     * @example
+     * await apiManager.takeOffForReplay([["pair", "second"]]);
+     */
+    private takeOffForReplay;
     /**
      * Retire the node a delete by code took off the tree, as `remove()` retires the node it takes off: its records are
      * released, it is marked removed with the nodes under it and then invalidated, so a reference held to it reads as

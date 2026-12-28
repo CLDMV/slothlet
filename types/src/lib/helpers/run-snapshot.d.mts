@@ -164,10 +164,12 @@ export function isEmitterLike(value: object): boolean;
  * it has, and closed to new members when the object is.
  * @param {object} raw - The object.
  * @param {object|null} [prototype] - The prototype the copy has, when it is not the object's own.
+ * @param {Array<object>|null} [work] - A walk's list: the objects the enumerable data members hold are added to it as they are read.
+ * @param {string|null} [known] - The object's built-in kind when the caller has asked it already (null for none).
  * @returns {object} The copy.
  * @internal
  */
-export function shallowCopy(raw: object, prototype?: object | null): object;
+export function shallowCopy(raw: object, prototype?: object | null, work?: Array<object> | null, known?: string | null): object;
 /**
  * Save a value the instance is about to hand out as itself, and what it reaches, once per window: a `Map`, a `Date`, an
  * object a leaf returned. The instance's code may then change it where slothlet does not see the change, and the runs
@@ -233,14 +235,35 @@ export function originOf(snap: RunSnapshot, value: object): object;
  */
 export function ownCopy(snap: RunSnapshot, raw: object): object;
 /**
- * What a run hands out for a raw value it read (not a node of the tree): a shared live object as itself, a built-in as
- * the run's own copy of it, any other object as the run's view of it, read as of the run's start.
+ * For a call the host makes, note where the host has its objects from: an argument slothlet has not seen before is the
+ * host's own, and what the call returns is the api's. Both context managers enter a leaf's call through this.
+ * @param {object|null} owner - The instance object when the host is the caller, or null.
+ * @param {ArrayLike<*>} args - The call's arguments.
+ * @param {function(*): *} handOut - What the caller is handed for the call's result (of an async call, what it settles with).
+ * @returns {function(*): *} `handOut`, noting the result first when the host is the caller.
+ * @internal
+ */
+export function noteHostCall(owner: object | null, args: ArrayLike<any>, handOut: (arg0: any) => any): (arg0: any) => any;
+/**
+ * Note the objects the run's code hands a call as themselves (its arguments): what the call keeps or returns of them is
+ * handed back to the run as itself (see {@link handOutRaw}), as plain JavaScript hands back what it was given.
+ * @param {RunSnapshot|null} snap - The run.
+ * @param {ArrayLike<*>|null|undefined} args - The arguments as the run's code handed them.
+ * @returns {void}
+ * @internal
+ */
+export function noteHandedIn(snap: RunSnapshot | null, args: ArrayLike<any> | null | undefined): void;
+/**
+ * What a run hands out for a raw value it read (not a node of the tree): an object it holds as itself (see
+ * {@link handedInBy}), a shared live object as itself, a built-in as the run's own copy of it, any other
+ * object as the run's view of it, read as of the run's start.
  * @param {RunSnapshot|null} snap - The run.
  * @param {*} value - The value.
+ * @param {boolean} [returned=false] - True when the value is what a call itself returned.
  * @returns {*} What the run is handed.
  * @internal
  */
-export function handOutRaw(snap: RunSnapshot | null, value: any): any;
+export function handOutRaw(snap: RunSnapshot | null, value: any, returned?: boolean): any;
 /**
  * What a run is handed for a promise a call handed it: a promise of what the run is handed for the value it settles
  * with (see {@link handOutRaw}), the same one each time for the same promise. A rejection is handed on as it is.
@@ -275,8 +298,22 @@ export function builtinCopy(snap: RunSnapshot, raw: object): object;
  */
 export function currentBuiltinCopy(snap: RunSnapshot, raw: object): object;
 /**
+ * The object a run's own copy of a built-in (see {@link builtinCopy}) was made from, followed out to the instance's:
+ * what the copy stands for. Undefined for anything that is no run's copy.
+ * @param {*} value - A value.
+ * @returns {object|undefined} The object.
+ * @internal
+ */
+export function builtinOrigin(value: any): object | undefined;
+/**
  * The run's view of a plain object, an array or a class instance it reached through a raw value: reads answer the
  * object as of the run's start (or the run's own copy, once the run changed it), and writes go to the run's own copy.
+ *
+ * The view takes a closing (`Object.preventExtensions`, `seal`, `freeze`) as a plain object does: the run's own copy of
+ * the object is closed as the run's other writes close it, and the view's empty shell is closed with it — every own
+ * key of the copy is defined on the shell first, with the values reads hand out, so the view's own answers (its keys,
+ * descriptors and extensibility) are the shell's own from then on, as a Proxy invariant needs. A view of an object the
+ * instance closed before the run starts out closed the same way, on its first extensibility or descriptor read.
  * @param {RunSnapshot} snap - The run.
  * @param {object} raw - The object.
  * @returns {object} The view.
@@ -317,8 +354,10 @@ export type ReaderGroup = {
 declare class Domain {
     /** The last tick handed out. */
     clock: number;
+    /** How many times an object's stamp has been written: it differs between two reads only if an object changed between them. */
+    saves: number;
     /** Start → how many open runs started on it. */
-    starts: Map<any, any>;
+    starts: any;
     /** How many runs are open on it. */
     live: number;
     /** The newest open run's start (0 with none open). */
@@ -326,19 +365,24 @@ declare class Domain {
     /** The open runs' starts, ascending and each once: kept in step with `starts`. */
     sorted: any[];
     /** Object → the tick its current content dates from. */
-    stamps: WeakMap<object, any>;
+    stamps: any;
     /** Object → its saved versions `{from, to, content}`, oldest first. */
-    versions: WeakMap<object, any>;
+    versions: any;
     /** How many versions it keeps. */
     count: number;
     /** Key → the window (newest start) it was last checkpointed in (see {@link checkpointOnce}). */
-    windows: Map<any, any>;
+    windows: any;
     /**
      * The groups of versions it keeps, by who reads them (see {@link keep}): the newest open start that reads a
      * version → the oldest open start that did when it was counted → the group. A group holds a count, not the
      * versions: a version goes with the object it is a version of.
      */
-    readers: Map<any, any>;
+    readers: any;
+    /**
+     * Object → where the host first had it from: true when it handed it to a call itself, false when a call had
+     * returned it to the host (see {@link noteHostCall}).
+     */
+    firstSeen: any;
 }
 /**
  * The snapshot state of one run: its start on its domain, the start it reads the instance at, and its own copies and
@@ -363,20 +407,22 @@ declare class RunSnapshot extends Domain {
      */
     root: any;
     /** Raw object → the run's own copy, made on its first change. */
-    copies: WeakMap<object, any>;
+    copies: any;
     /** Raw object → the run's view of it. */
-    views: WeakMap<object, any>;
+    views: any;
     /** Raw built-in → the run's own copy of it, made on its first read. */
-    builtins: WeakMap<object, any>;
+    builtins: any;
     /** The run's own copy → the tick of this run's clock it was made at. */
-    created: WeakMap<object, any>;
+    created: any;
     /** The run's own copy → the object it is a copy of. */
-    origins: WeakMap<object, any>;
+    origins: any;
     /** The run's own copies (its built-ins, and the plain objects it reached through a member getter), which it changes
      * where nothing sees it: saved when a run opens in it. */
     copyList: any[];
     /** Promise a call handed the run → the promise the run is handed (see {@link handOutSettled}). */
-    promises: WeakMap<object, any>;
+    promises: any;
+    /** An object the run's code handed a call as itself → true: the run holds it as itself (see {@link noteHandedIn}). */
+    handedIn: any;
     closed: boolean;
 }
 export {};
