@@ -20,6 +20,7 @@
  */
 import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 
@@ -48,6 +49,15 @@ const FILES = {
 	].join("\n"),
 	// A helper file two modules import: the frames do not say which of them it writes for.
 	"shared/h.mjs": "export const hwrite = (view) => { view.free.val.n = 6; return 6; };\n",
+	// A CommonJS helper two modules import, which the host also requires itself.
+	"shared/h.cjs": [
+		"exports.call = (view) => view.data.peek();",
+		"exports.read = (view) => view.data.box.n;",
+		"exports.write = (view) => { view.data.box.n = 6; return 6; };",
+		""
+	].join("\n"),
+	"hc/hc.mjs": 'import helper from "../shared/h.cjs";\nexport const use = () => helper;\n',
+	"hd/hd.mjs": 'import helper from "../shared/h.cjs";\nexport const use = () => helper;\n',
 	"ga/ga.mjs": handing,
 	"gb/gb.mjs": handing
 };
@@ -153,3 +163,76 @@ describe.each(COMBOS)("a module's code using a view the host kept: %s runtime, %
 		expect(values).toEqual([5, 5]);
 	});
 });
+
+const INSTANCE_COMBOS = ["live", "async"].flatMap((runtime) =>
+	["eager", "lazy"].flatMap((mode) => [1, 2].map((count) => [runtime, mode, count]))
+);
+
+describe.each(INSTANCE_COMBOS)(
+	"code nothing places in a module, using a view the host kept: %s runtime, %s mode, %i instance(s)",
+	(runtime, mode, count) => {
+		let instances = [];
+		let api = null;
+		let kept = null;
+
+		/**
+		 * Boot the instances over the same folders, and keep a view from a run of the first.
+		 * @param {Array<object>} rules - The rules of each instance.
+		 * @returns {Promise<object>} The helper, as the host requires it itself.
+		 */
+		async function boot(rules) {
+			for (let index = 0; index < count; index++) {
+				const instance = await slothlet({
+					base: path.join(ROOT, "api"),
+					runtime,
+					mode,
+					silent: true,
+					permissions: { mode: "on", policy: "allow", rules }
+				});
+				instances.push(instance);
+				for (const name of ["data", "ga", "hc", "hd"]) await instance.slothlet.api.add(name, path.join(ROOT, name));
+			}
+			api = instances[0];
+			await api.data.box;
+			await api.slothlet.context.run.self({}, async (view) => {
+				kept = view;
+				await view.data.box;
+				setTimeout(() => {}, 200);
+			});
+			return createRequire(import.meta.url)(path.join(ROOT, "shared", "h.cjs"));
+		}
+
+		afterEach(async () => {
+			for (const instance of instances) await instance.slothlet.shutdown();
+			instances = [];
+			api = null;
+		});
+
+		// The live runtime refuses such a helper every use of the view, with no rule at all (#2598), so it has no rows here.
+		if (runtime === "async") {
+			it("with no rule, a helper the host requires itself calls", async () => {
+				const helper = await boot([]);
+				expect(await helper.call(kept)).toBe(5);
+			});
+
+			it("with no rule, a helper the host requires itself reads", async () => {
+				const helper = await boot([]);
+				expect(await helper.read(kept)).toBe(5);
+			});
+
+			it("with no rule, a helper the host requires itself writes", async () => {
+				const helper = await boot([]);
+				expect(await helper.write(kept)).toBe(6);
+				expect(kept.data.box.n).toBe(6);
+			});
+		}
+
+		it("a module a rule names is still refused", async () => {
+			await boot([{ caller: "ga.**", target: "data.**:full", effect: "deny" }]);
+			const { d } = await api.ga.outs();
+			await expect((async () => d.call(kept))()).rejects.toMatchObject({ code: DENIED });
+			await expect((async () => d.read(kept))()).rejects.toMatchObject({ code: DENIED });
+			await expect((async () => d.write(kept))()).rejects.toMatchObject({ code: DENIED });
+		});
+	}
+);

@@ -1150,7 +1150,8 @@ function actingStore(record) {
  * Who the code using a view outside any flow is, read before the view's run is entered (#2565): null for the host's own
  * code, and the module where the frames name the code as a module's, so that through the view it gets the answer it
  * gets through the api. The live runtime tells the caller from the frames at the access itself, and is left as it is.
- * Read once per use, from the stack alone: no answer is shared and none is kept.
+ * Read once per use, from the stack alone: no answer is shared and none is kept. Code nothing places in one module
+ * names nobody here, and the access is decided by the gates it reaches.
  * @param {object} slothlet - The instance the view belongs to.
  * @param {boolean} [write=false] - Asked for a change made through the view, which is answered as a write is.
  * @returns {{wrapper: object, ceiling: object|null}|null} The caller, or null where none is named.
@@ -1159,7 +1160,15 @@ function actingStore(record) {
 function rvTold(slothlet, write = false) {
 	if (slothlet.contextManager.kind === "live") return null;
 	const held = { write };
-	const wrapper = hostRunDefiner(slothlet, false, null, held);
+	let wrapper;
+	try {
+		wrapper = hostRunDefiner(slothlet, false, null, held);
+	} catch (error) {
+		// `hostRunDefiner` weighs no rule, so a refusal of it with no caller says only that nobody can be named: code it
+		// cannot place, or a stack slothlet cannot read. The gates the access reaches then decide it.
+		if (error?.code !== "PERMISSION_DENIED" || error.details?.caller !== null) throw error;
+		return null;
+	}
 	return wrapper === null ? null : { wrapper, ceiling: held.ceiling ?? null };
 }
 
