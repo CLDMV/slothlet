@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-28T10:36:48+00:00 (1798454208)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -115,7 +115,9 @@ let trustedRootOwn,
 	holdsAssignedData,
 	isDataMemberNode,
 	isBuiltinFunctionMember,
-	ADOPTED_ACCESSORS,
+	ownHalf,
+	runHeldHalf,
+	isCheckedHalf,
 	PINNED_CODE_MEMBERS,
 	checkedStandIn,
 	behindPinnedCode,
@@ -3350,7 +3352,9 @@ export function RulesLayer(Base) {
 					isSharedValue = methods.is.sharedValue;
 					isSlothletValue = methods.is.slothletValue;
 					isTerminalData = methods.is.terminalData;
-					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
+					ownHalf = methods.nodes.ownHalf;
+					runHeldHalf = methods.materialize.runHeldHalf;
+					isCheckedHalf = methods.materialize.isCheckedHalf;
 					makerOf = methods.nodes.makerOf;
 					nodeAtPath = methods.node.atPath;
 					nodeInCycle = methods.node.inCycle;
@@ -3576,8 +3580,12 @@ export function RulesLayer(Base) {
 						}
 						const descriptor = Reflect.getOwnPropertyDescriptor(holder, prop);
 						if (descriptor) {
+							// The accessor is the node's own only where each half that exists is the node's own: a mixed one — a
+							// copied half beside a fresh one — has a half that is not the node's, and each half then decides how it
+							// runs where the read or write runs it: a checking half as whoever runs it, the node's own as the
+							// node's module (#1470).
 							const adopted =
-								WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.get) || WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.set);
+								(descriptor.get === undefined || ownHalf(descriptor.get)) && (descriptor.set === undefined || ownHalf(descriptor.set));
 							return !adopted && (typeof descriptor.get === "function" || typeof descriptor.set === "function")
 								? { descriptor, receiver }
 								: null;
@@ -3632,15 +3640,22 @@ export function RulesLayer(Base) {
 				// A member the module's own Proxy answers is read through it (#1394). A Proxy further down the
 				// value's chain — one the module put on a class instance's prototype (#1445) — is not the node's
 				// own route: the read answers from the impl, walking the chain as plain JavaScript does.
-				if (accessor?.proxy)
+				if (accessor?.proxy) {
+					// A checking half of another node or member that the Proxy holds as the member's getter is decided for
+					// whoever touches the Proxy (#1470): it runs bare, so its own check sees the reader the read was made
+					// by, while every other touch of the Proxy still runs as a call of the node (#597).
+					const described = Reflect.getOwnPropertyDescriptor(accessor.underlying ?? impl, prop);
+					if (described && typeof described.get === "function" && isCheckedHalf(described.get))
+						return runHeldHalf(wrapper, prop, described.get, outer ?? accessor.underlying ?? impl, [], false);
 					return moduleProxyRoute(impl, prop) !== null
 						? wrapper.___runAccessor(() => (accessor.underlying ?? impl)[prop], undefined, [], true)
 						: wrapper.___runAccessor(() => impl[prop], undefined, [], true);
+				}
 				if (accessor)
 					return typeof accessor.descriptor.get === "function"
 						? // What the getter answers is the member the node holds, as a data member is: handed out as the member
-							// read hands one out, never attributed to the node as a call's result is.
-							wrapper.___runAccessor(accessor.descriptor.get, outer ?? accessor.receiver, [], false)
+							// read hands one out, never attributed to the node as a call's result is (see runHeldHalf, #1470).
+							runHeldHalf(wrapper, prop, accessor.descriptor.get, outer ?? accessor.receiver, [], false)
 						: undefined;
 				// A run's view of the object the node holds (a node of a run's own tree) is the framework's, not the module's:
 				// the receiver rides through it as through the object itself.
@@ -3677,7 +3692,7 @@ export function RulesLayer(Base) {
 				}
 				if (!accessor) return Reflect.set(impl, prop, value);
 				if (typeof accessor.descriptor.set !== "function") return false;
-				wrapper.___runAccessor(accessor.descriptor.set, accessor.receiver, [value]);
+				runHeldHalf(wrapper, prop, accessor.descriptor.set, accessor.receiver, [value]);
 				return true;
 			}
 
