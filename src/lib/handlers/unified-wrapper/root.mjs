@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
+ *	@Last modified time: 2026-12-27T23:55:55-08:00 (1798444555)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -77,6 +77,7 @@ let trustedRootOwn,
 	FRAMEWORK_WRITES,
 	ROOT_PROXIES,
 	isUnchangingDefinition,
+	memberUnchanged,
 	HOST_READER,
 	SEALED_SHELL_READER,
 	unwrapSelfView,
@@ -122,6 +123,8 @@ let trustedRootOwn,
 	inspectStable,
 	inspectForm,
 	UnifiedWrapper,
+	isClassInstance,
+	behindLayers,
 	resolveWrapper,
 	behindGivenView,
 	registerInspectHook,
@@ -828,13 +831,15 @@ function rootTakesKey(target, prop) {
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The member's key.
  * @param {*} value - The value assigned.
+ * @param {object|null} [writer=null] - The module the change is made as (see `rootChangeWriter`): the node carries its
+ *   identity, so what runs of the value runs as that module (#2281). Null for the host's own.
  * @returns {object|null} The node's proxy, or `null`.
  * @private
  *
  * @example
  * api.ownNothing = { a: 1 }; // the root holds a node at `ownNothing`; a module reads `self.ownNothing.a` under its rules
  */
-function rootMemberNode(slothlet, prop, value) {
+function rootMemberNode(slothlet, prop, value, writer = null) {
 	if (typeof prop !== "string" || SetMethods.has(SELF_FRAMEWORK_ROOTS, prop) || isFrameworkReservedKey(prop)) return null;
 	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return null;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
@@ -843,11 +848,18 @@ function rootMemberNode(slothlet, prop, value) {
 	if (!(util.types.isProxy(value) && resolveWrapper(value) !== null)) {
 		if (util.types.isProxy(value) || resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value)) return null;
 	}
+	// A class instance answers as the host's own does: its methods take no module of the placer, so what runs of them
+	// runs as the host would run it (#2281). A function, a plain object or a Proxy carries the placer's identity.
+	// Storing a value runs no code of it: slothlet's own layers come off by its own records, and a Proxy is asked
+	// nothing.
+	const held = writer === null ? null : behindLayers(value);
+	const carried = writer !== null && !util.types.isProxy(held) && isClassInstance(held) ? null : writer;
 	const node = new UnifiedWrapper(slothlet, {
 		mode: slothlet.config?.mode ?? "eager",
 		apiPath: prop,
-		moduleID: null,
-		isCallable: typeof value === "function"
+		moduleID: carried?.____slothletInternal?.moduleID ?? null,
+		isCallable: typeof value === "function",
+		sourceFolder: carried?.____slothletInternal?.sourceFolder ?? null
 	});
 	// What the host assigns to the root is data, as an object assigned on any node is (#826).
 	node.____slothletInternal.assignedData = true;
@@ -1256,6 +1268,11 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		return placed;
 	}
 	if (!rootTakesKey(target, prop)) return false;
+	// Who the change is made as, read before the node is built, for the node and for the owner record below.
+	const own = isOwnRootWrite(slothlet);
+	const named = typeof prop === "string" && !SetMethods.has(SELF_FRAMEWORK_ROOTS, prop);
+	const writerRead = named && !own;
+	const caller = writerRead ? rootChangeWriter(slothlet) : null;
 	// 4. The node an object or function is held as, built once. A definition that fixes the value (read-only and
 	// non-configurable) is not wrapped: the language requires the root to hand that value out as defined. A fixed
 	// accessor is refused above while the permission system is on (#1793).
@@ -1266,7 +1283,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		// path (`api.held = api.m.def`) is held as a node fronting it (#1394).
 		const arriving = resolveWrapper(value);
 		const ownNode = arriving !== null && typeof prop === "string" && arriving.____slothletInternal.apiPath === prop;
-		stored = ownNode ? value : (rootMemberNode(slothlet, prop, value) ?? value);
+		stored = ownNode ? value : (rootMemberNode(slothlet, prop, value, caller) ?? value);
 	} else if ("value" in descriptor) {
 		// A fixed member takes no definition that would change it, as on a plain object: answered before the rule below,
 		// which judges only a definition the member could take (#1737).
@@ -1284,16 +1301,14 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		// it is. A node's proxy of another path is held as a node fronting it (#1394).
 		const arriving = resolveWrapper(value);
 		const own = arriving !== null && typeof prop === "string" && arriving.____slothletInternal.apiPath === prop;
-		const node = (configurable || writable) && !own ? rootMemberNode(slothlet, prop, value) : null;
+		const node = (configurable || writable) && !own ? rootMemberNode(slothlet, prop, value, caller) : null;
 		if (node !== null) descriptor = { __proto__: null, ...descriptor, value: node };
 		stored = descriptor.value;
 	}
 	// 5. A full-isolation run's `self` keeps what it changes on the root in its own record (see runWrite).
 	const runSink = takeRunWrite(slothlet.boundApi, prop);
 	if (runSink !== null) return runSink(op === "set" ? { op: "set", value: stored } : { op: "define", descriptor });
-	const own = isOwnRootWrite(slothlet);
 	const apiManager = slothlet.handlers.apiManager;
-	const named = typeof prop === "string" && !SetMethods.has(SELF_FRAMEWORK_ROOTS, prop);
 	// Taken here, so a write a setter or a listener makes at the same member while this one runs is not named its writer.
 	const ownedWrite = named ? apiManager.takeOwnedWrite(prop) : null;
 	// Whether the change is announced (#1717), decided before it is made: a member's own descriptor before the change says
@@ -1306,15 +1321,18 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	const heard = named && (!own || ownedWrite !== null) && heardRootChange(slothlet);
 	// What the member holds before the change, for the reload record: reading a descriptor runs no getter.
 	const prior = Reflect.getOwnPropertyDescriptor(api, prop);
+	// A writable member written the value it holds keeps what stands there, by the host or by module code: nothing is
+	// stored and no reload has a write to keep, so the file's new value wins (#2536).
+	const rewritten =
+		op === "set" && prior !== undefined && prior.writable === true && memberUnchanged(prior, { __proto__: null, value }, true);
 	const before = heard ? Reflect.getOwnPropertyDescriptor(api, prop) : null;
 	// A definition that creates the member is announced whatever it describes: a generic one ({ enumerable: true }) places
 	// the member holding undefined, as on a plain object.
-	// A value written over itself (the same node, or a primitive the same by Object.is), by the host or by module code,
-	// changes nothing, as on a plain object: nothing is announced. An accessor member is never called for this.
-	const unchanged = op === "set" && before !== null && before !== undefined && "value" in before && sameHeld(before.value, stored);
+	// A value written over itself (`rewritten`), by the host or by module code, changes nothing, as on a plain object:
+	// nothing is announced. An accessor member is never called for this.
 	const announce =
 		heard &&
-		!unchanged &&
+		!rewritten &&
 		(op === "set"
 			? before === undefined || "value" in before
 			: before === undefined || "value" in descriptor || "get" in descriptor || "set" in descriptor);
@@ -1326,8 +1344,6 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// through. A member the host creates is the root module's, as the members the root module loads are (see
 	// ApiManager#hostWriteOwnerOf). Whether the change creates the member is read before it is made (the owner rule
 	// reads the member's absence); the record is made once the change stands.
-	const writerRead = named && !own;
-	const caller = writerRead ? rootChangeWriter(slothlet) : null;
 	let placed = null;
 	if (writerRead && caller !== null && op === "define") placed = apiManager.writeOwnerOf([prop], caller);
 	else if (writerRead && caller === null && slothlet.____buildDepth === 0 && ownedWrite === null)
@@ -1337,7 +1353,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// Both are written before anything records the change.
 	let held;
 	if (op === "set") {
-		if (!Reflect.set(api, prop, stored)) return false;
+		if (!rewritten && !Reflect.set(api, prop, stored)) return false;
 		// The api holds the key as its own once the write stands, as on a plain object. A set an inherited setter
 		// answers (a `__proto__` set on any object, a member's own setter on a prototype) changes what the setter
 		// changes and places no member the api holds, so it notes nothing and announces nothing (#1717).
@@ -1375,8 +1391,8 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// A write that left no member the api holds (a `__proto__` set, answered by the inherited setter) notes no record:
 	// there is no member for a reload to keep or a later write to replace (#1717).
 	if (held !== undefined) {
-		const attributesOnly = prior !== undefined && "value" in prior && "value" in held && sameHeld(prior.value, held.value);
-		noteRootWrite(slothlet, api, prop, true, attributesOnly);
+		const attributesOnly = prior !== undefined && "value" in prior && "value" in held && memberUnchanged(prior, held, op === "set");
+		if (!rewritten) noteRootWrite(slothlet, api, prop, true, attributesOnly);
 	}
 	// 9. The event, once the change stands: a member written at runtime is announced as one placed by a load is (#1717). A
 	// definition is reported by what the member holds after it: its value, or an accessor's getter (its setter when it has
@@ -1391,20 +1407,6 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		emitRootMember(slothlet, before === undefined ? "impl:created" : "impl:changed", prop, impl, writerModule);
 	}
 	return true;
-}
-
-/**
- * Whether a value written at a root member is the one it holds already: the same value, or the same node.
- * @param {*} held - What the member holds.
- * @param {*} stored - What the write stores.
- * @returns {boolean} Whether they are the same.
- * @private
- */
-function sameHeld(held, stored) {
-	if (Objects.is(held, stored)) return true;
-	if (held === null || stored === null || (typeof held !== "object" && typeof held !== "function")) return false;
-	const node = resolveWrapper(held);
-	return node !== null && node === resolveWrapper(stored);
 }
 
 /**
@@ -2265,10 +2267,12 @@ export function RootLayer(Base) {
 					isCodeMemberWithheld = methods.is.codeMemberWithheld;
 					isHeldPrimitive = methods.is.heldPrimitive;
 					isHostRead = methods.is.hostRead;
+					isClassInstance = methods.is.classInstance;
 					isReadRedacted = methods.is.readRedacted;
 					isRootFunctionAnswer = methods.is.rootFunctionAnswer;
 					isTerminalData = methods.is.terminalData;
 					isUnchangingDefinition = methods.is.unchangingDefinition;
+					memberUnchanged = methods.traps.memberUnchanged;
 					makerInstanceID = methods.nodes.makerInstanceID;
 					prototypeForReader = methods.prototype.forReader;
 					enforcePermission = methods.rules.enforcePermission;
@@ -2300,6 +2304,7 @@ export function RootLayer(Base) {
 					rootViewWriter = methods.self.rootViewWriter;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					unwrapStoredView = methods.views.unwrapStoredView;
+					behindLayers = methods.views.behindLayers;
 					SELF_FRAMEWORK_ROOTS = methods.views.SELF_FRAMEWORK_ROOTS;
 					givenAsIs = methods.given.asIs;
 					givenMember = methods.given.member;
