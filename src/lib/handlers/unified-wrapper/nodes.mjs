@@ -1810,7 +1810,19 @@ function objectNodeInCycle(wrapper, member, walkUp) {
 	// instance (#2072): the array a node fronts is never copied, so a member of it that is the array itself is the
 	// node — a new node below would open another level on every read, and no read, print or copy of the array would
 	// finish.
-	if (owner === undefined && member !== null && typeof member === "object") {
+	// A module-object record a reload left behind can hold the object's slot at a path that is neither the
+	// member's own nor above it — the ring of #2005 leaves the slot with the other mount's node — and the record
+	// then hides the cycle record's answer, which the nodes of the walk filled as each was built (a node records
+	// itself before its subtree is walked, while its module-object record is written only once the walk under it
+	// is done). The check asks the cycle record whenever the slot does not answer, so a rebuild answers the
+	// member with the node its own walk placed above it, as the add's walk does.
+	let ownerAt = owner === undefined ? null : String(owner.____slothletInternal.apiPath ?? "");
+	const ownerAnswers =
+		owner !== undefined &&
+		owner.____slothlet === wrapper.____slothlet &&
+		!owner.____slothletInternal.invalid &&
+		(ownerAt === path || (ownerAt !== "" && ownerAt !== null && StringMethods.startsWith(path, `${ownerAt}.`)));
+	if (!ownerAnswers && member !== null && typeof member === "object") {
 		const internal = wrapper.____slothletInternal;
 		if ((isClassInstance(member) || Arrays.isArray(member)) && (member === internal.impl || member === layerUnderlying(internal.impl)))
 			return wrapper;
@@ -1829,7 +1841,7 @@ function objectNodeInCycle(wrapper, member, walkUp) {
 				if (holder.____slothlet !== wrapper.____slothlet || holder.____slothletInternal.invalid) continue;
 				const at = String(holder.____slothletInternal.apiPath ?? "");
 				if (at === path) return wrapper;
-				if (at !== "" && StringMethods.startsWith(path, `${at}.`) && at.length > atLength) {
+				if (at !== "" && StringMethods.startsWith(path, `${at}.`) && at.length >= atLength) {
 					owner = holder;
 					atLength = at.length;
 				}
