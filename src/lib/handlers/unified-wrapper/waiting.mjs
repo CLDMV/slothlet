@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:52:46-08:00 (1798411966)
+ *	@Last modified time: 2026-12-27T16:08:02-08:00 (1798416482)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -244,26 +244,6 @@ function flushDeferredChanges(deferred) {
  */
 function standInPath(wrapper, chain) {
 	return ArrayMethods.join(filterList(concatLists([wrapper.____slothletInternal.apiPath], mapList(chain, String)), Boolean), ".");
-}
-
-/**
- * Whether the member a queued delete names holds a value written over it by the time the delete is made: the last change
- * queued for it writes or defines it, or a write has already landed on the node.
- * @param {object} wrapper - The wrapper the delete is queued on.
- * @param {{chain: Array<string|symbol>, prop: string|symbol}} change - The delete.
- * @returns {boolean} Whether it takes a written value off.
- * @private
- */
-function writtenOver(wrapper, change) {
-	const pending = wrapper.____slothletInternal.pendingChanges ?? [];
-	for (let index = pending.length - 1; index >= 0; index--) {
-		const earlier = pending[index];
-		if (earlier.prop !== change.prop || earlier.chain.length !== change.chain.length) continue;
-		if (ArrayMethods.some(earlier.chain, (key, at) => key !== change.chain[at])) continue;
-		return earlier.op === "set" || earlier.op === "defineProperty";
-	}
-	const assigned = wrapper.____slothletInternal.userAssignedKeys;
-	return change.chain.length === 0 && assigned != null && SetMethods.has(assigned, change.prop);
 }
 
 /**
@@ -2839,16 +2819,15 @@ export function WaitingLayer(Base) {
 				const captured = wrapper.___captureChange(change);
 				// A delete by code is accepted here and made when the node loads: what it takes goes with it, so the nodes under
 				// that path are removed while it waits, as after a delete made at once.
-				// A delete behind a write of the same member takes the written value off, not what the module put there.
-				if (
-					captured.op === "deleteProperty" &&
-					captured.taken === undefined &&
-					deletedByCode(wrapper, captured.prop) &&
-					!writtenOver(wrapper, captured)
-				)
-					captured.taken = wrapper.____slothlet.handlers.apiManager.queuedTaking(
-						standInPath(wrapper, concatLists(captured.chain, [captured.prop]))
-					);
+				// What it takes is answered once, from what was queued before it: null when it takes nothing of the module's, so a
+				// change moving down to another queue is not asked again.
+				if (captured.op === "deleteProperty" && captured.taken === undefined && deletedByCode(wrapper, captured.prop)) {
+					const { apiManager } = wrapper.____slothlet.handlers;
+					const path = concatLists(captured.chain, [captured.prop]);
+					captured.taken = apiManager.takesModulesMember(wrapper, path, null, wrapper.____slothletInternal.pendingChanges)
+						? apiManager.queuedTaking(standInPath(wrapper, path))
+						: null;
+				}
 				// A replayed change that moves down to a node further down keeps the nodes it was queued on before.
 				if (replayHolders) captured.holders = replayHolders;
 				// A change made while calls through stand-ins of unloaded nodes are still waiting applies once they have
