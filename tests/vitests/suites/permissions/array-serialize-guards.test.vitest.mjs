@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T12:00:13-08:00 (1798142413)
+ *	@Last modified time: 2026-12-24T13:09:42-08:00 (1798146582)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -128,25 +128,50 @@ describe.each(matrix)(
 			// The module the rule names reads the first from the get and the refused second as null.
 			expect(await api.looker.json("masks.maskTwo")).toBe('["***",null]');
 		});
-
-		it("serializes the whole of a long array and all of an empty one, for the host and for a module", async () => {
-			const masks = await twin("long");
-			api = await build();
-			// Plain JavaScript answers every element, with no limit and no copy.
-			expect(elementsOf(jsonOf(masks.big))).toHaveLength(70000);
-			expect(jsonOf(masks.hollow)).toBe("[]");
-			// The host reads through the node: every element, and none of an empty array.
-			const hostBig = elementsOf(answer(() => JSON.stringify(api.masks.big)));
-			expect(hostBig).toHaveLength(70000);
-			expect(hostBig[0]).toBe(0);
-			expect(hostBig[69999]).toBe(69999);
-			expect(answer(() => JSON.stringify(api.masks.hollow))).toBe("[]");
-			// The module reads the same through the view: every element, and none of an empty array.
-			const madeBig = elementsOf(await api.looker.json("masks.big"));
-			expect(madeBig).toHaveLength(70000);
-			expect(madeBig[0]).toBe(0);
-			expect(madeBig[69999]).toBe(69999);
-			expect(await api.looker.json("masks.hollow")).toBe("[]");
-		});
 	}
 );
+
+// The long array's guard does not vary by mode, runtime or attribution: no limit and no copy is one property of the
+// scan, and it is asked on one config so the whole run does not carry it eight times over.
+describe("serializing an array the api holds through the module's own Proxy > one config", () => {
+	let api;
+
+	afterEach(async () => {
+		await api?.shutdown?.();
+		api = null;
+	});
+
+	const build = async () => {
+		api = await slothlet({
+			base: join(FIXTURE, "host"),
+			mode: "eager",
+			runtime: "async",
+			silent: true,
+			permissions: { policy: "allow", caller: { attribution: "precise" }, rules: [] }
+		});
+		for (const name of ["masks", "looker"]) await api.slothlet.api.add(name, join(FIXTURE, name), { id: name });
+		for (const name of ["masks", "looker"]) await api[name];
+		for (const name of ["big", "hollow"]) await api.masks[name];
+		return api;
+	};
+
+	it("serializes the whole of a long array and all of an empty one, for the host and for a module", async () => {
+		const masks = await twin("long");
+		api = await build();
+		// Plain JavaScript answers every element, with no limit and no copy.
+		expect(elementsOf(jsonOf(masks.big))).toHaveLength(70000);
+		expect(jsonOf(masks.hollow)).toBe("[]");
+		// The host reads through the node: every element, and none of an empty array.
+		const hostBig = elementsOf(answer(() => JSON.stringify(api.masks.big)));
+		expect(hostBig).toHaveLength(70000);
+		expect(hostBig[0]).toBe(0);
+		expect(hostBig[69999]).toBe(69999);
+		expect(answer(() => JSON.stringify(api.masks.hollow))).toBe("[]");
+		// The module reads the same through the view: every element, and none of an empty array.
+		const madeBig = elementsOf(await api.looker.json("masks.big"));
+		expect(madeBig).toHaveLength(70000);
+		expect(madeBig[0]).toBe(0);
+		expect(madeBig[69999]).toBe(69999);
+		expect(await api.looker.json("masks.hollow")).toBe("[]");
+	});
+});
