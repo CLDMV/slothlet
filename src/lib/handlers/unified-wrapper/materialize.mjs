@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:13:48-08:00 (1798251228)
+ *	@Last modified time: 2026-12-27T18:57:55-08:00 (1798426675)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -460,6 +460,20 @@ function discardLazyTree(top) {
  */
 function keepsItsObject(value, raw = value) {
 	return !Reflect.isExtensible(value) || (raw !== value && !Reflect.isExtensible(raw));
+}
+
+/**
+ * Whether a value can stand in the set of values an adopt walk is beneath: an object or a function. A primitive,
+ * `null` and `undefined` close no cycle, and a WeakSet takes none of them.
+ * @param {*} value - The value met in the walk.
+ * @returns {boolean} True when the walk records it.
+ * @private
+ *
+ * @example
+ * canStandInVisited(null); // false
+ */
+function canStandInVisited(value) {
+	return value !== null && (typeof value === "object" || typeof value === "function");
 }
 
 /** What a member is, for a reload to tell whether the node there can take the fresh value: a node's shape is fixed. @private */
@@ -3360,105 +3374,138 @@ export function MaterializeLayer(Base) {
 						// Reuse existing wrapper - update its implementation to maintain live binding
 						// CRITICAL: If value is one of our wrapper proxies, extract its raw ____impl instead
 						// of passing the proxy to ___setImpl - doing so causes infinite recursion in getTrap.
-						if (resolveWrapper(value) !== null) {
-							// Extract the raw impl from the new wrapper proxy or raw wrapper instance.
-							const newWrapper = resolveWrapper(value);
-							// Unreachable null arm: the outer guard already resolved `value` to a wrapper. Kept as a guard.
-							let rawImpl = newWrapper ? newWrapper.____slothletInternal.impl : /* v8 ignore next */ null;
+						// The descent's cycle guard, as the construction below keeps it (#330): a value already an
+						// ancestor of this walk meets the node it was placed at here, through the member it stands at
+						// — re-adopting that node walks its subtree again, forever on a ring (#2009, where the
+						// module-object records the cycle check above reads hold the object's slot at the other
+						// mount's path, so no cycle is answered there). The child kept stands as the tree holds it,
+						// as the cycle answer above defines it. The set rides onto the reused node and the value is
+						// marked for the descent, as the construction marks it, so a cycle spanning the reuse is
+						// detected too, and unmarked after.
+						const trackCycle = canStandInVisited(value);
+						if (trackCycle && WeakSetMethods.has(adoptVisited, value)) {
+							if (this[key] !== existingChild)
+								Objects.defineProperty(this, key, {
+									__proto__: null,
+									value: existingChild,
+									writable: false,
+									enumerable: descriptor.enumerable,
+									configurable: true
+								});
+							continue;
+						}
+						if (trackCycle) WeakSetMethods.add(adoptVisited, value);
+						resolveWrapper(existingChild).____slothletInternal.adoptVisited = adoptVisited;
+						try {
+							if (resolveWrapper(value) !== null) {
+								// Extract the raw impl from the new wrapper proxy or raw wrapper instance.
+								const newWrapper = resolveWrapper(value);
+								// Unreachable null arm: the outer guard already resolved `value` to a wrapper. Kept as a guard.
+								let rawImpl = newWrapper ? newWrapper.____slothletInternal.impl : /* v8 ignore next */ null;
 
-							// CRITICAL: ____impl may be depleted - ___adoptImplChildren moves children from
-							// ____impl onto the wrapper as own properties and deletes them from ____impl.
-							// When ____impl is an empty object but the wrapper has own enumerable keys,
-							// use _extractFullImpl to reconstruct the complete impl from the wrapper tree.
-							if (
-								rawImpl &&
-								typeof rawImpl === "object" &&
-								!Arrays.isArray(rawImpl) &&
-								typeof rawImpl !== "function" &&
-								filterList(Objects.keys(rawImpl), (k) => !isFrameworkReservedKey(k)).length === 0
-							) {
-								const wrapperOwnKeys = filterList(Objects.keys(newWrapper), (k) => !isFrameworkReservedKey(k));
-								// A node over an empty object has no own keys either, and its impl is used as it is. The suite reuses no
-								// child over such a node.
-								/* v8 ignore else */
-								if (wrapperOwnKeys.length > 0) {
-									rawImpl = UnifiedWrapper._extractFullImpl(newWrapper);
+								// CRITICAL: ____impl may be depleted - ___adoptImplChildren moves children from
+								// ____impl onto the wrapper as own properties and deletes them from ____impl.
+								// When ____impl is an empty object but the wrapper has own enumerable keys,
+								// use _extractFullImpl to reconstruct the complete impl from the wrapper tree.
+								if (
+									rawImpl &&
+									typeof rawImpl === "object" &&
+									!Arrays.isArray(rawImpl) &&
+									typeof rawImpl !== "function" &&
+									filterList(Objects.keys(rawImpl), (k) => !isFrameworkReservedKey(k)).length === 0
+								) {
+									const wrapperOwnKeys = filterList(Objects.keys(newWrapper), (k) => !isFrameworkReservedKey(k));
+									// A node over an empty object has no own keys either, and its impl is used as it is. The suite reuses no
+									// child over such a node.
+									/* v8 ignore else */
+									if (wrapperOwnKeys.length > 0) {
+										rawImpl = UnifiedWrapper._extractFullImpl(newWrapper);
+									}
 								}
-							}
 
-							if (rawImpl !== null && rawImpl !== undefined) {
-								// Same stale-signature fix as the sibling call below: pass the child's real owner
-								// (the parent's moduleID) and force child reuse, not `this.____slothlet` (which the
-								// guard coerced to "[object Object]", registering a garbage ownership entry on the
-								// namespace children of every reloaded module).
+								if (rawImpl !== null && rawImpl !== undefined) {
+									// Same stale-signature fix as the sibling call below: pass the child's real owner
+									// (the parent's moduleID) and force child reuse, not `this.____slothlet` (which the
+									// guard coerced to "[object Object]", registering a garbage ownership entry on the
+									// namespace children of every reloaded module).
+									resolveWrapper(existingChild).___setImpl(
+										rawImpl,
+										this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
+										true,
+										this.____slothletInternal.adoptOwner != null,
+										reload
+									);
+									// The reused node fronts the module's object the new node did (#746), registered as such (#1041):
+									// what ___setImpl registered it under was the extracted impl's object, which a reconstructed impl
+									// need not be, and a record under an object the node does not front is one the node's later
+									// release cannot reach.
+									const reusedChild = resolveWrapper(existingChild);
+									releaseModuleObjectNodes(reusedChild);
+									reusedChild.____slothletInternal.moduleObject = newWrapper.____slothletInternal.moduleObject ?? null;
+									if (reusedChild.____slothletInternal.moduleObject !== null)
+										registerModuleObject(reusedChild, reusedChild.____slothletInternal.moduleObject);
+								} else if (newWrapper && newWrapper.____slothletInternal.materializeFunc) {
+									// Lazy wrapper not yet materialized - fully reset existing child to lazy
+									// state using ___resetLazy for proper cleanup (clears stale ____impl,
+									// children, caches, and inFlight flag before swapping materializeFunc).
+									const existingChildWrapper = resolveWrapper(existingChild);
+									// Unreachable else: this branch runs only once `existingChild` resolved to a wrapper. Kept as a guard.
+									/* v8 ignore else */
+									if (existingChildWrapper) {
+										existingChildWrapper.___resetLazy(
+											newWrapper.____slothletInternal.materializeFunc,
+											newWrapper.____slothletInternal.memberNames,
+											newWrapper.____slothletInternal.entryFolders,
+											newWrapper.____slothletInternal.soleEntry,
+											newWrapper.____slothletInternal.selfFile
+										);
+									}
+								}
+								// The existing child is kept and the new wrapper is dropped: an unloaded new wrapper must stop
+								// counting toward the materialization total, or remaining never reaches 0 (#588).
+								newWrapper.___trackLazyLoad("discard");
+								// The rebuild's wrapper is off the tree from here on — the node it was built for keeps its
+								// place — so its file-index references go now (#1236). It never stood at its path, so this
+								// waits for no permission state: nothing the keep-gone rule answers (a removed node's code,
+								// #726) is lost, and the index stops carrying one duplicate of the live node per reload.
+								dropLeafFileRefsSubtree(newWrapper);
+								wrapped = existingChild;
+							} else {
+								// ___setImpl's signature is (newImpl, moduleID, forceReuseChildren) — this call was
+								// written against an older shape and passed `this.____slothlet` (the instance) as the
+								// moduleID, whose String() coercion in the guard below became "[object Object]" and
+								// registered a garbage ownership entry on every reload. Pass the child's real owner
+								// (the parent's moduleID) and force child reuse — reference preservation is the intent
+								// here (adopting existing children during a reload), matching the doc's guidance.
 								resolveWrapper(existingChild).___setImpl(
-									rawImpl,
+									value,
 									this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
 									true,
 									this.____slothletInternal.adoptOwner != null,
 									reload
 								);
-								// The reused node fronts the module's object the new node did (#746), registered as such (#1041):
-								// what ___setImpl registered it under was the extracted impl's object, which a reconstructed impl
-								// need not be, and a record under an object the node does not front is one the node's later
-								// release cannot reach.
-								const reusedChild = resolveWrapper(existingChild);
-								releaseModuleObjectNodes(reusedChild);
-								reusedChild.____slothletInternal.moduleObject = newWrapper.____slothletInternal.moduleObject ?? null;
-								if (reusedChild.____slothletInternal.moduleObject !== null)
-									registerModuleObject(reusedChild, reusedChild.____slothletInternal.moduleObject);
-							} else if (newWrapper && newWrapper.____slothletInternal.materializeFunc) {
-								// Lazy wrapper not yet materialized - fully reset existing child to lazy
-								// state using ___resetLazy for proper cleanup (clears stale ____impl,
-								// children, caches, and inFlight flag before swapping materializeFunc).
-								const existingChildWrapper = resolveWrapper(existingChild);
-								// Unreachable else: this branch runs only once `existingChild` resolved to a wrapper. Kept as a guard.
-								/* v8 ignore else */
-								if (existingChildWrapper) {
-									existingChildWrapper.___resetLazy(
-										newWrapper.____slothletInternal.materializeFunc,
-										newWrapper.____slothletInternal.memberNames,
-										newWrapper.____slothletInternal.entryFolders,
-										newWrapper.____slothletInternal.soleEntry,
-										newWrapper.____slothletInternal.selfFile
-									);
-								}
+								// The reused node fronts the module's object its new value is, or was copied from (#746).
+								resolveWrapper(existingChild).____slothletInternal.moduleObject = moduleObjectFor(
+									resolveWrapper(existingChild),
+									value,
+									true
+								);
+								wrapped = existingChild;
 							}
-							// The existing child is kept and the new wrapper is dropped: an unloaded new wrapper must stop
-							// counting toward the materialization total, or remaining never reaches 0 (#588).
-							newWrapper.___trackLazyLoad("discard");
-							// The rebuild's wrapper is off the tree from here on — the node it was built for keeps its
-							// place — so its file-index references go now (#1236). It never stood at its path, so this
-							// waits for no permission state: nothing the keep-gone rule answers (a removed node's code,
-							// #726) is lost, and the index stops carrying one duplicate of the live node per reload.
-							dropLeafFileRefsSubtree(newWrapper);
-							wrapped = existingChild;
-						} else {
-							// ___setImpl's signature is (newImpl, moduleID, forceReuseChildren) — this call was
-							// written against an older shape and passed `this.____slothlet` (the instance) as the
-							// moduleID, whose String() coercion in the guard below became "[object Object]" and
-							// registered a garbage ownership entry on every reload. Pass the child's real owner
-							// (the parent's moduleID) and force child reuse — reference preservation is the intent
-							// here (adopting existing children during a reload), matching the doc's guidance.
-							resolveWrapper(existingChild).___setImpl(
-								value,
-								this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
-								true,
-								this.____slothletInternal.adoptOwner != null,
-								reload
-							);
-							// The reused node fronts the module's object its new value is, or was copied from (#746).
-							resolveWrapper(existingChild).____slothletInternal.moduleObject = moduleObjectFor(resolveWrapper(existingChild), value, true);
-							wrapped = existingChild;
-						}
-						// A symbol key has no text for the log line. No test reuses a child under a symbol key.
-						/* v8 ignore else */
-						if (typeof key !== "symbol") {
-							this.____slothlet.debug("wrapper", {
-								key: "DEBUG_MODE_ADOPT_REUSE_CHILD_WRAPPER",
-								apiPath: this.____slothletInternal.apiPath,
-								propKey: key
-							});
+							// A symbol key has no text for the log line. No test reuses a child under a symbol key.
+							/* v8 ignore else */
+							if (typeof key !== "symbol") {
+								this.____slothlet.debug("wrapper", {
+									key: "DEBUG_MODE_ADOPT_REUSE_CHILD_WRAPPER",
+									apiPath: this.____slothletInternal.apiPath,
+									propKey: key
+								});
+							}
+						} finally {
+							// The adopted read takes the set off the node first thing; clearing it here too keeps a
+							// throw before the adoption from leaving a stale set for a later one to consume.
+							resolveWrapper(existingChild).____slothletInternal.adoptVisited = null;
+							if (trackCycle) WeakSetMethods.delete(adoptVisited, value);
 						}
 					} else {
 						// No existing wrapper - create new one. Thread THIS wrapper's own deferChildAdopt
@@ -3926,7 +3973,7 @@ export function MaterializeLayer(Base) {
 				// bailed, only a genuine cycle is. The guard set is allocated lazily and only when a value is
 				// actually descended into, so the getTrap caller (which omits `visited`) pays nothing for
 				// primitives / opaque values (#330).
-				const trackCycle = typeof value === "object" || typeof value === "function";
+				const trackCycle = canStandInVisited(value);
 				if (trackCycle) {
 					visited ??= new WeakSet();
 					if (WeakSetMethods.has(visited, value)) {
