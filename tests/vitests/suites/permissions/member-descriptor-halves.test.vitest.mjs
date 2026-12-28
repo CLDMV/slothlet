@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T06:36:24+00:00 (1798439784)
+ *	@Last modified time: 2026-12-28T09:06:30+00:00 (1798447590)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -54,6 +54,9 @@ const denyRules = [
 /** The extra rules that refuse a holder module the accessor it holds a copy of. @param {...string} names - The holder modules. @returns {Array<object>} The rules. */
 const denyHolder = (...names) => names.map((name) => ({ caller: `${name}.**`, target: "shop.total", effect: "deny" }));
 
+/** The rules a row that needs no fixture deny takes instead: every module's writes are allowed, nothing is refused. @type {Array<object>} */
+const noDenyRules = [{ caller: "*.**", target: "**:write", effect: "allow" }];
+
 /** The raw object a fixture module held under its global symbol, so a probe reads what the module's own holds. @param {string} name - The module's symbol name. @returns {*} The raw value. */
 const rawOf = (name) => globalThis[Symbol.for(`t2482.${name}`)];
 
@@ -81,6 +84,12 @@ describe.each(getMatrixConfigs({}))(
 		};
 		/** Read a member as the host. @param {string} path - The dot path. @param {string} key - The member. @returns {string} What the read answered. */
 		const rd = (path, key) => tried(() => at(path)[key]);
+		/** Write a member as the host. @param {string} path - The dot path. @param {string} key - The member. @param {*} value - The value. @returns {string} What the write answered. */
+		const wr = (path, key, value) =>
+			tried(() => {
+				at(path)[key] = value;
+				return "ran";
+			});
 		/** Describe a member as the host and run the getter it holds. @param {string} path - The dot path. @param {string} key - The member. @returns {string} What the description's getter answered. */
 		const dg = (path, key) =>
 			tried(() => {
@@ -99,14 +108,14 @@ describe.each(getMatrixConfigs({}))(
 				await api.other.call("dg", path, key),
 				await api.user.call("dg", path, key)
 			].join(" ");
-		/** Build the instance with the base rules and the given extra ones. @param {Array<object>} [extra] - The extra rules. @param {string} [pm] - The permission mode. @returns {Promise<object>} The instance. */
-		const build = async (extra = [], pm = "on") => {
+		/** Build the instance with the base rules and the given extra ones. @param {Array<object>} [extra] - The extra rules. @param {string} [pm] - The permission mode. @param {Array<object>} [base] - The rules that stand for the fixture's own denies, when a row needs them left out. @returns {Promise<object>} The instance. */
+		const build = async (extra = [], pm = "on", base = denyRules) => {
 			api = await slothlet({
 				base: BASE,
 				mode,
 				runtime,
 				silent: true,
-				permissions: { mode: pm, policy: "allow", rules: [...denyRules, ...extra] }
+				permissions: { mode: pm, policy: "allow", rules: [...base, ...extra] }
 			});
 			await api.user;
 			await api.other;
@@ -211,8 +220,8 @@ describe.each(getMatrixConfigs({}))(
 
 		it("a copy the host makes onto the module's plain object runs for whoever runs it", async () => {
 			await build(denyHolder("obj"));
-			const live = liveObject();
-			Object.defineProperty(live, "cp", Object.getOwnPropertyDescriptor(api.shop, "total"));
+			liveObject();
+			Object.defineProperty(api.obj.live, "cp", Object.getOwnPropertyDescriptor(api.shop, "total"));
 			expect(await who("obj.live")).toBe("7 7 DENIED desc 7 7 DENIED");
 		});
 
@@ -303,11 +312,165 @@ describe.each(getMatrixConfigs({}))(
 			});
 		});
 
+		it("a copied getter beside a fresh setter runs for whoever runs it, on the node's live member", async () => {
+			await build(denyHolder("obj"));
+			liveObject();
+			const copied = Object.getOwnPropertyDescriptor(api.shop, "total");
+			Object.defineProperty(api.obj.live, "cp", { get: copied.get, set() {}, enumerable: true, configurable: true });
+			expect(await who("obj.live")).toBe("7 7 DENIED desc 7 7 DENIED");
+		});
+
+		it("a copied getter beside a fresh setter runs for whoever runs it, in a full and a partial run", async () => {
+			await build(denyHolder("obj"));
+			liveObject();
+			const copied = Object.getOwnPropertyDescriptor(api.shop, "total");
+			Object.defineProperty(api.obj.live, "cp", { get: copied.get, set() {}, enumerable: true, configurable: true });
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: async () => expect(await who("obj.live")).toBe("7 7 DENIED desc 7 7 DENIED")
+			});
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "partial",
+				fn: async () => expect(await who("obj.live")).toBe("7 7 DENIED desc 7 7 DENIED")
+			});
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: () =>
+					api.slothlet.context.scope({
+						context: {},
+						isolation: "full",
+						fn: async () => expect(await who("obj.live")).toBe("7 7 DENIED desc 7 7 DENIED")
+					})
+			});
+		});
+
+		it("a plain object holding that accessor and assigned to the node reads for whoever runs it", async () => {
+			await build(denyHolder("obj"));
+			const copied = Object.getOwnPropertyDescriptor(api.shop, "total");
+			const holder = {};
+			Object.defineProperty(holder, "cp", { get: copied.get, set() {}, enumerable: true, configurable: true });
+			api.obj.m = holder;
+			expect(await who("obj.m")).toBe("7 7 DENIED desc 7 7 DENIED");
+		});
+
+		it("a fresh getter beside a copied setter runs as the node's module, the copy for whoever assigns", async () => {
+			await build(denyHolder("obj"));
+			liveObject();
+			const copied = Object.getOwnPropertyDescriptor(api.shop, "total");
+			Object.defineProperty(api.obj.live, "fp", {
+				get: () => api.shop.total,
+				set: copied.set,
+				enumerable: true,
+				configurable: true
+			});
+			// The fresh half runs as the node's module: `obj` is denied the member, so every reader is refused.
+			expect(rd("obj.live", "fp")).toBe("DENIED");
+			expect(await api.other.call("rd", "obj.live", "fp")).toBe("DENIED");
+			expect(await api.user.call("rd", "obj.live", "fp")).toBe("DENIED");
+			// The copied half asks for whoever runs it (the design's row 18, "as head"): the write it stands for is
+			// `shop.total`'s, and `user` is denied that, so `user`'s assign is refused where the host's and an allowed
+			// module's run.
+			expect(wr("obj.live", "fp", 9)).toBe("ran");
+			expect(await api.other.call("wr", "obj.live", "fp", 9)).toBe("ran");
+			expect(await api.user.call("wr", "obj.live", "fp", 9)).toBe("DENIED");
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: async () => expect(rd("obj.live", "fp")).toBe("DENIED")
+			});
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "partial",
+				fn: async () => expect(rd("obj.live", "fp")).toBe("DENIED")
+			});
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: () =>
+					api.slothlet.context.scope({
+						context: {},
+						isolation: "full",
+						fn: async () => expect(rd("obj.live", "fp")).toBe("DENIED")
+					})
+			});
+		});
+
+		it("a fresh getter beside a copied setter a user not denied runs the copy for whoever assigns", async () => {
+			await build(denyHolder("obj"), "on", noDenyRules);
+			liveObject();
+			const copied = Object.getOwnPropertyDescriptor(api.shop, "total");
+			Object.defineProperty(api.obj.live, "fp", {
+				get: () => api.shop.total,
+				set: copied.set,
+				enumerable: true,
+				configurable: true
+			});
+			// The fresh half still runs as the node's module: `obj` is denied the member, so every reader is refused.
+			expect(rd("obj.live", "fp")).toBe("DENIED");
+			expect(await api.other.call("rd", "obj.live", "fp")).toBe("DENIED");
+			expect(await api.user.call("rd", "obj.live", "fp")).toBe("DENIED");
+			// With no rule refusing `user` the write the copy stands for, the copy runs for whoever assigns.
+			expect(wr("obj.live", "fp", 9)).toBe("ran");
+			expect(await api.other.call("wr", "obj.live", "fp", 9)).toBe("ran");
+			expect(await api.user.call("wr", "obj.live", "fp", 9)).toBe("ran");
+		});
+
+		it("a member the view that closed the node in a full run holds answers whoever runs it, the closer refused", async () => {
+			await build();
+			Object.defineProperty(api.user, "f", { get: () => 1, enumerable: true, configurable: true });
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: async () => {
+					expect(await api.other.call("close", "user")).toBe("ok");
+					api.slothlet.permissions.rules.add({ caller: "other.**", target: "user.f", effect: "deny" });
+					expect(dg("user", "f")).toBe("1");
+					expect(await api.other.call("dg", "user", "f")).toBe("DENIED");
+					expect(await api.user.call("dg", "user", "f")).toBe("1");
+					expect(rd("user", "f")).toBe("1");
+					expect(await api.other.call("rd", "user", "f")).toBe("DENIED");
+					expect(await api.user.call("rd", "user", "f")).toBe("1");
+				}
+			});
+		});
+
+		it("a member the view that closed the node in a partial run holds answers whoever runs it, the closer refused", async () => {
+			await build();
+			Object.defineProperty(api.user, "f", { get: () => 1, enumerable: true, configurable: true });
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "partial",
+				fn: async () => {
+					expect(await api.other.call("close", "user")).toBe("ok");
+					api.slothlet.permissions.rules.add({ caller: "other.**", target: "user.f", effect: "deny" });
+					expect(dg("user", "f")).toBe("1");
+					expect(await api.other.call("dg", "user", "f")).toBe("DENIED");
+					expect(await api.user.call("dg", "user", "f")).toBe("1");
+				}
+			});
+		});
+
+		it("a copy whose taker is removed is refused to whoever runs it", async () => {
+			await build();
+			expect(await api.other.call("copy", "shop", "total", "user", "cp")).toBe("ok");
+			await api.slothlet.api.remove("other");
+			expect(rd("user", "cp")).toBe("DENIED");
+			expect(dg("user", "cp")).toBe("DENIED");
+			expect(await api.user.call("rd", "user", "cp")).toBe("DENIED");
+			expect(await api.user.call("dg", "user", "cp")).toBe("DENIED");
+		});
+
 		it("an exported function's own accessor is described as the node holds it", async () => {
 			await build();
 			expect(rd("deep.fn", "tag")).toBe("T");
 			expect(await api.other.call("rd", "deep.fn", "tag")).toBe("T");
 			expect(await api.user.call("rd", "deep.fn", "tag")).toBe("DENIED");
+			expect(dg("deep.fn", "tag")).toBe("T");
+			expect(await api.other.call("dg", "deep.fn", "tag")).toBe("T");
+			expect(await api.user.call("dg", "deep.fn", "tag")).toBe("DENIED");
 		});
 
 		it("a copy another module makes in a partial run reads the same in a nested run and after it", async () => {
@@ -333,12 +496,16 @@ describe.each(getMatrixConfigs({}))(
 			await build();
 			Object.defineProperty(api.obj, "cp", Object.getOwnPropertyDescriptor(api.shop, "total"));
 			Object.defineProperty(api.obj, "f", { get: () => 1, enumerable: true, configurable: true });
-			const heldBefore = Object.getOwnPropertyDescriptor(api.obj, "cp").get;
+			const heldBefore = Object.getOwnPropertyDescriptor(api.obj, "cp");
 			await api.slothlet.api.reload("obj");
 			await api.obj.ping();
 			expect(await who("obj")).toBe("7 7 DENIED desc 7 7 DENIED");
 			expect(rd("obj", "f")).toBe("1");
-			expect(Object.getOwnPropertyDescriptor(api.obj, "cp").get).toBe(heldBefore);
+			// One function for both halves: the reload keeps the member with the same getter and the same setter it
+			// held, so the description and the read run one function apiece.
+			const heldAfter = Object.getOwnPropertyDescriptor(api.obj, "cp");
+			expect(heldAfter.get).toBe(heldBefore.get);
+			expect(heldAfter.set).toBe(heldBefore.set);
 		});
 
 		it("a copy held through a `self` view runs for whoever runs it", async () => {
@@ -381,6 +548,10 @@ describe.each(getMatrixConfigs({}))(
 			Object.preventExtensions(api.user);
 			expect(dg("user", "cp")).toBe("7");
 			expect(await api.user.call("dg", "user", "cp")).toBe("DENIED");
+			// Whoever runs the half the closed shell hands out is answered by it: it holds no taker, so the runner's
+			// own rules decide — the host's and an allowed module's runs are answered, the taker's read is not.
+			const taken = api.user.takeOwnHalf("cp");
+			expect(await api.other.runGivenGet(taken)).toBe("ran:7");
 		});
 
 		it("a copy whose taker a rule denies later is refused to whoever runs it", async () => {
@@ -392,10 +563,11 @@ describe.each(getMatrixConfigs({}))(
 
 		it("a half of another node a definition names stays itself and asks the node it stands for", async () => {
 			await build();
-			Object.defineProperty(api.obj, "cp", Object.getOwnPropertyDescriptor(api.shop, "total"));
-			Object.defineProperty(api.shop, "x", Object.getOwnPropertyDescriptor(api.obj, "cp"));
-			expect(dg("shop", "x")).toBe("7");
-			expect(await api.user.call("dg", "shop", "x")).toBe("DENIED");
+			api.obj.n = api.shop;
+			Object.defineProperty(api.obj, "x", Object.getOwnPropertyDescriptor(api.obj.n, "total"));
+			expect(dg("obj", "x")).toBe("7");
+			expect(await api.other.call("dg", "obj", "x")).toBe("7");
+			expect(await api.user.call("dg", "obj", "x")).toBe("DENIED");
 		});
 
 		it("a copy whose taker is reloaded keeps answering whoever runs it", async () => {

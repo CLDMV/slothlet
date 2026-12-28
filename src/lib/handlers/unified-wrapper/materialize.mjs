@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T07:10:06+00:00 (1798441806)
+ *	@Last modified time: 2026-12-28T08:11:30+00:00 (1798445490)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -160,14 +160,8 @@ function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true) {
 	// holds (see nodeOriginalHalf), as a description given back does at the defineProperty trap; a half in its `self`
 	// view is taken out of the view first (#1470). Every other half is adopted as it is.
 	const given = { __proto__: null };
-	if (typeof accessor?.get === "function") {
-		const bare = unwrapSelfView(accessor.get);
-		given.get = nodeOriginalHalf(wrapper, key, bare) ?? bare;
-	}
-	if (typeof accessor?.set === "function") {
-		const bare = unwrapSelfView(accessor.set);
-		given.set = nodeOriginalHalf(wrapper, key, bare) ?? bare;
-	}
+	if (typeof accessor?.get === "function") given.get = unviewedHalf(wrapper, key, accessor.get);
+	if (typeof accessor?.set === "function") given.set = unviewedHalf(wrapper, key, accessor.set);
 	Objects.defineProperty(wrapper, key, {
 		__proto__: null,
 		...adoptAccessor(wrapper, given),
@@ -392,6 +386,24 @@ function checkedAccessorHalf(wrapper, adopted, kind, prop, taker) {
 function nodeOriginalHalf(wrapper, prop, half) {
 	const record = WeakMapMethods.get(CHECKED_HALF_RECORDS, half);
 	return record !== undefined && record.wrapper === wrapper && record.prop === prop ? record.half : null;
+}
+
+/**
+ * A half with its `self` view taken off and the half the node holds asked for (see {@link nodeOriginalHalf}): the
+ * one turn every half a definition names, a description given back or a closing shell holds takes. What the node
+ * does not hold stays exactly the half that was written, its view off (#1470).
+ * @param {object} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member's key.
+ * @param {Function} half - The half as the description holds it, maybe still in its view.
+ * @returns {Function} The half to hold or run.
+ * @private
+ *
+ * @example
+ * given.get = unviewedHalf(wrapper, key, accessor.get);
+ */
+function unviewedHalf(wrapper, prop, half) {
+	const bare = unwrapSelfView(half);
+	return nodeOriginalHalf(wrapper, prop, bare) ?? bare;
 }
 
 /**
@@ -1153,6 +1165,7 @@ export function MaterializeLayer(Base) {
 					checkedAccessorHalf,
 					isCheckedHalf,
 					nodeOriginalHalf,
+					unviewedHalf,
 					adoptArrayIntegrity,
 					syncArrayIntegrity,
 					checkpointLoaded

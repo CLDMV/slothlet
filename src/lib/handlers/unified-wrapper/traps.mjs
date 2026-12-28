@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T07:10:06+00:00 (1798441806)
+ *	@Last modified time: 2026-12-28T08:11:30+00:00 (1798445490)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -348,7 +348,8 @@ let reservedKeysOwn,
 	checkedAccessorHalves,
 	checkedAccessorHalf,
 	ownHalf,
-	nodeOriginalHalf,
+	isCheckedHalf,
+	unviewedHalf,
 	frameworkWrite,
 	givenAsIs,
 	givenViewOn,
@@ -1330,7 +1331,10 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	if (accessor && accessor.proxy !== true) {
 		if (typeof accessor.descriptor.set !== "function") return false;
 		assertOwnedWrite(wrapper, prop);
-		wrapper.___runAccessor(accessor.descriptor.set, receiver, [value], false);
+		// The half that is about to run decides how it runs: a checking half of another node or member runs
+		// directly, as whoever writes, and a fresh half or an adopted one runs as the node's module (#1470).
+		if (isCheckedHalf(accessor.descriptor.set)) FunctionMethods.call(accessor.descriptor.set, receiver, value);
+		else wrapper.___runAccessor(accessor.descriptor.set, receiver, [value], false);
 		return true;
 	}
 	const held =
@@ -1740,14 +1744,8 @@ function adoptObjectIntegrity(wrapper) {
 function restoreNodeHalf(wrapper, prop, descriptor) {
 	if (typeof descriptor?.get !== "function" && typeof descriptor?.set !== "function") return descriptor;
 	const named = { ...descriptor };
-	if (typeof named.get === "function") {
-		const original = nodeOriginalHalf(wrapper, prop, unwrapSelfView(named.get));
-		if (original !== null) named.get = original;
-	}
-	if (typeof named.set === "function") {
-		const original = nodeOriginalHalf(wrapper, prop, unwrapSelfView(named.set));
-		if (original !== null) named.set = original;
-	}
+	if (typeof named.get === "function") named.get = unviewedHalf(wrapper, prop, named.get);
+	if (typeof named.set === "function") named.set = unviewedHalf(wrapper, prop, named.set);
 	return named;
 }
 
@@ -1950,7 +1948,8 @@ export function TrapsLayer(Base) {
 					checkedAccessorHalves = methods.materialize.checkedAccessorHalves;
 					checkedAccessorHalf = methods.materialize.checkedAccessorHalf;
 					ownHalf = methods.nodes.ownHalf;
-					nodeOriginalHalf = methods.materialize.nodeOriginalHalf;
+					isCheckedHalf = methods.materialize.isCheckedHalf;
+					unviewedHalf = methods.materialize.unviewedHalf;
 					frameworkWrite = methods.framework.write;
 					givenAsIs = methods.given.asIs;
 					givenViewOn = methods.given.viewOn;
@@ -5863,9 +5862,9 @@ export function TrapsLayer(Base) {
 								// this node's member stands for; a half of another node or member runs inside it as it holds. With
 								// the permission system off the member is held as the node holds it, as closing it does.
 								const shellHalf = (half, kind) => {
-									const bare = unwrapSelfView(half);
+									const bare = unviewedHalf(wrapper, key, half);
 									if (!(wrapper.____slothlet.handlers?.permissionManager?.isEnabled() ?? false)) return bare;
-									return checkedAccessorHalf(wrapper, nodeOriginalHalf(wrapper, key, bare) ?? bare, kind, key, null);
+									return checkedAccessorHalf(wrapper, bare, kind, key, null);
 								};
 								Reflect.defineProperty(target, key, {
 									__proto__: null,

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T07:10:06+00:00 (1798441806)
+ *	@Last modified time: 2026-12-28T08:11:30+00:00 (1798445490)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -116,6 +116,7 @@ let trustedRootOwn,
 	isDataMemberNode,
 	isBuiltinFunctionMember,
 	ownHalf,
+	isCheckedHalf,
 	PINNED_CODE_MEMBERS,
 	checkedStandIn,
 	behindPinnedCode,
@@ -3351,6 +3352,7 @@ export function RulesLayer(Base) {
 					isSlothletValue = methods.is.slothletValue;
 					isTerminalData = methods.is.terminalData;
 					ownHalf = methods.nodes.ownHalf;
+					isCheckedHalf = methods.materialize.isCheckedHalf;
 					makerOf = methods.nodes.makerOf;
 					nodeAtPath = methods.node.atPath;
 					nodeInCycle = methods.node.inCycle;
@@ -3642,8 +3644,12 @@ export function RulesLayer(Base) {
 				if (accessor)
 					return typeof accessor.descriptor.get === "function"
 						? // What the getter answers is the member the node holds, as a data member is: handed out as the member
-							// read hands one out, never attributed to the node as a call's result is.
-							wrapper.___runAccessor(accessor.descriptor.get, outer ?? accessor.receiver, [], false)
+							// read hands one out, never attributed to the node as a call's result is. The half that is about to
+							// run decides how it runs: a checking half of another node or member runs directly, as whoever
+							// reads, and a fresh half or an adopted one runs as the node's module (#1470).
+							isCheckedHalf(accessor.descriptor.get)
+							? Reflect.apply(accessor.descriptor.get, outer ?? accessor.receiver, [])
+							: wrapper.___runAccessor(accessor.descriptor.get, outer ?? accessor.receiver, [], false)
 						: undefined;
 				// A run's view of the object the node holds (a node of a run's own tree) is the framework's, not the module's:
 				// the receiver rides through it as through the object itself.
@@ -3680,7 +3686,10 @@ export function RulesLayer(Base) {
 				}
 				if (!accessor) return Reflect.set(impl, prop, value);
 				if (typeof accessor.descriptor.set !== "function") return false;
-				wrapper.___runAccessor(accessor.descriptor.set, accessor.receiver, [value]);
+				// The half that is about to run decides how it runs: a checking half of another node or member runs
+				// directly, as whoever writes, and a fresh half or an adopted one runs as the node's module (#1470).
+				if (isCheckedHalf(accessor.descriptor.set)) Reflect.apply(accessor.descriptor.set, accessor.receiver, [value]);
+				else wrapper.___runAccessor(accessor.descriptor.set, accessor.receiver, [value]);
 				return true;
 			}
 
