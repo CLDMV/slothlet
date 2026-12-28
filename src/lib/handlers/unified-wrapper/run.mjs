@@ -171,6 +171,13 @@ let trustedRootOwn,
 	makerInstanceID,
 	resolveWrapper,
 	viewAccessor,
+	accessorList,
+	instanceAccessors,
+	accessorAtStart,
+	moduleAdopts,
+	moduleWriteDecision,
+	heldAccessors,
+	nodesMergedFrom,
 	unwrapSelfView,
 	FRAMEWORK_SERIALIZERS,
 	answerNode,
@@ -677,7 +684,11 @@ function contentAtNode(wrapper, source, copy) {
 	for (let index = 0, keys = Reflect.ownKeys(wrapper); index < keys.length; index++) {
 		const key = keys[index];
 		// A member the object holds, held then or was given since is the object's to answer for.
-		if (MapMethods.has(made.members, key) || Objects.hasOwn(source, key)) continue;
+		if (
+			(MapMethods.has(made.members, key) || Objects.hasOwn(source, key)) &&
+			!(moduleObjectOf(wrapper) !== null && moduleObjectOf(wrapper, key) === null)
+		)
+			continue;
 		keepMember(extra, wrapper, key, Reflect.getOwnPropertyDescriptor(wrapper, key));
 	}
 	if (extra.size > 0) {
@@ -813,7 +824,9 @@ function keepMember(members, wrapper, key, described) {
  * has, as the node's own traps would find it. Accessors and the members of a module's own Proxy are left to be read
  * live; an accessor is kept as well, for a run to read once the node no longer holds it. Nothing runs: only the node's own store and its value are read, by their descriptors.
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
- * @returns {{members: Map<PropertyKey, (object|symbol)>, extensible: boolean}} The content.
+ * @returns {{members: Map<PropertyKey, (object|symbol)>, extensible: boolean}} The content. It also holds what the
+ *   object each accessor the build took from a module's own object was taken from held then (`accessors`, see
+ *   `heldAccessors`), which decides a write to the accessor in a run that started then (#1823).
  * @private
  */
 function captureNode(wrapper) {
@@ -828,7 +841,8 @@ function captureNode(wrapper) {
 	const prototype = snapshotPrototype(wrapper);
 	if (object !== null) {
 		const keys = Reflect.ownKeys(object);
-		for (let index = 0; index < keys.length; index++) keep(keys[index], Reflect.getOwnPropertyDescriptor(object, keys[index]));
+		for (let index = 0; index < keys.length; index++)
+			if (moduleObjectOf(wrapper, keys[index]) !== null) keep(keys[index], Reflect.getOwnPropertyDescriptor(object, keys[index]));
 		// A named export the file has beside the object default is the node's own member, never the object's: the node holds it
 		// (see moduleObjectOf), so a run that started before the node's next change reads it as well (#1282).
 		const held = Reflect.ownKeys(wrapper);
@@ -836,7 +850,7 @@ function captureNode(wrapper) {
 			if (!MapMethods.has(members, held[index]) && moduleObjectOf(wrapper, held[index], true) === null)
 				keep(held[index], Reflect.getOwnPropertyDescriptor(wrapper, held[index]));
 		}
-		return { members, extensible: open && Reflect.isExtensible(object), prototype };
+		return { members, extensible: open && Reflect.isExtensible(object), prototype, accessors: heldAccessors(wrapper) };
 	}
 	const own = Reflect.ownKeys(wrapper);
 	for (let index = 0; index < own.length; index++) keep(own[index], Reflect.getOwnPropertyDescriptor(wrapper, own[index]));
@@ -859,7 +873,7 @@ function captureNode(wrapper) {
 			}
 		}
 	}
-	return { members, extensible: open, prototype };
+	return { members, extensible: open, prototype, accessors: heldAccessors(wrapper) };
 }
 
 /**
@@ -5259,6 +5273,33 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const members = outerHeld(MapMethods.get(run.writes, at));
 			return members === undefined ? undefined : MapMethods.get(members, prop);
 		};
+		/**
+		 * What the accessor the view's node adopted at a member held when the run started (see accessorAtStart).
+		 * @param {string|symbol} prop - The member.
+		 * @returns {{answer: *}|null} The answer, or null when the node adopted none there or nothing was saved.
+		 */
+		const heldAtStart = (prop) => {
+			const node = atInstanceRoot || real === undefined || real === null ? null : nodeWrapperOf(instanceNodeOf(real));
+			if (node === null || !moduleAdopts(node, prop)) return null;
+			return accessorAtStart(node, prop, snap, nodeVersion(node.____slothletInternal.proxy ?? node, snap));
+		};
+		/**
+		 * The accessor a run started with at a member of the view's node, in the form `runViewAccessor` takes.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {{wrapper: object, get?: Function, set?: Function}|null} The accessor, or null.
+		 */
+		const startedAccessor = (prop) => {
+			const held = heldAtStart(prop)?.answer?.descriptor;
+			return held === undefined ? null : { wrapper: nodeWrapperOf(instanceNodeOf(real)), get: held.get, set: held.set };
+		};
+		/**
+		 * The accessor that answers for one of the node's: the one the decision names when the module's object holds another.
+		 * @param {{wrapper: object, get?: Function, set?: Function}} accessor - The node's accessor.
+		 * @param {object|null} decision - What `moduleWriteDecision` answered for it.
+		 * @returns {{wrapper: object, get?: Function, set?: Function}} The accessor.
+		 */
+		const decided = (accessor, decision) =>
+			decision?.replaced ? { wrapper: accessor.wrapper, get: decision.get, set: decision.set } : accessor;
 		const below = (prop) => {
 			const names = typeof prop === "string" ? MapMethods.get(run.below, key) : undefined;
 			return names !== undefined && SetMethods.has(names, prop);
@@ -6359,7 +6400,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			// A getter the module's object holds runs with the view as `this`, so it reads what the run wrote. A plain object
 			// it answers is the run's own copy of it (#1143), so a write made through it stays in the run.
-			const accessor = atInstanceRoot ? null : viewAccessor(real, prop);
+			let accessor = atInstanceRoot ? null : viewAccessor(real, prop);
+			// The read takes the getter the run's write takes: the one the module's object held when the run started, or, with
+			// nothing saved, the one it holds now. A read a run opened in this one makes through this view, and that run's own,
+			// are answered as the node answers them.
+			if (run.parent === null && outerReadAt === null) {
+				accessor ??= startedAccessor(prop);
+				if (accessor !== null) accessor = decided(accessor, moduleWriteDecision(accessor.wrapper, prop, accessor, heldAtStart(prop)));
+			}
 			if (accessor !== null) {
 				const gate = nodeWrapperOf(real);
 				if (typeof accessor.get !== "function") {
@@ -6727,6 +6775,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					: op === "define"
 						? Reflect.defineProperty(target, prop, payload)
 						: Reflect.deleteProperty(target, prop);
+			// Set once the module's object no longer holds the accessor the node took from it: nothing stands at the member
+			// then, and the write makes it anew, as on the object itself (#1823).
+			let deletedByModule = false;
 			// Writing a setter is a write at its path, held to the ownership and access rules as a write to a data member is.
 			// A setter the module's object holds — itself, or one the instance inherits from its class chain (#1445) — runs
 			// with the view as `this`, so what it writes stays in the run: the write is held to the node's ownership and
@@ -6833,14 +6884,25 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						// holds itself is the run's data to write, below, and one the class's chain holds runs with the view
 						// as `this` (#1445).
 						if (recorded === undefined) {
-							const accessor = viewAccessor(effective, prop);
+							const accessor = viewAccessor(effective, prop) ?? startedAccessor(prop);
 							if (accessor !== null) {
-								const holder = nodeWrapperOf(effective);
-								if (holder !== null) assertOwnedWrite(holder, prop);
-								if (typeof accessor.set !== "function") return false;
-								mayWriteSetter(prop, payload);
-								runSetter(prop, accessor.set, view, payload, accessor);
-								return true;
+								// An accessor the build took from the module's own object is decided by it while it holds it:
+								// one the module deleted, or replaced with another, no longer decides the write, as on the
+								// object the accessor was taken from (#1823) — a write it no longer decides by is kept by
+								// the run, as a data write is. An accessor defined at runtime, on the node or kept by a
+								// reload, is the node's own and decides as it did.
+								const decision = moduleWriteDecision(accessor.wrapper, prop, accessor, heldAtStart(prop));
+								if (decision === null || decision.data !== true) {
+									const holder = nodeWrapperOf(effective);
+									if (holder !== null) assertOwnedWrite(holder, prop);
+									const by = decided(accessor, decision);
+									if (typeof by.set !== "function") return false;
+									mayWriteSetter(prop, payload);
+									runSetter(prop, by.set, view, payload, by);
+									return true;
+								} else {
+									deletedByModule = true;
+								}
 							}
 						}
 					}
@@ -6854,7 +6916,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			let sinkMemo = null;
 			const sinkOf = () => {
 				if (sinkMemo !== null) return sinkMemo;
-				const kept = delegatedRunSink ?? ((made) => keep(parts, prop, made, standsFor));
+				const kept = delegatedRunSink ?? ((made) => keep(parts, prop, made, deletedByModule ? () => null : standsFor));
 				if (arrayView && delegatedRunSink === null) {
 					const copy = takeArrayCopy();
 					sinkMemo = (made) => {
@@ -7662,7 +7724,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				runSetter(prop, started.set, receiver, value);
 				return true;
 			}
-			const accessor = real === undefined || atInstanceRoot ? null : (viewAccessor(real, prop) ?? nodeHolds(prop));
+			const accessor = real === undefined || atInstanceRoot ? null : (startedAccessor(prop) ?? viewAccessor(real, prop) ?? nodeHolds(prop));
 			if (accessor !== null && typeof accessor.set === "function") {
 				// A write at the node's real path, as a write by direct path makes it: a reference stored at another path reaches
 				// this setter, and the rules on its own path hold.
@@ -9323,6 +9385,13 @@ export function RunLayer(Base) {
 					runtime_unwrapClassInstance = methods.uw.runtime_unwrapClassInstance;
 					isHostRead = methods.is.hostRead;
 					originalAccessor = methods.nodes.originalAccessor;
+					accessorList = methods.nodes.accessorList;
+					instanceAccessors = methods.nodes.instanceAccessors;
+					accessorAtStart = methods.nodes.accessorAtStart;
+					moduleAdopts = methods.nodes.moduleAdopts;
+					moduleWriteDecision = methods.nodes.moduleWriteDecision;
+					heldAccessors = methods.nodes.heldAccessors;
+					nodesMergedFrom = methods.nodes.nodesMergedFrom;
 					reportsWritable = methods.nodes.reportsWritable;
 					realClass = registered;
 					INTRINSICS = methods.values.INTRINSICS;
@@ -9479,9 +9548,17 @@ export function RunLayer(Base) {
 				const slothlet = wrapper.____slothlet;
 				const domain = domainOf(slothlet);
 				if (!runsOpen(domain)) return;
-				const filePath = wrapper.____slothletInternal.filePath;
 				// A call made in a run saves nothing: what it changes through the module's own variables reaches the runs that read it.
-				if (!filePath || runningRecord(slothlet) !== null) return;
+				if (runningRecord(slothlet) !== null) return;
+				// The answers of the instance's recorded accessors are saved once per window too, whichever file runs, while a run
+				// under full isolation is open: an object a node's accessor was taken from can be changed through any file (#1823).
+				if (domain.fullRuns > 0)
+					checkpointOnce(domain, "accessors", () => {
+						const list = accessorList(slothlet);
+						if (list !== undefined) beforeChange(domain, list, () => instanceAccessors(slothlet));
+					});
+				const filePath = wrapper.____slothletInternal.filePath;
+				if (!filePath) return;
 				checkpointOnce(domain, filePath, () => {
 					const seen = new Set();
 					const skip = (held) => resolveWrapper(held) !== null;
@@ -9491,6 +9568,9 @@ export function RunLayer(Base) {
 					const listed = setFrom(nodes);
 					const below = new Set();
 					for (let index = 0, count = nodes.length; index < count; index++) answerNodesBelow(nodes[index], below);
+					// A node a merge gave an accessor of an object of the file's holds what that object holds there.
+					const merged = nodesMergedFrom(slothlet, filePath);
+					for (let index = 0; index < merged.length; index++) SetMethods.add(below, merged[index]);
 					for (const node of setValues(below)) if (!SetMethods.has(listed, node)) listPush(nodes, node);
 					for (let index = 0; index < nodes.length; index++) {
 						const node = nodes[index];

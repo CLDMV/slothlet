@@ -388,6 +388,10 @@ let reservedKeysOwn,
 	selfHasInstance,
 	FUNCTION_HAS_INSTANCE,
 	ADOPTED_ACCESSORS,
+	isModuleAdoptedAccessor,
+	moduleWriteDecision,
+	dropAdoptedRecord,
+	replacedAccessor,
 	isModuleStandIn,
 	moduleProxyRoute,
 	definesOnInstance,
@@ -1890,6 +1894,10 @@ export function TrapsLayer(Base) {
 					isModuleStandIn = methods.is.moduleStandIn;
 					moduleProxyRoute = methods.is.moduleProxyRoute;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
+					isModuleAdoptedAccessor = methods.nodes.isModuleAdoptedAccessor;
+					moduleWriteDecision = methods.nodes.moduleWriteDecision;
+					dropAdoptedRecord = methods.nodes.dropAdoptedRecord;
+					replacedAccessor = methods.nodes.replacedAccessor;
 					realClass = registered;
 					UnifiedWrapper = registered;
 					INSPECT_HOOKS = methods.values.INSPECT_HOOKS;
@@ -2872,10 +2880,15 @@ export function TrapsLayer(Base) {
 						// that receiver, as the language answers the same read of a plain object: the member lives on the
 						// wrapper, the read was made on the receiver.
 						const cachedDesc = Objects.getOwnPropertyDescriptor(wrapper, prop);
+						const replaced = replacedAccessor(wrapper, prop, cachedDesc);
 						const cached =
 							receiverIsForeign(wrapper, ____receiver) && cachedDesc !== undefined && typeof cachedDesc.get === "function"
 								? FunctionMethods.call(cachedDesc.get, ____receiver)
-								: wrapper[prop];
+								: replaced !== null
+									? typeof replaced.get === "function"
+										? wrapper.___runAccessor(replaced.get, wrapper.____slothletInternal.proxy ?? wrapper, [], false)
+										: undefined
+									: wrapper[prop];
 						// If it's a wrapper (proxy) with a primitive impl, return the unwrapped value
 						// This ensures live runtime gets the actual value, not the wrapper object
 						const _cachedWrapper = resolveWrapper(cached);
@@ -2971,10 +2984,15 @@ export function TrapsLayer(Base) {
 							// that receiver, as the language answers the same read of a plain object: the member lives on
 							// the wrapper, the read was made on the receiver.
 							const cachedDesc2 = Objects.getOwnPropertyDescriptor(wrapper, prop);
+							const replaced2 = replacedAccessor(wrapper, prop, cachedDesc2);
 							const cached =
 								receiverIsForeign(wrapper, ____receiver) && cachedDesc2 !== undefined && typeof cachedDesc2.get === "function"
 									? FunctionMethods.call(cachedDesc2.get, ____receiver)
-									: wrapper[prop];
+									: replaced2 !== null
+										? typeof replaced2.get === "function"
+											? wrapper.___runAccessor(replaced2.get, wrapper.____slothletInternal.proxy ?? wrapper, [], false)
+											: undefined
+										: wrapper[prop];
 							// If cached is a wrapper (proxy) in lazy mode that needs materialization, trigger it — never inside a
 							// `slothlet.node()` path resolution: its reads start no load (#1533).
 							const _cachedWrapper4 = resolveWrapper(cached);
@@ -5040,12 +5058,29 @@ export function TrapsLayer(Base) {
 							ownAccessor !== undefined &&
 							!("value" in ownAccessor) &&
 							(WeakSetMethods.has(INSTANCE_FORWARDERS, ownAccessor.get) || WeakSetMethods.has(LIVE_FORWARDERS, ownAccessor.get));
-						const forwardRunSink = isFrameworkForward ? runSink : null;
+						// A write a run keeps for a member the build adopted from the module's object is decided by the run (it
+						// took the accessor as of its start), so the node's trap does not ask the module's object again.
+						const forwardRunSink =
+							isFrameworkForward ||
+							(ownAccessor !== undefined && !("value" in ownAccessor) && isModuleAdoptedAccessor(wrapper, prop, ownAccessor))
+								? runSink
+								: null;
 						if (ownAccessor && !("value" in ownAccessor) && !forwardsToShared && forwardRunSink === null) {
-							if (!ownAccessor.set) return false;
-							landed();
-							FunctionMethods.call(ownAccessor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
-							return true;
+							// An accessor the build took from the module's own object is decided by it while it holds it: one
+							// the module deleted, or replaced with another, no longer decides the write, as on the object the
+							// accessor was taken from (#1823). An accessor defined at runtime, on the node or kept by a
+							// reload, is the node's own and decides as it did — and so does a forward the node keeps to a
+							// live value. An accessor a collision merged in is asked of the object it came from.
+							const decision = runTreeNode ? null : moduleWriteDecision(wrapper, prop, ownAccessor);
+							if (decision === null || decision.data !== true) {
+								const replaced = decision !== null && decision.replaced;
+								const set = replaced ? decision.set : ownAccessor.set;
+								if (typeof set !== "function") return false;
+								landed();
+								if (replaced) wrapper.___runAccessor(set, wrapper.____slothletInternal.proxy ?? wrapper, [value]);
+								else FunctionMethods.call(set, wrapper.____slothletInternal.proxy ?? wrapper, value);
+								return true;
+							}
 						}
 						if (runSink !== null) {
 							const runModuleObject = moduleObjectOf(wrapper, prop);
@@ -5549,7 +5584,9 @@ export function TrapsLayer(Base) {
 					// from the object does (#746); a member the object holds non-configurably stays, and so does the node's.
 					// The framework's own removals (a mount taken off the node) change only the node.
 					const moduleObject =
-						isInternal || MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper) ? null : moduleObjectOf(wrapper, prop);
+						isInternal || MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper)
+							? null
+							: moduleObjectOf(wrapper, prop, false, true);
 					if (moduleObject !== null && hasOwn(moduleObject, prop) && !Reflect.deleteProperty(moduleObject, prop)) return false;
 					// Remove from ____impl if it's an object, before anything is retired: the backing value may refuse (its own
 					// proxy, a frozen/sealed export #485), and the node then reports it the way the object itself would —
@@ -5606,6 +5643,7 @@ export function TrapsLayer(Base) {
 						if (descriptor?.configurable) {
 							delete wrapper[prop];
 						}
+						dropAdoptedRecord(wrapper, prop);
 					}
 
 					// A function impl's own fixed property (a function's `prototype`, a class's `prototype`) cannot
@@ -6292,7 +6330,8 @@ export function TrapsLayer(Base) {
 							}
 							// A node built from a copy of a module's own object defines the member on that object too, as the same
 							// definition of the object does (#746).
-							const moduleObject = MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper) ? null : moduleObjectOf(wrapper, prop);
+							const moduleObject =
+								MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper) ? null : moduleObjectOf(wrapper, prop, false, true);
 							// A class instance the node holds as it is takes the definition too, as a write through the node lands on it
 							// (#589): it then lists and serializes the member where it was made, as the instance defined on does (#971).
 							// An accessor is held as the node adopted it, so whoever reads it off the instance runs it as the node's module.
@@ -6318,6 +6357,7 @@ export function TrapsLayer(Base) {
 							const wasWritable = wasData && reportsWritable(wrapper, prop);
 							if (bindsTarget) Reflect.defineProperty(target, prop, shellDescriptor);
 							if (!Reflect.defineProperty(wrapper, prop, storeDescriptorOf(wrapper, prop, descriptor))) return false;
+							if ("value" in descriptor || "get" in descriptor || "set" in descriptor) dropAdoptedRecord(wrapper, prop);
 							// A deletion of the member queued for the load is behind this definition, which lands
 							// at once: the member ends as the defined one, as on the plain object (#653), and — a
 							// deletion having come before it — lists where the definition put it (#1249 review).

@@ -25,6 +25,9 @@ import { util, EventEmitter } from "#helpers/platform";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	copyForComposition,
+	carryAccessorHolder,
+	carriedAccessorHolder,
+	copySourceOf,
 	isCompositionLayer,
 	layerHeldKeys,
 	layerMethodOriginal,
@@ -93,6 +96,11 @@ let trustedRootOwn,
 	holdsAssignedData,
 	dataLevels,
 	ADOPTED_ACCESSORS,
+	MODULE_ADOPTED_ACCESSORS,
+	accessorHolderOf,
+	noteMergedAccessorNode,
+	noteAccessorNode,
+	forgetMergedAnswers,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
 	moduleObjectFor,
@@ -143,16 +151,38 @@ let realClass;
  * @param {PropertyKey} key - The member's key.
  * @param {{get?: Function, set?: Function}} accessor - The module's own getter and setter.
  * @param {boolean} [enumerable=true] - Whether the member is enumerable, as it is on the object it came from.
+ * @param {object} [holder] - The object the accessor was taken from, when it is not the module's own object the node
+ *   fronts: a merge brought it from another module's object, which keeps deciding a write for it.
  * @returns {void}
  * @private
  *
  * @example
  * defineAdoptedAccessor(wrapper, "total", descriptor);
  */
-function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true) {
+function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true, holder = undefined) {
+	const adopted = adoptAccessor(wrapper, accessor);
+	// The accessor is the module's own, taken onto the node at the build: the module's own object decides a write
+	// for it (#1823). Both of its pairs are recorded, for the places that hold either — a node's own descriptor
+	// holds the adopted half, a run's view holds the module's own — so a descriptor answers by one of the two
+	// recorded pairs, and one the build wrote nothing for (a runtime define, a reload re-point) matches none.
+	let records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
+	if (records === undefined) {
+		records = new Map();
+		WeakMapMethods.set(MODULE_ADOPTED_ACCESSORS, wrapper, records);
+		noteAccessorNode(wrapper);
+	}
+	if (holder !== undefined && MapMethods.get(records, key)?.holder === undefined) noteMergedAccessorNode(wrapper);
+	else forgetMergedAnswers(wrapper);
+	MapMethods.set(records, key, {
+		adopted: { get: adopted.get, set: adopted.set },
+		raw: { get: accessor.get, set: accessor.set },
+		holder,
+		// The value the node held then: a merge can give it another (an added function) and leave its accessors.
+		from: wrapper.____slothletInternal.impl
+	});
 	Objects.defineProperty(wrapper, key, {
 		__proto__: null,
-		...adoptAccessor(wrapper, accessor),
+		...adopted,
 		enumerable,
 		configurable: true
 	});
@@ -1007,6 +1037,11 @@ export function MaterializeLayer(Base) {
 					isModuleProxy = methods.is.moduleProxy;
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
+					MODULE_ADOPTED_ACCESSORS = methods.nodes.MODULE_ADOPTED_ACCESSORS;
+					accessorHolderOf = methods.nodes.accessorHolderOf;
+					noteMergedAccessorNode = methods.nodes.noteMergedAccessorNode;
+					noteAccessorNode = methods.nodes.noteAccessorNode;
+					forgetMergedAnswers = methods.nodes.forgetMergedAnswers;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
@@ -1141,7 +1176,7 @@ export function MaterializeLayer(Base) {
 					descriptor &&
 					(WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.get) || WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.set))
 				) {
-					defineAdoptedAccessor(target, key, originalAccessor(descriptor));
+					defineAdoptedAccessor(target, key, originalAccessor(descriptor), true, accessorHolderOf(source, key));
 					return;
 				}
 				if (descriptor && (descriptor.get || descriptor.set)) {
@@ -1155,6 +1190,34 @@ export function MaterializeLayer(Base) {
 					return;
 				}
 				Objects.defineProperty(target, key, { __proto__: null, value: source[key], writable: false, enumerable: true, configurable: true });
+			}
+
+			/**
+			 * Copy a member onto another object as described, and take its record along: for an accessor, the object it
+			 * was taken from is recorded on the target, so the node that adopts it asks that object about it (see
+			 * `implAccessorAt`). A data member has no such record.
+			 *
+			 * @param {object} target - The plain object, or function, that will become a node's value.
+			 * @param {PropertyKey} key - The member's key.
+			 * @param {PropertyDescriptor} descriptor - How the member is to be defined on the target.
+			 * @param {object} source - The wrapper, or the plain object, the member is copied from.
+			 * @param {boolean} [fromImpl=false] - True when the member was read off the wrapper's value.
+			 * @returns {void}
+			 * @package
+			 *
+			 * @example
+			 * UnifiedWrapper._placeMember(impl, "total", UnifiedWrapper._memberDescriptor(fileWrapper, "total"), fileWrapper);
+			 */
+			static _placeMember(target, key, descriptor, source, fromImpl = false) {
+				Objects.defineProperty(target, key, descriptor);
+				const described = Reflect.getOwnPropertyDescriptor(target, key);
+				if (described === undefined || "value" in described) return;
+				const wrapper = source instanceof UnifiedWrapper ? source : resolveWrapper(source);
+				const holder =
+					wrapper !== null && wrapper !== undefined
+						? accessorHolderOf(wrapper, key, fromImpl)
+						: (carriedAccessorHolder(source, key) ?? copySourceOf(source) ?? source);
+				if (holder !== undefined) carryAccessorHolder(target, key, holder);
 			}
 
 			/**
@@ -1479,17 +1542,17 @@ export function MaterializeLayer(Base) {
 					if (isFrameworkReservedKey(key)) continue;
 					const onImpl = Objects.getOwnPropertyDescriptor(impl, key);
 					if (onImpl !== undefined) {
-						Objects.defineProperty(extractFullImpl_result, key, onImpl);
+						UnifiedWrapper._placeMember(extractFullImpl_result, key, onImpl, wrapper, true);
 						continue;
 					}
 					const held = Objects.getOwnPropertyDescriptor(wrapper, key);
 					if (!("value" in held)) {
-						Objects.defineProperty(extractFullImpl_result, key, {
-							__proto__: null,
-							...originalAccessor(held),
-							enumerable: held.enumerable,
-							configurable: true
-						});
+						UnifiedWrapper._placeMember(
+							extractFullImpl_result,
+							key,
+							{ __proto__: null, ...originalAccessor(held), enumerable: held.enumerable, configurable: true },
+							wrapper
+						);
 						continue;
 					}
 					const child = resolveWrapper(held.value);
@@ -1505,7 +1568,7 @@ export function MaterializeLayer(Base) {
 					const key = ofList[ofIndex];
 					// Exactly the reserved set every trap gates on, not an `__` prefix: a module's own `__x` survives.
 					if (isFrameworkReservedKey(key) || hasOwn(extractFullImpl_result, key)) continue;
-					Objects.defineProperty(extractFullImpl_result, key, Objects.getOwnPropertyDescriptor(impl, key));
+					UnifiedWrapper._placeMember(extractFullImpl_result, key, Objects.getOwnPropertyDescriptor(impl, key), wrapper, true);
 				}
 
 				// Preserve metadata keys needed by ___createChildWrapper for file path resolution: modes-processor puts
@@ -3260,7 +3323,7 @@ export function MaterializeLayer(Base) {
 							const replaced = heldChild(this, key);
 							if (replaced !== null) listPush(displacedChildren, replaced);
 						}
-						defineAdoptedAccessor(this, key, descriptor, descriptor.enumerable);
+						defineAdoptedAccessor(this, key, descriptor, descriptor.enumerable, carriedAccessorHolder(this.____slothletInternal.impl, key));
 						continue;
 					}
 					const value = this.____slothletInternal.impl[key];
@@ -3923,7 +3986,7 @@ export function MaterializeLayer(Base) {
 				// still describe none for it.
 				if (descriptor === undefined) return;
 				if (!("value" in descriptor)) {
-					defineAdoptedAccessor(this, key, descriptor);
+					defineAdoptedAccessor(this, key, descriptor, true, carriedAccessorHolder(source, key) ?? layerUnderlying(source));
 					return;
 				}
 				const value = descriptor.value;
