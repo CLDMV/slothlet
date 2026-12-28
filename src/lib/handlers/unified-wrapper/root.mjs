@@ -120,6 +120,7 @@ let trustedRootOwn,
 	inspectLabel,
 	inspectSafe,
 	inspectStable,
+	textAnswer,
 	inspectForm,
 	UnifiedWrapper,
 	resolveWrapper,
@@ -925,6 +926,19 @@ function rootInspectShown(slothlet, args) {
 	// A module is shown the root as its own view of it reads it, and the module's code by its form (as a node shows it),
 	// so the hook, which a read of the root hands out, gives the module nothing it could not read.
 	const reader = selfModuleReader(slothlet);
+	if (reader) return textAnswer(slothlet, args, () => rootShown(slothlet, args, reader));
+	return rootShown(slothlet, args, null);
+}
+
+/**
+ * What {@link rootInspectShown} shows, before a module's answer is written out as text.
+ * @param {object} slothlet - The instance.
+ * @param {Array<*>} args - The hook's arguments.
+ * @param {object|null} reader - The module reading, or null for the host.
+ * @returns {*} What is shown.
+ * @private
+ */
+function rootShown(slothlet, args, reader) {
 	const root = reader ? selfRootView(slothlet, reader) : slothlet.boundApi;
 	const shown = {};
 	for (let ofIndex = 0, ofList = Objects.keys(root); ofIndex < ofList.length; ofIndex++) {
@@ -2261,6 +2275,7 @@ export function RootLayer(Base) {
 					inspectLabel = methods.inspect.label;
 					inspectSafe = methods.inspect.safe;
 					inspectStable = methods.inspect.stable;
+					textAnswer = methods.inspect.textAnswer;
 					inspectForm = methods.inspect.form;
 					isCodeMemberWithheld = methods.is.codeMemberWithheld;
 					isHeldPrimitive = methods.is.heldPrimitive;
