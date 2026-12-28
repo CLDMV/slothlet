@@ -6546,17 +6546,22 @@ export function TrapsLayer(Base) {
 						// layer the build put over it or not: one that refuses to be closed leaves the node open, as it stays open
 						// itself (#972).
 						const closedProxy = layerUnderlying(wrapper.____slothletInternal.impl);
-						if (
+						const closesModuleProxy =
 							moduleObject === null &&
 							!(wrapper.____slothlet.____buildDepth > 0) &&
 							!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
 							!inRunTree(wrapper) &&
 							util.types.isProxy(closedProxy) &&
 							!runtime_isWrappedClassInstance(closedProxy) &&
-							(isModuleProxy(closedProxy) || isModuleStandIn(closedProxy)) &&
-							!onImpl(wrapper, () => Reflect.preventExtensions(closedProxy))
-						)
-							return false;
+							(isModuleProxy(closedProxy) || isModuleStandIn(closedProxy));
+						if (closesModuleProxy && !onImpl(wrapper, () => Reflect.preventExtensions(closedProxy))) return false;
+						if (closesModuleProxy) {
+							// A closing changes what the node's holder may write afterwards, so whoever closes it must be
+							// allowed the node itself: held to the call of the node, as the seal's own reads were before its
+							// members were decided fresh at their own paths (#1994 own-path rule). Refused after the module's
+							// own trap ran (see the held-fronted-agree rows): the closing leaves the node as it was.
+							enforcePermission(wrapper, [], false, null);
+						}
 						// Sealing reads the node's own descriptors, which must not start a sync of the half-sealed shell.
 						const internalState = wrapper.____slothletInternal;
 						const syncing = internalState.integritySyncing;
