@@ -209,6 +209,70 @@ describe.each([["eager"], ["lazy"]])("what a path holds after a removal (%s)", (
 		expect([typeof y, y?.r]).toEqual(["object", 1]);
 	});
 
+	it("keeps a member code deleted before the replace gone after the removal", async () => {
+		write("a/t.mjs", 'export const table = { slot: { k: "a", j: "j" } };\n');
+		write("b/slot.mjs", 'export default () => "b";\n');
+		api = await boot();
+		await add("h", "a", "a");
+		delete (await hop(api, SLOT)).k;
+		await replace(SLOT, "b", "b");
+		await api.slothlet.api.remove("b");
+		const slot = await hop(api, SLOT);
+		expect([await slot.k, await slot.j]).toEqual([undefined, "j"]);
+	});
+
+	it.each([
+		["a new member", "w", "w"],
+		["a value over a member", "k", "z"]
+	])("keeps %s code wrote before the replace after the removal", async (_form, key, value) => {
+		write("a/t.mjs", 'export const table = { slot: { k: "a" } };\n');
+		write("b/slot.mjs", 'export default () => "b";\n');
+		api = await boot();
+		await add("h", "a", "a");
+		(await hop(api, SLOT))[key] = value;
+		await replace(SLOT, "b", "b");
+		await api.slothlet.api.remove("b");
+		const slot = await hop(api, SLOT);
+		expect([typeof slot, await slot[key]]).toEqual(["object", value]);
+	});
+
+	it("keeps what code wrote and deleted on a folder a function replaced", async () => {
+		write("a/t/slot/x.mjs", 'export const k = "a";\n');
+		write("a/t/slot/y.mjs", 'export const y = () => "y";\n');
+		write("b/slot.mjs", 'export default () => "b";\n');
+		api = await boot();
+		await add("h", "a", "a");
+		const folder = await hop(api, "h.t.slot");
+		folder.w = "w";
+		delete folder.y;
+		await replace("h.t.slot", "b", "b");
+		await api.slothlet.api.remove("b");
+		const slot = await hop(api, "h.t.slot");
+		expect([typeof slot, Object.keys(slot).sort(), await slot.w, await slot.y]).toEqual(["object", ["w", "x"], "w", undefined]);
+	});
+
+	it.each([
+		["c", "b"],
+		["b", "c"]
+	])("keeps a deleted member off the modules stacked over it, removing %s then %s", async (first, second) => {
+		write("a/t.mjs", 'export const table = { slot: { k: "a", j: "j" } };\n');
+		write("b/slot.mjs", 'export default () => "b";\n');
+		write("c/slot.mjs", 'export default () => "c";\n');
+		api = await boot();
+		await add("h", "a", "a");
+		delete (await hop(api, SLOT)).k;
+		await replace(SLOT, "b", "b");
+		await replace(SLOT, "c", "c");
+
+		await api.slothlet.api.remove(first);
+		const standing = await hop(api, SLOT);
+		expect([typeof standing, await standing.k]).toEqual(["function", undefined]);
+
+		await api.slothlet.api.remove(second);
+		const slot = await hop(api, SLOT);
+		expect([typeof slot, await slot.k, await slot.j]).toEqual(["object", undefined, "j"]);
+	});
+
 	describe.each([
 		["a getter", "get g() { return 'g'; }"],
 		["a setter only", "set g(value) {}"],

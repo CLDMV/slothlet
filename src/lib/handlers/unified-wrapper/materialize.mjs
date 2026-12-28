@@ -2884,6 +2884,42 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
+			 * Take off what code wrote or deleted on this node's own members, to be put back over the same content later
+			 * (#2196). The nodes below keep their own.
+			 * @returns {{writes: object, built: (Map<string|symbol, *>|null)}|null} The changes, or null when there are none.
+			 * @private
+			 */
+			___takeChanges() {
+				const internal = this.____slothletInternal;
+				const writes = this.___runtimeWrites();
+				if (writes === null) return null;
+				const changes = { writes: { ...writes, children: new Map() }, built: internal.runtimeBuilt };
+				internal.runtimeKeys = null;
+				internal.runtimeBuilt = null;
+				internal.userAssignedKeys = null;
+				return changes;
+			}
+
+			/**
+			 * Put taken changes back over the content they were made on. A write made on this node since wins.
+			 * @param {{writes: object, built: (Map<string|symbol, *>|null)}} changes - What `___takeChanges()` answered.
+			 * @param {function(string): boolean} stillHas - Whether the content's module still has a member.
+			 * @returns {void}
+			 * @private
+			 */
+			___putChanges(changes, stillHas) {
+				// No node is passed: a getter a record put there is no write.
+				const writes = withoutWrittenSince(changes.writes, this.___runtimeWrites(), null);
+				this.___keepRuntimeWrites(writes);
+				for (let index = 0, list = mapEntriesToArray(writes.changed); index < list.length; index++) {
+					const key = list[index][0];
+					// A deletion of a member the module still has is not spent.
+					if (list[index][1] === null && !hasOwn(this, key) && stillHas(key))
+						noteRuntimeChange(this, key, changes.built == null ? undefined : MapMethods.get(changes.built, key));
+				}
+			}
+
+			/**
 			 * Put back the members code changed at runtime that a reload kept (see {@link UnifiedWrapper#___runtimeMember}),
 			 * over what the module put there (#1132): a member it held is held again as it was, and one it no longer held is
 			 * taken off, as from the object itself. An array node's elements and `length` go onto its array, `length` last.

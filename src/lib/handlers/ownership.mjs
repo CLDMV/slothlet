@@ -636,6 +636,54 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Move what code wrote or deleted on a node to the entries that record that node, before the node takes another
+	 * module's content (#2196). The node keeps no note of it afterwards.
+	 * @param {string} apiPath - The path.
+	 * @param {object} wrapper - The raw wrapper about to take the content.
+	 * @param {string} incoming - The module whose content it takes; its own entry is left as it is.
+	 * @returns {void}
+	 * @public
+	 */
+	holdChanges(apiPath, wrapper, incoming) {
+		const held = filterList(
+			this.getPathHistory(apiPath),
+			(entry) => entry.moduleID !== incoming && resolveWrapper(entry.value) === wrapper
+		);
+		if (held.length === 0) return;
+		const changes = wrapper.___takeChanges();
+		if (changes === null) return;
+		for (let i = 0; i < held.length; i++) held[i].changes = changes;
+	}
+
+	/**
+	 * Whether a module's entry at a path holds a deletion code made of one of its members.
+	 * @param {string} apiPath - The path holding the member.
+	 * @param {string} key - The member.
+	 * @param {string} moduleID - The module.
+	 * @returns {boolean} Whether it does.
+	 * @public
+	 */
+	holdsDeletion(apiPath, key, moduleID) {
+		const entry = ArrayMethods.find(this.getPathHistory(apiPath), (held) => held.moduleID === moduleID);
+		const changed = entry?.changes?.writes.changed;
+		return changed !== undefined && MapMethods.get(changed, key) === null;
+	}
+
+	/**
+	 * Hand over the changes a module's entry at a path holds; the entry holds them no longer.
+	 * @param {string} apiPath - The path.
+	 * @param {string} moduleID - The module.
+	 * @returns {object|null} The changes, or null when it holds none.
+	 * @public
+	 */
+	takeChanges(apiPath, moduleID) {
+		const entry = ArrayMethods.find(this.getPathHistory(apiPath), (held) => held.moduleID === moduleID);
+		const changes = entry?.changes ?? null;
+		if (changes !== null) delete entry.changes;
+		return changes;
+	}
+
+	/**
 	 * Set what an entry records, from a property descriptor: an accessor's two halves, or a value. Kind, value and
 	 * descriptor change together (#2196), and the Proxy mark follows the value (#1627).
 	 * @param {Object} entry - The entry.

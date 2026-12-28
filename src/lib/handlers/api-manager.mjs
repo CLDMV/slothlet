@@ -2998,6 +2998,9 @@ export class ApiManager extends ComponentBase {
 		if (collisionMode === "replace") {
 			// #3: capture the first module's exclusive members BEFORE ___setImpl detaches them, so
 			// removing the overriding module restores its FULL mount (see _recordReplaceShadows).
+			// What code wrote or deleted on the object a module under the replace put here goes to that module's record. From
+			// here the note on the node no longer counts for it: the record alone holds it, until a removal puts it back.
+			this.slothlet.handlers.ownership?.holdChanges(existingWrapper.____slothletInternal.apiPath, existingWrapper, String(moduleID));
 			this._recordReplaceShadows(existingWrapper, existingChildKeys, nextChildKeys, moduleID);
 			// CRITICAL: Use ___setImpl to trigger lifecycle events for ownership tracking
 			// This ensures impl:changed fires with the correct moduleID
@@ -6196,6 +6199,10 @@ export class ApiManager extends ComponentBase {
 	#recordedMember(holder, apiPath, current) {
 		const standing = this.slothlet.handlers.ownership?.standingAt(apiPath) ?? null;
 		if (standing === null) return null;
+		// A member the module's own record holds as deleted by code is not answered by that module's record.
+		const { parts } = this.normalizeApiPath(apiPath);
+		const parentPath = ArrayMethods.join(copyList(parts, 0, -1), ".");
+		if (this.slothlet.handlers.ownership.holdsDeletion(parentPath, parts[parts.length - 1], standing.moduleID)) return null;
 		if (standing.kind === "accessor") {
 			return {
 				__proto__: null,
@@ -6485,6 +6492,7 @@ export class ApiManager extends ComponentBase {
 				if (fresh !== null && (sources.length > 0 || !Arrays.isArray(member)))
 					await this.#restoreInto(fresh, sources, apiPath, context, { ...standing, node: fresh });
 				else if (fresh !== null) SetMethods.add(context.restored, fresh);
+				if (fresh !== null) this.#putChanges(fresh, apiPath, standing, live);
 				if (holder === null) this.#holdMember(parts, member);
 				return { member };
 			}
@@ -6492,9 +6500,31 @@ export class ApiManager extends ComponentBase {
 		// Nothing to set and nothing to lay out where the node is the live entry's own and it stands alone.
 		if (sources.length > 0 || standing.node !== live) await this.#restoreInto(live, sources, apiPath, context, standing);
 		else SetMethods.add(context.restored, live);
+		this.#putChanges(live, apiPath, standing, live);
 		this.#answerWith(live, apiPath, standing);
 		// Its proxy now: taking a function swaps it.
 		return { member: live.____slothletInternal.proxy ?? live };
+	}
+
+	/**
+	 * Put what code wrote or deleted on the standing module's object back on the node, after its content: from the
+	 * module's record, or from the node holding its content that leaves the tree.
+	 * @param {object} node - The raw wrapper the path now stands on.
+	 * @param {string} apiPath - Its api path.
+	 * @param {{moduleID: string, node: (object|null)}} standing - Ownership's answer.
+	 * @param {object} live - The raw wrapper that was at the path.
+	 * @returns {void}
+	 * @private
+	 */
+	#putChanges(node, apiPath, standing, live) {
+		const ownership = this.slothlet.handlers.ownership;
+		const off = standing.node !== null && standing.node !== live && standing.node !== node ? standing.node : null;
+		const changes = ownership.takeChanges(apiPath, standing.moduleID) ?? off?.___takeChanges() ?? null;
+		// An array's members are its array's.
+		if (changes === null || Arrays.isArray(node.____slothletInternal.proxy)) return;
+		const stillHas = (key) =>
+			ArrayMethods.some(ownership.getPathHistory(`${apiPath}.${key}`), (entry) => entry.moduleID === standing.moduleID);
+		frameworkWrite(node, () => node.___putChanges(changes, stillHas));
 	}
 
 	/**
