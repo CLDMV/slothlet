@@ -183,6 +183,42 @@ describe.each(["async", "live"])("a node held across a reload, lazy as eager (#1
 		expect(out[0]).toEqual(out[1]);
 	});
 
+	for (const [mode, expected] of [
+		["lazy", undefined],
+		["eager", "2"]
+	]) {
+		for (const removed of ["pkg.ns.data", "pkg.ns"]) {
+			it(`${mode}: a removal right after a reload leaves no content from before the reload: ${removed}`, async () => {
+				const { api, dir } = await open(mode);
+				await load(api);
+				const held = api.pkg.ns.data.obj;
+				write(dir, "2");
+				await api.slothlet.api.reload("pkg.ns");
+				await api.slothlet.api.remove(removed);
+				expect(await answer(() => held.mark)).toBe(expected);
+			});
+		}
+	}
+
+	it("lazy: a held member stays the member once a module mounted over its file is removed, and answers a later reload", async () => {
+		const { api, dir, root } = await open("lazy");
+		await load(api);
+		const held = api.pkg.ns.data.obj;
+		write(dir, "2");
+		await api.slothlet.api.reload("pkg.ns");
+		await load(api);
+		mkdirSync(path.join(root, "other"), { recursive: true });
+		writeFileSync(path.join(root, "other", "f.mjs"), "export const f = 1;\n");
+		await api.slothlet.api.add("pkg.ns.data", path.join(root, "other"), { id: "other", collision: { force: true } });
+		await api.slothlet.api.remove("other");
+		await load(api);
+		const same = api.pkg.ns.data.obj === held;
+		write(dir, "3");
+		await api.slothlet.api.reload("pkg.ns");
+		await load(api);
+		expect([same, held.mark]).toEqual([true, "3"]);
+	});
+
 	it("a folder of the base reloaded while its file loads answers the new file afterwards", async () => {
 		const { api, root } = await open("lazy");
 		const early = answer(() => api.rf.m.read());

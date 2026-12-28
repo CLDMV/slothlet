@@ -3872,7 +3872,28 @@ export class ApiManager extends ComponentBase {
 		}
 		// What a reload took off the node before it loaded again goes with it (#1446).
 		for (let index = 0, held = wrapper.___takeParked?.() ?? []; index < held.length; index++)
-			if (subtreeChildUnder(held[index], root)) this.#markRemovedSubtree(held[index], visited, root);
+			if (subtreeChildUnder(held[index], root)) {
+				this.#markRemovedSubtree(held[index], visited, root);
+				this.#dropUnread(held[index], root);
+			}
+	}
+
+	/**
+	 * Drop what a removed node a reload took off its parent still holds from before that reload: no load answered for it.
+	 * What was written at runtime is kept as it is for any other removed node.
+	 * @param {object} wrapper - The node's wrapper.
+	 * @param {string} root - The removed node's api path.
+	 * @returns {void}
+	 * @private
+	 */
+	#dropUnread(wrapper, root) {
+		if (wrapper.____slothletInternal.userAssigned === true || wrapper.____slothletInternal.invalid === true) return;
+		for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
+			if (isFrameworkReservedKey(ofList[ofIndex])) continue;
+			const child = resolveWrapper(dataMemberOf(wrapper, ofList[ofIndex]));
+			if (subtreeChildUnder(child, root)) this.#dropUnread(child, root);
+		}
+		wrapper.___invalidate();
 	}
 
 	/**

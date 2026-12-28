@@ -1437,6 +1437,28 @@ function takeBack(top, holder) {
 }
 
 /**
+ * A rebuilt node that is dropped for the one the tree keeps: the ownership records made for it, and for the nodes below
+ * it, name the nodes that stay, which is what a removal restores from them (#1446).
+ * @param {object|undefined} ownership - The ownership manager.
+ * @param {object} dropped - The rebuilt node's raw wrapper.
+ * @param {object} kept - The raw wrapper of the node the tree holds.
+ * @param {Set<object>} [seen] - The dropped nodes already answered for.
+ * @returns {void}
+ * @private
+ */
+function recordKept(ownership, dropped, kept, seen = new Set()) {
+	if (dropped === kept || SetMethods.has(seen, dropped)) return;
+	SetMethods.add(seen, dropped);
+	ownership?.pinLiveEntries?.(dropped.____slothletInternal.apiPath, dropped, kept.____slothletInternal.proxy, resolveWrapper);
+	for (let index = 0, keys = Reflect.ownKeys(dropped); index < keys.length; index++) {
+		if (isFrameworkReservedKey(keys[index])) continue;
+		const below = heldChild(dropped, keys[index]);
+		const stays = heldChild(kept, keys[index]);
+		if (below !== null && stays !== null) recordKept(ownership, below, stays, seen);
+	}
+}
+
+/**
  * Build this layer of the wrapper class over `Base`, once (see `unified-wrapper.mjs`).
  * @param {Function} Base - The class below this layer.
  * @returns {Function} The layer's class.
@@ -4357,6 +4379,8 @@ export function MaterializeLayer(Base) {
 								newWrapper.___trackLazyLoad("discard");
 								// A reset gives the node its unloaded proxy back, which is what stands here until it loads.
 								existingChild = resolveWrapper(existingChild).____slothletInternal.proxy;
+								// The records made for the wrapper that is dropped name the nodes that stay (#1446).
+								recordKept(this.____slothlet.handlers?.ownership, newWrapper, resolveWrapper(existingChild));
 								// The rebuild's wrapper is off the tree from here on — the node it was built for keeps its
 								// place — so its file-index references go now (#1236). It never stood at its path, so this
 								// waits for no permission state: nothing the keep-gone rule answers (a removed node's code,
