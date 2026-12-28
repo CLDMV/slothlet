@@ -2669,21 +2669,20 @@ export class ApiManager extends ComponentBase {
 	 * The one record `api.remove()` and a delete by code make, once they take the member off. A build replays removals
 	 * already recorded on the tree it copies or rebuilds, so it records none.
 	 * @param {string} apiPath - The removed path.
-	 * @param {number} [queuedAs] - The number a delete took when it was queued (see {@link ApiManager#queuedTaking}),
-	 *   which it is recorded under whoever carries it out, a build included.
+	 * @param {{path: string, seq: number, stayed: Array<object>}} [queued] - What a delete took when it was queued (see
+	 *   {@link ApiManager#queuedTaking}), recorded as it was then whoever carries it out, a build included.
 	 * @returns {void}
 	 * @private
 	 */
-	#recordRemoval(apiPath, queuedAs) {
-		if (queuedAs === undefined && this.slothlet[IN_BUILD]() === true) return;
+	#recordRemoval(apiPath, queued) {
+		if (queued === undefined && this.slothlet[IN_BUILD]() === true) return;
 		const removals = this.slothlet._removals;
-		const seqs = MapMethods.get(removals, apiPath) ?? [];
+		const takes = MapMethods.get(removals, apiPath) ?? [];
 		// The count moves with every record, a queued delete's included, so what nodes keep of the record is asked anew.
-		const seq = ++this.slothlet._removalSeq;
-		listPush(seqs, queuedAs ?? seq);
-		// A queued delete noted what stays when it was queued: whose member it takes is settled then.
-		if (queuedAs === undefined) this.slothlet.handlers.ownership?.noteStayed(apiPath, seq);
-		MapMethods.set(removals, apiPath, seqs);
+		// A queued delete keeps its own number, and what it found when it was queued: whose member it takes is settled then.
+		if (queued !== undefined) this.slothlet._removalSeq++;
+		listPush(takes, queued ?? this.queuedTaking(apiPath));
+		MapMethods.set(removals, apiPath, takes);
 	}
 
 	/**
@@ -2699,7 +2698,7 @@ export class ApiManager extends ComponentBase {
 	recordQueuedTakes(changes) {
 		for (let index = 0; index < changes.length; index++) {
 			const taken = changes[index].taken;
-			if (taken) this.#recordRemoval(taken.path, taken.seq);
+			if (taken) this.#recordRemoval(taken.path, taken);
 		}
 	}
 
@@ -2709,16 +2708,14 @@ export class ApiManager extends ComponentBase {
 	 * change dropped with a failed load or refused by its member leaves nothing behind; one carried out by a write over it
 	 * or by a reload is recorded (see {@link ApiManager#recordQueuedTakes}).
 	 * @param {string} apiPath - The path the delete names.
-	 * @returns {{path: string, seq: number}} What it takes.
+	 * @returns {{path: string, seq: number, stayed: Array<object>}} What it takes.
 	 * @public
 	 *
 	 * @example
 	 * const taken = apiManager.queuedTaking("plugins.tools");
 	 */
 	queuedTaking(apiPath) {
-		const seq = ++this.slothlet._removalSeq;
-		this.slothlet.handlers.ownership?.noteStayed(apiPath, seq);
-		return { path: apiPath, seq };
+		return { path: apiPath, seq: ++this.slothlet._removalSeq, stayed: this.slothlet.handlers.ownership?.standingBeneath(apiPath) ?? [] };
 	}
 
 	/**
@@ -2766,20 +2763,25 @@ export class ApiManager extends ComponentBase {
 		const path = String(apiPath ?? "");
 		return ArrayMethods.some(
 			queued,
-			(take) => take.seq > since && take.seq <= horizon && pathCovers(take.path, path) && !this.#stayedThrough(path, moduleID, take.seq)
+			(take) => take.seq > since && take.seq <= horizon && pathCovers(take.path, path) && !this.#stayedThrough(take, path, moduleID)
 		);
 	}
 
 	/**
-	 * Whether a module's member stood beneath the one a removal took, and stayed: ownership's answer.
+	 * Whether a module's member stood beneath the one a removal took, and stayed: what the removal found when it was made.
+	 * @param {{stayed: Array<{path: string, moduleID: string, whole: boolean}>}} take - The removal.
 	 * @param {string} apiPath - The member's path.
 	 * @param {string|undefined} moduleID - The module; without one nothing stayed.
-	 * @param {number} seq - The removal's number.
 	 * @returns {boolean} Whether it did.
 	 * @private
 	 */
-	#stayedThrough(apiPath, moduleID, seq) {
-		return moduleID != null && this.slothlet.handlers.ownership?.stayedThrough(apiPath, moduleID, seq) === true;
+	#stayedThrough(take, apiPath, moduleID) {
+		if (moduleID == null || take.stayed.length === 0) return false;
+		const id = splitText(`${moduleID}`, MODULE_ID_SEPARATOR)[0];
+		return ArrayMethods.some(
+			take.stayed,
+			(member) => member.moduleID === id && (member.path === apiPath || (member.whole && pathCovers(member.path, apiPath)))
+		);
 	}
 
 	/**
@@ -2794,12 +2796,17 @@ export class ApiManager extends ComponentBase {
 		const removals = this.slothlet._removals;
 		let first;
 		if (MapMethods.size(removals) === 0) return first;
-		const segments = splitText(String(apiPath ?? ""), ".");
+		const path = String(apiPath ?? "");
+		const segments = splitText(path, ".");
 		for (let length = 1; length <= segments.length; length++) {
-			const seqs = MapMethods.get(removals, ArrayMethods.join(copyList(segments, 0, length), "."));
-			for (let index = 0; seqs !== undefined && index < seqs.length; index++)
-				if (seqs[index] > since && (first === undefined || seqs[index] < first) && !this.#stayedThrough(apiPath, moduleID, seqs[index]))
-					first = seqs[index];
+			const takes = MapMethods.get(removals, ArrayMethods.join(copyList(segments, 0, length), "."));
+			for (let index = 0; takes !== undefined && index < takes.length; index++)
+				if (
+					takes[index].seq > since &&
+					(first === undefined || takes[index].seq < first) &&
+					!this.#stayedThrough(takes[index], path, moduleID)
+				)
+					first = takes[index].seq;
 		}
 		return first;
 	}

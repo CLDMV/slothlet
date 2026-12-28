@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:26:43-08:00 (1798252003)
+ *	@Last modified time: 2026-12-27T09:33:11-08:00 (1798392791)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1082,9 +1082,12 @@ class Slothlet {
 		// The last token of each id whose module was removed, until a module is mounted under the id again: what that
 		// module subscribed still hears about its own removal (#625).
 		this._retiredIncarnations = new Map();
-		// The paths removals took from the tree, each with the removals' places in the order of all of them (see
-		// ApiManager#tookPath). Kept across a reload; a restart starts over. It answers only whether a path was taken off,
-		// never who owns a path or who comes next.
+		// The paths removals took from the tree, each with the removals of it in the order of all of them: the removal's
+		// number, and `stayed`, the modules whose member stood beneath what it took and so is still there. A removal is
+		// written once, in the call that makes it (ApiManager#queuedTaking), and never updated. It says what that removal
+		// found then, and nothing may ask it who owns, wrote or comes next at a path now: that is ownership's to answer.
+		// Only ApiManager#firstRemoval, #isTaken and #stayedThrough look at `stayed`. Kept across a reload; a restart
+		// starts over.
 		this._removals = new Map();
 		this._removalSeq = 0;
 		// In-flight restart() promise — concurrent calls share it.
@@ -3797,9 +3800,9 @@ class Slothlet {
 
 	/**
 	 * A copy of a set's record of removed paths, up to `horizon`, for a tree a run changes on its own.
-	 * @param {Map<string, number[]>} removals - The record.
+	 * @param {Map<string, Array<{seq: number}>>} removals - The record.
 	 * @param {number} horizon - The last removal taken.
-	 * @returns {Map<string, number[]>} The copy.
+	 * @returns {Map<string, Array<{seq: number}>>} The copy.
 	 * @private
 	 */
 	#copyRemovals(removals, horizon) {
@@ -3808,7 +3811,7 @@ class Slothlet {
 			MapMethods.set(
 				copy,
 				entry[0],
-				filterList(entry[1], (seq) => seq <= horizon)
+				filterList(entry[1], (take) => take.seq <= horizon)
 			);
 		return copy;
 	}
