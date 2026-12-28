@@ -7116,6 +7116,7 @@ export class ApiManager extends ComponentBase {
 			if (moduleID) await this._reloadByModuleID(moduleID);
 			// ApiPath-based reload: rebuild all contributing caches
 			else await this._reloadByApiPath(apiPath, options);
+			// A lazy node the reload kept writes on stays unloaded, and replays them when it is first touched (#1937).
 			unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites);
 			return;
 		}
@@ -8919,12 +8920,12 @@ export class ApiManager extends ComponentBase {
 				}
 
 				if (existingAtKey && resolveWrapper(existingAtKey) !== null) {
-					// Members the rebuild would drop that the carry keeps are taken before any modification;
-					// the previous build at this key is the exact record of what this module contributed (#2138).
-					const customProps = this._collectCustomProperties(existingAtKey, freshValue, this.#previousBuildAt(previousApi, key));
-
 					// Check if the fresh value is an un-materialized lazy wrapper
-					// (subdirectory from buildLazyAPI that hasn't been accessed yet)
+					// (subdirectory from buildLazyAPI that hasn't been accessed yet) BEFORE the node is
+					// touched: a reload that resets the node must not collect its custom properties first.
+					// Collecting lists the node's keys and reads its members before the reset runs, and a read
+					// of an un-materialized lazy member starts its load — a build the reset then throws
+					// away (#1937) — so the lazy reset path collects nothing.
 					const freshWrapper = resolveWrapper(freshValue);
 					const isLazyFresh =
 						freshWrapper &&
@@ -8951,6 +8952,7 @@ export class ApiManager extends ComponentBase {
 						// ensures the next access triggers materialization from updated source.
 						// The rebuilt folder's entry names travel with the materializer: until it loads, they are what
 						// tells a `name` / `length` member apart from the node's own answer (#593).
+						// What was written onto the node at runtime stays on it: ___resetLazy puts it back (#707, #1937).
 						resolveWrapper(existingAtKey).___resetLazy(
 							freshWrapper.____slothletInternal.materializeFunc,
 							freshWrapper.____slothletInternal.memberNames,
@@ -8963,25 +8965,17 @@ export class ApiManager extends ComponentBase {
 						// lazy children stop counting toward the materialization total (#588).
 						freshWrapper.___invalidate();
 
-						// The values written at runtime are read before the node loads again too; the load puts each where it stood.
-						const kept = resolveWrapper(existingAtKey).____slothletInternal.keptWrites;
-						for (let index = 0, list = kept ? mapEntriesToArray(kept.own) : []; index < list.length; index++) {
-							if (!("value" in list[index][1])) continue;
-							frameworkWrite(existingAtKey, () => {
-								existingAtKey[list[index][0]] = list[index][1].value;
-							});
-						}
-
 						this.slothlet.debug("reload", {
 							key: "DEBUG_MODE_ROOT_KEY_RESET_LAZY",
 							rootKey: key
 						});
-
-						// Restore custom properties after lazy reset (#2138).
-						this._restoreCustomProperties(existingAtKey, customProps);
 					} else {
 						// EAGER PATH: Fresh value is concrete (eager mode, or root-level file
 						// which is always eager even in lazy mode) - extract impl and update.
+
+						// Existing wrapper found - collect custom props before any modification; the previous
+						// build at this key is the exact record of what this module contributed here (#2138).
+						const customProps = this._collectCustomProperties(existingAtKey, freshValue, this.#previousBuildAt(previousApi, key));
 
 						// Extract full impl from fresh value (which is a wrapper proxy from buildAPI).
 						// CRITICAL: freshWrapper.____slothletInternal.impl may be depleted - the constructor's
