@@ -6144,7 +6144,7 @@ export function TrapsLayer(Base) {
 							// A framework-reserved key never reads through the node, so it stays off the wrapper's own state.
 							if (isFrameworkReservedKey(prop)) return Reflect.defineProperty(target, prop, descriptor);
 							// A member fixed in one step holding an object would be handed out as it is: refused while permissions are on.
-							refuseFixingDefinition(wrapper, target, prop, descriptor);
+							refuseFixingDefinition(wrapper.____slothlet, wrapper, target, prop, descriptor);
 							// An object or function defined on the node is held as a node of its own, as one assigned to it is: what is
 							// read through it is gated at its own path and a write through it is held to its owner. The module's own
 							// object keeps the value itself.
