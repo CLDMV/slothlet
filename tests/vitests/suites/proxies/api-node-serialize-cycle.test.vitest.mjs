@@ -798,7 +798,21 @@ describe.each(matrix)(
 			});
 			for (const name of ["owner", "moda", "modb"]) await api.slothlet.api.add(name, join(FIXTURE, name), { id: name });
 			for (const name of ["owner", "moda", "modb"]) await api[name];
-			for (const name of ["hooked", "counted", "virtual", "pxnode", "cfg2", "mt", "hosted", "acc", "accInh", "plain", "stored", "split"])
+			for (const name of [
+				"hooked",
+				"counted",
+				"virtual",
+				"pxnode",
+				"cfg2",
+				"cfg3",
+				"mt",
+				"hosted",
+				"acc",
+				"accInh",
+				"plain",
+				"stored",
+				"split"
+			])
 				await api.owner[name];
 			return api;
 		};
@@ -893,6 +907,17 @@ describe.each(matrix)(
 			await build([deny("moda.**", "owner.cfg2.p.secret")]);
 			expect(await api.moda.json("owner.cfg2")).toBe('{"a":1,"p":{"b":2}}');
 			expect(await run(async () => api.moda.json("owner.cfg2"))).toBe('{"a":1,"p":{"b":2}}');
+		});
+
+		it("shows a Map entry that is the module's own Proxy an exact deny on its own path leaves alone", async () => {
+			await build([deny("moda.**", "owner.cfg3.m.k")]);
+			// The entry is decided as an own-key member is: the deny on the Proxy's own path covers it alone, so the
+			// entry is there and its members are decided fresh (#1994 own-path rule).
+			const made = await api.moda.make("cfg3");
+			expect(made.m.has("k")).toBe(true);
+			expect(JSON.stringify(made.m.get("k"))).toBe('{"secret":"SECRET","b":2}');
+			const inside = await run(async () => JSON.stringify((await api.moda.make("cfg3")).m.get("k")));
+			expect(inside).toBe('{"secret":"SECRET","b":2}');
 		});
 
 		it("shows the members under a Proxy an exact deny on its own path leaves alone", async () => {

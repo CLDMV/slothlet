@@ -386,6 +386,20 @@ class ProxyResult {
 /** The `toJSON` result holding the module's own Proxy. */
 export const cfg2 = Object.assign(new ProxyResult(), { name: "cfg2" });
 
+/** A class whose `toJSON` gives a `Map` holding the module's own Proxy as an entry. */
+class ProxyMapResult {
+	/**
+	 * A `Map` entry the module's own Proxy answers.
+	 * @returns {object} The serialized form.
+	 */
+	toJSON() {
+		return { m: new Map([["k", px]]) };
+	}
+}
+
+/** The `toJSON` result holding the module's own Proxy as a `Map` entry. */
+export const cfg3 = Object.assign(new ProxyMapResult(), { name: "cfg3" });
+
 /** A class whose `toJSON` gives data with a method that returns the object itself. */
 class MethodResult {
 	/**
