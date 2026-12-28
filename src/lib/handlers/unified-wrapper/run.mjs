@@ -270,45 +270,6 @@ function mayWritePath(slothlet, writer, parts) {
 }
 
 /**
- * Whether a built-in data object holds a member surface of its own beside the engine's: a member of its own
- * (`map.label = …`), or one its class defines (a `Map` subclass's `hi()`). A member of the language's own — the
- * object's kind's, and one on `Object.prototype` — is not. Decided once per object (see {@link MEMBER_SURFACES}).
- * @param {object} builtin - The built-in data object.
- * @returns {boolean} Whether it holds one.
- * @private
- */
-function hasMemberSurface(builtin) {
-	let held = WeakMapMethods.get(MEMBER_SURFACES, builtin);
-	if (held !== undefined) return held;
-	held = false;
-	for (let proto = builtin; proto !== null && !held; proto = Reflect.getPrototypeOf(proto)) {
-		for (let at = 0, keys = Reflect.ownKeys(proto); at < keys.length; at++) {
-			// An element of a typed array is its own key and its data, as a `Map`'s entry is its own: neither is a member
-			// of a surface the node answers.
-			if (isArrayIndexKey(keys[at])) continue;
-			// Every subclass holds `constructor` on its prototype, and every regular expression `lastIndex` of its own:
-			// neither is a member a surface of the object's own answers — a subclass with no members of its own, and a
-			// plain pattern, hold none, and keep the run's copy of the object as it read before them (#2353's copy).
-			if (keys[at] === "constructor" || keys[at] === "lastIndex") continue;
-			if (!engineMember(builtin, keys[at])) {
-				held = true;
-				break;
-			}
-		}
-	}
-	WeakMapMethods.set(MEMBER_SURFACES, builtin, held);
-	return held;
-}
-
-/**
- * Whether each built-in data object holds a member surface of its own beside the engine's (see
- * {@link hasMemberSurface}).
- * @type {WeakMap<object, boolean>}
- * @private
- */
-const MEMBER_SURFACES = new WeakMap();
-
-/**
  * The change a full-isolation run's `self` is making to a node of the tree the run reads but does not own yet, while it
  * makes it: the node (a wrapper, or the instance's bound api for the root), the member, and where the change goes
  * instead of the node. The node's own trap checks the change as it checks any change, and stores it there in place of
@@ -4112,6 +4073,16 @@ const RUN_VIEW_REALS = new WeakMap();
 const RUN_BUILTIN_MEMBER_VIEWS = new WeakMap();
 
 /**
+ * What each member view a run handed out for a built-in data object stands over (see {@link builtinMemberView}): the
+ * value the platform's cloning functions copy in its place (see `setCloneViewReader` in handlers/unified-wrapper), so
+ * the front is told to the one reader the other views are told to, and a clone of it reads through the same value the
+ * view's own reads do.
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const RUN_BUILTIN_MEMBER_BEHINDS = new WeakMap();
+
+/**
  * The prototype every array inherits its methods from, as it was when slothlet loaded.
  * @type {object}
  * @private
@@ -5118,20 +5089,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// than the engine's (`get`, `size`, `Symbol.iterator`, the language's `toString`). What the node fronts the
 		// object with answers its own members as the object does, so the built-in's own surface is theirs to tell.
 		const nodeOwnMember = (prop) => !engineMember(builtin, prop);
-		// What a member of the node's own is handed out as: the node's answer, decided by its traps for whoever reads it
-		// now, handed on as a read of a node in the run is — a node of the tree as the run's view of it, a value as the
-		// run reads it.
-		const memberAnswer = (prop, answered) => {
-			if (answered === null || (typeof answered !== "object" && typeof answered !== "function")) return answered;
-			if (isApiNode(answered) || WeakMapMethods.has(RUN_OF_VIEW, answered)) {
-				const at = concatLists(memberParts, [prop]);
-				const onPath = viewOnPath(at, answered, false);
-				if (onPath !== undefined) return onPath;
-				return viewAt(at, answered, false, false);
-			}
-			if (util.types.isProxy(answered)) return answered;
-			return handOutRaw(snap, answered);
-		};
 		// The engine's surface answers as `base` does — the copy for a reader the write rules grant, or the data view of
 		// the copy a reader they do not holds — so what the run changes in the object stays in the run, and a brand call
 		// (`Map.prototype.get.call(view, …)`) runs as it does on the value handed out. A brand call forwards to `base`
@@ -5153,9 +5110,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			{
 				__proto__: null,
 				get(_, prop, receiver) {
-					if (!nodeOwnMember(prop)) return Reflect.get(base, prop, receiver === view ? base : receiver);
-					const answered = throughRunView(() => Reflect.get(node, prop, node));
-					return answered === node ? view : memberAnswer(prop, answered);
+					if (!nodeOwnMember(prop)) {
+						const answered = Reflect.get(base, prop, receiver === view ? base : receiver);
+						// The engine's own methods run on the copy, as a brand call does: called on the front directly, the
+						// platform's own methods brand-check their receiver and refuse it (as outside a run the node's get
+						// hands a method that runs on the object). The constructor is answered as it is.
+						if (typeof answered === "function" && prop !== "constructor") return (...args) => Reflect.apply(answered, copy, args);
+						return answered;
+					}
+					// The read goes where the write goes: the run's view of the node at the node's own path, whose get trap
+					// gates the read for whoever reads and hands the answer out through the run — so a write the run kept is
+					// read back, and a denied member is refused, as outside the run.
+					return Reflect.get(viewAt(memberParts, node, false, false), prop);
 				},
 				set(_, prop, written, receiver) {
 					if (!nodeOwnMember(prop)) return Reflect.set(base, prop, written, receiver === view ? base : receiver);
@@ -5182,10 +5148,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					);
 				},
 				ownKeys() {
-					// The listing is the node's, gated for whoever lists it. A copy the object was closed with holds each
-					// member fixed, so the keys it holds must all be reported: the closed copy answers for itself, and a
-					// member the copy holds fixed on an open one is reported with the node's keys, whoever is refused it — a
-					// proxy's keys must include every non-configurable member of its target.
+					// The listing is the node's, gated for whoever lists it, as outside a run it is: next hides a denied
+					// member's key from the listing too. A copy the object was closed with holds each member fixed, so the
+					// keys it holds must all be reported: the closed copy answers for itself, and a member the copy holds
+					// fixed on an open one is reported with the node's keys — a proxy's keys must include every
+					// non-configurable member of its target.
 					const keys = Reflect.isExtensible(base) ? Reflect.ownKeys(viewAt(memberParts, node, false, false)) : Reflect.ownKeys(base);
 					const fixed = filterList(
 						Reflect.ownKeys(base),
@@ -5203,6 +5170,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			engineRoute
 		);
 		WeakMapMethods.set(byBase, node, view);
+		WeakMapMethods.set(RUN_BUILTIN_MEMBER_BEHINDS, view, base);
 		return view;
 	};
 	/**
@@ -5779,15 +5747,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// those members. Where nothing can (the permission system off, or no rule reaches the node's subtree for
 					// this reader), the copy itself is handed out, as it read before: it answers every member as plain
 					// JavaScript does, and what the run changes in it stays in the run. The engine's surface answers as the
-					// handed value does either way. An object with no member surface of its own (a plain `Map`, a `Date`, a
-					// `Buffer`) keeps the handed value too: there is no member of its own for a rule to refuse.
+					// handed value does either way. The question is asked from the rules alone, as the node's gates are: the
+					// target is the dotted path string the rules are read with, and the object's members are never listed to
+					// decide it.
 					const memberParts = concatLists(parts, [String(prop)]);
 					const memberReaderPath = writer === null || writer === undefined ? "" : String(writer.____slothletInternal?.apiPath ?? "");
 					if (
 						!host &&
 						isApiNode(value) &&
-						slothlet.handlers.permissionManager.readMayRefuseBeneath(memberReaderPath, memberParts) &&
-						hasMemberSurface(builtin)
+						slothlet.handlers.permissionManager.readMayRefuseBeneath(memberReaderPath, ArrayMethods.join(memberParts, "."))
 					)
 						return builtinMemberView(slothlet, snap, copy, handed, builtin, value, memberParts);
 					return handed;
@@ -8878,6 +8846,7 @@ export function RunLayer(Base) {
 					unwrapError,
 					makeRunSelf,
 					RUN_VIEW_ACCESS,
+					RUN_BUILTIN_MEMBER_BEHINDS,
 					hostOnInstance,
 					hostChange,
 					hostFront,
