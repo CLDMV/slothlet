@@ -389,7 +389,7 @@ let reservedKeysOwn,
 	FUNCTION_HAS_INSTANCE,
 	ADOPTED_ACCESSORS,
 	isModuleAdoptedAccessor,
-	implAccessorAt,
+	moduleWriteDecision,
 	dropAdoptedRecord,
 	replacedAccessor,
 	isModuleStandIn,
@@ -1895,7 +1895,7 @@ export function TrapsLayer(Base) {
 					moduleProxyRoute = methods.is.moduleProxyRoute;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					isModuleAdoptedAccessor = methods.nodes.isModuleAdoptedAccessor;
-					implAccessorAt = methods.nodes.implAccessorAt;
+					moduleWriteDecision = methods.nodes.moduleWriteDecision;
 					dropAdoptedRecord = methods.nodes.dropAdoptedRecord;
 					replacedAccessor = methods.nodes.replacedAccessor;
 					realClass = registered;
@@ -5071,33 +5071,14 @@ export function TrapsLayer(Base) {
 							// accessor was taken from (#1823). An accessor defined at runtime, on the node or kept by a
 							// reload, is the node's own and decides as it did — and so does a forward the node keeps to a
 							// live value. An accessor a collision merged in is asked of the object it came from.
-							const decidedByModule = isModuleAdoptedAccessor(wrapper, prop, ownAccessor);
-							if (decidedByModule) {
-								const original = originalAccessor(ownAccessor);
-								const live = implAccessorAt(wrapper, prop);
-								if (live !== null && live.proxy !== true) {
-									if (live.descriptor.set !== original.set || live.descriptor.get !== original.get) {
-										// The module replaced the accessor: the one its object holds now decides the write,
-										// as the module's own does on the node.
-										if (typeof live.descriptor.set !== "function") return false;
-										landed();
-										wrapper.___runAccessor(live.descriptor.set, wrapper.____slothletInternal.proxy ?? wrapper, [value]);
-										return true;
-									}
-									if (!ownAccessor.set) return false;
-									landed();
-									FunctionMethods.call(ownAccessor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
-									return true;
-								}
-								// The module's object holds no accessor at the member anymore (deleted, or a data member
-								// stands there now): the write is a plain data write, as on the object, decided below. A
-								// `{ proxy: true }` answer is decided the same way, as a guard: the impl is the module's own
-								// Proxy, whose members its own traps answer (#1394), and a host write to such a member never
-								// reaches this branch: it is handed to the Proxy first.
-							} else {
-								if (!ownAccessor.set) return false;
+							const decision = runTreeNode ? null : moduleWriteDecision(wrapper, prop, ownAccessor);
+							if (decision === null || decision.data !== true) {
+								const replaced = decision !== null && decision.replaced;
+								const set = replaced ? decision.set : ownAccessor.set;
+								if (typeof set !== "function") return false;
 								landed();
-								FunctionMethods.call(ownAccessor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
+								if (replaced) wrapper.___runAccessor(set, wrapper.____slothletInternal.proxy ?? wrapper, [value]);
+								else FunctionMethods.call(set, wrapper.____slothletInternal.proxy ?? wrapper, value);
 								return true;
 							}
 						}
