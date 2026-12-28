@@ -4997,7 +4997,7 @@ export function ValuesLayer(Base) {
 				// Module code no flow names a caller for (a display hook or a handed-out function the host runs) is told
 				// by its frames, as the member read gate tells it (see resolveEnforcedCaller): one answer to who is asking.
 				try {
-					return hostRunDefiner(wrapper.____slothlet, false, null, {}, identity) !== null;
+					return hostRunDefiner(wrapper.____slothlet, false, null, {}, identity, true) !== null;
 				} catch (error) {
 					if (error?.code !== "PERMISSION_DENIED") throw error;
 					return true;
