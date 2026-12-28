@@ -1237,7 +1237,8 @@ function followPosition(internal, parent, key, byIndex) {
 		}
 		return index;
 	};
-	internal.hasLeftArray = () => byIndex && position() === null;
+	// An element of an array that has itself left its array has left with it.
+	internal.hasLeftArray = () => (byIndex && position() === null) || parent.____slothletInternal.hasLeftArray?.() === true;
 	Objects.defineProperty(internal, "apiPath", {
 		__proto__: null,
 		configurable: true,
