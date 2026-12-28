@@ -1797,6 +1797,8 @@ function objectNodeInCycle(wrapper, member, walkUp) {
 	const path = String(wrapper.____slothletInternal.apiPath ?? "");
 	const nodes = moduleObjectNodesOf(wrapper.____slothlet, false);
 	let owner = nodes === undefined ? undefined : WeakMapMethods.get(nodes, member);
+	// The record of an element that has left its array doesn't count: its node answers the array's own path now.
+	if (owner !== undefined && owner.____slothletInternal.hasLeftArray?.() === true) owner = undefined;
 	// The object no module owns — an instance of a class (#1375): the nodes it fronts are the ones the cycle record
 	// holds, and the answer is the node at the path asked — the same path, or the nearest ancestor's, since the same
 	// instance two files or mounts share is fronted by one node each and a read under one of their paths answers

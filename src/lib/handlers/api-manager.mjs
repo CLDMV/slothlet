@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T10:35:34-08:00 (1798396534)
+ *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -50,7 +50,7 @@ import {
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { dataMemberOf, isFrameworkName, memberKeys } from "#helpers/reserved-keys";
-import { builtinCopy, builtinWritten, CURRENT, handOutRaw, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
+import { builtinCopy, builtinOrigin, builtinWritten, CURRENT, handOutRaw, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
 import { copyForComposition, isCompositionLayer } from "#helpers/composition";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
@@ -7768,16 +7768,7 @@ export class ApiManager extends ComponentBase {
 			}
 			return value;
 		};
-		const walk = async (fromWrapper, toWrapper, path) => {
-			if (WeakSetMethods.has(visited, fromWrapper)) return;
-			WeakSetMethods.add(visited, fromWrapper);
-			if (fromWrapper.____slothletInternal?.state?.materialized && !toWrapper.____slothletInternal?.state?.materialized) {
-				await toWrapper.___materialize?.();
-			}
-			// The members the tree's runtime changed travel with the tree it is copied from: the copy reads the tree's
-			// state as of its start, and a reload of the copy keeps what it reads, this included (#1136). A member the
-			// run's code assigned (a user assignment by key) keeps its standing too. The state each noted member was
-			// built with travels with it, so a later write that puts it back takes the note off there too (#1132).
+		const carryNotes = (fromWrapper, toWrapper) => {
 			const fromInternal = fromWrapper.____slothletInternal;
 			for (let index = 0, keys = fromInternal?.runtimeKeys ? setToArray(fromInternal.runtimeKeys) : []; index < keys.length; index++) {
 				SetMethods.add((toWrapper.____slothletInternal.runtimeKeys ??= new Set()), keys[index]);
@@ -7794,6 +7785,35 @@ export class ApiManager extends ComponentBase {
 				index++
 			)
 				SetMethods.add((toWrapper.____slothletInternal.userAssignedKeys ??= new Set()), keys[index]);
+		};
+		// A node the host set is written into the copy as a value, so its notes, and those of the nodes below it, are
+		// copied onto what was written.
+		const carryNotesBelow = (fromValue, toValue, seen = new Set()) => {
+			const nodeOf = (value) =>
+				value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+			const from = nodeOf(fromValue);
+			const to = nodeOf(toValue);
+			if (from === null || to === null || from === to || SetMethods.has(seen, from)) return;
+			SetMethods.add(seen, from);
+			carryNotes(from, to);
+			for (let index = 0, keys = Reflect.ownKeys(from); index < keys.length; index++) {
+				const key = keys[index];
+				if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key) || isFrameworkReservedKey(key)) continue;
+				carryNotesBelow(Reflect.getOwnPropertyDescriptor(from, key)?.value, Reflect.getOwnPropertyDescriptor(to, key)?.value, seen);
+			}
+		};
+		const walk = async (fromWrapper, toWrapper, path) => {
+			if (WeakSetMethods.has(visited, fromWrapper)) return;
+			WeakSetMethods.add(visited, fromWrapper);
+			if (fromWrapper.____slothletInternal?.state?.materialized && !toWrapper.____slothletInternal?.state?.materialized) {
+				await toWrapper.___materialize?.();
+			}
+			// The members the tree's runtime changed travel with the tree it is copied from: the copy reads the tree's
+			// state as of its start, and a reload of the copy keeps what it reads, this included (#1136). A member the
+			// run's code assigned (a user assignment by key) keeps its standing too. The state each noted member was
+			// built with travels with it, so a later write that puts it back takes the note off there too (#1132).
+			const fromInternal = fromWrapper.____slothletInternal;
+			carryNotes(fromWrapper, toWrapper);
 			const toProxy = toWrapper.____slothletInternal.proxy;
 			const atStart = startMembers(fromWrapper);
 			if (atStart !== null) {
@@ -7897,7 +7917,9 @@ export class ApiManager extends ComponentBase {
 					ownBuiltin(toProxy, key, fromValue, memberPath);
 					continue;
 				}
-				if (!ownBuiltin(toProxy, key, fromValue, memberPath)) carryMember(toProxy, key, held, carryValue(fromValue), memberPath);
+				if (ownBuiltin(toProxy, key, fromValue, memberPath)) continue;
+				carryMember(toProxy, key, held, carryValue(fromValue), memberPath);
+				carryNotesBelow(fromValue, Reflect.getOwnPropertyDescriptor(toProxy, key)?.value);
 			}
 		};
 		const toTarget = this.slothlet.boundApi ?? toRoot;
@@ -7939,6 +7961,7 @@ export class ApiManager extends ComponentBase {
 			}
 			if (Objects.hasOwn(toRoot, key) && Objects.is(toRoot[key], fromValue)) continue;
 			carryMember(toTarget, key, held, carryValue(fromValue), memberPath);
+			carryNotesBelow(fromValue, Reflect.getOwnPropertyDescriptor(toTarget, key)?.value);
 		}
 	}
 
@@ -8049,7 +8072,7 @@ export class ApiManager extends ComponentBase {
 	 * @param {Object} existingProxy - The existing proxy/wrapper to collect from
 	 * @param {Object} freshApi - The fresh API from rebuild (keys to exclude)
 	 * @param {?*} [previousHolder=null] - The reloading module's previous build at this node, the exact
-	 *   record of what it contributed last time (see `#accessorWasOurs`). Null when unknown.
+	 *   record of what it contributed last time (see `#standsAsBuilt`). Null when unknown.
 	 * @param {boolean} [carryAccessors=true] - Whether accessor members are stashed for the restore.
 	 *   False when only the collected keys are read (#restoreInto).
 	 * @returns {Object} Map of custom property names to their values
@@ -8096,9 +8119,9 @@ export class ApiManager extends ComponentBase {
 					// the restore puts it back as an accessor. One the fresh content provides is left to that
 					// content's own adoption, as before — and so is one the reloading module itself
 					// contributed: its previous build at this node is the exact record of that, and the
-					// accessor goes with the module's new file (see `#accessorWasOurs`). An enumerable one is
+					// accessor goes with the module's new file (see `#standsAsBuilt`). An enumerable one is
 					// collected either way for a caller that reads only the collected keys.
-					if (!provided && !(carryAccessors && this.#accessorWasOurs(previousHolder, key, described)) && (carryAccessors || plain))
+					if (!provided && !(carryAccessors && this.#standsAsBuilt(wrapper, previousHolder, key, described)) && (carryAccessors || plain))
 						carry(key, described);
 					continue;
 				}
@@ -8117,7 +8140,7 @@ export class ApiManager extends ComponentBase {
 				// the reload answers each member against the fresh value, so one the fresh value no longer has
 				// goes, and one it has takes the fresh value (#1427). A runtime write is not the build's value,
 				// and the carry keeps it, as it keeps another module's member.
-				if (this.#plainWasOurs(previousHolder, key, val)) continue;
+				if (this.#standsAsBuilt(wrapper, previousHolder, key, { __proto__: null, value: val })) continue;
 				if (plain) customProps[key] = val;
 				else if (!provided) carry(key, described);
 			} catch {
@@ -8146,63 +8169,47 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether an accessor on a node being reloaded is the reloading module's own, read from its
-	 * previous build at that node (`previousHolder`). The record is exact because a node's impl holds
-	 * the accessor descriptors its own build exported — adoption moves data members off the impl and
-	 * leaves accessors on it — while a member another module merged onto the node is written at the
-	 * wrapper and never enters the impl. So a key the record does not hold, or holds as a data value,
-	 * is an accessor a module not being reloaded contributed and the carry must keep; a key the
-	 * record holds as an accessor is the reloading module's own when its halves are the same
-	 * functions the record holds, and goes with the module's new file.
+	 * Whether what a node holds at a key is what the reloading module's previous build put there, so the file decides what
+	 * stands there next (#1427); anything else is a write, or another module's member, and stays. This is the one place a
+	 * reload asks that.
+	 *
+	 * A getter or setter is the module's when its halves are the functions the previous build holds: a node's impl holds the
+	 * accessors its own build exported (adoption moves data members off it and leaves accessors), while a member another
+	 * module merged onto the node is written at the wrapper and never enters the impl (#2138).
+	 *
+	 * For data the node's notes of runtime writes answer first: a member written and put back to its built value stays
+	 * written. What is left is compared with the value the build put there (`___builtRecord`'s note first, then the member
+	 * of the previous build), a node by the value it holds and by holding no write, and a run's own copy of a built-in by
+	 * what the original held when the run started. A key the previous build does not hold is not the module's.
+	 * @param {object} wrapper - The node holding the member now.
 	 * @param {?*} previousHolder - The module's previous build at this node, or null when unknown.
 	 * @param {string|symbol} key - The member key.
-	 * @param {Object} described - The live accessor descriptor.
-	 * @returns {boolean} Whether the reloading module contributed this accessor.
+	 * @param {PropertyDescriptor} described - The member as the node holds it.
+	 * @returns {boolean} Whether it stands as built.
 	 * @private
 	 */
-	#accessorWasOurs(previousHolder, key, described) {
+	#standsAsBuilt(wrapper, previousHolder, key, described) {
 		if (!previousHolder || (typeof previousHolder !== "object" && typeof previousHolder !== "function")) {
 			return false;
 		}
-		const holder = resolveWrapper(previousHolder) ?? previousHolder;
-		const impl = holder?.____slothletInternal?.impl ?? holder;
-		if (!impl || (typeof impl !== "object" && typeof impl !== "function")) {
-			return false;
+		const previousWrapper = resolveWrapper(previousHolder);
+		const impl = (previousWrapper ?? previousHolder).____slothletInternal?.impl ?? previousWrapper ?? previousHolder;
+		const previous =
+			impl && (typeof impl === "object" || typeof impl === "function") ? Reflect.getOwnPropertyDescriptor(impl, key) : undefined;
+		if (!("value" in described)) {
+			if (previous === undefined || "value" in previous) return false;
+			const live = originalAccessor(described);
+			const recorded = originalAccessor(previous);
+			return (live.get ?? null) === (recorded.get ?? null) && (live.set ?? null) === (recorded.set ?? null);
 		}
-		const previous = Reflect.getOwnPropertyDescriptor(impl, key);
-		if (previous === undefined || "value" in previous) {
-			return false;
-		}
-		const live = originalAccessor(described);
-		const recorded = originalAccessor(previous);
-		return (live.get ?? null) === (recorded.get ?? null) && (live.set ?? null) === (recorded.set ?? null);
-	}
-
-	/**
-	 * Whether a plain member on a node being reloaded is the reloading module's own, so the carry must
-	 * not put it back over what the file says now (#1427). Read from the module's previous build at that
-	 * node (`previousHolder`): its impl holds the members that stay on it, and its note the bare values
-	 * adoption took off it (`___builtMember`).
-	 * @param {?*} previousHolder - The module's previous build at this node, or null when unknown.
-	 * @param {string|symbol} key - The member key.
-	 * @param {*} value - The value the node holds.
-	 * @returns {boolean} Whether the reloading module contributed this member as data.
-	 * @private
-	 */
-	#plainWasOurs(previousHolder, key, value) {
-		// A built-in a run wrote is its copy, not the value the build put there: the write is carried.
-		if (builtinWritten(value)) return false;
-		if (!previousHolder || (typeof previousHolder !== "object" && typeof previousHolder !== "function")) {
-			return false;
-		}
-		if (resolveWrapper(previousHolder)?.___builtMember(key, value)) return true;
-		const holder = resolveWrapper(previousHolder) ?? previousHolder;
-		const impl = holder?.____slothletInternal?.impl ?? holder;
-		if (!impl || (typeof impl !== "object" && typeof impl !== "function")) {
-			return false;
-		}
-		const previous = Reflect.getOwnPropertyDescriptor(impl, key);
-		return previous !== undefined && "value" in previous;
+		if (wrapper.___holdsRuntimeWrite(key)) return false;
+		const recorded = previousWrapper?.___builtRecord(key) ?? (previous !== undefined && "value" in previous ? previous : undefined);
+		if (recorded === undefined) return false;
+		const node = resolveWrapper(described.value);
+		if (node !== null && node.___runtimeWrites() !== null) return false;
+		const value = node === null ? described.value : node.____slothletInternal.impl;
+		if (builtinOrigin(value) !== undefined) return !builtinWritten(value);
+		return wrapper.___unchanged(recorded, { __proto__: null, value });
 	}
 
 	/**
@@ -8383,7 +8390,7 @@ export class ApiManager extends ComponentBase {
 		// Only a namespace is set apart member by member: any other value is replaced whole.
 		const split =
 			forceReplace && !unifiedWrapperOwn.UnifiedWrapper._isOneValue(wrapper.____slothletInternal.impl)
-				? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement)
+				? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement, previousApi)
 				: null;
 		const freshContribution = implForReload;
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
@@ -8401,7 +8408,19 @@ export class ApiManager extends ComponentBase {
 					)
 				: [];
 		const setsAside = !!split && (MapMethods.size(split.foreign) > 0 || MapMethods.size(split.shared) > 0);
-		if ((setsAside || unmerged.length > 0) && implForReload !== null && typeof implForReload === "object") {
+		// A shared subfolder whose value is now of another kind is put in whole: its node can't take that value in place.
+		const replaced = [];
+		for (const ofEntry of mapEntries(split?.shared)) {
+			const key = ofEntry[0];
+			const fresh = byMember ? Reflect.getOwnPropertyDescriptor(implForReload, key)?.value : undefined;
+			const node = resolveWrapper(ofEntry[1].value);
+			const childPath = `${apiPath}.${String(key)}.`;
+			const hostsMount = ArrayMethods.some(placement?.mounts ?? [], (mount) => StringMethods.startsWith(mount, childPath));
+			if (fresh === undefined || hostsMount || node.___takesInPlace(fresh)) continue;
+			MapMethods.delete(split.shared, key);
+			listPush(replaced, node);
+		}
+		if ((setsAside || unmerged.length > 0) && byMember) {
 			const withoutSetAside = {};
 			for (let ofIndex = 0, ofList = memberKeys(implForReload); ofIndex < ofList.length; ofIndex++) {
 				const k = ofList[ofIndex];
@@ -8419,7 +8438,7 @@ export class ApiManager extends ComponentBase {
 		// lazy wrappers should be preserved as-is so ___adoptImplChildren can call
 		// ___resetLazy with the fresh materializeFunc.
 		// A function impl (a default-export leaf) is replaced whole.
-		if (implForReload && typeof implForReload === "object") {
+		if (byMember) {
 			for (let ofIndex = 0, ofList = Objects.keys(implForReload); ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
 				// A member the module holds through an accessor is no rebuilt child: it is left for the adoption, unread (#1469).
@@ -8464,6 +8483,7 @@ export class ApiManager extends ComponentBase {
 		wrapper.___setImpl(implForReload, moduleID, false, true, forceReplace);
 
 		if (split && MapMethods.size(split.foreign) + MapMethods.size(split.shared) > 0) this._reattachSetAsideChildren(wrapper, split);
+		for (let index = 0; index < replaced.length; index++) replaced[index].___leaveTree();
 		if (keepForeignCallable) {
 			wrapper.____slothletInternal.impl = previousImpl;
 			wrapper.____slothletInternal.adoptedCallableFrom = adoptedCallableBefore;
@@ -8662,7 +8682,7 @@ export class ApiManager extends ComponentBase {
 	 *   (`shared`), and the namespace's key order before they were set aside.
 	 * @private
 	 */
-	_partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) {
+	_partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement, previousApi = null) {
 		const foreign = new Map();
 		const shared = new Map();
 		const ownership = this.slothlet.handlers.ownership;
@@ -8708,6 +8728,11 @@ export class ApiManager extends ComponentBase {
 				}
 				const owner = prior ? ownership.snapshotOwner(prior) : ownership.getCurrentOwner(childPath)?.moduleID;
 				if (SetMethods.has(reloadGroup, owner)) continue;
+				// A leaf that still stands as the reloading module built it follows its file, unless a module mounted on the
+				// api holds it: the record naming the root load is what a write over the api leaves.
+				const held = this.slothlet.handlers.apiCacheManager.get(owner);
+				const atRoot = held === undefined || held.endpoint === "." || held.endpoint === "";
+				if (atRoot && this.#standsAsBuilt(wrapper, previousApi, key, descriptor)) continue;
 			}
 			MapMethods.set(foreign, key, descriptor);
 			// Adopted children are configurable, so this removes them. Were one not, the replace could

@@ -699,3 +699,47 @@ describe("a reload the run makes after a deep write leaves the array of a module
 		}
 	});
 });
+
+describe("a root member the host fixed as writable, asked read-only by a run with a tree of its own", () => {
+	const FIXED = path.join(ROOT, "rootfixed");
+	const VALUES = { "a number": () => 1, "an object": () => ({ n: 1 }), "a function": () => () => 1 };
+	const answer = (value) => (typeof value === "function" ? value() : typeof value === "object" ? value.n : value);
+
+	beforeAll(() => {
+		mkdirSync(FIXED, { recursive: true });
+		write("rootfixed/reader.mjs", [
+			'import { self } from "@cldmv/slothlet/runtime";',
+			"export const read = () => {",
+			"	const value = self.held;",
+			'	return typeof value === "function" ? value() : typeof value === "object" ? value.n : value;',
+			"};"
+		]);
+	});
+
+	describe.each(Object.keys(VALUES))("holding %s", (kind) => {
+		it.each(CONFIGS)("$mode/$runtime/$permissions/$isolation: the run and a module called in it read it", async (cfg) => {
+			const api = await slothlet({
+				base: FIXED,
+				mode: cfg.mode,
+				runtime: cfg.runtime,
+				silent: true,
+				scope: { isolation: cfg.isolation },
+				...(PERMISSIONS[cfg.permissions] ? { permissions: PERMISSIONS[cfg.permissions] } : {})
+			});
+			Object.defineProperty(api, "held", { value: VALUES[kind](), writable: true, enumerable: true, configurable: false });
+			await api.slothlet.context.run.self({}, async (view) => {
+				await view.slothlet.api.add("runOwn", OTHER);
+				const define = () => Object.defineProperty(view, "held", { writable: false });
+				// An object or a function takes no such definition from the run; a number does.
+				if (kind === "a number") define();
+				else expect(define).toThrow(TypeError);
+				expect(answer(view.held)).toBe(1);
+				expect(await view.reader.read()).toBe(1);
+				expect(answer(Object.getOwnPropertyDescriptor(view, "held").value)).toBe(1);
+			});
+			expect(answer(api.held)).toBe(1);
+			if (kind !== "a number") expect(Object.getOwnPropertyDescriptor(api, "held").writable).toBe(true);
+			await api.slothlet.shutdown();
+		});
+	});
+});

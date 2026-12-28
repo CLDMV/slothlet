@@ -2763,12 +2763,29 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
+			 * What the node's own build noted it put at a key, as a data descriptor, or undefined when it noted nothing there.
+			 * @private
+			 */
+			___builtRecord(key) {
+				const built = this.____slothletInternal.builtMembers;
+				return built != null && MapMethods.has(built, key) ? { __proto__: null, value: MapMethods.get(built, key) } : undefined;
+			}
+
+			/**
+			 * Whether two descriptors of a member stand for the same member (see `memberUnchanged` in the traps).
+			 * @private
+			 */
+			___unchanged(before, after) {
+				return memberUnchanged(before, after);
+			}
+
+			/**
 			 * Whether the value a node holds at a key is the one its own build put there.
 			 * @private
 			 */
 			___builtMember(key, value) {
-				const built = this.____slothletInternal.builtMembers;
-				return built != null && MapMethods.has(built, key) && Objects.is(MapMethods.get(built, key), value);
+				const built = this.___builtRecord(key);
+				return built !== undefined && Objects.is(built.value, value);
 			}
 
 			/**

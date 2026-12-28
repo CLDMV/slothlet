@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T13:07:10-08:00 (1798405630)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -221,6 +221,23 @@ let adoptDefinedAccessor,
 	viewsShared;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
+
+/**
+ * The keys of a shell filled to be closed, in the order the view listed them before. A shell keeps members in the order
+ * they were put on it, and one the view fixed earlier (a new member a definition made) is there before the others.
+ * @param {object|Function} shell - The closed shell.
+ * @param {Array<string|symbol>|null} listed - What the view listed when the shell was filled, or null.
+ * @returns {Array<string|symbol>} The shell's keys: those listed, in that order, then any other.
+ * @private
+ */
+function keysInListedOrder(shell, listed) {
+	const held = setFrom(Reflect.ownKeys(shell));
+	const keys = [];
+	for (let index = 0; listed !== null && index < listed.length; index++)
+		if (SetMethods.delete(held, listed[index])) listPush(keys, listed[index]);
+	for (const name of setValues(held)) listPush(keys, name);
+	return keys;
+}
 
 /**
  * Whether a function runs none of a module's code of its own: the engine's (`Function.prototype.toString` reports
@@ -5253,6 +5270,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const names = typeof prop === "string" ? MapMethods.get(run.below, key) : undefined;
 			return names !== undefined && SetMethods.has(names, prop);
 		};
+		/** What the view listed when its shell was filled to be closed (see {@link keysInListedOrder}). */
+		let closedOrder = null;
 		let syncing = false;
 		/**
 		 * Give this view what the view that closed the node holds (see closedAt): its members, prototype and closing.
@@ -5262,7 +5281,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const syncShell = (other) => {
 			syncing = true;
 			try {
-				const keys = Reflect.ownKeys(other);
+				const keys = (closedOrder = Reflect.ownKeys(other));
 				const held = setFrom(keys);
 				for (let index = 0, mine = Reflect.ownKeys(shell); index < mine.length; index++)
 					if (!SetMethods.has(held, mine[index])) Reflect.deleteProperty(shell, mine[index]);
@@ -5285,7 +5304,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const mirrorNode = (node) => {
 			syncing = true;
 			try {
-				const keys = Reflect.ownKeys(node);
+				const keys = (closedOrder = Reflect.ownKeys(node));
 				const held = setFrom(keys);
 				for (let index = 0, mine = Reflect.ownKeys(shell); index < mine.length; index++)
 					if (!SetMethods.has(held, mine[index])) Reflect.deleteProperty(shell, mine[index]);
@@ -5408,7 +5427,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			syncing = true;
 			try {
 				if (arrayView) shell.length = Reflect.get(view, "length");
-				const keys = Reflect.ownKeys(view);
+				const keys = (closedOrder = Reflect.ownKeys(view));
 				for (let index = 0; index < keys.length; index++) {
 					const held = memberForShell(keys[index]);
 					if (held !== undefined) {
@@ -6641,10 +6660,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const previous = delegatedRunSink;
 				const previousHeld = delegatedRunHeld;
 				if (previous === null) delegatedRunHeld = op === "set" ? heldInRun(prop) : undefined;
-				delegatedRunSink = sink;
+				// A definition that fixes the member fixes it for this run alone: the outer view holds none of the change, so it
+				// is handed one that leaves the member configurable, and this run records it as it was given.
+				const fixes = op === "define" && payload !== null && typeof payload === "object" && payload.configurable === false;
+				const handed = fixes ? { __proto__: null, ...payload, configurable: true } : payload;
+				delegatedRunSink = fixes
+					? (made) => sink({ ...made, descriptor: { __proto__: null, ...made.descriptor, configurable: false } })
+					: sink;
 				try {
 					// The outer view's own copy-on-write access for this run, not a use of it by this run's code (see takeForward).
-					return forwardedTo(real, () => apply(real));
+					return forwardedTo(real, () => (fixes ? Reflect.defineProperty(real, prop, handed) : apply(real)));
 				} finally {
 					delegatedRunSink = previous;
 					delegatedRunHeld = previousHeld;
@@ -7466,10 +7491,19 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							const made = change("define", prop, descriptor);
 							// A definition that fixes the member (`configurable: false`) is on the shell too, the target the proxy's
 							// invariants are checked against: the view reports a fixed member only when its target holds it (#936).
-							if (made && complete !== null && !complete.configurable) fixOnShell(prop, complete);
+							// A definition naming no value keeps the member's, which the shell holds as the view reads it after the change.
+							if (made && complete !== null && !complete.configurable)
+								fixOnShell(
+									prop,
+									forked() && "value" in complete && !("value" in descriptor)
+										? { __proto__: null, ...complete, value: readNow(prop) }
+										: complete
+								);
 							return made;
 						},
 						deleteProperty(_t, prop) {
+							// A member the run fixed can't be deleted, as on an object.
+							if (!closed() && Reflect.getOwnPropertyDescriptor(shell, prop)?.configurable === false) return false;
 							return change("delete", prop, undefined);
 						},
 						has(_t, prop) {
@@ -7513,7 +7547,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							return WeakMapMethods.has(RUN_OF_VIEW, real) ? readThroughOuter(() => prop in real) : prop in real;
 						},
 						ownKeys() {
-							if (closed()) return Reflect.ownKeys(shell);
+							if (closed()) return keysInListedOrder(shell, closedOrder);
 							const node = forked() ? current() : real;
 							const copy = forked() ? undefined : arrayCopy();
 							if (copy !== undefined) {
@@ -7771,7 +7805,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// Closing the node is a write at its path, checked before the view closes.
 							if (!forked() && !nodeChange("close")) return false;
 							if (arrayView) shell.length = Reflect.get(view, "length");
-							const keys = Reflect.ownKeys(view);
+							const keys = (closedOrder = Reflect.ownKeys(view));
 							for (let index = 0; index < keys.length; index++) {
 								let described;
 								try {

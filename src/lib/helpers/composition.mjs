@@ -438,7 +438,7 @@ export function refusesMemberWrite(value, key, held = undefined, open = undefine
  * const layer = layerOver(mod.default);
  * layer.extra = mod.extra; // held by the layer; mod.default is unchanged
  */
-function layerOver(underlying, members = [], hidden = [], handOut = null, written = null) {
+function layerOver(underlying, members = [], hidden = [], { handOut = null, written = null, carry = false } = {}) {
 	const added = new Map();
 	// `hidden` is an array, or the set another layer hides.
 	const removed = Arrays.isArray(hidden) ? setFrom(hidden) : setFrom(setToArray(hidden));
@@ -551,7 +551,11 @@ function layerOver(underlying, members = [], hidden = [], handOut = null, writte
 			return true;
 		},
 		defineProperty(_shell, key, descriptor) {
-			if (handOut !== null && "value" in descriptor) SetMethods.add(runs, key);
+			// A member the run defined is answered as it is, once the definition is taken.
+			const taken = (done) => {
+				if (done && handOut !== null && "value" in descriptor) SetMethods.add(runs, key);
+				return done;
+			};
 			// The shell's fixed key (an array's `length`) takes only what the array's own would: a data
 			// value, staying non-configurable and non-enumerable.
 			// It also stays writable: the shell holds it writable, and a non-configurable key may not be
@@ -566,7 +570,7 @@ function layerOver(underlying, members = [], hidden = [], handOut = null, writte
 			if (pinned(key)) {
 				if (!Reflect.defineProperty(shell, key, descriptor)) return false;
 				MapMethods.set(added, key, Reflect.getOwnPropertyDescriptor(shell, key));
-				return true;
+				return taken(true);
 			}
 			// A define that leaves out a field keeps the member's current one, as on an object (#585 review): a
 			// member still forwarded starts from the value's own. The fixed key with no new value is unchanged.
@@ -584,7 +588,7 @@ function layerOver(underlying, members = [], hidden = [], handOut = null, writte
 						configurable: false,
 						...descriptor
 					};
-			return hold(key, layerMember(current, complete), complete.configurable === false);
+			return taken(hold(key, layerMember(current, complete), complete.configurable === false));
 		},
 		deleteProperty(_shell, key) {
 			// The shell's fixed key (an array's `length`) cannot go, as on the array itself, and neither can a
@@ -647,7 +651,7 @@ function layerOver(underlying, members = [], hidden = [], handOut = null, writte
 	const layer = !standsForData(underlying)
 		? new NativeProxy(shell, layerHandler)
 		: enrollFront(shell, layerHandler, () => objectRoute({ raw: () => underlying }));
-	WeakMapMethods.set(LAYERS, layer, { underlying, added, removed, handOut, runs });
+	WeakMapMethods.set(LAYERS, layer, { underlying, added, removed, handOut, runs, carry });
 	return layer;
 }
 
@@ -723,8 +727,8 @@ export function copyForComposition(value, { addsMembers = false, handOut = null 
 		const members = mapList(mapEntriesToArray(layered.added), (entry1) => [entry1[0], { __proto__: null, ...entry1[1] }]);
 		// A copy of a run's layer is that run's too: the node holding it is built from a copy.
 		return handOut === null && layered.handOut !== null
-			? layerOver(layered.underlying, members, layered.removed, layered.handOut, layered.runs)
-			: layerOver(layered.underlying, members, layered.removed, handOut);
+			? layerOver(layered.underlying, members, layered.removed, { handOut: layered.handOut, written: layered.runs, carry: layered.carry })
+			: layerOver(layered.underlying, members, layered.removed, { handOut, carry: layered.carry });
 	}
 	if (util.types.isProxy(value)) {
 		// A proxy revoked after it was held answers nothing (#2001): no layer is laid over it, and it is kept
@@ -797,8 +801,7 @@ export function layerOnto(layered, underlying) {
 				})
 			: [],
 		prior?.removed ?? [],
-		prior?.handOut ?? null,
-		prior?.runs ?? null
+		{ handOut: prior?.handOut ?? null, written: prior?.runs ?? null, carry: prior?.carry ?? false }
 	);
 }
 
@@ -827,8 +830,7 @@ export function relayer(layered, members) {
 			return (prior == null ? undefined : MapMethods.has(prior.added, key)) || !Reflect.getOwnPropertyDescriptor(underlying, key);
 		}),
 		prior?.removed ?? [],
-		prior?.handOut ?? null,
-		prior?.runs ?? null
+		{ handOut: prior?.handOut ?? null, written: prior?.runs ?? null, carry: prior?.carry ?? false }
 	);
 }
 
