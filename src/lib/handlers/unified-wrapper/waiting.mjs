@@ -983,7 +983,7 @@ export function WaitingLayer(Base) {
 				const assertChange = (prop, takesOverNode = true) => {
 					const parts = filterList(splitText(nodePath(), "."), Boolean);
 					if (typeof prop === "string") listPush(parts, prop);
-					assertOwnedWriteAt(wrapper, parts, null, takesOverNode);
+					assertOwnedWriteAt(wrapper, parts, null, null, takesOverNode);
 				};
 				// What the code reading now (its module, or the host) last did to `prop` through a stand-in for this node while it
 				// has not loaded: the member it assigned or defined, as a descriptor, or that it deleted — the last change it made
