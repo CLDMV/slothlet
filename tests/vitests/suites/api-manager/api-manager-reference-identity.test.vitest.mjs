@@ -132,6 +132,7 @@ describe.each(HOT_RELOAD_MATRIX)("Hot Reload Reference Identity - $name", ({ con
 
 		if (config.mode === "lazy") {
 			// references held after the load stay the same
+			await api.deep.util;
 			expect(api.deep?.util).toBe(utilRef);
 			expect(api.deep?.math).toBe(mathRef);
 		} else {
@@ -208,6 +209,8 @@ describe.each(HOT_RELOAD_MATRIX)("Hot Reload Reference Identity - $name", ({ con
 
 		if (config.mode === "lazy") {
 			// references held after the load stay the same
+			await api.comprehensive.advanced;
+			await api.comprehensive.util;
 			expect(api.comprehensive?.advanced).toBe(refs.advanced);
 			expect(api.comprehensive?.math).toBe(refs.math);
 			expect(api.comprehensive?.util).toBe(refs.util);
