@@ -200,3 +200,16 @@ export function third(name = "split") {
 export function count() {
 	return self.owner.countedRunsOf();
 }
+
+/**
+ * What the node at a path serializes to, read here, with the code and target of what it threw.
+ * @param {string} path - The path.
+ * @returns {string|{threw: string, target: *}} The JSON text, or what the throw names.
+ */
+export function jsonFull(path) {
+	try {
+		return JSON.stringify(at(path));
+	} catch (error) {
+		return { threw: error?.code, message: error?.message, target: error?.details?.target ?? error?.target ?? null };
+	}
+}
