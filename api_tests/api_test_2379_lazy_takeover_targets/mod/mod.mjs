@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:33:48-08:00 (1798410828)
+ *	@Last modified time: 2026-12-27T18:19:39-08:00 (1798424379)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -69,6 +69,9 @@ export const delForeignPlain = () => {
 export const delGen = () => {
 	delete self.gen;
 };
+export const delGenoObj = () => {
+	delete self.geno.obj;
+};
 export const delDual = () => {
 	delete self.ns.dual;
 };
@@ -97,4 +100,21 @@ export const repDualLabel = () => {
 };
 export const delForeignNest = () => {
 	delete self.foreign.nest;
+};
+export const writeProtoSecret = () => {
+	self.shapes2.Foo.prototype.hiSecret = () => "EVIL";
+	return self.shapes2.Foo.prototype.hiSecret();
+};
+export const writeGivenProtoSecret = () => {
+	const proto = self.shapes2.give();
+	proto.hiSecret = () => "EVIL";
+	return self.shapes2.Foo.prototype.hiSecret();
+};
+export const readProtoStatic = () => self.shapes2.Foo.prototype.constructor.hiStatic;
+export const readHiSecret = () => self.shapes2.Foo.prototype.hiSecret();
+export const delForeign = () => {
+	delete self.foreign;
+};
+export const delDualObj = () => {
+	delete self.ns.dual.obj;
 };

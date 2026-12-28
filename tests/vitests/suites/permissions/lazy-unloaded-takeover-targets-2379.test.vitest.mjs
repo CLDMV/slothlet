@@ -54,6 +54,9 @@ const BASE = resolve(API_TEST_BASE, "api_test_2379_lazy_takeover_targets");
 const FOREIGN = resolve(API_TEST_BASE, "api_test_2379_lazy_private_member", "foreign");
 const REACH = resolve(API_TEST_BASE, "api_test_2379_pattern_reach");
 const ISSUE = resolve(API_TEST_BASE, "api_test_2379_issue_example");
+// The module the last describe mounts, whose folders hold public members only: the delete's refusal is the
+// unloaded-privacy ask alone, nothing eager's own read of the loaded members would refuse.
+const WIDE = resolve(API_TEST_BASE, "api_test_2379_lazy_takeover_wide");
 
 describe.each([{ runtime: "async" }, { runtime: "live" }])(
 	"a takeover of an unloaded node answers as eager does, per target (#2379) — $runtime",
@@ -1145,6 +1148,227 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 
 		it("with the private scope off the same replace answers as eager does (control)", async () => {
 			await caseStates({ policy: "allow", rules: [] }, "set", { eager: "done", before: "done" });
+		});
+	}
+);
+
+describe.each([{ runtime: "async" }, { runtime: "live" }])(
+	"the round's findings: the reach matcher, the rule order, the negated deny, the message, and the host's member (#2379) — $runtime",
+	({ runtime }) => {
+		/** The api of the row in flight. @type {object|null} */
+		let api = null;
+
+		afterEach(async () => {
+			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+			api = null;
+		});
+
+		/**
+		 * Boot the fixture in the mode asked, with the rules asked, and the foreign module mounted — itself loaded,
+		 * its own folders not — when the row runs against it.
+		 * @param {string} mode - The instance's mode ("eager" or "lazy").
+		 * @param {object} permissions - The permissions config.
+		 * @param {boolean} [foreign=false] - Whether `api.add` mounts the foreign module, and the mount itself is
+		 *   awaited so its folders are the nodes that have not loaded.
+		 * @returns {Promise<object>} The api.
+		 */
+		const boot = async (mode, permissions, foreign = false) => {
+			api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions });
+			if (foreign) {
+				await api.slothlet.api.add("foreign", WIDE, { id: "foreign" });
+				await api.foreign;
+			}
+			return api;
+		};
+
+		/**
+		 * Run one of a module's changes, reporting what it came to and the error it was refused with.
+		 * @param {object} instance - The api.
+		 * @param {string} op - The module's export to run.
+		 * @param {string} [mount="mod"] - The module the export is run on.
+		 * @returns {Promise<{result: string, error: object|null}>} The outcome.
+		 */
+		const runOp = async (instance, op, mount = "mod") => {
+			try {
+				const result = await instance[mount][op]();
+				return { result: result === undefined ? "done" : String(result), error: null };
+			} catch (error) {
+				return { result: error?.code ?? String(error), error };
+			}
+		};
+
+		/**
+		 * One case in three states: eager, lazy before the nodes have loaded, and lazy after every path the refusal
+		 * named has been awaited — following the message literally is enough for the next try to answer as eager
+		 * does. When the answer does not wait (`paths` null), the before leg expects eager's answer outright.
+		 * @param {object} permissions - The permissions config the case runs under.
+		 * @param {string} op - The module's export the case runs.
+		 * @param {string} eager - The outcome eager gives; the answer lazy is held to once the nodes have loaded.
+		 * @param {string} before - The outcome lazy gives before the nodes have loaded.
+		 * @param {string[]|null} [paths=null] - The paths the refusal names; null when its answer does not wait.
+		 * @param {string} [mount="mod"] - The module the export is run on.
+		 * @param {boolean} [foreign=false] - Whether the case runs against the foreign module, mounted and awaited.
+		 * @returns {Promise<void>}
+		 */
+		const caseStates = async (permissions, op, eager, before, paths = null, mount = "mod", foreign = false) => {
+			await withSuppressedSlothletErrorOutput(async () => {
+				expect((await runOp(await boot("eager", permissions, foreign), op, mount)).result).toBe(eager);
+				const early = await boot("lazy", permissions, foreign);
+				const earlyRun = await runOp(early, op, mount);
+				expect(earlyRun.result).toBe(before);
+				if (paths !== null) {
+					expect(earlyRun.error?.code).toBe("PERMISSION_DENIED");
+					expect(earlyRun.error?.details?.paths).toEqual(paths);
+					expect(String(earlyRun.error?.hint)).toContain("Await");
+				}
+				const settled = await boot("lazy", permissions);
+				const firstRun = await runOp(settled, op, mount);
+				for (const awaitPath of firstRun.error?.details?.paths ?? []) {
+					let node = settled;
+					for (const segment of awaitPath.split(".")) node = await node[segment];
+				}
+				expect((await runOp(settled, op, mount)).result).toBe(eager);
+			});
+		};
+
+		it("a deny beside a star-star on the pattern reaches the prototype member it names", async () => {
+			// `**Secret` matches a run of whole segments joined by a dot, as the compiled matcher reads it: the write
+			// to the prototype's method is refused in every state — the write's own answer, nothing to await — and the
+			// method stands.
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "shapes2.**Secret:write", effect: "deny" }] },
+				"writeProtoSecret",
+				"PERMISSION_DENIED",
+				"PERMISSION_DENIED"
+			);
+			const after = await runOp(api, "readHiSecret");
+			expect(after.result).toBe("clean");
+		});
+
+		it("the same deny reaches the write made through a function the module hands out", async () => {
+			// Eager refuses the write at the member's own path. Before the load the write through the handed-out
+			// prototype neither goes through nor is refused — the answer the base gives unloaded too — so the row
+			// pins that answer instead of eager's, which the write's own ask answers once the module has loaded.
+			await withSuppressedSlothletErrorOutput(async () => {
+				expect(
+					(
+						await runOp(
+							await boot("eager", { policy: "allow", rules: [{ caller: "mod.**", target: "shapes2.**Secret:write", effect: "deny" }] }),
+							"writeGivenProtoSecret"
+						)
+					).result
+				).toBe("PERMISSION_DENIED");
+				const early = await boot("lazy", {
+					policy: "allow",
+					rules: [{ caller: "mod.**", target: "shapes2.**Secret:write", effect: "deny" }]
+				});
+				expect((await runOp(early, "writeGivenProtoSecret")).result).toBe("clean");
+			});
+		});
+
+		it("an unloaded delete a star-star deny cannot match on the target itself still waits for the load", async () => {
+			// `**label` matches the joined run the file's members make beneath the folder, so the delete of the
+			// unloaded folder waits for the load, and answers as eager does after it.
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "ns.**label", effect: "deny" }] },
+				"delDeep",
+				"PERMISSION_DENIED",
+				"PERMISSION_DENIED",
+				["ns.deep.inner", "ns.deep.run"]
+			);
+		});
+
+		it("rules of equal specificity answer in registration order, the last one first", async () => {
+			// Two rules of the same shape: the later registration wins the tie, as the read gate orders one decision,
+			// so the allow the host registered after the deny answers and the delete is judged as eager judges it.
+			await caseStates(
+				{
+					policy: "allow",
+					rules: [
+						{ caller: "mod.**", target: "ns.deep.**", effect: "deny" },
+						{ caller: "mod.**", target: "ns.deep.**", effect: "allow" }
+					]
+				},
+				"delDeep",
+				"done",
+				"done"
+			);
+		});
+
+		it("rules of equal specificity answer in registration order under a deny default too", async () => {
+			await caseStates(
+				{
+					mode: "on",
+					policy: "deny",
+					rules: [
+						{ caller: "mod.**", target: "ns.deep.**", effect: "deny" },
+						{ caller: "mod.**", target: "ns.deep.**", effect: "allow" }
+					]
+				},
+				"delDeep",
+				"done",
+				"done"
+			);
+		});
+
+		it("a deny negated whole does not reach what its pattern covers", async () => {
+			// `!ns.**` denies what is NOT beneath ns, so nothing beneath the unloaded folder answers to it: the delete
+			// is judged as eager judges it, in every state.
+			await caseStates({ policy: "allow", rules: [{ caller: "mod.**", target: "!ns.**", effect: "deny" }] }, "delDeep", "done", "done");
+		});
+
+		it("a deny negated whole over a brace list does not reach what the list covers", async () => {
+			await caseStates(
+				{
+					policy: "allow",
+					rules: [{ caller: "mod.**", target: "!{ns,ns.**,mod.**,slothlet.**}", effect: "deny" }]
+				},
+				"delDeep",
+				"done",
+				"done"
+			);
+		});
+
+		it("a delete of a loaded folder whose subfolders have not loaded names every path in one go", async () => {
+			// The takeover reaches every unloaded folder beneath the loaded one, so the refusal names the leaves of
+			// all of them at once — nested folders included — and after those have been awaited the delete answers as
+			// eager does.
+			await caseStates(
+				{ policy: "allow", rules: [] },
+				"delForeign",
+				"done",
+				"PERMISSION_DENIED",
+				["foreign.adda.b", "foreign.defs.a", "foreign.defs.b", "foreign.nest.s1.a", "foreign.nest.s1.t.b", "foreign.nest.s2.c"],
+				"mod",
+				true
+			);
+		});
+
+		it("a member the host wrote onto the unloaded node does not hide the members its file brings", async () => {
+			// The host's write queues on the node while it waits; the file's own members are still what the deny
+			// reads, so the delete waits for the load and is refused as eager refuses it.
+			await withSuppressedSlothletErrorOutput(async () => {
+				const early = await boot("lazy", {
+					policy: "allow",
+					rules: [{ caller: "mod.**", target: "ns.deep.inner.label", effect: "deny" }]
+				});
+				api.ns.deep.other = 1;
+				const earlyRun = await runOp(early, "delDeep");
+				expect(earlyRun.result).toBe("PERMISSION_DENIED");
+			});
+		});
+
+		it("a delete of a member a self-named file brings is held to the rule beneath it", async () => {
+			// `geno/obj.mjs` names itself after its export, so what the file joins the folder with is unknown until
+			// the load: the delete of `geno.obj` is a takeover, held to the deny beneath it, waiting for the load,
+			// and answering as eager does after.
+			await caseStates(
+				{ policy: "allow", rules: [{ caller: "mod.**", target: "geno.obj.x", effect: "deny" }] },
+				"delGenoObj",
+				"PERMISSION_DENIED",
+				"PERMISSION_DENIED",
+				["geno.obj"]
+			);
 		});
 	}
 );
