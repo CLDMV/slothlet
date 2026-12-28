@@ -1843,6 +1843,28 @@ const INSTANCE_FORWARDERS = new WeakSet();
 const LIVE_FORWARDERS = new WeakSet();
 
 /**
+ * Hand a set a full-isolation run keeps to the run's record. A member the node itself doesn't hold is the run's alone,
+ * created by this set or by an earlier one of the run: the wrap is told so, and its construction event records nothing
+ * on the instance (#1736). Cleared with the wrap, as `placeAs` clears its own.
+ * @param {object} wrapper - The node written.
+ * @param {string|symbol} prop - The member.
+ * @param {*} value - The value written.
+ * @param {Function} runSink - Takes the change for the run (see `takeRunWrite`).
+ * @returns {boolean} Whether the run kept the write.
+ * @private
+ */
+function keepRunSet(wrapper, prop, value, runSink) {
+	const internal = wrapper.____slothletInternal;
+	const prior = internal.createsMember === true;
+	if (Objects.getOwnPropertyDescriptor(wrapper, prop) === undefined) internal.createsMember = true;
+	try {
+		return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
+	} finally {
+		internal.createsMember = prior || undefined;
+	}
+}
+
+/**
  * Build this layer of the wrapper class over `Base`, once (see `unified-wrapper.mjs`).
  * @param {Function} Base - The class below this layer.
  * @returns {Function} The layer's class.
@@ -4997,7 +5019,7 @@ export function TrapsLayer(Base) {
 							if (recordWritable === true && pendingRunWrite.recordData === true) {
 								const runModuleObject = moduleObjectOf(wrapper, prop);
 								if (runModuleObject !== null && !hasOwn(runModuleObject, prop) && !Reflect.isExtensible(runModuleObject)) return false;
-								return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
+								return keepRunSet(wrapper, prop, value, runSink);
 							}
 							if (recordWritable !== true && !reportsWritable(wrapper, prop)) return false;
 						}
@@ -5032,17 +5054,7 @@ export function TrapsLayer(Base) {
 						if (runSink !== null) {
 							const runModuleObject = moduleObjectOf(wrapper, prop);
 							if (runModuleObject !== null && !hasOwn(runModuleObject, prop) && !Reflect.isExtensible(runModuleObject)) return false;
-							// A set that creates the member (no own member stands at the key) is one the run's replay records
-							// the creation for; the wrap is told so its construction event registers nothing beside it — one
-							// write, one record (#1736). Cleared with the wrap, like placeAs clears its own.
-							const createsMember = ownAccessor === undefined;
-							const priorCreates = wrapper.____slothletInternal.createsMember === true;
-							if (createsMember) wrapper.____slothletInternal.createsMember = true;
-							try {
-								return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
-							} finally {
-								wrapper.____slothletInternal.createsMember = priorCreates || undefined;
-							}
+							return keepRunSet(wrapper, prop, value, runSink);
 						}
 						const isObjectOrFunctionValue = value !== null && (typeof value === "object" || typeof value === "function");
 
