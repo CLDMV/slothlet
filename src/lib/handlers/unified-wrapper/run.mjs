@@ -5051,8 +5051,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
 		if (snap !== null) beforeChange(snap, members, shallowCopy);
 		listPush(run.log, { __proto__: null, ...change, parts, prop, tick: ++RUN_CHANGE_TICK });
-		// An assignment to an accessor runs its setter and the record keeps none of it: the member stands as it is.
-		const stands = change.op === "set" && resolved !== null && !("value" in resolved);
+		// An assignment a setter ran for keeps nothing: the member stands as it is. A setter the view runs (see
+		// `runSetter`) hands nothing here, so only a write made on the instance already says it ran (`ran`, see
+		// `makeChange`). An assignment over an accessor that ran none is the run's own data.
+		const overAccessor = change.op === "set" && resolved !== null && !("value" in resolved);
+		const stands = overAccessor && change.ran === true;
 		if (!stands) {
 			// What the member the layer leaves holds its fixedness from, when it is fixed (`configurable: false`): a
 			// definition of the run's own naming it so (`named`), or the member that stood beneath a change that named
@@ -5076,7 +5079,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				write: true,
 				writer: writerOf(),
 				on: null,
-				descriptor: resolved,
+				descriptor: overAccessor
+					? {
+							__proto__: null,
+							value: change.value,
+							writable: true,
+							enumerable: resolved.enumerable,
+							configurable: resolved.configurable
+						}
+					: resolved,
 				pin
 			});
 			for (let index = 0; index < parts.length; index++) {
@@ -6476,20 +6487,23 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {void}
 		 */
 		const fixOnShell = (prop, descriptor, before, given) => {
+			// A write a view passes on for a run whose record holds it names a value this view's reads answer nothing of
+			// yet. The pin takes the definition's own value, the one the trap reports, where a read here hands it out as it
+			// is. A function reads as the run's view of it, so it is pinned as read: the pin is what a read answers, or the
+			// engine refuses every later read (#1601).
+			const pinned = () =>
+				given === true && handOut(prop, descriptor.value, local) === descriptor.value ? descriptor.value : readMember(prop, view);
 			const have = Reflect.getOwnPropertyDescriptor(shell, prop);
 			if (have !== undefined && !have.configurable) {
 				// A member the shell already holds fixed keeps its attributes: a definition that names a value moves it,
-				// one that lowers the writability lowers it here too, as on an object holding it so (#1601). A write a
-				// view passes on for a run whose record holds it names the value the keeping run's record holds — this
-				// view's reads answer nothing of the member yet — so the pin takes the definition's own value, the one
-				// the trap reports (#1601).
+				// one that lowers the writability lowers it here too, as on an object holding it so (#1601).
 				if (
 					"value" in have &&
 					have.writable === true &&
 					("value" in descriptor || ("writable" in descriptor && descriptor.writable === false))
 				) {
 					const moved = { __proto__: null, ...have };
-					if ("value" in descriptor) moved.value = given === true ? descriptor.value : readMember(prop, view);
+					if ("value" in descriptor) moved.value = pinned();
 					if ("writable" in descriptor && descriptor.writable === false) moved.writable = false;
 					Reflect.defineProperty(shell, prop, moved);
 				}
@@ -6528,12 +6542,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			const writable =
 				"writable" in descriptor ? descriptor.writable === true : before !== undefined && "value" in before && before.writable === true;
-			// A write a view passes on for a run whose record holds it names the value the keeping run's record
-			// holds — this view's reads answer nothing of the member yet — so the pin takes the definition's own
-			// value, the one the trap reports (#1601).
 			Reflect.defineProperty(shell, prop, {
 				__proto__: null,
-				value: "value" in descriptor ? (given === true ? descriptor.value : readMember(prop, view)) : before?.value,
+				value: "value" in descriptor ? pinned() : before?.value,
 				writable,
 				enumerable,
 				configurable: false
@@ -6864,7 +6875,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (instanceMade && WeakMapMethods.has(RUN_OF_VIEW, real)) {
 				const held = op === "set" ? forwardedTo(real, () => Reflect.getOwnPropertyDescriptor(real, prop)) : undefined;
 				if (held !== undefined && !("value" in held)) return true;
-				return sink(op === "set" ? { op, value: payload } : op === "define" ? { op, descriptor: { __proto__: null, ...payload } } : { op });
+				return sink(
+					op === "set" ? { op, value: payload, ran: true } : op === "define" ? { op, descriptor: { __proto__: null, ...payload } } : { op }
+				);
 			}
 			if (WeakMapMethods.has(RUN_OF_VIEW, real)) {
 				const previous = delegatedRunSink;
@@ -7008,7 +7021,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (op === "set" && viewAccessor(real, prop) !== null) return true;
 				return sink(
 					op === "set"
-						? { op, value: node === null || typeof node.___wrapOnSet !== "function" ? payload : node.___wrapOnSet(prop, payload) }
+						? {
+								op,
+								value: node === null || typeof node.___wrapOnSet !== "function" ? payload : node.___wrapOnSet(prop, payload),
+								ran: true
+							}
 						: op === "define"
 							? { op, descriptor: { __proto__: null, ...payload } }
 							: { op }

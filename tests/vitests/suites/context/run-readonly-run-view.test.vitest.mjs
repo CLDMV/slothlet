@@ -3684,3 +3684,112 @@ describe.each(CONFIGS)(
 		);
 	}
 );
+
+describe.each(
+	["eager", "lazy"].flatMap((mode) =>
+		[
+			["no permissions", {}],
+			["permissions off", { permissions: { mode: "off" } }],
+			["permissions disabled", { permissions: { mode: "disabled" } }],
+			["permissions on", { permissions: { mode: "on", policy: "allow", rules: [{ caller: "d.**", target: "**:write", effect: "allow" }] } }]
+		].map(([label, permissions]) => [`${mode}, ${label}`, { mode, ...permissions }])
+	)
+)("Context > a nested run's definition on a value the outer run stored leaves the member readable (#1601) — %s", (_name, config) => {
+	const DIR = path.join(ROOT, "stored-definition");
+
+	beforeAll(() => {
+		mkdirSync(DIR, { recursive: true });
+		writeFileSync(
+			path.join(DIR, "d.mjs"),
+			[
+				'import { self } from "@cldmv/slothlet/runtime";',
+				"export const f = Object.assign(function f() { return 1; }, { n: 1 });",
+				"export const box = { n: 1 };",
+				"export const arr = [1];",
+				"const VALUES = { function: () => () => 6, object: () => ({ k: 1 }), array: () => [1, 2], primitive: () => 9 };",
+				"const show = (get) => {",
+				"\ttry {",
+				"\t\tconst value = get();",
+				'\t\treturn typeof value === "function" ? `fn:${value()}` : (JSON.stringify(value) ?? "undefined");',
+				"\t} catch (error) {",
+				"\t\treturn error.constructor.name + (/'(\\w+)' on proxy/.exec(error.message)?.[1] ?? \"\");",
+				"\t}",
+				"};",
+				"export function put(source) {",
+				"\tself.x = self.d[source];",
+				"}",
+				"export function define(key, kind, configurable) {",
+				"\treturn show(() => {",
+				"\t\tObject.defineProperty(self.x, key, { value: VALUES[kind](), writable: false, enumerable: true, configurable });",
+				'\t\treturn "made";',
+				"\t});",
+				"}",
+				"export function look(key) {",
+				"\treturn [",
+				"\t\tshow(() => self.x[key]),",
+				"\t\tshow(() => self.x[key]),",
+				"\t\tshow(() => Object.getOwnPropertyDescriptor(self.x, key)?.value),",
+				"\t\tshow(() => Object.keys(self.x).includes(key))",
+				'\t].join(",");',
+				"}",
+				""
+			].join("\n")
+		);
+	});
+
+	/** What the four reads of a member answer when it holds nothing, and when it holds the host's own 1. */
+	const ABSENT = "undefined,undefined,undefined,false";
+	const HOST_ONE = "1,1,1,true";
+
+	/** What the four reads answer once the member holds the defined value: a function is read and called. */
+	const DEFINED = {
+		function: "fn:6,fn:6,fn:6,true",
+		object: '{"k":1},{"k":1},{"k":1},true',
+		array: "[1,2],[1,2],[1,2],true",
+		primitive: "9,9,9,true"
+	};
+
+	it.each([
+		["a function", "f", "a new", "ob"],
+		["a function", "f", "an existing", "n"],
+		["an object", "box", "a new", "ob"],
+		["an object", "box", "an existing", "n"],
+		["an array", "arr", "a new", "ob"],
+		["an array", "arr", "another new", "n"]
+	])("on a stored member holding %s (%s), a definition of %s member reads in both runs", async (_holds, source, _which, key) => {
+		const made = {};
+		const expected = {};
+		for (const kind of Object.keys(DEFINED)) {
+			for (const configurable of [false, true]) {
+				// With permissions on, a definition that fixes an object, array or function is left out.
+				if (config.permissions?.mode === "on" && !configurable && kind !== "primitive") continue;
+				const api = await slothlet({ ...config, base: DIR, silent: true });
+				const cell = `${kind}, configurable ${configurable}`;
+				const answers = await api.slothlet.context.run({}, async () => {
+					await api.d.put(source);
+					const inner = await api.slothlet.context.run({}, async () => ({
+						defined: await api.d.define(key, kind, configurable),
+						inner: await api.d.look(key)
+					}));
+					return { ...inner, outer: await api.d.look(key) };
+				});
+				await api.slothlet.shutdown();
+				const before = source === "box" && key === "n" ? HOST_ONE : ABSENT;
+				made[cell] = { inner: answers.inner };
+				expected[cell] = { inner: DEFINED[kind] };
+				// The definition is made wherever it leaves the member configurable, and on a stored function for any
+				// value but a function; the other cells' own answer to the definition is left out.
+				if (configurable || (source === "f" && kind !== "function")) {
+					made[cell].defined = answers.defined;
+					expected[cell].defined = '"made"';
+				}
+				// A stored function is the instance's own function in both runs, so its outer read is left out.
+				if (source !== "f" && (configurable || kind === "function")) {
+					made[cell].outer = answers.outer;
+					expected[cell].outer = before;
+				}
+			}
+		}
+		expect(made).toEqual(expected);
+	});
+});
