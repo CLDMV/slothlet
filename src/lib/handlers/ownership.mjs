@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:55:54-08:00 (1798253754)
+ *	@Last modified time: 2026-12-28T11:49:50-08:00 (1798487390)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -984,11 +984,13 @@ export class OwnershipManager extends ComponentBase {
 	 * An entry that records the live node itself stands for what the node holds: a node about to take another module's
 	 * content pins such entries to theirs first ({@link OwnershipManager#pinLiveEntries}).
 	 */
-	standingAt(apiPath, incoming) {
+	standingAt(apiPath, incoming, exclude = null) {
 		const held = this.getPathHistory(apiPath);
 		const order = this.#orderOf(
 			incoming === undefined
-				? held
+				? exclude === null
+					? held
+					: filterList(held, (entry) => entry.moduleID !== exclude)
 				: mapList(held, (entry) => (entry.moduleID === incoming.moduleID ? { __proto__: null, ...entry, value: incoming.value } : entry))
 		);
 		// Nothing stands where every entry is held off the api by a replace.

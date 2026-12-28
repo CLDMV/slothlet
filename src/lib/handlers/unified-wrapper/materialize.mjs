@@ -2857,7 +2857,18 @@ export function MaterializeLayer(Base) {
 					(typeof impl === "object" || typeof impl === "function") &&
 					!util.types.isProxy(impl) &&
 					Objects.hasOwn(impl, key);
-				return holdsIt ? undefined : null;
+				if (holdsIt) {
+					// A named member code wrote onto an array node stands on the array, which is its impl: the note says the
+					// write is code's, so the capture keeps it as the array holds it and the re-apply puts it back on the node
+					// the reload leaves there (#2196, row 6). A named member the module's own build holds on the array stays
+					// the module's: no note, no keep.
+					if (array !== null) {
+						const noted = this.____slothletInternal.runtimeKeys;
+						if (noted != null && SetMethods.has(noted, key)) return Reflect.getOwnPropertyDescriptor(array, key) ?? null;
+					}
+					return undefined;
+				}
+				return null;
 			}
 
 			/**
