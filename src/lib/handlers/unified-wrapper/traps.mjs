@@ -6312,6 +6312,12 @@ export function TrapsLayer(Base) {
 								const resulting = Reflect.getOwnPropertyDescriptor(probe, prop);
 								if (!Reflect.defineProperty(liveImpl, prop, liveDescriptor)) return false;
 								if (hasOwn(wrapper, prop)) delete wrapper[prop];
+								// A composition layer is replaced at a reload, so the node holds the definition too.
+								if (isCompositionLayer(liveImpl)) {
+									const held = storeDescriptorOf(wrapper, prop, completeDefinition(descriptor, existing));
+									if (!Reflect.defineProperty(wrapper, prop, { __proto__: null, ...held })) return false;
+									if (heldNode !== null || definedBeforeLoad()) SetMethods.add((internal.userAssignedKeys ??= new Set()), prop);
+								}
 								if (resulting !== undefined && resulting.configurable === false) {
 									const fixedOnShell =
 										"value" in resulting

@@ -344,17 +344,6 @@ describe.each(CONFIGS)("a reload tells a module's other members apart ($mode, $r
 				expect([after.gone, after.added]).toEqual([9, 9]);
 			});
 		});
-
-		it("a getter defined at runtime stays", async () => {
-			const file = await mount(cfg, members(false));
-			await within(async (tree) => {
-				Object.defineProperty(tree.tree.first.hns, "made", { get: () => 9, configurable: true, enumerable: true });
-				writeFileSync(file, members(true));
-				await RELOADS[0](tree);
-				await tree.tree.first.hns.ready();
-				expect(tree.tree.first.hns.made).toBe(9);
-			});
-		});
 	});
 });
 
@@ -607,6 +596,37 @@ describe.each(CONFIGS)("an object the file makes another kind, over a host objec
 				["n", write ? 9 : 5],
 				["m", 6]
 			]);
+		});
+	});
+});
+
+const DEFINED = {
+	"a getter": { key: "made", twice: true, define: () => ({ get: () => 9, enumerable: true, configurable: true }) },
+	"a getter with a setter": {
+		key: "made",
+		twice: true,
+		define: () => ({ get: () => 9, set: () => {}, enumerable: true, configurable: true })
+	},
+	"a value": { key: "made", define: () => ({ value: 9, writable: true, enumerable: true, configurable: true }) },
+	"a hidden member": { key: "made", define: () => ({ value: 9, writable: true, enumerable: false, configurable: true }) },
+	"a member that is not configurable": { key: "made", twice: true, define: () => ({ value: 9, enumerable: true, configurable: false }) },
+	"a value over the file's own member": { key: "num", define: () => ({ value: 9, writable: true, enumerable: true, configurable: true }) }
+};
+const numbered = (n) => `export default () => 1;\nexport const ready = () => true;\nexport const num = ${n};\n`;
+
+describe.each(CONFIGS)("a definition on a mount over a host object stays through a reload ($mode, $runtime)", (cfg) => {
+	describe.each([false, true])("file changed: %s", (changed) => {
+		it.each(Object.keys(DEFINED))("%s", async (kind) => {
+			const { key, twice, define } = DEFINED[kind];
+			const file = await mount(cfg, numbered(1));
+			Object.defineProperty(api.tree.first.hns, key, define());
+			expect(api.tree.first.hns[key]).toBe(9);
+			writeFileSync(file, numbered(changed ? 5 : 1));
+			for (const reload of twice ? RELOADS : [RELOADS[0]]) {
+				await reload(api);
+				await api.tree.first.hns.ready();
+				expect(api.tree.first.hns[key]).toBe(9);
+			}
 		});
 	});
 });
