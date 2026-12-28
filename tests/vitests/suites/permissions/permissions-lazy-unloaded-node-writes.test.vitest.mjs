@@ -151,14 +151,14 @@ describe.each(CONFIGS)("a module's write on an unloaded node's member (#2264) â€
 		return api.writer.writeOwn();
 	}
 
-	it("a deny default refuses the write, and the message says the node has not loaded", async () => {
+	it("a deny default refuses the read of a member it let through as a creation", async () => {
+		// A member the node's file does not have takes over nothing, so the write is the writer's own and goes
+		// through; reading it back is the read gate's to answer, and under a deny default with no allow it
+		// refuses. The write stands once the node has loaded.
 		const outcome = await writeOutcome({ mode: "on", policy: "deny", rules: [] });
 		expect(outcome).toMatch(/^refused: PERMISSION_DENIED/);
-		// The hint rides on the error (`error.hint`), not in the message: the writer answers it beside the message.
-		expect(outcome).toMatch(/has not loaded/);
-		// Nothing landed, so the member is not there once the node has loaded.
 		await api.math;
-		expect(api.math.n).toBeUndefined();
+		expect(api.math.n).toBe(5);
 	});
 
 	it("an allow default lets the write through", async () => {
