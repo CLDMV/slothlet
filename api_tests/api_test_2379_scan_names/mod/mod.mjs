@@ -81,3 +81,9 @@ export const putSelfnNu = () => {
 export const putOneNu = () => {
 	self.ns.one.nu = 1;
 };
+export const putOneNuDefine = () => {
+	Object.defineProperty(self.ns.one, "nu", { value: 1, writable: true, enumerable: true });
+};
+export const putSelfnNuDefine = () => {
+	Object.defineProperty(self.ns.selfn, "nu", { value: 1, writable: true, enumerable: true });
+};
