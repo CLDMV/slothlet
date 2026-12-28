@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T13:07:10-08:00 (1798405630)
+ *	@Last modified time: 2026-12-25T17:50:00-08:00 (1798249800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -150,6 +150,7 @@ const { isCallerLocked } = callerPinningInternals("lib/handlers/unified-wrapper/
  */
 let trustedRootOwn,
 	refuseRootFixedAccessorDefinition,
+	rootFixedAccessorRuleApplies,
 	fileNodes,
 	outerCallerCeiling,
 	hasOwn,
@@ -6457,7 +6458,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// does not fix the member.
 			if (
 				op === "define" &&
-				!atInstanceRoot &&
+				!atRoot &&
 				payload !== null &&
 				typeof payload === "object" &&
 				node !== null &&
@@ -6477,7 +6478,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// A member the run's own view holds fixed keeps its `configurable` when the definition leaves it out.
 							(!("configurable" in payload) && Reflect.getOwnPropertyDescriptor(shell, prop)?.configurable === false))
 				);
-			if (op === "define" && !atInstanceRoot && payload !== null && typeof payload === "object" && payload.configurable === false) {
+			// The root hands a run's record a fixed accessor the same way, where its own rule does not judge the definition:
+			// one it judges is left as given, so the root refuses it.
+			if (
+				op === "define" &&
+				payload !== null &&
+				typeof payload === "object" &&
+				payload.configurable === false &&
+				(!atInstanceRoot ||
+					((typeof payload.get === "function" || typeof payload.set === "function") &&
+						!rootFixedAccessorRuleApplies(slothlet, prop, payload, slothlet.api)))
+			) {
 				return runWrite(
 					node,
 					prop,
@@ -7213,6 +7224,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// A definition that supplies a function and fixes the member is refused by name on a node that is open, also on a
 							// member the run already holds fixed, where a missing `configurable` is the one the member has.
 							if (
+								!atRoot &&
 								!closed() &&
 								descriptor !== null &&
 								typeof descriptor === "object" &&
@@ -8638,6 +8650,7 @@ export function RunLayer(Base) {
 					moduleObjectOf = methods.module.objectOf;
 					nodeOpen = methods.node.open;
 					refuseRootFixedAccessorDefinition = methods.rules.refuseRootFixedAccessorDefinition;
+					rootFixedAccessorRuleApplies = methods.rules.rootFixedAccessorRuleApplies;
 					nodeWrapperOf = methods.node.wrapperOf;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					assertOwnedWrite = methods.rules.assertOwnedWrite;

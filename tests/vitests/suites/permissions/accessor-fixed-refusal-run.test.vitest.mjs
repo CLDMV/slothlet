@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T11:42:06-08:00 (1797968526)
+ *	@Last modified time: 2026-12-27T16:38:02-08:00 (1798418282)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -203,6 +203,41 @@ describe.each(matrix)(
 			await api.slothlet.context.run.self({}, async () => {
 				await api.slothlet.context.run.self({}, (inner) => {
 					expect(attemptAll(inner.m[kind])).toEqual(expectedAll());
+				});
+			});
+		});
+	}
+);
+
+describe.each(matrix)(
+	"a root accessor fixed in a run while permissions are not on > $isolation / $mode / $runtime / $attribution",
+	({ isolation, mode, runtime, attribution }) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.shutdown?.();
+			api = null;
+		});
+
+		// The root's own rule applies only while permissions are on; off and disabled take the definition, as `api` does.
+		it.each(["off", "disabled"])("is taken on the root of a run's view, also of a run inside a run (%s)", async (permissions) => {
+			api = await slothlet({
+				base: join(FIXTURE, "base"),
+				mode,
+				runtime,
+				silent: true,
+				scope: { isolation },
+				permissions: { mode: permissions, policy: "allow", caller: { attribution } }
+			});
+			const define = (target, key) => Reflect.defineProperty(target, key, { get: () => 1, configurable: false });
+			expect(define(api, "outside")).toBe(true);
+			await api.slothlet.context.run.self({}, async (view) => {
+				expect(define(view, "inRun")).toBe(true);
+				expect(Reflect.getOwnPropertyDescriptor(view, "inRun").configurable).toBe(false);
+				expect(view.inRun).toBe(1);
+				await api.slothlet.context.run.self({}, (inner) => {
+					expect(define(inner, "nested")).toBe(true);
+					expect(Reflect.getOwnPropertyDescriptor(inner, "nested").configurable).toBe(false);
 				});
 			});
 		});
