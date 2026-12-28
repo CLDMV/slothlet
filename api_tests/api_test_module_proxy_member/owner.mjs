@@ -40,3 +40,32 @@ export const callable = new Proxy(
 	{ get: (target, key, receiver) => Reflect.get(target, key, receiver) }
 );
 export const ownProxy = () => self.owner.px.open;
+
+/** The same members on a function. */
+export function fnm() {
+	return 1;
+}
+Object.assign(fnm, make());
+
+/** A plain object holding a Proxy. */
+export const holder = { a: 1, in: new Proxy({ secret: "HS", open: "HO" }, {}) };
+
+/** A class instance: its keys are in the order the constructor sets them. */
+export const instance = new (class {
+	constructor() {
+		this.secret = "PS";
+		this.open = "PO";
+		this.nested = { open: "NO" };
+	}
+})();
+
+/** A data member ahead of a getter. */
+export const got = {
+	pub: 1,
+	get secret() {
+		return 2;
+	}
+};
+
+/** A Proxy over an array. */
+export const listProxy = new Proxy(["A", "B"], {});

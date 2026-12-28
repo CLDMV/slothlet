@@ -184,8 +184,7 @@ let trustedRootOwn,
 	hasOwnMember,
 	prototypeChain,
 	readsNothingBeneath,
-	moduleProxyCallOpen,
-	ANY_MEMBER_SEGMENT,
+	moduleProxyMemberOpen,
 	memberPathOf,
 	capturedViewChildren,
 	TYPE_STATES,
@@ -3117,6 +3116,28 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 		(impl && (typeof impl === "object" || typeof impl === "function") && !moduleProxyMember(impl)
 			? Objects.getOwnPropertyDescriptor(impl, prop)
 			: undefined) ?? Objects.getOwnPropertyDescriptor(wrapper, prop);
+	// A member of a module's own Proxy is there where it can be read (see `moduleProxyMemberOpen`). A function is named
+	// whatever the rules say of it, and an object is described, as members of a plain object are.
+	if (typeof prop === "string" && moduleProxyMember(impl) && !Arrays.isArray(impl) && moduleProxyRoute(impl, prop) !== null) {
+		const described = Objects.getOwnPropertyDescriptor(impl, prop) ?? desc;
+		if (!described) return false;
+		const answered = "value" in described ? described.value : undefined;
+		if (typeof answered === "function" && !isPrivateFunctionMember(wrapper, prop, answered)) return false;
+		const decide = (at, operation) =>
+			readGateDecision(
+				wrapper,
+				at,
+				undefined,
+				kept,
+				access,
+				null,
+				operation,
+				operation === "call",
+				operation === "call" ? "none" : undefined
+			);
+		const nodePath = String(wrapper.____slothletInternal.apiPath ?? "");
+		return !moduleProxyMemberOpen(wrapper, memberPathOf(wrapper, prop), nodePath, decide, { answer: () => answered, described: !listing });
+	}
 	if (!desc) return false;
 	// A getter is listed only to a caller that may read its path (#747): what it answers is not known without running
 	// it, and a read of it is refused to a caller the rules deny, so `Object.keys` and a spread leave it out as
@@ -3134,15 +3155,23 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 			// of it, as a result view decides the member. An exact deny, the holder's included, covers the path it names
 			// alone (#1994), so what the Proxy answers is decided fresh once the reader is handed it.
 			const proxyMember = moduleProxyMember(member);
-			const decideCall = (path) => readGateDecision(wrapper, path, undefined, kept, access, null, "call", true, "none");
-			if (proxyMember && moduleProxyCallOpen(wrapper, `${targetPath}.${ANY_MEMBER_SEGMENT}`, targetPath, targetPath, decideCall) === null)
-				return true;
-			if (readsNothingBeneath(wrapper, targetPath, undefined, kept, access, member, proxyMember)) return true;
-			return (
-				!proxyMember &&
-				answersWithModuleCode(member) &&
-				!readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed
-			);
+			if (proxyMember) {
+				const decide = (at, operation) =>
+					readGateDecision(
+						wrapper,
+						at,
+						undefined,
+						kept,
+						access,
+						null,
+						operation,
+						operation === "call",
+						operation === "call" ? "none" : undefined
+					);
+				return !moduleProxyMemberOpen(wrapper, targetPath, null, decide, { array: Arrays.isArray(member) });
+			}
+			if (readsNothingBeneath(wrapper, targetPath, undefined, kept, access, member)) return true;
+			return answersWithModuleCode(member) && !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
 		}
 	}
 	if (
@@ -4873,8 +4902,7 @@ export function ValuesLayer(Base) {
 					resultViews = methods.given.results;
 					isResultView = methods.given.isView;
 					readsNothingBeneath = methods.rules.readsNothingBeneath;
-					moduleProxyCallOpen = methods.read.moduleProxyCallOpen;
-					ANY_MEMBER_SEGMENT = methods.membrane.ANY_MEMBER_SEGMENT;
+					moduleProxyMemberOpen = methods.read.moduleProxyMemberOpen;
 					capturedViewChildren = methods.captured.viewChildren;
 					hasOwn = methods.has.own;
 					NODE_MEMBER = methods.views.NODE_MEMBER;

@@ -141,7 +141,7 @@ let runtime_unwrapClassInstance,
 	nodeAtPath,
 	isModuleDataMember,
 	codeMemberAllowed,
-	moduleProxyCallOpen,
+	moduleProxyMemberOpen,
 	GIVEN_VIEWS,
 	prototypeGiven,
 	ownsPrototype,
@@ -713,23 +713,21 @@ function resultDecisionPath(record, path, how = {}) {
 	// a module's runs between two uses.
 	// The probe beneath the path asks the read of a member of it, decided where a member there is (see
 	// {@link resultReadsNothingBeneathPath}).
-	return decideResultAt(record, how.beneath === true ? `${path}.${ANY_MEMBER_SEGMENT}` : path, operation);
+	return decideResultAt(record, path, operation);
 }
 
 /**
  * Whether the rules leave the reader nothing at the object member of a serialized value that has its own key: the
- * member's path is refused and nothing beneath it is allowed. For a member that is the module's own Proxy
- * (`ownPathAlone`), the deny on the member's own path covers the path alone (#1994 own-path rule), so the probe
- * beneath it is asked of a member of it, decided where a member there is.
+ * member's path is refused and nothing beneath it is allowed, the probe beneath asked of a member of it, decided
+ * where a member there is.
  * @param {object} record - The view's record.
  * @param {string} key - The member's key.
- * @param {boolean} [ownPathAlone=false] - The member is the module's own Proxy: its own path's deny covers it alone.
  * @returns {boolean} Whether the reader may read nothing there.
  * @private
  */
-function resultReadsNothingBeneath(record, key, ownPathAlone = false) {
+function resultReadsNothingBeneath(record, key) {
 	const joined = record.path === "" ? String(key) : `${record.path}.${String(key)}`;
-	return resultReadsNothingBeneathPath(record, joined, ownPathAlone);
+	return resultReadsNothingBeneathPath(record, joined);
 }
 
 /**
@@ -737,35 +735,52 @@ function resultReadsNothingBeneath(record, key, ownPathAlone = false) {
  * {@link resultReadsNothingBeneath}).
  * @param {object} record - The view's record.
  * @param {string} path - The member's api path.
- * @param {boolean} [ownPathAlone=false] - See {@link resultReadsNothingBeneath}.
  * @returns {boolean} Whether the reader may read nothing there.
  * @private
  */
-function resultReadsNothingBeneathPath(record, path, ownPathAlone = false) {
+function resultReadsNothingBeneathPath(record, path) {
 	const decided = resultDecisionPath(record, path);
 	if (decided.allowed) return false;
-	// For the module's own Proxy's own path the probe beneath it is asked as its own decision; for any other member
-	// the read of the path itself is the answer, and only the permission manager's own probe beneath it decides.
-	const beneath = ownPathAlone ? resultDecisionPath(record, path, { beneath: true }) : decided;
-	if (beneath.allowed) return false;
-	return !record.wrapper.____slothlet.handlers.permissionManager.allowsBeneath(beneath.caller, path, `${path}.${ANY_MEMBER_SEGMENT}`);
+	// An array's element is decided by its own path: one refused there is a hole, whatever a member of it would answer.
+	const permissionManager = record.wrapper.____slothlet.handlers.permissionManager;
+	if (record.array) return !permissionManager.allowsBeneath(decided.caller, path, `${path}.${ANY_MEMBER_SEGMENT}`);
+	// A rule on the member's path (`config.*`) need not reach what it holds: a member of it no rule names is asked, as a
+	// node's listing asks it (`readsNothingBeneath`).
+	const probe = `${path}.${ANY_MEMBER_SEGMENT}`;
+	const beneath = resultDecisionPath(record, probe);
+	return !beneath.allowed && !permissionManager.allowsBeneath(beneath.caller, path, probe);
+}
+
+/**
+ * Whether the reader has a member of a module's own Proxy, or one that is a Proxy (`moduleProxyMemberOpen`).
+ * @param {object} record - The view's record.
+ * @param {string|symbol} key - The member's key.
+ * @param {string|null} holderPath - The Proxy's own path, or null when the member is the Proxy.
+ * @param {boolean} [array=false] - Whether the Proxy is over an array.
+ * @returns {boolean} Whether the reader has it.
+ * @private
+ */
+function resultProxyOpen(record, key, holderPath, array = false) {
+	if (!readGatingOn(record.wrapper.____slothlet.handlers.permissionManager)) return true;
+	const path = record.path === "" ? String(key) : `${record.path}.${String(key)}`;
+	return moduleProxyMemberOpen(record.wrapper, path, holderPath, (at, operation) => resultDecisionPath(record, at, { operation }), {
+		array,
+		answer: holderPath === null ? undefined : () => Reflect.get(record.value, key, record.value)
+	});
 }
 
 /**
  * Whether a member of a serialized value that is the module's own Proxy is absent for the reader: nothing at or beneath
  * its path is readable, or nothing lets the Proxy be asked for it, as the node's listing decides it
- * (`moduleProxyCallOpen`).
+ * (`moduleProxyMemberOpen`).
  * @param {object} record - The view's record.
  * @param {string} key - The member's key.
+ * @param {*} member - The member.
  * @returns {boolean} True when it is absent.
  * @private
  */
-function resultProxyUnreadable(record, key) {
-	if (resultReadsNothingBeneath(record, key, true)) return true;
-	if (!readGatingOn(record.wrapper.____slothlet.handlers.permissionManager)) return false;
-	const path = record.path === "" ? String(key) : `${record.path}.${String(key)}`;
-	const decideCall = (at) => resultDecisionPath(record, at, { operation: "call" });
-	return moduleProxyCallOpen(record.wrapper, `${path}.${ANY_MEMBER_SEGMENT}`, path, path, decideCall) === null;
+function resultProxyUnreadable(record, key, member) {
+	return !resultProxyOpen(record, key, null, Arrays.isArray(member));
 }
 
 /**
@@ -779,8 +794,7 @@ function resultProxyUnreadable(record, key) {
 function resultCodeAllowed(record, key) {
 	return codeMemberAllowed(
 		(operation) => resultDecision(record, key, { operation }),
-		() => resultDecision(record, key, { holder: true, operation: "call" }),
-		record.proxy === true
+		() => resultDecision(record, key, { holder: true, operation: "call" })
 	);
 }
 
@@ -834,7 +848,8 @@ function moduleProxyUnderlying(value) {
 	// stay the framework's — isModuleProxy keeps answering false for the view itself — but the member is the Proxy,
 	// and its members are decided by path like the Proxy's own are.
 	if (WeakMapMethods.has(runViewReals, value)) return moduleProxyUnderlying(unwrapSelfView(WeakMapMethods.get(runViewReals, value)));
-	const wrapper = resolveWrapper(value);
+	// A view a reader of `self` holds of a node stands for that node, as the walk that left the member alone asks it.
+	const wrapper = nodeWrapperOf(value);
 	let impl = wrapper === null || wrapper === undefined ? undefined : wrapper.____slothletInternal?.impl;
 	// A node the run handed the member out as can hold the member as a view the framework made of it — the run's view
 	// of it, a framework view standing over one, or a view of its own standing over either (#1994), under a layer the
@@ -934,11 +949,7 @@ function resultWithheld(record, key, inherited = false) {
 	// function member it is (a function member is not withheld at its key; its call is decided separately).
 	// A module's own Proxy the view stands over: every key is decided by path before Get runs, whatever its
 	// descriptors or its `has` answer, so a refused reader runs no trap of it and an allowed one gets what Get gives.
-	if (record.proxy) {
-		const decision = resultDecision(record, key);
-		if (decision.allowed) return false;
-		return resultReadsNothingBeneath(record, key);
-	}
+	if (record.proxy) return !resultProxyOpen(record, key, record.path, record.array);
 	// A key the walk that built this view's data read as code (a getter's answer, read as the module making the walk):
 	// decided for the read of the member's path and the call of the object that holds it, as a node read decides a
 	// getter. A key the walk left out never gets here: it is absent for every reader.
@@ -960,7 +971,7 @@ function resultWithheld(record, key, inherited = false) {
 	// before any trap of it runs, as the node's read and listing decide it. An exact deny, the holder's included, covers
 	// the path it names alone (#1994) — what the Proxy answers is decided fresh, member by member, once the reader is
 	// handed it (see the view over it).
-	if (member !== null && typeof member === "object" && isModuleProxyMember(member)) return resultProxyUnreadable(record, key);
+	if (member !== null && typeof member === "object" && isModuleProxyMember(member)) return resultProxyUnreadable(record, key, member);
 	if (member !== null && typeof member === "object" && !isTerminalData(member) && resolveWrapper(member) === null) {
 		// The self form's snapshot is the maker's own traversal: what the snapshot lists is what the reader may read
 		// of it. A data member of it the rules leave the reader nothing of is left out rather than listed and copied as
@@ -1025,7 +1036,7 @@ function resultEntry(record, key, entry) {
 		// An entry that is a module's own Proxy is decided as such a member is (see `resultWithheld`), before any trap of
 		// it runs.
 		if (typeof entry === "object" && isModuleProxyMember(entry)) {
-			return resultProxyUnreadable(record, key) ? undefined : resultMember(record, key, entry);
+			return resultProxyUnreadable(record, key, entry) ? undefined : resultMember(record, key, entry);
 		}
 		if (typeof entry === "object" && !isTerminalData(entry) && resultReadsNothingBeneath(record, key)) return undefined;
 		if (isTerminalData(entry) && !resultDecision(record, key).allowed) return undefined;
@@ -5240,7 +5251,7 @@ export function MembraneLayer(Base) {
 					nodeAtPath = methods.node.atPath;
 					isModuleDataMember = methods.read.isModuleDataMember;
 					codeMemberAllowed = methods.read.codeMemberAllowed;
-					moduleProxyCallOpen = methods.read.moduleProxyCallOpen;
+					moduleProxyMemberOpen = methods.read.moduleProxyMemberOpen;
 					readGateFor = methods.read.gateFor;
 					runAsMaker = methods.run.asMaker;
 					snapshotBarrier = methods.run.snapshotBarrier;
