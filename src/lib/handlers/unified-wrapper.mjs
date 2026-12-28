@@ -105,6 +105,7 @@ const {
 	registerLeafFile,
 	releaseLeafFileRefs,
 	dropLeafFileReferences,
+	keepReplacedLeaves,
 	pruneDeadLeafRefs,
 	setModuleNodeResolver,
 	setHostPrototypeCheck,
@@ -2249,6 +2250,17 @@ function pruneDeadFunctionNodesOf(slothlet) {
 }
 
 /**
+ * Note the functions an instance's leaves hold before a full reload replaces them (see the frame-placement layer's
+ * `keepReplacedLeaves`).
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @internal
+ */
+function noteReplacedLeaves(slothlet) {
+	return keepReplacedLeaves(slothlet);
+}
+
+/**
  * Drop every dead reference the instance's file index holds (see the frame-placement layer's `pruneDeadLeafRefs`);
  * taken from the method table at call time (#1041).
  * @param {object} slothlet - The instance.
@@ -2431,6 +2443,7 @@ export function internals(consumer) {
 				refreshFrontStood,
 				releaseModuleObjectNodes: releaseReplacedModuleObjectNodes,
 				releaseFunctionRecords: releaseFunctionRecordsOf,
+				keepReplacedLeaves: noteReplacedLeaves,
 				pruneDeadLeafRefs: pruneDeadLeafReferences,
 				pruneDeadFunctionNodes: pruneDeadFunctionNodesOf
 			};

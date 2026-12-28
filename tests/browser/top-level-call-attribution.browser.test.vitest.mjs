@@ -45,6 +45,8 @@ describe.each(["async", "live"])("browser: a call a file's top level makes as it
 		api = null;
 		delete globalThis.__slothletTopLevelBrowserHost;
 		delete globalThis.__slothletTopLevelBrowserLog;
+		delete globalThis.__slothletTopLevelBrowserWork;
+		delete globalThis.__slothletTopLevelBrowserParked;
 	});
 
 	it.each(SETS)("is decided as the file's module path, $name", async ({ rules, expected }) => {
@@ -59,5 +61,28 @@ describe.each(["async", "live"])("browser: a call a file's top level makes as it
 		await api.slothlet.api.add("mnt", env.mountTarget(api, { from: "mnt", files: ["q/w.mjs"] }), { id: "mnt-mod" });
 		expect(await api.mnt.q.w.f()).toBe(true);
 		expect(globalThis.__slothletTopLevelBrowserLog).toEqual([expected]);
+	});
+
+	it.each(SETS)("runs work of the host's that the file awaits as the file, $name", async ({ rules, expected }) => {
+		globalThis.__slothletTopLevelBrowserLog = [];
+		api = await env.compose({
+			fixture: FIXTURE,
+			root: "api",
+			files: ["secret.mjs"],
+			options: { mode: "eager", runtime, permissions: { mode: "on", rules } }
+		});
+		globalThis.__slothletTopLevelBrowserHost = api;
+		let park;
+		const parked = new Promise((resolve) => (park = resolve));
+		globalThis.__slothletTopLevelBrowserParked = park;
+		globalThis.__slothletTopLevelBrowserWork = (async () => {
+			await parked;
+			await null;
+			return api.secret.get();
+		})();
+		await api.slothlet.api.add("mnt", env.mountTarget(api, { from: "mnt", files: ["q/w.mjs"] }), { id: "mnt-mod" });
+		expect(await api.mnt.q.w.f()).toBe(true);
+		// A browser keeps no record of who started a flow, so the file waiting is taken for the maker of the work.
+		expect(globalThis.__slothletTopLevelBrowserLog).toEqual([expected, expected]);
 	});
 });

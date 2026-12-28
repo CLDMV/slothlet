@@ -124,6 +124,7 @@ const {
 	ownReceiver,
 	runningOutsideFlow,
 	runtime_captureFrames,
+	runtime_loadingFileCalling,
 	runtime_orphanDefiner,
 	runtime_frameInstanceTag,
 	runtime_captureBudget,
@@ -1038,6 +1039,19 @@ export class LiveContextManager {
 	#countingGeneration = null;
 
 	/**
+	 * The promises the code of a loading file made, or code it called (a package's), while a load is pending with
+	 * permissions on: a reaction of one runs in the load's flow (see {@link LiveContextManager#runsLoadFlow}).
+	 * @type {WeakSet<object>}
+	 */
+	#loadPromises = new WeakSet();
+
+	/**
+	 * Whether the promise job running now is one of a load's flow (see {@link LiveContextManager#loadPromises}).
+	 * @type {boolean}
+	 */
+	#runningLoadFlow = false;
+
+	/**
 	 * The active-instance field as it was when each running promise job began, put back when the job ends.
 	 * @type {Array<string|null>}
 	 */
@@ -1172,6 +1186,36 @@ export class LiveContextManager {
 	}
 
 	/**
+	 * Whether the flow running now was started by a file's load: the promise whose reaction is running was made by the
+	 * loading file's code, by code it called, or in a reaction of such a promise. The async runtime reads it from the
+	 * flow's store.
+	 * @returns {boolean|undefined} The answer, or undefined where the engine has no promise hooks (a browser).
+	 * @internal
+	 * @example
+	 * contextManager.runsLoadFlow(); // false in the host's own flow, whichever file awaits its promise
+	 */
+	runsLoadFlow() {
+		return this.#carriesAwaits ? this.#runningLoadFlow : undefined;
+	}
+
+	/**
+	 * Whether a loading file's code is running, of any instance with a load pending (see `runtime_loadingFileCalling`).
+	 * @returns {boolean} True when it is.
+	 * @private
+	 */
+	#loadCodeRunning() {
+		if (this.#runningLoadFlow) return true;
+		const seen = new Set();
+		for (const loading of setValues(this.#loads)) {
+			const slothlet = loading.slothlet;
+			if (slothlet === null || SetMethods.has(seen, slothlet)) continue;
+			SetMethods.add(seen, slothlet);
+			if (runtime_loadingFileCalling(slothlet) !== null) return true;
+		}
+		return false;
+	}
+
+	/**
 	 * Count a live instance, installing the engine's promise hooks for the first (Node; a browser has none). Each promise
 	 * records the flow it was made in, the store the active-instance field names then, and each of its jobs runs in that
 	 * flow: a `run()` / `scope()` waiting at an `await` picks up in its own store whichever flow was entered last, and
@@ -1195,6 +1239,8 @@ export class LiveContextManager {
 				// synchronously is also that call's; one made in a reaction of a flow a call started is that flow's.
 				// Anything else (the host's own, with no call running) records no starter.
 				init(promise) {
+					if (manager.#flowStarterInstances !== 0 && SetMethods.size(manager.#loads) !== 0 && manager.#loadCodeRunning())
+						WeakSetMethods.add(manager.#loadPromises, promise);
 					// Inside a resource scope whose code has read nothing yet, the scope is told now, as a read would tell it
 					// (see settleScope): the maker's own code keeps the pin, so its promise carries the maker's flow past an
 					// `await`; anyone else's code takes the pin back out, and its promise carries the flow the resource was
@@ -1316,6 +1362,7 @@ export class LiveContextManager {
 				},
 				// Reactions run one at a time from the microtask queue, never inside one another.
 				before(promise) {
+					manager.#runningLoadFlow = SetMethods.size(manager.#loads) !== 0 && WeakSetMethods.has(manager.#loadPromises, promise);
 					manager.#jobReopened[manager.#jobDepth] = null;
 					manager.#jobHost[manager.#jobDepth] = null;
 					manager.#jobOuter[manager.#jobDepth++] = manager.#activeID;
@@ -1353,6 +1400,7 @@ export class LiveContextManager {
 					}
 				},
 				after() {
+					manager.#runningLoadFlow = false;
 					manager.#runningStarter = null;
 					manager.#runningHost = false;
 					manager.#runningHostFamily = null;

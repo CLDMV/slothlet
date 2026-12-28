@@ -2947,7 +2947,7 @@ export class PermissionManager extends ComponentBase {
 	 * pattern can reach the subtree. A value held as itself takes no check of its own, so a reader is handed one that
 	 * reaches a node's own members only when no read of them could be refused. Hook-target rules decide no read.
 	 *
-	 * @param {string} callerPath - Api path of the module reading.
+	 * @param {string|null} callerPath - Api path of the module reading; null for any module.
 	 * @param {string} targetPath - Api path of the subtree's root (`""` for the api root).
 	 * @returns {boolean} True when some read could be refused; false while the system is off.
 	 * @example
@@ -2956,7 +2956,7 @@ export class PermissionManager extends ComponentBase {
 	readMayRefuseBeneath(callerPath, targetPath) {
 		if (!this.#enabled) return false;
 		if (this.#defaultPolicy !== "allow") return true;
-		const cacheKey = `${callerPath}\u0000${targetPath}`;
+		const cacheKey = `${callerPath ?? "\u0000"}\u0000${targetPath}`;
 		const cached = MapMethods.get(this.#readSubtreeCache, cacheKey);
 		if (cached !== undefined) return cached;
 		const target = filterList(splitText(targetPath, "."), Boolean);
@@ -2964,7 +2964,7 @@ export class PermissionManager extends ComponentBase {
 		for (const entry of mapValues(this.#callRules)) {
 			if (entry.hookType != null || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
 			if (entry.effect !== "deny" && entry.condition == null && entry.requires == null) continue;
-			if (!this.#getCompiledPattern(entry.caller)(callerPath)) continue;
+			if (callerPath !== null && !this.#getCompiledPattern(entry.caller)(callerPath)) continue;
 			if (runtime_patternReaches(entry.pathPattern, target)) {
 				refuses = true;
 				break;

@@ -195,6 +195,7 @@ const {
 	refreshFrontStood,
 	releaseModuleObjectNodes,
 	releaseFunctionRecords,
+	keepReplacedLeaves,
 	pruneDeadLeafRefs,
 	pruneDeadFunctionNodes
 } = unifiedWrapperInternals("slothlet");
@@ -2223,6 +2224,8 @@ class Slothlet {
 		// one that fails leaves the instance shut down, and what its modules kept refuses them again.
 		const endedBefore = this.#ended;
 		this.#pendingScope = nextScope;
+		// The leaves' own functions stay told from the file's other code once the copy they are of is replaced (#1716).
+		if (nextScope !== null) keepReplacedLeaves(this);
 		let built;
 		try {
 			// The build is framework work, run as the host even when a module's call asked for the reload (as restart()'s is,

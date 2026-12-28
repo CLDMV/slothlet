@@ -243,9 +243,7 @@ describe.each(rows)("what a file's top level reads as it loads > $runtime / $mod
 	});
 
 	const kept = [
-		// Async and eager, the call is refused with no rule at all: the module the function belongs to counts as removed
-		// while a full reload rebuilds the tree.
-		...(runtime === "async" && mode === "eager" ? [] : [{ name: "no rule", rules: [], expected: "S" }]),
+		{ name: "no rule", rules: [], expected: "S" },
 		{
 			name: "a deny rule on the module path",
 			rules: [{ caller: "mnt.q.w", target: "secret.**", effect: "deny" }],

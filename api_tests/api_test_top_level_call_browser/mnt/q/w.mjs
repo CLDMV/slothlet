@@ -21,6 +21,17 @@ try {
 	globalThis.__slothletTopLevelBrowserLog.push(`${error?.code ?? String(error)}:${named}`);
 }
 
+// Work the host started before the load, which the file only waits for: it calls nothing itself.
+if (globalThis.__slothletTopLevelBrowserWork) {
+	globalThis.__slothletTopLevelBrowserParked();
+	try {
+		globalThis.__slothletTopLevelBrowserLog.push(await globalThis.__slothletTopLevelBrowserWork);
+	} catch (error) {
+		const named = /caller '([^']*)'/.exec(String(error?.message))?.[1] ?? null;
+		globalThis.__slothletTopLevelBrowserLog.push(`${error?.code ?? String(error)}:${named}`);
+	}
+}
+
 /**
  * Whether the file loaded.
  * @returns {boolean} True.

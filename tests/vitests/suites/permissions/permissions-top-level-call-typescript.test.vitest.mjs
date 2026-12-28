@@ -111,3 +111,94 @@ describe.each(rows)(
 		});
 	}
 );
+
+const FIX = "__slothletTopLevelTypeScriptFixture";
+
+const kept = [
+	{ name: "a leaf's own function, no rule", what: "g", denied: null, refused: false },
+	{ name: "a leaf's own function, a deny on the leaf", what: "g", denied: "g", refused: true },
+	{ name: "a leaf's own function, a deny on another leaf", what: "g", denied: "f", refused: false },
+	{ name: "a closure of the top level, no rule", what: "own", denied: null, refused: false },
+	{ name: "a closure of the top level, a deny on a leaf", what: "own", denied: "g", refused: false }
+];
+
+const keptRows = [];
+for (const runtime of ["async", "live"]) {
+	for (const mode of ["eager", "lazy"]) {
+		for (const compile of ["fast", "strict"]) {
+			for (const [index, row] of kept.entries()) keptRows.push({ runtime, mode, compile, index, ...row });
+		}
+	}
+}
+
+/**
+ * The source of a file with no top-level `await` that keeps one of its functions on its first load, and calls it on the next.
+ * @param {string} what - Which function it keeps.
+ * @returns {string} The source.
+ */
+const keptSource = (what) =>
+	[
+		`const T = (globalThis as any).${FIX};`,
+		`const own = (): unknown => T.api.secret.get();`,
+		`export function g(): unknown {`,
+		`\treturn T.api.secret.get();`,
+		`}`,
+		`if (T.kept) T.log.push(T.answer(T.kept));`,
+		`else T.kept = { own, g }.${what};`,
+		`export function f(): boolean {`,
+		`\treturn true;`,
+		`}`,
+		``
+	].join("\n");
+
+describe.each(keptRows)(
+	"a TypeScript function kept through full reloads > $runtime / $mode / $compile / $name",
+	({ runtime, mode, compile, index, what, denied, refused }) => {
+		let api;
+		// Each row's file has a name of its own, as each source differs.
+		const name = `kept${index}`;
+
+		beforeEach(() => {
+			rmSync(ROOT, { recursive: true, force: true });
+			mkdirSync(BASE, { recursive: true });
+			mkdirSync(path.dirname(FILE), { recursive: true });
+			writeFileSync(path.join(BASE, "secret.mjs"), `export function get() {\n\treturn "S";\n}\n`);
+			writeFileSync(path.join(MOUNT, "q", `${name}.ts`), keptSource(what));
+			globalThis[FIX] = {
+				log: [],
+				answer: async (access) => {
+					try {
+						return await access();
+					} catch (error) {
+						return `${error.code}:${/caller '([^']*)'/.exec(String(error.message))?.[1] ?? null}`;
+					}
+				}
+			};
+		});
+
+		afterEach(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+			delete globalThis[FIX];
+			rmSync(ROOT, { recursive: true, force: true });
+		});
+
+		it("is called by the next copy's top level after two full reloads", async () => {
+			const typescript =
+				compile === "fast" ? "fast" : { mode: "strict", types: { output: path.join(ROOT, "types.d.ts"), name: "TopLevelAPI" } };
+			const rules = denied === null ? [] : [{ caller: `mnt.q.${name}.${denied}`, target: "secret.**", effect: "deny" }];
+			const fix = globalThis[FIX];
+			api = await slothlet({ base: BASE, runtime, mode, silent: true, typescript, permissions: { mode: "on", rules } });
+			fix.api = api;
+			await api.secret.get();
+			await api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
+			expect(await api.mnt.q[name].f()).toBe(true);
+			for (let i = 0; i < 2; i++) {
+				await api.slothlet.reload();
+				expect(await api.mnt.q[name].f()).toBe(true);
+			}
+			const expected = refused ? `PERMISSION_DENIED:mnt.q.${name}.g` : "S";
+			expect(await Promise.all(fix.log)).toEqual([expected, expected]);
+		});
+	}
+);

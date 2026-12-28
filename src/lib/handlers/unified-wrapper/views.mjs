@@ -103,7 +103,7 @@ const {
 	standsForData,
 	viewConstructor
 } = brandRecordInternals("lib/handlers/unified-wrapper/views");
-const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified-wrapper/views");
+const { UNATTRIBUTED_READER, loadingIdentity } = capabilityContextInternals("lib/handlers/unified-wrapper/views");
 const { markCallerLocked, isCallerLocked, registeredOwnerOf } = callerPinningInternals("lib/handlers/unified-wrapper/views");
 // A resource a module's call returned reaches its holders behind a layer of slothlet's own (a run's view of it among
 // them): its pin is read off the resource the layer stands for (see `underlyingOf` in `helpers/async-resource-context`).
@@ -3450,6 +3450,10 @@ function callAsDefiner(target, call) {
 		const slothlet = target.____slothlet;
 		// A caller identity already handed to the call (one resolved before an await) stands.
 		const resolved = rulesShared.handedEntry !== null && rulesShared.handedEntry.wrapper === target ? null : {};
+		// A loading file's top level makes the call as the file, though its frames may name a leaf already built (one that
+		// imports the same helper, or the file's replaced copy) (#1716).
+		if (resolved !== null && loadingIdentity(slothlet, () => undefined) !== null)
+			return target.___applyWithEntry(target.___liveEntry(), call);
 		const held = {};
 		const leaf = hostRunDefiner(slothlet, false, resolved, held);
 		const instanceID = leaf ? makerInstanceID(slothlet) : null;
@@ -4886,7 +4890,8 @@ export function ViewsLayer(Base) {
 			 * The caller identity executing right now on a wrapper's instance, with the store it was read on, or null
 			 * when permissions are off or nothing is in context.
 			 * @param {object} wrapper - The wrapper about to be called.
-			 * @returns {{store: object|null, identity: object}|null} The identity.
+			 * @returns {{store: object|null, identity: object, loading: object|null}|null} The identity, and the loading file's
+			 *   when its top level makes the call.
 			 * @private
 			 */
 			___liveEntry() {
@@ -4895,7 +4900,9 @@ export function ViewsLayer(Base) {
 				const contextManager = wrapper.____slothlet.contextManager;
 				const identity = contextManager?.getCallerIdentity?.(wrapper.____slothlet.instanceID);
 				if (!identity) return null;
-				return { store: contextManager.tryGetContext?.(wrapper.____slothlet.instanceID) ?? null, identity };
+				// A loading file's top level is told now too: once a gate has settled, the stack no longer shows it (#1716).
+				const loading = loadingIdentity(wrapper.____slothlet, () => identity);
+				return { store: contextManager.tryGetContext?.(wrapper.____slothlet.instanceID) ?? null, identity, loading };
 			}
 		}
 	);
