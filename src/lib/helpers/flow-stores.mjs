@@ -36,6 +36,7 @@ import {
 	FinalizationRegistryMethods,
 	listPush,
 	Objects,
+	Math,
 	queueMicrotask,
 	Reflect,
 	setImmediate,
@@ -608,8 +609,9 @@ export function runCopyCounts() {
  */
 export function copyForRun(slothlet, parentStore, full) {
 	const record = openRunCopy(slothlet, parentStore);
-	// A full-isolation run reads the removals made before it opened (see Slothlet#_removalHorizon).
-	if (record !== null && full) record.removalHorizon = slothlet._removalSeq;
+	// A full-isolation run reads the removals made before it opened, and one opened in another run reads no more of them
+	// than that run does (see Slothlet#_removalHorizon).
+	if (record !== null && full) record.removalHorizon = Math.min(slothlet._removalHorizon(), slothlet._removalSeq);
 	return record;
 }
 
