@@ -8763,6 +8763,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (name !== "__proto__") shape[name] = value;
 			else Objects.defineProperty(shape, name, { __proto__: null, value, writable: true, enumerable: true, configurable: true });
 		};
+		// Whether a member the record holds is listed: a definition says so in its descriptor, a write on the entry itself.
+		// An entry that is not listed is left out of the JSON whatever its kind.
+		const entryListed = (entry) => (entry.op === "define" ? entry.descriptor : entry).enumerable !== false;
 		// The answer the node's tree gave at the instance's last count of saved changes: a tree no object of which has changed
 		// since answers the same, so it is read again only after one has.
 		let walkedAt = -1;
