@@ -444,6 +444,7 @@ function runtime_patternReaches(pattern, target, beneath = false) {
 }
 
 /**
+<<<<<<< HEAD
  * Whether a pattern could match a path ending in one of the names: false only when it ends in a plain name that is none
  * of them.
  * @param {string} pattern - The pattern.
@@ -457,6 +458,47 @@ function runtime_endsInOneOf(pattern, names) {
 }
 
 /**
+||||||| parent of 77b761aa9 (fix: a member the module's own Proxy answers is decided at its own path once the plain instance has answered (#1994))
+=======
+ * Whether a pattern matches the path `target` or a proper ancestor of it (#667, #2418): one of its alternatives is
+ * consumed at or before the path ends, every segment of it matching on the way — a deny on an ancestor of the path
+ * refuses every read beneath that ancestor, so the reads of the path are refusable by it. A pattern that reaches
+ * deeper than the path answers no: nothing about the path's own read follows from a rule on a path beneath it, and
+ * a caller that asks the question of a subtree takes `runtime_patternReaches` beside this for those.
+ * @param {string} pattern - The write pattern, without `:write`.
+ * @param {string[]} target - The path's segments.
+ * @returns {boolean} Whether it does.
+ * @private
+ * @example
+ * runtime_patternReachesAbove("owner.cfg", ["owner", "cfg", "nested"]); // true
+ * runtime_patternReachesAbove("owner.cfg.nested.deep.y", ["owner", "cfg", "nested"]); // false
+ */
+function runtime_patternReachesAbove(pattern, target) {
+	if (StringMethods.startsWith(pattern, "!") && !StringMethods.startsWith(pattern, "!(")) return true;
+	for (let ofIndex = 0, ofList = expandBraces(pattern); ofIndex < ofList.length; ofIndex++) {
+		const alternative = ofList[ofIndex];
+		const segments = splitText(alternative, ".");
+		const seen = new Set();
+		const reaches = (i, j) => {
+			// The whole pattern matched: it names the path itself, or an ancestor of it.
+			if (i === segments.length) return true;
+			// The path ran out first: the pattern reaches beneath the path, not at or above it.
+			if (j === target.length) return false;
+			const key = i * (target.length + 1) + j;
+			// The same guard against re-walking a state `runtime_patternReaches` keeps.
+			/* v8 ignore if */
+			if (SetMethods.has(seen, key)) return false;
+			SetMethods.add(seen, key);
+			if (StringMethods.includes(segments[i], "**")) return reaches(i + 1, j) || reaches(i, j + 1);
+			return runtime_segmentMatches(segments[i], target[j]) && reaches(i + 1, j + 1);
+		};
+		if (reaches(0, 0)) return true;
+	}
+	return false;
+}
+
+/**
+>>>>>>> 77b761aa9 (fix: a member the module's own Proxy answers is decided at its own path once the plain instance has answered (#1994))
  * Whether a write pattern matches the path `target` and every path beneath it (#667): one of its alternatives ends in
  * `.**` (or is `**`), and what comes before matches the path or a path above it. It answers yes only when sure.
  * @param {string} pattern - The write pattern, without `:write`.
@@ -3027,9 +3069,7 @@ export class PermissionManager extends ComponentBase {
 			if (callerPath !== null && !this.#getCompiledPattern(entry.caller)(callerPath)) continue;
 			if (names !== null && !runtime_endsInOneOf(entry.pathPattern, names)) continue;
 			if (runtime_patternReaches(entry.pathPattern, target)) return true;
-			for (let length = 1; length < target.length; length++) {
-				if (runtime_patternReaches(entry.pathPattern, copyList(target, 0, length))) return true;
-			}
+			if (runtime_patternReachesAbove(entry.pathPattern, target)) return true;
 		}
 		return false;
 	}

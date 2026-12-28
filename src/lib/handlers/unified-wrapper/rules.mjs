@@ -3673,36 +3673,43 @@ export function RulesLayer(Base) {
 				// framework's own (see {@link asBookRead}) runs in no caller's context by design (#597): the walk that made it
 				// is not a call by an unknown caller, so its own accessor run is not gated. A caller a suspended flow names
 				// stays checked, as does the code the accessor itself runs (its own reads resolve it and are gated as its).
+				// A node whose impl is the module's own Proxy keeps the call out: an exact deny on its own path covers the
+				// path alone (#1994), and the members under it are decided at their own paths once the plain instance has
+				// answered — see the gate on the answer below.
 				const bookRead = bookReadDepth > 0 && !reader?.unresolved && !reader?.currentWrapper;
 				if (!bookRead) {
 					if (accessorReader === undefined) {
-						// A node whose impl is the module's own Proxy: an exact deny on its own path covers the path alone
-						// (#1994), and the members under it are decided fresh at their own paths — the call of the node is
-						// not asked against a deny on the node itself, whose members the Proxy's own traps answer. Every
-						// other node keeps the call in the read of a member that runs its code.
-						if (!moduleProxyMember(wrapper.____slothletInternal?.impl)) {
-							enforcePermission(wrapper, args, false, kept);
-						} else if (proxyMember !== undefined) {
-							// A member the module's own Proxy answers is decided fresh at its own path (#1994 own-path
-							// rule): the read of the member's path, never the call of the node an exact deny on its own
-							// path covers alone. The member's own path takes every rule that reaches it, so a read the
-							// rules refuse is refused here, before any trap of the Proxy runs.
-							const memberPath = memberPathOf(wrapper, proxyMember);
-							const decision = readGateDecision(wrapper, memberPath, undefined, kept, null, null, "read");
-							if (!decision.allowed)
-								throw new wrapper.____SlothletError("PERMISSION_DENIED", {
-									caller: decision.caller,
-									target: segmentsOf(memberPath)
-								});
-						}
+						if (!moduleProxyMember(wrapper.____slothletInternal?.impl)) enforcePermission(wrapper, args, false, kept);
 					} else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
 				}
 				// The module's accessor changes what the file exports through its own variables as a call of the file does: while a run
 				// is open, the file's exports are saved before it runs outside every run (a call inside a run saves nothing).
 				if (anyRunOpen() && !bookRead) wrapper.___checkpointFile();
-				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
-				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
-				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
+				const run = () =>
+					wrapper.____slothlet._borrowers !== 0
+						? treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true)
+						: runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
+				// A member the module's own Proxy answers is decided at its own path once the plain instance has answered
+				// (#1994 own-path rule): what the plain instance does not answer reads `undefined`, as the plain instance
+				// gives it, and the rules never decide a read of nothing. A member it answers is a member the node holds,
+				// and the read of the member's own path decides it before the value is handed out — an exact deny on the
+				// node's own path covers the path alone and reaches no member under it. The host's own read is left as
+				// the Proxy answers it (#260): the private-name policy is asked at the node's path, which a plain read of
+				// the node hands its members out under, never at the member's own path. The plain answer has to be known
+				// first — a Proxy's traps, not its target, answer for what it holds — so the member's own read runs, and
+				// a member the rules refuse is refused with nothing handed out.
+				if (proxyMember === undefined) return run();
+				const answer = run();
+				const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
+				if (answer === undefined || !permissionManager?.isEnabled()) return answer;
+				const memberPath = memberPathOf(wrapper, proxyMember);
+				const decision = readGateDecision(wrapper, memberPath, undefined, kept, null, null, "read", true);
+				if (!decision.allowed)
+					throw new wrapper.____SlothletError("PERMISSION_DENIED", {
+						caller: decision.caller,
+						target: segmentsOf(memberPath)
+					});
+				return answer;
 			}
 
 			/**
