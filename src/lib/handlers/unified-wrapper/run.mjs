@@ -7313,18 +7313,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {object|undefined} before - What the view showed before the definition.
 		 * @returns {void}
 		 */
-		const fixOnShell = (prop, descriptor, before) => {
+		const fixOnShell = (prop, descriptor, before, given) => {
 			const have = Reflect.getOwnPropertyDescriptor(shell, prop);
 			if (have !== undefined && !have.configurable) {
 				// A member the shell already holds fixed keeps its attributes: a definition that names a value moves it,
-				// one that lowers the writability lowers it here too, as on an object holding it so (#1601).
+				// one that lowers the writability lowers it here too, as on an object holding it so (#1601). A write a
+				// view passes on for a run whose record holds it names the value the keeping run's record holds — this
+				// view's reads answer nothing of the member yet — so the pin takes the definition's own value, the one
+				// the trap reports (#1601).
 				if (
 					"value" in have &&
 					have.writable === true &&
 					("value" in descriptor || ("writable" in descriptor && descriptor.writable === false))
 				) {
 					const moved = { __proto__: null, ...have };
-					if ("value" in descriptor) moved.value = over !== undefined ? descriptor.value : readMember(prop, view);
+					if ("value" in descriptor) moved.value = given === true || over !== undefined ? descriptor.value : readMember(prop, view);
 					if ("writable" in descriptor && descriptor.writable === false) moved.writable = false;
 					Reflect.defineProperty(shell, prop, shellAtKey(prop, moved));
 				}
@@ -7363,14 +7366,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			const writable =
 				"writable" in descriptor ? descriptor.writable === true : before !== undefined && "value" in before && before.writable === true;
-			// A view at a key pins the value the definition gave: what it reads of the member is a view of the value,
-			// which the engine refuses to take for it (#1601).
+			// A write a view passes on for a run whose record holds it names the value the keeping run's record
+			// holds — this view's reads answer nothing of the member yet — so the pin takes the definition's own
+			// value, the one the trap reports (#1601). A view at a key pins that value too: what it reads of the
+			// member is a view of the value, which the engine refuses to take for it.
 			Reflect.defineProperty(
 				shell,
 				prop,
 				shellAtKey(prop, {
 					__proto__: null,
-					value: "value" in descriptor ? (over !== undefined ? descriptor.value : readMember(prop, view)) : before?.value,
+					value: "value" in descriptor ? (given === true || over !== undefined ? descriptor.value : readMember(prop, view)) : before?.value,
 					writable,
 					enumerable,
 					configurable: false
@@ -8925,7 +8930,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							const made = change("define", prop, descriptor);
 							// A definition that fixes the member (`configurable: false`) is on the shell too, the target the proxy's
 							// invariants are checked against: the view reports a fixed member only when its target holds it (#936).
-							if (made && fixing) fixOnShell(prop, descriptor, before);
+							if (made && fixing) fixOnShell(prop, descriptor, before, delegatedRunSink !== null);
 							return made;
 						},
 						deleteProperty(_t, prop) {
