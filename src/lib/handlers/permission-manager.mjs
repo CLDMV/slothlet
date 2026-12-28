@@ -3025,7 +3025,12 @@ export class PermissionManager extends ComponentBase {
 			// The policy refuses what no allow covers, and the read gate answers the target's own read now — the write
 			// is held to it, as eager's write check holds the write to the read of the node it takes over. What the
 			// members beneath it need is the file's to answer: the file may hold a member no allow covers, so the write
-			// waits for the load when the gate allows the read, and refuses as eager does when it does not.
+			// waits for the load when the gate allows the read, and refuses as eager does when it does not. Refused by
+			// the policy alone, the read cannot tell whether the member written is one the file brings — which eager
+			// refuses — or a new one, which eager accepts where the writer's module owns the place it lands (#1552):
+			// that answer is the load's too, so the write waits for it the same way. A rule's refusal, or the
+			// module-privacy one, is eager's own answer already: the write refuses as eager does, with nothing to
+			// wait for.
 			const read = this.#resolveAccess(
 				callerPath,
 				targetPath,
@@ -3040,7 +3045,8 @@ export class PermissionManager extends ComponentBase {
 				false,
 				"read"
 			);
-			return read.allowed ? "await" : "rules";
+			if (read.allowed) return "await";
+			return read.event === "permission:default" ? "await" : "rules";
 		}
 		// Another module's node: whether a private member of its module sits beneath is the file's to answer, so the
 		// takeover waits for the load — eager refuses the takeover that reaches one, and answers as eager does after.

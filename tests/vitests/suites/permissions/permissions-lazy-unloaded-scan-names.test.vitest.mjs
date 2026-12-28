@@ -536,6 +536,101 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			});
 		});
 
+		it("policy deny alone waits a new member on the sole folder's node for the load, which answers as eager does (self.ns.one.nu)", async () => {
+			// No rule names the write and the policy alone refuses the read of `ns.one.nu`: whether `nu` is new —
+			// which eager accepts on the node the writer's module owns the place of — or one the sole file brings —
+			// which eager refuses — is the file's to answer, so the write waits for the load and the refusal names
+			// it. Awaiting the file, the write is done, as eager does it at once.
+			await withSuppressedSlothletErrorOutput(async () => {
+				const permissions = { policy: "deny", rules: [] };
+				const outcomeWith = async (instance) => {
+					try {
+						await instance.mod.putOneNu();
+						return { result: "done", error: null };
+					} catch (error) {
+						return { result: error?.code ?? String(error), error };
+					}
+				};
+				expect((await outcomeWith(await boot("eager", permissions))).result).toBe("done");
+				const earlyRun = await outcomeWith(await boot("lazy", permissions));
+				expect(earlyRun.result).toBe("PERMISSION_DENIED");
+				expect(earlyRun.error?.details?.paths).toEqual(["ns.one.x"]);
+				const settled = await boot("lazy", permissions);
+				let node = settled;
+				for (const segment of "ns.one.x".split(".")) node = await node[segment];
+				await expect(outcomeWith(settled).then((r) => r.result)).resolves.toBe("done");
+			});
+		});
+
+		it("policy deny alone waits a new member on the self-named folder's node for the load, which answers as eager does (self.ns.selfn.nu)", async () => {
+			// The self-named file's exports join the folder's own, and `b.mjs` stands beside it: whether `nu` is one
+			// of theirs or new is the load's to answer, so the write waits and the refusal names what to await —
+			// after which it is done, as eager does it at once.
+			await withSuppressedSlothletErrorOutput(async () => {
+				const permissions = { policy: "deny", rules: [] };
+				const outcomeWith = async (instance) => {
+					try {
+						await instance.mod.putSelfnNu();
+						return { result: "done", error: null };
+					} catch (error) {
+						return { result: error?.code ?? String(error), error };
+					}
+				};
+				expect((await outcomeWith(await boot("eager", permissions))).result).toBe("done");
+				const earlyRun = await outcomeWith(await boot("lazy", permissions));
+				expect(earlyRun.result).toBe("PERMISSION_DENIED");
+				expect(earlyRun.error?.details?.paths).toEqual(["ns.selfn.b"]);
+				const settled = await boot("lazy", permissions);
+				let node = settled;
+				for (const segment of "ns.selfn.b".split(".")) node = await node[segment];
+				await expect(outcomeWith(settled).then((r) => r.result)).resolves.toBe("done");
+			});
+		});
+
+		it("the same wait on a new member defined, not assigned (defineProperty on self.ns.one)", async () => {
+			await withSuppressedSlothletErrorOutput(async () => {
+				const permissions = { policy: "deny", rules: [] };
+				const outcomeWith = async (instance) => {
+					try {
+						await instance.mod.putOneNuDefine();
+						return { result: "done", error: null };
+					} catch (error) {
+						return { result: error?.code ?? String(error), error };
+					}
+				};
+				expect((await outcomeWith(await boot("eager", permissions))).result).toBe("done");
+				const earlyRun = await outcomeWith(await boot("lazy", permissions));
+				expect(earlyRun.result).toBe("PERMISSION_DENIED");
+				expect(earlyRun.error?.details?.paths).toEqual(["ns.one.x"]);
+				const settled = await boot("lazy", permissions);
+				let node = settled;
+				for (const segment of "ns.one.x".split(".")) node = await node[segment];
+				await expect(outcomeWith(settled).then((r) => r.result)).resolves.toBe("done");
+			});
+		});
+
+		it("the same wait on a new member defined on the self-named folder (defineProperty on self.ns.selfn)", async () => {
+			await withSuppressedSlothletErrorOutput(async () => {
+				const permissions = { policy: "deny", rules: [] };
+				const outcomeWith = async (instance) => {
+					try {
+						await instance.mod.putSelfnNuDefine();
+						return { result: "done", error: null };
+					} catch (error) {
+						return { result: error?.code ?? String(error), error };
+					}
+				};
+				expect((await outcomeWith(await boot("eager", permissions))).result).toBe("done");
+				const earlyRun = await outcomeWith(await boot("lazy", permissions));
+				expect(earlyRun.result).toBe("PERMISSION_DENIED");
+				expect(earlyRun.error?.details?.paths).toEqual(["ns.selfn.b"]);
+				const settled = await boot("lazy", permissions);
+				let node = settled;
+				for (const segment of "ns.selfn.b".split(".")) node = await node[segment];
+				await expect(outcomeWith(settled).then((r) => r.result)).resolves.toBe("done");
+			});
+		});
+
 		it("policy deny holds an allowed write on a sole folder's new member to its read (allow ns.one.nu:full)", async () => {
 			// Whether `nu` is one of the sole file's own is the file's to answer, so the read the write is held to
 			// is in doubt and the write waits for the load, the refusal naming the file — after which it is done,
