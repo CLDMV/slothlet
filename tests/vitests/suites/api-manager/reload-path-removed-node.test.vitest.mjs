@@ -116,7 +116,14 @@ for (const { config, name } of CONFIGS) {
 		it("the removed node itself stops answering through a held reference", async () => {
 			const kept = await build();
 			await reloadWithoutG();
-			expect(api.d1.d2.g).toBeUndefined();
+			// In lazy mode the node is unloaded again after the reload, so a sync read of the member it lost
+			// hands back the node's stand-in (as on next, where the whole module is unloaded); read awaited,
+			// the member is gone. In eager mode the applied node answers undefined at once.
+			if (config.mode === "lazy") {
+				await expect(Promise.resolve().then(() => api.d1.d2.g)).resolves.toBeUndefined();
+			} else {
+				expect(api.d1.d2.g).toBeUndefined();
+			}
 			await expect(Promise.resolve().then(() => kept.g())).rejects.toThrow();
 		});
 

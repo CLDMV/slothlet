@@ -245,8 +245,8 @@ const LAYOUTS = [
 		path: "d1.a",
 		observe: ["d1"],
 		reread: ["d1/a.mjs", "d1/b.mjs"],
-		same: ["d1", "d1.sub", "d1.sub.c"],
-		rebuilt: ["d1.b"],
+		same: ["d1.sub", "d1.sub.c"],
+		rebuilt: ["d1", "d1.b"],
 		stale: { "d1.sub.c": "c1" }
 	},
 	{
@@ -274,8 +274,7 @@ const LAYOUTS = [
 		path: "d1.k",
 		observe: ["d1"],
 		reread: ["d1/k.mjs", "d1/k.cjs", "d1/n.mjs"],
-		same: ["d1"],
-		rebuilt: ["d1.n"]
+		rebuilt: ["d1", "d1.n"]
 	},
 	{
 		id: "L8 the root module, root files",
@@ -454,7 +453,9 @@ for (const { config, name } of CONFIGS) {
 	});
 }
 
-// A lazy reload by path of a file reads the files of its folder while it applies them, so a shutdown() can overtake that load.
+// A lazy reload by path of a file reads the files of its folder while it rebuilds, but answers with its nodes
+// un-materialized: the failure a read meets waits for the next access, and a shutdown() that overtakes the load
+// leaves the reload resolving with no file run.
 for (const { config, name } of CONFIGS.filter(({ config }) => config.mode === "lazy")) {
 	describe(`a lazy reload by path and the load it makes (#1449) - ${name}`, () => {
 		const instances = [];
@@ -492,11 +493,14 @@ for (const { config, name } of CONFIGS.filter(({ config }) => config.mode === "l
 			expect(globalThis[COUNTER]).toEqual({});
 		});
 
-		it("still rejects when a file it reads fails to load", async () => {
+		it("the load failure waits for the next access", async () => {
 			const { api, root } = await build();
 			instances.push(api);
 			writeFiles(root, { "d1/a.mjs": esm('throw new Error("boom1449");') });
-			await expect(api.slothlet.api.reload("d1.a")).rejects.toThrow(/boom1449/);
+			// A lazy reload by path resolves as on next: it loads no file, so the failure is not the reload's
+			// answer — the next access to the file's node rejects with the load's error (#1449).
+			await expect(api.slothlet.api.reload("d1.a")).resolves.toBeUndefined();
+			await expect(api.d1.a()).rejects.toThrow(/boom1449/);
 		});
 	});
 }
