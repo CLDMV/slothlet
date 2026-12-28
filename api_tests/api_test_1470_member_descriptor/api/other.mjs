@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-26T19:46:59-08:00 (1798343219)
+ *	@Last modified time: 2026-12-28T04:22:38+00:00 (1798431758)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,7 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 
-import { keepHalvesOf, probeOf, runGivenGetOf, runGivenSetOf } from "../lib/probes.mjs";
+import { keepHalvesOf, probeOf, runGivenGetOf, runGivenSetOf, takeHalfThrough } from "../lib/probes.mjs";
 
 /**
  * The `other` module of the member-descriptor fixture: no rule names it, so it is the reader the rules allow, and its
@@ -55,4 +55,44 @@ export function runGivenGet(getter) {
 /** Run a setter handed to this module. @param {function} setter - The setter. @returns {string} What it did. */
 export function runGivenSet(setter) {
 	return runGivenSetOf(setter, self.shop);
+}
+
+/** Probe every route to the class instance's accessor that reads a plain module variable. @returns {object} What each did. */
+export function probeMark() {
+	return probeOf(self.mark, "mark");
+}
+
+/** Probe every route to the exported function's own accessor. @returns {object} What each did. */
+export function probeFn() {
+	return probeOf(self.fnacc, "tag");
+}
+
+/** Take the accessor's half through this module's one probe leaf, inside a call of `user` when told to (#597). @param {string} where - `"user"` takes it inside a call of `user`. @returns {function|null} The half taken. */
+export function take(where) {
+	return takeHalfThrough(self.shop, self.user, where);
+}
+
+/** Take the accessor's half with no call of another module around it, and run it as this module's read. @returns {string|object} What the half answered. */
+export function alone() {
+	return Object.getOwnPropertyDescriptor(self.shop, "total").get();
+}
+
+/** Define the accessor back with what this module's description held, enumerable off. @returns {boolean} Whether the definition was taken. */
+export function redefineTotal() {
+	const descriptor = Object.getOwnPropertyDescriptor(self.shop, "total");
+	return Object.defineProperty(self.shop, "total", { ...descriptor, enumerable: false });
+}
+
+/** Read the copied member off `user`'s node, as this module's read. @returns {string} What the read answered. */
+export function readCp() {
+	try {
+		return String(self.user.cp);
+	} catch (error) {
+		return error?.code ?? "threw";
+	}
+}
+
+/** Run the copied member's getter as this module's own call. @param {Function} get - The getter. @returns {string} What it answered. */
+export function runCpHalf(get) {
+	return runGivenGetOf(get);
 }
