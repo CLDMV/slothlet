@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T16:21:16-08:00 (1798244476)
+ *	@Last modified time: 2026-12-28T09:25:32-08:00 (1798478732)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -200,6 +200,9 @@ let runtime_unwrapClassInstance,
 	recordPrototypePath,
 	rulesShared,
 	hostRunDefiner,
+	assertOwnedWriteAt,
+	assertOwnedWriteRunning,
+	accessEntry,
 	isIntrinsic,
 	standInNode,
 	readGateDecision,
@@ -351,6 +354,17 @@ const HOST_READER = Objects.freeze({ reader: "host" });
  * @private
  */
 const PROTOTYPE_HANDLE_READER = Objects.freeze({ reader: "prototype handle" });
+
+/**
+ * Reader of the data view a refused hand-out is made for ({@link dataHandout}): no one in particular. The view is
+ * handed to a reader that a write rule holds at the path it was read at, so each change made through it is judged for
+ * whoever is running when it is made — a module running then, the host with none — never for the module that read it
+ * (#2367). Unlike the sealed shell's reader it is never unwrapped: handed from one module to another, the view stays a
+ * view and the crossing decides it for the module that receives it.
+ * @type {Readonly<{reader: string}>}
+ * @private
+ */
+const RUNNING_READER = Objects.freeze({ reader: "whoever is running now" });
 
 /**
  * The views a full-isolation run's `self` hands out (see `makeRunSelf` in `handlers/unified-wrapper/run`), each with what it reads
@@ -745,6 +759,11 @@ function selfLap(record, value) {
  */
 function selfMemberOf(value, reader, slothlet, parts, prop, through) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+	// A value the read-decided hand-out held to the write decision at the read (#2367) is decided again for whoever
+	// reads it now: its object is viewed as the value itself is, so the same reader gets the same view the value's
+	// own read gives, and a reader the decision holds gets the view again.
+	const handed = WeakMapMethods.get(SELF_MEMBER_VIEWS, value);
+	if (handed && handed.reader === RUNNING_READER) return selfDataView(handed.value, reader, slothlet, parts, through);
 	// A value revoked after it was held (#2001) is handed on as itself: every ask of it throws, as plain
 	// JavaScript's does, and its print is the text plain JavaScript shows. A view built for it would ask
 	// the revoked Proxy anything but throw, and show the view, not the value.
@@ -973,7 +992,9 @@ function readerMayWrite(slothlet, reader, parts) {
 function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 	// The host owns the whole tree: it is handed the value itself, as is a module that may change it.
 	if (reader === HOST_READER) return value;
-	if (!forced && reader !== UNATTRIBUTED_READER && readerMayWrite(slothlet, reader, parts)) return value;
+	// A view made for the running reader is handed out only to a reader a write rule holds at the path, so its
+	// children are views too, whatever stands when one is made: each write is judged when it is made.
+	if (!forced && reader !== UNATTRIBUTED_READER && reader !== RUNNING_READER && readerMayWrite(slothlet, reader, parts)) return value;
 	let byReader = WeakMapMethods.get(SELF_DATA_VIEW_CACHE, value);
 	if (!byReader) {
 		byReader = new WeakMap();
@@ -1008,6 +1029,13 @@ function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 	const sharedBuffer = ArrayBuffers.isView(raw) ? engineMemberValue(raw, "buffer") : null;
 	const assertWrite = (prop) => {
 		const target = typeof prop === "string" ? concatLists(parts, [prop]) : parts;
+		// A view held to whoever is running now is judged as the plain write of the path is (#2367): the module
+		// executing, its ceilings and the calls it acts for, the host with none running — wherever the view reached
+		// the writer from.
+		if (reader === RUNNING_READER) {
+			assertOwnedWriteRunning(slothlet, target);
+			return;
+		}
 		const writer = selfRootWriter(slothlet, reader, target);
 		if (writer !== null) slothlet.handlers.apiManager.assertOwnedWrite(target, writer);
 		assertReaderWrite(slothlet, reader, writer, target);
@@ -1289,6 +1317,72 @@ function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 	MapMethods.set(byPath, pathKey, view);
 	WeakMapMethods.set(SELF_MEMBER_VIEWS, view, record);
 	return view;
+}
+
+/**
+ * Hand a built-in data member the api node holds out to whoever reads it now (#2367): the value itself to the host and
+ * to a reader that may make every write at the member's path — the write judged as the plain write of the path is,
+ * {@link assertOwnedWriteAt}, with the identity the read already resolved — and a view held to whoever is running now
+ * ({@link selfDataView} for {@link RUNNING_READER}) to any other. The view answers reads as the object does, so a read
+ * stays a read, and every change the reader makes through it is decided when it is made, so a `Map` the host keeps from
+ * a module's call is the host's to write later.
+ * @param {object} wrapper - The node the member hangs from.
+ * @param {string|symbol} prop - The member's key.
+ * @param {object} value - The member's value.
+ * @param {object|null} [access=null] - The access the read resolved, when it did.
+ * @returns {object} The value itself, or the reader's view of it.
+ * @private
+ *
+ * @example
+ * // single/store.mjs: export const store = { ta: new Uint8Array([1, 2, 3]) };
+ * api.store.ta[0] = 7; // a reader held to a write decision on store.ta is refused, as ta.fill(7) is
+ */
+function dataHandout(wrapper, prop, value, access = null) {
+	return dataHandoutAt(wrapper, typeof prop === "string" ? concatLists(apiPathParts(wrapper), [prop]) : null, value, access);
+}
+
+/**
+ * The hand-out decision at a path given in full: the same one {@link dataHandout} makes for a member read, for the
+ * places that hand a built-in data value out at the node's own path (a file whose default export the value is).
+ * @param {object} wrapper - The node the value hangs from.
+ * @param {string[]|null} parts - The api path the value is read at, null for a path a symbol key names no segment of.
+ * @param {object} value - The value.
+ * @param {object|null} [access=null] - The access the read resolved, when it did.
+ * @returns {object} The value itself, or the reader's view of it.
+ * @private
+ */
+function dataHandoutAt(wrapper, parts, value, access = null) {
+	const slothlet = wrapper.____slothlet;
+	// A symbol key is no path segment (S1): the value crosses as itself, as on next, whoever reads it.
+	if (parts === null) return value;
+	// Rules off or disabled: nothing is resolved and the value crosses as itself (S2), as every plain read does.
+	if (!slothlet.handlers.apiManager.ownershipEnforced()) return value;
+	// The write the reader would make at the path, decided as the plain write of it is (#2367): the same function
+	// `store.n = 5` runs, with the identity the read resolved, its ceilings and the calls it acts for (S3). The read
+	// never throws: a reader the decision holds gets the view, and the decision answers again at each write through it.
+	try {
+		assertOwnedWriteAt(wrapper, parts, accessEntry(access, wrapper), wrapper, false);
+	} catch {
+		return selfDataView(value, RUNNING_READER, slothlet, parts, undefined, true);
+	}
+	return value;
+}
+
+/**
+ * What a brand call on a node holding built-in data runs the language's member on, and what a member of such a node
+ * answers from (#2367): the value itself to the reader given — a node a module kept says who it reads for — or to
+ * whoever reads it now, when that reader may write the node's path, and that reader's data view ({@link selfDataView})
+ * otherwise, whose own record decides each change the way the plain write of the path is.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {object|null} [reader=null] - The reader, or null for whoever reads the node now.
+ * @param {object|null} [access=null] - The access the read resolved, when it did.
+ * @returns {object} The value itself, or the reader's view of it.
+ * @private
+ */
+function dataNodeHandout(wrapper, reader = null, access = null) {
+	const impl = wrapper.____slothletInternal.impl;
+	if (dataKind(impl) === null) return impl;
+	return selfDataView(impl, reader ?? selfReader(wrapper.____slothlet, access), wrapper.____slothlet, apiPathParts(wrapper));
 }
 
 /**
@@ -1652,6 +1746,14 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 	};
 	const assertWrite = (prop) => {
 		const accessor = who();
+		// A view held to whoever is running now is judged as the plain write of the path is (#2367): the module
+		// executing, its ceilings and the calls it acts for, the host with none running — wherever the view reached
+		// the writer from.
+		if (accessor === RUNNING_READER && parts !== null) {
+			assertOwnedWriteRunning(slothlet, typeof prop === "string" ? concatLists(parts, [prop]) : parts);
+			refusePrivate(prop, true);
+			return;
+		}
 		for (let ofIndex = 0, ofList = siteParts(); ofIndex < ofList.length; ofIndex++) {
 			const target = typeof prop === "string" ? concatLists(ofList[ofIndex], [prop]) : ofList[ofIndex];
 			// A handle is no one's in particular: a function another module handed over to run (a bound built-in) makes the
@@ -2586,6 +2688,7 @@ function selfRootWriter(slothlet, reader, parts) {
 			reader === HOST_READER ||
 			reader === UNATTRIBUTED_READER ||
 			reader === SEALED_SHELL_READER ||
+			reader === RUNNING_READER ||
 			selfWriteHasStanding(slothlet, identity)
 		)
 			return null;
@@ -2597,7 +2700,8 @@ function selfRootWriter(slothlet, reader, parts) {
 	// A change a job of the engine's makes, which no call accounts for (a then getter run while one resolves, #1455):
 	// no standing of its own, as the async runtime's ambient for the job names no module — held to the reader instead.
 	if (identity?.currentWrapper && !identity.record?.orphanJob) return identity.currentWrapper;
-	if (reader === HOST_READER || reader === SEALED_SHELL_READER || selfWriteHasStanding(slothlet, identity)) return null;
+	if (reader === HOST_READER || reader === SEALED_SHELL_READER || reader === RUNNING_READER || selfWriteHasStanding(slothlet, identity))
+		return null;
 	if (reader !== UNATTRIBUTED_READER && slothlet.handlers.apiManager.mayWrite(parts, reader)) return reader;
 	throw new slothlet.SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 }
@@ -4567,6 +4671,9 @@ export function ViewsLayer(Base) {
 					HAS_INSTANCE_BY_IMPL,
 					FUNCTION_HAS_INSTANCE,
 					dataView: selfDataView,
+					dataHandout,
+					dataHandoutAt,
+					dataNodeHandout,
 					unattributedReader: UNATTRIBUTED_READER,
 					sameStandingValue: standsForSameValue,
 					behindLayers,
@@ -4700,6 +4807,9 @@ export function ViewsLayer(Base) {
 					recordPrototypePath = methods.nodes.recordPrototypePath;
 					rulesShared = methods.rules.rulesShared;
 					hostRunDefiner = methods.rules.hostRunDefiner;
+					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
+					assertOwnedWriteRunning = methods.rules.assertOwnedWriteRunning;
+					accessEntry = methods.access.entry;
 					isIntrinsic = methods.is.intrinsic;
 					FRAMEWORK_VIEW_TARGETS = methods.rules.FRAMEWORK_VIEW_TARGETS;
 					COMMON_READERS = methods.values.COMMON_READERS;

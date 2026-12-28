@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:43:03-08:00 (1798411383)
+ *	@Last modified time: 2026-12-28T09:25:30-08:00 (1798478730)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -903,6 +903,21 @@ function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode 
 		const actor = ACTING_FOR[actIndex];
 		if (actor !== caller && actor.____slothlet === slothlet) assertReaderWrite(slothlet, actor, caller, parts);
 	}
+}
+
+/**
+ * The plain write's own decision at `parts`, for a view a refused hand-out is made for ({@link RUNNING_READER} in
+ * views, #2367): the module executing, its ceilings and the calls it acts for, the host with none running — the same
+ * answer a plain write of the path gets, wherever the view reached the writer from.
+ * @param {object} slothlet - The instance.
+ * @param {string[]} parts - Segments of the api path the write is made at.
+ * @returns {void}
+ * @throws {SlothletError} `LOOSE_SET_NOT_OWNED`, `LOOSE_SET_UNATTRIBUTED`, or `PERMISSION_DENIED`, as
+ *   {@link assertOwnedWriteAt}.
+ * @private
+ */
+function assertOwnedWriteRunning(slothlet, parts) {
+	assertOwnedWriteAt(rootGate(slothlet), parts, null);
 }
 
 /**
@@ -3301,6 +3316,7 @@ export function RulesLayer(Base) {
 					placingTrap,
 					assertOwnedWrite,
 					assertOwnedWriteAt,
+					assertOwnedWriteRunning,
 					enforceCallAtPath,
 					enforceUnloadedCall,
 					rulesShared,
