@@ -98,6 +98,7 @@ let trustedRootOwn,
 	MODULE_ADOPTED_ACCESSORS,
 	accessorHolderOf,
 	noteMergedAccessorNode,
+	noteAccessorNode,
 	forgetMergedAnswers,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
@@ -167,6 +168,7 @@ function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true, holder
 	if (records === undefined) {
 		records = new Map();
 		WeakMapMethods.set(MODULE_ADOPTED_ACCESSORS, wrapper, records);
+		noteAccessorNode(wrapper);
 	}
 	if (holder !== undefined && MapMethods.get(records, key)?.holder === undefined) noteMergedAccessorNode(wrapper);
 	else forgetMergedAnswers(wrapper);
@@ -1019,6 +1021,7 @@ export function MaterializeLayer(Base) {
 					MODULE_ADOPTED_ACCESSORS = methods.nodes.MODULE_ADOPTED_ACCESSORS;
 					accessorHolderOf = methods.nodes.accessorHolderOf;
 					noteMergedAccessorNode = methods.nodes.noteMergedAccessorNode;
+					noteAccessorNode = methods.nodes.noteAccessorNode;
 					forgetMergedAnswers = methods.nodes.forgetMergedAnswers;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
 					nodeInCycle = methods.node.inCycle;

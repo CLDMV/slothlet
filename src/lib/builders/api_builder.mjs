@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:24:32-08:00 (1798082672)
+ *	@Last modified time: 2026-12-27T21:45:05-08:00 (1798436705)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -44,6 +44,7 @@ import { getLanguage, t, translate, internals as translationsInternals } from "#
 import { assertOptionKeys } from "#helpers/config-schema";
 import { rulePathPattern } from "#handlers/permission-manager";
 import { internals as instanceImportsInternals } from "#helpers/instance-imports";
+import { noteFullRun } from "#helpers/run-snapshot";
 import { copyForRun, recordOperation, recordRunStore, releaseRunWork, RUN_COPY, trackFlowStore, treeWrite } from "#helpers/flow-stores";
 import { setViewMarker } from "#helpers/run-snapshot";
 import { pinScopeToCurrentCaller, internals as callerPinningInternals } from "#helpers/caller-pinning";
@@ -5274,6 +5275,7 @@ export class ApiBuilder extends ComponentBase {
 					// A partial scope's `self` is the instance's, so it is opened as a run outside any other is: not on the tree of the run
 					// it was opened in, which its `self` would read and write instead of the instance (#1277).
 					const runCopy = copyForRun(slothlet, isolationMode === "partial" ? null : currentStore);
+					if (isolationMode !== "partial") noteFullRun(runCopy?.snap);
 
 					const childStore = {
 						instanceID: childInstanceID,
@@ -5390,6 +5392,7 @@ export class ApiBuilder extends ComponentBase {
 					// A partial scope's `self` is the instance's, so it is opened as a run outside any other is: not on the tree of the run
 					// it was opened in, which its `self` would read and write instead of the instance (#1277).
 					const runCopy = copyForRun(slothlet, isolationMode === "partial" ? null : currentStore);
+					if (isolationMode !== "partial") noteFullRun(runCopy?.snap);
 
 					const childStore = {
 						instanceID: childInstanceID,
