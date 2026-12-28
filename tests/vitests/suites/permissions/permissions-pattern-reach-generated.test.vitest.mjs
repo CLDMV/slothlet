@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T23:43:52-08:00 (1798443832)
+ *	@Last modified time: 2026-12-28T02:02:50-08:00 (1798452170)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -46,7 +46,7 @@ const TAILS = words(["a", "b", "c", "."], 4).filter(whole);
 const BELOW = PATHS.map((path) => TAILS.map((tail) => `${path}.${tail}`));
 
 // Every pattern of up to four elements over the grammar's tokens, whole-pattern negations over the ones that are
-// not one already, brace-wrapped negations over every seventh, and the shapes the design table names by hand.
+// not one already, brace-wrapped negations over every seventh, and the hand-named shapes of the element table.
 let PATTERNS = [
 	...new Set(
 		words(
@@ -81,7 +81,7 @@ PATTERNS.push(
 );
 
 /**
- * Whether a pattern's needless "may" is one of the forms the design names: a pattern negated whole or wrapped in a
+ * Whether a pattern's needless "may" is one of the accepted forms: a pattern negated whole or wrapped in a
  * brace negation errs toward may by construction, an exclusion whose alternatives hold a dot asks its guard across
  * segments, and an unclosed `{` is the literal it is — each may over-answer without ever answering no.
  * @param {string} pattern - The pattern.
@@ -139,7 +139,7 @@ describe("a pattern's reach answers from the same parse as its matcher (#2379)",
 		expect(overcover).toEqual([]);
 	});
 
-	it("a needless may comes only from the forms the design names", () => {
+	it("a needless may comes only from the accepted forms", () => {
 		const needless = [];
 		for (let at = 0; at < PATTERNS.length; at++) {
 			const matcher = compilePattern(PATTERNS[at]);
@@ -154,9 +154,9 @@ describe("a pattern's reach answers from the same parse as its matcher (#2379)",
 		expect(needless).toEqual([]);
 	});
 
-	it("the elements answer as the design's table reads them", () => {
+	it("the elements answer as the element table reads them", () => {
 		// [pattern, path, beneath, covers] — `beneath` is the strictly-beneath answer, `covers` the everything-beneath
-		// one; null leaves the answer unasked. P is `ns.deep` where the table names one.
+		// one; null leaves the answer unasked. P is `ns.deep` where a row names one.
 		const rows = [
 			["ns.deep", "ns.deep", false, null],
 			["ns.deeper", "ns.deep", false, null],
