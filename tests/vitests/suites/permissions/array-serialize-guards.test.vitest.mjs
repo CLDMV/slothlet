@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-24T13:09:42-08:00 (1798146582)
+ *	@Last modified time: 2026-12-27T14:48:06-08:00 (1798411686)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -155,7 +155,7 @@ describe("serializing an array the api holds through the module's own Proxy > on
 		return api;
 	};
 
-	it("serializes the whole of a long array and all of an empty one, for the host and for a module", async () => {
+	it("serializes the whole of a long array and all of an empty one for the host", async () => {
 		const masks = await twin("long");
 		api = await build();
 		// Plain JavaScript answers every element, with no limit and no copy.
@@ -167,7 +167,11 @@ describe("serializing an array the api holds through the module's own Proxy > on
 		expect(hostBig[0]).toBe(0);
 		expect(hostBig[69999]).toBe(69999);
 		expect(answer(() => JSON.stringify(api.masks.hollow))).toBe("[]");
-		// The module reads the same through the view: every element, and none of an empty array.
+	});
+
+	it("serializes the whole of a long array and all of an empty one for a module", async () => {
+		api = await build();
+		// The module reads through the view: every element, and none of an empty array.
 		const madeBig = elementsOf(await api.looker.json("masks.big"));
 		expect(madeBig).toHaveLength(70000);
 		expect(madeBig[0]).toBe(0);
