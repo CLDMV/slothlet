@@ -40,6 +40,10 @@ beforeAll(() => {
 		`import { self } from "@cldmv/slothlet/runtime";
 export const read = () => self.data.obj.acc;
 export const json = () => JSON.stringify(self.data.obj);
+export const values = () => Object.values(self.data.obj);
+export const spread = () => ({ ...self.data.obj });
+export const hosted = () => self.data.obj.hd;
+export const assign = () => (self.data.obj.acc = 2);
 `
 	);
 });
@@ -141,6 +145,84 @@ describe.each(CONFIGS.filter((config) => config.guarded))(
 				expect(seen).toEqual(["PERMISSION_DENIED", "PERMISSION_DENIED"]);
 				await api.slothlet.shutdown();
 			});
+		});
+	}
+);
+
+/** What a module is answered, or the code of the refusal. */
+const attempt = (read) => {
+	try {
+		return read();
+	} catch (error) {
+		return error.code ?? error.constructor.name;
+	}
+};
+
+const UNCALLABLE = [
+	[
+		"policy deny with only the accessor allowed",
+		{ mode: "on", policy: "deny", rules: [{ caller: "mod.**", target: "data.obj.acc", effect: "allow" }] }
+	],
+	["a deny on calling the object", { mode: "on", policy: "allow", rules: [{ caller: "mod.**", target: "data.obj:call", effect: "deny" }] }]
+];
+
+const DEPTHS = [1, 2, 3];
+
+describe.each(CONFIGS.filter((config) => config.guarded))(
+	"$mode/$runtime: a module that may not call an object a run closed",
+	({ mode, runtime }) => {
+		describe.each(UNCALLABLE)("under %s", (_rules, permissions) => {
+			it.each(DEPTHS)("is refused each read, %i runs deep", async (depth) => {
+				const api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions });
+				await api.data.obj;
+				await api.mod;
+				const inner = (left) => () =>
+					left === 0
+						? {
+								read: attempt(() => api.mod.read()),
+								hosted: attempt(() => api.mod.hosted()),
+								values: attempt(() => api.mod.values()),
+								spread: attempt(() => api.mod.spread()),
+								json: attempt(() => api.mod.json()),
+								assign: attempt(() => api.mod.assign())
+							}
+						: api.slothlet.context.run.self({}, inner(left - 1));
+				const seen = await api.slothlet.context.run.self({}, (view) => {
+					Object.defineProperty(view.data.obj, "hd", { get: () => "H", enumerable: true, configurable: true });
+					Object.freeze(view.data.obj);
+					return inner(depth - 1)();
+				});
+				expect(seen.read).toBe("PERMISSION_DENIED");
+				expect(seen.hosted).toBe("PERMISSION_DENIED");
+				expect(seen.values).toBe("PERMISSION_DENIED");
+				expect(seen.spread).toBe("PERMISSION_DENIED");
+				expect(seen.json).not.toContain('"acc"');
+				// In a run opened in the one that closed the object the setter is refused too.
+				if (depth > 1) expect([seen.assign, api.data.obj.acc]).toEqual(["PERMISSION_DENIED", 1]);
+				await api.slothlet.shutdown();
+			});
+		});
+		it.each(DEPTHS)("reads the accessor when it may call the object, %i runs deep", async (depth) => {
+			const api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				permissions: {
+					mode: "on",
+					policy: "deny",
+					rules: [
+						{ caller: "mod.**", target: "data.obj.acc", effect: "allow" },
+						{ caller: "mod.**", target: "data.obj", effect: "allow" }
+					]
+				}
+			});
+			await api.data.obj;
+			await api.mod;
+			const inner = (left) => () => (left === 0 ? api.mod.read() : api.slothlet.context.run.self({}, inner(left - 1)));
+			const seen = await api.slothlet.context.run.self({}, (view) => (Object.freeze(view.data.obj), inner(depth - 1)()));
+			expect(seen).toBe(1);
+			await api.slothlet.shutdown();
 		});
 	}
 );

@@ -25,6 +25,7 @@
  */
 
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
@@ -55,7 +56,32 @@ const CONTAINERS = {
 	list: "[fill({})]"
 };
 
+/** Takes the two definitions of a program on \`target\`, a \`get\` of \`"G"\` answering "G", and gives the JSON. */
+const BETWEEN = `const built = (definition) => {
+	const made = { ...definition };
+	if (made.get === "G") made.get = () => "G";
+	if (made.set === "S") made.set = () => {};
+	return made;
+};
+export function before(target, key, first) {
+	if (typeof first === "number") target[key] = first;
+	else Object.defineProperty(target, key, built(first));
+}
+export function after(target, key, second, write) {
+	if (second !== undefined) Object.defineProperty(target, key, built(second));
+	if (write !== undefined) target[key] = write;
+	return JSON.stringify(target);
+}
+`;
+
 const MOD = `import { self } from "@cldmv/slothlet/runtime";
+import { before, after } from "../lib/between.mjs";
+
+export async function between(name, key, first, second, write) {
+	before(self.data[name], key, first);
+	await self.slothlet.api.add("extra2057", ${JSON.stringify(EXTRA)}, { id: "extra2057" });
+	return after(self.data[name], key, second, write);
+}
 
 /** Closes the node, in a run that has a tree of its own. */
 export async function freeze() {
@@ -76,6 +102,7 @@ beforeAll(() => {
 	writeFileSync(path.join(ROOT, "lib", "fill.mjs"), FILL);
 	for (const [name, source] of Object.entries(CONTAINERS))
 		writeFileSync(path.join(BASE, "data", `${name}.mjs`), `import { fill } from "../../lib/fill.mjs";\n\nexport default ${source};\n`);
+	writeFileSync(path.join(ROOT, "lib", "between.mjs"), BETWEEN);
 	writeFileSync(path.join(BASE, "mod.mjs"), MOD);
 });
 
@@ -256,5 +283,121 @@ describe.each(configs)("$mode / permissions $guarded", ({ mode, guarded }) => {
 			}
 		});
 		expect(seen).toBe(guarded ? "PERMISSION_MEMBER_FIXED_OBJECT" : 1);
+	});
+});
+
+/** Two definitions of one member with an \`api.add\` between them: what the run prints is what the second left. */
+const BETWEEN_PROGRAMS = [
+	["a definition naming nothing, then one naming flags", "obj", "dat", {}, { enumerable: true, configurable: true }, "w"],
+	["a read-only member made writable", "obj", "dat", { writable: false }, { writable: true, enumerable: true, configurable: false }, "w"],
+	[
+		"a new accessor with no getter made data",
+		"obj",
+		"nu",
+		{ get: undefined, enumerable: false, configurable: true },
+		{ value: 5, writable: false, enumerable: true, configurable: true }
+	],
+	[
+		"a new data member of an instance defined again",
+		"inst",
+		"nu",
+		{ writable: true, enumerable: true, configurable: true },
+		{ value: 5, writable: true, configurable: true },
+		"w"
+	],
+	[
+		"a new accessor of an instance made listed",
+		"inst",
+		"nu",
+		{ get: "G", set: "S", configurable: true },
+		{ get: "G", set: "S", enumerable: true, configurable: false }
+	],
+	[
+		"an unlisted member of an instance made a listed accessor",
+		"inst",
+		"f",
+		{ get: undefined, enumerable: false, configurable: true },
+		{ get: "G", set: "S", enumerable: true }
+	],
+	[
+		"an unlisted accessor made data",
+		"obj",
+		"acc",
+		{ enumerable: false, configurable: true },
+		{ value: 5, enumerable: true, configurable: true }
+	],
+	["a write, then another", "obj", "dat", 2, undefined, 3]
+];
+
+/** What the fixture's export of \`name\` is. */
+const exported = (name) => {
+	const target = plain();
+	return name === "inst" ? Object.defineProperties(new (class Box {})(), Object.getOwnPropertyDescriptors(target)) : target;
+};
+
+describe.each(configs)("$mode / permissions $guarded: JSON after a definition, an add and another change", (config) => {
+	let api;
+	afterEach(async () => {
+		await api.slothlet.shutdown();
+	});
+	const boot = async () => {
+		api = await slothlet({
+			base: BASE,
+			mode: config.mode,
+			silent: true,
+			...(config.guarded ? { permissions: { mode: "on", policy: "allow", rules: [] } } : {})
+		});
+		await api.data.obj;
+		await api.data.inst;
+		await api.mod;
+	};
+
+	/** The JSON of the plain object taken through the same program. */
+	const twin = async (name, key, first, second, write) => {
+		const { before, after } = await import(pathToFileURL(path.join(ROOT, "lib", "between.mjs")).href);
+		const target = exported(name);
+		before(target, key, first);
+		return after(target, key, second, write);
+	};
+
+	it.each(BETWEEN_PROGRAMS)("prints what the run left, the host: %s", async (_name, name, key, first, second, write) => {
+		await boot();
+		const { before, after } = await import(pathToFileURL(path.join(ROOT, "lib", "between.mjs")).href);
+		const seen = await api.slothlet.context.run.self({}, async (view) => {
+			before(view.data[name], key, first);
+			await view.slothlet.api.add("extra2057", EXTRA, { id: "extra2057" });
+			return after(view.data[name], key, second, write);
+		});
+		expect(seen).toBe(await twin(name, key, first, second, write));
+	});
+
+	it.each(BETWEEN_PROGRAMS)("prints what the run left, a module: %s", async (_name, name, key, first, second, write) => {
+		await boot();
+		const seen = await api.slothlet.context.run.self({}, () => api.mod.between(name, key, first, second, write));
+		expect(seen).toBe(await twin(name, key, first, second, write));
+	});
+});
+
+describe.each(configs)("$mode / permissions $guarded: a prototype given before an add", (config) => {
+	it("gives way to the prototype set after it", async () => {
+		const api = await slothlet({
+			base: BASE,
+			mode: config.mode,
+			silent: true,
+			...(config.guarded ? { permissions: { mode: "on", policy: "allow", rules: [] } } : {})
+		});
+		await api.data.obj;
+		const first = { p: 1 };
+		const second = { q: 2 };
+		const seen = await api.slothlet.context.run.self({}, async (view) => {
+			Object.setPrototypeOf(view.data.obj, first);
+			await view.slothlet.api.add("extra2057", EXTRA, { id: "extra2057" });
+			const before = [Object.getPrototypeOf(view.data.obj) === first, view.data.obj.p];
+			Object.setPrototypeOf(view.data.obj, second);
+			return [...before, Object.getPrototypeOf(view.data.obj) === second, view.data.obj.q, view.data.obj.p];
+		});
+		expect(seen).toEqual([true, 1, true, 2, undefined]);
+		expect(Object.getPrototypeOf(api.data.obj)).toBe(Object.prototype);
+		await api.slothlet.shutdown();
 	});
 });
