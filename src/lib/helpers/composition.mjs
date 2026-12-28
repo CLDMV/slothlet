@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T00:53:07-08:00 (1797929587)
+ *	@Last modified time: 2026-12-28T04:41:34-08:00 (1798461694)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -829,23 +829,18 @@ export function relayer(layered, members) {
  *   already holds it in.
  * @param {Array<[PropertyKey, PropertyDescriptor]>} [members=[]] - The members to carry, in the order
  *   the host's object holds them.
- * @param {object} [options={}] - Options.
- * @param {boolean} [options.force=false] - Lay the layer even when there is nothing to carry: a
- *   function closed to new keys takes none of the host's members, and its carry layer is still
- *   what the node's writes and a remove's restore land on.
- * @returns {object|Function} The carry layer, or `underlying` when there is nothing to carry.
+ * @returns {object|Function} The carry layer. It is laid with nothing to carry too: the node's writes and a
+ *   remove's restore land on it.
  * @package
  *
  * @example
  * const impl = carryOver(mod.default, [["x", { value: 1, writable: true, enumerable: true, configurable: true }]]);
  * impl.x; // 1, and mod.default is unchanged
  */
-export function carryOver(underlying, members = [], { force = false } = {}) {
-	if (members.length === 0 && !force) return underlying;
+export function carryOver(underlying, members = []) {
 	const prior = WeakMapMethods.get(LAYERS, underlying);
 	if (prior) {
 		const carried = filterList(members, (entry4) => !MapMethods.has(prior.added, entry4[0]));
-		if (carried.length === 0) return underlying;
 		return layerOver(
 			prior.underlying,
 			concatLists(

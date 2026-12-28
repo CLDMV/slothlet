@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T10:35:34-08:00 (1798396534)
+ *	@Last modified time: 2026-12-28T04:41:34-08:00 (1798461694)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2908,6 +2908,9 @@ export class ApiManager extends ComponentBase {
 			// #3: capture the first module's exclusive members BEFORE ___setImpl detaches them, so
 			// removing the overriding module restores its FULL mount (see _recordReplaceShadows).
 			this._recordReplaceShadows(existingWrapper, existingChildKeys, nextChildKeys, moduleID);
+			// The replaced function goes off the node with the host's members it carries (#1732): its module's entry keeps
+			// them, for a removal of this one to bring back.
+			existingWrapper.___pinCarry();
 			// CRITICAL: Use ___setImpl to trigger lifecycle events for ownership tracking
 			// This ensures impl:changed fires with the correct moduleID
 			// existingWrapper always has ___setImpl and impl is never undefined; the else-if/else branches are unreachable.
@@ -6097,7 +6100,9 @@ export class ApiManager extends ComponentBase {
 	 */
 	#restoreNamespaceFunction(live, apiPath) {
 		// Only a namespace: a rolled-back leaf already holds the value its current owner resolves to.
-		if (!ArrayMethods.some(Objects.keys(live), (key) => !isFrameworkReservedKey(key))) return;
+		// A node that carries the host's members (#1732) holds them in its layer.
+		if (!isCarryLayer(live.____slothletInternal.impl) && !ArrayMethods.some(Objects.keys(live), (key) => !isFrameworkReservedKey(key)))
+			return;
 		const ownership = this.slothlet.handlers.ownership;
 		let fn = null;
 		for (let ofIndex = 0, ofList = ownership.getPathHistory(apiPath); ofIndex < ofList.length; ofIndex++) {
@@ -8477,13 +8482,7 @@ export class ApiManager extends ComponentBase {
 		// Only the module that supplies the node's function resets it; a reload of another module of the
 		// path leaves the node as it stands.
 		if (!carriedReset) wrapper.___setImpl(implForReload, moduleID, false, true, forceReplace);
-		else {
-			const ownership = this.slothlet.handlers.ownership;
-			const apiPathHeld = wrapper.____slothletInternal.apiPath;
-			if (ownership?.suppliesValue(apiPathHeld, moduleID, previousImpl, previousApi) ?? true)
-				wrapper.___resetCarry(implForReload, moduleID, false, true);
-			else ownership.refreshValue(apiPathHeld, moduleID, implForReload);
-		}
+		else wrapper.___resetCarry(implForReload, moduleID, false, true);
 
 		if (split && MapMethods.size(split.foreign) + MapMethods.size(split.shared) > 0) this._reattachSetAsideChildren(wrapper, split);
 		if (keepForeignCallable) {
@@ -9246,7 +9245,7 @@ export class ApiManager extends ComponentBase {
 
 				// Apply the rebuilt contribution, rebuilding only the modules in this reload cycle: every other
 				// module's children here — and inside any subfolder both contribute to — are kept as they are.
-				await this._applyScopedImpl(wrapper, endpoint, implForReload, moduleID, {
+				const carriedReset = await this._applyScopedImpl(wrapper, endpoint, implForReload, moduleID, {
 					forceReplace,
 					reloadGroup,
 					previousApi,
@@ -9270,7 +9269,7 @@ export class ApiManager extends ComponentBase {
 				});
 
 				// The carry's members go back after the rebuild (#2138).
-				this._restoreCustomProperties(existing, customProps);
+				if (!carriedReset) this._restoreCustomProperties(existing, customProps);
 			} else {
 				// No wrapper exists - should not happen in reload, but handle gracefully
 				// This fallback recreates the path as addApiComponent would
