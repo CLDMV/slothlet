@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
+ *	@Last modified time: 2026-12-27T10:35:34-08:00 (1798396534)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -8412,7 +8412,8 @@ export class ApiManager extends ComponentBase {
 		const replaced = [];
 		for (const ofEntry of mapEntries(split?.shared)) {
 			const key = ofEntry[0];
-			const fresh = byMember ? Reflect.getOwnPropertyDescriptor(implForReload, key)?.value : undefined;
+			const fresh =
+				byMember || typeof implForReload === "function" ? Reflect.getOwnPropertyDescriptor(implForReload, key)?.value : undefined;
 			const node = resolveWrapper(ofEntry[1].value);
 			const childPath = `${apiPath}.${String(key)}.`;
 			const hostsMount = ArrayMethods.some(placement?.mounts ?? [], (mount) => StringMethods.startsWith(mount, childPath));

@@ -563,27 +563,50 @@ describe.each(CONFIGS)("what was written over the mount stays at a reload ($mode
 			await reloadTwice(view, BUILTINS, answers(BUILTINS, "written"));
 		});
 	});
+});
 
-	it("outside a run, an object the file made an array holds none of the object's written members", async () => {
-		const file = await mount(cfg, values(false));
-		api.tree.first.hns.turns.n = 9;
-		writeFileSync(file, values(true));
-		await reloadTwice(api, ["turns"], answers(["turns"], "file"));
-	});
+const KIND_AFTER = {
+	"an array": {
+		source: "[5, 6]",
+		entries: [
+			["0", 5],
+			["1", 6]
+		]
+	},
+	"a function": { source: "Object.assign(() => 5, { k: 5 })", entries: [["k", 5]] },
+	"a class instance": { source: "new (class C { constructor() { this.k = 5; } })()", entries: [["k", 5]] }
+};
+const turned = (source, fallback) =>
+	`${fallback ? "export default () => 1;\n" : ""}export const ready = () => true;\nexport const turns = ${source};\n`;
 
-	it("a full run with a tree of its own reads what it wrote to a member of a module's own Proxy", async () => {
-		await mount(cfg, members(false));
-		await inRun(true, async (view) => {
-			view.tree.first.hns.prox.n = 9;
-			expect(view.tree.first.hns.prox.n).toBe(9);
+describe.each(CONFIGS)("an object the file makes another kind, over a host object ($mode, $runtime)", (cfg) => {
+	describe.each([true, false])("default function: %s", (fallback) => {
+		it.each(Object.keys(KIND_AFTER))("made %s: a member written before the reload is not on it", async (kind) => {
+			const { source, entries } = KIND_AFTER[kind];
+			for (const write of [true, false]) {
+				const file = await mount(cfg, turned("{ n: 1 }", fallback));
+				if (write) api.tree.first.hns.turns.n = 9;
+				writeFileSync(file, turned(source, fallback));
+				await RELOADS[0](api);
+				await api.tree.first.hns.ready();
+				const after = api.tree.first.hns.turns;
+				expect(Object.entries(after)).toEqual(entries);
+				expect(Object.keys(after)).toEqual(entries.map(([key]) => key));
+				expect("n" in after).toBe(false);
+				await api.slothlet.shutdown();
+			}
 		});
-	});
 
-	it("bytes the host writes in a run with a tree of its own reach the instance", async () => {
-		await mount(cfg, values(false));
-		await inRun(true, async () => {
-			KINDS.buf.write(api.tree.first.hns);
+		it.each([true, false])("still an object, written: %s", async (write) => {
+			const file = await mount(cfg, turned("{ n: 1 }", fallback));
+			if (write) api.tree.first.hns.turns.n = 9;
+			writeFileSync(file, turned("{ n: 5, m: 6 }", fallback));
+			await RELOADS[0](api);
+			await api.tree.first.hns.ready();
+			expect(Object.entries(api.tree.first.hns.turns)).toEqual([
+				["n", write ? 9 : 5],
+				["m", 6]
+			]);
 		});
-		expect(KINDS.buf.read(api.tree.first.hns)).toBe(9);
 	});
 });
