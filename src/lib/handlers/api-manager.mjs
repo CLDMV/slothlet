@@ -7817,13 +7817,6 @@ export class ApiManager extends ComponentBase {
 					collisionMode: "merge-replace"
 				});
 		};
-		// A primitive written in the copied tree, which stands there as a node over it.
-		const writtenPrimitive = (wrapper, key, value) => {
-			const noted = wrapper.____slothletInternal.runtimeKeys;
-			if (outer === null || noted == null || !SetMethods.has(noted, key)) return undefined;
-			const impl = resolveWrapper(value).____slothletInternal.impl;
-			return impl === null || typeof impl === "object" || typeof impl === "function" ? undefined : impl;
-		};
 		const walk = async (fromWrapper, toWrapper, path) => {
 			if (WeakSetMethods.has(visited, fromWrapper)) return;
 			WeakSetMethods.add(visited, fromWrapper);
@@ -7929,7 +7922,8 @@ export class ApiManager extends ComponentBase {
 					continue;
 				}
 				if (isTreeNode(fromValue)) {
-					const written = writtenPrimitive(fromWrapper, key, fromValue);
+					// A primitive written in the copied tree stands there as a node over it.
+					const written = outer === null ? undefined : fromWrapper.___writtenPrimitive(key, resolveWrapper(fromValue));
 					if (written !== undefined) {
 						write(toProxy, key, written, memberPath);
 						continue;

@@ -512,22 +512,6 @@ function heldChild(wrapper, key) {
 }
 
 /**
- * Whether a node's member is a primitive code wrote, held as a node over it, as a run's tree holds the members of a mount
- * laid over the host's object.
- * @param {object} wrapper - The node.
- * @param {string|symbol} key - The member.
- * @param {object} child - The member's node.
- * @returns {boolean} True for a noted member whose node holds a primitive.
- * @private
- */
-function isWrittenPrimitive(wrapper, key, child) {
-	const noted = wrapper.____slothletInternal.runtimeKeys;
-	if (noted == null || !SetMethods.has(noted, key)) return false;
-	const impl = child.____slothletInternal.impl;
-	return impl !== null && impl !== undefined && typeof impl !== "object" && typeof impl !== "function";
-}
-
-/**
  * The writes carried to a loaded node, less every member the node has written or changed itself since, at any depth
  * (#1486): what the node wrote since stands, as the later write.
  * @param {object} carried - The writes the node the writes came from held (the shape `___runtimeWrites()` answers).
@@ -2737,11 +2721,11 @@ export function MaterializeLayer(Base) {
 					if (!("value" in descriptor)) return descriptor;
 					const value = descriptor.value;
 					const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-					if (child !== null && child.____slothlet === this.____slothlet && child.____slothletInternal.userAssigned !== true)
+					if (child !== null && child.____slothlet === this.____slothlet && child.____slothletInternal.userAssigned !== true) {
 						// In a run's tree a written primitive stands as a node over it, which holds no write of its own.
-						return inRunTree(this) && isWrittenPrimitive(this, key, child)
-							? { __proto__: null, ...descriptor, value: child.____slothletInternal.impl }
-							: undefined;
+						const primitive = inRunTree(this) ? this.___writtenPrimitive(key, child) : undefined;
+						return primitive === undefined ? undefined : { __proto__: null, ...descriptor, value: primitive };
+					}
 					return descriptor;
 				}
 				const holdsIt =
@@ -2805,6 +2789,21 @@ export function MaterializeLayer(Base) {
 			___builtMember(key, value) {
 				const built = this.___builtRecord(key);
 				return built !== undefined && Objects.is(built.value, value);
+			}
+
+			/**
+			 * The primitive code wrote at a member that stands as a node over it, as a run's tree holds the members of a mount
+			 * laid over the host's object.
+			 * @param {string|symbol} key - The member.
+			 * @param {object} child - The member's node.
+			 * @returns {*} The primitive, or undefined for a member not noted or whose node holds no primitive.
+			 * @private
+			 */
+			___writtenPrimitive(key, child) {
+				const noted = this.____slothletInternal.runtimeKeys;
+				if (noted == null || !SetMethods.has(noted, key)) return undefined;
+				const impl = child.____slothletInternal.impl;
+				return impl === null || typeof impl === "object" || typeof impl === "function" ? undefined : impl;
 			}
 
 			/**
