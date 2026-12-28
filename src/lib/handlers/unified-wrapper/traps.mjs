@@ -405,6 +405,7 @@ let reservedKeysOwn,
 	runMirrored,
 	readGatingOn,
 	isModuleProxy,
+	moduleProxyMember,
 	noteAnswerNode,
 	forgetAnswerNode,
 	answerNode;
@@ -1737,6 +1738,7 @@ export function TrapsLayer(Base) {
 				});
 				Base.linkLayer(this, (methods, registered) => {
 					isModuleProxy = methods.is.moduleProxy;
+					moduleProxyMember = methods.membrane.isModuleProxyMember;
 					runMirrored = methods.membrane.runMirrored;
 					readGatingOn = methods.membrane.readGatingOn;
 					ordinaryKeyOrder = methods.ordinary.keyOrder;
@@ -2694,6 +2696,12 @@ export function TrapsLayer(Base) {
 										listPush(codeKeys, key);
 										return { value: holder.___createProxy()[key] };
 									}
+									// A member that is the module's own Proxy is handed on whole: its kind is left unread and
+									// none of its traps runs here, as the walk hands it to the view over the data (see
+									// `resultMember`). An exact deny on its own path covers the path alone (#1994), so the
+									// member goes into the data and the view decides its members by path, for whoever reads it.
+									const rawMember = implDescribed !== undefined ? implDescribed.value : described?.value;
+									if (rawMember !== null && typeof rawMember === "object" && moduleProxyMember(rawMember)) return { value: rawMember };
 								}
 								try {
 									return { value: holder.___createProxy()[key] };

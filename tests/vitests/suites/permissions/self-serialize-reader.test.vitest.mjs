@@ -270,11 +270,11 @@ describe.each(matrix)("what a module's self serializes ($mode, $runtime, $attrib
 		await load(allowAll, "deny");
 		// The counts the walk's own decision costs, per place: the one getPrototypeOf a serialization of a module
 		// object costs comes from the membrane stand-in's own getPrototypeOf trap, the same trap at the same place
-		// the plain value answers. In a run opened in another, the walk of the outer view's member reaches the
-		// Proxy's own chain decision, and its reads are the chain read on the value the Proxy fronts. Next never
-		// walks the member there — its descriptor read is refused and the member is skipped — so its count answers
-		// 0 for a different reason.
-		const reads = { "outside a run": 1, "full run": 1, "partial run": 1, "nested run": 8 };
+		// the plain value answers. In a run opened in another, the outer view's member is the module's own Proxy
+		// behind the forms the build hands it out as, and the walk's decision stops at it (#1994) — its members are
+		// decided by path like the Proxy's own are, so the chain is never walked and no read of it is made. Next
+		// answers the same 0 there: its descriptor read is refused and the member is skipped.
+		const reads = { "outside a run": 1, "full run": 1, "partial run": 1, "nested run": 0 };
 		await everywhere(async (where) => {
 			const before = await api.reader.reads();
 			const text = await api.reader.json();
