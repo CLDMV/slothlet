@@ -19,7 +19,7 @@
  * @internal
  */
 import { ComponentBase } from "#factories/component-base";
-import { Objects, Arrays, ArrayMethods, splitText } from "#helpers/intrinsics";
+import { Objects, Arrays, splitText } from "#helpers/intrinsics";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -117,9 +117,11 @@ export class Builder extends ComponentBase {
 		const rootUnwrap = fileFilter != null || syntheticExports != null;
 		// The intermediate key a synthetic build is flattened under: the mount path's last name, or
 		// "synthetic" for a mount at the root. Derived here once from the prefix the caller already
-		// passes — the add and the rebuild each kept their own copy of it (#2009).
-		const mountParts = splitText(apiPathPrefix, ".");
-		const syntheticName = mountParts.length > 0 ? ArrayMethods.pop(mountParts) : "synthetic";
+		// passes — the add and the rebuild each kept their own copy of it (#2009). An empty prefix is
+		// a root mount — no parts at all, the shape normalizeApiPath hands over — not a one-piece
+		// split of an empty string, which would name the build "" and fail the key check below.
+		const mountParts = apiPathPrefix === "" ? [] : splitText(apiPathPrefix, ".");
+		const syntheticName = mountParts.length > 0 ? mountParts[mountParts.length - 1] : "synthetic";
 
 		// Synthetic / in-memory build (#117): build the API from supplied exports rather than a
 		// directory. A single synthetic "file" carries the `{ default?, ...named }` exports and
