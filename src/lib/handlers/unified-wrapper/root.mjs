@@ -415,15 +415,24 @@ const ROOT_WRITES = new WeakMap();
 const ROOT_DELETES = new WeakMap();
 
 /**
+ * The members of {@link ROOT_WRITES} whose attributes code changed and whose value it never did, by api object: a reload
+ * keeps their attributes and gives them the value it rebuilt.
+ * @type {WeakMap<object, Set<string|symbol>>}
+ * @private
+ */
+const ROOT_ATTRIBUTES = new WeakMap();
+
+/**
  * Note a member written onto an api root at runtime, or one removed from it (see {@link ROOT_WRITES}).
  * @param {object} slothlet - The instance.
  * @param {object|Function} api - The api object written.
  * @param {string|symbol} prop - The member.
  * @param {boolean} written - Whether it was written (false: removed).
+ * @param {boolean} [attributesOnly=false] - Whether the write left the value the member held.
  * @returns {void}
  * @private
  */
-function noteRootWrite(slothlet, api, prop, written) {
+function noteRootWrite(slothlet, api, prop, written, attributesOnly = false) {
 	// A change the host makes while a full reload builds the new copy is the host's, not the build's, though the build is running.
 	const own = (slothlet.____buildDepth > 0 && slothlet[HOST_IN_RELOAD]?.() !== true) || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi);
 	if (!written) {
@@ -435,7 +444,36 @@ function noteRootWrite(slothlet, api, prop, written) {
 	const deleted = WeakMapMethods.get(ROOT_DELETES, api);
 	if (deleted !== undefined) SetMethods.delete(deleted, prop);
 	if (own) return;
+	// A value written stays written, whatever is changed about the member afterwards.
+	if (!attributesOnly) forgetRootKey(ROOT_ATTRIBUTES, api, prop);
+	else if (!hasRootKey(ROOT_WRITES, api, prop)) noteRootKey(ROOT_ATTRIBUTES, api, prop);
 	noteRootKey(ROOT_WRITES, api, prop);
+}
+
+/**
+ * Whether a member is in one of the records of an api root's runtime changes (see {@link noteRootKey}).
+ * @param {WeakMap<object, Set<string|symbol>>} records - The record.
+ * @param {object|Function} api - The api object.
+ * @param {string|symbol} prop - The member.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function hasRootKey(records, api, prop) {
+	const keys = WeakMapMethods.get(records, api);
+	return keys !== undefined && SetMethods.has(keys, prop);
+}
+
+/**
+ * Take a member out of one of the records of an api root's runtime changes (see {@link noteRootKey}).
+ * @param {WeakMap<object, Set<string|symbol>>} records - The record.
+ * @param {object|Function} api - The api object.
+ * @param {string|symbol} prop - The member.
+ * @returns {void}
+ * @private
+ */
+function forgetRootKey(records, api, prop) {
+	const keys = WeakMapMethods.get(records, api);
+	if (keys !== undefined) SetMethods.delete(keys, prop);
 }
 
 /**
@@ -472,7 +510,15 @@ function keepRootWrites(api, writes) {
 			noteRootKey(ROOT_DELETES, api, key);
 			continue;
 		}
-		if (!Reflect.defineProperty(api, key, descriptor)) continue;
+		// A member only whose attributes code changed takes them, with the value the reload rebuilt.
+		const attributesOnly = writes[index][2] === true;
+		const kept =
+			attributesOnly && current !== undefined && "value" in current && "value" in descriptor
+				? { __proto__: null, ...descriptor, value: current.value }
+				: descriptor;
+		if (!Reflect.defineProperty(api, key, kept)) continue;
+		if (attributesOnly) noteRootKey(ROOT_ATTRIBUTES, api, key);
+		else forgetRootKey(ROOT_ATTRIBUTES, api, key);
 		noteRootKey(ROOT_WRITES, api, key);
 	}
 }
@@ -490,7 +536,7 @@ function rootWrites(api) {
 	const keys = WeakMapMethods.get(ROOT_WRITES, api);
 	for (let index = 0, list = keys === undefined ? [] : setToArray(keys); index < list.length; index++) {
 		const descriptor = Reflect.getOwnPropertyDescriptor(api, list[index]);
-		if (descriptor !== undefined) listPush(writes, [list[index], descriptor]);
+		if (descriptor !== undefined) listPush(writes, [list[index], descriptor, hasRootKey(ROOT_ATTRIBUTES, api, list[index])]);
 	}
 	const deleted = WeakMapMethods.get(ROOT_DELETES, api);
 	for (let index = 0, list = deleted === undefined ? [] : setToArray(deleted); index < list.length; index++) {
@@ -1258,6 +1304,8 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// A write module code makes through its `self` is announced whatever builds at that moment (an add, a reload): the
 	// api manager names its writer, so it is never taken for the build's own (see ApiManager#takeOwnedWrite).
 	const heard = named && (!own || ownedWrite !== null) && heardRootChange(slothlet);
+	// What the member holds before the change, for the reload record: reading a descriptor runs no getter.
+	const prior = Reflect.getOwnPropertyDescriptor(api, prop);
 	const before = heard ? Reflect.getOwnPropertyDescriptor(api, prop) : null;
 	// A definition that creates the member is announced whatever it describes: a generic one ({ enumerable: true }) places
 	// the member holding undefined, as on a plain object.
@@ -1326,7 +1374,10 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	if (placed?.created) apiManager.recordCreated([prop], placed.owner, value);
 	// A write that left no member the api holds (a `__proto__` set, answered by the inherited setter) notes no record:
 	// there is no member for a reload to keep or a later write to replace (#1717).
-	if (held !== undefined) noteRootWrite(slothlet, api, prop, true);
+	if (held !== undefined) {
+		const attributesOnly = prior !== undefined && "value" in prior && "value" in held && sameHeld(prior.value, held.value);
+		noteRootWrite(slothlet, api, prop, true, attributesOnly);
+	}
 	// 9. The event, once the change stands: a member written at runtime is announced as one placed by a load is (#1717). A
 	// definition is reported by what the member holds after it: its value, or an accessor's getter (its setter when it has
 	// none), which is never called, whichever half the definition named.

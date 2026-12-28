@@ -271,8 +271,8 @@ This is the primary point where slothlet's behavior diverges between `mode: "eag
 In eager mode, every API namespace is a fully-materialized `UnifiedWrapper` whose implementation is already in memory. When reload runs:
 
 1. The cache is rebuilt from disk (fresh import of all files)
-2. `___setImpl(newImpl, moduleID)` is called on each existing wrapper
-3. The new implementation object **replaces** the old one inside the wrapper
+2. `___setImpl(newImpl, moduleID, …, reload)` is called on each existing wrapper
+3. The wrapper answers each member against the fresh value: it keeps what was written at runtime, replaces each member the module's own value has with the fresh one, and drops what neither holds — nothing is cleared first
 4. The wrapper proxy reference is unchanged - existing code keeps working
 
 ```text
@@ -284,6 +284,16 @@ After reload:       api.math        ← same proxy ref
 ```
 
 The transition is synchronous and immediate. Any call to `api.math.add` after `await reload()` returns will invoke the new implementation.
+
+The reload walks the keys the fresh value has, in the fresh value's order, then the keys the node still holds that the fresh value lacks, and keeps, replaces or drops each one. A runtime write is kept — a member the module's file no longer exports stands after the file's members, where it was written — and a member deleted at runtime stays gone while the file still holds it. Anything else is replaced in place: the fresh value is the same kind as the node there (callable, plain object, array, instance, plain value, module Proxy, or a file's own `null`/`undefined`), the node is extensible, and it holds no non-configurable member except a runtime write. Anything else gets a fresh node, as a fresh load builds it, and the members the fresh value brings are the ones that stand — `Object.keys()` reads the fresh file's order.
+
+A `name` or `length` on a function is decided by its member's attributes, not by its key: a member with the built-in's attributes (read-only, hidden, configurable) belongs to the loaded function, so a change to it is not carried over, and any other one is the file's own and keeps its runtime write. One case cannot be told apart: a file that itself writes `defineProperty(fn, "name", { value, configurable: true })` produces exactly the built-in's attributes and is treated as the built-in.
+
+A node that is dropped or replaced **leaves the tree**: a reference held to it follows what stands at its path from then on, and answers as a removed node while nothing does. The walk stops at frozen and sealed nodes, which keep their objects and everything below them. A deletion the file drops with the member is spent: nothing keeps the member gone any more, so a later version of the file that has it brings it back, at the file's place.
+
+A callable folder's siblings go with it. On a reload of `cf` the file beside the callable (`cf/side.mjs`) is reloaded with the folder, a removed sibling stays gone, and a new sibling file appears, as any member does.
+
+A removed nested file: `reload("ns.sub.m")` takes it off, and reloading that path once more throws `API_PATH_NOT_FOUND` even with the file back on disk; `reload("ns")` or a full reload brings it back.
 
 ### Lazy Mode - Wrapper Reset to Un-Materialized State
 
@@ -312,7 +322,7 @@ If a lazy namespace **has already been materialized** when reload runs, the `___
 
 **A reload runs no getter.** An accessor in a module (`get`/`set` in its default export object, for example) is carried over as an accessor, never read and kept as the value it answered, whether the mount is reloaded on its own or by a full `api.slothlet.reload()`. The getter runs when something reads it, as after a fresh import, and answers the module's current state. A getter that throws does not break a reload: its error is thrown to the code that reads it. An accessor defined at runtime with `Object.defineProperty` is kept like any other runtime write.
 
-**Runtime writes are kept in both modes.** What code wrote onto a module's nodes at runtime (`api.math.extra = 1`, `self.math.cache = {}`, a value written over one of the module's own members) is there after the reload in eager and lazy mode alike. Eager mode keeps it on the nodes it reuses. Lazy mode records it on the node it resets and writes it back when that node loads again, so it is there from the first access on, next to the freshly loaded members. A write made through a lazy node that had not loaded yet is made before the reload, as eager mode would have made it. When the reloaded node closes (frozen, sealed) before that load ends, the write can no longer be made on it: it is not made, and a `WARNING_LAZY_WRITE_REFUSED` warning names it. A reference held to one of the old child nodes may still stop following the path, as described above; re-read it from the api. A write made on the new node after the reload, below an object a queued write put in place, is made again on that object once the load ends, and a refusal there (a frozen object, a setter that throws, a Proxy answering false) is reported with `WARNING_LAZY_WRITE_REFUSED` naming the object's path. A write made again on the new node that throws (a getter or a Proxy trap of the caller's object on the way to it, or its setter) is reported the same way and the writes after it still go on. If the hand-over to the new node itself fails after the load ended (for example a Proxy of the new file that throws when the hand-over reads its members), the load still ends and `WARNING_LAZY_REPOINT_FAILED` is reported with the error as its cause; the old reference then keeps following the node at its path.
+**Runtime writes are kept in both modes.** What code wrote onto a module's nodes at runtime (`api.math.extra = 1`, `self.math.cache = {}`, a value written over one of the module's own members) is there after the reload in eager and lazy mode alike. Eager mode keeps it on the nodes it reuses. Lazy mode records it on the node it resets and writes it back when that node loads again, so it is there from the first access on, next to the freshly loaded members. A write made through a lazy node that had not loaded yet is made before the reload, as eager mode would have made it. When the reloaded node closes (frozen, sealed) before that load ends, the write can no longer be made on it: it is not made, and a `WARNING_LAZY_WRITE_REFUSED` warning names it. A reference held to one of the old child nodes follows what stands at its path from then on, as the eager reload's does, and answers as a removed node while nothing does. A write made on the new node after the reload, below an object a queued write put in place, is made again on that object once the load ends, and a refusal there (a frozen object, a setter that throws, a Proxy answering false) is reported with `WARNING_LAZY_WRITE_REFUSED` naming the object's path. A write made again on the new node that throws (a getter or a Proxy trap of the caller's object on the way to it, or its setter) is reported the same way and the writes after it still go on. If the hand-over to the new node itself fails after the load ended (for example a Proxy of the new file that throws when the hand-over reads its members), the load still ends and `WARNING_LAZY_REPOINT_FAILED` is reported with the error as its cause; the old reference then keeps following the node at its path.
 
 A value written below the reloaded folder — one written before the reload or after it, and a reference held to it from before the reload — reads correctly only once the folder is awaited (`await api.d1.d2; await api.d1.d2.d3;`). Awaiting a call under the folder, or `await api.slothlet.api.leaves("d1.d2")`, does the same. Before that the folder is un-materialized, and a read of the written value answers a function instead of the value the write kept (`inner[0]` is a function, `inner.length` is 0):
 
@@ -332,16 +342,16 @@ inner[0]; // "a"
 
 ### Summary Table
 
-|                           | Eager Mode                                 | Lazy Mode                                           |
-| ------------------------- | ------------------------------------------ | --------------------------------------------------- |
-| **Before first access**   | Impl already loaded                        | Proxy shell only (no impl)                          |
-| **Reload mechanism**      | `___setImpl(newImpl)` - direct replacement | `___resetLazy(newMaterializeFunc)` - reset to shell |
-| **Update visible**        | Immediately after `await reload()`         | On next access to that namespace                    |
-| **Memory freed**          | Old impl replaced immediately              | Materialized children freed on reset                |
-| **Root-level files**      | Eager path                                 | Eager path (root files always eager)                |
-| **Subdirectory wrappers** | Eager path                                 | Lazy reset path                                     |
-| **Proxy reference**       | Preserved                                  | Preserved                                           |
-| **Runtime writes**        | Kept                                       | Kept (written back when the node loads again)       |
+|                           | Eager Mode                                                  | Lazy Mode                                           |
+| ------------------------- | ----------------------------------------------------------- | --------------------------------------------------- |
+| **Before first access**   | Impl already loaded                                         | Proxy shell only (no impl)                          |
+| **Reload mechanism**      | `___setImpl(newImpl)` - member diff against the fresh value | `___resetLazy(newMaterializeFunc)` - reset to shell |
+| **Update visible**        | Immediately after `await reload()`                          | On next access to that namespace                    |
+| **Memory freed**          | Old impl replaced immediately                               | Materialized children freed on reset                |
+| **Root-level files**      | Eager path                                                  | Eager path (root files always eager)                |
+| **Subdirectory wrappers** | Eager path                                                  | Lazy reset path                                     |
+| **Proxy reference**       | Preserved                                                   | Preserved                                           |
+| **Runtime writes**        | Kept                                                        | Kept (written back when the node loads again)       |
 
 ---
 
@@ -363,7 +373,7 @@ console.log(typeof api.math.add); // "function" (fresh from disk)
 console.log(api.myProp); // "custom" - a reload keeps runtime writes
 ```
 
-A reload keeps what was written at runtime: a member set on the api root (`api.myProp = ...`), members written onto a module's nodes, and a value written over one of a module's own members (`api.math.add = customFn` stays `customFn`). This holds for a full reload (`api.slothlet.reload()`) and a reload by path or module ID (`api.slothlet.api.reload(...)`), in eager and lazy mode. A deletion is a write too: a member deleted at runtime (`delete api.math.add`, `delete api.config.nested.key`, `delete api.tool`) stays deleted, and a change to an exported array (`push`, an index set or delete, a `length` set) is kept, so the api reads after the reload as it read before it. A write or a delete made before a full reload is dropped for a member that an `add()` replaced while the reload ran: the added module stands. A reload by path reloads every file of the module that holds the path (see the resolution order above), and what was changed in that module's other files at runtime stays as well. A member a module created at runtime stays that module's, so the permission system still answers for it as before the reload. Only [`restart()`](#apislothletrestart) throws runtime writes away.
+A reload keeps what was written at runtime: a member set on the api root (`api.myProp = ...`), members written onto a module's nodes, and a value written over one of a module's own members (`api.math.add = customFn` stays `customFn`). This holds for a full reload (`api.slothlet.reload()`) and a reload by path or module ID (`api.slothlet.api.reload(...)`), in eager and lazy mode. A deletion is a write too: a member deleted at runtime (`delete api.math.add`, `delete api.config.nested.key`, `delete api.tool`) stays deleted while the file still holds the member — when the file drops it too, the deletion is spent, and a later version of the file that has the member brings it back, at the file's place. A change to an exported array (`push`, an index set or delete, a `length` set) is kept, so the api reads after the reload as it read before it. A write or a delete made before a full reload is dropped for a member that an `add()` replaced while the reload ran: the added module stands. A reload by path reloads every file of the module that holds the path (see the resolution order above), and what was changed in that module's other files at runtime stays as well. A member a module created at runtime stays that module's, so the permission system still answers for it as before the reload. Only [`restart()`](#apislothletrestart) throws runtime writes away.
 
 One case changes the reference at a path: a plain namespace that an `add()`, `reload()` or `remove()` makes callable (a later module's default export flattens onto it). A proxy's callability is fixed when it is created, so `api.<path>` gets a new, callable proxy; a reference taken before keeps reading, writing and enumerating the same namespace but stays non-callable. Re-read `api.<path>` to call it. See [O09](API-RULES/API-COLLISION-CONDITIONS.md#o09-namespace-vs-callable--callable-wins).
 
