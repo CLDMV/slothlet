@@ -1172,5 +1172,102 @@ for (const { config, name } of getMatrixConfigs()) {
 			// Construction goes through the function, as for a composed default.
 			expect(new node() instanceof node).toBe(true);
 		});
+
+		// The four cells the tick-off names (files/1796-tickoff.md): the removals and reloads around a
+		// carried node. F is the add that carries the host's members; C is a later add at the same path.
+		describe("the removals and reloads around a carried node", () => {
+			/** The host object every cell writes, and the function the adds bring. */
+			const host = { x: 1, y: 2 };
+
+			/** Carry the host's members onto F at the mount, ready for the cell's own steps. */
+			const carryF = async (mode = "merge-replace") => {
+				await api.tree.first;
+				api.tree.first.hns = { ...host };
+				await api.slothlet.api.add("tree.first.hns", { default: FN_KINDS.strict() }, { id: "F", collision: { mode } });
+			};
+
+			it("a scoped remove of a merge-replace add brings the earlier function back with its carried members (R2)", async () => {
+				api = await createInstance();
+				await carryF();
+				api.tree.first.hns.x = 5;
+				api.tree.first.hns.z = 9;
+				await api.slothlet.api.add("tree.first.hns", { default: FN_KINDS.strict() }, { id: "C", collision: { mode: "merge-replace" } });
+				await api.slothlet.api.remove("tree.first.hns", "C");
+				const node = api.tree.first.hns;
+				expect(node()).toBe("fn");
+				expect(node.x).toBe(5);
+				expect(node.y).toBe(2);
+				expect(node.z).toBe(9);
+			});
+
+			it("a scoped remove of a replace add brings the earlier function and the host's members back (R3)", async () => {
+				api = await createInstance();
+				await carryF();
+				await api.slothlet.api.add("tree.first.hns", { default: FN_KINDS.strict() }, { id: "C", collision: { mode: "replace" } });
+				await api.slothlet.api.remove("tree.first.hns", "C");
+				const node = api.tree.first.hns;
+				expect(node()).toBe("fn");
+				expect(node.x).toBe(1);
+				expect(node.y).toBe(2);
+			});
+
+			it("a reload of the module one level down keeps a module mounted below the carried node (R4)", async () => {
+				api = await createInstance();
+				await carryF();
+				await api.slothlet.api.add("tree.first.hns.sub", { default: () => "q", q: 1 }, { id: "E", collision: { mode: "merge-replace" } });
+				expect(api.tree.first.hns.sub.q).toBe(1);
+				await api.slothlet.api.reload("F");
+				expect(api.tree.first.hns.sub.q).toBe(1);
+			});
+
+			it("a composed function's own export goes with its removal under a later merge add (R5)", async () => {
+				api = await createInstance();
+				await api.tree.first;
+				api.tree.first.hns = { ...host };
+				await api.slothlet.api.add(
+					"tree.first.hns",
+					{ default: FN_KINDS.strict(), extra: "e" },
+					{ id: "F", collision: { mode: "merge-replace" } }
+				);
+				await api.slothlet.api.add("tree.first.hns", { default: FN_KINDS.strict() }, { id: "C", collision: { mode: "merge" } });
+				await api.slothlet.api.remove("tree.first.hns", "F");
+				const node = api.tree.first.hns;
+				expect(node()).toBe("fn");
+				expect(node.extra).toBeUndefined();
+				expect(node.x).toBe(1);
+				expect(node.y).toBe(2);
+			});
+
+			it("a composed function's own export goes with its removal under a later merge-replace add (R5)", async () => {
+				api = await createInstance();
+				await api.tree.first;
+				api.tree.first.hns = { ...host };
+				await api.slothlet.api.add(
+					"tree.first.hns",
+					{ default: FN_KINDS.strict(), extra: "e" },
+					{ id: "F", collision: { mode: "merge-replace" } }
+				);
+				await api.slothlet.api.add("tree.first.hns", { default: FN_KINDS.strict() }, { id: "C", collision: { mode: "merge-replace" } });
+				await api.slothlet.api.remove("tree.first.hns", "F");
+				const node = api.tree.first.hns;
+				expect(node()).toBe("fn");
+				expect(node.extra).toBeUndefined();
+				expect(node.x).toBe(1);
+				expect(node.y).toBe(2);
+			});
+
+			it("a write of another node's wrapper through the carried node goes with the old function on a reset (R4)", async () => {
+				api = await createInstance();
+				await carryF();
+				// The write holds a wrapper of a node that stands elsewhere, not a member mounted below the node:
+				// like any write made through the node, it goes with the old function when the carry resets.
+				api.tree.first.hns.member = api.tree.first.deep;
+				expect(api.tree.first.hns.member).toBe(api.tree.first.deep);
+				await api.slothlet.api.reload("F");
+				expect(api.tree.first.hns.member).toBeUndefined();
+				expect(api.tree.first.hns.x).toBe(1);
+				expect(api.tree.first.hns.y).toBe(2);
+			});
+		});
 	});
 }

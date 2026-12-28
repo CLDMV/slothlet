@@ -2218,7 +2218,35 @@ export function MaterializeLayer(Base) {
 					if (internal.readOnlyKeys) SetMethods.delete(internal.readOnlyKeys, key);
 				}
 				this.___setImpl(impl, moduleID, forceReuseChildren, attributeChildren);
+				// The fresh carry comes from the value the host's write pinned, as it stands: the writes made
+				// through the node go with the old layer (#1732). What the old layer holds of a member another
+				// module MOUNTED BELOW the node since the add — a node whose own path is under this one's,
+				// which the host's object holds nothing of — is taken over from the old layer, so the mount
+				// under it stays (#1796). A write made through the node goes with the old function as the
+				// reset above says, one that holds another node's wrapper included: that wrapper stands
+				// elsewhere, not under this node, so only a real mount below passes the path check. In a tree
+				// the host's write was never made in, the whole layer carries on, writes included.
 				this.___takeCallable(internal.impl, Objects.keys(impl), hostValue ?? layer);
+				// moduleID is always a concrete supplier id here: ___resetCarry runs only when ownership says
+				// the module supplies the path's value, and a module that supplies nothing is never asked.
+				if (hostValue !== null && isCarryLayer(internal.impl)) {
+					for (let ofIndex = 0, ofList = layerHeldKeys(layer); ofIndex < ofList.length; ofIndex++) {
+						const key = ofList[ofIndex];
+						const descriptor = Reflect.getOwnPropertyDescriptor(layer, key);
+						const held = resolveWrapper(descriptor?.value);
+						const heldModuleID = held?.____slothletInternal?.moduleID;
+						const heldPath = held?.____slothletInternal?.apiPath;
+						if (
+							held === null ||
+							typeof heldModuleID !== "string" ||
+							heldModuleID === moduleID ||
+							typeof heldPath !== "string" ||
+							(internal.apiPath !== "" && !StringMethods.startsWith(heldPath, internal.apiPath + "."))
+						)
+							continue;
+						Reflect.defineProperty(internal.impl, key, descriptor);
+					}
+				}
 			}
 
 			/**

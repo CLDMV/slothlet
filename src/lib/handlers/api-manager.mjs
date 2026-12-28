@@ -191,6 +191,19 @@ const { versionDispatcherRecord } = frameworkInternalsInternals("lib/handlers/ap
 // Rule 18 (M09): Removal remove-if-sole vs revert-if-shared — ~L2874 / ~L3095
 
 /**
+ * Whether an impl is the carry layer a merge-replace lays (#1732) and a value is callable: the shape of
+ * a node whose slot a removal restores to an earlier function (#1796), and of a reload that resets a
+ * carried node. One answer for every place that asks.
+ * @param {*} impl - The impl asked about.
+ * @param {*} value - The value asked about.
+ * @returns {boolean} True for the pair.
+ * @private
+ */
+function carriedCallableImpl(impl, value) {
+	return isCarryLayer(impl) && unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(value);
+}
+
+/**
  * The member a node holds at `key`, for a carry to tell a change from a write that changed nothing (#1132): its
  * descriptor, or null when the node holds none. Read off the node's own answer, never through the member, so no
  * accessor of the module's runs.
@@ -4489,7 +4502,12 @@ export class ApiManager extends ComponentBase {
 			const nextIsObjectLike = nextValue && (typeof nextValue === "object" || typeof nextValue === "function");
 			const nextHasKeys = nextIsObjectLike && Objects.keys(nextValue).length > 0;
 
-			if (nextHasKeys) {
+			// A restore's callable next takes the slot: its keys are the carry layer's (#1732) or its own,
+			// and the set below keeps them — merging them as members alone would drop the function (#1796).
+			// A merge or merge-replace function next stays a loss in this branch (its members merge, the
+			// node's function stands): a merge-replace add's function takes the slot in the add pipeline
+			// before this runs, and a restore reaches it as `replace`.
+			if (nextHasKeys && !(typeof nextValue === "function" && options.collisionMode === "replace")) {
 				if (config?.debug?.api) {
 					this.slothlet.debug("api", {
 						key: "DEBUG_MODE_MUTATE_API_VALUE_MERGE_INTO_WRAPPER"
@@ -4511,7 +4529,8 @@ export class ApiManager extends ComponentBase {
 				return;
 			}
 
-			// Fallback: if nextValue has no properties, try ___setImpl via resolveWrapper
+			// Fallback: a next this branch does not merge as members — one with no keys, or a function next
+			// under `replace`, whose keys are the carry layer's or its own — takes the slot via ___setImpl.
 			const existingValueRaw = resolveWrapper(existingValue);
 			// This branch is entered only when isWrapperProxy(existingValue) held, which means resolveWrapper returned its
 			// wrapper, so the FALSE arm is unreachable.
@@ -7225,7 +7244,7 @@ export class ApiManager extends ComponentBase {
 	 */
 	#restoreCarriedImpl(live, previousImpl, restoredTo) {
 		const internal = live.____slothletInternal;
-		if (isCarryLayer(internal.impl) && unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(previousImpl)) {
+		if (carriedCallableImpl(internal.impl, previousImpl)) {
 			live.___adoptCallableImpl(previousImpl, true, []);
 			return;
 		}
@@ -7687,11 +7706,20 @@ export class ApiManager extends ComponentBase {
 							if (liveNode !== null || liveBoundNode !== null) {
 								if (liveNode !== null && !SetMethods.has(restoreContext.restored, liveNode)) {
 									if (carried(liveNode)) liveNode.___setImpl(hostValue, revertOwner, true);
-									else liveNode.___setImpl(revertValue, revertOwner);
+									else if (carriedCallableImpl(liveNode.____slothletInternal.impl, revertValue)) {
+										// A carried node goes back to the earlier function the way a remove by id does
+										// (see #restoreCarriedImpl): the carry keeps the host's members and the writes
+										// made through the node, and the earlier function takes the slot. A value write
+										// would run the merge through the node's own traps and drop the function (#1796).
+										this.#restoreCarriedImpl(liveNode, revertValue, revertOwner);
+									} else liveNode.___setImpl(revertValue, revertOwner);
 								}
 								if (liveBoundNode !== null && !SetMethods.has(restoreContext.restored, liveBoundNode)) {
 									if (carried(liveBoundNode)) liveBoundNode.___setImpl(hostValue, revertOwner, true);
-									else liveBoundNode.___setImpl(revertValue, revertOwner);
+									else if (carriedCallableImpl(liveBoundNode.____slothletInternal.impl, revertValue)) {
+										// The bound tree's mirror of the api tree's restore above (#1796).
+										this.#restoreCarriedImpl(liveBoundNode, revertValue, revertOwner);
+									} else liveBoundNode.___setImpl(revertValue, revertOwner);
 								}
 							} else {
 								const revertOptions = { mutateExisting: true, allowOverwrite: true, collisionMode: "replace", moduleID: revertOwner };
@@ -9749,7 +9777,7 @@ export class ApiManager extends ComponentBase {
 		// A node a merge-replace carries the host's members on (#1732) no longer holds the host's value: the
 		// module's function took the slot. The reload re-applies the module's function and the carry runs again
 		// from the host's pinned value.
-		const carriedReset = isCarryLayer(previousImpl) && unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(implForReload);
+		const carriedReset = carriedCallableImpl(previousImpl, implForReload);
 		// Only the module that supplies the node's function resets it; a reload of another module of the
 		// path leaves the node as it stands.
 		if (!carriedReset) wrapper.___setImpl(implForReload, moduleID, false, true, forceReplace);
