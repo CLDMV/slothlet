@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:37-08:00 (1795869037)
+ *	@Last modified time: 2026-12-27T21:26:07-08:00 (1798435567)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,19 +37,7 @@
 import { segmentsOf } from "#helpers/segments";
 import { ComponentBase } from "#factories/component-base";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
-import {
-	ArrayMethods,
-	Dates,
-	listPush,
-	Map,
-	mapEntries,
-	mapKeysToArray,
-	MapMethods,
-	Objects,
-	splitText,
-	WeakSet,
-	WeakSetMethods
-} from "#helpers/intrinsics";
+import { Dates, listPush, Map, mapEntries, mapKeysToArray, MapMethods, Objects, WeakSet, WeakSetMethods } from "#helpers/intrinsics";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -400,18 +388,11 @@ export class ApiCacheManager extends ComponentBase {
 			hidden: entry.hidden ?? null,
 			collisionContext: entry.endpoint === "." ? "initial" : "api",
 			cacheBust: stamp,
-			...(file ? { fileFilter: (fileName) => fileName === file.name, rootUnwrap: true } : {}),
+			...(file ? { fileFilter: (fileName) => fileName === file.name } : {}),
 			// Synthetic / in-memory leaf (#117): re-build from the stored exports — there's no file
-			// to re-read. buildAPI ignores `dir` when syntheticExports is set; syntheticName mirrors
-			// the add-time intermediate key (last endpoint segment) so the flatten matches the add.
-			...(entry.syntheticExports
-				? {
-						syntheticExports: entry.syntheticExports,
-						// Mirror the add-time syntheticName (parts.length ? last segment : "synthetic")
-						// so the flatten matches: a root synthetic (endpoint "") uses "synthetic".
-						syntheticName: entry.endpoint ? ArrayMethods.pop(splitText(entry.endpoint, ".")) : "synthetic"
-					}
-				: {})
+			// to re-read. buildAPI ignores `dir` when syntheticExports is set, and takes the
+			// intermediate key's name from the mount path, as the add did.
+			...(entry.syntheticExports ? { syntheticExports: entry.syntheticExports } : {})
 		});
 
 		this.slothlet.debug("cache", {
