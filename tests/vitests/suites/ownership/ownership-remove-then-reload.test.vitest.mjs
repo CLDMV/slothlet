@@ -1106,3 +1106,44 @@ describe.each([["eager"], ["lazy"]])("a module removed by path stays off the api
 		expect(resolveWrapper(api.h).____slothlet.handlers.ownership.getCurrentOwner(`h.only${removed}`)).toBeNull();
 	});
 });
+
+describe.each([["eager"], ["lazy"]])("a root key removal after a reload at the api root (%s)", (mode) => {
+	let api;
+	let dir;
+	let restoreDebugOutput;
+
+	beforeEach(() => {
+		restoreDebugOutput = suppressSlothletDebugOutput();
+		dir = path.join(ROOT, `kept-node-${mode}-${seq++}`);
+	});
+	afterEach(async () => {
+		await api?.shutdown();
+		api = null;
+		restoreDebugOutput();
+	});
+
+	const write = (file, body) => {
+		mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+		writeFileSync(path.join(dir, file), body);
+	};
+	const start = () => slothlet({ base: path.join(dir, "base"), mode, silent: true, api: { collision: { override: true } } });
+
+	it.each([
+		["reload, then replace and remove", false],
+		["replace, then reload and remove", true]
+	])("a root key a module reloaded comes back with the reloaded content: %s", async (_order, replaced) => {
+		write("base/core/alpha.mjs", 'export const alpha = () => "base";\n');
+		write("a/h.mjs", 'export const plain = "a1";\n');
+		write("b/x.mjs", 'export const x = () => "b";\n');
+		api = await start();
+		await api.slothlet.api.add("", path.join(dir, "a"), { id: "a" });
+		const replace = () => api.slothlet.api.add("h", path.join(dir, "b"), { id: "b", collision: { mode: "replace" } });
+		if (replaced) await replace();
+		write("a/h.mjs", 'export const plain = "a2";\n');
+		await api.slothlet.api.reload("a");
+		if (!replaced) await replace();
+
+		await api.slothlet.api.remove("b");
+		expect(await (await api.h).plain).toBe("a2");
+	});
+});
