@@ -3187,7 +3187,23 @@ export function TrapsLayer(Base) {
 
 					// Read-level permission gating: enforce before any terminal value is
 					// returned below. No-op for child namespace/callable wrappers.
-					enforceReadGate(wrapper, prop, value, kept, access, extract);
+					// An element no rule of any caller can refuse, and nobody's private member, is handed out without
+					// the per-element decision: the rule set already answered for every reader (the array scan's one
+					// rule-set question, asked here of the element path too) — a long array serialized to a module
+					// reader costs no per-index decision (the long-array guard row). A member read is still decided as
+					// it was, and the walk's reads read no gate at all.
+					if (
+						arrayElement === null ||
+						extract ||
+						wrapper.____slothlet.handlers?.permissionManager?.isPrivateTarget?.(
+							wrapper.____slothletInternal?.apiPath ? `${wrapper.____slothletInternal.apiPath}.${String(prop)}` : String(prop)
+						) === true ||
+						wrapper.____slothlet.handlers?.permissionManager?.readMayRefuseBeneathAnyCaller?.(
+							String(wrapper.____slothletInternal?.apiPath ?? "")
+						) !== false
+					) {
+						enforceReadGate(wrapper, prop, value, kept, access, extract);
+					}
 
 					// Return primitives directly without wrapping
 					// Primitives: string, number, boolean, bigint, symbol, null

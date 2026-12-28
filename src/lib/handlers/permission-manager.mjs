@@ -860,6 +860,14 @@ export class PermissionManager extends ComponentBase {
 	#readSubtreeCache = new Map();
 
 	/**
+	 * Whether any rule, for any caller, could refuse a read beneath a path ({@link readMayRefuseBeneathAnyCaller}),
+	 * keyed by the path alone. Cleared on every rule change.
+	 * @type {Map<string, boolean>}
+	 * @private
+	 */
+	#readSubtreeCacheAny = new Map();
+
+	/**
 	 * The write rules naming each caller path ({@link writeRulesFor}), keyed by caller path. Cleared on every rule change.
 	 * @type {Map<string, string>}
 	 * @private
@@ -2966,19 +2974,54 @@ export class PermissionManager extends ComponentBase {
 		const cached = MapMethods.get(this.#readSubtreeCache, cacheKey);
 		if (cached === false || (cached === true && names === null)) return cached;
 		const target = filterList(splitText(targetPath, "."), Boolean);
-		let refuses = false;
+		const refuses = this.#callRulesMayRefuseSubtree(target, callerPath, names);
+		if (names === null) MapMethods.set(this.#readSubtreeCache, cacheKey, refuses);
+		return refuses;
+	}
+
+	/**
+	 * Whether any rule, for any caller, could refuse a read at `targetPath` or anywhere beneath it, read from the rule
+	 * set alone: a deny `policy`, or a deny or conditional rule whose target pattern can reach the subtree, whoever it
+	 * names. The callerless question of a per-read fast path: a read no rule of any caller can refuse is allowed
+	 * without resolving who reads it or walking the rules for it, so serializing a long array to a module reader costs
+	 * no per-index rule walk (the array scan's one rule-set question, asked here of the node's own path once per node).
+	 * A rule for one caller alone still answers true, so a caller the rules name takes the ordinary decision.
+	 * Hook-target rules decide no read.
+	 *
+	 * @param {string} targetPath - Api path of the subtree's root (`""` for the api root).
+	 * @returns {boolean} True when some read beneath could be refused for some caller; false while the system is off.
+	 * @example
+	 * pm.readMayRefuseBeneathAnyCaller("zz"); // true under { caller: "other.**", target: "zz.tag", effect: "deny" }
+	 */
+	readMayRefuseBeneathAnyCaller(targetPath) {
+		if (!this.#enabled) return false;
+		if (this.#defaultPolicy !== "allow") return true;
+		const cached = MapMethods.get(this.#readSubtreeCacheAny, targetPath);
+		if (cached !== undefined) return cached;
+		const target = filterList(splitText(targetPath, "."), Boolean);
+		const refuses = this.#callRulesMayRefuseSubtree(target, null);
+		if (MapMethods.size(this.#readSubtreeCacheAny) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#readSubtreeCacheAny);
+		MapMethods.set(this.#readSubtreeCacheAny, targetPath, refuses);
+		return refuses;
+	}
+
+	/**
+	 * The rule scan both subtree questions share: whether a deny or conditional call rule's target pattern reaches
+	 * `target`, filtered to `callerPath` when it is given (null names every caller).
+	 * @param {string[]} target - The subtree root's path segments.
+	 * @param {string|null} callerPath - The caller's api path to filter by, or null for any caller.
+	 * @returns {boolean} True when some such rule reaches the subtree.
+	 * @private
+	 */
+	#callRulesMayRefuseSubtree(target, callerPath, names = null) {
 		for (const entry of mapValues(this.#callRules)) {
 			if (entry.hookType != null || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
 			if (entry.effect !== "deny" && entry.condition == null && entry.requires == null) continue;
-			if (!this.#getCompiledPattern(entry.caller)(callerPath)) continue;
+			if (callerPath !== null && !this.#getCompiledPattern(entry.caller)(callerPath)) continue;
 			if (names !== null && !runtime_endsInOneOf(entry.pathPattern, names)) continue;
-			if (runtime_patternReaches(entry.pathPattern, target)) {
-				refuses = true;
-				break;
-			}
+			if (runtime_patternReaches(entry.pathPattern, target)) return true;
 		}
-		if (names === null) MapMethods.set(this.#readSubtreeCache, cacheKey, refuses);
-		return refuses;
+		return false;
 	}
 
 	/**
@@ -5272,6 +5315,7 @@ export class PermissionManager extends ComponentBase {
 		MapMethods.clear(this.#writeCache);
 		MapMethods.clear(this.#subtreeCache);
 		MapMethods.clear(this.#readSubtreeCache);
+		MapMethods.clear(this.#readSubtreeCacheAny);
 		MapMethods.clear(this.#writeRulesForCache);
 		this.#verdictsMemoizable = null;
 		this.#ruleEpoch = nextEpoch();
