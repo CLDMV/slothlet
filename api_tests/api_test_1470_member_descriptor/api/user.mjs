@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-26T19:46:59-08:00 (1798343219)
+ *	@Last modified time: 2026-12-28T04:22:38+00:00 (1798431758)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -55,4 +55,28 @@ export function runGivenGet(getter) {
 /** Run a setter handed to this module. @param {function} setter - The setter. @returns {string} What it did. */
 export function runGivenSet(setter) {
 	return runGivenSetOf(setter, self.shop);
+}
+
+/** Probe every route to the class instance's accessor that reads a plain module variable. @returns {object} What each did. */
+export function probeMark() {
+	return probeOf(self.mark, "mark");
+}
+
+/** Probe every route to the exported function's own accessor. @returns {object} What each did. */
+export function probeFn() {
+	return probeOf(self.fnacc, "tag");
+}
+
+/** Run what another module's code hands over, inside this module's call (#597). @param {function} cb - The code to run. @returns {*} What it gave. */
+export function back(cb) {
+	return cb();
+}
+
+/** Read the member the host copied onto this node, as this module's read. @returns {string} What the read answered. */
+export function readOwnCp() {
+	try {
+		return String(self.cp);
+	} catch (error) {
+		return error?.code ?? "threw";
+	}
 }

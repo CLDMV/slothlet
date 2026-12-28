@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-26T19:46:59-08:00 (1798343219)
+ *	@Last modified time: 2026-12-28T03:38:41+00:00 (1798429121)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -144,4 +144,24 @@ export function runGivenSetOf(setter, holder) {
 	} catch (error) {
 		return error?.code ?? "threw";
 	}
+}
+
+/**
+ * Take the half of an accessor's own description from library code, inside a call of the module given when told to,
+ * so both takes of a probe run in code that is no module's own leaf (#597).
+ * @param {object} shop - The node view that holds the accessor (`self.shop`).
+ * @param {object} user - The module whose call to run the take inside.
+ * @param {string} where - `"user"` to take inside a call of `user`, anything else to take with no call of another
+ *   module around it.
+ * @returns {function|null} The half taken, or null when the description held none.
+ */
+export function takeHalfThrough(shop, user, where) {
+	if (where === "user") {
+		let half = null;
+		user.back(() => {
+			half = Object.getOwnPropertyDescriptor(shop, "total").get;
+		});
+		return half;
+	}
+	return Object.getOwnPropertyDescriptor(shop, "total").get;
 }
