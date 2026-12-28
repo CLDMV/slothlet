@@ -1226,3 +1226,310 @@ describe.each(CONFIGS)("a module that replaced an object owns its members — $m
 		});
 	});
 });
+
+/** `C` is granted the create at `p.store.made` and `D` everything on `A`'s node; `C` creates on each kind of holder. */
+const STACKED_RULES = [
+	{ caller: "q.**", target: "p.store.made:write", effect: "allow" },
+	{ caller: "d.**", target: "p.**:write", effect: "allow" },
+	{ caller: "d.**", target: "z.**:write", effect: "allow" },
+	{ caller: "q.**", target: "h.kinds.*.made:write", effect: "allow" },
+	{ caller: "q.**", target: "h.kinds.plain.fn.made:write", effect: "allow" },
+	{ caller: "q.**", target: "h.kinds.leaf.two:write", effect: "allow" }
+];
+
+/** The member of `A`'s node the rows are about. */
+const MADE = "p.store.made";
+
+describe.each(CONFIGS)("a created member under other modules' adds and removes — $mode / $runtime", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		api = null;
+	});
+
+	/**
+	 * Load `A` at `p`, the holder kinds at `h`, `C` at `q` and a second writer `D` at `d`.
+	 * @param {object} [permissions] - The permissions config.
+	 * @returns {Promise<object>} The composed api.
+	 */
+	async function load(permissions = { policy: "allow", rules: STACKED_RULES }) {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions, api: { collision: { override: true } } });
+		await api.slothlet.api.add("s", path.join(FIXTURE, "s"), { id: "S" });
+		await api.slothlet.api.add("p", path.join(FIXTURE, "a"), { id: "A" });
+		await api.slothlet.api.add("h", path.join(FIXTURE, "h"), { id: "H" });
+		await api.slothlet.api.add("q", path.join(FIXTURE, "c"), { id: "C" });
+		await api.slothlet.api.add("d", path.join(FIXTURE, "c"), { id: "D" });
+		return api;
+	}
+
+	const quiet = (step) => withSuppressedSlothletErrorOutputSync(step);
+	const ownersOf = (apiPath) => [...(api.slothlet.owner.get(apiPath) ?? [])];
+	const node = () => api.p.store.made;
+	const create = () => expect(quiet(() => api.q.maker.makeAt("p.store", "made", "big"))).toBe("done");
+	const over = (id, file = "setter.mjs", collisionMode = "replace") =>
+		api.slothlet.api.add(MADE, path.join(FIXTURE, "k", file), { id, collision: { mode: collisionMode } });
+	const writeC = (key = "v") => quiet(() => api.q.maker.makeAt(MADE, key, "value"));
+	// `A`'s answer through a reference: what it gave, or the error it raised.
+	const run = (step) => {
+		try {
+			return String(step());
+		} catch (error) {
+			return error?.code ?? error?.name ?? String(error);
+		}
+	};
+
+	it.each([
+		["a number", 7],
+		["a function", () => "K"]
+	])("keeps the member the replacing module set when the creator is removed, by id and by path — %s", async (_label, value) => {
+		for (const byPath of [false, true]) {
+			await load();
+			create();
+			await over("K");
+			expect(node().putK(MADE, "v", value)).toBe("done");
+			// Read first: the member is materialized before the removal.
+			expect(typeof node().v).toBe(typeof value);
+			await (byPath ? api.slothlet.api.remove(MADE, "C") : api.slothlet.api.remove("C"));
+			expect({ byPath, kind: typeof node().v, owners: ownersOf(`${MADE}.v`) }).toEqual({ byPath, kind: typeof value, owners: ["K"] });
+			expect(node().putK(MADE, "v", 8)).toBe("done");
+		}
+		// The same over an object a module added.
+		await load();
+		await api.slothlet.api.add(MADE, { exports: { default: { v: 1 } } }, { id: "C2" });
+		await over("K");
+		expect(node().putK(MADE, "v", value)).toBe("done");
+		await api.slothlet.api.remove("C2");
+		expect({ kind: typeof node().v, owners: ownersOf(`${MADE}.v`) }).toEqual({ kind: typeof value, owners: ["K"] });
+	});
+
+	it.each([
+		["a function", () => "K"],
+		["an array", [2]],
+		["an object", { n: 2 }]
+	])("keeps what the replacing module set across its reload and a full reload — %s", async (_label, value) => {
+		for (const reload of ["K", "full"]) {
+			await load();
+			create();
+			await over("K");
+			expect(node().putK(MADE, "v", value)).toBe("done");
+			// Read first: a reload of its setter keeps a member set at runtime only once it has been materialized.
+			expect(typeof node().v).toBe(typeof value);
+			await (reload === "full" ? api.slothlet.reload() : api.slothlet.api.reload("K"));
+			// `C`'s record stays listed beneath `K`'s, hidden: it owns nothing.
+			expect({ reload, kind: typeof node().v, owners: ownersOf(`${MADE}.v`).sort() }).toEqual({
+				reload,
+				kind: typeof value,
+				owners: ["C", "K"]
+			});
+			expect(writeC()).toBe("LOOSE_SET_NOT_OWNED");
+			await api.slothlet.api.remove("K");
+			expect(node()?.v).toBeUndefined();
+		}
+	});
+
+	it("lets the replacing module add a key to the object it exports", async () => {
+		await load();
+		create();
+		await over("K", "nested.mjs");
+		expect(node().addW()).toBe("done");
+	});
+
+	it("lets the second of two replacing modules write once the first is removed", async () => {
+		await load();
+		create();
+		await over("K");
+		await over("L");
+		await api.slothlet.api.remove("K");
+		expect(node().putK(MADE, "v", "L")).toBe("done");
+	});
+
+	it("brings nothing of the created object back under the first replacing module after a full reload", async () => {
+		await load();
+		create();
+		await over("K");
+		await over("L");
+		await api.slothlet.reload();
+		await api.slothlet.api.remove("L");
+		expect(Object.keys(node()).sort()).toEqual(["extra", "putK"]);
+	});
+
+	it("refuses the creator the second replacing module's member after full reloads", async () => {
+		await load();
+		create();
+		await over("K");
+		await over("L");
+		expect(node().putK(MADE, "v", { by: "L" })).toBe("done");
+		for (const reload of ["full", "full", "L", "K"]) {
+			await (reload === "full" ? api.slothlet.reload() : api.slothlet.api.reload(reload));
+			expect({ reload, write: writeC(), by: node().v?.by }).toEqual({ reload, write: "LOOSE_SET_NOT_OWNED", by: "L" });
+		}
+	});
+
+	it.each([
+		["set as a value", "setter.mjs", () => node().putK(MADE, "v", "K!")],
+		["set as an object", "setter.mjs", () => node().putK(MADE, "v", { n: 1 })],
+		["exported", "valued.mjs", () => "done"],
+		["exported and written again", "valued.mjs", () => node().putKv(5)]
+	])("refuses the creator the replacing module's member in a run with its own tree — %s", async (_label, file, set) => {
+		for (const nested of [false, true]) {
+			await load();
+			create();
+			await over("K", file);
+			expect(set()).toBe("done");
+			expect(writeC()).toBe("LOOSE_SET_NOT_OWNED");
+			const scope = (fn) => api.slothlet.context.scope({ context: {}, isolation: "full", fn });
+			const body = async () => {
+				await api.slothlet.api.add("t", path.join(FIXTURE, "s"), { id: "T" });
+				return { write: writeC(), owners: ownersOf(`${MADE}.v`) };
+			};
+			const inside = await (nested ? scope(() => scope(body)) : scope(body));
+			expect({ nested, ...inside }).toEqual({ nested, write: "LOOSE_SET_NOT_OWNED", owners: ["K"] });
+		}
+	});
+
+	it("leaves the merged module's members when the creator is removed by path or by id", async () => {
+		for (const [creator, byPath] of [
+			["C", false],
+			["C", true],
+			["C2", false],
+			["C2", true]
+		]) {
+			await load();
+			if (creator === "C") create();
+			else await api.slothlet.api.add(MADE, { exports: { default: { only: 1 } } }, { id: "C2" });
+			await over("K", "valued.mjs", "merge");
+			await (byPath ? api.slothlet.api.remove(MADE, creator) : api.slothlet.api.remove(creator));
+			expect({ creator, byPath, f: node()?.f }).toEqual({ creator, byPath, f: "K-f" });
+		}
+	});
+
+	it("records nothing for what is not there once both replacing modules are removed, in either order", async () => {
+		for (const [reload, order] of [
+			[false, ["L", "K"]],
+			[true, ["L", "K"]],
+			[false, ["K", "L"]],
+			[true, ["K", "L"]]
+		]) {
+			await load();
+			create();
+			await over("K");
+			await over("L");
+			if (reload) await api.slothlet.reload();
+			for (const id of order) await api.slothlet.api.remove(id);
+			expect({ reload, order, v: node()?.v, owners: ownersOf(`${MADE}.v`) }).toEqual({ reload, order, v: undefined, owners: [] });
+		}
+	});
+
+	it("records a member another module sets on the replacing module's node as that module's", async () => {
+		for (const reload of [false, true]) {
+			await load();
+			create();
+			await over("K");
+			expect(quiet(() => api.d.maker.makeAt(MADE, "z", "value"))).toBe("done");
+			if (reload) await api.slothlet.reload();
+			expect({ reload, owners: ownersOf(`${MADE}.z`), write: writeC("z") }).toEqual({
+				reload,
+				owners: ["D"],
+				write: "LOOSE_SET_NOT_OWNED"
+			});
+		}
+	});
+
+	it("records a member the creator writes again on the replacing module's node as the creator's", async () => {
+		await load({ policy: "allow", rules: [...STACKED_RULES, { caller: "q.**", target: `${MADE}.v:write`, effect: "allow" }] });
+		create();
+		await over("K");
+		expect(quiet(() => api.d.maker.makeAt(MADE, "z", "value"))).toBe("done");
+		expect(writeC()).toBe("done");
+		expect({ owners: ownersOf(`${MADE}.v`), write: quiet(() => node().putK(MADE, "v", "K!")) }).toEqual({
+			owners: ["C"],
+			write: "LOOSE_SET_NOT_OWNED"
+		});
+		await api.slothlet.api.remove("K");
+		expect({ v: node().v, owners: ownersOf(`${MADE}.v`) }).toEqual({ v: 1, owners: ["C"] });
+	});
+
+	it("forgets the created members the tree no longer holds once the replacing module is removed", async () => {
+		for (const byPath of [false, true]) {
+			await load();
+			create();
+			await over("K");
+			expect(quiet(() => api.d.maker.makeAt(MADE, "z", "value"))).toBe("done");
+			await (byPath ? api.slothlet.api.remove(MADE, "K") : api.slothlet.api.remove("K"));
+			expect({ byPath, z: node().z, zOwners: ownersOf(`${MADE}.z`), v: node().v, vOwners: ownersOf(`${MADE}.v`) }).toEqual({
+				byPath,
+				z: 1,
+				zOwners: ["D"],
+				v: undefined,
+				vOwners: []
+			});
+		}
+	});
+
+	it("frees the name a member created and deleted on the replacing module's node had", async () => {
+		await load();
+		await api.slothlet.api.add("z", path.join(FIXTURE, "z"), { id: "Z" });
+		await api.slothlet.api.add("z.box.data", path.join(FIXTURE, "k", "own.mjs"), { id: "K", collision: { mode: "replace" } });
+		expect(quiet(() => api.d.maker.makeAt("z.box.data", "v", "value"))).toBe("done");
+		expect(quiet(() => api.d.maker.deleteAt("z.box.data", "v"))).toBe("done");
+		// What `Z` loaded stays on record, hidden; nothing of `D`'s does.
+		expect({ owners: ownersOf("z.box.data.v"), write: await api.z.box.data.setBoxV() }).toEqual({ owners: ["Z"], write: "done" });
+	});
+
+	it.each(["map", "set", "date"])("keeps a created %s when a field it was given is removed by path", async (shape) => {
+		await load({ mode: "off" });
+		expect(api.q.maker.makeAt("p.store", "made", shape)).toBe("done");
+		expect(api.q.maker.makeAt(MADE, "f", "value")).toBe("done");
+		// A field of the instance is part of its value: nothing is recorded for it, and the removal answers false.
+		expect(await api.slothlet.api.remove(`${MADE}.f`)).toBe(false);
+		expect(node()?.constructor?.name?.toLowerCase()).toBe(shape);
+	});
+
+	it("makes a member created on a function the creator's, the first and the second", async () => {
+		for (const then of ["remove", "reload", "full", "partial"]) {
+			await load();
+			const inRun = then === "full" || then === "partial";
+			const createBoth = () => ({
+				first: quiet(() => api.q.maker.makeAt("h.kinds.leaf", "made", "value")),
+				second: quiet(() => api.q.maker.makeAt("h.kinds.leaf", "two", "value")),
+				owners: [ownersOf("h.kinds.leaf.made"), ownersOf("h.kinds.leaf.two")],
+				peer: quiet(() => api.h.peer.put("h.kinds.leaf", "made", 2))
+			});
+			const made = inRun ? await api.slothlet.context.scope({ context: {}, isolation: then, fn: createBoth }) : createBoth();
+			expect({ then, ...made }).toEqual({ then, first: "done", second: "done", owners: [["C"], ["C"]], peer: "LOOSE_SET_NOT_OWNED" });
+			if (then === "remove") {
+				await api.slothlet.api.remove("C");
+				expect([api.h.kinds.leaf.made, api.h.kinds.leaf.two]).toEqual([undefined, undefined]);
+			}
+			if (then === "reload") {
+				await api.slothlet.reload();
+				expect({ made: api.h.kinds.leaf.made, owners: ownersOf("h.kinds.leaf.made") }).toEqual({ made: 1, owners: ["C"] });
+			}
+		}
+	});
+
+	it("leaves a member created on a function inside a data object the object's module's", async () => {
+		await load();
+		expect(quiet(() => api.q.maker.makeAt("h.kinds.plain.fn", "made", "value"))).toBe("done");
+		expect({ owners: ownersOf("h.kinds.plain.fn.made"), write: api.h.peer.put("h.kinds.plain.fn", "made", 2) }).toEqual({
+			owners: [],
+			write: "done"
+		});
+	});
+
+	it.each(["leaf", "Cls"])("no longer reaches the removed module's code through the holder that stays — %s", async (holder) => {
+		for (const added of [false, true]) {
+			await load();
+			if (added) await api.slothlet.api.add(`h.kinds.${holder}.made`, { exports: { default: 1 } }, { id: "C2" });
+			else expect(quiet(() => api.q.maker.makeAt(`h.kinds.${holder}`, "made", "value"))).toBe("done");
+			const answer = (held) => (holder === "leaf" ? held() : new held().hi());
+			const kept = api.h.kinds[holder];
+			expect(run(() => answer(kept))).toBe(holder === "leaf" ? "leaf" : "hi");
+			await api.slothlet.api.remove("H");
+			expect(Number(api.h.kinds[holder].made)).toBe(1);
+			for (const held of [kept, api.h.kinds[holder]]) expect(["leaf", "hi"]).not.toContain(quiet(() => run(() => answer(held))));
+		}
+	});
+});

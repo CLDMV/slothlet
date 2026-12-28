@@ -756,7 +756,7 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		if (placed === null) return FunctionMethods.apply(trap, undefined, args);
 		if (forRun && placed.created) runShared.RUN_WRITE.created = placed.owner;
 		// A write that creates the member records that one creation itself; the wrap-on-set inside the write is told
-		// so its construction event registers nothing beside it — one write, one record (#1741).
+		// so its construction event registers nothing beside it — one write, one record (#1736).
 		const written = apiManager.placeAs(wrapper, placed.owner, () => FunctionMethods.apply(trap, undefined, args), placed.created === true);
 		if (written && placed.created && !forRun)
 			apiManager.recordCreated(parts, placed.owner, stored === NO_STORED_VALUE ? undefined : stored);
