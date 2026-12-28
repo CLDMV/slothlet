@@ -10040,7 +10040,7 @@ export class ApiManager extends ComponentBase {
 			// container path all read the shape it makes, or a mount the add hoisted onto itself (a
 			// self-named file's function, array, Map or instance) reads as an object the standing node
 			// cannot take and is rebuilt below, losing its place (#1935).
-			// The key of the build whose node stands at the endpoint itself, when the build holds it under that name.
+			// The key of the build the fresh value of the whole endpoint is taken from, where it is one entry's own value.
 			let selfNamed = null;
 			let dupWrapperForDedup = null;
 			// What the files make at the mount: the self-named entry's node when the add mounted that, else the build as
@@ -10060,7 +10060,6 @@ export class ApiManager extends ComponentBase {
 						const dupImpl = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(dupWrapperForDedup);
 						const dupHasSiblings = ArrayMethods.some(Objects.keys(implForReload), (k) => k !== lastEndpointPart);
 						mountsDup = this.#mountsSelfNamed(dupWrapperForDedup, dupHasSiblings);
-						if (!dupHasSiblings) selfNamed = lastEndpointPart;
 						const dupValueHeld = dupWrapperForDedup.____slothletInternal.impl;
 						if (dupHasSiblings && this.#isPrimitiveEntry(dupValueHeld)) {
 							implForReload = this.#primitiveMount(dupValueHeld, implForReload, lastEndpointPart);
@@ -10074,6 +10073,7 @@ export class ApiManager extends ComponentBase {
 							// from it fronts the module's own object (#746), so what the module's code puts in its export later
 							// is what the node answers.
 							implForReload = dupImpl;
+							selfNamed = lastEndpointPart;
 						} else {
 							const hoisted = {};
 							for (let ofIndex = 0, ofList = Objects.keys(implForReload); ofIndex < ofList.length; ofIndex++) {
@@ -10106,7 +10106,7 @@ export class ApiManager extends ComponentBase {
 
 			// The kind check reads what will stand on the mount, not the raw build (#1935).
 			const mountValue = mountsDup ? dupWrapperForDedup : implForReload;
-			// The previous build is read at the same node the fresh one is, so it says what this module contributed there.
+			// The previous build is read where the fresh value is taken from, so it says what this module contributed there.
 			const previousAtEndpoint = selfNamed === null ? previousApi : (this.#previousBuildAt(previousApi, selfNamed) ?? previousApi);
 			// The node the rebuilt one takes the place of, where it cannot become what the files make now.
 			let swap = null;
