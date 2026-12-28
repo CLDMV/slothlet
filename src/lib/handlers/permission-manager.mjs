@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T15:39:49-08:00 (1798414789)
+ *	@Last modified time: 2026-12-28T01:56:50-08:00 (1798451810)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,7 +24,8 @@
 
 import { fileParts, util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
-import { compilePattern, expandBraces } from "#helpers/pattern-matcher";
+import { compilePattern, compileReach, expandBraces } from "#helpers/pattern-matcher";
+import { foldNameText, scanLevelHoldsUnlisted } from "#handlers/api-manager";
 import { namesSlothletMember } from "#helpers/slothlet-tree";
 import { translate } from "#i18n";
 import { MODULE_ID_SEPARATOR } from "#handlers/metadata";
@@ -415,39 +416,18 @@ const NO_PREFIXES = Objects.freeze([]);
 const PREFIX_CACHE_LIMIT = 1024;
 
 /**
- * The matcher of one segment of a write pattern, kept per segment.
+ * The folded matchers of whole patterns, kept per pattern: a scanned file's name may differ from the member it
+ * brings only in the case of a letter or a `-` for a `_` (#2379), so the reach walk asks a folded matcher for the
+ * name the file's own scan lists.
  * @type {Map<string, function(string): boolean>}
  * @private
  */
-const SEGMENT_MATCHERS = new Map();
+const FOLDED_MATCHERS = new Map();
 
 /**
- * The one-segment pattern a scan walk uses to ask whether a level holds any path beneath it.
- * @type {string[]}
- * @private
- */
-const REACH_ALL = ["**"];
-
-/**
- * Whether one segment of a write pattern matches a path segment.
- * @param {string} segment - The pattern's segment (`*`, `?`, `!(a|b)` and literals).
- * @param {string} name - The path's segment.
- * @returns {boolean} Whether it matches.
- * @private
- */
-function runtime_segmentMatches(segment, name) {
-	let matcher = MapMethods.get(SEGMENT_MATCHERS, segment);
-	if (!matcher) MapMethods.set(SEGMENT_MATCHERS, segment, (matcher = compilePattern(segment)));
-	return matcher(name);
-}
-
-/**
- * Whether a write pattern can match the path `target` or one beneath it (#667). It answers for what a pattern could
- * reach, so it errs toward yes: a `**` segment stands for any number of segments, and a `**` beside other characters
- * in one segment (`x**`) matches a run of whole segments joined by a dot — the way the compiled matcher reads it,
- * dots included — the run running past the path's own end too, so a member beneath is one the segment could end at;
- * and a pattern negated whole (`!pattern`) reaches what its pattern does not, certainly only when an alternative of
- * it covers the target and everything beneath it (see {@link runtime_negationReaches}).
+ * Whether a write pattern can match the path `target` or one beneath it (#667): the reach {@link compileReach}
+ * built answers for what the pattern could reach, so it errs toward yes — in doubt a path beneath counts as
+ * reached — and the matcher's own answer counts for the path itself.
  * @param {string} pattern - The write pattern, without `:write`.
  * @param {string[]} target - The path's segments.
  * @param {boolean} [beneath=false] - Whether only a path strictly beneath `target` counts.
@@ -458,41 +438,9 @@ function runtime_segmentMatches(segment, name) {
  * runtime_patternReaches("owner.Foo.prototype", ["owner", "Foo", "prototype"], true); // false
  */
 function runtime_patternReaches(pattern, target, beneath = false) {
-	if (StringMethods.startsWith(pattern, "!") && !StringMethods.startsWith(pattern, "!("))
-		return runtime_negationReaches(StringMethods.slice(pattern, 1), target);
-	for (let ofIndex = 0, ofList = expandBraces(pattern); ofIndex < ofList.length; ofIndex++) {
-		const alternative = ofList[ofIndex];
-		const segments = splitText(alternative, ".");
-		const seen = new Set();
-		const reaches = (i, j) => {
-			// The whole path matched: what is left of the pattern matches the path itself, or something beneath it.
-			if (j === target.length) return !beneath || i < segments.length;
-			if (i === segments.length) return false;
-			const key = i * (target.length + 1) + j;
-			// A guard against re-walking a state. No state is entered twice today: between two `**` segments the walk is
-			// one diagonal per start, and a `x**` state's runs each move the walk a whole run forward, so the search
-			// stops before any second visit. Kept so a change to either rule cannot make the walk exponential.
-			/* v8 ignore if */
-			if (SetMethods.has(seen, key)) return false;
-			SetMethods.add(seen, key);
-			if (segments[i] === "**") return reaches(i + 1, j) || reaches(i, j + 1);
-			// A `**` beside other characters in one segment (`x**`) matches a run of whole segments joined by a dot —
-			// the way the compiled matcher reads it, dots included — and the rest of the pattern continues after the
-			// run (#2379). The run may also run past the path's own end, so a member beneath is one the segment could
-			// end at: sure when its span takes whatever comes, and in the reach's err toward yes whenever its
-			// language holds a string that starts where the run does.
-			if (StringMethods.includes(segments[i], "**")) {
-				for (let at = j + 1; at <= target.length; at++) {
-					if (!runtime_segmentMatches(segments[i], ArrayMethods.join(copyList(target, j, at), "."))) continue;
-					if (reaches(i + 1, at)) return true;
-				}
-				return runtime_spanExtends(segments[i], ArrayMethods.join(copyList(target, j, target.length), "."));
-			}
-			return runtime_segmentMatches(segments[i], target[j]) && reaches(i + 1, j + 1);
-		};
-		if (reaches(0, 0)) return true;
-	}
-	return false;
+	const reach = compileReach(pattern);
+	const path = ArrayMethods.join(target, ".");
+	return beneath ? reach.beneath(path) : reach.matches(path) || reach.beneath(path);
 }
 
 /**
@@ -518,76 +466,6 @@ function runtime_patternCovers(pattern, target, compiled) {
 		for (let length = 1; length < target.length; length++) if (above(ArrayMethods.join(copyList(target, 0, length), "."))) return true;
 	}
 	return false;
-}
-
-/**
- * The compiled matchers of whole patterns, kept per pattern: the negation reach below asks one for the part that
- * stands before an alternative's `.**`.
- * @type {Map<string, function(string): boolean>}
- * @private
- */
-const PATTERN_MATCHERS = new Map();
-
-/**
- * The compiled matcher of a whole pattern, kept per pattern (see {@link PATTERN_MATCHERS}).
- * @param {string} pattern - The pattern.
- * @returns {function(string): boolean} The matcher.
- * @private
- */
-function runtime_compiledPattern(pattern) {
-	let matcher = MapMethods.get(PATTERN_MATCHERS, pattern);
-	if (!matcher) MapMethods.set(PATTERN_MATCHERS, pattern, (matcher = compilePattern(pattern)));
-	return matcher;
-}
-
-/**
- * Whether a `x**` segment's language holds a string that starts with the run `joined` (#2379): the part of the
- * segment before its first `**` sits at the run's start, so it matches a prefix of the run, or the run sits inside
- * what it matches when the part's own wildcards keep matching past it — and everything from the `**` on is free, the
- * run ending wherever the path beneath does. It errs toward yes: an unsure run counts as one that keeps going.
- * @param {string} segment - The `x**` segment.
- * @param {string} joined - The run's text, whole segments joined by a dot.
- * @returns {boolean} Whether the run could keep going beneath the segment.
- * @private
- * @example
- * runtime_spanExtends("**Secret", "Foo.prototype"); // true — the run may end at a member named …Secret
- * runtime_spanExtends("x**", "deep.inner"); // false — the run cannot start with anything but `x`
- */
-function runtime_spanExtends(segment, joined) {
-	const head = StringMethods.slice(segment, 0, StringMethods.indexOf(segment, "**"));
-	if (head === "") return true;
-	for (let length = 0; length <= joined.length; length++)
-		if (runtime_segmentMatches(head, StringMethods.slice(joined, 0, length))) return true;
-	// The run may also keep going past `joined`, and the head's own slots produce its first characters: a literal
-	// matches the character it sits at and a `?` any one of them — the dot that continues the run included — and
-	// everything past the run is free (`**` takes it), so the run extends whenever the head's slots can carry it.
-	let at = 0;
-	for (; at < joined.length && at < head.length; at++) if (head[at] !== "?" && head[at] !== joined[at]) return false;
-	return true;
-}
-
-/**
- * Whether a pattern negated whole (`!pattern`) can match the path `target` or one beneath it (#2379): the negation
- * matches what its pattern does not, so it reaches only when some path there stands outside the pattern. That is
- * sure only when an alternative of the pattern covers the target and everything beneath it — one alternative ending
- * in `.**` over the target or a path above it, or `**` alone — and any finer cover counts as unsure, the negation
- * reaching. It errs toward yes, as {@link runtime_patternReaches} does.
- * @param {string} pattern - The negated pattern, without the leading `!`.
- * @param {string[]} target - The path's segments.
- * @returns {boolean} Whether it can.
- * @private
- * @example
- * runtime_negationReaches("ns.**", ["ns", "deep"]); // false — every path beneath ns is covered
- * runtime_negationReaches("ns.deep", ["ns", "deep"]); // true — a member beneath escapes the pattern
- */
-function runtime_negationReaches(pattern, target) {
-	for (let ofIndex = 0, ofList = expandBraces(pattern); ofIndex < ofList.length; ofIndex++) {
-		// `above.**` covers the target itself too once `above` matches it, which `runtime_patternCovers` answers only
-		// for a path strictly beneath — so the question is asked of a member of the target's own the pattern cannot
-		// name, the way the covers-beneath ask of the write gate reads it.
-		if (runtime_patternCovers(ofList[ofIndex], concatLists(target, ["\u0000member"]), runtime_compiledPattern)) return false;
-	}
-	return true;
 }
 
 /**
@@ -3105,7 +2983,7 @@ export class PermissionManager extends ComponentBase {
 	 *   lists sits in the caller's own folder), for the folder privacy scope.
 	 * @returns {string|null} `"rules"` or `"await"`, or null when nothing refuses; null while the system is off.
 	 * @example
-	 * pm.unloadedWriteRefuses("mod.mod", "ns.deep"); // "rules" under a deny on ns.deep.inner.label
+	 * pm.unloadedWriteRefuses("mod.mod", "ns.deep"); // "await" under a deny on ns.deep.inner.label, nothing loaded yet
 	 */
 	unloadedWriteRefuses(callerPath, targetPath, callerFilePath = null, runtimeContext = null, options = null) {
 		if (!this.#enabled) return null;
@@ -3229,17 +3107,19 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether a pattern reaches beneath the target's scan, and how surely: one of its brace alternatives can match a
-	 * path strictly below the target, the scan saying what the target's own folders list and hold. The answer is
-	 * `"match"` when the pattern certainly covers a path beneath the target, `"doubt"` when it may — the scan cannot
-	 * settle it (a file's exports, a folder a file's exports join, an unknown member code wrote there) — and `false`
-	 * when no path beneath it can match. A known folder level is walked: a segment naming one of its file entries
-	 * reaches (the file's members are unknown), one naming a subfolder is followed into it, and `**` spans the levels
-	 * both ways. Over the target's own segments the prefix is matched the way `runtime_patternReaches` matches one: a
-	 * `**` may consume them or stop there, a `**` beside other characters in one segment (`x**`) matches a run of
-	 * whole segments joined by a dot, and a literal, `*`, `?` or `!(…)` segment matches the segment it sits at. A
-	 * pattern negated whole (`!…`) reaches what its pattern does not, certainly only when an alternative of it covers
-	 * the target and everything beneath it (see {@link runtime_negationReaches}) — unsure, it may.
+	 * Whether the rule's pattern reaches some path beneath the target's scan, and how surely. The reach
+	 * {@link compileReach} built answers the text question — a pattern that cannot take the dot after the target's
+	 * own path reaches nothing beneath it — and the walk then asks the scan what it lists, walked over the scan's
+	 * names with the matcher: a name the matcher matches is a path the deny names. A member code wrote onto the node
+	 * while it waited is there to stay once the load replays the change, so it answers `"match"`; a name the scan
+	 * only lists — a file of the tree, or the folder's sole file — may load as anything, so it answers `"doubt"`,
+	 * and so does a name that matches the deny only up to the case of a letter or a `-` for a `_`, the way a file's
+	 * name and the member it brings can differ (API-RULES Rule 9, #2379). A subfolder's own name counts only when
+	 * the folder can load as a function (`sole`, `self` or `joined`): a plain folder is an object node eager's walk
+	 * does not check. A name the matcher misses is walked into — a subfolder's level is its own record, a file's
+	 * members are unknown — and a level whose members are unknown, or that a file's exports join, or that has a sole
+	 * file, answers `"doubt"`: it may hold a name the scan does not list ({@link scanLevelHoldsUnlisted}). The best
+	 * answer wins.
 	 *
 	 * @param {string} pattern - The rule's path pattern, level or hook suffix left off.
 	 * @param {string[]} target - The target path's segments.
@@ -3248,260 +3128,79 @@ export class PermissionManager extends ComponentBase {
 	 * @private
 	 */
 	#patternReachesBeneath(pattern, target, scan) {
-		if (StringMethods.startsWith(pattern, "!") && !StringMethods.startsWith(pattern, "!("))
-			return runtime_negationReaches(StringMethods.slice(pattern, 1), target) ? "doubt" : false;
-		const alternatives = expandBraces(pattern);
-		let best = false;
-		for (let at = 0; at < alternatives.length; at++) {
-			const reach = this.#alternativeReachesBeneath(splitText(alternatives[at], "."), target, scan);
-			if (reach === "match") return "match";
-			if (reach === "doubt") best = "doubt";
-		}
-		return best;
-	}
-
-	/**
-	 * Whether one brace alternative of a pattern reaches beneath the target's scan, and how surely: which of the
-	 * pattern's segments can sit at the boundary the target's own segments end at, and what each can reach below it.
-	 * @param {string[]} segments - The alternative's segments.
-	 * @param {string[]} target - The target path's segments.
-	 * @param {object|null} scan - The target's scan level, or null when the members are unknown.
-	 * @returns {string|boolean} `"match"`, `"doubt"`, or false.
-	 * @private
-	 */
-	#alternativeReachesBeneath(segments, target, scan) {
-		if (scan == null) return runtime_patternReaches(ArrayMethods.join(segments, "."), target, true) ? "doubt" : false;
-		// Which pattern indices can sit where over the target's own segments, walked with a memo so a state is never
-		// answered twice: a `**` consumes one segment and stays, or stops here; a `**` beside other characters matches
-		// a run of whole segments joined by a dot — the way the compiled matcher reads it, dots included — and the
-		// run may run past the target's own end; any other segment matches the segment it sits at. A negative state is
-		// the span a `x**` segment opened: it eats whatever comes, so the pattern's segments after it match from any
-		// segment on, the way the compiled matcher reads it (#2379).
-		const seen = new Set();
-		const walk = (index, at) => {
-			// The target's own segments are spent: what the segments from `index` on reach beneath the scan answers,
-			// a span still open reading as the span it is.
-			if (at === target.length)
-				return index < 0 ? this.#scanReaches(segments, -index, scan, true) : this.#scanReaches(segments, index, scan, false);
-			const key = index * (target.length + 1) + at;
-			// A guard against re-walking a state: a `x**` span's end-here move can land on a state the segment's own
-			// run loop already visited (`a**.d.x` over `a.b.c.d` walks (d, 2) both ways), so the memo is what keeps
-			// the walk linear.
-			if (SetMethods.has(seen, key)) return false;
-			SetMethods.add(seen, key);
-			if (index < 0) {
-				// The span eats this segment: it stays open, or it ends here and the next segment matches the next.
-				return this.#betterReach(walk(index, at + 1), walk(-index, at + 1));
-			}
-			const segment = segments[index];
-			if (segment === undefined) return false;
-			if (segment === "**") return this.#betterReach(walk(index, at + 1), walk(index + 1, at + 1));
-			if (StringMethods.includes(segment, "**")) {
-				let best = false;
-				// The segment matches a run of whole segments joined by a dot, and the rest of the pattern continues
-				// after the run (#2379).
-				for (let end = at + 1; end <= target.length; end++) {
-					if (!runtime_segmentMatches(segment, ArrayMethods.join(copyList(target, at, end), "."))) continue;
-					best = this.#betterReach(best, walk(index + 1, end));
-					if (best === "match") return best;
+		const reach = compileReach(pattern);
+		const matcher = reach.matches;
+		// A scanned file's name is not always the member's name: the deny naming it up to the case of a letter or a
+		// `-` for a `_` may still name the member the file brings, so a folded matcher answers for that in doubt.
+		let folded = MapMethods.get(FOLDED_MATCHERS, pattern);
+		if (!folded) MapMethods.set(FOLDED_MATCHERS, pattern, (folded = compilePattern(foldNameText(pattern))));
+		const walk = (level, prefix) => {
+			// The deny cannot take the dot after this node's path: no path at or beneath it is one it names.
+			if (!reach.beneath(prefix)) return false;
+			// The node's members are unknown past what the scan lists: any name left may be one the deny names.
+			if (level == null) return "doubt";
+			let best = scanLevelHoldsUnlisted(level) ? "doubt" : false;
+			const pathOf = (name) => (prefix === "" ? name : `${prefix}.${name}`);
+			// A member code wrote onto the level while it waited is one the load replays, so the deny naming it
+			// reaches it certainly; the walk goes on beneath it for the members it holds in turn (#2379).
+			const known = level.known;
+			if (known != null) {
+				for (let at = 0, names = mapKeysToArray(known); at < names.length; at++) {
+					const name = names[at];
+					const path = pathOf(name);
+					if (matcher(path)) return "match";
+					const below = walk(MapMethods.get(known, name), path);
+					if (below === "match") return "match";
+					if (below === "doubt") best = "doubt";
 				}
-				// The run may also run past the target's own end: certainly, when the segment's span takes whatever
-				// comes, and in doubt when what stands after its span must still match the deeper path (#2379).
-				if (runtime_spanExtends(segment, ArrayMethods.join(copyList(target, at, target.length), "."))) {
-					if (StringMethods.endsWith(segment, "**")) return this.#betterReach(best, walk(-(index + 1), at + 1));
-					return "doubt";
-				}
-				return best;
 			}
-			return runtime_segmentMatches(segment, target[at]) ? walk(index + 1, at + 1) : false;
-		};
-		return walk(0, 0);
-	}
-
-	/**
-	 * Whether the pattern's segments from `index` on can match a path below the scan level they sit at, and how
-	 * surely: a level whose members are unknown is reached by any segment left, in doubt; a known one is walked as
-	 * {@link #patternReachesBeneath} describes, with a segment naming a file entry reaching it (its members are
-	 * unknown) and one naming a subfolder followed into. `span` says a `x**` segment before `index` is still
-	 * spanning: it has matched and eats whatever comes, so the segments from `index` on match beneath whichever
-	 * entry the span stops above, at this level or any level below it.
-	 * @param {string[]} segments - The alternative's segments.
-	 * @param {number} index - The segment the walk sits at.
-	 * @param {object|null} scan - The scan level: `unknown`, or `names`, `sole`, `joined` and `folders`.
-	 * @param {boolean} [span=false] - Whether a `x**` span is open.
-	 * @returns {string|boolean} `"match"`, `"doubt"`, or false.
-	 * @private
-	 */
-	#scanReaches(segments, index, scan, span = false) {
-		if (index >= segments.length) return span ? this.#scanReaches(REACH_ALL, 0, scan, false) : false;
-		if (scan == null) return "doubt";
-		if (scan.unknown === true) {
-			// A level whose members are unknown still holds the ones code wrote onto it while it waited (#2379): a
-			// segment naming one of them reaches, the member there to stay once the load replays the change, and the
-			// segments after it match beneath it — its own members unknown past what the change queued.
-			const known = scan.known;
-			if (known == null) return "doubt";
-			const segment = segments[index];
-			const last = index === segments.length - 1;
-			let best = false;
-			for (let at = 0, names = mapKeysToArray(known); at < names.length; at++) {
-				if (!runtime_segmentMatches(segment, names[at])) continue;
-				if (last) return "match";
-				best = "doubt";
-				const reach = this.#scanReaches(segments, index + 1, MapMethods.get(known, names[at]), false);
-				if (reach === "match") return "match";
-			}
-			// A level whose members are unknown never answers a sure no: a segment none of the written members
-			// matches may still name one of the level's own, which only the load can say (#2379).
-			return best === false ? "doubt" : best;
-		}
-		const segment = segments[index];
-		const spans = segment !== "**" && StringMethods.includes(segment, "**");
-		if (span) {
-			// The span eats this level's entries: the segments from `index` on match beneath whichever it stops above,
-			// or deeper still when it goes on into a subfolder — and a file entry eaten leaves the rest to its
-			// unknown exports.
-			let best = this.#scanReaches(segments, index, scan, false);
-			if (best === "match") return "match";
-			if ((scan.names != null && SetMethods.size(scan.names) > 0) || scan.sole != null) best = "doubt";
-			const folders = scan.folders;
-			if (folders != null) {
-				for (let at = 0, names = mapKeysToArray(folders); at < names.length; at++) {
-					const child = MapMethods.get(folders, names[at]);
-					const reach = this.#betterReach(
-						this.#scanReaches(segments, index, child, false),
-						this.#scanReaches(segments, index, child, true)
-					);
-					if (reach === "match") return "match";
-					if (reach === "doubt") best = "doubt";
+			// The scan's own names: a subfolder's record is followed into, a file's members are unknown. A subfolder's
+			// own name counts only when the folder can load as a function — a plain folder is an object node eager's
+			// walk does not check, so a hit on it counts for nothing — and even then only in doubt, the way every
+			// name the scan lists does. The sole file's own name is among the names too (it stays in the member names
+			// for member reads), so the names walk covers it.
+			const folders = level.folders;
+			if (level.names != null) {
+				for (const name of setValues(level.names)) {
+					const path = pathOf(name);
+					const folder = folders != null ? MapMethods.get(folders, name) : undefined;
+					if (folder != null) {
+						if (matcher(path) && (folder.self === true || folder.joined === true || folder.sole != null)) best = "doubt";
+						const below = walk(folder, path);
+						if (below === "match") return "match";
+						if (below === "doubt") best = "doubt";
+						continue;
+					}
+					// A file entry the deny names at its own path reaches a member the file may bring — a scanned name
+					// never answers more than doubt — and a name the matcher misses only up to case or separator
+					// counts the same way, the member's name being the file's to say.
+					if (matcher(path) || folded(foldNameText(path))) {
+						best = "doubt";
+						continue;
+					}
+					// The deny names no path at the file's own name: it may still name one of the file's exports, so
+					// the walk goes on beneath it — which the reach kills at once when the deny cannot take the dot
+					// after the file's path.
+					if (walk(null, path) === "doubt") best = "doubt";
 				}
 			}
 			return best;
-		}
-		const next = index + 1;
-		const last = index === segments.length - 1;
-		let best = false;
-		if (segment === "**") {
-			// `**` spans the levels below too: it may stop here and let the rest of the pattern match the entries, or
-			// consume them — a file entry's members are unknown, so reaching one reaches beneath it.
-			const rest = this.#scanReaches(segments, next, scan, false);
-			if (rest === "match") return "match";
-			if (rest === "doubt") best = "doubt";
-			const hasEntries =
-				(scan.names != null && SetMethods.size(scan.names) > 0) ||
-				scan.sole != null ||
-				(scan.known != null && MapMethods.size(scan.known) > 0);
-			if (last) {
-				// `**` alone covers every path the level holds beneath it: an entry exists, so some path beneath does.
-				if (hasEntries) return "match";
-			} else if (hasEntries) {
-				// The rest of the pattern matches beneath a file entry's unknown exports, when the level lists one.
-				best = "doubt";
-			}
-		} else if (spans) {
-			// A `x**` segment matches a run of whole segments joined by a dot: it names the entry the run starts at
-			// and opens its span there — the rest of the pattern matches beneath the entry, or the span goes on eating
-			// beneath it. A run it does not name outright can still start at an entry and go on into what the entry
-			// holds, which a file's unknown exports leave unsure (#2379) — reaching beneath it in doubt, never
-			// certainly.
-			const match = (childReach) => {
-				const reach = last ? "match" : childReach;
-				if (reach === "match") return "match";
-				return reach === "doubt" ? "doubt" : false;
-			};
-			if (scan.names != null) {
-				for (const name of setValues(scan.names)) {
-					if (!runtime_segmentMatches(segment, name)) {
-						if (runtime_spanExtends(segment, name)) best = "doubt";
-						continue;
-					}
-					const reach = match("doubt");
-					if (reach === "match") return "match";
-					if (reach === "doubt") best = "doubt";
-				}
-			}
-			if (scan.sole != null) {
-				if (runtime_segmentMatches(segment, scan.sole)) {
-					const reach = match("doubt");
-					if (reach === "match") return "match";
-					if (reach === "doubt") best = "doubt";
-				} else if (runtime_spanExtends(segment, scan.sole)) best = "doubt";
-			}
-			if (scan.known != null) {
-				for (let at = 0, names = mapKeysToArray(scan.known); at < names.length; at++) {
-					if (!runtime_segmentMatches(segment, names[at])) {
-						if (runtime_spanExtends(segment, names[at])) best = "doubt";
-						continue;
-					}
-					const reach = match("doubt");
-					if (reach === "match") return "match";
-					if (reach === "doubt") best = "doubt";
-				}
-			}
-		} else {
-			if (scan.names != null) {
-				for (const name of setValues(scan.names)) {
-					// A file entry the segment names: the deny covers the file's own path when the segment is the
-					// pattern's last, and only may cover one of the file's exports when it is not — unknown either way
-					// past the file's own path.
-					if (runtime_segmentMatches(segment, name)) return last ? "match" : "doubt";
-				}
-			}
-			if (scan.sole != null && runtime_segmentMatches(segment, scan.sole)) return last ? "match" : "doubt";
-			const known = scan.known;
-			if (known != null) {
-				// A member code wrote onto the node while it waited is one the load replays, so a segment naming it
-				// reaches it certainly; the segments after it match beneath it, past what the change queued (#2379).
-				for (let at = 0, names = mapKeysToArray(known); at < names.length; at++) {
-					if (!runtime_segmentMatches(segment, names[at])) continue;
-					if (last) return "match";
-					best = "doubt";
-					const reach = this.#scanReaches(segments, next, MapMethods.get(known, names[at]), false);
-					if (reach === "match") return "match";
-				}
-			}
-		}
-		const folders = scan.folders;
-		if (folders != null) {
-			for (let at = 0, names = mapKeysToArray(folders); at < names.length; at++) {
-				if (!runtime_segmentMatches(segment, names[at])) continue;
-				const child = MapMethods.get(folders, names[at]);
-				const reach = spans
-					? this.#betterReach(this.#scanReaches(segments, next, child, false), this.#scanReaches(segments, index, child, true))
-					: this.#scanReaches(segments, next, child, false);
-				if (reach === "match") return "match";
-				if (reach === "doubt") best = "doubt";
-			}
-		}
-		if (best === false && scan.joined === true) return "doubt";
-		return best;
+		};
+		return walk(scan, ArrayMethods.join(target, "."));
 	}
 
 	/**
-	 * The better of two reach answers: `"match"` over `"doubt"` over false.
-	 * @param {string|boolean} one - One answer.
-	 * @param {string|boolean} other - The other answer.
-	 * @returns {string|boolean} The better one.
-	 * @private
-	 */
-	#betterReach(one, other) {
-		if (one === "match" || other === "match") return "match";
-		if (one === "doubt" || other === "doubt") return "doubt";
-		return false;
-	}
-
-	/**
-	 * Whether an allow pattern covers every path beneath the target: one of its alternatives ends in `.**` (or is
-	 * `**`) over what comes before the target, or over the target itself — `runtime_patternCovers` answers for the
-	 * target and everything beneath it, and the read gate at the target's own path has decided that part already, so
-	 * the question here is asked of a member of the target's own the pattern cannot name.
+	 * Whether an allow pattern covers every path beneath the target: the reach's `covers` answer (see
+	 * {@link compileReach}) — its last segment ends in `**` and what stands before it matches the target's own
+	 * path, so the `**` takes everything beneath it. In doubt no: an allow that may not cover everything leaves the
+	 * write waiting, the way the read gate at the target's own path left the target itself undecided.
 	 * @param {string} pattern - The rule's path pattern, level or hook suffix left off.
 	 * @param {string[]} target - The target path's segments.
 	 * @returns {boolean} Whether the pattern covers the whole subtree beneath the target.
 	 * @private
 	 */
 	#patternCoversBeneath(pattern, target) {
-		return runtime_patternCovers(pattern, concatLists(target, ["\u0000member"]), (p) => this.#getCompiledPattern(p));
+		return compileReach(pattern).covers(ArrayMethods.join(target, "."));
 	}
 
 	/**
