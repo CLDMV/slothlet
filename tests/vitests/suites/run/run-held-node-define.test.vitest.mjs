@@ -142,3 +142,20 @@ describe.each(configs)("a node a run held from before it got a tree of its own i
 		}
 	);
 });
+
+describe.each(["eager", "lazy"].flatMap((mode) => ["full", "partial"].map((isolation) => ({ mode, isolation }))))(
+	"JSON of a node a run held from before it got a tree of its own — $mode / $isolation",
+	({ mode, isolation }) => {
+		it("shows what was written after the tree, as a plain object's does (#2284)", async () => {
+			const api = await slothlet({ base: BASE, mode, silent: true, scope: { isolation } });
+			await api.slothlet.context.run.self({}, async (view) => {
+				const node = (await view.data).obj;
+				node.a = 2;
+				await api.slothlet.api.add("extra2057", EXTRA, { id: "extra2057" });
+				node.a = 3;
+				expect(JSON.parse(JSON.stringify(node)).a).toBe(3);
+			});
+			await api.slothlet.shutdown();
+		});
+	}
+);
