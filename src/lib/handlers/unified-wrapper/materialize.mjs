@@ -78,6 +78,7 @@ const { enrollFront } = brandRecordInternals("lib/handlers/unified-wrapper/mater
 let trustedRootOwn,
 	registerLeafFile,
 	releaseLeafFileRefs,
+	dropLeafFileReferences,
 	dropLeafFileRefsSubtree,
 	hasOwn,
 	frameworkWrite,
@@ -97,6 +98,7 @@ let trustedRootOwn,
 	moduleObjectFor,
 	recordObjectCycleNode,
 	releaseModuleObjectNodes,
+	releaseFunctionRecords,
 	releaseReplacedSubtree,
 	registerModuleObject,
 	originalAccessor,
@@ -430,6 +432,11 @@ function loadApart(slothlet, load, wrapper) {
 function discardLazyTree(top) {
 	const seen = setFrom([top]);
 	top.___trackLazyLoad("discard");
+	// The function-keyed records the top holds go with the discard (its module-object ones go with the ___invalidate
+	// the caller runs): the impl's functions are keys the ESM loader keeps, and a record left under one holds the
+	// discarded generation for the instance's whole life (#1937).
+	releaseFunctionRecords(top);
+	dropLeafFileReferences(top);
 	const walk = (wrapper) => {
 		for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
@@ -440,6 +447,11 @@ function discardLazyTree(top) {
 			if (child === null || SetMethods.has(seen, child)) continue;
 			SetMethods.add(seen, child);
 			child.___trackLazyLoad("discard");
+			// The records of every node below go with the discard, the same as the top's (#1937): the walk a reload's
+			// release runs for an eager tree (releaseReplacedSubtree) lets go of each node's, and so does this one.
+			releaseModuleObjectNodes(child);
+			releaseFunctionRecords(child);
+			dropLeafFileReferences(child);
 			walk(child);
 		}
 	};
@@ -855,7 +867,9 @@ function replayWrites(node, ops) {
  * keyed by the module's own object (#1041) and the file index's references (#1236), its write journal and its refused
  * changes — so the fresh build's bookkeeping is clean; what differs is the wrapper: alive, forwarding, never loading.
  * A node below takes the re-point alone: its journal is what a reload keeps the writes it carried from (#707), and
- * the replaced tree's release (#1041) lets go of its records once nothing holds them. The mark (`repointed`) is what
+ * the re-point itself lets go of its records (#1041) and its file index's references — the replaced generation would
+ * otherwise stay reachable through records keyed by module objects the ESM loader keeps, and its entries would keep
+ * weighing every query at its file until a GC cleared their weak references (#1937). The mark (`repointed`) is what
  * the tree-copy checks read, not the negative epoch alone: a run's first tree copy is epoch -1 as well, and nothing of
  * a run's own tree answers for a re-pointed node.
  * A frozen or sealed node keeps the object it was (eager mode's reload leaves it as it was), so it is not re-pointed and
@@ -882,8 +896,14 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 		top.____slothletInternal.repointAfterLoad = repointWhenLoaded(top, topValue);
 		return true;
 	}
+	// The records and index references go at the re-point, not at a GC: the module objects the ESM loader keeps
+	// would hold every generation a reload replaced (#1937), and the entries would weigh every query at the file.
+	// A re-pointed node is not a removed one (#726): its references are duplicates of the live node's at its path,
+	// so they go unconditionally here — the permission-gated release stays on the removed-node paths, where
+	// ___invalidate runs it.
 	releaseModuleObjectNodes(top);
-	releaseLeafFileRefs(top);
+	releaseFunctionRecords(top);
+	dropLeafFileReferences(top, true);
 	// The count first: a re-pointed node never loads again, and the tracker takes nothing of one once it is marked (#1302).
 	top.___trackLazyLoad("discard");
 	top.____slothletInternal.pendingChanges = null;
@@ -920,6 +940,12 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 			child.____slothletInternal.epoch = -1;
 			child.____slothletInternal.repointed = true;
 			child.____slothletInternal.repointedAt = child.____slothlet._liveEpoch ?? 0;
+			// The re-pointed child's records and index references go here, the same as the top's (#1937): the records
+			// are keyed by module objects the ESM loader keeps for the process, and each reload's generation would
+			// otherwise stay reachable through them, the whole subtree below included.
+			releaseModuleObjectNodes(child);
+			releaseFunctionRecords(child);
+			dropLeafFileReferences(child, true);
 			walk(child);
 		}
 	};
@@ -964,6 +990,7 @@ export function MaterializeLayer(Base) {
 					moduleObjectFor = methods.module.objectFor;
 					recordObjectCycleNode = methods.module.recordCycleNode;
 					releaseModuleObjectNodes = methods.module.releaseModuleObjectNodes;
+					releaseFunctionRecords = methods.module.releaseFunctionRecords;
 					releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
 					registerModuleObject = methods.module.registerModuleObject;
 					originalAccessor = methods.nodes.originalAccessor;
@@ -986,6 +1013,7 @@ export function MaterializeLayer(Base) {
 					isThenableModuleValue = methods.is.thenableModuleValue;
 					registerLeafFile = methods.uw.registerLeafFile;
 					releaseLeafFileRefs = methods.uw.releaseLeafFileRefs;
+					dropLeafFileReferences = methods.uw.dropLeafFileReferences;
 					dropLeafFileRefsSubtree = methods.module.dropLeafFileRefsSubtree;
 					resolveWrapper = methods.uw.resolveWrapper;
 					setFromNames = methods.uw.setFromNames;
