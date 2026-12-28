@@ -391,8 +391,6 @@ let reservedKeysOwn,
 	selfHasInstance,
 	FUNCTION_HAS_INSTANCE,
 	ADOPTED_ACCESSORS,
-	isModuleAdoptedAccessor,
-	moduleWriteDecision,
 	dropAdoptedRecord,
 	replacedAccessor,
 	isModuleStandIn,
@@ -1089,76 +1087,6 @@ function holdOnRunTree(wrapper, prop) {
 		else if (internal.runFixedKeys !== undefined) SetMethods.delete(internal.runFixedKeys, prop);
 	}
 	markRunTreeHeld(wrapper, prop);
-}
-
-/**
- * Whether plain JS refuses a write to a member of a node of a run's own tree. What decides, in order: what a run opened
- * in this one holds at the member itself (its record, see `runWrite` in run), what the run wrote or defined on the node,
- * and the value the node fronts. A plain object's members are kept on the node's own store, whose `writable` is no
- * measure (see {@link reportsWritable}). An array answers for itself.
- * @param {UnifiedWrapper} wrapper - The node written to.
- * @param {object} target - The proxy target.
- * @param {string|symbol} prop - The member's key.
- * @param {PropertyDescriptor|null|undefined} recorded - What the inner run holds there; undefined for none.
- * @returns {boolean} True when the write is refused.
- * @private
- */
-function runTreeWriteRefused(wrapper, target, prop, recorded) {
-	const internal = wrapper.____slothletInternal;
-	const impl = internal.impl;
-	if (Arrays.isArray(impl) && !isCompositionLayer(impl)) return false;
-	const own = Reflect.getOwnPropertyDescriptor(wrapper, prop);
-	const onNode = own !== undefined && "value" in own ? { __proto__: null, ...own, writable: reportsWritable(wrapper, prop) } : own;
-	if (frontsOwnMembers(internal, impl)) {
-		const written = runTreeHides(wrapper, prop) ? null : runTreeHolds(wrapper, prop) ? onNode : undefined;
-		return refusesMemberWrite(impl, prop, recorded !== undefined ? recorded : written);
-	}
-	const chain = impl !== null && typeof impl === "object" ? impl : null;
-	return refusesMemberWrite(chain, prop, recorded !== undefined ? recorded : (onNode ?? null), Reflect.isExtensible(target));
-}
-
-/**
- * Whether a node of a run's own tree fronts members that its value answers for: a composed mount, a function, a class
- * instance, or an object the run took over.
- * @param {object} internal - The node's internal state.
- * @param {*} impl - What the node fronts.
- * @returns {boolean} True when the value is asked.
- * @private
- */
-function frontsOwnMembers(internal, impl) {
-	return isCompositionLayer(impl) || internal.deferChildAdopt || typeof impl === "function" || isClassInstance(impl);
-}
-
-/**
- * Whether plain JS refuses to delete or redefine a member of the value a node of a run's own tree fronts, because the
- * value holds it non-configurable. The value is asked, not a composition layer over it, which reports every member it
- * forwards as configurable. Only descriptors are read, and a module's own Proxy is asked nothing.
- * @param {UnifiedWrapper} wrapper - The node.
- * @param {string|symbol} prop - The member's key.
- * @param {PropertyDescriptor} [descriptor] - The definition asked for; left out for a deletion.
- * @returns {boolean} True when the change is refused.
- * @private
- */
-function runTreeFixedRefused(wrapper, prop, descriptor) {
-	const value = fixedValueOf(wrapper, prop);
-	return value !== null && (descriptor === undefined || !canDefine(value, prop, descriptor));
-}
-
-/**
- * The value holding a member of a node of a run's own tree non-configurable, or null when none does (see
- * {@link runTreeFixedRefused}). A plain object keeps such a member itself when its others move to the node.
- * @param {UnifiedWrapper} wrapper - The node.
- * @param {string|symbol} prop - The member's key.
- * @returns {object|Function|null} The value.
- * @private
- */
-function fixedValueOf(wrapper, prop) {
-	let value = wrapper.____slothletInternal.impl;
-	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
-	if (isCompositionLayer(value)) {
-		if (!util.types.isProxy(layerUnderlying(value)) && hasOwn(layerUnderlying(value), prop)) value = layerUnderlying(value);
-	} else if (Arrays.isArray(value) || util.types.isProxy(value)) return null;
-	return Reflect.getOwnPropertyDescriptor(value, prop)?.configurable === false ? value : null;
 }
 
 /**
@@ -2065,8 +1993,6 @@ export function TrapsLayer(Base) {
 					isModuleStandIn = methods.is.moduleStandIn;
 					moduleProxyRoute = methods.is.moduleProxyRoute;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
-					isModuleAdoptedAccessor = methods.nodes.isModuleAdoptedAccessor;
-					moduleWriteDecision = methods.nodes.moduleWriteDecision;
 					dropAdoptedRecord = methods.nodes.dropAdoptedRecord;
 					replacedAccessor = methods.nodes.replacedAccessor;
 					realClass = registered;
@@ -5214,25 +5140,6 @@ export function TrapsLayer(Base) {
 						return true;
 					}
 					if (!SetMethods.has(internalKeys, prop)) {
-						// A full-isolation run's `self` writing a node of the tree the run reads but does not own yet (see
-						// runWrite): the run's own record decides what takes the write first (#1493). A member it holds as
-						// its data — one the run redefined over the node's accessor, or wrote, or removed — keeps the write
-						// in the run, and the node's own accessor answers nothing for it (#1601); one it defined read-only,
-						// or as an accessor with no setter, refuses; and the node decides for a member the record has
-						// nothing for (one it reports read-only refuses as it would here, #1493). A member the record holds
-						// as an accessor runs its setter here, as the node's own answers it (#1601).
-						const pendingRunWrite = runShared.RUN_WRITE;
-						const runSink = takeRunWrite(wrapper, prop);
-						if (runSink !== null) {
-							const recordWritable = pendingRunWrite.recordWritable;
-							if (recordWritable === false) return false;
-							if (recordWritable === true && pendingRunWrite.recordData === true) {
-								const runModuleObject = moduleObjectOf(wrapper, prop);
-								if (runModuleObject !== null && !hasOwn(runModuleObject, prop) && !Reflect.isExtensible(runModuleObject)) return false;
-								return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
-							}
-							if (recordWritable !== true && !reportsWritable(wrapper, prop)) return false;
-						}
 						// An accessor the node holds answers a write as it would on an object: its setter runs, and an
 						// accessor with no setter refuses the write (#585 review). The node's accessors are the module's
 						// (adopted, or merged in from an addapi file or a collision) or a live forward to the impl, and
@@ -5254,31 +5161,14 @@ export function TrapsLayer(Base) {
 							ownAccessor !== undefined &&
 							!("value" in ownAccessor) &&
 							(WeakSetMethods.has(INSTANCE_FORWARDERS, ownAccessor.get) || WeakSetMethods.has(LIVE_FORWARDERS, ownAccessor.get));
-						// A write a run keeps for a member the build adopted from the module's object is decided by the run (it
-						// took the accessor as of its start), so the node's trap does not ask the module's object again.
+						const forwardRunSink = isFrameworkForward ? takeRunWrite(wrapper, prop) : null;
 						// A run opened in this one that deleted the member, or made it data, writes its own: no setter runs.
-						const recordedAsData = runTreeNode && recorded !== undefined && (recorded === null || "value" in recorded);
-						const forwardRunSink =
-							isFrameworkForward ||
-							(ownAccessor !== undefined && !("value" in ownAccessor) && isModuleAdoptedAccessor(wrapper, prop, ownAccessor))
-								? runSink
-								: null;
+						const recordedAsData = recorded !== undefined && (recorded === null || "value" in recorded);
 						if (ownAccessor && !("value" in ownAccessor) && !forwardsToShared && forwardRunSink === null && !recordedAsData) {
-							// An accessor the build took from the module's own object is decided by it while it holds it: one
-							// the module deleted, or replaced with another, no longer decides the write, as on the object the
-							// accessor was taken from (#1823). An accessor defined at runtime, on the node or kept by a
-							// reload, is the node's own and decides as it did — and so does a forward the node keeps to a
-							// live value. An accessor a collision merged in is asked of the object it came from.
-							const decision = runTreeNode ? null : moduleWriteDecision(wrapper, prop, ownAccessor);
-							if (decision === null || decision.data !== true) {
-								const replaced = decision !== null && decision.replaced;
-								const set = replaced ? decision.set : ownAccessor.set;
-								if (typeof set !== "function") return false;
-								landed();
-								if (replaced) wrapper.___runAccessor(set, wrapper.____slothletInternal.proxy ?? wrapper, [value]);
-								else FunctionMethods.call(set, wrapper.____slothletInternal.proxy ?? wrapper, value);
-								return true;
-							}
+							if (!ownAccessor.set) return false;
+							landed();
+							FunctionMethods.call(ownAccessor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
+							return true;
 						}
 						// A member the node describes as fixed because its value holds it so stays that value's accessor.
 						const treeHeld = runTreeNode && !recordedAsData && prop !== "prototype" ? fixedValueOf(wrapper, prop) : null;
@@ -5291,7 +5181,11 @@ export function TrapsLayer(Base) {
 								return true;
 							}
 						}
-
+						// A full-isolation run's `self` writing a node of the tree the run reads but does not own yet (see
+						// runWrite): every check above has passed, so the write is stored as the node would store it, in
+						// the run's own record instead of on the node. A member the node reports read-only, or a new key the
+						// module's object cannot take, refuses it as it would here.
+						const runSink = forwardRunSink ?? takeRunWrite(wrapper, prop);
 						if (runSink !== null) {
 							if (
 								!runTreeNode &&
@@ -5453,12 +5347,6 @@ export function TrapsLayer(Base) {
 						)
 							return false;
 
-						// A writable member written the value it holds keeps what stands there, as at the root: nothing is stored and no
-						// reload has a write to keep (#2536). The module's own object has taken the write above.
-						const before = ownWrite || runTreeNode || queuedDelete ? undefined : heldMemberDescriptor(wrapper, prop);
-						if (before !== undefined && reportsWritable(wrapper, prop) && memberUnchanged(before, { __proto__: null, value }, true))
-							return true;
-
 						// A member the node already holds is replaced where it stands (the definition below), so it keeps its
 						// place among the node's keys, as an assignment to an object's member does (#746).
 						// Wrap-on-set: give an assigned function OR object the SAME context-preserving wrapper
@@ -5558,6 +5446,7 @@ export function TrapsLayer(Base) {
 					}
 					return { __proto__: null, ...member, value: shellValue(wrapper, prop), writable: member.writable !== false, configurable };
 				};
+
 				// A class's own `prototype` is read-only and not configurable, and a definition of a node that would make it
 				// configurable or enumerable, an accessor, writable or another value is refused, as a class refuses it (#1652).
 				const refusesClassPrototype = (prop, descriptor) => {
@@ -6487,28 +6376,11 @@ export function TrapsLayer(Base) {
 							// A node of a run's tree defines on its own copy of the array it fronts, and holds what it defines over the
 							// live value it fronts (see runTreeHolds).
 							if (inRunTree(wrapper)) {
-								if (!MapMethods.has(FRAMEWORK_WRITES, wrapper)) {
-									if (runTreeFixedRefused(wrapper, prop, raw)) return false;
-									// An accessor the value holds fixed takes only a definition that changes nothing: described, so the shell
-									// holds it as the engine asks, it stays the value's.
-									const fixed = Reflect.isExtensible(target) && !("get" in raw) && !("set" in raw) ? fixedValueOf(wrapper, prop) : null;
-									if (fixed !== null && !("value" in Reflect.getOwnPropertyDescriptor(fixed, prop))) {
-										getOwnPropertyDescriptorTrap(target, prop, false);
-										return true;
-									}
-								}
+								if (!MapMethods.has(FRAMEWORK_WRITES, wrapper) && runTreeFixedRefused(wrapper, prop, raw)) return false;
 								// Completed while the member is as it was, a definition the framework carries into the tree as well. A closed
 								// node and an array take the definition as it was given (a value in it is a write there).
-								if (Reflect.isExtensible(target) && !Arrays.isArray(target)) {
+								if (Reflect.isExtensible(target) && !Arrays.isArray(target))
 									descriptor = completeDefinition(descriptor, memberNow(target, prop));
-									// A value the completion took from the member is held as the node a read of the member makes: a member
-									// not read yet holds the value itself, which the tree shares with the instance.
-									if (!("value" in raw) && "value" in descriptor) {
-										const current = { __proto__: null, value: descriptor.value, writable: true, configurable: true };
-										const node = definedValueNode(wrapper, target, prop, current, false);
-										if (node !== null) descriptor = { __proto__: null, ...descriptor, value: node };
-									}
-								}
 								ownRunTreeArray(wrapper);
 								holdOnRunTree(wrapper, prop);
 							}

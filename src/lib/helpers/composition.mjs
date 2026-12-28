@@ -361,32 +361,6 @@ function hasOwnClass(value) {
 }
 
 /**
- * Whether a member held as `current` takes the definition `given`, as an ordinary object holding it does: a
- * configurable one takes any, a fixed one only what leaves it as it is or makes a writable one read-only.
- * @param {PropertyDescriptor} current - The descriptor the member holds.
- * @param {PropertyDescriptor} given - The definition.
- * @returns {boolean} Whether it takes it.
- * @internal
- *
- * @example
- * takesDefinition({ value: 1, writable: false, enumerable: true, configurable: false }, { value: 2 }); // false
- */
-export function takesDefinition(current, given) {
-	if (current.configurable) return true;
-	if (given.configurable === true) return false;
-	if ("enumerable" in given && given.enumerable !== current.enumerable) return false;
-	const isAccessor = "get" in given || "set" in given;
-	const isData = "value" in given || "writable" in given;
-	if (!isAccessor && !isData) return true;
-	if (isAccessor !== !("value" in current)) return false;
-	if (isAccessor) {
-		return (!("get" in given) || given.get === current.get) && (!("set" in given) || given.set === current.set);
-	}
-	if (current.writable) return true;
-	return given.writable !== true && (!("value" in given) || Objects.is(given.value, current.value));
-}
-
-/**
  * The member a layer holds once `descriptor` is defined over `current` (what it held before, if
  * anything), in the form `Object.defineProperty` gives an object's property: an accessor descriptor
  * gives an accessor and a data descriptor a data member, each keeping what `descriptor` leaves out from
@@ -423,6 +397,32 @@ function layerMember(current, descriptor) {
 		enumerable,
 		configurable: true
 	};
+}
+
+/**
+ * Whether a member held as `current` takes the definition `given`, as an ordinary object holding it does: a
+ * configurable one takes any, a fixed one only what leaves it as it is or makes a writable one read-only.
+ * @param {PropertyDescriptor} current - The descriptor the member holds.
+ * @param {PropertyDescriptor} given - The definition.
+ * @returns {boolean} Whether it takes it.
+ * @internal
+ *
+ * @example
+ * takesDefinition({ value: 1, writable: false, enumerable: true, configurable: false }, { value: 2 }); // false
+ */
+export function takesDefinition(current, given) {
+	if (current.configurable) return true;
+	if (given.configurable === true) return false;
+	if ("enumerable" in given && given.enumerable !== current.enumerable) return false;
+	const isAccessor = "get" in given || "set" in given;
+	const isData = "value" in given || "writable" in given;
+	if (!isAccessor && !isData) return true;
+	if (isAccessor !== !("value" in current)) return false;
+	if (isAccessor) {
+		return (!("get" in given) || given.get === current.get) && (!("set" in given) || given.set === current.set);
+	}
+	if (current.writable) return true;
+	return given.writable !== true && (!("value" in given) || Objects.is(given.value, current.value));
 }
 
 /**
@@ -650,10 +650,7 @@ function layerOver(underlying, members = [], hidden = []) {
 			if (MapMethods.has(added, key) && ArrayMethods.includes(shellFixedKeys, key)) {
 				return { __proto__: null, value: MapMethods.get(added, key).value, writable: true, enumerable: false, configurable: false };
 			}
-			if (MapMethods.has(added, key)) {
-				const m = MapMethods.get(added, key);
-				return { ...m };
-			}
+			if (MapMethods.has(added, key)) return { ...MapMethods.get(added, key) };
 			if (!forwards(key)) return undefined;
 			const descriptor = Reflect.getOwnPropertyDescriptor(underlying, key);
 			if (!descriptor) return undefined;
@@ -661,11 +658,7 @@ function layerOver(underlying, members = [], hidden = []) {
 			// reports the value's member in that same form. Every other member is
 			// reported configurable, as the shell, which does not hold it, requires.
 			if (ArrayMethods.includes(shellFixedKeys, key)) return { __proto__: null, ...descriptor, configurable: false, writable: true };
-			return {
-				__proto__: null,
-				...descriptor,
-				configurable: true
-			};
+			return { __proto__: null, ...descriptor, configurable: true };
 		},
 		ownKeys: () =>
 			setToArray(
