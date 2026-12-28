@@ -126,6 +126,7 @@ let trustedRootOwn,
 	runTreeHides,
 	heldMemberDescriptor,
 	memberUnchanged,
+	circular,
 	noteRuntimeChange,
 	unnoteRuntimeChange,
 	checkpointNodeBuiltins,
@@ -946,6 +947,35 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 }
 
 /**
+ * Whether anything reachable from a node is a getter, or a Proxy that could answer as one. It looks at each object once
+ * and at property descriptors only, so no code of a module runs.
+ * @param {object} root - The node's wrapper.
+ * @returns {boolean} Whether there is one.
+ * @private
+ */
+function holdsGetter(root) {
+	const seen = new Set();
+	const pending = [root];
+	while (pending.length !== 0) {
+		const at = ArrayMethods.pop(pending);
+		if (at === null || typeof at !== "object" || SetMethods.has(seen, at)) continue;
+		SetMethods.add(seen, at);
+		// A node stands for the module's object where it has one. A namespace has none: its members are what it holds.
+		const node = resolveWrapper(at);
+		const held = node ? node.____slothletInternal.moduleObject : at;
+		if (!held) listPush(pending, node.____slothletInternal.impl);
+		else if (util.types.isProxy(held)) return true;
+		for (let index = 0, object = held || node, keys = Objects.keys(object); index < keys.length; index++) {
+			if (!held && SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, keys[index])) continue;
+			const described = Objects.getOwnPropertyDescriptor(object, keys[index]);
+			if (described.get !== undefined) return true;
+			listPush(pending, described.value);
+		}
+	}
+	return false;
+}
+
+/**
  * Build this layer of the wrapper class over `Base`, once (see `unified-wrapper.mjs`).
  * @param {Function} Base - The class below this layer.
  * @returns {Function} The layer's class.
@@ -1008,6 +1038,7 @@ export function MaterializeLayer(Base) {
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					wrapperDebugEnabled = methods.wrapper.debugEnabled;
 					registerProxy = methods.values.registerProxy;
+					circular = methods.values.circular;
 					captureFile = methods.run.captureFile;
 					runTreeHides = methods.run.treeHides;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
@@ -1290,7 +1321,7 @@ export function MaterializeLayer(Base) {
 							beside[index],
 							unloaded
 								? child.____slothletInternal.proxy
-								: UnifiedWrapper._extractFullImpl(child, null, concatLists(above, [wrapper]), members)
+								: UnifiedWrapper._extractFullImpl(child, null, concatLists(above, [wrapper]), members, building)
 						);
 					}
 					return layer;
@@ -1302,8 +1333,16 @@ export function MaterializeLayer(Base) {
 
 				// A wrapper already on the walk is a member referring back to it: the object being rebuilt for it (#1951).
 				building ??= new Map();
+				const extractFullImpl_ring = (building.ring ??= { root: wrapper, getter: undefined, built: null });
 				const extractFullImpl_onWalk = MapMethods.get(building, wrapper);
-				if (extractFullImpl_onWalk !== undefined) return extractFullImpl_onWalk;
+				if (extractFullImpl_onWalk !== undefined) {
+					// A getter in a ring runs once on every way round it. So a serialized ring with a getter anywhere in what it
+					// reaches is not rebuilt: it throws the circular TypeError JSON has for it, before any getter runs.
+					if (readMember && (extractFullImpl_ring.getter ??= holdsGetter(extractFullImpl_ring.root))) circular();
+					// From here on the objects of the ring are rebuilt once each, so what is written has the ring's own shape.
+					if (readMember) extractFullImpl_ring.built ??= new Map();
+					return extractFullImpl_onWalk;
+				}
 
 				// Arrays are never depleted (their indices aren't adopted as children), so the impl is the
 				// faithful array. It is copied with its own members and their descriptors, as an array export is
@@ -1363,6 +1402,9 @@ export function MaterializeLayer(Base) {
 				// read through the node, so the module's getter runs as the node runs it (on the node, as the module, behind
 				// the node's checks), where reading it off the emptied impl ran it on an object missing every adopted member.
 				if (readMember) {
+					const object = wrapper.____slothletInternal.moduleObject;
+					const built = object && extractFullImpl_ring.built ? MapMethods.get(extractFullImpl_ring.built, object) : undefined;
+					if (built !== undefined) return built;
 					const serialized = {};
 					MapMethods.set(building, wrapper, serialized);
 					// An own `__proto__` key is data like any other (#1441): assigning it would set the result's prototype
@@ -1406,6 +1448,7 @@ export function MaterializeLayer(Base) {
 					}
 					// The entry is the walk's own: a member met again past this wrapper's subtree is no cycle.
 					MapMethods.delete(building, wrapper);
+					if (object && extractFullImpl_ring.built) MapMethods.set(extractFullImpl_ring.built, object, serialized);
 					return serialized;
 				}
 
