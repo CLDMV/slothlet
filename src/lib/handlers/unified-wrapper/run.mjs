@@ -79,6 +79,7 @@ import {
 	mapKeys,
 	setValues,
 	mapEntriesToArray,
+	mapValues,
 	listUnshift,
 	String,
 	StringMethods,
@@ -9126,7 +9127,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (!("value" in entry.descriptor)) {
 					return typeof entry.descriptor.get === "function" ? Reflect.apply(entry.descriptor.get, receiver, []) : undefined;
 				}
-				return layer.descriptor.value;
+				return entry.descriptor.value;
 			}
 			const held = content();
 			const described = known ?? Reflect.getOwnPropertyDescriptor(held, prop);

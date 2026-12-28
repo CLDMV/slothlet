@@ -136,7 +136,6 @@ import { internals as sharedValuesInternals } from "#handlers/shared-values";
 const { recordSharedExports } = sharedValuesInternals("lib/handlers/unified-wrapper/values");
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
-import { identityCeilings } from "#handlers/trusted-root";
 import { codeLabel, dataName, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
@@ -4534,7 +4533,6 @@ function defineProxyInspect(wrapper, target) {
 }
 
 /** How many objects met again a snapshot walk that has met a ring finishes before it leaves the next for later. */
-const RING_BUDGET = 1000;
 
 /**
  * What a member past the cut answers where finishing it would run a module's code for whoever reads it.
@@ -4545,165 +4543,6 @@ const RING_BUDGET = 1000;
 const circular = () => {
 	throw new TypeError("Converting circular structure to JSON");
 };
-
-/**
- * One question asked of every reader of a walk: whether any of them is refused.
- * @param {Array<object|null>} told - The readers.
- * @returns {function(function((object|null)): boolean): boolean} Asks them.
- * @private
- */
-const refusedAny = (told) => (refuses) => ArrayMethods.some(told, refuses);
-
-/**
- * Count one more object member against the cut. Only a node's snapshot is cut, and only an object met again by another
- * path counts, never a first visit: a long list whose rows point back to it is finished whole. What a module's own
- * `toJSON` gives is walked in full.
- * @param {{snapshot: boolean, ringed: boolean, past: number, free: (boolean|undefined), walked: Set<object>,
- *   building: Map<object, object>}} walk - The walk.
- * @param {object} value - The member's value.
- * @returns {boolean} Whether the member is left for later: the walk has met a ring, has walked the object before and is
- *   past its budget.
- * @private
- */
-function pastRing(walk, value) {
-	if (!walk.snapshot || !walk.ringed || walk.free || !SetMethods.has(walk.walked, value) || MapMethods.has(walk.building, value))
-		return false;
-	return ++walk.past > RING_BUDGET;
-}
-
-/**
- * Put a member on a copy as an accessor that finishes it when it is read, and is a plain member from then on.
- * @param {object} out - The copy.
- * @param {PropertyKey} key - The member.
- * @param {function(): *} finish - Gives the member's value.
- * @returns {void}
- * @private
- */
-function deferMember(out, key, finish) {
-	const plain = (given) => ({ __proto__: null, value: given, writable: true, enumerable: true, configurable: true });
-	let held = null;
-	Objects.defineProperty(out, key, {
-		__proto__: null,
-		get() {
-			if (held !== null) return held.value;
-			held = { value: finish() };
-			Reflect.defineProperty(out, key, plain(held.value));
-			return held.value;
-		},
-		set(given) {
-			Objects.defineProperty(this, key, plain(given));
-		},
-		enumerable: true,
-		configurable: true
-	});
-}
-
-/**
- * The readers of members left for later: they also say which paths held data when the walk was made, so a deny naming
- * one of those objects still covers it after the module is gone.
- * @param {object} wrapper - The node being serialized.
- * @param {{told: Array<object|null>, path: string}} walk - The walk, of a node's snapshot.
- * @returns {Array<object|null>} The readers.
- * @private
- */
-function laterReaders(wrapper, { told, path }) {
-	const segments = splitText(path, ".");
-	const data = new Set();
-	for (let length = 1; length <= segments.length; length++) {
-		const at = ArrayMethods.join(copyList(segments, 0, length), ".");
-		if (isDataMemberAt(wrapper.____slothlet, at, wrapper)) SetMethods.add(data, at);
-	}
-	return mapList(told, (reader) => {
-		if (reader === null) return null;
-		const heldData = (at) => SetMethods.has(data, at) || StringMethods.startsWith(at, `${path}.`) || reader.heldData?.(at) === true;
-		return { ...reader, heldData };
-	});
-}
-
-/**
- * The function an object serializes itself with, or true when finding that out would run a module's code.
- * @param {object} value - The object.
- * @returns {Function|boolean} The function, true, or false when it has none.
- * @private
- */
-function serializerOf(value) {
-	for (let on = value; on !== null; on = Objects.getPrototypeOf(on)) {
-		if (util.types.isProxy(on)) return true;
-		const described = Objects.getOwnPropertyDescriptor(on, "toJSON");
-		if (described !== undefined) return "value" in described ? typeof described.value === "function" && described.value : true;
-	}
-	return false;
-}
-
-/**
- * One look at each object of the data, running none of its code.
- * @param {object} data - The data.
- * @param {boolean} snapshot - Whether it is a node's snapshot, whose arrays are read through the node.
- * @returns {{names: Set<string>|null, asks: boolean, decided: boolean}} The names of its keys (null when some can't be
- *   known), whether reading it runs a module's code, and whether the walk has to decide it whatever the rules say.
- * @private
- */
-function lookOver(data, snapshot) {
-	const names = new Set();
-	const found = { names, asks: false, decided: false };
-	const seen = new Set();
-	const pending = [data];
-	while (pending.length !== 0) {
-		const at = ArrayMethods.pop(pending);
-		if (SetMethods.has(seen, at)) continue;
-		SetMethods.add(seen, at);
-		const serializer = at === data && !util.types.isProxy(at) ? false : serializerOf(at);
-		if (serializer !== false) {
-			if (serializer === true) found.asks = true;
-			found.names = null;
-			continue;
-		}
-		if (snapshot && Arrays.isArray(at)) {
-			found.decided = true;
-			continue;
-		}
-		for (let index = 0, keys = Objects.keys(at); index < keys.length; index++) {
-			const key = keys[index];
-			const parts = StringMethods.includes(key, ".") ? splitText(key, ".") : [key];
-			for (let part = 0; part < parts.length; part++) SetMethods.add(names, parts[part]);
-			if (StringMethods.charCodeAt(parts[parts.length - 1], 0) === 95) found.decided = true;
-			const { value, get } = Objects.getOwnPropertyDescriptor(at, key);
-			if (get !== undefined) {
-				found.asks = true;
-				found.names = null;
-			} else if (value !== null && typeof value === "object" && !isTerminalData(value) && resolveWrapper(value) === null)
-				listPush(pending, value);
-		}
-	}
-	return found;
-}
-
-/**
- * Whether no rule can refuse one of the walk's readers anything beneath the path, whatever the data leads back to. It
- * also tells the walk whether it may leave members for later.
- * @param {object} wrapper - The node being serialized.
- * @param {object} data - What is about to be walked.
- * @param {object} walk - The walk (see {@link ___redactWalk}).
- * @returns {boolean} Whether the data can be handed over as it is.
- * @private
- */
-function nothingRefusedBeneath(wrapper, data, walk) {
-	const pm = wrapper.____slothlet.handlers.permissionManager;
-	const { names, asks, decided } = lookOver(data, walk.snapshot);
-	if (asks) walk.asks = true;
-	const reached = (reader) =>
-		reader !== null &&
-		(reader.unresolved === true ||
-			ArrayMethods.some(concatLists([reader.currentWrapper], identityCeilings(reader)), (caller) =>
-				pm.readMayRefuseBeneath(String(caller.____slothletInternal.apiPath ?? ""), walk.path, names)
-			));
-	if (walk.refused(reached)) return false;
-	if (asks) walk.free = true;
-	if (names === null || decided) return false;
-	// A deny on an object above covers what it holds, and a removed caller is refused everything.
-	const probe = `${walk.path}.${ANY_MEMBER_SEGMENT}`;
-	return !walk.refused((reader) => !readGateDecision(wrapper, probe, reader, walk.kept).allowed);
-}
 
 /** Whether {@link ValuesLayer} has built its class: it builds one, for the wrapper's chain. @type {boolean} */
 let built = false;
@@ -4762,7 +4601,6 @@ export function ValuesLayer(Base) {
 					NODE_VALUE_OFS,
 					frontedDataMember,
 					dataReadOptions,
-					nothingRefusedBeneath,
 					circular,
 					answerNode,
 					ownObjectSite,
