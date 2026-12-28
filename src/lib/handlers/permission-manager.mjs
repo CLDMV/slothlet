@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T01:56:50-08:00 (1798451810)
+ *	@Last modified time: 2026-12-28T05:52:47-08:00 (1798465967)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3050,11 +3050,15 @@ export class PermissionManager extends ComponentBase {
 		}
 		// Another module's node: whether a private member of its module sits beneath is the file's to answer, so the
 		// takeover waits for the load — eager refuses the takeover that reaches one, and answers as eager does after.
-		if (
-			takesOverNode &&
-			!this.mayReachPrivate(callerPath, targetPath, callerFilePath, options?.holderFilePath ?? null, options?.holderFolder ?? null)
-		)
-			return "await";
+		if (takesOverNode) {
+			// The caller's own leaf may not be recorded either: a module that has not loaded again since a reload records
+			// its leaves once it has, so code it handed out before is its nearest recorded ancestor's until then.
+			const ownership = this.slothlet.handlers?.ownership;
+			const callerOwner = ownership ? this.#registeredOwner(ownership, callerPath) : null;
+			const holderFile = options?.holderFilePath ?? null;
+			const holderFolder = options?.holderFolder ?? null;
+			if (!this.mayReachPrivate(callerPath, targetPath, callerFilePath, holderFile, holderFolder, callerOwner)) return "await";
+		}
 		return null;
 	}
 
@@ -3947,12 +3951,14 @@ export class PermissionManager extends ComponentBase {
 	 *   whether its tree lists any file, and whether every file it lists sits in the caller's own folder. Under the
 	 *   folder scope a folder node is judged by the folder itself, not its parent, so a takeover of it waits for the
 	 *   load when a file of another folder sits beneath.
+	 * @param {string|null} [callerOwner] - The caller's module, for a question asked before the caller's own leaf is
+	 *   recorded; the leaf's recorded owner when left out.
 	 * @returns {boolean} True when privacy would refuse none of them.
 	 * @public
 	 * @example
 	 * pm.mayReachPrivate("creator.read", "owned.Box.prototype", "/m/creator.mjs", "/m/owned.mjs"); // false
 	 */
-	mayReachPrivate(callerPath, holderPath, callerFilePath, holderFilePath, holderFolder = null) {
+	mayReachPrivate(callerPath, holderPath, callerFilePath, holderFilePath, holderFolder = null, callerOwner = undefined) {
 		if (!this.#enabled || callerPath === null) return true;
 		if (holderPath === "slothlet" || StringMethods.startsWith(holderPath, "slothlet.")) return true;
 		if (this.#privateScope === "folder") {
@@ -3967,7 +3973,7 @@ export class PermissionManager extends ComponentBase {
 			// No same-file shortcut: one file composed by two modules holds two modules' members, so the owners decide.
 			return Boolean(callerFilePath && holderFilePath && runtime_sameModuleDir(callerFilePath, holderFilePath));
 		}
-		return this.#privateHolderOwner(callerPath, `${holderPath}._`) !== null;
+		return this.#privateHolderOwner(callerPath, `${holderPath}._`, callerOwner) !== null;
 	}
 
 	/**
@@ -4604,12 +4610,12 @@ export class PermissionManager extends ComponentBase {
 	 *
 	 * @param {string|null} callerPath - The creating leaf's api path; null for the host.
 	 * @param {string} targetPath - The api path of the private member to be created.
+	 * @param {string|null} [callerOwner] - The caller's module; the leaf's recorded owner when left out.
 	 * @returns {string|null} The shared owner's moduleID, or null when either has no owner or they differ.
 	 * @private
 	 */
-	#privateHolderOwner(callerPath, targetPath) {
+	#privateHolderOwner(callerPath, targetPath, callerOwner = this.#callerOwner(callerPath)) {
 		const ownership = this.slothlet.handlers?.ownership;
-		const callerOwner = this.#callerOwner(callerPath);
 		if (callerOwner === null) return null;
 		let holder = String(targetPath);
 		for (let cut = StringMethods.lastIndexOf(holder, "."); cut > 0; cut = StringMethods.lastIndexOf(holder, ".")) {
