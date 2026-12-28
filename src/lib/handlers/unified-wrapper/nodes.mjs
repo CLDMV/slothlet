@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T13:07:09-08:00 (1798405629)
+ *	@Last modified time: 2026-12-28T02:21:45-08:00 (1798453305)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,6 +32,7 @@ import { util, EventEmitter } from "#helpers/platform";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { copySourceOf, isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
+import { builtinKind } from "#helpers/run-snapshot";
 import {
 	ArrayMethods,
 	Arrays,
@@ -43,6 +44,7 @@ import {
 	listPush,
 	Map,
 	mapEntries,
+	mapKeysToArray,
 	mapList,
 	MapMethods,
 	Objects,
@@ -120,6 +122,8 @@ let trustedRootOwn,
 	resolveWrapper,
 	registeredWrapper,
 	isWrapper,
+	nodeVersion,
+	builtinBehind,
 	inRunTree;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
@@ -1100,6 +1104,59 @@ function nodePrimitive(wrapper) {
 }
 
 /**
+ * Answered by {@link moduleSideOf} for a member the node itself answers.
+ * @type {symbol}
+ * @private
+ */
+const NODE_ANSWERS = Symbol("slothlet.nodeAnswers");
+
+/**
+ * What a node reads a member of the module's object it fronts from (#1804). The one place that decides it. For a node of
+ * the instance's tree: the object as it is now. For a node of a run's own tree, in this order: a member the run wrote or
+ * deleted there is the run's own; else what the instance saved for the run before a change from outside; else the object
+ * as it is now, so a change a call in a run made through the module's own variable is read. The saves hang on the
+ * instance's node the run's was copied from (see {@link noteCopiedFrom}).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {PropertyKey} [key] - The member, or undefined for the node as a whole.
+ * @param {null|symbol|object} [whole] - The answer for the node as a whole, when the caller asked for it already.
+ * @returns {null|symbol|{members: Map<PropertyKey, object>, extensible: boolean}} Null for the object as it is now, the
+ *   saved content, or {@link NODE_ANSWERS}.
+ * @private
+ */
+function moduleSideOf(wrapper, key, whole = undefined) {
+	if (!inRunTree(wrapper)) return null;
+	const { copiedFrom, runWritten, epoch } = wrapper.____slothletInternal;
+	if (copiedFrom === undefined || (key !== undefined && runWritten !== undefined && SetMethods.has(runWritten, key))) return NODE_ANSWERS;
+	if (whole !== undefined) return whole;
+	const snap = wrapper.____slothlet._runTreeSnapshot?.(epoch) ?? null;
+	if (snap === null) return NODE_ANSWERS;
+	return nodeVersion(copiedFrom.____slothletInternal.proxy, snap);
+}
+
+/**
+ * Remember the instance's node a node of a run's tree was copied from (#1804), with what the run that owned the copied
+ * tree wrote there, and take over what that node last saw of the module's object, so a change it had not followed yet is
+ * followed here. A node over another object than the one copied (its file was loaded anew) keeps what it holds.
+ * @param {UnifiedWrapper} wrapper - The node of the run's tree.
+ * @param {UnifiedWrapper} from - The node it was copied from.
+ * @returns {void}
+ * @internal
+ */
+function noteCopiedFrom(wrapper, from) {
+	const internal = wrapper.____slothletInternal;
+	const { moduleObject, copiedFrom, runWritten } = from.____slothletInternal;
+	if (moduleObject === null || moduleObject === undefined || internal.moduleObject !== moduleObject) return;
+	if (!inRunTree(wrapper) || (copiedFrom === undefined && inRunTree(from))) return;
+	internal.copiedFrom = copiedFrom ?? from;
+	if (runWritten !== undefined) internal.runWritten = setFrom(setToArray(runWritten));
+	const seen = WeakMapMethods.get(MODULE_OBJECT_SEEN, from);
+	if (seen === undefined || seen.object !== moduleObject) return;
+	const members = new Map();
+	for (const entry of mapEntries(seen.members)) MapMethods.set(members, entry[0], entry[1]);
+	WeakMapMethods.set(MODULE_OBJECT_SEEN, wrapper, { object: moduleObject, members });
+}
+
+/**
  * Bring a node in step with the module's own object it fronts (#757), before a read, a description, a key check or a
  * listing answers from the node: one member (`prop`), or every member and the object's extensibility (`prop`
  * undefined). A node fronting no module object, the framework's own reads, and a closed node (whose members are fixed
@@ -1114,8 +1171,9 @@ function nodePrimitive(wrapper) {
 function followModuleObject(wrapper, target, prop, integrity = true) {
 	const internal = wrapper.____slothletInternal;
 	if (internal.moduleObject === null || internal.moduleObject === undefined) return;
-	// A node of a run's tree holds what the run reads: the tree as of the run's start and what the run wrote since.
-	if (inRunTree(wrapper)) return;
+	// A node of a run's tree follows through the instance's node it was copied from (see moduleSideOf); any other holds its own.
+	const runTree = inRunTree(wrapper);
+	if (runTree && internal.copiedFrom === undefined) return;
 	if (prop !== undefined && typeof prop !== "string") return;
 	if (
 		internal.followingModule ||
@@ -1134,13 +1192,16 @@ function followModuleObject(wrapper, target, prop, integrity = true) {
 			wrapper.___followModuleMember(object, seen, prop);
 			return;
 		}
+		const whole = moduleSideOf(wrapper);
 		for (let ofIndex = 0, ofList = Objects.keys(object); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
-			wrapper.___followModuleMember(object, seen, key);
+			wrapper.___followModuleMember(object, seen, key, whole);
 		}
-		for (let ofIndex = 0, ofList = setToArray(seen); ofIndex < ofList.length; ofIndex++) {
+		// What the object no longer holds: for a node of a run's tree, what that node saw, whichever node followed first.
+		const known = runTree ? mapKeysToArray(WeakMapMethods.get(MODULE_OBJECT_SEEN, wrapper)?.members ?? new Map()) : setToArray(seen);
+		for (let ofIndex = 0, ofList = known; ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
-			if (!hasOwn(object, key)) wrapper.___followModuleMember(object, seen, key);
+			if (!hasOwn(object, key)) wrapper.___followModuleMember(object, seen, key, whole);
 		}
 	} finally {
 		internal.followingModule = false;
@@ -2136,6 +2197,7 @@ export function NodesLayer(Base) {
 					RECONSTRUCTED_FROM,
 					NO_NODE_PRIMITIVE,
 					followModuleObject,
+					noteCopiedFrom,
 					reportsWritable,
 					runTreeHolds,
 					originalAccessor,
@@ -2204,6 +2266,8 @@ export function NodesLayer(Base) {
 				Base.define("captured", { viewNodes: capturedViewNodes });
 				Base.linkLayer(this, (methods, registered) => {
 					inRunTree = methods.run.inRunTree;
+					nodeVersion = methods.run.nodeVersion;
+					builtinBehind = methods.views.builtinBehind;
 					realClass = registered;
 					INTRINSICS = methods.values.INTRINSICS;
 					NODE_VALUE_OFS = methods.values.NODE_VALUE_OFS;
@@ -2356,10 +2420,11 @@ export function NodesLayer(Base) {
 			 * @param {object} object - The module's object.
 			 * @param {Set<string>} seen - The members the object has held (see {@link moduleObjectKeys}).
 			 * @param {string} key - The member's key.
+			 * @param {null|symbol|object} [whole] - Where the node as a whole reads from (see moduleSideOf), when known.
 			 * @returns {void}
 			 * @private
 			 */
-			___followModuleMember(object, seen, key) {
+			___followModuleMember(object, seen, key, whole = undefined) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/nodes", import.meta.url);
 				const wrapper = this;
 
@@ -2371,13 +2436,21 @@ export function NodesLayer(Base) {
 					moduleObjectOf(wrapper, key) === null
 				)
 					return;
-				const held = Reflect.getOwnPropertyDescriptor(object, key);
+				const side = moduleSideOf(wrapper, key, whole);
+				if (side === NODE_ANSWERS) return;
+				const saved = side === null ? undefined : MapMethods.get(side.members, key);
+				const held = side === null ? Reflect.getOwnPropertyDescriptor(object, key) : (saved?.accessor ?? saved);
 				if (!moduleMemberChanged(wrapper, object, key, held)) return;
+				const runTree = inRunTree(wrapper);
+				// A built-in (`Map`, `Set`, `Date`, …) stays the copy the run's tree was built with.
+				if (runTree && (builtinKind(held?.value) !== null || builtinBehind(Reflect.getOwnPropertyDescriptor(wrapper, key)?.value) !== null))
+					return;
 				const mine = Reflect.getOwnPropertyDescriptor(wrapper, key);
 				if (mine !== undefined && !mine.configurable) return;
 				if (held === undefined) {
-					if (mine === undefined || !SetMethods.has(seen, key)) return;
-					SetMethods.delete(seen, key);
+					// The record is the object's, shared by every node over it: a node of a run's tree leaves it to the instance's.
+					if (mine === undefined || (!runTree && !SetMethods.has(seen, key))) return;
+					if (!runTree) SetMethods.delete(seen, key);
 					const displaced = "value" in mine ? resolveWrapper(mine.value) : null;
 					if (displaced) displaced.___retireChanges();
 					// A member the node answered by is gone from the module's own object: the host's fronts cache what they
@@ -2389,7 +2462,7 @@ export function NodesLayer(Base) {
 				}
 				// The build adopts an object's enumerable members only.
 				if (!held.enumerable) return;
-				SetMethods.add(seen, key);
+				if (!runTree) SetMethods.add(seen, key);
 				if (mine !== undefined && holdsModuleMember(mine, held)) return;
 				if (!("value" in held)) {
 					// A member the node answers by took the module's own object's: the host's fronts cache what they stand
@@ -2413,6 +2486,13 @@ export function NodesLayer(Base) {
 					if (displaced) displaced.___retireChanges();
 					const wrapped = wrapper.___createChildWrapper(key, value, null, internal.deferChildAdopt);
 					if (wrapped !== null && wrapped !== undefined) stored = wrapped;
+					const child = runTree ? resolveWrapper(stored) : null;
+					if (child !== null) {
+						// The node made here is a copy of the one the instance's node makes for the same object.
+						followModuleObject(internal.copiedFrom, internal.copiedFrom, key);
+						const there = resolveWrapper(Reflect.getOwnPropertyDescriptor(internal.copiedFrom, key)?.value);
+						if (there !== null) noteCopiedFrom(child, there);
+					}
 				}
 				Objects.defineProperty(wrapper, key, { __proto__: null, value: stored, writable: false, enumerable: true, configurable: true });
 			}
@@ -2429,7 +2509,7 @@ export function NodesLayer(Base) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/nodes", import.meta.url);
 				const wrapper = this;
 				const internal = wrapper.____slothletInternal;
-				if (internal.moduleObject === null || internal.moduleObject === undefined || inRunTree(wrapper)) return;
+				if (internal.moduleObject === null || internal.moduleObject === undefined || moduleSideOf(wrapper) !== null) return;
 				if (
 					internal.followingModule ||
 					internal.integritySyncing ||

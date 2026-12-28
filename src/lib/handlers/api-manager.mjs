@@ -134,6 +134,7 @@ const {
 	sameSnapshotMember,
 	builtinBehind,
 	reportsWritable,
+	noteCopiedFrom,
 	originalAccessor
 } = unifiedWrapperOwn;
 const { versionDispatcherRecord } = frameworkInternalsInternals("lib/handlers/api-manager");
@@ -7769,6 +7770,20 @@ export class ApiManager extends ComponentBase {
 			}
 			return value;
 		};
+		// The nodes made for a value written into the copy (a mount over an object of the host's), each with the node it was
+		// copied from (#1804).
+		const linkBelow = (fromValue, toValue, seen = new Set()) => {
+			const from = resolveWrapper(fromValue);
+			const to = resolveWrapper(toValue);
+			if (from === null || to === null || from === to || SetMethods.has(seen, from)) return;
+			SetMethods.add(seen, from);
+			noteCopiedFrom(to, from);
+			for (let index = 0, keys = Reflect.ownKeys(to); index < keys.length; index++) {
+				const key = keys[index];
+				if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key) || isFrameworkReservedKey(key)) continue;
+				linkBelow(Reflect.getOwnPropertyDescriptor(from, key)?.value, Reflect.getOwnPropertyDescriptor(to, key)?.value, seen);
+			}
+		};
 		const carryNotes = (fromWrapper, toWrapper) => {
 			const fromInternal = fromWrapper.____slothletInternal;
 			for (let index = 0, keys = fromInternal?.runtimeKeys ? setToArray(fromInternal.runtimeKeys) : []; index < keys.length; index++) {
@@ -7830,6 +7845,7 @@ export class ApiManager extends ComponentBase {
 			const fromInternal = fromWrapper.____slothletInternal;
 			ownedAs(path);
 			carryNotes(fromWrapper, toWrapper);
+			noteCopiedFrom(toWrapper, fromWrapper);
 			const toProxy = toWrapper.____slothletInternal.proxy;
 			const atStart = startMembers(fromWrapper);
 			if (atStart !== null) {
@@ -7933,6 +7949,7 @@ export class ApiManager extends ComponentBase {
 					if (isTreeNode(toValue)) await walk(resolveWrapper(fromValue), resolveWrapper(toValue), memberPath);
 					else if (toValue === undefined && runtimeNode(fromValue, memberPath))
 						write(toProxy, key, writtenValue(resolveWrapper(fromValue)), memberPath);
+					if (toValue === undefined) linkBelow(fromValue, Reflect.getOwnPropertyDescriptor(toWrapper, key)?.value);
 					continue;
 				}
 				if (Objects.hasOwn(toWrapper, key) && Objects.is(toWrapper[key], fromValue)) {
@@ -7942,6 +7959,7 @@ export class ApiManager extends ComponentBase {
 				if (ownBuiltin(toProxy, key, fromValue, memberPath)) continue;
 				carryMember(toProxy, key, held, carryValue(fromValue), memberPath);
 				carryNotesBelow(fromValue, Reflect.getOwnPropertyDescriptor(toProxy, key)?.value);
+				linkBelow(fromValue, Reflect.getOwnPropertyDescriptor(toWrapper, key)?.value);
 			}
 		};
 		const toTarget = this.slothlet.boundApi ?? toRoot;
@@ -7984,6 +8002,7 @@ export class ApiManager extends ComponentBase {
 			if (Objects.hasOwn(toRoot, key) && Objects.is(toRoot[key], fromValue)) continue;
 			carryMember(toTarget, key, held, carryValue(fromValue), memberPath);
 			carryNotesBelow(fromValue, Reflect.getOwnPropertyDescriptor(toTarget, key)?.value);
+			linkBelow(fromValue, Reflect.getOwnPropertyDescriptor(toTarget, key)?.value);
 		}
 	}
 
@@ -8025,6 +8044,8 @@ export class ApiManager extends ComponentBase {
 			const wrapper = resolveWrapper(node);
 			if (wrapper === null) return;
 			const internal = wrapper.____slothletInternal;
+			// The run's own from here on (see moduleSideOf in unified-wrapper/nodes).
+			SetMethods.add((internal.runWritten ??= new Set()), key);
 			if (changed) {
 				SetMethods.add((internal.runtimeKeys ??= new Set()), key);
 				return;

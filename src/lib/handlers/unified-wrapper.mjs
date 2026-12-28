@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T13:07:11-08:00 (1798405631)
+ *	@Last modified time: 2026-12-28T02:21:45-08:00 (1798453305)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -917,6 +917,15 @@ function takeRunWrite(node, prop) {
  */
 function nodeVersion(node, snap) {
 	return M.run.nodeVersion(node, snap);
+}
+
+/**
+ * Forwards to the Nodes layer's `noteCopiedFrom`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {void}
+ * @internal
+ */
+function noteCopiedFrom(wrapper, from) {
+	M.nodes.noteCopiedFrom(wrapper, from);
 }
 
 /**
@@ -2389,6 +2398,7 @@ export function internals(consumer) {
 				builtinBehind,
 				reportsWritable,
 				hostObjectFront,
+				noteCopiedFrom,
 				originalAccessor: originalAccessorOf
 			};
 		case "lib/handlers/event-manager":

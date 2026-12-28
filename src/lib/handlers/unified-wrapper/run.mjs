@@ -205,6 +205,7 @@ let adoptDefinedAccessor,
 	WAITING_CHAINS,
 	isWrapper,
 	originalAccessor,
+	followModuleObject,
 	reportsWritable,
 	reconcileMade,
 	gateDecision,
@@ -761,8 +762,10 @@ function captureNode(wrapper) {
 	const keep = (key, described) => keepMember(members, wrapper, key, described);
 	// A node fronting a module's own object holds what that object holds (the node follows it on its next read): the
 	// object is read, so a change the module made through its own variable and the node has not followed yet is not
-	// taken for the node's. A node of a run's tree holds its members itself: it does not follow the object.
-	const object = inRunTree(wrapper) ? null : moduleObjectOf(wrapper);
+	// taken for the node's. A node of a run's tree holds its members itself, brought in step first (see moduleSideOf in nodes).
+	const runTree = inRunTree(wrapper);
+	if (runTree) followModuleObject(wrapper, wrapper);
+	const object = runTree ? null : moduleObjectOf(wrapper);
 	// Whether the node takes new members and the prototype it holds, as they are now.
 	const open = nodeOpen(wrapper);
 	const prototype = snapshotPrototype(wrapper);
@@ -8902,6 +8905,7 @@ export function RunLayer(Base) {
 					runtime_unwrapClassInstance = methods.uw.runtime_unwrapClassInstance;
 					isHostRead = methods.is.hostRead;
 					originalAccessor = methods.nodes.originalAccessor;
+					followModuleObject = methods.nodes.followModuleObject;
 					adoptDefinedAccessor = methods.traps.adoptDefinedAccessor;
 					forwardsInherited = methods.traps.forwardsInherited;
 					reportsWritable = methods.nodes.reportsWritable;

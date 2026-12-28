@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T23:09:03-08:00 (1798096143)
+ *	@Last modified time: 2026-12-28T02:21:45-08:00 (1798453305)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1468,6 +1468,9 @@ function notingTrap(wrapper, trap) {
 				!MapMethods.has(FRAMEWORK_WRITES, wrapper));
 		const before = noted && !wasNoted ? heldMemberDescriptor(wrapper, prop) : undefined;
 		const changed = deleted ? trap(target, prop) : trap(target, prop, value, receiver);
+		// What the run wrote or deleted on a node of its own tree is the run's from then on (see moduleSideOf in nodes).
+		if (changed && internal.copiedFrom !== undefined && !MapMethods.has(FRAMEWORK_WRITES, wrapper))
+			SetMethods.add((internal.runWritten ??= new Set()), prop);
 		if (!wasNoted && (!changed || !noted)) return changed;
 		noteMemberChange(wrapper, prop, before, wasNoted, deleted);
 		return changed;
