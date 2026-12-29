@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T13:53:13-08:00 (1798494793)
+ *	@Last modified time: 2026-12-28T17:01:24-08:00 (1798506084)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -63,6 +63,7 @@ const SHAPES = {
 	boxplain: boxShape(["plain"]),
 	boxaget: boxShape(["plain", "aoa", "aget"]),
 	boxsame: boxShape(["plain", "same"]),
+	boxsameonly: boxShape(["same"]),
 	boxnogetter: boxShape(["plain"]),
 	leaf: (name, version) => ({
 		"shared/box.mjs": `const box = { plain: "${name}${version}", get same() { return "same-${name}${version}"; } };\nexport default box;\n`,
@@ -220,7 +221,7 @@ describe.each([["eager"], ["lazy"]])("the getter record around a removal and a r
 		write("b", "boxall", 1);
 		await add("h", "a");
 		await add("h", "b", "replace");
-		write("b", "boxsame", 2);
+		write("b", "boxsameonly", 2);
 		await api.slothlet.api.reload("b");
 
 		expect(await read("h.shared.box.plain")).toBe(undefined);

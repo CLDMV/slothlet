@@ -3286,6 +3286,19 @@ export function MaterializeLayer(Base) {
 				// Children this adopt displaces with a fresh node (a frozen or lazy-replace child, #609/#707): the
 				// module-object records they filled go with them (#1041).
 				const displacedChildren = [];
+				// One owner question for the whole adopt (#2196): who the record holds the member at `key` for,
+				// and who this adopt would attribute it to. An adoption — at an add or at a rebuild — never
+				// re-owns a member another module holds: the reuse branch keeps the child as its owner laid it,
+				// and the create branch leaves the slot to the copy that follows a sync or the record's own
+				// put-back, either of which lays the member's own wrapper. Without this, applying a build over
+				// a standing node registers the build's members under the node's previous owner.
+				const adoptedOwner = this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID;
+				const adoptedOwnership = this.____slothlet.handlers?.ownership;
+				const adoptedChildOwnerOf = (key) => {
+					if (!adoptedOwnership || typeof key !== "string" || this.____slothletInternal.apiPath == null) return null;
+					const childPath = this.____slothletInternal.apiPath === "" ? key : `${this.____slothletInternal.apiPath}.${key}`;
+					return adoptedOwnership.getCurrentOwner(childPath)?.moduleID ?? null;
+				};
 				if (rebuilt) {
 					// A reload compares the members with the fresh value's: the loop below keeps or replaces each one the value has, in
 					// place, and the sweep after it drops the rest. Nothing is taken off first.
@@ -3677,26 +3690,36 @@ export function MaterializeLayer(Base) {
 								dropLeafFileRefsSubtree(newWrapper);
 								wrapped = existingChild;
 							} else {
-								// ___setImpl's signature is (newImpl, moduleID, forceReuseChildren) — this call was
-								// written against an older shape and passed `this.____slothlet` (the instance) as the
-								// moduleID, whose String() coercion in the guard below became "[object Object]" and
-								// registered a garbage ownership entry on every reload. Pass the child's real owner
-								// (the parent's moduleID) and force child reuse — reference preservation is the intent
-								// here (adopting existing children during a reload), matching the doc's guidance.
-								resolveWrapper(existingChild).___setImpl(
-									value,
-									this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
-									true,
-									this.____slothletInternal.adoptOwner != null,
-									rebuilt
-								);
-								// The reused node fronts the module's object its new value is, or was copied from (#746).
-								resolveWrapper(existingChild).____slothletInternal.moduleObject = moduleObjectFor(
-									resolveWrapper(existingChild),
-									value,
-									true
-								);
-								wrapped = existingChild;
+								// An adoption — at an add or at a rebuild — does not re-adopt a member the record holds
+								// for another module (#2196): the member stands at its own path by its own module, and
+								// re-adopting it here would re-own it under this node's module — the impl:children
+								// registration that steals the path. Members come from the record, never from a
+								// source's children; the child stays as its owner laid it.
+								const adoptedChildOwner = adoptedChildOwnerOf(key);
+								if (adoptedChildOwner !== null && adoptedChildOwner !== adoptedOwner) {
+									wrapped = existingChild;
+								} else {
+									// ___setImpl's signature is (newImpl, moduleID, forceReuseChildren) — this call was
+									// written against an older shape and passed `this.____slothlet` (the instance) as the
+									// moduleID, whose String() coercion in the guard below became "[object Object]" and
+									// registered a garbage ownership entry on every reload. Pass the child's real owner
+									// (the parent's moduleID) and force child reuse — reference preservation is the intent
+									// here (adopting existing children during a reload), matching the doc's guidance.
+									resolveWrapper(existingChild).___setImpl(
+										value,
+										this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
+										true,
+										this.____slothletInternal.adoptOwner != null,
+										rebuilt
+									);
+									// The reused node fronts the module's object its new value is, or was copied from (#746).
+									resolveWrapper(existingChild).____slothletInternal.moduleObject = moduleObjectFor(
+										resolveWrapper(existingChild),
+										value,
+										true
+									);
+									wrapped = existingChild;
+								}
 							}
 							// A symbol key has no text for the log line. No test reuses a child under a symbol key.
 							/* v8 ignore else */
@@ -3919,9 +3942,34 @@ export function MaterializeLayer(Base) {
 				if (rebuilt) {
 					// Dropped: a member the fresh value does not have and nothing wrote at runtime.
 					const written = [];
+					const stood = [];
+					// What the put-back's container step laid out and the record stood for before and after its
+					// member put-backs (#2196): those members stay. A member whose standing arrived with the
+					// put-backs — a remaining module's unread folder loading and claiming the path the take-off
+					// freed — is the take-off's to decide, not the container's content set to keep.
+					const stoodKeys = this.____slothletInternal.recordStoodKeys ?? null;
+					this.____slothletInternal.recordStoodKeys = null;
 					for (let ofIndex = 0, ofList = memberKeys(this); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
 						if (SetMethods.has(observedKeys, key)) continue;
+						// A member the record stands for at its own path stays (#2196): the put-back laid the record's
+						// own members out before the container's content was set — the fresh content lacks them, but
+						// the record decided they stand, so the rebuild's drop does not take them off with it.
+						const ownership = this.____slothlet.handlers?.ownership;
+						const recordPath =
+							ownership && this.____slothletInternal.apiPath != null
+								? this.____slothletInternal.apiPath === ""
+									? key
+									: `${this.____slothletInternal.apiPath}.${key}`
+								: null;
+						if (
+							recordPath !== null &&
+							ownership.getCurrentOwner(recordPath) !== null &&
+							(stoodKeys === null || SetMethods.has(stoodKeys, key))
+						) {
+							listPush(stood, key);
+							continue;
+						}
 						if (this.___holdsRuntimeWrite(key)) {
 							listPush(written, key);
 							// The file has no member there now, which is the state a later write is compared with
@@ -3959,7 +4007,7 @@ export function MaterializeLayer(Base) {
 					this.___orderMembers(
 						concatLists(
 							filterList(ownKeys, (key) => SetMethods.has(observedKeys, key)),
-							written
+							concatLists(written, stood)
 						)
 					);
 				}

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T13:53:12-08:00 (1798494792)
+ *	@Last modified time: 2026-12-28T16:58:35-08:00 (1798505915)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1317,6 +1317,22 @@ export class OwnershipManager extends ComponentBase {
 		// Check for conflicts
 		const currentOwner = this.getCurrentOwner(apiPath);
 		if (currentOwner && currentOwner.moduleID !== moduleID) {
+			// A registration that carries the member the standing entry already holds is a re-attribution
+			// of that member, not a new one (#2196): an adoption that re-adopts an applied build over a
+			// standing node constructs the build's wrappers under the standing node's module, and the
+			// wrapper's impl:changed registration would take the path from the member's own module — the
+			// standing owner keeps its member. The same holds when the registration comes from the
+			// standing owner's own file: the member is that module's, whoever's node re-adopted it (a
+			// reload's re-adopt of an edited member lands before the owner's own re-registration). A
+			// member a module brings that the standing one does not hold carries its own value from its
+			// own file and falls through to the modes below: a merge loser's own member, a
+			// collision-decided takeover.
+			if (
+				(value !== undefined && value !== null && value === currentOwner.value) ||
+				(filePath !== null && filePath === currentOwner.filePath)
+			) {
+				return null;
+			}
 			// Handle conflict based on collision mode
 			if (collisionMode === "merge" || collisionMode === "replace" || collisionMode === "merge-replace") {
 				// Allow registration - will merge or replace
@@ -1369,7 +1385,9 @@ export class OwnershipManager extends ComponentBase {
 			if (descriptor !== undefined && !("value" in descriptor)) {
 				this.#recordValue(existingEntry, undefined, descriptor);
 			} else if (value !== undefined) {
-				existingEntry.value = value;
+				// All three together, as the fresh registration records them (#2196): a rebuild that turns the
+				// member from an accessor into a value — or the reverse — leaves no half of the older build.
+				this.#recordValue(existingEntry, value, undefined);
 			}
 			// The origin (#484) is a (filePath, exportPath) pair: a registration from a DIFFERENT file
 			// replaces both together (a stale exportPath must never pair with a new file), while a
@@ -1823,6 +1841,24 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Mark the member at `apiPath` as one its owner keeps through a rebuild (#2196): a runtime write over an
+	 * exported member is the member's own state, so a rebuild never drops the entry a write stands on.
+	 * @param {string} apiPath - The api path written.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.markRuntimeWrite("box.plain");
+	 */
+	markRuntimeWrite(apiPath) {
+		const owner = this.getCurrentOwner(apiPath);
+		if (owner === null) return;
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		const entry = stack === undefined ? undefined : ArrayMethods.find(stack, (held) => held.moduleID === owner.moduleID);
+		if (entry) entry.created = true;
+	}
+
+	/**
 	 * Drop the entries of a rebuild that the new build no longer holds (#2196): after the module's content was
 	 * rebuilt at `apiPath`, every entry of `moduleID` below it whose member the fresh build has no key for goes,
 	 * with everything the module holds below a dropped member. A member the module created at runtime stays, and
@@ -1864,10 +1900,11 @@ export class OwnershipManager extends ComponentBase {
 			SetMethods.add(dropped, member);
 		}
 		if (SetMethods.size(dropped) === 0) return;
+		const droppedList = setToArray(dropped);
 		for (const path of setValues(paths)) {
 			if (path === apiPath || !StringMethods.startsWith(path, prefix) || underOtherMount(path)) continue;
 			const rel = StringMethods.slice(path, prefix.length);
-			const droppedMember = ArrayMethods.find(setValues(dropped), (held) => rel === held || StringMethods.startsWith(rel, `${held}.`));
+			const droppedMember = ArrayMethods.find(droppedList, (held) => rel === held || StringMethods.startsWith(rel, `${held}.`));
 			if (droppedMember === undefined) continue;
 			this.#dropEntryAt(path, moduleID);
 		}
@@ -2395,6 +2432,91 @@ export class OwnershipManager extends ComponentBase {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Re-record a rebuilt module's members from its fresh build (#2196): an entry the module already holds at
+	 * the path is re-pointed at what the build holds now — the accessor's own pairs, or the value — and the
+	 * entry's decision state (its source, its loss, what shadows it, its placement) is left as the record
+	 * decided it. A member the build holds where the module has no entry yet is registered as the build's own,
+	 * as the module's construction registered its first build's members. Nothing is claimed and nothing is
+	 * re-landed: a reload re-runs the mount's placement, and the settle at its close re-decides the entries.
+	 * @param {object|Function} api - The fresh build (same shape registerSubtree() would have walked).
+	 * @param {string} moduleID - The rebuilt module.
+	 * @param {string} path - The api path the build mounts at (`""` for the root).
+	 * @param {{collisionMode?: string}} [options] - The module's own collision mode, for a member new to the record.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.retouchSubtree(freshMounted, "b", "h", { collisionMode: "replace" });
+	 */
+	retouchSubtree(api, moduleID, path, { collisionMode = "merge", visited = new WeakSet() } = {}) {
+		if (!api || typeof api !== "object") return;
+		if (WeakSetMethods.has(visited, api)) return;
+		WeakSetMethods.add(visited, api);
+		// The same traversal registerSubtree() walks: an accessor by its descriptor, never read; a lazy child
+		// unmaterialized; a node fronting a module's own Proxy left to answer as the Proxy does.
+		const inner = resolveWrapper(api);
+		const entries = inner
+			? mapList(Objects.keys(api), (key) => {
+					const own =
+						Objects.getOwnPropertyDescriptor(inner, key) ?? Objects.getOwnPropertyDescriptor(inner.____slothletInternal?.impl ?? {}, key);
+					if (own && !("value" in own)) return [key, undefined, own];
+					return [key, readWithoutMaterializing(api, inner, key), undefined];
+				})
+			: Objects.entries(api);
+		for (let ofIndex = 0, ofList = entries; ofIndex < ofList.length; ofIndex++) {
+			const ofEntry = ofList[ofIndex],
+				key = ofEntry[0],
+				value = ofEntry[1],
+				descriptor = ofEntry[2];
+			if (ArrayMethods.includes(["___materialize", "____impl", "____slothletInternal"], key)) continue;
+			const childPath = path ? `${path}.${key}` : key;
+			if (descriptor !== undefined) {
+				this.retouchMember(moduleID, childPath, undefined, descriptor, collisionMode);
+				continue;
+			}
+			if (value !== undefined) {
+				this.retouchMember(moduleID, childPath, value, undefined, collisionMode);
+				if (value !== null && typeof value === "object" && !Arrays.isArray(value) && !frontsUserProxy(value)) {
+					this.retouchSubtree(value, moduleID, childPath, { collisionMode, visited });
+				}
+			}
+		}
+	}
+
+	/**
+	 * One member of {@link OwnershipManager#retouchSubtree}: the module's entry at the path is re-pointed at
+	 * what the fresh build holds (its decision state untouched); with no entry, the member is registered as the
+	 * build's own, the way the module's construction registered its first build's members.
+	 * @param {string} moduleID - The rebuilt module.
+	 * @param {string} apiPath - The member's api path.
+	 * @param {*} value - The member the build holds (undefined for an accessor).
+	 * @param {PropertyDescriptor} [descriptor] - The accessor descriptor, when the member is one.
+	 * @param {string} collisionMode - The module's own collision mode, for a member new to the record.
+	 * @returns {void}
+	 * @private
+	 */
+	retouchMember(moduleID, apiPath, value, descriptor = undefined, collisionMode = "merge") {
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		const entry = stack === undefined ? undefined : ArrayMethods.find(stack, (held) => held.moduleID === moduleID);
+		if (entry !== undefined) {
+			// A node the entry records stays the entry's: the rebuild set the live wrapper's impl to the fresh
+			// content, so the entry keeps naming the wrapper references held before answer through (#2196). The
+			// fresh build's own wrapper is the carrier of that content, never the record's answer.
+			if (entry.kind === "node" && descriptor === undefined && resolveWrapper(value) !== null) return;
+			this.#recordValue(entry, value, descriptor);
+			return;
+		}
+		this.register({
+			moduleID,
+			apiPath,
+			value: descriptor !== undefined && !("value" in descriptor) ? undefined : value,
+			descriptor,
+			source: "initial",
+			collisionMode
+		});
 	}
 
 	/**
