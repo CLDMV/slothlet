@@ -2317,6 +2317,14 @@ export function TrapsLayer(Base) {
 							// like an element, not an intrinsic: reading it raw would skip the gates, hooks and context
 							// an object's member gets (#603 review). `length` stays the array's own.
 							if (!isArrayMember(arrImpl, prop)) {
+								// A member the wrapper holds at its own slot (a mount another module set under the array) is
+								// read there, as on an object wrapper: the array's own answers for its members and intrinsics,
+								// and a named member the listing reports must read (#2196).
+								if (!isFrameworkReservedKey(prop) && hasOwn(wrapper, prop)) {
+									const held = Objects.getOwnPropertyDescriptor(wrapper, prop).value;
+									enforceReadGate(wrapper, prop, held, kept, access);
+									return held;
+								}
 								// A composed node's layer binds the array's methods to the raw array; taken from the array under it,
 								// they run with this node as `this` and read and write through its traps.
 								const intrinsics = layerUnderlying(arrImpl);

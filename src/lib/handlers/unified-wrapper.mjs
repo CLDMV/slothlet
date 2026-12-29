@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:52:46-08:00 (1798411966)
+ *	@Last modified time: 2026-12-28T13:53:13-08:00 (1798494793)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1066,6 +1066,17 @@ function builtinBehind(value) {
  */
 function checkpointLoaded(wrapper) {
 	return M.materialize.checkpointLoaded(wrapper);
+}
+
+/**
+ * Forwards to the Materialize layer's `defineAdoptedAccessor`: this file hands it out (see {@link internals}) before
+ * the chain may exist. The put-back defines a recorded accessor with it, so the getter the module's own build holds
+ * goes on the node unread and runs as the node's (#2196).
+ * @returns {*} What it returns.
+ * @internal
+ */
+function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true, holder = undefined) {
+	return M.materialize.defineAdoptedAccessor(wrapper, key, accessor, enumerable, holder);
 }
 
 /**
@@ -2468,6 +2479,7 @@ export function internals(consumer) {
 					return UnifiedWrapper;
 				},
 				resolveWrapper,
+				defineAdoptedAccessor,
 				standInApiPath,
 				releaseModuleMakers,
 				releaseModuleObjectNodes: releaseReplacedModuleObjectNodes,
@@ -2529,7 +2541,8 @@ export function internals(consumer) {
 			};
 		case "lib/handlers/ownership":
 			return {
-				resolveWrapper
+				resolveWrapper,
+				originalAccessor: originalAccessorOf
 			};
 		case "lib/handlers/permission-manager":
 			return {

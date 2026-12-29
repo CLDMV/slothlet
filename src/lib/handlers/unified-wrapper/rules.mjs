@@ -745,7 +745,13 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		}
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
-		if (writer === null) return FunctionMethods.apply(trap, undefined, args);
+		if (writer === null) {
+			// A host write over a member a module owns is that member's runtime state: the record keeps it
+			// through a rebuild, whatever its files hold now (#2196).
+			const applied = FunctionMethods.apply(trap, undefined, args);
+			if (applied) apiManager.flagRuntimeWrite?.(parts);
+			return applied;
+		}
 		// An accessor defined on the node stores no value: it is read by running its getter, which no gate checks, and
 		// nothing is created for anyone to own.
 		const stored = valueOf(args);
@@ -762,7 +768,12 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		} finally {
 			internal.adoptOwner = priorOwner;
 		}
-		if (written && placed.created) apiManager.recordCreated(parts, placed.owner, stored);
+		if (written) {
+			// A module write over a member someone owns is that member's runtime state too: the record keeps it
+			// through a rebuild (#2196). A member the write created is recorded as its own below.
+			apiManager.flagRuntimeWrite?.(parts);
+			if (placed.created) apiManager.recordCreated(parts, placed.owner, stored);
+		}
 		return written;
 	};
 }
