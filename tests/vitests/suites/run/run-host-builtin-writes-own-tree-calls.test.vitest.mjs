@@ -1,7 +1,7 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: tests/vitests/suites/run/run-host-builtin-writes-own-tree-lazy-live.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/run/run-host-builtin-writes-own-tree-calls.test.vitest.mjs
  *	@Date: 2026-12-04T14:00:00-08:00 (1796421600)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
@@ -15,7 +15,8 @@
 
 /**
  * @fileoverview The host's write-class built-in method call through `api`, in a run that has a tree of its own, is
- * written through to the instance and made in the run's tree too (#981), over the eager / async part of the matrix.
+ * written through to the instance and made in the run's tree too (#981), over the whole mode / runtime /
+ * permissions / isolation matrix.
  * @description
  * A file exports a `Map`, a `Set`, a `Date`, a `Uint8Array`, a `RegExp` and a `DataView`, and another a `Set` as its
  * default export. In a run that first mounts a module with `api.slothlet.api.add()` (so the run has a tree of its own), the host calls a member the family table
@@ -32,7 +33,7 @@
  *
  * Fixture: `api_tests/api_test_run_host_builtin_writes` (`lib/rows.mjs` holds the writes), and
  * `api_test_run_write_copies_extra` as the module the run mounts.
- * @module tests/vitests/suites/run/run-host-builtin-writes-own-tree-lazy-live
+ * @module tests/vitests/suites/run/run-host-builtin-writes-own-tree-calls
  */
 
 import path from "node:path";
@@ -100,7 +101,7 @@ function untouched(name) {
 
 const WRITES = [...Object.keys(DATA_WRITES), ...Object.keys(DEFAULT_WRITES)];
 
-describe.each(CONFIGS.filter(({ mode, runtime }) => mode === "lazy" && runtime === "live"))(
+describe.each(CONFIGS)(
 	"the host's built-in writes through api in a run with a tree of its own ($mode, $runtime, $label, $isolation isolation)",
 	({ mode, runtime, options, isolation }) => {
 		const opened = [];
