@@ -169,13 +169,19 @@ describe("serializing an array the api holds through the module's own Proxy > on
 		expect(answer(() => JSON.stringify(api.masks.hollow))).toBe("[]");
 	});
 
-	it("serializes the whole of a long array and all of an empty one for a module", async () => {
-		api = await build();
-		// The module reads through the view: every element, and none of an empty array.
-		const madeBig = elementsOf(await api.looker.json("masks.big"));
-		expect(madeBig).toHaveLength(70000);
-		expect(madeBig[0]).toBe(0);
-		expect(madeBig[69999]).toBe(69999);
-		expect(await api.looker.json("masks.hollow")).toBe("[]");
-	});
+	it(
+		"serializes the whole of a long array and all of an empty one for a module",
+		async () => {
+			api = await build();
+			// The module reads through the view: every element, and none of an empty array.
+			const madeBig = elementsOf(await api.looker.json("masks.big"));
+			expect(madeBig).toHaveLength(70000);
+			expect(madeBig[0]).toBe(0);
+			expect(madeBig[69999]).toBe(69999);
+			expect(await api.looker.json("masks.hollow")).toBe("[]");
+		},
+		// The module view's 70k serialization runs ~10s in a pod and over 30s on CI runners; give it room until
+		// its speed is understood (the host twin answers inside 30s).
+		120000
+	);
 });
