@@ -209,6 +209,7 @@ let runtime_unwrapClassInstance,
 	hostRunDefiner,
 	assertOwnedWriteAt,
 	assertOwnedWriteRunning,
+	runningModuleReader,
 	accessEntry,
 	isIntrinsic,
 	standInNode,
@@ -1364,12 +1365,22 @@ function dataHandoutAt(wrapper, parts, value, access = null) {
 	if (parts === null) return value;
 	// Rules off or disabled: nothing is resolved and the value crosses as itself (S2), as every plain read does.
 	if (!slothlet.handlers.apiManager.ownershipEnforced()) return value;
+	// The reader: the caller the access resolved, or the module whose code reads now — a module's read through the api
+	// it holds is no view's entry, so no call context names it and the frames say whose code it is (#2367). The host
+	// reads the value as it is (S3's host standing).
+	const resolved = accessEntry(access, wrapper);
+	const identity = resolved?.identity ?? slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	const reader = identity?.currentWrapper ?? runningModuleReader(slothlet);
 	// The write the reader would make at the path, decided as the plain write of it is (#2367): the same function
-	// `store.n = 5` runs, with the identity the read resolved, its ceilings and the calls it acts for (S3). The read
-	// never throws: a reader the decision holds gets the view, and the decision answers again at each write through it.
+	// `store.n = 5` runs, for the reader resolved, its ceilings and the calls it acts for (S3). The read never throws:
+	// a reader the decision holds gets the view, and the decision answers again at each write through it — the view
+	// is the reader's, so its own record decides each later write for the same reader wherever it reached the writer.
+	const by = { store: resolved?.store, identity: identity?.currentWrapper === reader ? identity : { currentWrapper: reader } };
 	try {
-		assertOwnedWriteAt(wrapper, parts, accessEntry(access, wrapper), wrapper, false);
+		assertOwnedWriteAt(wrapper, parts, by, wrapper, false);
 	} catch {
+		// The view stands for whoever runs it: its own record decides each write for the runner now (see
+		// assertOwnedWriteRunning), so the same reader gets the same answer wherever the view reached the writer.
 		return selfDataView(value, RUNNING_READER, slothlet, parts, undefined, true);
 	}
 	return value;
@@ -1389,7 +1400,14 @@ function dataHandoutAt(wrapper, parts, value, access = null) {
 function dataNodeHandout(wrapper, reader = null, access = null) {
 	const impl = wrapper.____slothletInternal.impl;
 	if (dataKind(impl) === null) return impl;
-	return selfDataView(impl, reader ?? selfReader(wrapper.____slothlet, access), wrapper.____slothlet, apiPathParts(wrapper));
+	const resolved = accessEntry(access, wrapper);
+	const identity = resolved?.identity ?? wrapper.____slothlet.contextManager?.getCallerIdentity?.(wrapper.____slothlet.instanceID);
+	return selfDataView(
+		impl,
+		reader ?? identity?.currentWrapper ?? runningModuleReader(wrapper.____slothlet) ?? selfReader(wrapper.____slothlet, access),
+		wrapper.____slothlet,
+		apiPathParts(wrapper)
+	);
 }
 
 /**
@@ -4860,6 +4878,7 @@ export function ViewsLayer(Base) {
 					rulesShared = methods.rules.rulesShared;
 					hostRunDefiner = methods.rules.hostRunDefiner;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
+					runningModuleReader = methods.rules.runningModuleReader;
 					assertOwnedWriteRunning = methods.rules.assertOwnedWriteRunning;
 					accessEntry = methods.access.entry;
 					isIntrinsic = methods.is.intrinsic;

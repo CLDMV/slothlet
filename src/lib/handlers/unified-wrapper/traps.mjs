@@ -2483,10 +2483,10 @@ export function TrapsLayer(Base) {
 							// member → fall through to the child-wrapping path below, with the value just read.
 						}
 					}
-				// A node of a built-in data object answers what its kind defines from the object, as the object does,
-				// per the reader's write standing at the node's path (#2367).
-				const fronted = frontedDataMember(wrapper, prop, access);
-				if (fronted !== NODE_MEMBER && !retiredHostRead) return fronted;
+					// A node of a built-in data object answers what its kind defines from the object, as the object does,
+					// per the reader's write standing at the node's path (#2367).
+					const fronted = frontedDataMember(wrapper, prop, access);
+					if (fronted !== NODE_MEMBER && !retiredHostRead) return fronted;
 					// #475 / #571: a member whose name collides with a property this trap otherwise answers
 					// itself (`name`, `length`, `toString`, …) — a module export, or a folder entry such as
 					// `session/name/` — takes the ordinary child path below: reachable, and read-gated like any
@@ -3121,7 +3121,7 @@ export function TrapsLayer(Base) {
 						// For objects and functions, return the proxy as-is.
 						// A raw cached built-in (Buffer/Map/Date/…) is gated; child wrappers are not.
 						enforceReadGate(wrapper, prop, cached, kept, access, extract);
-						return cached;
+						// A raw cached built-in (Buffer/Map/Date/…) is gated; child wrappers are not. Built-in data is
 						// handed out per the reader's write standing at its path (#2367).
 						return dataKind(cached) !== null ? dataHandout(wrapper, prop, cached, access) : cached;
 					}
@@ -3220,7 +3220,6 @@ export function TrapsLayer(Base) {
 								}
 							}
 							enforceReadGate(wrapper, prop, cached, kept, access, extract);
-							return cached;
 							// Built-in data is handed out per the reader's write standing at its path (#2367).
 							return dataKind(cached) !== null ? dataHandout(wrapper, prop, cached, access) : cached;
 						}
