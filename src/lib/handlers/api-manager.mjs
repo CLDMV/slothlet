@@ -2531,6 +2531,11 @@ export class ApiManager extends ComponentBase {
 		const at = this.#memberAt(parts);
 		// A member a full-isolation run deleted is gone in the run, though the tree it reads still holds it.
 		if (at.exists && unifiedWrapperOwn.runCreatedOwner(this.slothlet, ArrayMethods.join(parts, ".")) !== null) return null;
+		// A creation at the top of the api is a module's only where it already owns the path (#2281, as next's
+		// write rule reads it): the root's placement records a member an assignment on self places itself (source
+		// hot-reload), and that record keeps the module's entry when the host deletes the member. Below the top, a
+		// creation on another module's node is the creator's (#1736).
+		if (parts.length === 1 && !this.ownsPath(parts, writer)) return null;
 		// A function that is a leaf is a node of the api, and what is created on it is its creator's. A function inside a
 		// module's data object is part of that object, as every key of it is.
 		if (at.holder !== undefined && this.#isHeldValue(at.holder, parts, false) && !this.ownsPath(parts, writer)) return null;
