@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T16:58:35-08:00 (1798505915)
+ *	@Last modified time: 2026-12-28T20:18:38-08:00 (1798517918)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -912,9 +912,19 @@ export class OwnershipManager extends ComponentBase {
 		let live;
 		let fallback;
 		const placed = this.#byPlacement(filterList(stack, (held) => !held.shadowedBy));
+		// A merge refusal waits in line: when every entry is a loss, the earliest-placed merge loss
+		// takes the path and the later merge losses stay dormant behind it (#1772). Losses recorded
+		// under other modes keep the latest-placed fallback (#2196).
+		for (let i = 0; i < placed.length && fallback === undefined; i++) {
+			const held = placed[i];
+			if (held.isMergeLoss && held.collisionMode === "merge") fallback = held;
+		}
+		for (let i = placed.length - 1; i >= 0 && fallback === undefined; i--) {
+			const held = placed[i];
+			if (held.isMergeLoss) fallback = held;
+		}
 		for (let i = 0; i < placed.length; i++) {
 			const held = placed[i];
-			if (held.isMergeLoss && (fallback === undefined || (held.placed ?? -1) > (fallback.placed ?? -1))) fallback = held;
 			// A loss stands only while what it lost to is there; a merge-replace takes no function's place without one.
 			if (
 				live === undefined
@@ -1945,14 +1955,15 @@ export class OwnershipManager extends ComponentBase {
 	 */
 	unregister(moduleID) {
 		this.slothlet._callerGone = true;
+		// Mark this module as unregistered so that late-arriving async registrations
+		// (e.g., from in-flight lazy materialization) are silently rejected — BEFORE the
+		// empty-paths return: a module added with skip holds no path, and its in-flight
+		// materialization must not record claims while it is being removed (#2196, finding B).
+		SetMethods.add(this._unregisteredModules, moduleID);
 		const paths = MapMethods.get(this.moduleToPath, moduleID);
 		if (!paths) {
 			return { removed: [], rolledBack: [] };
 		}
-
-		// Mark this module as unregistered so that late-arriving async registrations
-		// (e.g., from in-flight lazy materialization) are silently rejected.
-		SetMethods.add(this._unregisteredModules, moduleID);
 
 		const removed = [];
 		const rolledBack = [];

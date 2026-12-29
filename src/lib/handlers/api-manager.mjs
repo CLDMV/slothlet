@@ -7191,6 +7191,27 @@ export class ApiManager extends ComponentBase {
 		if (lastDot === -1) return;
 		const parentPath = StringMethods.slice(target, 0, lastDot);
 		const key = StringMethods.slice(target, lastDot + 1);
+		// What the strip may take is the leaving module's own member (#2196, finding D): a member that is
+		// a node is the leaving module's when the node's own build is that module's — what another
+		// module's build laid at the same key (a box the restore just laid back, a sibling's member) is
+		// its own, and stays. A plain member or a getter is the leaving module's when it is the value or
+		// getter in the leaving module's old entry at the path.
+		const leavingID = splitText(String(moduleID), MODULE_ID_SEPARATOR)[0];
+		const oldEntry =
+			ArrayMethods.find(this.slothlet.handlers.ownership.getPathHistory(target) ?? [], (entry) => entry.moduleID === moduleID) ?? null;
+		const memberMatches = (container) => {
+			const descriptor = Objects.getOwnPropertyDescriptor(container, key);
+			if (descriptor === undefined) return true;
+			const member = "value" in descriptor ? descriptor.value : descriptor.get;
+			const memberNode = resolveWrapper(member);
+			if (memberNode !== null) {
+				return splitText(String(memberNode.____slothletInternal.moduleID), MODULE_ID_SEPARATOR)[0] === leavingID;
+			}
+			return (
+				member === oldEntry?.value ||
+				(oldEntry?.kind === "accessor" && (member === oldEntry?.descriptor?.get || member === oldEntry?.descriptor?.set))
+			);
+		};
 		const holders = [];
 		for (let ofIndex = 0, ofList = this.slothlet.handlers.ownership.getPathHistory(parentPath); ofIndex < ofList.length; ofIndex++) {
 			const holder = resolveWrapper(ofList[ofIndex].value);
@@ -7210,11 +7231,12 @@ export class ApiManager extends ComponentBase {
 		}
 		for (let ofIndex = 0, ofList = holders; ofIndex < ofList.length; ofIndex++) {
 			const holder = ofList[ofIndex];
+			if (!memberMatches(holder)) continue;
 			if (Objects.hasOwn(holder, key)) {
 				frameworkWrite(holder, () => Reflect.deleteProperty(holder, key));
 			}
 			const impl = holder.____slothletInternal.impl;
-			if (impl && typeof impl === "object" && resolveWrapper(impl) === null) Reflect.deleteProperty(impl, key);
+			if (impl && typeof impl === "object" && resolveWrapper(impl) === null && memberMatches(impl)) Reflect.deleteProperty(impl, key);
 		}
 	}
 
@@ -10147,10 +10169,18 @@ export class ApiManager extends ComponentBase {
 		{ forceReplace = true, reloadGroup = setFrom([moduleID]), previousApi = null, ownershipBefore = null, placement = null } = {}
 	) {
 		// Another module replaced this whole namespace (forceOverwrite / a "replace" add) and still holds it:
-		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
+		// the reloaded module's content here stays shadowed, exactly as that add left it (#530) — but only
+		// for a module that replace parked, one placed before the module whose replace stands: a module
+		// merged in after the replace owns its own members here and goes through the container step and
+		// #putBack (#2196). When the standing owner cannot be named, the held answer stays as it was.
 		const ownership = this.slothlet.handlers.ownership;
 		const own = ArrayMethods.find(ownership?.getPathHistory(apiPath) ?? [], (entry) => entry.moduleID === moduleID);
-		const hidden = own?.shadowedBy || (placement == null ? undefined : SetMethods.has(placement.held, apiPath));
+		const placementHeld = placement == null ? undefined : SetMethods.has(placement.held, apiPath);
+		const standingOwner = placementHeld ? (ownership?.getCurrentOwner(apiPath)?.moduleID ?? null) : null;
+		const hidden =
+			own?.shadowedBy ||
+			(placementHeld &&
+				(standingOwner === null || (standingOwner !== moduleID && this.#addOrder(moduleID) < this.#addOrder(standingOwner))));
 		const split = hidden ? null : this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement);
 		const freshContribution = implForReload;
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the

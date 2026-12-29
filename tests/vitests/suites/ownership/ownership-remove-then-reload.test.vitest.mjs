@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:00:00-08:00 (1798250400)
+ *	@Last modified time: 2026-12-28T20:21:27-08:00 (1798518087)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -125,10 +125,13 @@ describe.each([["eager"], ["lazy"]])("a removal and a reload around a shared pat
 		for (const name of ["b", "c"]) write(name, "leaf", 2);
 		await api.slothlet.api.reload("h");
 
-		expect(await (await read("h.x"))()).toBe("c-x2");
-		expect(await read("h.shared.box.plain")).toBe("c2");
-		expect(ownerOf("h.x")).toBe("c");
-		expect(ownerOf("h.shared.box.plain")).toBe("c");
+		// The removal frees the paths a, b and c lost on; the first in the chain takes the freed path —
+		// the ruling of 12-26 ("The first in the chain. So if B was added first it takes the slot."),
+		// applied to this row (#2196): b was added before c, so b stands with its new code.
+		expect(await (await read("h.x"))()).toBe("b-x2");
+		expect(await read("h.shared.box.plain")).toBe("b2");
+		expect(ownerOf("h.x")).toBe("b");
+		expect(ownerOf("h.shared.box.plain")).toBe("b");
 	});
 
 	it("a full reload keeps a module removed whose mount path another module's function holds", async () => {
