@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T14:26:24-08:00 (1798496784)
+ *	@Last modified time: 2026-12-28T22:20:35-08:00 (1798525235)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -479,7 +479,7 @@ function runKeptMemberWrite(slothlet, apiPath, prop, held) {
 	const record = runningRecord(slothlet);
 	const run = record === null || record === undefined ? undefined : record[RUN_SELF];
 	if (run === undefined || run === null) return false;
-	const members = MapMethods.get(run.entries, ArrayMethods.join(splitText(apiPath, "."), RUN_PATH_SEPARATOR));
+	const members = MapMethods.get(run.writes, ArrayMethods.join(splitText(apiPath, "."), RUN_PATH_SEPARATOR));
 	if (members === undefined) return false;
 	const entry = MapMethods.get(members, prop);
 	if (entry === undefined) return false;
@@ -1165,7 +1165,7 @@ function runStoredAt(slothlet, parts) {
 	for (let at = run; at !== undefined && at !== null; at = at.parent) {
 		for (let length = parts.length; length >= 1; length--) {
 			const key = ArrayMethods.join(copyList(parts, 0, length - 1), RUN_PATH_SEPARATOR);
-			const members = MapMethods.get(at.entries, key);
+			const members = MapMethods.get(at.writes, key);
 			const entry = members === undefined ? undefined : MapMethods.get(members, parts[length - 1]);
 			if (entry === undefined) continue;
 			// The record keeps the member as the run's changes left it, one resolved descriptor per key: its value for
@@ -4955,7 +4955,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	const startRoot = snap?.root ?? null;
 	const run = {
 		// parent path key → (member → the resolved layer the run's change left there)
-		entries: new Map(),
+		writes: new Map(),
 		// the changes, in the order made
 		log: [],
 		// path key → names below it that the run's changes reach (namespaces only the run wrote)
@@ -5128,10 +5128,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			prop = change.parts[change.parts.length - 1];
 		}
 		const key = keyOf(parts);
-		let members = MapMethods.get(run.entries, key);
+		let members = MapMethods.get(run.writes, key);
 		if (members === undefined) {
 			members = new Map();
-			MapMethods.set(run.entries, key, members);
+			MapMethods.set(run.writes, key, members);
 		}
 		const before = MapMethods.get(members, prop);
 		// What stands for the member when the change is applied, asked once: the layer this run holds already, else
@@ -5323,7 +5323,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// `setOwnedProperty`, and a change to a member named with a dot is kept at the container the change was
 			// made on, under the name as it was given (#1601).
 			// A run opened in this one reads what this one had written when it opened (see readThroughOuter).
-			const members = outerHeld(MapMethods.get(run.entries, at));
+			const members = outerHeld(MapMethods.get(run.writes, at));
 			return members === undefined ? undefined : MapMethods.get(members, prop);
 		};
 		/**
@@ -8232,7 +8232,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								keys = listed;
 							}
 							if (!forked()) {
-								const members = outerHeld(MapMethods.get(run.entries, key));
+								const members = outerHeld(MapMethods.get(run.writes, key));
 								if (members !== undefined) {
 									const listed = mapEntriesToArray(members);
 									for (let index = 0; index < listed.length; index++) {
@@ -8406,7 +8406,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// What the run wrote is looked at first: it costs the records of the run, where reading the node's tree costs
 			// the tree.
 			const under = `${key}${RUN_PATH_SEPARATOR}`;
-			const helds = [run.entries, run.below, run.protos, run.closes, run.arrays, run.synthetic, run.nsEntries];
+			const helds = [run.writes, run.below, run.protos, run.closes, run.arrays, run.synthetic, run.nsEntries];
 			for (let index = 0; index < helds.length; index++) {
 				for (const name of mapKeys(helds[index])) if (key === "" || name === key || StringMethods.startsWith(name, under)) return false;
 			}
@@ -8526,7 +8526,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const node = nodeWrapperOf(instanceNodeOf(real));
 			const version = snapshotOf();
 			const listing = node === null || node === undefined ? setFrom([]) : setFrom(Reflect.ownKeys(node));
-			const entries = MapMethods.get(run.entries, key);
+			const entries = MapMethods.get(run.writes, key);
 			const gone = setFrom([]);
 			const recorded = entries === undefined ? [] : mapEntriesToArray(entries);
 			for (let index = 0; index < recorded.length; index++)
@@ -8644,7 +8644,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			// What the run wrote at the node is taken as the walk takes a member: a node read through the walk's member
 			// read, an accessor the run defined as the code it is.
-			const members = outerHeld(MapMethods.get(run.entries, key));
+			const members = outerHeld(MapMethods.get(run.writes, key));
 			let written = null;
 			if (members !== undefined) {
 				written = setFrom([]);

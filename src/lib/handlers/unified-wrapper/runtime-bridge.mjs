@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T23:56:25-08:00 (1798271785)
+ *	@Last modified time: 2026-12-28T22:20:36-08:00 (1798525236)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -89,6 +89,7 @@ let trustedRootOwn,
 	resultViews,
 	moduleProxyShapeEntry,
 	rootGate,
+	viewRecord,
 	WALK_SHAPES;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
@@ -196,7 +197,20 @@ function jsonSnapshot(value, key, stack, skipToJSON = false, code = null, path =
 			try {
 				const descriptor = Reflect.getOwnPropertyDescriptor(value, name);
 				if (!descriptor?.enumerable) continue;
-				if (code !== null && typeof descriptor.get === "function") listPush(code, name);
+				if (code !== null && typeof descriptor.get === "function") {
+					// A view over a held serialization describes a member it has not handed yet as a read of itself
+					// (#2418): that accessor is the view's own hand-out, not the module's code. The member is code
+					// when the view decides it as code — a key the walk that built the data read as code, or an
+					// accessor the object behind the view holds — and data the view stands over otherwise.
+					const record = viewRecord === undefined ? undefined : viewRecord(value);
+					if (record === undefined) {
+						listPush(code, name);
+					} else {
+						const held = Reflect.getOwnPropertyDescriptor(record.value, name);
+						if ((record.code !== null && SetMethods.has(record.code, name)) || held === undefined || !("value" in held))
+							listPush(code, name);
+					}
+				}
 				const got = value[name];
 				member = jsonSnapshot(got, name, stack, false, code !== null ? [] : null, path === "" ? name : `${path}.${name}`, marks);
 			} catch (error) {
@@ -248,7 +262,12 @@ function selfToJSON(key) {
 	for (const ofEntry of mapEntries(marks)) {
 		WeakMapMethods.set(WALK_SHAPES, ofEntry[0], ofEntry[1]);
 	}
-	return resultViews(rootGate(slothlet), data, "", [undefined], null, true);
+	// The self form is what the api hands whoever serializes it: the getters of it run as the reader the view was
+	// made for (#2418).
+	const viewed = resultViews(rootGate(slothlet), data, "", [undefined], null, true);
+	const handedRecord = viewRecord(viewed);
+	if (handedRecord !== undefined) handedRecord.handed = true;
+	return viewed;
 }
 
 /**
@@ -793,6 +812,7 @@ export function RuntimeBridgeLayer(Base) {
 					resultViews = methods.given.results;
 					moduleProxyShapeEntry = methods.is.moduleProxyShapeEntry;
 					rootGate = methods.root.gate;
+					viewRecord = methods.given.viewRecord;
 					WALK_SHAPES = methods.given.walkShapes;
 				});
 			}

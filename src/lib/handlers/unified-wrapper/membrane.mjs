@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T14:26:23-08:00 (1798496783)
+ *	@Last modified time: 2026-12-28T22:20:35-08:00 (1798525235)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1093,10 +1093,9 @@ function resultAsk(record, operation, ...args) {
 }
 
 /**
- * The value of a member of a serialized value, read as the view hands it on: a data member is read as it is, and a
- * getter runs as the reader the view was made for (#2418) — the serialization reads it for that reader, so the reads
- * its own code makes count as that reader's, as the twin's serialization's do. A trap of a module's own Proxy runs as
- * its module (see {@link runResultCode}).
+ * The value of a member of a serialized value, read as the view hands it on: a data member is read as it is, a getter
+ * of what the node's own code handed out runs as the reader the view was made for (#2418), and a getter of the node's
+ * own data — a trap of a module's own Proxy with it — runs as the module that supplied it (see {@link runResultCode}).
  * @param {object} record - The view's record.
  * @param {string|symbol} key - The member's key.
  * @returns {*} The value.
@@ -1106,13 +1105,20 @@ function resultRead(record, key) {
 	const read = () => Reflect.get(record.value, key, record.value);
 	if (!resultReadRunsCode(record, key)) return read();
 	if (record.proxy) return runResultCode(record, read, undefined, []);
-	const reader = record.made.currentWrapper;
-	// A view the host made holds its getter to whoever reads it now: the read runs as the reading flow does.
-	if (reader === null) return read();
-	const slothlet = record.wrapper.____slothlet;
-	const manager = slothlet.contextManager;
-	if (manager?.runInContext === undefined) return read();
-	return manager.runInContext(slothlet.instanceID, read, undefined, [], reader, true, false, record.made.ceiling);
+	// A getter of what the node's own code handed out — a `toJSON` answer, the self form — runs as the reader the
+	// view was made for: the serialization reads it for that reader, so the reads its own code makes count as that
+	// reader's, as the twin's serialization's do (#2418). A view the host made holds its getter to whoever reads it
+	// now: the read runs as the reading flow does. A getter of the node's own data runs as the module that supplied
+	// it (see {@link runResultCode}), as a node read runs it.
+	if (record.handed) {
+		const reader = record.made.currentWrapper;
+		if (reader === null) return read();
+		const slothlet = record.wrapper.____slothlet;
+		const manager = slothlet.contextManager;
+		if (manager?.runInContext === undefined) return read();
+		return manager.runInContext(slothlet.instanceID, read, undefined, [], reader, true, false, record.made.ceiling);
+	}
+	return runResultCode(record, read, undefined, []);
 }
 
 /**
@@ -1217,8 +1223,12 @@ function resultMember(record, key, member, dry = false) {
 					typeof out === "object" &&
 					out !== record.value &&
 					resolveWrapper(out) === null
-				)
-					return resultView(record.wrapper, out, record.path, record.made, record.kept, record.parent);
+				) {
+					// What a nested `toJSON` gave is handed out: its getters run as the reader the view was made for (#2418).
+					const handed = resultView(record.wrapper, out, record.path, record.made, record.kept, record.parent);
+					WeakMapMethods.get(RESULT_VIEWS, handed).handed = true;
+					return handed;
+				}
 				// What the method returned that is the raw value of this view, of one it stands inside, or of a member of
 				// either, is answered as that view: a method that returns `this` hands back the view the reader holds, so
 				// a cycle through it closes as plain JavaScript's does. A run's view of a raw object the method returned
@@ -1463,6 +1473,9 @@ function resultView(wrapper, value, path, made, kept, parent = null) {
 		origin: undefined,
 		// Which paths hold data in what the view stands over (see heldDataOf), once for all of its members.
 		heldData: parent === null ? null : parent.heldData,
+		// Whether the view stands over what the node's own code handed out (a `toJSON` answer, the self form) rather
+		// than over the node's own data: the getters of a handed value run as the reader the view was made for (#2418).
+		handed: parent === null ? false : parent.handed,
 		members: new Map(),
 		// The serialization's per-object answer (#2418): set on the top record when nothing can be refused beneath
 		// for the reader it was made for, and read through the parent chain. A member met again in the same
@@ -1701,7 +1714,24 @@ function resultShown(view, shown) {
 			continue;
 		}
 		if (described === undefined) continue;
-		if ("value" in described && isResultView(described.value)) described.value = resultShown(described.value, shown);
+		if ("value" in described) {
+			if (isResultView(described.value)) described.value = resultShown(described.value, shown);
+		} else {
+			// A member the view has not handed yet is described as a read of itself (#2418): the print shows what the
+			// reader may read of it, as it shows a member described with its value. A member the object behind the
+			// view holds as an accessor of its own stays one, as the print shows the module's code.
+			const held = Reflect.getOwnPropertyDescriptor(record.value, keys[index]);
+			if (held !== undefined && "value" in held) {
+				const handed = view[keys[index]];
+				if (handed !== undefined)
+					described = {
+						__proto__: null,
+						value: isResultView(handed) ? resultShown(handed, shown) : handed,
+						enumerable: described.enumerable,
+						configurable: true
+					};
+			}
+		}
 		Reflect.defineProperty(plain, keys[index], described);
 	}
 	return plain;

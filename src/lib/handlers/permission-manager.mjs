@@ -7,13 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
-<<<<<<< HEAD
- *	@Last modified time: 2026-12-28T05:52:47-08:00 (1798465967)
-||||||| parent of 66b6ece08 (fix(permissions): the serializer's hand-out is composed in one deciding function (#2418))
- *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
-=======
  *	@Last modified time: 2026-12-28T14:26:22-08:00 (1798496782)
->>>>>>> 66b6ece08 (fix(permissions): the serializer's hand-out is composed in one deciding function (#2418))
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -460,6 +454,28 @@ function runtime_patternReaches(pattern, target, beneath = false) {
 function runtime_endsInOneOf(pattern, names) {
 	const last = StringMethods.slice(pattern, StringMethods.lastIndexOf(pattern, ".") + 1);
 	return StringMethods.includes(pattern, "!") || RegExpMethods.exec(/^[\w$-]+$/, last) === null || SetMethods.has(names, last);
+}
+
+/**
+ * The matchers of one write-pattern segment, kept per segment: {@link runtime_patternReachesAbove} walks a pattern's
+ * own segments against the target's, so it asks per segment — the folded whole-pattern matchers
+ * {@link FOLDED_MATCHERS} keeps answer a whole pattern at once and do not split that way.
+ * @type {Map<string, function(string): boolean>}
+ * @private
+ */
+const SEGMENT_MATCHERS = new Map();
+
+/**
+ * Whether one segment of a write pattern matches a path segment.
+ * @param {string} segment - The pattern's segment (`*`, `?`, `!(a|b)` and literals).
+ * @param {string} name - The path's segment.
+ * @returns {boolean} Whether it matches.
+ * @private
+ */
+function runtime_segmentMatches(segment, name) {
+	let matcher = MapMethods.get(SEGMENT_MATCHERS, segment);
+	if (!matcher) MapMethods.set(SEGMENT_MATCHERS, segment, (matcher = compilePattern(segment)));
+	return matcher(name);
 }
 
 /**

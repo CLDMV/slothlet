@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T19:09:13-08:00 (1797822553)
+ *	@Last modified time: 2026-12-28T22:20:39-08:00 (1798525239)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,7 +25,7 @@
  *
  * The resolver answers the member as the change leaves it — a full descriptor, or null when the change deletes it or
  * the member stands absent — or {@link REFUSED} when plain JavaScript refuses the change. A run's record holds this
- * answer, one per key, as the step is recorded (see `run.entries` in `handlers/unified-wrapper/run`), so the record is
+ * answer, one per key, as the step is recorded (see `run.writes` in `handlers/unified-wrapper/run`), so the record is
  * the member as the run's changes left it with no earlier step replayed to read it.
  *
  * @module src/lib/helpers/descriptor-resolve
