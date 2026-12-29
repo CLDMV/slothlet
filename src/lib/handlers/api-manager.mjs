@@ -7330,6 +7330,27 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * What a module contributes at its mount, unwrapped of the builder's file key (#2531): the rebuild
+	 * composes a sole file at the mount as `{ <file>: value }` — the file key is the composition the add
+	 * mounted through, never a member the surface holds. The mount's contribution is the value, whenever
+	 * the build is a plain object whose only key is the mount's own last segment. A build with other keys
+	 * composes members beside it (a folder's files), and a build with no such key is not file-keyed.
+	 * @param {*} built - The rebuild's build at the mount.
+	 * @param {string} endpoint - The mount path.
+	 * @returns {*} The contribution.
+	 * @private
+	 */
+	#mountContributionOf(built, endpoint) {
+		if (endpoint === "." || endpoint === "") return built;
+		if (built === null || typeof built !== "object" || resolveWrapper(built) !== null) return built;
+		const parts = splitText(endpoint, ".");
+		const lastPart = parts[parts.length - 1];
+		if (!lastPart || !Objects.hasOwn(built, lastPart)) return built;
+		if (filterList(memberKeys(built), (k) => k !== lastPart).length > 0) return built;
+		return built[lastPart];
+	}
+
+	/**
 	 * Lay a rebuild out through the put-back (#2196): the record is settled and the fresh build is applied, so
 	 * the paths the rebuild decides go through #putBack, shallowest first — the module's own paths before and
 	 * after the change (a member the rebuild dropped, its entry gone from the record, is taken off both trees),
@@ -7339,11 +7360,11 @@ export class ApiManager extends ComponentBase {
 	 * @param {string} endpoint - The mount the rebuild applied at.
 	 * @param {object|null} was - The module's standing at the endpoint, taken before the rebuild.
 	 * @param {Set<string>} pathsBefore - The module's recorded paths before the rebuild.
-	 * @param {*} freshMounted - The rebuilt content the restore applied.
+	 * @param {*} contribution - What the module contributes at the mount, unwrapped of the builder's file key (#2531).
 	 * @returns {Promise<void>}
 	 * @private
 	 */
-	async #reloadPutBack(moduleID, endpoint, was, pathsBefore, wasByPath, freshMounted) {
+	async #reloadPutBack(moduleID, endpoint, was, pathsBefore, wasByPath, contribution) {
 		const ownership = this.slothlet.handlers.ownership;
 		if (!ownership) return;
 		const level = endpoint === "." || endpoint === "" ? "" : endpoint;
@@ -7373,13 +7394,21 @@ export class ApiManager extends ComponentBase {
 			if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return;
 			if (WeakSetMethods.has(seen, holder)) return;
 			WeakSetMethods.add(seen, holder);
-			const keys = filterList(memberKeys(holder), (k) => !isFrameworkReservedKey(k));
+			// An unmaterialized lazy shell holds no members as own keys — its members are the scan's names,
+			// served when it loads (#1248): the record keeps the members the shell lists, and nothing is read
+			// off the shell (a read would load it mid-reload).
+			const lazyShell = raw !== null && raw.____slothletInternal.mode === "lazy" && !raw.____slothletInternal.state.materialized;
+			const keys = lazyShell
+				? filterList(setValues(raw.____slothletInternal.memberNames ?? setFrom([])), (k) => !isFrameworkReservedKey(k))
+				: filterList(memberKeys(holder), (k) => !isFrameworkReservedKey(k));
 			ownership.dropMissing(moduleID, path, setFrom(filterList(keys, (k) => typeof k === "string")));
 			for (let ofIndex = 0, ofList = keys; ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
 				const memberPath = path === "" ? key : `${path}.${key}`;
 				const history = ownership.getPathHistory(memberPath);
 				if (ArrayMethods.some(history, (held) => held.moduleID !== moduleID && !held.shadowedBy)) SetMethods.add(named, memberPath);
+				// A shell's members are not on it yet: their own subtrees stay as the record holds them.
+				if (lazyShell) continue;
 				const described = Objects.getOwnPropertyDescriptor(holder, key);
 				// An accessor member is never read, and holds nothing to walk (#2196).
 				if (described && !("value" in described)) continue;
@@ -7389,7 +7418,11 @@ export class ApiManager extends ComponentBase {
 				}
 			}
 		};
-		await walk(freshMounted, level, new WeakSet());
+		// The walk decides the member paths of what the module contributes at the mount — the caller hands the
+		// unwrapped contribution, never the build the file key composes (#2531): a member path of the build
+		// would be the builder's intermediate file key, which the surface never laid and the put-back is never
+		// to surface.
+		await walk(contribution, level, new WeakSet());
 		// Shallowest first: a container's put-back loads its unread folders and takes its members out before a
 		// member's own decision runs. One put-back per member (#2196): a path a container step already decided
 		// is not re-decided by the pass.
@@ -7413,8 +7446,10 @@ export class ApiManager extends ComponentBase {
 	 * @returns {Promise<boolean>} True when an unread folder of a remaining module sits at the path or its parent.
 	 * @private
 	 */
-	async #needsLoad(apiPath, leaving) {
-		return (await this.#lazyUnmaterializedEntries(apiPath, leaving)).length > 0;
+	async #needsLoad(apiPath, leaving, rebuilt = false) {
+		// A rebuilt module is not a leaving one (#2196): its own unread shells ARE what stands, and the
+		// decision loads them like any other remaining module's (#2196).
+		return (await this.#lazyUnmaterializedEntries(apiPath, rebuilt ? null : leaving)).length > 0;
 	}
 
 	/**
@@ -7487,8 +7522,10 @@ export class ApiManager extends ComponentBase {
 		// Loaded first: a lazy contribution not read yet holds no content to stand on, and a remaining module's
 		// unread folder at the path holds members the record does not know yet — a decision taken before it
 		// loads would take them for missing (#2196).
-		if (await this.#needsLoad(apiPath, leaving)) {
-			await this.#loadContributions(apiPath, leaving);
+		if (await this.#needsLoad(apiPath, leaving, rebuilt)) {
+			// The same scope the check read: a rebuilt module is not a leaving one (#2196), so its own
+			// unread shells load with the rest.
+			await this.#loadContributions(apiPath, rebuilt ? null : leaving);
 			now = ownership.standingAt(apiPath, undefined, exclude);
 		}
 		for (
@@ -7945,7 +7982,16 @@ export class ApiManager extends ComponentBase {
 		// exactly as a selective reload detects the custom properties it carries across (an empty fresh api:
 		// every plain or user-assigned value counts). Only the keys are read here and nothing is restored
 		// from the carry, so the accessor stash (#2138) is not built.
-		const customKeys = setFrom(Objects.keys(this._collectCustomProperties(live, {}, null, false)));
+		// A member the record stands for is no host's custom value: the put-back decides it at its own path,
+		// and the container's content set keeps what the record stood for (#2196). The empty fresh api counts
+		// every plain value as custom — that answer is for values neither module owns, never for a member the
+		// record holds.
+		const customKeys = setFrom(
+			filterList(Objects.keys(this._collectCustomProperties(live, {}, null, false)), (key) => {
+				const childPath = apiPath === "" ? key : `${apiPath}.${key}`;
+				return ownership.getCurrentOwner(childPath) === null;
+			})
+		);
 		// The one answer (#2196): the live entry's content, and its file and folder, which the folder privacy rule and
 		// the self-call bypass compare (#815); set before the impl, whose export path is read against the file. A node
 		// the live entry records itself stands on that content already.
@@ -8884,7 +8930,7 @@ export class ApiManager extends ComponentBase {
 				// The rebuild runs whole, then the put-back decides the level — mid-rebuild the record names
 				// members the next rebuild would still refresh (#2196).
 				const pass = await this._reloadByModuleID(moduleID);
-				if (pass) await this.#reloadPutBack(pass.moduleID, pass.endpoint, pass.was, pass.pathsBefore, pass.wasByPath, pass.freshMounted);
+				if (pass) await this.#reloadPutBack(pass.moduleID, pass.endpoint, pass.was, pass.pathsBefore, pass.wasByPath, pass.contribution);
 			}
 			// ApiPath-based reload: rebuild all contributing caches
 			else await this._reloadByApiPath(apiPath, options);
@@ -9048,7 +9094,15 @@ export class ApiManager extends ComponentBase {
 		// member's descriptor is this reload's, never the previous build's. The entries' decision state is left
 		// as the record holds it, and nothing is claimed: the placement is the reload's own, and the settle at
 		// its close re-decides the entries as the mount's landing did.
-		ownership?.retouchSubtree?.(freshMounted, moduleID, oldEntry.endpoint, { collisionMode: oldEntry.collisionMode });
+		// The record holds what the module contributes at the mount, unwrapped of the builder's file key — the
+		// applied shape the restore laid, as the add's own build and mounting answered (#2531). The build the
+		// rebuild composes keeps the file key ({ <file>: value }); the retouch re-records the module's entries
+		// from the contribution, never from the build, or the file key registers as a member path the surface
+		// never laid and the put-back surfaces the builder's intermediate.
+		const contribution = this.#mountContributionOf(freshMounted, oldEntry.endpoint);
+		const endpointPath = oldEntry.endpoint && oldEntry.endpoint !== "." ? oldEntry.endpoint : "";
+		const liveAtMount = this.#memberAtPath(this.slothlet.api, endpointPath ? splitText(endpointPath, ".") : []);
+		ownership?.retouchSubtree?.(contribution, moduleID, endpointPath, { collisionMode: oldEntry.collisionMode, live: liveAtMount });
 		// The placement closes: the settle puts the module's entries on the number its mount took and
 		// re-decides their losses as the mount's own landing did (#2196).
 		ownership?.endMountPlacement?.(moduleID);
@@ -9066,7 +9120,7 @@ export class ApiManager extends ComponentBase {
 
 		// The put-back decides the level once the whole rebuild has run: the caller runs it over the inputs the
 		// rebuild gathered, so a multi-module reload decides on the settled record (#2196).
-		return { moduleID, endpoint: oldEntry.endpoint, was: wasEndpoint, pathsBefore, wasByPath, freshMounted };
+		return { moduleID, endpoint: oldEntry.endpoint, was: wasEndpoint, pathsBefore, wasByPath, freshMounted, contribution };
 	}
 
 	/**
@@ -9158,7 +9212,7 @@ export class ApiManager extends ComponentBase {
 		// #putBack, a member the rebuild dropped taken off, what stands defined or swapped from the record.
 		for (let ofIndex = 0, ofList = passes; ofIndex < ofList.length; ofIndex++) {
 			const pass = ofList[ofIndex];
-			await this.#reloadPutBack(pass.moduleID, pass.endpoint, pass.was, pass.pathsBefore, pass.wasByPath, pass.freshMounted);
+			await this.#reloadPutBack(pass.moduleID, pass.endpoint, pass.was, pass.pathsBefore, pass.wasByPath, pass.contribution);
 		}
 
 		// Apply metadata update from reload options AFTER all caches are rebuilt.
@@ -10274,8 +10328,18 @@ export class ApiManager extends ComponentBase {
 			standing === null && typeof previousImpl === "function" && typeof implForReload !== "function" && typeof previousApi !== "function";
 		const adoptedCallableBefore = wrapper.____slothletInternal.adoptedCallableFrom;
 
+		// An entry recording this node stands for what the node holds, so before another module's content takes the
+		// node over, the other modules' entries are pinned to theirs: a later restore reads it there (#2196). A
+		// scoped apply that sets children aside is no takeover: the set-aside children go back on below, so the
+		// entries that record the node keep reading through to the combined content, and nothing is pinned (#2196).
+		const heldImpl = wrapper.____slothletInternal.impl;
+		if (!setsAside && moduleID && heldImpl !== null && heldImpl !== undefined && heldImpl !== implForReload)
+			ownership?.pinLiveEntries?.(apiPath, wrapper, heldImpl, resolveWrapper, moduleID);
+
 		// The module's own contribution first, so its members are recorded from its own code (#2196).
+		wrapper.____slothletInternal.scopedSharedApply = setsAside === true;
 		wrapper.___setImpl(implForReload, moduleID, false, true, forceReplace);
+		wrapper.____slothletInternal.scopedSharedApply = undefined;
 
 		if (split && MapMethods.size(split.foreign) + MapMethods.size(split.shared) > 0) this._reattachSetAsideChildren(wrapper, split);
 		if (answeredByOther) {

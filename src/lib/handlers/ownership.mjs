@@ -730,9 +730,27 @@ export class OwnershipManager extends ComponentBase {
 	placementOf(moduleID, endpoint) {
 		if (typeof moduleID !== "string" || !moduleID) return undefined;
 		const record = MapMethods.get(this.moduleMounts, moduleID);
-		if (!record) return undefined;
-		if (endpoint === "." || endpoint === "") return record.basePlaced;
-		return MapMethods.get(record.placements, endpoint);
+		if (record) {
+			if (endpoint === "." || endpoint === "") return record.basePlaced;
+			return MapMethods.get(record.placements, endpoint);
+		}
+		// A mount record an add counted itself out of — the add gave nothing back and nothing stayed mounted
+		// — no longer carries the number its landing took. The entries it placed still do: the reload's
+		// replay re-runs the add where it sat, never at a fresh number a later module's landing would then
+		// outrank (#2139, #2531).
+		let placed;
+		const ofList = mapEntries(this.pathToModule);
+		for (let ofIndex = 0; ofIndex < ofList.length; ofIndex++) {
+			const path = ofList[ofIndex][0];
+			if (endpoint !== "." && endpoint !== "" && path !== endpoint && !StringMethods.startsWith(path, `${endpoint}.`)) continue;
+			const heldStack = ofList[ofIndex][1];
+			for (let index = 0; index < heldStack.length; index++) {
+				const entry = heldStack[index];
+				if (entry.moduleID !== moduleID || entry.placed === undefined) continue;
+				if (placed === undefined || entry.placed > placed) placed = entry.placed;
+			}
+		}
+		return placed;
 	}
 
 	/**
@@ -779,6 +797,12 @@ export class OwnershipManager extends ComponentBase {
 					const entry = stack[index];
 					if (entry.moduleID !== moduleID) continue;
 					entry.placed = active.placed;
+					// A leaf the rebuild refreshed is the lone-value decision (#2531): at a path another module's
+					// container holds, it goes beneath what stands there now, whatever landed first. The replay's
+					// past window never saw the container that holds members at the path, and deciding the leaf
+					// against it would flip a settled standing the tree never gave up.
+					const nowLive =
+						isLeafValue(entry.value) && !isCallableValue(entry.value) ? this.#liveEntry(filterList(stack, (held) => held !== entry)) : live;
 					// The settle decides as the mount itself: the entry's `source` is whatever re-touched
 					// it last — the confirming walk that carried the value overwrites it to
 					// "subtree-confirm", and a confirm source is excluded from every loss decision by
@@ -787,7 +811,9 @@ export class OwnershipManager extends ComponentBase {
 					// placement's own, taken on the number this mount took.
 					// A loss whose winner was removed stands beneath what came back live then, wherever that landed.
 					const standing =
-						entry.isMergeLoss && (!live || live.isMergeLoss) ? this.#liveEntry(this.#landedBefore(stack, Infinity, null, moduleID)) : live;
+						entry.isMergeLoss && (!nowLive || nowLive.isMergeLoss)
+							? this.#liveEntry(this.#landedBefore(stack, Infinity, null, moduleID))
+							: nowLive;
 					// Others that are all losses lost to this module: added again, it is still the one live.
 					entry.isMergeLoss =
 						!standing?.isMergeLoss &&
@@ -2462,7 +2488,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @example
 	 * ownership.retouchSubtree(freshMounted, "b", "h", { collisionMode: "replace" });
 	 */
-	retouchSubtree(api, moduleID, path, { collisionMode = "merge", visited = new WeakSet() } = {}) {
+	retouchSubtree(api, moduleID, path, { collisionMode = "merge", visited = new WeakSet(), live } = {}) {
 		if (!api || typeof api !== "object") return;
 		if (WeakSetMethods.has(visited, api)) return;
 		WeakSetMethods.add(visited, api);
@@ -2477,6 +2503,13 @@ export class OwnershipManager extends ComponentBase {
 					return [key, readWithoutMaterializing(api, inner, key), undefined];
 				})
 			: Objects.entries(api);
+		// A node entry names the node that stands: the live tree owns a node's content — the restore lays the
+		// build's content on the live wrapper and drops the build's own carrier (a lazy shell's loader travels to
+		// the live node, the shell itself is invalidated, #588) — so a member the build holds as a node is
+		// recorded at the live counterpart the restore left standing. A member the build holds as a value is the
+		// contribution itself: an apply that sets other modules' children aside leaves the old value in the live
+		// parent's impl, so naming the live view there would keep the code the reload is replacing.
+		const liveInner = live === undefined || live === null ? undefined : (resolveWrapper(live) ?? live);
 		for (let ofIndex = 0, ofList = entries; ofIndex < ofList.length; ofIndex++) {
 			const ofEntry = ofList[ofIndex],
 				key = ofEntry[0],
@@ -2489,9 +2522,12 @@ export class OwnershipManager extends ComponentBase {
 				continue;
 			}
 			if (value !== undefined) {
-				this.retouchMember(moduleID, childPath, value, undefined, collisionMode);
-				if (value !== null && typeof value === "object" && !Arrays.isArray(value) && !frontsUserProxy(value)) {
-					this.retouchSubtree(value, moduleID, childPath, { collisionMode, visited });
+				const liveValue =
+					liveInner === undefined || resolveWrapper(value) === null ? undefined : readWithoutMaterializing(live, liveInner, key);
+				const recorded = liveValue !== undefined ? liveValue : value;
+				this.retouchMember(moduleID, childPath, recorded, undefined, collisionMode, liveValue !== undefined);
+				if (recorded !== null && typeof recorded === "object" && !Arrays.isArray(recorded) && !frontsUserProxy(recorded)) {
+					this.retouchSubtree(value, moduleID, childPath, { collisionMode, visited, live: recorded });
 				}
 			}
 		}
@@ -2509,14 +2545,17 @@ export class OwnershipManager extends ComponentBase {
 	 * @returns {void}
 	 * @private
 	 */
-	retouchMember(moduleID, apiPath, value, descriptor = undefined, collisionMode = "merge") {
+	retouchMember(moduleID, apiPath, value, descriptor = undefined, collisionMode = "merge", standing = false) {
 		const stack = MapMethods.get(this.pathToModule, apiPath);
 		const entry = stack === undefined ? undefined : ArrayMethods.find(stack, (held) => held.moduleID === moduleID);
 		if (entry !== undefined) {
 			// A node the entry records stays the entry's: the rebuild set the live wrapper's impl to the fresh
 			// content, so the entry keeps naming the wrapper references held before answer through (#2196). The
-			// fresh build's own wrapper is the carrier of that content, never the record's answer.
-			if (entry.kind === "node" && descriptor === undefined && resolveWrapper(value) !== null) return;
+			// fresh build's own wrapper is the carrier of that content, never the record's answer. When the caller
+			// resolved the live counterpart, that IS the wrapper that stands — the rebuild's own construction
+			// events fire impl:created for the carrier first and would otherwise have left the entry naming the
+			// dropped carrier (#2196) — so the entry follows the standing.
+			if (!standing && entry.kind === "node" && descriptor === undefined && resolveWrapper(value) !== null) return;
 			this.#recordValue(entry, value, descriptor);
 			return;
 		}

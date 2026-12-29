@@ -2055,17 +2055,6 @@ export function MaterializeLayer(Base) {
 					this.____slothletInternal.runPrototype = undefined;
 				}
 
-				// An entry recording this node stands for what the node holds, so before another module's content takes the
-				// node over, the other modules' entries are pinned to theirs: a later restore reads it there (#2196).
-				const heldImpl = this.____slothletInternal.impl;
-				if (moduleID && heldImpl !== null && heldImpl !== undefined && heldImpl !== newImpl)
-					this.____slothlet.handlers?.ownership?.pinLiveEntries?.(
-						this.____slothletInternal.apiPath,
-						this,
-						heldImpl,
-						resolveWrapper,
-						moduleID
-					);
 				const priorAdoptOwner = this.____slothletInternal.adoptOwner;
 				if (attributeChildren && moduleID) this.____slothletInternal.adoptOwner = moduleID;
 				try {
@@ -2095,6 +2084,9 @@ export function MaterializeLayer(Base) {
 						// The root's placement announces this member itself (see ApiManager#setOwnedProperty): the public
 						// re-emit of this change is left to it.
 						announced: this.____slothletInternal.announcedByPlacement === true,
+						// A scoped-shared apply set children of other modules aside (they go back on below): the change
+						// is no placement of this module's content, and the ownership recording reads this (#2196).
+						scopedShared: this.____slothletInternal.scopedSharedApply === true,
 						moduleID: extractedModuleId,
 						filePath: wrapperMetadata?.filePath,
 						exportPath: this.____slothletInternal.exportPath ?? null,

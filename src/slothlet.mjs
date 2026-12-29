@@ -1505,6 +1505,10 @@ class Slothlet {
 				// contribution with no module neither registers nor fires the public event. The same holds for a full-isolation
 				// run's tree write, whose copied nodes carry no module metadata, so a run leaves no warning behind.
 				if (!data.moduleID) return;
+				// A scoped-shared apply set the other modules' children aside and put them back: the node never
+				// stands on this module's content alone, so the change records no contribution here — the restore
+				// and the retouch record the module's own entries where the answer is known (#2196).
+				if (data.scopedShared === true) return;
 				// Get collision mode from config or use default
 				// config.api.collision.mode.api is always set after normalization; "merge" fallback never reached.
 				/* v8 ignore next */
@@ -1552,7 +1556,10 @@ class Slothlet {
 						ownership.recordContribution(
 							data.moduleID,
 							data.apiPath,
-							resolveWrapper(currentOwner.value) ? (data.____wrapperRef?.____slothletInternal?.proxy ?? currentOwner.value) : implValue
+							// The record holds what stands: the owner entry's wrapper is the node the reload left on the
+							// tree (a lazy reset travels the fresh loader to it, #588), not the rebuild's own carrier, which
+							// the restore drops once the content is applied (#2196).
+							resolveWrapper(currentOwner.value) ? currentOwner.value : implValue
 						);
 				}
 				// #398: surface the PUBLIC, post-placement impl:changed — only when this contribution is

@@ -146,4 +146,22 @@ describe.each([["eager"], ["lazy"]])("a removal and a reload around a shared pat
 		expect(ownerOf("h.x")).toBe("b");
 		expect(ownerOf("h.x.main")).toBe(null);
 	});
+
+	// Finding F (#2196): a module mounted twice under one id — a reload by id rebuilds one mount's cache,
+	// and the mount it did not rebuild must still answer the edited files' value, not the import Node's
+	// cache held from before the edit. RED on this tree and on next's tip (characterization; the fix is
+	// design-level — reload-scope-vs-mount semantics — and is not part of the step-3 commit).
+	it("a module mounted twice answers its edited files at the mount a reload by id did not rebuild", async () => {
+		write("a", "leaf", 1);
+		write("b", "leaf", 1);
+		await add("a", "g");
+		await add("b", "g", "replace");
+		await add("b", "h", "replace");
+		await api.slothlet.api.remove("a");
+		write("b", "leaf", 2);
+		await api.slothlet.api.reload("b");
+
+		expect(await read("g.shared.box.plain")).toBe("b2");
+		expect(await read("h.shared.box.plain")).toBe("b2");
+	});
 });
