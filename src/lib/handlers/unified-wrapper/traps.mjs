@@ -5069,17 +5069,24 @@ export function TrapsLayer(Base) {
 					// into an array, is refused before anything is stored. The framework's own writes are not a put-back.
 					if (!ownWrite) wrapper.____slothlet.handlers.apiManager.refuseRetiredPutBack(value, wrapper);
 					// A write through a stale view of a node a removal or a delete took off the tree dies with the node
-					// (the row's spec in #495's suite; the ruling of 2026-12-28 keeps the node's content for reads, not
-					// for writes): nothing lands on the node or on what it held, and the write is absorbed silently, as
-					// the invalidated view answered while the content was still dropped. The framework's own writes are
-					// not a stale view's (see `ownWrite`), and a put-back of a retired node was refused above.
-					if (wrapper.____slothletInternal.invalid && !ownWrite) return true;
+					// for the host and for code no module's call accounts for (the row's spec in #495's suite; the ruling
+					// of 2026-12-28 keeps the node's content for reads, not for a host write): nothing lands on the node
+					// or on what it held, and the write is absorbed silently. A module's write through a kept reference
+					// is decided as any write is — the rules of the member's path answer it, and what they allow lands on
+					// the kept content, as the kept object goes on being the object it was (#2533; the kept-object rows of
+					// the run-exact-key-deny suite). The framework's own writes are not a stale view's (see `ownWrite`),
+					// and a put-back of a retired node was refused above.
+					if (wrapper.____slothletInternal.invalid && !ownWrite) {
+						const identity = wrapper.____slothlet.contextManager?.getCallerIdentity?.(wrapper.____slothlet.instanceID);
+						if (!identity?.currentWrapper) return true;
+					}
 					// A value another module or the host writes onto the node is theirs, handed to this one (#597).
 					markWritten(wrapper, value);
 					// An object written after the api was built is data (#826).
 					wrapper.___markAssignedData(value);
 					if (
 						wrapper.____slothletInternal.mode === "lazy" &&
+						!wrapper.____slothletInternal.invalid &&
 						!wrapper.____slothletInternal.state.materialized &&
 						!wrapper.____slothletInternal.state.inFlight
 					) {
