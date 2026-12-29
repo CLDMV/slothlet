@@ -708,13 +708,6 @@ describe.each(CONFIGS)("Context > a member the run made writable again takes the
 		expect(made.outcome).toBe("ok");
 		expect(made.seen).toBe(9);
 	});
-
-	it("the instance keeps the members as it holds them after the taken writes", async () => {
-		expect(api.w).toBe(1);
-		expect(Object.getOwnPropertyDescriptor(api, "w")?.writable).toBe(false);
-		expect(api.ns.x).toBe(1);
-		expect(Object.getOwnPropertyDescriptor(api.ns, "x")?.writable).toBe(false);
-	});
 });
 
 describe.each(CONFIGS)("Context > a member the run defines read-only refuses a write (#1493) — $name", ({ config }) => {
@@ -941,13 +934,6 @@ describe.each(CONFIGS)("Context > a definition naming no writability keeps what 
 			expect(made.seen).toBe(9);
 		}
 	);
-
-	it("the instance keeps the members as it holds them after the taken writes", async () => {
-		expect(api.w).toBe(1);
-		expect(Object.getOwnPropertyDescriptor(api, "w")?.writable).toBe(false);
-		expect(api.ns.x).toBe(1);
-		expect(Object.getOwnPropertyDescriptor(api.ns, "x")?.writable).toBe(false);
-	});
 });
 
 describe.each(CONFIGS)("Context > an accessor the run defines after an unlock refuses the write again (#1493) — $name", ({ config }) => {
@@ -1146,13 +1132,6 @@ describe.each(CONFIGS)("Context > a nested run takes the write the outer run unl
 			expect(made.seen).toBe(9);
 		}
 	);
-
-	it("the instance keeps the members as it holds them after the taken writes", async () => {
-		expect(api.w).toBe(1);
-		expect(Object.getOwnPropertyDescriptor(api, "w")?.writable).toBe(false);
-		expect(api.ns.x).toBe(1);
-		expect(Object.getOwnPropertyDescriptor(api.ns, "x")?.writable).toBe(false);
-	});
 });
 
 describe.each(CONFIGS)("Context > a definition naming no value or accessor half keeps the accessor (#1601) — $name", ({ config }) => {
@@ -2352,11 +2331,6 @@ describe.each(CONFIGS)(
 				expect(made.seen).toBe(7);
 			}
 		);
-
-		it("the instance keeps the members as it holds them after the rows", async () => {
-			expect(api.w).toBe(1);
-			expect(api.ns.x).toBe(1);
-		});
 	}
 );
 
@@ -2429,11 +2403,6 @@ describe.each(CONFIGS)("Context > every run a write passes through answers with 
 			expect(made.middle.inner.seen).toBe(9);
 		}
 	);
-
-	it("the instance keeps the members as it holds them after the rows", async () => {
-		expect(api.w).toBe(1);
-		expect(api.ns.x).toBe(1);
-	});
 });
 
 describe.each(CONFIGS)("Context > a root symbol member the host holds nothing of follows the record (#1601) — $name", ({ config }) => {
@@ -2711,11 +2680,6 @@ describe.each(CONFIGS)(
 				});
 			}
 		);
-
-		it("the instance keeps the members as it holds them after the rows", async () => {
-			expect(api.w).toBe(1);
-			expect(api.ns.x).toBe(1);
-		});
 	}
 );
 
@@ -2836,11 +2800,6 @@ describe.each(CONFIGS)(
 			// the holder answers is still the accessor, and the getter reads the value the setter set.
 			expect(made.through).toEqual({ own: false, read: 9, held: { accessor: true, value: undefined } });
 			expect(made.seen).toBe(9);
-		});
-
-		it("the instance keeps the members as it holds them after the rows", async () => {
-			expect(api.w).toBe(1);
-			expect(api.ns.x).toBe(1);
 		});
 	}
 );
@@ -2974,11 +2933,6 @@ describe.each(CONFIGS)("Context > a deletion of a member the run made fixed is r
 			expect(made.described).toBeNull();
 		}
 	);
-
-	it("the instance keeps the members as it holds them after the rows", async () => {
-		expect(api.w).toBe(1);
-		expect(api.ns.x).toBe(1);
-	});
 });
 
 describe.each(CONFIGS)("Context > a closing the run makes reports its members as a plain object does (#1601) — $name", ({ config }) => {
@@ -3038,11 +2992,6 @@ describe.each(CONFIGS)("Context > a closing the run makes reports its members as
 		expect(made.closed).toBe("TypeError");
 		expect(made.described).toEqual({ value: 5, writable: true, enumerable: true, configurable: true, hasGet: false, hasSet: false });
 		expect(made.newKey).toBe("ok");
-	});
-
-	it("the instance keeps the members as it holds them after the rows", async () => {
-		expect(api.w).toBe(1);
-		expect(api.ns.x).toBe(1);
 	});
 });
 
@@ -3803,5 +3752,34 @@ describe.each(
 			}
 		}
 		expect(made).toEqual(expected);
+	});
+});
+
+describe("Context > the instance keeps the members as it holds them after the run's writes", () => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...CONFIGS[0].config, base: BASE, silent: true });
+		await api.m.seed();
+		// The host makes `w` and `ns.x` read-only, the way it does: still configurable, so a run's own
+		// definition of them can answer as writable without the instance changing.
+		Object.defineProperty(api, "w", { writable: false });
+		Object.defineProperty(api.ns, "x", { writable: false });
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it("the instance keeps the members as it holds them after the taken writes", async () => {
+		const made = await defineAndWrite(FLOWS.run, api, ROOT_PATH, { writable: true }, 9);
+		expect(made.defined).toBe("ok");
+		expect(made.outcome).toBe("ok");
+		expect(made.seen).toBe(9);
+		expect(api.w).toBe(1);
+		expect(Object.getOwnPropertyDescriptor(api, "w")?.writable).toBe(false);
+		expect(api.ns.x).toBe(1);
+		expect(Object.getOwnPropertyDescriptor(api.ns, "x")?.writable).toBe(false);
 	});
 });
