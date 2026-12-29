@@ -5068,6 +5068,12 @@ export function TrapsLayer(Base) {
 					// A node a delete or a removal took off the tree stands for nothing: storing it back, under any key or
 					// into an array, is refused before anything is stored. The framework's own writes are not a put-back.
 					if (!ownWrite) wrapper.____slothlet.handlers.apiManager.refuseRetiredPutBack(value, wrapper);
+					// A write through a stale view of a node a removal or a delete took off the tree dies with the node
+					// (the row's spec in #495's suite; the ruling of 2026-12-28 keeps the node's content for reads, not
+					// for writes): nothing lands on the node or on what it held, and the write is absorbed silently, as
+					// the invalidated view answered while the content was still dropped. The framework's own writes are
+					// not a stale view's (see `ownWrite`), and a put-back of a retired node was refused above.
+					if (wrapper.____slothletInternal.invalid && !ownWrite) return true;
 					// A value another module or the host writes onto the node is theirs, handed to this one (#597).
 					markWritten(wrapper, value);
 					// An object written after the api was built is data (#826).
