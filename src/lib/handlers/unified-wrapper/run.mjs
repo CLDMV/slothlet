@@ -2057,6 +2057,9 @@ function noteInstanceChange(slothlet, parts, trap, b, c) {
 function runCreatedOwner(slothlet, apiPath) {
 	let run = runningRecord(slothlet)?.[RUN_SELF];
 	if (run === undefined || run === null) return undefined;
+	// A member with no api path (a symbol key carries none) can hold no change record either: the run's writes
+	// are keyed by path, so nothing is kept there and the registry answers (#1736).
+	if (typeof apiPath !== "string") return undefined;
 	const parts = splitText(apiPath, ".");
 	const prop = parts[parts.length - 1];
 	const key = ArrayMethods.join(listCopy(parts, 0, parts.length - 1), RUN_PATH_SEPARATOR);
