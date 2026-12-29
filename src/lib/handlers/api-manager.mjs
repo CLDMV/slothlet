@@ -3682,8 +3682,14 @@ export class ApiManager extends ComponentBase {
 		// The member was a module's own: its node says so. A member the host wrote (its node carries no module, or is
 		// one the host assigned) is the host's own content, which the rebuild carries and the runtime change notes
 		// already keep right (#1132); a module-created member is its creator's, and the delete of it stands in the
-		// history as the module's own delete of a member does.
-		if (wrapper.____slothletInternal.moduleID != null && wrapper.____slothletInternal.userAssigned !== true) {
+		// history as the module's own delete of a member does. A delete a run makes stands in the run's own record,
+		// not here (#1528): the reload that follows brings the member back, and the run's record is what keeps its
+		// change for the run — the history replaying the delete would take the rebuilt member off again.
+		if (
+			wrapper.____slothletInternal.moduleID != null &&
+			wrapper.____slothletInternal.userAssigned !== true &&
+			unifiedWrapperOwn.runningRecord(this.slothlet) === null
+		) {
 			listPush(this._historyState().operationHistory, { type: "delete", apiPath: atPath });
 		}
 		// The functions captured for routines at and under the path go as remove() lets them go: it invalidates them, so

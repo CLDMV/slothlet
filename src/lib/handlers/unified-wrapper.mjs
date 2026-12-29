@@ -973,6 +973,17 @@ function pendingRunOpeningDescriptor(node, prop, member) {
 }
 
 /**
+ * Forwards to the Run layer's `runningRecord`: this file hands it out (see {@link internals}) before the chain
+ * may exist.
+ * @param {object} slothlet - The instance.
+ * @returns {object|null} The record of the run the code running now is in, or null outside any run.
+ * @internal
+ */
+function runningRecord(slothlet) {
+	return M.run.runningRecord(slothlet);
+}
+
+/**
  * Forwards to the Run layer's `runWriteRefused`: this file hands it out (see {@link internals}) before the chain
  * may exist.
  * @returns {boolean} Whether the write is refused.
@@ -2534,6 +2545,7 @@ export function internals(consumer) {
 				takeRunWrite,
 				pendingRunWriteRecord,
 				pendingRunOpeningDescriptor,
+				runningRecord,
 				runWriteRefused,
 				runCreatedOwner,
 				asFrameworkOp,
