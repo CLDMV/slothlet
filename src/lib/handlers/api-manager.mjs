@@ -2595,6 +2595,13 @@ export class ApiManager extends ComponentBase {
 		const owner = this.slothlet.baseModuleID ?? null;
 		if (!ownership || owner === null || parts.length === 0 || SetMethods.has(FRAMEWORK_ROOT_SEGMENTS, parts[0])) return null;
 		if (ownership.getCurrentOwner(ArrayMethods.join(parts, ".")) !== null || this.#memberAt(parts).exists) return null;
+		// A write inside a module's owned subtree places the member for that subtree's module: the ancestor's
+		// module keeps owning what is created beneath it, so the host records no owner of its own here — an
+		// entry at the placed member would refuse the subtree's module its own writes beneath it (#1710).
+		for (let depth = 1; depth < parts.length; depth++) {
+			const ancestor = ownership.getCurrentOwner(ArrayMethods.join(copyList(parts, 0, depth), "."));
+			if (ancestor !== null && ancestor.moduleID !== owner) return null;
+		}
 		return { owner, created: true };
 	}
 
