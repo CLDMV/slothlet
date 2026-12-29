@@ -4515,16 +4515,29 @@ class Slothlet {
 			// oldApiState is always the old api manager's state, whose history is always an array; `?? []` is never taken.
 			/* v8 ignore next */
 			const recorded = () => oldApiState?.operationHistory ?? [];
-			while (operationHistory.length < recorded().length) {
-				const operation = recorded()[operationHistory.length];
+			// A recorded delete whose member the rebuild does not hold is spent (#1711): the file dropped the
+			// member, so nothing keeps the deletion holding and the record goes — a later version of the file
+			// that has the member again brings it back. It replays nothing and is not carried.
+			let readAt = 0;
+			while (readAt < recorded().length) {
+				const operation = recorded()[readAt++];
+				if (operation.type === "delete" && (await this.handlers.apiManager.spentDeleteReplay(operation.apiPath))) continue;
 				listPush(operationHistory, operation);
 				await this.#replayOperation(operation);
 			}
 		} else {
 			operationHistory = carried.history;
-			for (let ofIndex = 0, ofList = operationHistory; ofIndex < ofList.length; ofIndex++) {
-				const operation = ofList[ofIndex];
+			// A recorded delete whose member the rebuild does not hold is spent (#1711): the file dropped the
+			// member, so nothing keeps the deletion holding and the record goes — a later version of the file
+			// that has the member again brings it back. It replays nothing and is not carried.
+			for (let ofIndex = 0; ofIndex < operationHistory.length;) {
+				const operation = operationHistory[ofIndex];
+				if (operation.type === "delete" && (await this.handlers.apiManager.spentDeleteReplay(operation.apiPath))) {
+					listSplice(operationHistory, ofIndex, 1);
+					continue;
+				}
 				if (operation.type === "add" || operation.type === "remove" || operation.type === "delete") await this.#replayOperation(operation);
+				ofIndex++;
 			}
 		}
 

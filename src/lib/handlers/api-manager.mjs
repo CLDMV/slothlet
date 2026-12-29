@@ -5504,6 +5504,30 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether a recorded delete of the member at `apiPath` is spent on the tree the reload built (#1711): the
+	 * rebuild did not place the member — the file dropped it — so nothing keeps the deletion holding any more, and
+	 * a later version of the file that has the member again brings it back, as the file's own member. The rebuild
+	 * placed it (the file still holds it), the delete still holds and replays, so the member stays gone while the
+	 * file holds it.
+	 * @param {string} apiPath - The api path the recorded delete took the member from.
+	 * @returns {Promise<boolean>} True when the delete is spent.
+	 * @public
+	 *
+	 * @example
+	 * await apiManager.spentDeleteReplay("b"); // true when the rebuilt tree holds no member there
+	 */
+	async spentDeleteReplay(apiPath) {
+		const parts = splitText(String(apiPath), ".");
+		await this.#materializeAlong(parts);
+		const key = parts[parts.length - 1];
+		if (parts.length > 1) {
+			const holder = this.#rawNodeAtPath(copyList(parts, 0, -1));
+			return holder === null || Reflect.getOwnPropertyDescriptor(holder, key) === undefined;
+		}
+		return !Objects.hasOwn(this.slothlet.api, key);
+	}
+
+	/**
 	 * The node at an api path of the instance, walked from its root through the nodes' own members by descriptor,
 	 * so no trap of a node runs and nothing loads (see `nodeAtPath` in `unified-wrapper/nodes`).
 	 * @param {string[]} parts - The path's segments.
