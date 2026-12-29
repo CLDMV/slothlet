@@ -3172,7 +3172,22 @@ export class PermissionManager extends ComponentBase {
 		}
 		// Another module's node: whether a private member of its module sits beneath is the file's to answer, so the
 		// takeover waits for the load — eager refuses the takeover that reaches one, and answers as eager does after.
-		if (takesOverNode) {
+		// A write whose path lies strictly beneath the node the scan stopped at is a member write, not a takeover of
+		// the node: when an allow covers the write and reaches beneath it, whatever the member turns out to hold the
+		// allow covers the write and every read it takes over, so the question the load would answer is settled by the
+		// rules now. A takeover of the node itself keeps the wait whatever the rules cover — the node's whole content
+		// is the file's to answer, and a write grant answers for the write, not for what the file holds (#2379).
+		const memberShape = scan != null && scan.node != null && scan.node !== targetPath;
+		let coveredBeneath = false;
+		if (memberShape) {
+			for (let at = 0; at < coveringAllows.length; at++) {
+				if (this.#patternReachesBeneath(coveringAllows[at].pathPattern, target, scan) !== false) {
+					coveredBeneath = true;
+					break;
+				}
+			}
+		}
+		if (takesOverNode && !coveredBeneath) {
 			// The caller's own leaf may not be recorded either: a module that has not loaded again since a reload records
 			// its leaves once it has, so code it handed out before is its nearest recorded ancestor's until then.
 			const ownership = this.slothlet.handlers?.ownership;

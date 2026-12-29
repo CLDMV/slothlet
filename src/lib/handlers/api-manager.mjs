@@ -3013,8 +3013,10 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * Retire a node a removal or a delete took off the tree: the steps `remove()` takes after the member is gone. The
-	 * node is invalid for good, it and the nodes under it are marked removed (see {@link ApiManager#isRemovedCaller}), its
-	 * value and members are dropped and it counts as unloaded.
+	 * node is invalid for good, it and the nodes under it are marked removed (see {@link ApiManager#isRemovedCaller}) and
+	 * it counts as unloaded. What it held stays on the wrapper — a reference kept to it answers through the wrapper
+	 * under the read gate (the user ruling of 2026-12-28), while its code has no standing (#625) and a write by its own
+	 * module dies with it.
 	 * @param {object} wrapper - The node's wrapper.
 	 * @returns {void}
 	 * @private
@@ -3034,24 +3036,23 @@ export class ApiManager extends ComponentBase {
 		// The removed node and every node under it are gone: code they made, a function handed out among it, has
 		// no standing left (#625), as a removed module's has none.
 		this.#markRemovedSubtree(wrapper);
-		// Set impl to null to prevent stale access
+		// What the node held stays on the wrapper: a reference held to it answers through the wrapper, whose content is
+		// what the node was when it was taken off (the user ruling of 2026-12-28). Reads through it still face the gate,
+		// so a deny on the path refuses what it covers; the apply and construct traps still refuse the node's code (#625).
+		// The adopted function's provenance goes with the take (#1159): an adopted callable keeps no standing here.
 		if (wrapper.____slothletInternal.impl !== undefined) {
-			wrapper.____slothletInternal.impl = null;
-			// What the node held is dropped: an adopted function's provenance goes with it (#1159).
 			wrapper.____slothletInternal.adoptedCallableFrom = null;
 		}
 		// The tree removed from: the instance's holds everything on it, a run's holds only the nodes built for it.
 		const treeEpoch = this.slothlet._treeEpoch;
 		const root = String(wrapper.____slothletInternal.apiPath ?? "");
-		// Clear children from wrapper to release references, retiring each with the subtree. Reflect.deleteProperty,
-		// not delete: a member the node holds that is not configurable (its own integrity, not the node's) must not
-		// throw the retirement away — the node is gone from the tree either way, as plain JavaScript's delete answers
-		// (#1795). Taken off its parent first, so a member that leads back up is not walked again.
+		// Children stay on the wrapper (the wrapper's content stands, per the 2026-12-28 ruling), and each is retired
+		// with the subtree: a read through the kept parent reaches the child wrapper, which answers through its own
+		// kept content under the same gate. The visited set keeps a member that leads back up from being walked again.
 		const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
 		for (let ofIndex = 0, ofList = childKeys; ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
 			const child = resolveWrapper(dataMemberOf(wrapper, key));
-			Reflect.deleteProperty(wrapper, key);
 			const internal = child?.____slothletInternal;
 			// Only nodes under the removed path: an alias stored there is another node, which stays (#625).
 			if (!internal || !subtreeChildUnder(child, root)) continue;
@@ -3226,8 +3227,9 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * Retire the node a delete by code took off the tree, as `remove()` retires the node it takes off: its path is
-	 * recorded and its records are released, it is marked removed with the nodes under it and then invalidated, so a reference held to it reads as
-	 * after a removal and storing it back is refused. Called once the delete has succeeded, for a delete that is neither
+	 * recorded and its records are released, it is marked removed with the nodes under it and then invalidated — with
+	 * its content kept, so a reference held to it answers through the wrapper under the read gate (the user ruling of
+	 * 2026-12-28) while storing it back is refused. Called once the delete has succeeded, for a delete that is neither
 	 * the framework's nor a build's nor a run's own. A node stored at the path from another one (an alias, whose own api
 	 * path is another) is left whole: the delete took only the member that held it.
 	 * Does not emit `impl:removed`, clear user metadata or prune parents: those are the removal's own.
@@ -3250,7 +3252,8 @@ export class ApiManager extends ComponentBase {
 		// As the removal retires it, first: the members under it are still on it, so they are marked with it.
 		this.#retireTaken(wrapper, atPath);
 		// Then what a delete has always let go of: its file references, its lazy count and the changes queued for it.
-		wrapper.___invalidate();
+		// The content stays: the ruling of 2026-12-28 keeps a held reference answerable through the wrapper.
+		wrapper.___invalidate(true);
 		return true;
 	}
 

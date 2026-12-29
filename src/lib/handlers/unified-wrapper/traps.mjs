@@ -676,12 +676,15 @@ function standsForInheritedMember(array, key, cached) {
 function liveReceiver(thisArg, methodNode) {
 	const thisArgWrapper = resolveWrapper(thisArg);
 	const thisArgImpl = thisArgWrapper?.____slothletInternal?.impl;
-	// `impl` is nulled by ___invalidate() on removal while `deferChildAdopt` is left
-	// untouched, so a stale reference to a removed subtree's wrapper could otherwise still
-	// read as "live identity" with a null impl — substituting `null` as `this` and handing
-	// the underlying call a confusing TypeError instead of the invalidated-wrapper error.
-	// Require the resolved impl to still be a real object/function before substituting it.
-	const thisArgImplIsUsable = thisArgImpl !== null && (typeof thisArgImpl === "object" || typeof thisArgImpl === "function");
+	// A removed subtree's wrapper stays out even though removal keeps the impl on it now
+	// (the user ruling of 2026-12-28): a stale reference must not read as "live identity" —
+	// substituting the taken node's value as `this` hands the underlying call a receiver the
+	// tree no longer holds. Require the resolved impl to still be a real object/function on
+	// a wrapper that is not retired.
+	const thisArgImplIsUsable =
+		thisArgImpl !== null &&
+		(typeof thisArgImpl === "object" || typeof thisArgImpl === "function") &&
+		thisArgWrapper?.____slothletInternal?.invalid !== true;
 	const thisArgIsLiveIdentity =
 		thisArgWrapper &&
 		thisArgImplIsUsable &&
@@ -2870,9 +2873,9 @@ export function TrapsLayer(Base) {
 						return toJSON;
 					}
 
-					if (wrapperInternal.invalid) {
-						return undefined;
-					}
+					// No invalid early-return here: a reference kept to a taken node answers through the wrapper's
+					// content under the read gate (the user ruling of 2026-12-28). The read flows on to the member
+					// paths below, which serve what the wrapper holds and gate it as any read is.
 
 					if (
 						wrapperInternal.mode === "lazy" &&
@@ -3108,7 +3111,9 @@ export function TrapsLayer(Base) {
 						return undefined;
 					}
 
-					if (wrapperInternal.mode === "lazy" && (wrapperInternal.state.inFlight || !wrapperInternal.impl)) {
+					if (wrapperInternal.mode === "lazy" && !wrapperInternal.invalid && (wrapperInternal.state.inFlight || !wrapperInternal.impl)) {
+						// A retired wrapper never waits: its load can never happen (#1539), and with its content kept it
+						// answers below from what it holds rather than standing as an unsettled proxy.
 						// Trigger materialization if not started yet
 						// This ensures lazy wrappers start loading when their properties are accessed.
 						// Tests always reach this block via inFlight=true; the !inFlight sub-condition is
