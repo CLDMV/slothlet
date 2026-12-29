@@ -2170,6 +2170,11 @@ export function TrapsLayer(Base) {
 				const getTrapFor = (kept, target, prop, ____receiver, access = null, extract = false) => {
 					// The wrapper's internal record, read once for this call: the wrapper holds the same record for its whole life.
 					const wrapperInternal = wrapper.____slothletInternal;
+					// A removed node holds nothing for an ungated reader (#1528/#1539): the serving branches below are the
+					// kept content's, and a kept read — one a kept access is making — answers them under the gate (the
+					// user ruling of 2026-12-28). An ungated reader (the host, the framework's own walks) gets the settled
+					// emptiness, at the early-return below as in the branches before it.
+					const retiredHostRead = wrapperInternal.invalid && kept == null;
 					// What the module's own object holds now is what the node answers (#757).
 					followModuleObject(wrapper, target, prop);
 					// A member of built-in data or an error the node holds is a read of that value at the node's path.
@@ -2278,7 +2283,13 @@ export function TrapsLayer(Base) {
 					// A loaded node holding a primitive (kept from before its folder loaded as one) answers as the value: its
 					// members are the value's, run on the value, and it serializes as the value (#797). Gated above.
 					const heldPrimitive = nodePrimitive(wrapper);
-					if (heldPrimitive !== NO_NODE_PRIMITIVE && prop !== "then" && prop !== util.inspect.custom && !hasOwn(wrapper, prop)) {
+					if (
+						!retiredHostRead &&
+						heldPrimitive !== NO_NODE_PRIMITIVE &&
+						prop !== "then" &&
+						prop !== util.inspect.custom &&
+						!hasOwn(wrapper, prop)
+					) {
 						if (prop === "toJSON") return () => heldPrimitive;
 						return standInMember(heldPrimitive, prop);
 					}
@@ -2297,7 +2308,7 @@ export function TrapsLayer(Base) {
 					let arrayElement = null;
 					{
 						const arrImpl = wrapperInternal.impl;
-						if (Arrays.isArray(arrImpl)) {
+						if (!retiredHostRead && Arrays.isArray(arrImpl)) {
 							// A walk taking the node's data reads no member of a module's own Proxy: its get and has traps
 							// are the module's code. The view over what the walk builds decides each of its keys by path.
 							if (extract && util.types.isProxy(arrImpl)) return WALK_CODE;
@@ -2804,6 +2815,9 @@ export function TrapsLayer(Base) {
 						// The snapshot for the given readers (`undefined` for whoever is reading now), read through `node`: a
 						// module's kept node serializes for that module and for the module serializing it.
 						const serialize = (readers, ___node, kept = null) => {
+							// A removed node serializes as empty for an ungated serialization (#1528): the content it keeps
+							// answers to a kept read under the gate (the user ruling of 2026-12-28), as its listing does.
+							if (wrapper.____slothletInternal.invalid && kept == null) return Arrays.isArray(target) ? [] : {};
 							// A getter is read through its node as whoever serializes now; one that reader may not run is left out,
 							// as a member the reader may not read is. A key the read ran a getter for is marked code for the view
 							// over the data, so it is decided for the read of the member's path and the call of the node — as a
@@ -2873,9 +2887,11 @@ export function TrapsLayer(Base) {
 						return toJSON;
 					}
 
-					// No invalid early-return here: a reference kept to a taken node answers through the wrapper's
-					// content under the read gate (the user ruling of 2026-12-28). The read flows on to the member
-					// paths below, which serve what the wrapper holds and gate it as any read is.
+					// A reference kept to a taken node answers through the wrapper's content under the read gate (the
+					// user ruling of 2026-12-28); an ungated reader gets the settled emptiness (retiredHostRead, above).
+					if (retiredHostRead) {
+						return undefined;
+					}
 
 					if (
 						wrapperInternal.mode === "lazy" &&
@@ -4142,7 +4158,11 @@ export function TrapsLayer(Base) {
 				const hasTrap = (target, prop) => {
 					// `in` gates nothing: an access a kept node offers here is dropped first, before any code the answer runs
 					// (a Proxy among the impl's prototypes) could take it (#661).
-					takeCapturedAccess(wrapper);
+					const kept = takeCapturedAccess(wrapper);
+					// A removed node holds nothing for an ungated reader (#1528/#1539): the member branches below are the
+					// kept content's, and a kept read answers them under the gate (the user ruling of 2026-12-28) — an
+					// ungated one falls to the invalidated answer at the bottom.
+					const retiredHostRead = wrapper.____slothletInternal.invalid && kept == null;
 					followModuleObject(wrapper, target, prop);
 					if (prop === "___materialize") {
 						return true;
@@ -4161,7 +4181,7 @@ export function TrapsLayer(Base) {
 					// An array-backed wrapper holds the elements it cached, but the array decides which indices
 					// exist: an element removed since (through the api or the module's own reference) is gone (#602).
 					const arrayImpl = wrapper.____slothletInternal.impl;
-					if (Arrays.isArray(arrayImpl) && isArrayIndex(prop)) {
+					if (!retiredHostRead && Arrays.isArray(arrayImpl) && isArrayIndex(prop)) {
 						// A non-extensible target pins the answer to its own keys (proxy invariant), which is the
 						// array it was built over once a reload has replaced the impl.
 						if (!Reflect.isExtensible(target)) return Reflect.has(target, prop);
@@ -4172,7 +4192,7 @@ export function TrapsLayer(Base) {
 					// written before the load) is there unless its last queued change removes it (#1248): a
 					// removal queued after the write takes it from the listing, as the loaded folder's is.
 					const isInternal = isFrameworkReservedKey(prop);
-					if (!isInternal && hasOwn(wrapper, prop)) {
+					if (!isInternal && !retiredHostRead && hasOwn(wrapper, prop)) {
 						return !unlistedByQueue(prop);
 					}
 
@@ -4202,6 +4222,7 @@ export function TrapsLayer(Base) {
 					// module (#597).
 					if (
 						!isInternal &&
+						!retiredHostRead &&
 						wrapper.____slothletInternal.impl &&
 						(typeof wrapper.____slothletInternal.impl === "object" || typeof wrapper.____slothletInternal.impl === "function") &&
 						(onImpl(wrapper, (impl) => wrapper.___implHas(impl, prop)) || wrapper.___moduleInheritance(prop) !== null)
@@ -4349,6 +4370,14 @@ export function TrapsLayer(Base) {
 							return { __proto__: null, ...sealed, value: wrapper.____slothletInternal.impl.length };
 						}
 						return engineCheck ? sealed : fixedDescriptor(wrapper, prop, sealed, asHeld, kept);
+					}
+
+					// A removed node describes nothing to an ungated reader (#1528/#1539): the descriptions below are the
+					// kept content's, and a kept read answers them under the gate (the user ruling of 2026-12-28). Only
+					// what the invariants force stays: a non-configurable own key of the target.
+					if (wrapper.____slothletInternal.invalid && kept == null) {
+						const held = Objects.getOwnPropertyDescriptor(target, prop);
+						return held !== undefined && !held.configurable ? held : undefined;
 					}
 
 					// An array-backed wrapper describes its array as it is now (#602): an index it no longer holds
@@ -4710,6 +4739,17 @@ export function TrapsLayer(Base) {
 						// Fire-and-forget — rejection suppressed to avoid unhandled-rejection event.
 						/* v8 ignore next */
 						ownThen(wrapper.___materialize(), undefined, () => {});
+					}
+
+					// A removed node lists nothing to an ungated reader (#1528/#1539): the listing below is the kept
+					// content's, and a kept read answers it under the gate (the user ruling of 2026-12-28). Only what the
+					// invariants force stays: a non-configurable own key of the target (a sealed node's shell holds its
+					// sealed members, which the engine pinned there).
+					if (wrapper.____slothletInternal.invalid && kept == null) {
+						return filterList(Reflect.ownKeys(target), (key) => {
+							const held = Objects.getOwnPropertyDescriptor(target, key);
+							return held !== undefined && !held.configurable;
+						});
 					}
 
 					// The listing is one access: who is making it is resolved by the first gate the listing makes, and
