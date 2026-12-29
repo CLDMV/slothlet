@@ -27,8 +27,8 @@
 import { describe, it, expect, afterEach, beforeAll } from "vitest";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import slothlet from "@cldmv/slothlet";
 import { apiPart } from "../../setup/vitest-helper.mjs";
+import { makeApiPartMounter } from "../../setup/api-instance.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_crossing_rules");
 const nativeClone = globalThis.structuredClone;
@@ -43,19 +43,7 @@ const matrix = ["eager", "lazy"].flatMap((mode) =>
 	)
 );
 
-/**
- * Build an instance with the owner and the reader mounted as modules of their own.
- * @param {object} options - Instance options.
- * @returns {Promise<object>} The api.
- */
-async function mount(options) {
-	const api = await slothlet({ base: apiPart(FIXTURE), silent: true, ...options });
-	await api.slothlet.api.add("owner", apiPart(FIXTURE, "owner"), { id: "owner" });
-	await api.slothlet.api.add("reader", apiPart(FIXTURE, "reader"), { id: "reader" });
-	await api.owner;
-	await api.reader;
-	return api;
-}
+const mount = makeApiPartMounter(FIXTURE, apiPart);
 
 /** The answers on the owner's module imported as a plain module: what plain JavaScript gives. */
 let plain;

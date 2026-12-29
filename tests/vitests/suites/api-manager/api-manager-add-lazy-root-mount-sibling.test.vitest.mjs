@@ -26,9 +26,10 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdir, writeFile, rm } from "node:fs/promises";
-import { join, resolve, dirname } from "node:path";
+import { rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { writeModule } from "../../setup/write-module.mjs";
 
 /**
  * Unique fixture root under the project tmp folder.
@@ -37,17 +38,6 @@ import slothlet from "@cldmv/slothlet";
  */
 function makeRoot(tag) {
 	return resolve("tmp", `slothlet-rootmount-sib-${tag}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-}
-
-/**
- * Write a fixture module, creating parent dirs.
- * @param {string} filePath - Absolute file path.
- * @param {string} code - Module source.
- * @returns {Promise<void>}
- */
-async function writeModule(filePath, code) {
-	await mkdir(dirname(filePath), { recursive: true });
-	await writeFile(filePath, code);
 }
 
 describe.each([{ mode: "eager" }, { mode: "lazy" }])("api.add nested sibling under a mounted sub-container ($mode)", ({ mode }) => {

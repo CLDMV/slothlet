@@ -31,8 +31,9 @@
 
 import { describe, it, expect, afterEach } from "vitest";
 import { AsyncLocalStorage } from "node:async_hooks";
-import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { outcomeResult as outcome } from "../../setup/outcome.mjs";
+import { makeBooter } from "../../setup/api-instance.mjs";
 
 // Minimal boot base; targets are mounted inline per test.
 const BASE = new URL("../../../../api_tests/api_test_underscore", import.meta.url).pathname;
@@ -107,29 +108,7 @@ const TARGETS = {
 	}
 };
 
-/**
- * Boots an api with hooks enabled over the shared base and mounts the targets.
- * @param {object} config - Matrix configuration for this run.
- * @returns {Promise<object>} The bound api.
- */
-async function boot(config) {
-	const api = await slothlet({ ...config, base: BASE, hook: { enabled: true } });
-	await api.slothlet.api.add("svc", TARGETS);
-	return api;
-}
-
-/**
- * Captures a synchronous or asynchronous failure of a call.
- * @param {function(): *} fn - Thunk making the call.
- * @returns {Promise<{ok: boolean, value?: *, error?: *}>} Outcome.
- */
-async function outcome(fn) {
-	try {
-		return { ok: true, value: await fn() };
-	} catch (error) {
-		return { ok: false, error };
-	}
-}
+const boot = makeBooter(BASE, TARGETS);
 
 describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks > around sync/async dispatch (#496) > $name", ({ config }) => {
 	let api;

@@ -26,23 +26,14 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import slothlet from "@cldmv/slothlet";
+import { makeFileWriter } from "../../setup/file-writer.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "async-listener-emitted-by-package");
 
-/**
- * Write a fixture file, creating its folder.
- * @param {string} file - Path below the fixture root.
- * @param {string[]} lines - File contents, one line each.
- * @returns {void}
- */
-function write(file, lines) {
-	const target = path.join(ROOT, file);
-	mkdirSync(path.dirname(target), { recursive: true });
-	writeFileSync(target, lines.join("\n") + "\n");
-}
+const write = makeFileWriter(ROOT);
 
 let emitFor;
 

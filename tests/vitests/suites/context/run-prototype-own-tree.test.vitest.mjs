@@ -26,7 +26,7 @@
 
 import { describe, it, expect, afterEach } from "vitest";
 import { join, resolve } from "node:path";
-import slothlet from "@cldmv/slothlet";
+import { makeMounter } from "../../setup/api-instance.mjs";
 
 const ROOT = resolve("api_tests/api_test_run_prototype_tree");
 const EXTRA = join(ROOT, "extra");
@@ -39,17 +39,7 @@ afterEach(async () => {
 	api = null;
 });
 
-/**
- * The host with the victim mounted as a module of its own.
- * @param {object} config - Mode and runtime.
- * @returns {Promise<object>} The api.
- */
-async function mount(config) {
-	const loaded = await slothlet({ base: join(ROOT, "host"), silent: true, ...config });
-	await loaded.slothlet.api.add("victim", join(ROOT, "victim"), { id: "victim" });
-	await loaded.victim;
-	return loaded;
-}
+const mount = makeMounter(ROOT);
 
 /**
  * What the instance's class and function read after the run: nothing the run wrote.

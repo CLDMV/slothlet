@@ -36,6 +36,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { nodeAt } from "../../setup/path-walk.mjs";
 
 const API_TESTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests");
 const FIXTURE = path.join(API_TESTS, "api_test_root_contributor_members");
@@ -45,14 +46,6 @@ const MODES = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime
 const ATTRIBUTIONS = ["precise", "fast"];
 /** Where the fixture is placed: "" is the base load, "zz" a mount. */
 const PLACES = ["", "zz"];
-
-/**
- * The node at a dotted path.
- * @param {object} root - Where the path starts.
- * @param {string} at - The path.
- * @returns {unknown} The node.
- */
-const nodeAt = (root, at) => at.split(".").reduce((node, key) => node[key], root);
 
 /**
  * Builds the fixture at `place`.

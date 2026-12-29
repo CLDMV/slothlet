@@ -42,19 +42,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper, UnifiedWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
-
-/**
- * Extract the real Slothlet instance from a proxy by resolving the wrapper on any
- * top-level property.
- * @param {object} api - Slothlet API proxy.
- * @param {string} [prop="math"] - A property that definitely has a wrapper.
- * @returns {import("@cldmv/slothlet").Slothlet} Internal Slothlet instance.
- */
-function getSlInstance(api, prop = "math") {
-	const wrapper = resolveWrapper(api[prop]);
-	if (!wrapper) throw new Error(`resolveWrapper(api.${prop}) returned null`);
-	return wrapper.____slothlet;
-}
+import { instanceOf as getSlInstance } from "../../setup/instance-of.mjs";
 
 // ---------------------------------------------------------------------------
 // 1. reloadApiComponent — isLoaded=false guard (line 1851)

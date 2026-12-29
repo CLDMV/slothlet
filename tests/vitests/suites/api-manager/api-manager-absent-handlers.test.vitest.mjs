@@ -37,20 +37,9 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { instanceOf } from "../../setup/instance-of.mjs";
 
 const MATH_DIR = path.join(TEST_DIRS.API_TEST, "math");
-
-/**
- * The internal Slothlet instance behind an api, read through a wrapper on one of its members.
- * @param {object} api - Slothlet api.
- * @param {string} [prop="math"] - A member that carries a wrapper.
- * @returns {object} Internal Slothlet instance.
- */
-function instanceOf(api, prop = "math") {
-	const wrapper = resolveWrapper(api[prop]);
-	if (!wrapper) throw new Error(`resolveWrapper(api.${prop}) returned null`);
-	return wrapper.____slothlet;
-}
 
 /**
  * Run `fn` with the named handlers taken off the instance, putting them back after.

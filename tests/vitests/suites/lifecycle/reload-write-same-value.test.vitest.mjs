@@ -24,6 +24,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { makeTestTmpDirSync } from "../../setup/test-fixtures-tmp.mjs";
+import { holderOf } from "../../setup/path-walk.mjs";
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
 const PLACES = [
@@ -49,18 +50,6 @@ const RELOADS = [
 	["a full reload", (api) => api.slothlet.reload()],
 	["a reload of its module", (api, entry) => api.slothlet.api.reload(entry.module)]
 ];
-
-/**
- * The object holding a member, and the member's name.
- * @param {object} root - `api` or `self`.
- * @param {string} at - The member's path.
- * @returns {[object, string]} The holder and the key.
- */
-function holderOf(root, at) {
-	const keys = at.split(".");
-	const last = keys.pop();
-	return [keys.reduce((node, key) => node[key], root), last];
-}
 
 const WRITERS = [
 	[

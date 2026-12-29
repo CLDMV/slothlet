@@ -27,6 +27,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { gate } from "../../setup/gate.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "reload-window-midwindow-remove");
 const BASE = path.join(ROOT, "api");
@@ -73,18 +74,6 @@ afterAll(() => {
 afterEach(() => {
 	delete globalThis[HOLD];
 });
-
-/**
- * A promise with its resolve function.
- * @returns {{promise: Promise<*>, release: Function}} The gate.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => {
-		release = resolve;
-	});
-	return { promise, release };
-}
 
 /**
  * Start a reload and hold it while it loads `slow/slow.mjs`, so the new copy is half built. `slow` is read first, so

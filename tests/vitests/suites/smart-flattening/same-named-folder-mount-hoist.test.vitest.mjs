@@ -42,6 +42,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { reach } from "../../setup/path-walk.mjs";
+import { walk } from "../../setup/path-walk.mjs";
 
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../fixtures/folder-collapse-mount");
 
@@ -87,59 +89,6 @@ const CASES = {
 
 /** Root keys that are slothlet's own, or the probe's, not a case's node. */
 const OWN_ROOT_KEYS = new Set(["slothlet", "shutdown", "destroy", "initialize", "probe"]);
-
-/**
- * Walk a node and everything under it: one entry per node, `path` for a namespace and `path -> marker` for a
- * function. Also collects every node whose recorded path is not the path it is reached at.
- * @param {*} node - Where the walk starts.
- * @param {string[]} keys - The path of `node`.
- * @param {boolean} lazy - Whether to load each node before reading it.
- * @param {{tree: string[], drift: string[]}} out - What the walk found.
- * @param {number} depth - How deep the walk is.
- * @returns {Promise<void>}
- */
-async function walk(node, keys, lazy, out, depth) {
-	if (lazy) {
-		try {
-			await node;
-		} catch {
-			// A node that fails to load is reported as a namespace with nothing under it.
-		}
-	}
-	let marker = null;
-	if (typeof node === "function") {
-		try {
-			const result = await node();
-			if (typeof result === "string") marker = result;
-		} catch {
-			// A namespace node is not callable.
-		}
-	}
-	const at = keys.join(".");
-	out.tree.push(marker === null ? at : `${at} -> ${marker}`);
-	const recorded = out.api.slothlet.node(node)?.path?.join(".");
-	if (recorded !== at) out.drift.push(`${at} records ${recorded}`);
-	if (depth > 8) return;
-	for (const key of Object.keys(node)) {
-		if (key.startsWith("__")) continue;
-		await walk(node[key], [...keys, key], lazy, out, depth + 1);
-	}
-}
-
-/**
- * Read a dotted path off a root.
- * @param {object} root - The api.
- * @param {string} dotted - The path.
- * @returns {*} What is there, or undefined when a level is missing.
- */
-function reach(root, dotted) {
-	let node = root;
-	for (const key of dotted.split(".")) {
-		if (node === null || node === undefined) return undefined;
-		node = node[key];
-	}
-	return node;
-}
 
 /**
  * Load every lazy folder on the way to a path. A no-op in eager mode.

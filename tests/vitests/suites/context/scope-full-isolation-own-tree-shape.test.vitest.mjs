@@ -32,6 +32,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS, apiPart } from "../../setup/vitest-helper.mjs";
 import { shapeOpOn } from "../../../../api_tests/api_test_run_prototype_writes/prober/p.mjs";
+import { plainConf } from "../../setup/api-instance.mjs";
 
 const FIXTURE = TEST_DIRS.API_TEST_SELF_WRITE_REACH;
 const PROBER = path.resolve(FIXTURE, "..", "api_test_run_prototype_writes", "prober");
@@ -49,18 +50,6 @@ const GRANT = [
 ];
 
 const OPS = ["setPrototypeOf", "preventExtensions", "seal", "freeze"];
-
-/**
- * A plain-JS copy of the victim's `conf`.
- * @returns {object} The object.
- */
-function plainConf() {
-	return {
-		get level() {
-			return 1;
-		}
-	};
-}
 
 /**
  * Expect the instance's `conf` to be as the victim made it.

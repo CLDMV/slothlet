@@ -47,8 +47,9 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { OwnershipManager } from "#handlers/ownership";
-import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
+import { SlothletError } from "@cldmv/slothlet/errors";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { makeMock } from "../../setup/mock-maker.mjs";
 
 // ─── getDiagnostics conflictedPaths (lines 309-311) — via slothlet API ────────
 
@@ -157,15 +158,6 @@ describe("OwnershipManager.getPathOwnership — returns null for unknown path vi
 // for this one-line guard adds more maintenance burden than coverage value. The guard
 // exists to protect the traversal loop; direct instantiation is used to verify it fires
 // without corrupting state or causing an infinite loop.
-
-/**
- * Minimal mock slothlet sufficient for OwnershipManager direct-instantiation tests.
- * Defined at file scope so it is available in all describe blocks below.
- * @returns {object}
- */
-function makeMock() {
-	return { config: {}, debug: () => {}, SlothletError, SlothletWarning };
-}
 
 describe("OwnershipManager.registerSubtree — circular reference guard (line 351) [direct]", () => {
 	it("does not throw or infinite-loop when object has a self-reference (line 351)", () => {

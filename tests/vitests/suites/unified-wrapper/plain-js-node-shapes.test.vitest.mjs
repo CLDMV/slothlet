@@ -37,7 +37,6 @@ import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import util from "node:util";
 import { EventEmitter } from "node:events";
-import slothlet from "@cldmv/slothlet";
 import {
 	reads,
 	heldReads,
@@ -58,6 +57,7 @@ import {
 	IDENTITY_CASES
 } from "../../../../api_tests/api_test_plain_js_nodes_lib/cases.mjs";
 import { Relay } from "../../../../api_tests/api_test_plain_js_nodes_lib/relay-class.mjs";
+import { makeOwnerReaderMounter } from "../../setup/api-instance.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_plain_js_nodes");
 
@@ -125,19 +125,7 @@ let twinCount = 0;
  */
 const plainOwner = () => import(`${pathToFileURL(join(FIXTURE, "owner", "owner.mjs")).href}?plain=${++twinCount}`);
 
-/**
- * Build an instance with the owner and the reader mounted as modules of their own.
- * @param {object} options - Instance options.
- * @returns {Promise<object>} The api.
- */
-async function mount(options) {
-	const api = await slothlet({ base: join(FIXTURE, "host"), silent: true, ...options });
-	await api.slothlet.api.add("owner", join(FIXTURE, "owner"), { id: "owner" });
-	await api.slothlet.api.add("reader", join(FIXTURE, "reader"), { id: "reader" });
-	await api.owner;
-	await api.reader;
-	return api;
-}
+const mount = makeOwnerReaderMounter(FIXTURE);
 
 describe.each(MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => PERMISSIONS.map((entry) => ({ mode, runtime, ...entry })))))(
 	"frozen and class nodes > $mode / $runtime / $name",

@@ -30,14 +30,7 @@
 
 import { describe, it, expect } from "vitest";
 import { ModesUtils } from "#helpers/modes-utils";
-
-/**
- * Return a minimal slothlet mock sufficient for ComponentBase (stores reference only).
- * @returns {object} Minimal mock.
- */
-function makeMock() {
-	return { config: {}, debug: () => {} };
-}
+import { makeMockPlain as makeMock } from "../../setup/mock-maker.mjs";
 
 // ─── cloneWrapperImpl — Array branch (lines 57-58) ───────────────────────────
 

@@ -34,21 +34,7 @@
 process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
-import slothlet from "@cldmv/slothlet";
-import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
-
-/**
- * Create a lazy-mode API.
- * @returns {Promise<object>} API proxy.
- */
-async function makeLazyApi() {
-	return slothlet({
-		mode: "lazy",
-		runtime: "async",
-		hook: { enabled: true },
-		base: TEST_DIRS.API_TEST
-	});
-}
+import { makeLazyApi } from "../../setup/api-instance.mjs";
 
 describe("lazy ___materialize – in-flight deduplication", () => {
 	let api;

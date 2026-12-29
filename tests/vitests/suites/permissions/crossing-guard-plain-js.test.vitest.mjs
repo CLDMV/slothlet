@@ -31,7 +31,7 @@
 import { describe, it, expect, afterEach, beforeAll } from "vitest";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import slothlet from "@cldmv/slothlet";
+import { makeOwnerReaderMounter } from "../../setup/api-instance.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_crossing_guard");
 
@@ -60,19 +60,7 @@ const PERMISSIONS = [
 	}
 ];
 
-/**
- * Build an instance with the owner and the reader mounted as modules of their own.
- * @param {object} options - Instance options.
- * @returns {Promise<object>} The api.
- */
-async function mount(options) {
-	const api = await slothlet({ base: join(FIXTURE, "host"), silent: true, ...options });
-	await api.slothlet.api.add("owner", join(FIXTURE, "owner"), { id: "owner" });
-	await api.slothlet.api.add("reader", join(FIXTURE, "reader"), { id: "reader" });
-	await api.owner;
-	await api.reader;
-	return api;
-}
+const mount = makeOwnerReaderMounter(FIXTURE);
 
 /** The battery's answers on the owner's module imported as a plain module: what plain JavaScript gives. */
 let plain;

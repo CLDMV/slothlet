@@ -30,6 +30,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { gate } from "../../setup/gate.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-lifecycle-refused");
 const BASE = path.join(ROOT, "api");
@@ -55,18 +56,6 @@ afterAll(() => {
 	delete globalThis[CALLS];
 	rmSync(ROOT, { recursive: true, force: true });
 });
-
-/**
- * A promise with its resolve function.
- * @returns {{promise: Promise<*>, release: Function}} The gate.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => {
-		release = resolve;
-	});
-	return { promise, release };
-}
 
 /**
  * The five surfaces a run refuses: the framework's own three, and the two root dispose builtins. Each takes the api

@@ -21,27 +21,10 @@
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { settles as backgroundSettles } from "../../setup/flow.mjs";
 
 // Only LAZY configs
 const matrixConfigs = getMatrixConfigs({ mode: "lazy" });
-
-/**
- * Wait for background materialization to finish. `wait()` only waits; it starts no loading itself, so
- * this still proves the background pass completes on its own. Bounded, so a pass that never
- * completes fails the test instead of hanging it. A fixed sleep failed on a loaded machine, where the
- * pass can take longer than the sleep.
- * @param {object} api - Slothlet api.
- * @returns {Promise<boolean>} True when materialization finished within the bound.
- */
-function backgroundSettles(api) {
-	let timer;
-	return Promise.race([
-		api.slothlet.materialize.wait().then(() => true),
-		new Promise((resolve) => {
-			timer = setTimeout(() => resolve(false), 10000);
-		})
-	]).finally(() => clearTimeout(timer));
-}
 
 describe("Background Materialization (config.loader.materialize)", () => {
 	describe.each(matrixConfigs)("Config: $name", ({ config }) => {

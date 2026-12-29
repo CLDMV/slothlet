@@ -30,6 +30,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { settlesWithin } from "../../setup/flow.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "lazy-materialize-after-reload");
 const BASE = path.join(ROOT, "api");
@@ -46,21 +47,6 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 });
-
-/**
- * Whether a promise settles within a time limit.
- * @param {Promise<*>} promise - The promise.
- * @param {number} ms - The limit.
- * @returns {Promise<string>} "resolved", "rejected" or "pending".
- */
-const settlesWithin = (promise, ms) =>
-	Promise.race([
-		promise.then(
-			() => "resolved",
-			() => "rejected"
-		),
-		new Promise((resolve) => setTimeout(() => resolve("pending"), ms))
-	]);
 
 const configs = ["async", "live"].map((runtime) => ({ runtime, name: runtime }));
 

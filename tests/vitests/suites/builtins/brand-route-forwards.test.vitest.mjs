@@ -24,25 +24,16 @@
  */
 
 import path from "node:path";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { enrollFront, forwardCall, UNHANDLED } from "#handlers/unified-wrapper/brand-record";
+import { makeFileWriter } from "../../setup/file-writer.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", `brand-route-forwards-${process.pid}`);
 const REGISTRY = Symbol.for("cldmv.slothlet.builtins");
 
-/**
- * Write a fixture file, creating its folder.
- * @param {string} file - Path below the fixture root.
- * @param {string[]} lines - File contents, one line each.
- * @returns {void}
- */
-function write(file, lines) {
-	const target = path.join(ROOT, file);
-	mkdirSync(path.dirname(target), { recursive: true });
-	writeFileSync(target, lines.join("\n") + "\n");
-}
+const write = makeFileWriter(ROOT);
 
 let token;
 beforeAll(() => {

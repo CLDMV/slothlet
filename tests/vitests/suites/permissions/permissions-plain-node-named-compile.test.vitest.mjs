@@ -28,21 +28,11 @@ import { describe, it, expect } from "vitest";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { childEnv } from "../../setup/child-env.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const SCRIPT = path.join(ROOT, "api_tests", "api_test_plain_node_named_compile", "run.mjs");
 const CONFIGS = ["eager/async", "eager/live", "lazy/async", "lazy/live"];
-
-/**
- * The environment for the plain Node process: this worker's, without the variables that tell a process it is a vitest
- * worker.
- * @returns {Record<string, string>} The environment.
- */
-function childEnv() {
-	const env = { ...process.env };
-	for (const key of Object.keys(env)) if (key.startsWith("VITEST") || key === "TINYPOOL_WORKER_ID") delete env[key];
-	return env;
-}
 
 describe("a compile under a loading file's name in plain Node", () => {
 	const result = spawnSync(process.execPath, ["--conditions=slothlet-dev", SCRIPT], {

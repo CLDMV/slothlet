@@ -30,35 +30,14 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
+import { childEnv } from "../../setup/child-env.mjs";
+import { conditions } from "../../setup/probe-conditions.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const FIXTURE = path.join(ROOT, "api_tests", "api_test_shared_helper_import_split");
 const CONFIG = path.join(FIXTURE, "lib", "vitest", "vitest.config.mjs");
 const VITEST = path.join(ROOT, "node_modules", "vitest", "vitest.mjs");
 const CASES = ["eager/async", "eager/live", "lazy/async", "lazy/live"].flatMap((config) => [`${config}/1`, `${config}/2`]);
-
-/**
- * The export conditions this worker runs under, so the children load the same build of slothlet.
- * @returns {string[]} The conditions, as `--conditions=x` arguments.
- */
-function conditions() {
-	const found = [];
-	process.execArgv.forEach((arg, index, all) => {
-		if (arg.startsWith("--conditions=")) found.push(arg);
-		else if ((arg === "--conditions" || arg === "-C") && all[index + 1]) found.push(`--conditions=${all[index + 1]}`);
-	});
-	return found.length ? found : ["--conditions=slothlet-dev"];
-}
-
-/**
- * The environment for a child: this worker's, without the variables that tell a process it is already a vitest worker.
- * @returns {Record<string, string>} The environment.
- */
-function childEnv() {
-	const env = { ...process.env };
-	for (const key of Object.keys(env)) if (key.startsWith("VITEST") || key === "TINYPOOL_WORKER_ID") delete env[key];
-	return env;
-}
 
 /**
  * Run a child and read the JSON line it prints after a prefix.

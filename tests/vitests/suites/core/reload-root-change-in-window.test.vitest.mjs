@@ -32,6 +32,7 @@ import path from "node:path";
 import { describe, it, expect, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { gate } from "../../setup/gate.mjs";
 
 const BASE = path.join(path.dirname(TEST_DIRS.API_TEST), "api_test_1410_reload_root_change");
 const HOLD = Symbol.for("slothlet.test.reload-root-change.hold");
@@ -40,18 +41,6 @@ const SYMBOL_KEY = Symbol("slothlet.test.reload-root-change.symbol");
 afterAll(() => {
 	delete globalThis[HOLD];
 });
-
-/**
- * A promise with its resolve function.
- * @returns {{promise: Promise<*>, release: Function}} The gate.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => {
-		release = resolve;
-	});
-	return { promise, release };
-}
 
 /**
  * Start a reload and hold it while it loads the fixture's `m` leaf, so the new copy is half built. `m` is read first,

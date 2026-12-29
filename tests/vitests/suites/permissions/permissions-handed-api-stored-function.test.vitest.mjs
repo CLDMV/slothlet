@@ -32,25 +32,13 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import slothlet from "@cldmv/slothlet";
+import { settle } from "../../setup/settle.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests");
 const NOT_OWNED = "LOOSE_SET_NOT_OWNED";
 
 const MATRIX = [];
 for (const mode of ["eager", "lazy"]) for (const runtime of ["async", "live"]) MATRIX.push({ name: `${mode}/${runtime}`, mode, runtime });
-
-/**
- * Call code from the host, reporting a refusal by its code.
- * @param {Function} fn - The code.
- * @returns {Promise<*>} What it returned, or the code of what it threw.
- */
-const settle = async (fn) => {
-	try {
-		return await fn();
-	} catch (e) {
-		return e?.code ?? String(e?.message ?? e);
-	}
-};
 
 describe.each(MATRIX)("Permissions > a function a module puts on the handed api > $name (#2281)", ({ mode, runtime }) => {
 	let api;

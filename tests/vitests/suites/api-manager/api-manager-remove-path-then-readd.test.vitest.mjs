@@ -37,21 +37,10 @@ import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { TEST_MATRIX } from "../../setup/vitest-helper.mjs";
 import { makeTestTmpDirSync } from "../../setup/test-fixtures-tmp.mjs";
+import { put } from "../../setup/write-module.mjs";
 
 // A cold build on a loaded runner can be slow; each test builds one instance and may reload it.
 const TIMEOUT = 60_000;
-
-/**
- * Write a file under the scratch directory.
- * @param {string} root - Scratch directory.
- * @param {string} rel - The file, relative to it.
- * @param {string} text - Its content.
- * @returns {void}
- */
-function put(root, rel, text) {
-	fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
-	fs.writeFileSync(path.join(root, rel), text);
-}
 
 /**
  * What the api answers about `extra`.

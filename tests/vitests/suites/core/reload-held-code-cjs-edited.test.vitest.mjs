@@ -28,6 +28,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { attempt } from "../../setup/attempt.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "reload-held-code-cjs-edited");
 const STAMP = Symbol.for("slothlet.test.reload-held-code-cjs-edited.stamp");
@@ -39,19 +40,6 @@ const STAMP = Symbol.for("slothlet.test.reload-held-code-cjs-edited.stamp");
  */
 function exported(name) {
 	return `exports.${name} = function ${name}() {\n\treturn () => self.calls.copyOf();\n};\n`;
-}
-
-/**
- * Run a closure and give what it answered, or the code it threw.
- * @param {function(): *} fn - The closure.
- * @returns {Promise<*>} The answer or the error code.
- */
-async function attempt(fn) {
-	try {
-		return await fn();
-	} catch (error) {
-		return error?.code ?? String(error);
-	}
 }
 
 describe("code a CommonJS file handed out, held across an edit of the file and a reload", () => {

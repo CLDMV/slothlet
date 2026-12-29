@@ -22,15 +22,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { self, context } from "@cldmv/slothlet/runtime/live";
 import { liveRuntime } from "#factories/context";
 import { withSuppressedSlothletErrorOutput } from "../../setup/vitest-helper.mjs";
-
-/**
- * Reset the singleton live runtime state for deterministic tests.
- * @returns {void}
- */
-function resetLiveRuntimeState() {
-	liveRuntime.instances.clear();
-	liveRuntime.currentInstanceID = null;
-}
+import { resetLiveRuntimeState } from "../../setup/live-runtime.mjs";
 
 /**
  * Initialize a live runtime store and make it active.

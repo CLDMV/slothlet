@@ -37,6 +37,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { makeObj } from "../../../../api_tests/api_test_1823_merged_function/lib/fn.mjs";
 import { makeMerged, SYM } from "../../../../api_tests/api_test_1823_merged_accessor/lib/merged.mjs";
+import { changedAfterOpenOn as changedAfterOpen } from "../../setup/flow.mjs";
 
 const FN_FIXTURE = path.resolve("api_tests/api_test_1823_merged_function");
 const ACCESSOR_FIXTURE = path.resolve("api_tests/api_test_1823_merged_accessor");
@@ -66,29 +67,6 @@ function twinMe(change) {
 	if (change) obj[change]();
 	obj.me = 5;
 	return { read: obj.me, state: { ...state } };
-}
-
-/**
- * Open a full-isolation run, make a change from outside it once it is open, and let the run's code go on.
- * @param {object} api - The api.
- * @param {function(object): *} body - The run's code, handed the run's view.
- * @param {function(): *} change - The change made from outside, after the run opened.
- * @returns {Promise<*>} What the code answered.
- */
-async function changedAfterOpen(api, body, change) {
-	let opened;
-	let release;
-	const open = new Promise((resolve) => (opened = resolve));
-	const go = new Promise((resolve) => (release = resolve));
-	const running = api.slothlet.context.run.self({}, async (view) => {
-		opened();
-		await go;
-		return body(view);
-	});
-	await open;
-	await change();
-	release();
-	return running;
 }
 
 /**

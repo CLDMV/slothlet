@@ -47,6 +47,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { attemptCodeName as attempt } from "../../setup/attempt.mjs";
 
 const BASE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_live_detached_flow/api");
 const DENIED = "PERMISSION_DENIED";
@@ -57,19 +58,6 @@ const matrix = ["eager", "lazy"].flatMap((mode) =>
 		["precise", "fast"].flatMap((attribution) => [false, true].map((boxed) => ({ mode, runtime, attribution, boxed })))
 	)
 );
-
-/**
- * Run code from the host, reporting a refusal by its code.
- * @param {function(): *} run - The code.
- * @returns {Promise<*>} What it answered, or the code of the error.
- */
-async function attempt(run) {
-	try {
-		return await run();
-	} catch (error) {
-		return error.code ?? error.name;
-	}
-}
 
 describe.each(matrix)(
 	"a flow a module lets go of > $mode / $runtime / $attribution / boxed $boxed",

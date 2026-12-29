@@ -46,6 +46,7 @@
 
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { readSlot } from "../../setup/flow.mjs";
 
 const BASE = new URL("../../../../api_tests/api_test_file_folder_merge", import.meta.url).pathname;
 
@@ -70,18 +71,6 @@ const SLOTS = [
 	{ label: "single-file folder", path: ["calc"], hasExtra: false },
 	{ label: "nested multi-file folder", path: ["group", "stats"], hasExtra: true }
 ];
-
-/**
- * Read a slot by path, awaiting each step so a lazy node has loaded.
- * @param {object} api - The composed api.
- * @param {string[]} path - Segments to the slot.
- * @returns {Promise<object>} The slot.
- */
-const readSlot = async (api, path) => {
-	let node = api;
-	for (const segment of path) node = await node[segment];
-	return node;
-};
 
 /**
  * Read everything the assertions need off one slot. A member that is absent reads as `undefined`.

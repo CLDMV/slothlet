@@ -39,6 +39,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { atPlugins as at } from "../../setup/path-walk.mjs";
 
 // Instance creation plus two adds can exceed the default hook/test timeout on a loaded machine.
 vi.setConfig({ hookTimeout: 60000, testTimeout: 60000 });
@@ -62,21 +63,6 @@ const LEAVES = {
 	"kit.box.nail": "b:nail",
 	"net.dns": "b:dns"
 };
-
-/**
- * Resolve a dotted path under `api.plugins`.
- * @param {object} api - Slothlet API proxy.
- * @param {string} dotted - Path relative to `api.plugins`.
- * @returns {*} The value at that path, or undefined.
- */
-function at(api, dotted) {
-	let cur = api.plugins;
-	for (const part of dotted.split(".")) {
-		if (cur === undefined || cur === null) return undefined;
-		cur = cur[part];
-	}
-	return cur;
-}
 
 /**
  * Whether the namespace at a path has been loaded or has started loading.

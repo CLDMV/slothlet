@@ -34,6 +34,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { codeOf } from "../../setup/attempt.mjs";
 
 const BASE = TEST_DIRS.API_TEST_PERMISSIONS;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -48,20 +49,6 @@ const KNOWN = [
 	...["call", "read", "access", "write", "full"].map((level) => `db.**:${level}`),
 	...["before", "after", "always", "error", "around", "hook"].map((type) => `db.read:${type}`)
 ];
-
-/**
- * The code a call throws with, or "ok".
- * @param {() => unknown} fn - The call.
- * @returns {Promise<string>} The code.
- */
-async function codeOf(fn) {
-	try {
-		await fn();
-		return "ok";
-	} catch (error) {
-		return error.code;
-	}
-}
 
 describe.each(getMatrixConfigs())("Permissions > a rule target with an unknown suffix > $name", ({ config }) => {
 	let api;

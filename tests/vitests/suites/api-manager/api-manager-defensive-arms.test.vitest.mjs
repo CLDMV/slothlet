@@ -41,21 +41,9 @@ import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { ApiManager } from "#handlers/api-manager";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { MODULE_ID_SEPARATOR } from "#handlers/metadata";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
-
-/**
- * The internal Slothlet instance behind an api, read through a wrapper on one of its members.
- * @param {object} api - Slothlet api.
- * @param {string} [prop="math"] - A member that carries a wrapper.
- * @returns {object} Internal Slothlet instance.
- */
-function instanceOf(api, prop = "math") {
-	const wrapper = resolveWrapper(api[prop]);
-	if (!wrapper) throw new Error(`resolveWrapper(api.${prop}) returned null`);
-	return wrapper.____slothlet;
-}
+import { instanceOf } from "../../setup/instance-of.mjs";
 
 /**
  * An ApiManager over a stub instance carrying only the handlers given.

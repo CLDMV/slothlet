@@ -34,6 +34,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { gate } from "../../setup/gate.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-snapshot-run-tree-writes");
 const BASE = path.join(ROOT, "api");
@@ -125,18 +126,6 @@ const readView = (view) => ({
  */
 const report = (values) => ({ top: 1, n: 1, deep: 1, extra: false, hi: null, flag: undefined, ping: 1, ...values });
 
-/**
- * A gate the test opens.
- * @returns {{wait: Promise<void>, open: function(): void}} The gate.
- */
-const gate = () => {
-	let open;
-	const wait = new Promise((resolve) => {
-		open = resolve;
-	});
-	return { wait, open };
-};
-
 describe.each(CONFIGS)(
 	"snapshot consistency across the run's own tree changes — $mode / $runtime / permissions $permissions",
 	({ mode, runtime, permissions }) => {
@@ -182,19 +171,19 @@ describe.each(CONFIGS)(
 				let done;
 				if (kind === "run") {
 					done = api.slothlet.context.run({}, async () => {
-						await first.wait;
+						await first.promise;
 						if (change === "add") await api.probe.add(EXTRA);
 						if (change === "remove") await api.probe.remove();
 						if (write !== null) await api.probe.write(write);
 						if (mount !== null) await api.probe.writeMount(mount);
 						const before = await api.probe.read();
-						changed.open();
-						await second.wait;
+						changed.release();
+						await second.promise;
 						return [before, await api.probe.read()];
 					});
 				} else {
 					const fn = async (view) => {
-						await first.wait;
+						await first.promise;
 						if (change === "add") await view.slothlet.api.add("extra", EXTRA);
 						if (change === "remove") await view.slothlet.api.remove("extra");
 						if (write !== null) {
@@ -204,17 +193,17 @@ describe.each(CONFIGS)(
 						}
 						if (mount !== null) view.extra.greet.flag = mount;
 						const before = readView(view);
-						changed.open();
-						await second.wait;
+						changed.release();
+						await second.promise;
 						return [before, readView(view)];
 					};
 					done = kind === "scope" ? api.slothlet.context.scope({ context: {}, self: true, fn }) : api.slothlet.context.run.self({}, fn);
 				}
 				return {
-					first: first.open,
-					changed: changed.wait,
+					first: first.release,
+					changed: changed.promise,
 					finish: () => {
-						second.open();
+						second.release();
 						return done;
 					}
 				};
@@ -284,26 +273,26 @@ describe.each(CONFIGS)(
 			const opened = gate();
 			const last = gate();
 			const done = api.slothlet.context.run.self({}, async (view) => {
-				await first.wait;
+				await first.promise;
 				await view.slothlet.api.add("extra", EXTRA);
 				view.cfg.data.n = 7;
 				const inner = api.slothlet.context.run.self({}, async (nested) => {
 					const before = readView(nested);
-					opened.open();
-					await last.wait;
+					opened.release();
+					await last.promise;
 					return [before, readView(nested)];
 				});
-				await opened.wait;
+				await opened.promise;
 				view.cfg.data.n = 8;
 				view.cfg.data.inner.k = 8;
-				await last.wait;
+				await last.promise;
 				return { outer: readView(view), inner: await inner };
 			});
 			hostWrites(2);
-			first.open();
-			await opened.wait;
+			first.release();
+			await opened.promise;
 			hostWrites(5);
-			last.open();
+			last.release();
 			const nestedSees = report({ n: 7, extra: true, hi: "hi" });
 			expect(await done).toEqual({
 				outer: report({ n: 8, deep: 8, extra: true, hi: "hi" }),
@@ -348,21 +337,21 @@ describe.each(CONFIGS)(
 			const added = gate();
 			const last = gate();
 			const done = api.slothlet.context.run.self({}, async (view) => {
-				await first.wait;
+				await first.promise;
 				await view.slothlet.api.add("extra", EXTRA);
 				const before = readStore(view);
-				added.open();
-				await last.wait;
+				added.release();
+				await last.promise;
 				const after = readStore(view);
 				view.store.map.set("a", 9);
 				view.store.list.push(9);
 				return [before, after, readStore(view)];
 			});
 			await hostStore(2);
-			first.open();
-			await added.wait;
+			first.release();
+			await added.promise;
 			await hostStore(5);
-			last.open();
+			last.release();
 			expect(await done).toEqual([
 				{ n: 1, a: 1, list: [1], extra: true },
 				{ n: 1, a: 1, list: [1], extra: true },
@@ -378,15 +367,15 @@ describe.each(CONFIGS)(
 			const done = api.slothlet.context.run.self({}, async (view) => {
 				const inner = api.slothlet.context.run.self({}, async (nested) => {
 					const before = readView(nested);
-					opened.open();
-					await last.wait;
+					opened.release();
+					await last.promise;
 					return [before, readView(nested)];
 				});
-				await opened.wait;
+				await opened.promise;
 				await view.slothlet.api.add("extra", EXTRA);
 				view.cfg.data.n = 6;
 				view.top = { a: 6 };
-				last.open();
+				last.release();
 				return { outer: readView(view), inner: await inner };
 			});
 			expect(await done).toEqual({ outer: report({ top: 6, n: 6, extra: true, hi: "hi" }), inner: [report({}), report({})] });
@@ -399,20 +388,20 @@ describe.each(CONFIGS)(
 			const reloaded = gate();
 			const last = gate();
 			const done = api.slothlet.context.run.self({}, async (view) => {
-				await first.wait;
+				await first.promise;
 				await view.slothlet.api.add("extra", EXTRA);
 				view.cfg.data.n = 9;
 				await expect(view.slothlet.reload()).rejects.toMatchObject({ code: "RUN_LIFECYCLE_REFUSED" });
 				const before = { n: view.cfg.data.n, hi: await view.extra.greet.hi() };
-				reloaded.open();
-				await last.wait;
+				reloaded.release();
+				await last.promise;
 				return [before, { n: view.cfg.data.n, hi: await view.extra.greet.hi() }];
 			});
 			api.cfg.data.n = 2;
-			first.open();
-			await reloaded.wait;
+			first.release();
+			await reloaded.promise;
 			api.cfg.data.n = 5;
-			last.open();
+			last.release();
 			expect(await done).toEqual([
 				{ n: 9, hi: "hi" },
 				{ n: 9, hi: "hi" }
@@ -424,13 +413,13 @@ describe.each(CONFIGS)(
 			await load();
 			const first = gate();
 			const done = api.slothlet.context.run.self({}, async (view) => {
-				await first.wait;
+				await first.promise;
 				await view.slothlet.api.add("extra", EXTRA);
 				await expect(view.slothlet.restart()).rejects.toMatchObject({ code: "RUN_LIFECYCLE_REFUSED" });
 				return readView(view);
 			});
 			api.cfg.data.n = 2;
-			first.open();
+			first.release();
 			const seen = await done;
 			expect(seen).toEqual(report({ extra: true, hi: "hi" }));
 			expect(readView(api)).toEqual(report({ n: 2 }));

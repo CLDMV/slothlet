@@ -33,21 +33,11 @@
 process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdir, writeFile, rm } from "node:fs/promises";
-import { join, dirname } from "node:path";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
-
-/**
- * Write a fixture file, creating its folder.
- * @param {string} filePath - Where to write.
- * @param {string} code - The file's source.
- * @returns {Promise<void>}
- */
-async function writeModule(filePath, code) {
-	await mkdir(dirname(filePath), { recursive: true });
-	await writeFile(filePath, code);
-}
+import { writeModule } from "../../setup/write-module.mjs";
 
 /**
  * The file path a node's wrapper holds.

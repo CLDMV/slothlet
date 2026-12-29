@@ -30,6 +30,7 @@ import vm from "node:vm";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { attempt } from "../../setup/attempt.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "reload-held-code-cjs-collected");
 
@@ -64,19 +65,6 @@ function moduleText(ext, version) {
 		"\treturn { f: () => self.calls.copyOf() };\n" +
 		(ext === "mjs" ? "}\n" : "};\n");
 	return head + exported("a") + exported("b");
-}
-
-/**
- * Run a closure and give what it answered, or the code it threw.
- * @param {function(): *} fn - The closure.
- * @returns {Promise<*>} The answer or the error code.
- */
-async function attempt(fn) {
-	try {
-		return await fn();
-	} catch (error) {
-		return error?.code ?? String(error);
-	}
 }
 
 let fixtures = 0;

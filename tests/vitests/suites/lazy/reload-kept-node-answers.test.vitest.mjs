@@ -32,6 +32,9 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { attemptKind as attemptAsync } from "../../setup/attempt.mjs";
+import { attemptKindSync as attempt } from "../../setup/attempt.mjs";
+import { classify } from "../../setup/object-describe.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "reload-kept-node-answers");
 const BASE = path.join(ROOT, "api");
@@ -73,56 +76,6 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 });
-
-/**
- * Run a step and report its outcome.
- * @param {function(): *} step - The step.
- * @returns {*} What it answered, or the error's constructor name.
- */
-function attempt(step) {
-	try {
-		return step();
-	} catch (error) {
-		return error?.constructor?.name ?? String(error);
-	}
-}
-
-/**
- * Run an async step and report its outcome.
- * @param {function(): Promise<*>} step - The step.
- * @returns {Promise<*>} What it answered, or the error's constructor name.
- */
-async function attemptAsync(step) {
-	try {
-		return await step();
-	} catch (error) {
-		return error?.constructor?.name ?? String(error);
-	}
-}
-
-/**
- * One answer, comparable across two apis: primitives as they are, a function by its call, an object by its `mark`.
- * @param {*} value - What a step answered.
- * @returns {string} The comparable form.
- */
-function classify(value) {
-	if (value === undefined) return "undefined";
-	if (typeof value === "function") {
-		try {
-			return `fn:${JSON.stringify(value())}`;
-		} catch (error) {
-			return `fn-throws:${error?.constructor?.name ?? String(error)}`;
-		}
-	}
-	if (value !== null && typeof value === "object") {
-		try {
-			return `obj:${JSON.stringify(value.mark ?? "unmarked")}`;
-		} catch {
-			return "obj-unreadable";
-		}
-	}
-	return JSON.stringify(value);
-}
 
 /**
  * The kept-node shapes: the api path, how the node is kept, and the steps that read it.

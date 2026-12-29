@@ -29,9 +29,10 @@
  * `plug`, owning only `plug.*`) attempts the writes the normal path refuses; `more/more.mjs` is a folder a run adds.
  */
 import path from "node:path";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { makeBareFileWriter } from "../../setup/file-writer.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "scope-full-isolation-checks");
 const BASE = path.join(ROOT, "api");
@@ -39,15 +40,7 @@ const PLUG = path.join(ROOT, "plug");
 const MORE = path.join(ROOT, "more");
 const LEAK = Symbol.for("slothlet.test.scope-full-isolation-checks.leak");
 
-/**
- * Write a fixture file.
- * @param {string} file - Path under ROOT.
- * @param {string[]} lines - Its lines.
- * @returns {void}
- */
-function write(file, lines) {
-	writeFileSync(path.join(ROOT, file), lines.join("\n") + "\n");
-}
+const write = makeBareFileWriter(ROOT);
 
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });

@@ -36,6 +36,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { gate } from "../../setup/gate.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-nested-tree-as-of-start");
 const BASE = path.join(ROOT, "api");
@@ -62,18 +63,6 @@ afterAll(() => {
 });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/**
- * A gate the test opens.
- * @returns {{wait: Promise<void>, open: function(): void}} The gate.
- */
-const gate = () => {
-	let open;
-	const wait = new Promise((resolve) => {
-		open = resolve;
-	});
-	return { wait, open };
-};
 
 describe.each([
 	{ mode: "lazy", runtime: "async", permissions: "off" },
@@ -218,11 +207,11 @@ describe.each([
 				await nested.slothlet.api.add("extra2", EXTRA2);
 				const data = await nested.zdata;
 				const before = [data.obj.x, "late" in data];
-				built.open();
+				built.release();
 				await sleep(20);
 				return [...before, data.obj.x, "late" in data];
 			});
-			await built.wait;
+			await built.promise;
 			view.zdata.late = 3; // a node-level write after the nested tree built, while the nested run is still open
 			expect(view.zdata.late).toBe(3);
 			expect(await inner).toEqual([1, false, 1, false]);

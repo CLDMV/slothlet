@@ -31,6 +31,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { attempt } from "../../setup/attempt.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "reload-held-code-cjs-past-newest");
 const SHAPES = ["returned", "object", "stored", "awaited"];
@@ -58,19 +59,6 @@ function moduleText(ext, version, swapped) {
 		"\t};\n" +
 		(ext === "mjs" ? "}\n" : "};\n");
 	return head + (swapped ? [exported("b"), exported("a")] : [exported("a"), exported("b")]).join("");
-}
-
-/**
- * Run a closure and give what it answered, or the code it threw.
- * @param {function(): *} fn - The closure.
- * @returns {Promise<*>} The answer or the error code.
- */
-async function attempt(fn) {
-	try {
-		return await fn();
-	} catch (error) {
-		return error?.code ?? String(error);
-	}
 }
 
 /**

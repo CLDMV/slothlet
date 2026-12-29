@@ -41,6 +41,7 @@ import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { chain } from "../../setup/attempt.mjs";
 
 const BASE = path.resolve(process.cwd(), "api_tests/api_test_leaf_import_compiled/api");
 const TARGET = pathToFileURL(path.join(BASE, "target/t.mjs")).href;
@@ -92,17 +93,6 @@ const ROUTES = [
 	{ route: "timerString", name: "a string given to setTimeout", wrapped: true, timer: true },
 	{ route: "compiledRequire", name: "a require called from new Function", wrapped: true }
 ];
-
-/**
- * Every error in a chain of causes.
- * @param {*} error - What was thrown.
- * @returns {Array<*>} The error and its causes.
- */
-function chain(error) {
-	const list = [];
-	for (let at = error; at && list.length < 10; at = at.cause) list.push(at);
-	return list;
-}
 
 /**
  * The outcome of a call: its value, or the codes in the chain of what it threw.

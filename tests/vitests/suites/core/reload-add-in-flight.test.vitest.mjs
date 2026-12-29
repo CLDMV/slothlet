@@ -29,6 +29,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { outcome } from "../../setup/outcome.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "reload-add-in-flight");
 const BASE = path.join(ROOT, "api");
@@ -56,19 +57,6 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 });
-
-/**
- * What a call answers: its value, or the code of the error it throws.
- * @param {Function} fn - The call.
- * @returns {Promise<*>} The value or the error code.
- */
-async function outcome(fn) {
-	try {
-		return await fn();
-	} catch (error) {
-		return error?.code ?? String(error?.message);
-	}
-}
 
 const configs = ["async", "live"].flatMap((runtime) => ["eager", "lazy"].map((mode) => ({ runtime, mode })));
 

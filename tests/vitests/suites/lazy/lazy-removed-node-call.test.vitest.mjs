@@ -36,6 +36,7 @@ import util from "node:util";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { answeredErr as answered } from "../../setup/attempt.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "lazy-removed-node-call");
 const BASE = path.join(ROOT, "base");
@@ -144,19 +145,6 @@ afterAll(() => {
 });
 
 const configs = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime, name: `${mode} / ${runtime}` })));
-
-/**
- * What a call answered, or `ERR:<code|name>` when it threw.
- * @param {function(): Promise<*>|*} call - The call.
- * @returns {Promise<*>} What it answered.
- */
-async function answered(call) {
-	try {
-		return await call();
-	} catch (error) {
-		return "ERR:" + (error?.code ?? error?.constructor?.name ?? String(error));
-	}
-}
 
 /** What a held write answers once it is gone. */
 const GONE = { call: "ERR:TypeError", data: undefined, taken: "ERR:TypeError" };

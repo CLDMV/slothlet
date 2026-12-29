@@ -34,7 +34,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach, beforeAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { getMatrixConfigs, getBrowserMatrixConfigs, getManifest, makeBrowserConfig } from "../../setup/vitest-helper.mjs";
+import { getMatrixConfigs, getManifest, makeBrowserConfig, getBrowserMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { gatePair } from "../../setup/gate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../../../../api_tests/api_test_live_caller_identity");
@@ -49,16 +50,6 @@ let MANIFEST;
 beforeAll(async () => {
 	MANIFEST = await getManifest(ROOT);
 });
-
-/**
- * A promise and the function that releases it.
- * @returns {[Promise<void>, Function]} Gate and release.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => (release = resolve));
-	return [promise, release];
-}
 
 /**
  * Let every pending microtask and one timer turn run.
@@ -90,8 +81,8 @@ describe.each(PLATFORMS)("Live runtime > caller of a leaf entered after an out-o
 
 	it("metadata.caller() and pin.caller name the resumed call, not the field an earlier settle restored", async () => {
 		await boot();
-		const [aGate, releaseA] = gate();
-		const [bGate, releaseB] = gate();
+		const [aGate, releaseA] = gatePair();
+		const [bGate, releaseB] = gatePair();
 		const a = api.a.slow(aGate); // enters first, settles first
 		await turn();
 		const b = api.b.render(bGate); // still suspended when a settles
@@ -104,7 +95,7 @@ describe.each(PLATFORMS)("Live runtime > caller of a leaf entered after an out-o
 
 	it("control: with no overlapping call the caller is the same before and after the await", async () => {
 		await boot();
-		const [bGate, releaseB] = gate();
+		const [bGate, releaseB] = gatePair();
 		const b = api.b.render(bGate);
 		await turn();
 		releaseB();

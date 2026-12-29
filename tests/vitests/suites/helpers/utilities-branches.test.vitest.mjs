@@ -33,14 +33,7 @@
 
 import { describe, it, expect } from "vitest";
 import { Utilities } from "#helpers/utilities";
-
-/**
- * Return a minimal slothlet mock sufficient for ComponentBase.
- * @returns {object} Minimal mock.
- */
-function makeMock() {
-	return { config: {}, debug: () => {} };
-}
+import { makeMockPlain as makeMock } from "../../setup/mock-maker.mjs";
 
 // ─── deepMerge — recursive nested plain objects (line 72) ───────────────────
 

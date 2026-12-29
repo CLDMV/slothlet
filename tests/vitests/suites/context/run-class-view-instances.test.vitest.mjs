@@ -45,6 +45,7 @@ import { join, resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { accountOn, vaultOn } from "../../../../api_tests/api_test_run_class_view/victim/w.mjs";
 import { accountAcrossOn, vaultAcrossOn, heldAccountOn, heldVaultOn } from "../../../../api_tests/api_test_run_class_view/maker/m.mjs";
+import { comparedHeld } from "../../setup/flow.mjs";
 
 const ROOT = resolve("api_tests/api_test_run_class_view");
 const EXTRA = join(ROOT, "extra");
@@ -134,21 +135,6 @@ const HELD_VAULT_TWIN = (() => {
 // A `#private` class's methods run on the instance itself, where its fields are, so `this` inside them reads the
 // instance's public members, not the run's write to them (CONTEXT-PROPAGATION.md, "`#private` methods").
 const HELD_VAULT_EXPECTED = { ...HELD_VAULT_TWIN, counted: 1 };
-
-/**
- * What a read of an instance made before the run is checked on, leaving out what differs from plain JavaScript outside
- * any run as well: in the async runtime an instance handed to its class's own file and back is not the same object
- * (#1121).
- * @param {object} seen - What was read.
- * @param {string} runtime - The runtime.
- * @returns {object} What is compared.
- */
-const comparedHeld = (seen, runtime) => {
-	if (seen === null || typeof seen !== "object") return seen;
-	const rest = { ...seen };
-	if (runtime === "async") delete rest.backIsSame;
-	return rest;
-};
 
 // Another module may write the class's prototype only with a write grant, in the run as outside it.
 const GRANT = [

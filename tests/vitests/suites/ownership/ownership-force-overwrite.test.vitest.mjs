@@ -34,8 +34,8 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { OwnershipManager } from "#handlers/ownership";
-import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { makeMock } from "../../setup/mock-maker.mjs";
 
 const FIXTURES = path.join(path.dirname(TEST_DIRS.API_TEST), "api_test_force_overwrite_ownership");
 const BASE = path.join(FIXTURES, "base"); // core/alpha.mjs: ping()
@@ -165,14 +165,6 @@ describe.each(getMatrixConfigs().filter(({ name }) => name === "EAGER" || name =
 		});
 	}
 );
-
-/**
- * Minimal mock slothlet sufficient for OwnershipManager.
- * @returns {object} Mock slothlet object.
- */
-function makeMock() {
-	return { config: {}, debug: () => {}, SlothletError, SlothletWarning };
-}
 
 describe("OwnershipManager placement modes (#524)", () => {
 	it("records only replace/merge-replace and resolves the deepest covering endpoint", () => {

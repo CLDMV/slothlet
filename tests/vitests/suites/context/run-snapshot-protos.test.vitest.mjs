@@ -32,6 +32,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { plainReads } from "../../setup/eval-host.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-snapshot-protos");
 const BASE = path.join(ROOT, "api");
@@ -171,28 +172,6 @@ let makeValues;
 beforeAll(async () => {
 	({ makeValues } = await import(TWIN));
 });
-
-/**
- * Evaluate `src` with `self` set to `holder`, as the probe module does.
- * @param {object} holder - What `self` is.
- * @param {string} src - The expression.
- * @returns {*} Its value.
- */
-function plainEval(holder, src) {
-	return new Function("self", `return (${src});`)(holder);
-}
-
-/**
- * Evaluate each expression on a twin, awaiting each in turn.
- * @param {object} holder - What `self` is.
- * @param {string[]} reads - The expressions.
- * @returns {Promise<Array<*>>} Their values.
- */
-async function plainReads(holder, reads) {
-	const out = [];
-	for (const src of reads) out.push(await plainEval(holder, src));
-	return out;
-}
 
 const CONFIGS = [];
 for (const mode of ["eager", "lazy"])

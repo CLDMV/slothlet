@@ -37,23 +37,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { instanceOf as getSlInstance } from "../../setup/instance-of.mjs";
 
 const ____dirname = path.dirname(fileURLToPath(import.meta.url));
-
-/**
- * Extract the real Slothlet instance from an API proxy by resolving the wrapper on
- * any top-level property.
- * @param {object} api - Slothlet API proxy.
- * @param {string} [prop="math"] - A property that carries a wrapper.
- * @returns {object} Internal Slothlet instance.
- */
-function getSlInstance(api, prop = "math") {
-	const wrapper = resolveWrapper(api[prop]);
-	if (!wrapper) throw new Error(`resolveWrapper(api.${prop}) returned null`);
-	return wrapper.____slothlet;
-}
 
 // ---------------------------------------------------------------------------
 // 1–3: removeApiComponent with null ownership

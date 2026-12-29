@@ -37,13 +37,13 @@
  * `api/loop.mjs` (a node holding itself as a member).
  */
 import path from "node:path";
-import vm from "node:vm";
-import v8 from "node:v8";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { snapshotCounts } from "#helpers/run-snapshot";
 import { borrowKeys, setTreeBorrow } from "#helpers/tree-borrow";
+import { gate } from "../../setup/gate.mjs";
+import { makeGcCollect } from "../../setup/flow.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-records-freed");
 const BASE = path.join(ROOT, "api");
@@ -74,19 +74,7 @@ afterAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 });
 
-/**
- * Let the work queued now run, then collect garbage several times.
- * @returns {Promise<void>}
- */
-async function collect() {
-	v8.setFlagsFromString("--expose-gc");
-	const gc = globalThis.gc ?? vm.runInNewContext("gc");
-	for (let round = 0; round < 8; round++) {
-		for (let step = 0; step < 3; step++) await new Promise((resolve) => rawSetImmediate(resolve));
-		gc();
-		await new Promise((resolve) => rawSetTimeout(resolve, 10));
-	}
-}
+const collect = makeGcCollect(rawSetImmediate, rawSetTimeout);
 
 /**
  * Wait for the runs closed to be torn down until `count` run snapshots are open, then assert the count: a run's
@@ -107,18 +95,6 @@ async function settledTo(count) {
  */
 async function settled() {
 	await settledTo(0);
-}
-
-/**
- * A promise with its resolve function: work a test holds back until it releases it.
- * @returns {{promise: Promise<void>, release: Function}} The gate.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => {
-		release = resolve;
-	});
-	return { promise, release };
 }
 
 /**

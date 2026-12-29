@@ -35,6 +35,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
+import { turns } from "../../setup/flow.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "refused-load-answers");
 const BASE = path.join(ROOT, "api");
@@ -109,9 +110,6 @@ afterAll(() => {
 });
 
 /** Let every timer, immediate and file read a late load would need get its turns: the loop yields to the event loop. */
-async function turns() {
-	for (let ofIndex = 0; ofIndex < 100; ofIndex++) await new Promise((resolve) => setImmediate(resolve));
-}
 
 /**
  * A promise for `value` after `ms`, so a wait that never settles is told apart from one that does.

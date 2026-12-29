@@ -25,18 +25,10 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import slothlet from "@cldmv/slothlet";
-import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
 import { OwnershipManager } from "#handlers/ownership";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { makeTestTmpDirSync } from "../../setup/test-fixtures-tmp.mjs";
-
-/**
- * Minimal mock slothlet sufficient for OwnershipManager.
- * @returns {object} Mock slothlet object.
- */
-function makeMock() {
-	return { config: {}, debug: () => {}, SlothletError, SlothletWarning };
-}
+import { makeMock } from "../../setup/mock-maker.mjs";
 
 const A_SHARED = [
 	'import { self } from "@cldmv/slothlet/runtime";',

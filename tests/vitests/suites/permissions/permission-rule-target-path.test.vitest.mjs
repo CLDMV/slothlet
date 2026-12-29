@@ -31,26 +31,13 @@
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { codeOf } from "../../setup/attempt.mjs";
 
 const BASE = TEST_DIRS.API_TEST_PERMISSIONS;
 
 const EMPTY_PATH = [":call", ":read", ":access", ":write", ":full", ":before", ":after", ":always", ":error", ":around", ":hook"];
 const NO_PATH = ["vault.secret:read:write", "a:b:write", "a:b:before", "db.read:call:hook", ...EMPTY_PATH];
 const KEPT = ["vault.secret:read", "db.**:write", "db.read:before", "**:hook", "db.read", "capability:code"];
-
-/**
- * The code a call throws with, or "ok".
- * @param {() => unknown} fn - The call.
- * @returns {Promise<string>} The code.
- */
-async function codeOf(fn) {
-	try {
-		await fn();
-		return "ok";
-	} catch (error) {
-		return error.code;
-	}
-}
 
 describe.each(getMatrixConfigs())("Permissions > a rule target whose path names no api path > $name", ({ config }) => {
 	let api;

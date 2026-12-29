@@ -31,6 +31,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { codeOfMessage as codeOf } from "../../setup/attempt.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "module-setter-reached-code");
 const BASE = path.join(ROOT, "api");
@@ -120,20 +121,6 @@ beforeAll(() => {
 	writeFileSync(path.join(CFG, "cfg.mjs"), CFG_MJS);
 });
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
-
-/**
- * What a write gave, or the code it threw.
- * @param {function(): *} fn - The write.
- * @returns {string} `"ok"`, or the code of what it threw.
- */
-function codeOf(fn) {
-	try {
-		fn();
-		return "ok";
-	} catch (error) {
-		return error?.code ?? error?.message;
-	}
-}
 
 /** Wait long enough for the microtask and the timer a setter started. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));

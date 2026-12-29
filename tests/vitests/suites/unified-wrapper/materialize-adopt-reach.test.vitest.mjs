@@ -33,10 +33,11 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdir, writeFile, rm } from "node:fs/promises";
-import { join, resolve, dirname } from "node:path";
+import { writeFile, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { suppressSlothletDebugOutput } from "../../setup/vitest-helper.mjs";
+import { writeModule } from "../../setup/write-module.mjs";
 
 // These tests turn on debug.wrapper; its lines are not what they check.
 suppressSlothletDebugOutput();
@@ -47,10 +48,6 @@ function makeRoot(tag) {
 }
 
 /** Write a fixture file, creating parent dirs. @param {string} filePath @param {string} code @returns {Promise<void>} */
-async function writeModule(filePath, code) {
-	await mkdir(dirname(filePath), { recursive: true });
-	await writeFile(filePath, code);
-}
 
 describe.each([{ mode: "eager" }, { mode: "lazy" }])("materialize: function members ($mode)", ({ mode }) => {
 	let root;

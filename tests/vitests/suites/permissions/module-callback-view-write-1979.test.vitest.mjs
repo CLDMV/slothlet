@@ -32,9 +32,10 @@
  * instance whose callbacks write and read back through the view or api they are handed.
  */
 import path from "node:path";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { makeBareFileWriter } from "../../setup/file-writer.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "module-callback-view-write-1979");
 const BASE = path.join(ROOT, "api");
@@ -46,15 +47,7 @@ const GB = path.join(ROOT, "gb");
 const D = "PERMISSION_DENIED";
 const N = "LOOSE_SET_NOT_OWNED";
 
-/**
- * Write a fixture file.
- * @param {string} file - Path under ROOT.
- * @param {string[]} lines - Its lines.
- * @returns {void}
- */
-function write(file, lines) {
-	writeFileSync(path.join(ROOT, file), lines.join("\n") + "\n");
-}
+const write = makeBareFileWriter(ROOT);
 
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });

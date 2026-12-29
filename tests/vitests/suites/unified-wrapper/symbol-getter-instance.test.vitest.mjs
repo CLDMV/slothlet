@@ -21,6 +21,8 @@ import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { attemptKindSync as attempt } from "../../setup/attempt.mjs";
+import { classify } from "../../setup/object-describe.mjs";
 
 const FIXTURE = path.resolve("api_tests/api_test_symbol_getter");
 
@@ -29,19 +31,6 @@ const NODES = ["inst", "base", "override", "pair", "setonly", "thrower", "objret
 
 /** The nodes read for their well-known symbol getters and built-in tags. */
 const TAG_NODES = ["tag", "map", "search", "typed"];
-
-/**
- * Run a step and report its outcome.
- * @param {function(): *} step - The step.
- * @returns {*} What it answered, or the error's constructor name.
- */
-function attempt(step) {
-	try {
-		return step();
-	} catch (error) {
-		return error?.constructor?.name ?? String(error);
-	}
-}
 
 /**
  * What a call answered, as a throw carries its code and message.
@@ -54,31 +43,6 @@ function outcome(step) {
 	} catch (error) {
 		return { code: error?.code ?? error?.constructor?.name ?? "Error", message: String(error?.message ?? error) };
 	}
-}
-
-/**
- * One answer, comparable across the node and the plain instance: primitives as they are, a function by its call, an
- * object by its `mark`.
- * @param {*} value - What a step answered.
- * @returns {string} The comparable form.
- */
-function classify(value) {
-	if (value === undefined) return "undefined";
-	if (typeof value === "function") {
-		try {
-			return `fn:${JSON.stringify(value())}`;
-		} catch (error) {
-			return `fn-throws:${error?.constructor?.name ?? String(error)}`;
-		}
-	}
-	if (value !== null && typeof value === "object") {
-		try {
-			return `obj:${JSON.stringify(value.mark ?? "unmarked")}`;
-		} catch {
-			return "obj-unreadable";
-		}
-	}
-	return JSON.stringify(value);
 }
 
 /**

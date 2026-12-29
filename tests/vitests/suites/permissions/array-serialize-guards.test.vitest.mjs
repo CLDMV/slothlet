@@ -31,6 +31,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import slothlet from "@cldmv/slothlet";
+import { answerThrewCode as answer } from "../../setup/attempt.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_serialize_guards");
 
@@ -49,19 +50,6 @@ const DENY_SECOND = [{ caller: "looker.**", target: "masks.maskTwo.1", effect: "
  * @returns {Promise<object>} The masks module's exports.
  */
 const twin = (tag) => import(`${pathToFileURL(join(FIXTURE, "masks", "masks.mjs")).href}?guards-twin-${tag}`);
-
-/**
- * Run a check, answering what it returned, or the name of what it threw.
- * @param {function(): *} check - The check.
- * @returns {*} Its answer, or `{ threw }`.
- */
-function answer(check) {
-	try {
-		return check();
-	} catch (error) {
-		return { threw: error?.code ?? error?.name ?? "threw" };
-	}
-}
 
 /**
  * Plain JavaScript's `JSON.stringify` of a value.

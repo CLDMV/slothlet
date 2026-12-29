@@ -25,22 +25,9 @@
 import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { waitOutcome } from "../../setup/flow.mjs";
 
 const FIXTURE = new URL("../../../../api_tests/api_test_live_kept_gaps", import.meta.url).pathname;
-
-/**
- * Poll the probe's outcome.
- * @param {object} api - The api.
- * @returns {Promise<object|null>} The outcome.
- */
-const waitOutcome = async (api) => {
-	for (let tries = 0; tries < 200; tries++) {
-		const outcome = await api.probe.result();
-		if (outcome) return outcome;
-		await new Promise((resolve) => setTimeout(resolve, 10));
-	}
-	return null;
-};
 
 describe.each([{ mode: "eager" }, { mode: "lazy" }])(
 	"every use of a kept node after a kept async call from a timer (#661) — $mode",

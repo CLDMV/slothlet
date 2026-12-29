@@ -43,6 +43,7 @@ import { openPartition } from "../../../../api_tests/api_test_host_record_leaf/l
 import { callThrough } from "../../../../api_tests/api_test_host_record_leaf/node_modules/host-pkg/index.mjs";
 import { relay } from "../../../../api_tests/api_test_host_record_leaf/node_modules/c-pkg/index.mjs";
 import { invoke as sharedInvoke } from "../../../../api_tests/api_test_host_record_leaf/node_modules/ext-pkg/index.mjs";
+import { probeConditions } from "../../setup/probe-conditions.mjs";
 
 const FIXTURE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_host_record_leaf");
 const PROBE = path.join(FIXTURE, "lib", "__probe-records.mjs");
@@ -223,19 +224,6 @@ const PACKAGE_ROWS = [
 	"package"
 ];
 const underRunner = (mount) => rows(mount).filter(([row]) => !PACKAGE_ROWS.includes(row));
-
-/**
- * The export conditions this worker runs under, so the probe loads the same build of slothlet.
- * @returns {string[]} The conditions, as `--conditions=x` arguments.
- */
-function probeConditions() {
-	const conditions = [];
-	process.execArgv.forEach((arg, index, all) => {
-		if (arg.startsWith("--conditions=")) conditions.push(arg);
-		else if ((arg === "--conditions" || arg === "-C") && all[index + 1]) conditions.push(`--conditions=${all[index + 1]}`);
-	});
-	return conditions;
-}
 
 const VARIANTS = [
 	{ source: "a host file", mount: "host.records", make: makeRecords, invoke: hostInvoke },

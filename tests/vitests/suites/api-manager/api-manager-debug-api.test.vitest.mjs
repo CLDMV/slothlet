@@ -43,20 +43,8 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS, suppressSlothletDebugOutput } from "../../setup/vitest-helper.mjs";
-
-/**
- * Extract the raw Slothlet instance from an API proxy via a wrapper on any prop.
- * @param {object} api - Slothlet API proxy.
- * @param {string} [prop="math"] - A property known to carry a wrapper.
- * @returns {import("@cldmv/slothlet").SlothletInstance} Internal Slothlet instance.
- */
-function getSlInstance(api, prop = "math") {
-	const wrapper = resolveWrapper(api[prop]);
-	if (!wrapper) throw new Error(`resolveWrapper(api.${prop}) returned null`);
-	return wrapper.____slothlet;
-}
+import { instanceOf as getSlInstance } from "../../setup/instance-of.mjs";
 
 // This suite intentionally enables config.debug.api=true for branch coverage.
 // Suppress the resulting console noise — we don't assert on emitted debug lines.

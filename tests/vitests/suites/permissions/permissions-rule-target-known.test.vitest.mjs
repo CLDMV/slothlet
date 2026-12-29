@@ -25,23 +25,10 @@ import { fileURLToPath } from "node:url";
 import slothlet from "@cldmv/slothlet";
 import { SLOTHLET_TREE, SLOTHLET_TREE_DATA, namesSlothletMember } from "#helpers/slothlet-tree";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { codeOf } from "../../setup/attempt.mjs";
 
 const BASE = TEST_DIRS.API_TEST_PERMISSIONS;
 const FIX_RULE_MODULES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_rule_target_module");
-
-/**
- * The code a call throws with, or "ok".
- * @param {() => unknown} fn - The call.
- * @returns {Promise<string>} The code.
- */
-async function codeOf(fn) {
-	try {
-		await fn();
-		return "ok";
-	} catch (error) {
-		return error.code;
-	}
-}
 
 describe("namesSlothletMember", () => {
 	it.each([

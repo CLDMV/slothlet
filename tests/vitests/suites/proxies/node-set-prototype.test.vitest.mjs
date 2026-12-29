@@ -35,6 +35,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { resolve, join } from "node:path";
 import { EventEmitter } from "node:events";
 import slothlet from "@cldmv/slothlet";
+import { inheritedNames } from "../../setup/object-describe.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_node_set_prototype");
 
@@ -85,18 +86,6 @@ function makePrototype(ownName) {
 		[SYMBOL]: 7,
 		[ownName]: "shadowed"
 	};
-}
-
-/**
- * The names `for…in` lists that the value does not hold itself.
- * @param {object|Function} value - The value.
- * @returns {string[]} The inherited names.
- */
-function inheritedNames(value) {
-	const own = Object.keys(value);
-	const names = [];
-	for (const name in value) if (!own.includes(name)) names.push(name);
-	return names;
 }
 
 /**

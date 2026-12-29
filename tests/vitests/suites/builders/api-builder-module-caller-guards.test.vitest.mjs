@@ -36,6 +36,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
+import { withoutMethod } from "../../setup/proxy-helper.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "api-builder-module-caller-guards");
 const BASE = path.join(ROOT, "api");
@@ -61,22 +62,6 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 });
-
-/**
- * A stand-in for a handler that behaves like it except that one method is missing.
- * @param {object} handler - The real handler.
- * @param {string} missing - The method the stand-in lacks.
- * @returns {object} The stand-in.
- */
-function withoutMethod(handler, missing) {
-	return new Proxy(handler, {
-		get(target, key) {
-			if (key === missing) return undefined;
-			const value = Reflect.get(target, key, target);
-			return typeof value === "function" ? value.bind(target) : value;
-		}
-	});
-}
 
 /** Module code may not read `slothlet.permissions`. */
 const DENY_PERMISSIONS = { policy: "allow", rules: [{ caller: "**", target: "slothlet.permissions", effect: "deny" }] };

@@ -33,6 +33,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { apiPart, getMatrixConfigs, TEST_DIRS, withSuppressedSlothletErrorOutput } from "../../setup/vitest-helper.mjs";
+import { attemptResult as attempt } from "../../setup/attempt.mjs";
 
 const CLEAN = apiPart(TEST_DIRS.API_TEST_LEAF_FILE_IMPORT);
 const SIBLINGS = apiPart(TEST_DIRS.API_TEST_LEAF_FILE_IMPORT, "siblings");
@@ -54,19 +55,6 @@ const RULES = [
 ];
 
 const SECRET = { ok: true, value: "s3cret" };
-
-/**
- * Capture a call's outcome.
- * @param {function(): *} invoke - The call.
- * @returns {Promise<{ok: boolean, value?: *, code?: string}>} The outcome.
- */
-async function attempt(invoke) {
-	try {
-		return { ok: true, value: await invoke() };
-	} catch (error) {
-		return { ok: false, code: error?.code ?? String(error) };
-	}
-}
 
 /**
  * The outcome of a step: its value, or the refusal in what it threw and the code it threw with.

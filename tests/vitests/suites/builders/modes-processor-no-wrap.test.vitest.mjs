@@ -87,8 +87,8 @@ import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import path from "path";
 import { fileURLToPath } from "url";
 import slothlet from "@cldmv/slothlet";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS, suppressSlothletDebugOutput } from "../../setup/vitest-helper.mjs";
+import { getSlothlet as getSlFromApi } from "../../setup/instance-of.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const ____dirname = path.dirname(__filename);
@@ -102,18 +102,6 @@ const DIRS = {
 	FN_FN_FOLDER: path.join(SF, "api_smart_flatten_fn_fn_folder"),
 	NOWRAP_CASES: path.join(SF, "api_smart_flatten_nowrap_cases")
 };
-
-/**
- * Extract the raw Slothlet instance from an API proxy by resolving a known key.
- * @param {object} api - The slothlet API proxy.
- * @param {string} key - A top-level key that is a UnifiedWrapper proxy.
- * @returns {object} The raw Slothlet instance.
- * @example
- * const sl = getSlFromApi(lazyApi, "someKey");
- */
-function getSlFromApi(api, key) {
-	return resolveWrapper(api[key]).____slothlet;
-}
 
 let _api = null;
 let restoreDebugOutput;

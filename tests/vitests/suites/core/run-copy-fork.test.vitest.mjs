@@ -29,6 +29,8 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { gate } from "../../setup/gate.mjs";
+import { outcome } from "../../setup/outcome.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-copy-fork");
 const BASE = path.join(ROOT, "api");
@@ -72,31 +74,6 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 });
-
-/**
- * A promise with its resolve function.
- * @returns {{promise: Promise<*>, release: Function}} The gate.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => {
-		release = resolve;
-	});
-	return { promise, release };
-}
-
-/**
- * What a call answers: its value, or the code of the error it throws.
- * @param {Function} fn - The call.
- * @returns {Promise<*>} The value or the error code.
- */
-async function outcome(fn) {
-	try {
-		return await fn();
-	} catch (error) {
-		return error?.code ?? String(error?.message);
-	}
-}
 
 describe.each([["async"], ["live"]])("a run's writes fork its own copy — %s runtime", (runtime) => {
 	describe.each([["none"], ["off"], ["on"]])("permissions %s", (mode) => {

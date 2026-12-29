@@ -49,6 +49,8 @@ import path from "node:path";
 import slothletInstance from "@cldmv/slothlet";
 import { refusedChangeCount, resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS, withSuppressedSlothletErrorOutput } from "../../setup/vitest-helper.mjs";
+import { outcomeChange as outcome } from "../../setup/outcome.mjs";
+import { settledValue as settled } from "../../setup/settle.mjs";
 
 /**
  * Create an instance with `permissions.provenance` pinned off (#597, #682): under vitest this file's code is
@@ -61,34 +63,6 @@ const slothlet = (config) =>
 
 const FIXTURE = TEST_DIRS.API_TEST_LAZY_UNLOADED_WRITE;
 const BREAK = Symbol.for("slothlet.test.i653.break");
-
-/**
- * Run a change and report its outcome.
- * @param {function(): *} change - The change.
- * @returns {string} `"done"`, or the code (or error name) it was refused with.
- */
-function outcome(change) {
-	try {
-		change();
-		return "done";
-	} catch (error) {
-		return error?.code ?? error?.name ?? String(error);
-	}
-}
-
-/**
- * Report what awaiting a value gives: `"ok"` or the code it rejected with.
- * @param {*} value - What to await.
- * @returns {Promise<string>} The outcome.
- */
-async function settled(value) {
-	try {
-		await value;
-		return "ok";
-	} catch (error) {
-		return error?.code ?? error?.name ?? String(error);
-	}
-}
 
 describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an unloaded lazy node (#653) — $runtime", ({ runtime }) => {
 	let api;

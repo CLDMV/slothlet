@@ -33,19 +33,7 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect } from "vitest";
 import { Utilities } from "#helpers/utilities";
-import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
-
-/**
- * Build a minimal mock slothlet for Utilities construction.
- *
- * @returns {object} Minimal mock.
- *
- * @example
- * const u = new Utilities(makeMock());
- */
-function makeMock() {
-	return { config: {}, debug: () => {}, SlothletError, SlothletWarning };
-}
+import { makeMock } from "../../setup/mock-maker.mjs";
 
 // ─── deepMerge — hasOwnProperty false branch (line 68) ───────────────────────
 

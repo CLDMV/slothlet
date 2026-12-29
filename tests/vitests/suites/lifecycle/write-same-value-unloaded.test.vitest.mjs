@@ -25,6 +25,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { makeTestTmpDirSync } from "../../setup/test-fixtures-tmp.mjs";
+import { holderOf } from "../../setup/path-walk.mjs";
 
 const RUNTIMES = ["async", "live"];
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime })));
@@ -41,18 +42,6 @@ const WRITER = [
 	"}",
 	""
 ].join("\n");
-
-/**
- * The object holding a member, and the member's name.
- * @param {object} root - `api` or a run's view.
- * @param {string} at - The member's path.
- * @returns {[object, string]} The holder and the key.
- */
-function holderOf(root, at) {
-	const keys = at.split(".");
-	const last = keys.pop();
-	return [keys.reduce((node, key) => node[key], root), last];
-}
 
 const WRITERS = [
 	[

@@ -26,21 +26,9 @@ import path from "node:path";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { describe, it, expect, afterEach, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { attemptString as attempt } from "../../setup/attempt.mjs";
 
 const BASE = new URL("../../../../api_tests/api_test_1480_px_await_caller/api", import.meta.url).pathname;
-
-/**
- * Call a member, reporting what it gave or the code it threw.
- * @param {function(): Promise<*>} call - The call.
- * @returns {Promise<string>} What it gave, or the error code.
- */
-const attempt = async (call) => {
-	try {
-		return String(await call());
-	} catch (error) {
-		return error.code ?? error.message;
-	}
-};
 
 /**
  * Call a member, reporting the error it threw.

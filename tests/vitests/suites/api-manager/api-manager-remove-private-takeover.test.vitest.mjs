@@ -30,6 +30,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import slothlet from "@cldmv/slothlet";
+import { settledEither as settled } from "../../setup/settle.mjs";
 
 const BASE = resolve("api_tests/api_test_private_scope");
 const LAYER = resolve("api_tests/api_test_private_scope_layer");
@@ -41,19 +42,6 @@ const configs = ["eager", "lazy"].flatMap((mode) =>
 		)
 	)
 );
-
-/**
- * What a read gives, or the code it threw.
- * @param {function(): *} read - The read.
- * @returns {Promise<*>} `{ value, error }`.
- */
-const settled = async (read) => {
-	try {
-		return { value: await read(), error: null };
-	} catch (error) {
-		return { value: undefined, error: error?.code ?? String(error) };
-	}
-};
 
 describe.each(configs)("removing a takeover of private members > $mode / $runtime / $attribution / $scope / host $host", (config) => {
 	let api;

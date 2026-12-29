@@ -38,25 +38,13 @@ import { describe, it, expect } from "vitest";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { probeConditions } from "../../setup/probe-conditions.mjs";
 
 const PROBE = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
 	"../../../../api_tests/api_test_host_owner_code/lib/probe-host-calls.mjs"
 );
 const CONFIGS = ["eager/async", "eager/live", "lazy/async", "lazy/live"];
-
-/**
- * The export conditions this worker runs under, so the probe loads the same build of slothlet.
- * @returns {string[]} The conditions, as `--conditions=x` arguments.
- */
-function probeConditions() {
-	const conditions = [];
-	process.execArgv.forEach((arg, index, all) => {
-		if (arg.startsWith("--conditions=")) conditions.push(arg);
-		else if ((arg === "--conditions" || arg === "-C") && all[index + 1]) conditions.push(`--conditions=${all[index + 1]}`);
-	});
-	return conditions;
-}
 
 describe("Permissions > the host's own leaves and hooks inside a module's call, under Node's own loader (#714)", () => {
 	const result = spawnSync(process.execPath, [...probeConditions(), PROBE], { encoding: "utf8", timeout: 120000 });

@@ -27,9 +27,9 @@ import v8 from "node:v8";
 import vm from "node:vm";
 import { setImmediate as turn } from "node:timers/promises";
 import { describe, it, expect, afterEach } from "vitest";
-import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
 import { loadTwins } from "../../setup/getter-data-twin.mjs";
+import { makeFixtureLoader } from "../../setup/api-instance.mjs";
 
 const FIXTURE = path.resolve("api_tests/api_test_getter_answer_twin");
 
@@ -49,19 +49,7 @@ const KEPT = 1000;
  */
 const SHARE = 0.1;
 
-/**
- * Load the base, `ns` and `user`.
- * @param {object} config - The matrix configuration.
- * @param {object} [permissions={}] - The permission settings.
- * @returns {Promise<object>} The composed api.
- */
-async function load(config, permissions = {}) {
-	const api = await slothlet({ ...config, base: path.join(FIXTURE, "base"), silent: true, permissions });
-	await api.slothlet.api.add("ns", path.join(FIXTURE, "ns"), { id: "ns" });
-	await api.slothlet.api.add("user", path.join(FIXTURE, "user"), { id: "user" });
-	await api.user.reset();
-	return api;
-}
+const load = makeFixtureLoader(FIXTURE);
 
 /** The contexts the twin rows run in beyond those of the getter-data-twin suite. */
 const CONTEXTS = [

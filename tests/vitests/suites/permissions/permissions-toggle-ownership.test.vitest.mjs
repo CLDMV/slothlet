@@ -29,18 +29,8 @@
  * Fixture: `api_tests/api_test_self_write_reach` — `base/`, `victim/`, `guest/`.
  */
 import { describe, it, expect, afterEach } from "vitest";
-import slothletInstance from "@cldmv/slothlet";
+import { slothletShim as slothlet } from "../../setup/api-instance.mjs";
 
-/**
- * Create an instance with `permissions.provenance` pinned off (#597, #682). These cases run this file's own code
- * inside module calls; under vitest vite transforms it, so it cannot be verified as the host's own source and
- * provenance would refuse it. Host code inside module calls with provenance on is covered under Node's own loader by
- * provenance-host-code.
- * @param {object} config - The instance's configuration.
- * @returns {Promise<object>} The api.
- */
-const slothlet = (config) =>
-	slothletInstance(config?.permissions ? { ...config, permissions: { caller: { provenance: false }, ...config.permissions } } : config);
 import {
 	TEST_DIRS,
 	withSuppressedSlothletErrorOutput,

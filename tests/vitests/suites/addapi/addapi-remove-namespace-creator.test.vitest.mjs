@@ -37,6 +37,7 @@ import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { at } from "../../setup/path-walk.mjs";
 
 // Instance creation plus two adds and a remove can exceed the default hook/test timeout on a loaded machine.
 vi.setConfig({ hookTimeout: 60000, testTimeout: 60000 });
@@ -80,21 +81,6 @@ const MODULES = {
 		main: "callable:main"
 	}
 };
-
-/**
- * Resolve a dotted path below a node.
- * @param {*} node - Starting node.
- * @param {string} dotted - Dotted path relative to `node`.
- * @returns {*} The value at that path, or undefined.
- */
-function at(node, dotted) {
-	let cur = node;
-	for (const part of dotted.split(".")) {
-		if (cur === undefined || cur === null) return undefined;
-		cur = cur[part];
-	}
-	return cur;
-}
 
 /**
  * Run a call that may throw synchronously or reject, as a promise either way.

@@ -32,6 +32,8 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { snapshotCounts } from "#helpers/run-snapshot";
+import { openRun } from "../../setup/flow.mjs";
+import { makeSettledWaiter } from "../../setup/flow.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-snapshot-memory");
 const BASE = path.join(ROOT, "api");
@@ -96,59 +98,7 @@ async function collect() {
 	}
 }
 
-/**
- * Wait for the runs closed to be torn down: a run's snapshot closes once the run has returned and its work is done,
- * a few turns after.
- * @returns {Promise<void>}
- */
-async function settled() {
-	for (let turn = 0; turn < 50 && snapshotCounts().runs !== 0; turn++) await new Promise((resolve) => rawSetImmediate(resolve));
-}
-
-/**
- * Open a run that runs host code inside it on request, until closed.
- * @param {object} api - The api.
- * @returns {{host: function(function(): *): Promise<*>, close: function(): Promise<void>}} The run's handle.
- */
-function openRun(api) {
-	const queue = [];
-	let wake = null;
-	const next = () =>
-		queue.length
-			? Promise.resolve(queue.shift())
-			: new Promise((resolve) => {
-					wake = resolve;
-				});
-	const done = api.slothlet.context.run({}, async () => {
-		for (;;) {
-			const job = await next();
-			if (job === null) return;
-			try {
-				job.resolve({ value: await job.fn() });
-			} catch (error) {
-				job.resolve({ threw: error });
-			}
-		}
-	});
-	const push = (job) => {
-		if (wake !== null) {
-			const resolve = wake;
-			wake = null;
-			resolve(job);
-		} else queue.push(job);
-	};
-	return {
-		host: (fn) =>
-			new Promise((resolve) => push({ fn, resolve })).then((outcome) => {
-				if ("threw" in outcome) throw outcome.threw;
-				return outcome.value;
-			}),
-		close: async () => {
-			push(null);
-			await done;
-		}
-	};
-}
+const settled = makeSettledWaiter(snapshotCounts, rawSetImmediate);
 
 describe.each([{ runtime: "async" }, { runtime: "live" }])(
 	"a run that stays open keeps no dropped objects alive — $runtime",

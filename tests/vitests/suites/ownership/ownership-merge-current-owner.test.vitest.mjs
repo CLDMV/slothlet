@@ -28,20 +28,7 @@
 
 import { describe, it, expect } from "vitest";
 import { OwnershipManager } from "#handlers/ownership";
-import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
-
-/**
- * Minimal mock slothlet sufficient for OwnershipManager.
- * @returns {object} Mock slothlet object.
- */
-function makeMock() {
-	return {
-		config: {},
-		debug: () => {},
-		SlothletError,
-		SlothletWarning
-	};
-}
+import { makeMock } from "../../setup/mock-maker.mjs";
 
 describe("OwnershipManager — merge mode current-owner tracking (#365)", () => {
 	it("keeps the FIRST-registered (existing) module as current owner after a merge collision", () => {

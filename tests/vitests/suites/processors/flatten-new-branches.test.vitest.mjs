@@ -45,19 +45,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Flatten } from "#processors/flatten";
 import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
-
-/**
- * Minimal mock slothlet for ComponentBase.
- * @returns {object} Minimal mock.
- */
-function makeMock() {
-	return {
-		config: {},
-		debug: vi.fn(),
-		SlothletError,
-		SlothletWarning
-	};
-}
+import { makeMockSpied as makeMock } from "../../setup/mock-maker.mjs";
 
 /**
  * Identity translator that returns i18n keys as-is for deterministic assertions.

@@ -27,20 +27,8 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
-
-/**
- * Resolve the internal Slothlet instance from the API proxy.
- * @param {object} api - Slothlet API proxy.
- * @param {string} [prop="math"] - A property that has a wrapper.
- * @returns {import("@cldmv/slothlet").Slothlet} Internal Slothlet instance.
- */
-function getSlInstance(api, prop = "math") {
-	const wrapper = resolveWrapper(api[prop]);
-	if (!wrapper) throw new Error(`resolveWrapper(api.${prop}) returned null`);
-	return wrapper.____slothlet;
-}
+import { instanceOf as getSlInstance } from "../../setup/instance-of.mjs";
 
 describe('api-manager — remove a base module by moduleID ("." endpoint)', () => {
 	let api;

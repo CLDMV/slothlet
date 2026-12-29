@@ -37,6 +37,7 @@ import { types } from "node:util";
 import { createHash, createHmac, sign, webcrypto } from "node:crypto";
 import slothlet from "@cldmv/slothlet";
 import * as runtime from "@cldmv/slothlet/runtime";
+import { probeConditions } from "../../setup/probe-conditions.mjs";
 
 const FIXTURE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_returned_packages");
 const API = path.join(FIXTURE, "api");
@@ -338,20 +339,6 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(PLUGIN_ROOT, { recursive: true, force: true });
 });
-
-/**
- * The export conditions this worker runs under (`--conditions=x`, or `--conditions x` / `-C x`), so a probe loads the
- * same build of slothlet.
- * @returns {string[]} The conditions, as `--conditions=x` arguments.
- */
-function probeConditions() {
-	const conditions = [];
-	process.execArgv.forEach((arg, index, all) => {
-		if (arg.startsWith("--conditions=")) conditions.push(arg);
-		else if ((arg === "--conditions" || arg === "-C") && all[index + 1]) conditions.push(`--conditions=${all[index + 1]}`);
-	});
-	return conditions;
-}
 
 const CONFIGS = [
 	{ mode: "eager", runtime: "async" },

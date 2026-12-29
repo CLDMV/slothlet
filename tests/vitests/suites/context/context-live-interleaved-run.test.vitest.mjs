@@ -34,20 +34,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { gate } from "../../setup/gate.mjs";
 
 const BASE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_live_interleaved_run");
 
 const matrix = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
-
-/**
- * A promise and the function that settles it.
- * @returns {{promise: Promise<void>, release: function(): void}} The gate.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => (release = resolve));
-	return { promise, release };
-}
 
 describe.each(matrix)("calls of interleaved context.run() flows > $mode / $runtime", ({ mode, runtime }) => {
 	let api;

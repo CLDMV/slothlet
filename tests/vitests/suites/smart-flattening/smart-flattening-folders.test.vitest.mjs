@@ -30,32 +30,13 @@ import slothlet from "@cldmv/slothlet";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getMatrixConfigs, API_TEST_BASE } from "../../setup/vitest-helper.mjs";
+import { materialize } from "../../setup/flow.mjs";
+import { isValidFolderType } from "../../setup/path-walk.mjs";
 
 const FULL_MATRIX = getMatrixConfigs({});
 
 const _filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(_filename);
-
-/**
- * In lazy mode, folders are represented as functions, while in eager mode they are objects.
- * This helper checks if a value is a valid folder type for the current mode.
- */
-function isValidFolderType(value, mode) {
-	if (mode === "lazy") {
-		return typeof value === "function" || typeof value === "object";
-	} else {
-		return typeof value === "object";
-	}
-}
-
-/**
- * Helper function to trigger materialization in lazy mode
- */
-async function materialize(func, ...args) {
-	if (typeof func === "function") {
-		await func(...args);
-	}
-}
 
 describe.each(FULL_MATRIX)("Smart Flattening Folders - $name", ({ name: ___name, config }) => {
 	test("Folder with config subfolder containing config.mjs", async () => {

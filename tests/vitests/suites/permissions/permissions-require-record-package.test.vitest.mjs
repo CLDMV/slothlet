@@ -43,6 +43,8 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import slothlet from "@cldmv/slothlet";
+import { settle } from "../../setup/settle.mjs";
+import { probeConditions } from "../../setup/probe-conditions.mjs";
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_package_require/api");
 const PACKAGES = path.resolve(DIR, "../node_modules");
@@ -77,19 +79,6 @@ const READS = FILES.flatMap(({ file, packages }) => packages.map((name) => ({ fi
 
 /** The CommonJS api files' reads. */
 const COMMONJS_READS = READS.filter(({ file }) => file !== "third");
-
-/**
- * Run a function, giving back what it returns or the code of the error it threw.
- * @param {Function} fn - The function.
- * @returns {Promise<*>} The outcome.
- */
-async function settle(fn) {
-	try {
-		return await fn();
-	} catch (error) {
-		return error?.code ?? String(error?.message ?? error);
-	}
-}
 
 describe.each(MATRIX)("Permissions > every CommonJS api file requiring a package > $name", ({ attribution, mode, runtime }) => {
 	describe.each(RULE_SETS)("$rules", ({ list, denied }) => {
@@ -169,19 +158,6 @@ describe.each(MATRIX.filter((config) => config.attribution === "precise"))(
 		);
 	}
 );
-
-/**
- * The export conditions this worker runs under, so the probe loads the same build of slothlet.
- * @returns {string[]} The conditions, as `--conditions=x` arguments.
- */
-function probeConditions() {
-	const conditions = [];
-	process.execArgv.forEach((arg, index, all) => {
-		if (arg.startsWith("--conditions=")) conditions.push(arg);
-		else if ((arg === "--conditions" || arg === "-C") && all[index + 1]) conditions.push(`--conditions=${all[index + 1]}`);
-	});
-	return conditions;
-}
 
 describe("Permissions > every api file requiring or importing a package, under Node's own loader", () => {
 	const result = spawnSync(process.execPath, [...probeConditions(), PROBE], { encoding: "utf8", timeout: 300000 });

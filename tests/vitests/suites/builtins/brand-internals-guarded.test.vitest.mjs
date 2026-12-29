@@ -25,11 +25,12 @@
  */
 
 import path from "node:path";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import * as brandRecord from "#handlers/unified-wrapper/brand-record";
 import * as builtinsJoin from "#helpers/builtins-join";
+import { makeFileWriter } from "../../setup/file-writer.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", `brand-internals-guarded-${process.pid}`);
 const KEY = Symbol.for("brand-internals-guarded.exports");
@@ -51,17 +52,7 @@ const USES = {
 	ACCESS: () => builtinsJoin.ACCESS["Map.prototype.get"]
 };
 
-/**
- * Write a fixture file, creating its folder.
- * @param {string} file - Path below the fixture root.
- * @param {string[]} lines - File contents, one line each.
- * @returns {void}
- */
-function write(file, lines) {
-	const target = path.join(ROOT, file);
-	mkdirSync(path.dirname(target), { recursive: true });
-	writeFileSync(target, lines.join("\n") + "\n");
-}
+const write = makeFileWriter(ROOT);
 
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });

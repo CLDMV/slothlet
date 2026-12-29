@@ -37,8 +37,8 @@
 
 import { describe, it, expect, beforeEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { getSlothlet } from "../../setup/instance-of.mjs";
 
 /**
  * The routines v3's `collectLifecycleHooks: true` expanded into: startup routines kept, and root-anchored, deepest-first
@@ -53,15 +53,6 @@ const COLLECT_ROUTINES = {
 		{ name: "^**.destroy", mode: "destroy", order: "depth" }
 	]
 };
-
-/**
- * Retrieve the raw slothlet instance from any wrapper in the API.
- * @param {object} api - Slothlet API proxy.
- * @returns {object} Internal slothlet instance.
- */
-function getSlothlet(api) {
-	return resolveWrapper(api.math).____slothlet;
-}
 
 describe.each(["eager", "lazy"])("mode: %s", (mode) => {
 	beforeEach(() => {

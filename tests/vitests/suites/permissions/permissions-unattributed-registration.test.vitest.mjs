@@ -56,6 +56,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
 import { hookOutcomes } from "../../../../api_tests/api_test_live_unattributed_registration/lib/mod/resume.mjs";
+import { gatePair } from "../../setup/gate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BASE = path.resolve(__dirname, "../../../../api_tests/api_test_live_unattributed_registration/api");
@@ -74,16 +75,6 @@ const RULES = [
 ];
 
 const PLATFORMS = getMatrixConfigs({ runtime: "live", hook: { enabled: true } });
-
-/**
- * A promise and the function that releases it.
- * @returns {[Promise<void>, Function]} Gate and release.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => (release = resolve));
-	return [promise, release];
-}
 
 /**
  * Let every pending microtask and one timer turn run.
@@ -136,8 +127,8 @@ describe.each(PLATFORMS)(
 		 * @returns {Promise<{proof: string, hook: *, event: *}>} The resume's results.
 		 */
 		async function unattributedResume() {
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			const activation = api.mod.activate("sibling", activationGate);
 			await turn();
 			const waiting = api.mod.peer.wait(waitGate);

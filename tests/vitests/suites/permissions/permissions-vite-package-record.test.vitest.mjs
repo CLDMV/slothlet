@@ -39,6 +39,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import slothlet from "@cldmv/slothlet";
 import { packageTable, CONFIGS, DENIED, READS, KINDS } from "../../../../api_tests/api_test_vite_package_record/table.mjs";
+import { probeConditions } from "../../setup/probe-conditions.mjs";
 
 const FIXTURE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_vite_package_record");
 
@@ -50,19 +51,6 @@ const FIXTURE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.
  * @returns {string} The expected outcome.
  */
 const expected = (denied, read) => (denied === "shipper" || (denied === "runner" && read === "handed") ? "PERMISSION_DENIED" : "SECRET");
-
-/**
- * The export conditions this worker runs under, so the probe loads the same build of slothlet.
- * @returns {string[]} The conditions, as `--conditions=x` arguments.
- */
-function probeConditions() {
-	const conditions = [];
-	process.execArgv.forEach((arg, index, all) => {
-		if (arg.startsWith("--conditions=")) conditions.push(arg);
-		else if ((arg === "--conditions" || arg === "-C") && all[index + 1]) conditions.push(`--conditions=${all[index + 1]}`);
-	});
-	return conditions;
-}
 
 const ROWS = CONFIGS.flatMap(({ attribution, mode, runtime }) =>
 	DENIED.flatMap((denied) =>

@@ -25,9 +25,9 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest";
-import { resolve, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { makeTwinImporter } from "../../setup/twin-import.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_node_shape_plain_js");
 
@@ -35,14 +35,7 @@ const matrix = ["eager", "lazy"].flatMap((mode) =>
 	["async", "live"].flatMap((runtime) => [true, false].map((hook) => ({ mode, runtime, hook })))
 );
 
-let twins = 0;
-
-/**
- * A fresh copy of one of the fixture's modules, imported as plain JavaScript.
- * @param {string} file - The file under the fixture.
- * @returns {Promise<object>} Its namespace.
- */
-const twin = (file) => import(`${pathToFileURL(join(FIXTURE, file)).href}?plain-twin-${++twins}`);
+const twin = makeTwinImporter(FIXTURE);
 
 /** Each node checked: how to reach it on the api, and the same value in plain JavaScript. */
 const NODES = {

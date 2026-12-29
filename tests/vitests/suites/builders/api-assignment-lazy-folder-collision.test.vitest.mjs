@@ -45,20 +45,11 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper, UnifiedWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { getSlothlet as getSlothletInst } from "../../setup/instance-of.mjs";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/**
- * Extract the raw Slothlet instance from an API proxy by resolving a known key.
- * @param {object} api - The slothlet API proxy.
- * @param {string} key - A top-level key whose value is a UnifiedWrapper proxy.
- * @returns {object} The raw Slothlet instance.
- */
-function getSlothletInst(api, key) {
-	return resolveWrapper(api[key]).____slothlet;
-}
 
 /**
  * Create a collision config for `assignToApiPath` options.

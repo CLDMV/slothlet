@@ -41,6 +41,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { reach } from "../../setup/path-walk.mjs";
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_folder_dedupe");
 
@@ -63,21 +64,6 @@ const LEAVES = [
 	{ leaf: "n.m.x.where", wrong: "n.m.m.x.where" },
 	{ leaf: "g.h.g.x.where", wrong: "g.h.x.where" }
 ];
-
-/**
- * Read a dotted path off a root.
- * @param {object} root - The api.
- * @param {string} dotted - The path.
- * @returns {*} What is there, or undefined when a level is missing.
- */
-function reach(root, dotted) {
-	let node = root;
-	for (const key of dotted.split(".")) {
-		if (node === null || node === undefined) return undefined;
-		node = node[key];
-	}
-	return node;
-}
 
 /**
  * Load every lazy folder on the way to a path. A no-op in eager mode.

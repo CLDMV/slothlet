@@ -48,10 +48,10 @@
 import { describe, it, expect, afterEach, beforeAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import {
+	makeBrowserConfig,
 	getBrowserMatrixConfigs,
 	TEST_DIRS,
 	getManifest,
-	makeBrowserConfig,
 	withSuppressedSlothletErrorOutput
 } from "../../setup/vitest-helper.mjs";
 

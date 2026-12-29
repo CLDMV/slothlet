@@ -31,6 +31,7 @@ import { Worker } from "node:worker_threads";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { turns } from "../../setup/flow.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "no-load-after-shutdown");
 const BASE = path.join(ROOT, "api");
@@ -98,9 +99,6 @@ const FILES = {
 };
 
 /** Let every timer, immediate and file read a late load would need get its turns: the loop yields to the event loop. */
-async function turns() {
-	for (let ofIndex = 0; ofIndex < 100; ofIndex++) await new Promise((resolve) => setImmediate(resolve));
-}
 
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });

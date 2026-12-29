@@ -35,6 +35,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { attempt as codeOf } from "../../setup/attempt.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-self-rule-levels");
 const BASE = path.join(ROOT, "api");
@@ -69,19 +70,6 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 });
-
-/**
- * The code a call throws, or "ok" / what it returns.
- * @param {Function} fn - The call.
- * @returns {Promise<string>} The outcome.
- */
-async function codeOf(fn) {
-	try {
-		return await fn();
-	} catch (error) {
-		return error?.code ?? String(error);
-	}
-}
 
 const D = "PERMISSION_DENIED";
 const LEVELS = ["", ":call", ":access", ":full"];

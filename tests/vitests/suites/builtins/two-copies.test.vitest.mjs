@@ -33,6 +33,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { makeCurrentCopy, runChildren, COPIES_FIXTURE } from "../../setup/slothlet-copies.mjs";
+import { makeResultOf } from "../../setup/flow.mjs";
 
 const ORDERS = [
 	{ load: "AB", teardown: "AB" },
@@ -78,16 +79,7 @@ beforeAll(async () => {
 
 afterAll(() => copy?.dispose());
 
-/**
- * The child's result for a config, or a failure that shows its output.
- * @param {string} name - The config's name.
- * @returns {object} The result.
- */
-function resultOf(name) {
-	const outcome = results.get(name);
-	if (!outcome?.result) throw new Error(`child produced no result (status ${outcome?.status}):\n${outcome?.stderr?.slice(-4000)}`);
-	return outcome.result;
-}
+const resultOf = makeResultOf(results);
 
 describe.each(CONFIGS)("two current copies share the brand wrappers > $name", ({ name, teardown }) => {
 	it("installs the wrappers once both copies are up", () => {

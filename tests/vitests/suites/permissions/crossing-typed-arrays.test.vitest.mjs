@@ -30,6 +30,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { apiPart } from "../../setup/vitest-helper.mjs";
+import { makeApiPartMounter } from "../../setup/api-instance.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_crossing_rules");
 
@@ -37,19 +38,7 @@ const matrix = ["eager", "lazy"].flatMap((mode) =>
 	["async", "live"].flatMap((runtime) => ["precise", "fast"].map((attribution) => ({ mode, runtime, attribution })))
 );
 
-/**
- * Build an instance with the owner and the reader mounted as modules of their own.
- * @param {object} options - Instance options.
- * @returns {Promise<object>} The api.
- */
-async function mount(options) {
-	const api = await slothlet({ base: apiPart(FIXTURE), silent: true, ...options });
-	await api.slothlet.api.add("owner", apiPart(FIXTURE, "owner"), { id: "owner" });
-	await api.slothlet.api.add("reader", apiPart(FIXTURE, "reader"), { id: "reader" });
-	await api.owner;
-	await api.reader;
-	return api;
-}
+const mount = makeApiPartMounter(FIXTURE, apiPart);
 
 describe.each(matrix)("typed array members > $mode / $runtime / $attribution", ({ mode, runtime, attribution }) => {
 	let api;

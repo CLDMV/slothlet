@@ -25,24 +25,11 @@
  */
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { waitOutcome } from "../../setup/flow.mjs";
 
 const BASE = new URL("../../../../api_tests/api_test_live_kept_after_async", import.meta.url).pathname;
 const LAZY_BASE = new URL("../../../../api_tests/api_test_live_kept_lazy_waiting", import.meta.url).pathname;
 const HAS_BASE = new URL("../../../../api_tests/api_test_live_kept_has", import.meta.url).pathname;
-
-/**
- * Poll the probe's outcome.
- * @param {object} api - The api.
- * @returns {Promise<object|null>} The outcome.
- */
-const waitOutcome = async (api) => {
-	for (let tries = 0; tries < 200; tries++) {
-		const outcome = await api.probe.result();
-		if (outcome) return outcome;
-		await new Promise((resolve) => setTimeout(resolve, 10));
-	}
-	return null;
-};
 
 describe.each([
 	{ mode: "eager", runtime: "live" },

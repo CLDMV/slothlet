@@ -16,15 +16,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { callNestedFunction, testConfig, getMatrixConfigs, TEST_DIRS } from "../../../setup/vitest-helper.mjs";
-
-/**
- * Mock MD5 function for testing reference functionality
- * @param {string} input - String to hash
- * @returns {string} Mock MD5 hash
- */
-function mockMd5(input) {
-	return "mock-md5-hash-" + input.length;
-}
+import { mockMd5 } from "../../../setup/mock-md5.mjs";
 
 // Only EAGER config (no hooks, no live)
 const matrixConfigs = getMatrixConfigs({ mode: "eager", hook: { enabled: false }, runtime: "async" });

@@ -33,6 +33,7 @@ import path from "node:path";
 import vm from "node:vm";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS, withSuppressedSlothletErrorOutput } from "../../setup/vitest-helper.mjs";
+import { attemptResult as attempt } from "../../setup/attempt.mjs";
 
 const DIR = TEST_DIRS.API_TEST_VM_RECOMPILED;
 
@@ -82,19 +83,6 @@ const HAS_SCRIPT_HASH = (() => {
 
 /** The ways a copy is made. */
 const KINDS = [...COMPILED, ...COPIED];
-
-/**
- * Capture a call's outcome.
- * @param {function(): *} invoke - The call.
- * @returns {Promise<{ok: boolean, value?: *, code?: string}>} The outcome.
- */
-async function attempt(invoke) {
-	try {
-		return { ok: true, value: await invoke() };
-	} catch (error) {
-		return { ok: false, code: error?.code ?? String(error) };
-	}
-}
 
 describe.each(getMatrixConfigs())("Permissions > a copy of a module's file is its maker's code (#691) > $name", ({ config }) => {
 	describe.each(["precise", "fast"])("attribution %s", (attribution) => {

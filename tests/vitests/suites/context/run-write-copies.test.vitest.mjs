@@ -37,6 +37,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
 import { makeValues, stateOf } from "../../../../api_tests/api_test_run_write_copies/lib/values.mjs";
+import { asHost } from "../../setup/eval-host.mjs";
 
 const FIXTURE = path.resolve(TEST_DIRS.API_TEST_SELF_WRITE_REACH, "..", "api_test_run_write_copies");
 const BASE = path.join(FIXTURE, "api");
@@ -128,16 +129,6 @@ function plainAfterHostWrite(name, write, read) {
 	const state = stateOf(values);
 	if (name === "functionMember") state.fnExtra = stateOf(makeValues()).fnExtra;
 	return { read: new Function("self", `return (${read});`)({ data: values }), state };
-}
-
-/**
- * Run `src` as the host's code with `api` in scope.
- * @param {object} api - The api.
- * @param {string} src - The expression.
- * @returns {*} Its value.
- */
-function asHost(api, src) {
-	return new Function("self", `return (${src});`)(api);
 }
 
 describe.each(CONFIGS)("full-isolation run keeps its writes in its own copy — $mode / $runtime", ({ mode, runtime }) => {

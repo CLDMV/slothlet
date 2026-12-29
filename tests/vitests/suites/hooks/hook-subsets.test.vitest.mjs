@@ -26,18 +26,8 @@
 process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
-import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS, withSuppressedSlothletErrorOutputSync } from "../../setup/vitest-helper.mjs";
-
-/**
- * Create a slothlet API instance for a given configuration.
- * @param {object} baseConfig - Base configuration from the matrix.
- * @param {object} [overrides] - Additional overrides for the slothlet config.
- * @returns {Promise<object>} Initialized slothlet API instance.
- */
-async function createApiInstance(baseConfig, overrides = {}) {
-	return slothlet({ ...baseConfig, ...overrides });
-}
+import { createApiInstance } from "../../setup/api-instance.mjs";
 
 // All configurations with hooks enabled
 const HOOK_SUBSET_MATRIX = getMatrixConfigs({ hook: { enabled: true } }).map(({ name, config }) => ({

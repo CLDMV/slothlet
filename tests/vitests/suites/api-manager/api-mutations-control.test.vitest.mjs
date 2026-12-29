@@ -31,19 +31,9 @@
 process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
-import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { getMatrixConfigs, TEST_DIRS, withSuppressedSlothletErrorOutput } from "../../setup/vitest-helper.mjs";
-
-/**
- * Create a slothlet API instance for a given configuration.
- * @param {object} baseConfig - Base configuration from the matrix.
- * @param {object} [overrides] - Additional overrides for the slothlet config.
- * @returns {Promise<object>} Initialized slothlet API instance.
- */
-async function createApiInstance(baseConfig, overrides = {}) {
-	return slothlet({ ...baseConfig, ...overrides });
-}
+import { createApiInstance } from "../../setup/api-instance.mjs";
 
 /**
  * Extract the real Slothlet instance from a proxy by resolving the wrapper on any

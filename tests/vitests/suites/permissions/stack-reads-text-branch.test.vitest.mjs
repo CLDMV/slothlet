@@ -33,6 +33,7 @@ import path from "node:path";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { stackReadCount } from "#helpers/stack-read";
+import { makeReadsPerCall } from "../../setup/flow.mjs";
 
 // The capture takes its text branch off the formatter-hook check, once per capture; Node's stacks are
 // structured, so the check is stubbed to false to hold the branch to the shape a text engine takes. The
@@ -45,31 +46,7 @@ vi.mock("#helpers/stack-read", async (importOriginal) => {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../../../../api_tests/api_test_stack_read_once");
 
-/**
- * Wrap `fn` in `depth` nested host frames, so the stack the reads walk is that much deeper.
- * @param {number} depth - Frames to nest.
- * @param {Function} fn - What to run at the bottom.
- * @returns {*} What `fn` returned.
- */
-const pad = (depth, fn) => (depth > 0 ? pad(depth - 1, fn) : fn());
-
-/**
- * Count the stack reads one host call makes, after warming the path (the first calls load and pin).
- * @param {object} api - The instance.
- * @param {number} depth - Host pad depth around the counted call.
- * @param {number} [warmup=20] - Calls to run uncounted first.
- * @returns {number} The reads the last call made.
- */
-function readsPerCall(api, depth, warmup = 20) {
-	let reads = 0;
-	pad(depth, () => {
-		for (let i = 0; i < warmup; i++) api.math.add(1, 2);
-		const before = stackReadCount();
-		api.math.add(1, 2);
-		reads = stackReadCount() - before;
-	});
-	return reads;
-}
+const readsPerCall = makeReadsPerCall(stackReadCount);
 
 describe("the text branch's captures per walk (#1223)", () => {
 	let api;

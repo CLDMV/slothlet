@@ -26,29 +26,20 @@
  */
 
 import path from "node:path";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import * as registryFile from "#helpers/builtins-registry";
 import * as builtinsJoin from "#helpers/builtins-join";
+import { makeFileWriter } from "../../setup/file-writer.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", `registry-test-switch-guarded-${process.pid}`);
 const KEY = Symbol.for("registry-test-switch-guarded.exports");
 const REFUSED = "MODULE_INTERNAL_NOT_IMPORTABLE";
 const NATIVE_OBJECT_TO_STRING = Object.prototype.toString;
 
-/**
- * Write a fixture file, creating its folder.
- * @param {string} file - Path below the fixture root.
- * @param {string[]} lines - File contents, one line each.
- * @returns {void}
- */
-function write(file, lines) {
-	const target = path.join(ROOT, file);
-	mkdirSync(path.dirname(target), { recursive: true });
-	writeFileSync(target, lines.join("\n") + "\n");
-}
+const write = makeFileWriter(ROOT);
 
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });

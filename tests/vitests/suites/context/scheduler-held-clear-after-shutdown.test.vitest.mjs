@@ -31,16 +31,9 @@ import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { runCopyCounts } from "#helpers/flow-stores";
+import { idle } from "../../setup/idle.mjs";
 
 const BASE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_scheduler_held_clear/api");
-
-/**
- * Let a few macrotasks pass: teardown runs on one once the work that finished a run has.
- * @returns {Promise<void>}
- */
-async function idle() {
-	for (let index = 0; index < 4; index++) await new Promise((resolve) => setImmediate(resolve));
-}
 
 /**
  * What the counts look like with no run live and no copy held.

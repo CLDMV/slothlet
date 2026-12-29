@@ -35,6 +35,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS, withSuppressedSlothletErrorOutputSync, apiPart } from "../../setup/vitest-helper.mjs";
 import { classWritesOn, shapeChangesOn } from "../../../../api_tests/api_test_run_prototype_writes/prober/p.mjs";
+import { plainConf } from "../../setup/api-instance.mjs";
 
 const FIXTURE = TEST_DIRS.API_TEST_SELF_WRITE_REACH;
 const PROBER = path.resolve(FIXTURE, "..", "api_test_run_prototype_writes", "prober");
@@ -62,18 +63,6 @@ function plainAccount() {
 		}
 		get label() {
 			return "account";
-		}
-	};
-}
-
-/**
- * A plain-JS copy of the victim's `conf`.
- * @returns {object} The object.
- */
-function plainConf() {
-	return {
-		get level() {
-			return 1;
 		}
 	};
 }

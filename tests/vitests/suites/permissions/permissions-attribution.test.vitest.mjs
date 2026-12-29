@@ -41,6 +41,7 @@ import { fileURLToPath } from "node:url";
 import { types } from "node:util";
 import { spawnSync } from "node:child_process";
 import slothlet from "@cldmv/slothlet";
+import { settle } from "../../setup/settle.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = path.resolve(HERE, "../../../../api_tests/api_test_definer_rule");
@@ -56,19 +57,6 @@ const RULES = [
 ];
 const MODES = [];
 for (const mode of ["eager", "lazy"]) for (const runtime of ["async", "live"]) MODES.push({ name: `${mode}/${runtime}`, mode, runtime });
-
-/**
- * Run code from the host, reporting a refusal by its code.
- * @param {Function} fn - The code.
- * @returns {Promise<*>} What it returned, or the code of what it threw.
- */
-const settle = async (fn) => {
-	try {
-		return await fn();
-	} catch (e) {
-		return e?.code ?? String(e?.message ?? e);
-	}
-};
 
 let api = null;
 afterEach(async () => {
