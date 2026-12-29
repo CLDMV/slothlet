@@ -288,9 +288,10 @@ describe("UnifiedWrapper > live view object/function writes (#495) — permissio
 
 		await api.slothlet.api.remove("device-d1");
 
-		// Removal invalidates the view and drops its live impl; a write through a retained stale
-		// reference must not silently mutate the object the removed module used to publish.
-		expect(resolveWrapper(staleView).____slothletInternal.impl).toBeNull();
+		// Removal invalidates the view; the ruling of 2026-12-28 keeps what it held for a kept read,
+		// and a write through a retained stale reference must not silently mutate the object the
+		// removed module used to publish.
+		expect(resolveWrapper(staleView).____slothletInternal.invalid).toBe(true);
 		expect(() => {
 			staleView.deviceFeatures = ["late"];
 		}).not.toThrow();

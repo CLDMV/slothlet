@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T18:35:29-08:00 (1798511729)
+ *	@Last modified time: 2026-12-28T20:55:20-08:00 (1798520120)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1239,13 +1239,15 @@ export class ApiManager extends ComponentBase {
 	 *   replace does, a member set through one does, and a freeze through a stand-in does not on its own ask: it lands
 	 *   on the view, #625 — the node's own traps answer the freeze's takeover when it reaches them, #2379), which
 	 *   decides whether an unloaded target waits for the load on the private member the file may hold beneath it (#2379).
-	 * @returns {void}
+	 * @returns {boolean} Whether the write was admitted but held to the load (`"deferred"`, #2379): the rules answered
+	 *   for it, and what the file holds beneath is still the load's to answer — the caller makes it as a queued change,
+	 *   whose replay runs the loaded node's own check, instead of landing on the node before it has loaded.
 	 * @throws {SlothletError} `PERMISSION_DENIED` when a write rule denies the write or the module would be refused a read
 	 *   of the member it changes, and `LOOSE_SET_NOT_OWNED` when the path is outside the caller's mount point.
 	 * @public
 	 */
 	assertOwnedWrite(parts, callerWrapper, inFlight = null, on = null, takesOverNode = true) {
-		if (!this.frameworkProtected()) return;
+		if (!this.frameworkProtected()) return false;
 		if (callerWrapper) {
 			const callerPath = String(callerWrapper.____slothletInternal?.apiPath ?? "");
 			const targetPath = ArrayMethods.join(parts, ".");
@@ -1256,11 +1258,11 @@ export class ApiManager extends ComponentBase {
 			}
 			// An allowing write rule grants the write, whatever the module owns — to a module that is still there.
 			if (decision === "grant" && !this.isRemovedCaller(callerWrapper))
-				return this.#assertWriteAccess(parts, callerWrapper, inFlight, on, takesOverNode);
+				return this.#assertWriteAccess(parts, callerWrapper, inFlight, on, takesOverNode) === "deferred";
 		}
 		if (!this.ownershipEnforced() || this.ownsPath(parts, callerWrapper, inFlight)) {
-			if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight, on, takesOverNode);
-			return;
+			if (callerWrapper) return this.#assertWriteAccess(parts, callerWrapper, inFlight, on, takesOverNode) === "deferred";
+			return false;
 		}
 		// The caller has a recorded mount point (or it would own the whole tree), so it has a module; its
 		// apiPath is always set alongside, and the `??` guards an inconsistent caller object.
@@ -1290,7 +1292,9 @@ export class ApiManager extends ComponentBase {
 	 * @param {boolean} [takesOverNode=true] - Whether the write takes the node at the path itself over (a delete or a
 	 *   replace does, a member set through one does, and a freeze does not: it lands on the view, #625), which decides
 	 *   whether an unloaded target waits for the load on the private member the file may hold beneath it (#2379).
-	 * @returns {void}
+	 * @returns {string|undefined} `"deferred"` when the write was admitted but held to the load (the member write a
+	 *   covering allow answers for, #2379): the rules answered for it, and what the file holds beneath is still the
+	 *   load's to answer. Undefined when nothing held it back.
 	 * @throws {SlothletError} `PERMISSION_DENIED` when the module would be refused a read of the target.
 	 * @private
 	 */
@@ -1387,8 +1391,9 @@ export class ApiManager extends ComponentBase {
 		// to what the ownership registry records beneath the node: a member written onto it at runtime takes its own
 		// refusal there, before the load included.
 		const unloaded = this.#unloadedWriteScan(parts, inFlight, callerFilePath);
+		let deferred = false;
 		if (unloaded !== null) {
-			this.#refuseUnloadedWrite(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode);
+			deferred = this.#refuseUnloadedWrite(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode) === "deferred";
 			this.#assertRecordedBeneath(targetPath, check, inFlight, new Set());
 		} else if (held) {
 			// A child of the node that has not loaded yet takes the same question the target does: the walk asks it for
@@ -1408,7 +1413,10 @@ export class ApiManager extends ComponentBase {
 					takesOverNode
 				);
 				if (answer == null) return;
-				if (answer.verdict === "rules") {
+				if (answer.verdict === "rules" || answer.verdict === "deferred") {
+					// A deferred child (a member write the ask admitted but held to the load) cannot come up in this walk —
+					// the child of a loaded node is scanned at its own path, so its ask is never a member write's. Taken as
+					// a refusal if it ever does: the parent write must not land over what the load has still to answer.
 					if (refused === null) refused = path;
 					return;
 				}
@@ -1418,6 +1426,7 @@ export class ApiManager extends ComponentBase {
 			if (refused !== null) this.#throwUnloadedWrite(refused, callerPath, { verdict: "rules", paths: [] });
 			if (paths.length > 0) this.#throwUnloadedWrite(targetPath, callerPath, { verdict: "await", paths });
 		}
+		return deferred ? "deferred" : undefined;
 	}
 
 	/**
@@ -1573,7 +1582,11 @@ export class ApiManager extends ComponentBase {
 	 */
 	#refuseUnloadedWrite(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode) {
 		const answer = this.#unloadedWriteAsk(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode);
-		if (answer == null) return;
+		// A write the ask admitted while holding it to the load (`"deferred"`, the member write a covering allow
+		// answers for, #2379) is not refused here: the caller queues it, and the loaded node's own check gives it
+		// eager's answer.
+		if (answer == null) return undefined;
+		if (answer.verdict === "deferred") return "deferred";
 		this.#throwUnloadedWrite(targetPath, callerPath, answer);
 	}
 
@@ -3013,8 +3026,10 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * Retire a node a removal or a delete took off the tree: the steps `remove()` takes after the member is gone. The
-	 * node is invalid for good, it and the nodes under it are marked removed (see {@link ApiManager#isRemovedCaller}), its
-	 * value and members are dropped and it counts as unloaded.
+	 * node is invalid for good, it and the nodes under it are marked removed (see {@link ApiManager#isRemovedCaller}) and
+	 * it counts as unloaded. What it held stays on the wrapper — a reference kept to it answers through the wrapper
+	 * under the read gate (the user ruling of 2026-12-28), while its code has no standing (#625) and a write by its own
+	 * module dies with it.
 	 * @param {object} wrapper - The node's wrapper.
 	 * @returns {void}
 	 * @private
@@ -3034,24 +3049,23 @@ export class ApiManager extends ComponentBase {
 		// The removed node and every node under it are gone: code they made, a function handed out among it, has
 		// no standing left (#625), as a removed module's has none.
 		this.#markRemovedSubtree(wrapper);
-		// Set impl to null to prevent stale access
+		// What the node held stays on the wrapper: a reference held to it answers through the wrapper, whose content is
+		// what the node was when it was taken off (the user ruling of 2026-12-28). Reads through it still face the gate,
+		// so a deny on the path refuses what it covers; the apply and construct traps still refuse the node's code (#625).
+		// The adopted function's provenance goes with the take (#1159): an adopted callable keeps no standing here.
 		if (wrapper.____slothletInternal.impl !== undefined) {
-			wrapper.____slothletInternal.impl = null;
-			// What the node held is dropped: an adopted function's provenance goes with it (#1159).
 			wrapper.____slothletInternal.adoptedCallableFrom = null;
 		}
 		// The tree removed from: the instance's holds everything on it, a run's holds only the nodes built for it.
 		const treeEpoch = this.slothlet._treeEpoch;
 		const root = String(wrapper.____slothletInternal.apiPath ?? "");
-		// Clear children from wrapper to release references, retiring each with the subtree. Reflect.deleteProperty,
-		// not delete: a member the node holds that is not configurable (its own integrity, not the node's) must not
-		// throw the retirement away — the node is gone from the tree either way, as plain JavaScript's delete answers
-		// (#1795). Taken off its parent first, so a member that leads back up is not walked again.
+		// Children stay on the wrapper (the wrapper's content stands, per the 2026-12-28 ruling), and each is retired
+		// with the subtree: a read through the kept parent reaches the child wrapper, which answers through its own
+		// kept content under the same gate. The visited set keeps a member that leads back up from being walked again.
 		const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
 		for (let ofIndex = 0, ofList = childKeys; ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
 			const child = resolveWrapper(dataMemberOf(wrapper, key));
-			Reflect.deleteProperty(wrapper, key);
 			const internal = child?.____slothletInternal;
 			// Only nodes under the removed path: an alias stored there is another node, which stays (#625).
 			if (!internal || !subtreeChildUnder(child, root)) continue;
@@ -3226,8 +3240,9 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * Retire the node a delete by code took off the tree, as `remove()` retires the node it takes off: its path is
-	 * recorded and its records are released, it is marked removed with the nodes under it and then invalidated, so a reference held to it reads as
-	 * after a removal and storing it back is refused. Called once the delete has succeeded, for a delete that is neither
+	 * recorded and its records are released, it is marked removed with the nodes under it and then invalidated — with
+	 * its content kept, so a reference held to it answers through the wrapper under the read gate (the user ruling of
+	 * 2026-12-28) while storing it back is refused. Called once the delete has succeeded, for a delete that is neither
 	 * the framework's nor a build's nor a run's own. A node stored at the path from another one (an alias, whose own api
 	 * path is another) is left whole: the delete took only the member that held it.
 	 * Does not emit `impl:removed`, clear user metadata or prune parents: those are the removal's own.
@@ -3250,7 +3265,8 @@ export class ApiManager extends ComponentBase {
 		// As the removal retires it, first: the members under it are still on it, so they are marked with it.
 		this.#retireTaken(wrapper, atPath);
 		// Then what a delete has always let go of: its file references, its lazy count and the changes queued for it.
-		wrapper.___invalidate();
+		// The content stays: the ruling of 2026-12-28 keeps a held reference answerable through the wrapper.
+		wrapper.___invalidate(true);
 		return true;
 	}
 

@@ -2587,10 +2587,15 @@ export function MaterializeLayer(Base) {
 			 * @description
 			 * Invalidates this wrapper when its parent removes the API path.
 			 *
+			 * @param {boolean} [keepContent=false] - Keep what the wrapper holds: a reference kept to a node a
+			 *   delete or a removal took off the tree answers through the wrapper under the read gate (the user
+			 *   ruling of 2026-12-28), so the retirement keeps the impl and the child members and drops only the
+			 *   standing the node had. Everything else that invalidates a wrapper — a rejected candidate, a
+			 *   replaced child, a torn-down tree — keeps dropping the content.
 			 * @example
 			 * wrapper.___invalidate();
 			 */
-			___invalidate() {
+			___invalidate(keepContent = false) {
 				// The module-object records the wrapper filled go with it (#1041): they are keyed by the module's own
 				// object, which the ESM loader keeps for the process, and would hold the discarded node — and the tree
 				// it still holds — reachable for the instance's whole life.
@@ -2610,17 +2615,19 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.changeGeneration++;
 				dropRefusedChanges(this);
 				this.____slothletInternal.invalid = true;
-				this.____slothletInternal.impl = null;
-				this.____slothletInternal.adoptedCallableFrom = null;
-				this.____slothletInternal.nullish = null;
-				// Clear all child properties from wrapper (filter internals)
-				for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
-					const key = ofList[ofIndex];
-					// A reserved name among the wrapper's own keys is framework state, not a member, and is left alone.
-					if (isFrameworkReservedKey(key)) {
-						continue;
+				if (!keepContent) {
+					this.____slothletInternal.impl = null;
+					this.____slothletInternal.adoptedCallableFrom = null;
+					this.____slothletInternal.nullish = null;
+					// Clear all child properties from wrapper (filter internals)
+					for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
+						const key = ofList[ofIndex];
+						// A reserved name among the wrapper's own keys is framework state, not a member, and is left alone.
+						if (isFrameworkReservedKey(key)) {
+							continue;
+						}
+						dropMember(this, key);
 					}
-					dropMember(this, key);
 				}
 			}
 
