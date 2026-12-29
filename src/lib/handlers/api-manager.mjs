@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T01:56:47-08:00 (1798451807)
+ *	@Last modified time: 2026-12-28T18:35:29-08:00 (1798511729)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3195,8 +3195,33 @@ export class ApiManager extends ComponentBase {
 	#retireTaken(wrapper, atPath, modules = this.takesModulesMember(null, [], wrapper)) {
 		if (atPath !== null && modules) this.#recordRemoval(atPath);
 		if (wrapper === null) return;
+		if (atPath !== null && modules) this.#sweepDeferredRepoints(atPath);
 		releaseReplacedSubtree(wrapper);
 		this.#retireNode(wrapper);
+	}
+
+	/**
+	 * Retire the lazy wrappers whose re-point was deferred behind an in-flight load (materialize.mjs's deferral) and
+	 * whose path the removal now takes. The reload's walk leaves such a node for its own load end; a removal that
+	 * takes its path while the load is still running must not wait for it — the node and what hangs below it die with
+	 * the module here, so a reference held to the deferred node answers as a removal does and never comes back with
+	 * its load.
+	 *
+	 * @param {string} atPath - The api path the removal takes.
+	 * @returns {void}
+	 * @internal
+	 */
+	#sweepDeferredRepoints(atPath) {
+		const deferred = this.slothlet._deferredRepoints;
+		if (deferred === undefined || SetMethods.size(deferred) === 0) return;
+		for (const node of setValues(deferred)) {
+			const internal = node?.____slothletInternal;
+			const path = String(internal?.apiPath ?? "");
+			if (path !== atPath && !subtreeChildUnder(node, atPath)) continue;
+			SetMethods.delete(deferred, node);
+			internal.repointAfterLoad = null;
+			this.#retireNode(node);
+		}
 	}
 
 	/**
@@ -3417,6 +3442,28 @@ export class ApiManager extends ComponentBase {
 			internal.takenOf = slothlet._removals;
 		}
 		return this.#isTaken(internal.takenFirst, internal.apiPath, internal.repointedSeq, internal.moduleID);
+	}
+
+	/**
+	 * Retire a node whose re-point waited for its load (see `repointWhenLoaded`) when a removal took its path while the
+	 * load ran: the removal could neither retire the node on the tree (it was already off it, deferred by the reload's
+	 * walk) nor answer a held reference through the re-point record (`tookPath` asks a re-pointed node), so the
+	 * retirement a tree node gets happens now, at the load end. True when the path was taken and the node and everything
+	 * under it are retired; false leaves the re-point to run.
+	 * @param {object} wrapper - The deferred node's raw wrapper.
+	 * @returns {boolean} Whether a removal took it.
+	 * @public
+	 *
+	 * @example
+	 * if (apiManager.retireDeferredTakenNode(wrapper)) return false;
+	 */
+	retireDeferredTakenNode(wrapper) {
+		const internal = wrapper?.____slothletInternal;
+		if (!internal || internal.repointedSeq === undefined) return false;
+		const first = this.#firstRemoval(internal.apiPath, internal.repointedSeq, internal.moduleID);
+		if (!this.#isTaken(first, internal.apiPath, internal.repointedSeq, internal.moduleID)) return false;
+		this.#retireNode(wrapper);
+		return true;
 	}
 
 	/**

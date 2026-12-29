@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:43:02-08:00 (1798411382)
+ *	@Last modified time: 2026-12-28T18:35:32-08:00 (1798511732)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -637,6 +637,11 @@ function repointWhenLoaded(top, topValue) {
 	const from = openJournal(slothlet).list.length;
 	return (carry = true) => {
 		try {
+			// A removal that ran while the load was in flight took the node's path: the reload's walk deferred it, so the
+			// removal neither retired it on the tree nor answers a held reference through the re-point record. The node
+			// takes the removal's retirement at the load end instead of the re-point — a held write must not come back
+			// with its load.
+			if (top.____slothlet.handlers?.apiManager?.retireDeferredTakenNode?.(top) === true) return false;
 			return repointTree(top, topValue, true, carry, from);
 		} finally {
 			closeJournal(slothlet);
@@ -930,6 +935,10 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 	// the re-point follows then, so the refusals they leave stand and a reference held to the node follows the successor.
 	if (!afterLoad && top.____slothletInternal.state?.inFlight === true) {
 		top.____slothletInternal.repointAfterLoad = repointWhenLoaded(top, topValue);
+		// Registered so a removal that takes its path before the load ends can retire it right away
+		// (ApiManager#sweepDeferredRepoints).
+		const deferred = top.____slothlet._deferredRepoints;
+		if (deferred !== undefined) SetMethods.add(deferred, top);
 		return true;
 	}
 	releaseModuleObjectNodes(top);
@@ -965,6 +974,10 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 			// A node below that is still loading is re-pointed once its own load ends, as the top would be (#1486).
 			if (child.____slothletInternal.state?.inFlight === true) {
 				child.____slothletInternal.repointAfterLoad = repointWhenLoaded(child, descriptor.value);
+				// Registered so a removal that takes its path before the load ends can retire it right away: the load
+				// end then finds it retired and drops the re-point (ApiManager#sweepDeferredRepoints).
+				const deferred = child.____slothlet._deferredRepoints;
+				if (deferred !== undefined) SetMethods.add(deferred, child);
 				continue;
 			}
 			child.___trackLazyLoad("discard");
@@ -2349,6 +2362,10 @@ export function MaterializeLayer(Base) {
 						// nothing to carry, so a reference held to the node still follows the node now at its path.
 						const waitingRepoint = this.____slothletInternal.repointAfterLoad ?? null;
 						this.____slothletInternal.repointAfterLoad = null;
+						// Off the deferral registry either way: the load ended (the re-point runs or was already retired by the
+						// removal sweep) or it failed.
+						const deferred = this.____slothlet._deferredRepoints;
+						if (deferred !== undefined) SetMethods.delete(deferred, this);
 						// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs
 						this.____slothletInternal.state.inFlight = false;
 						this.____slothletInternal.materializationPromise = null;

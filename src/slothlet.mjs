@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T09:33:11-08:00 (1798392791)
+ *	@Last modified time: 2026-12-28T18:35:47-08:00 (1798511747)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1090,6 +1090,10 @@ class Slothlet {
 		// starts over.
 		this._removals = new Map();
 		this._removalSeq = 0;
+		// Lazy wrappers whose re-point was deferred behind an in-flight load (materialize.mjs's in-flight branch). The
+		// removal sweep retires them the moment their path is taken — a load that outlives the row must not carry a
+		// written node back with it — and the load end unregisters them.
+		this._deferredRepoints = new Set();
 		// In-flight restart() promise — concurrent calls share it.
 		this._restartPromise = null;
 		// True for the duration of restart() (tags the `shutdown` / `init` lifecycle events).
