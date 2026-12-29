@@ -1607,9 +1607,14 @@ export class OwnershipManager extends ComponentBase {
 			const ofEntry = ofList[ofIndex],
 				key = ofEntry[0],
 				value = ofEntry[1];
-			// Skip internal properties
+			// Skip the framework's own members: the walk's own three legacy names, plus everything the
+			// reserved-keys helper classifies as the framework's (#2186). A node's metadata fields
+			// (`____childFilePaths` and kin) ride the wrapper's own-keys traps, and a walk that listed them
+			// recorded a member no file holds — a reload of a module whose member fronts the framework's
+			// own Proxy then left the registry owning `sch.rpc.____childFilePaths`, and the removal of the
+			// module died refusing the reserved segment.
 			const skipProps = ["___materialize", "____impl", "____slothletInternal"];
-			if (ArrayMethods.includes(skipProps, key)) {
+			if (ArrayMethods.includes(skipProps, key) || isFrameworkReservedKey(key)) {
 				continue;
 			}
 
@@ -1972,8 +1977,8 @@ export class OwnershipManager extends ComponentBase {
 	/**
 	 * Snapshot the ownership stacks at and under an api path, before a reload rebuilds a module there.
 	 * @param {string} apiPath - The reloaded module's endpoint ("" or "." for the root).
-	 * @returns {Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} Each path's stack, in order,
-	 *   with every entry's merge-loss flag as it was.
+	 * @returns {Map<string, Array<{entry: Object, isMergeLoss: boolean, shadowed: string|null}>>} Each
+	 *   path's stack, in order, with every entry's merge-loss flag and replace shadow as they were.
 	 * @public
 	 *
 	 * @description
@@ -1992,7 +1997,7 @@ export class OwnershipManager extends ComponentBase {
 				MapMethods.set(
 					snapshot,
 					path,
-					mapList(stack, (entry) => ({ entry, isMergeLoss: entry.isMergeLoss }))
+					mapList(stack, (entry) => ({ entry, isMergeLoss: entry.isMergeLoss, shadowed: entry.shadowedBy ?? null }))
 				);
 			}
 		}
@@ -2052,8 +2057,9 @@ export class OwnershipManager extends ComponentBase {
 
 	/**
 	 * Put back the ownership order a reload's rebuild disturbed, on every path the reloaded modules did
-	 * not own before the reload (#525).
-	 * @param {Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} snapshot - From
+	 * not own before the reload (#525): the entries' prior order, merge-loss flags, and who a replace had
+	 * shadowed them with, which the rebuild's replayed registrations lose (#2186).
+	 * @param {Map<string, Array<{entry: Object, isMergeLoss: boolean, shadowed: string|null}>>} snapshot - From
 	 *   {@link OwnershipManager#snapshotStacks}, taken before the rebuild.
 	 * @param {Set<string>} moduleIDs - The modules rebuilt in this reload cycle.
 	 * @returns {void}
@@ -2069,10 +2075,20 @@ export class OwnershipManager extends ComponentBase {
 		for (const ofEntry of mapEntries(snapshot)) {
 			const path = ofEntry[0],
 				prior = ofEntry[1];
-			if (SetMethods.has(moduleIDs, this.snapshotOwner(prior))) continue;
 			const stack = MapMethods.get(this.pathToModule, path);
 			if (!stack) continue;
 			const kept = filterList(prior, ({ entry }) => ArrayMethods.includes(stack, entry));
+			// The shadow a replace holds over the path's other owners comes back on every path whose prior
+			// entries are still here, the rebuilt modules' own paths included: the rebuild's replay of the
+			// mount's collision history re-registers what the files hold and loses who a replace had taken
+			// off the api, and a rebuild runs one module at a time — a later rebuild's snapshot would
+			// otherwise capture the earlier one's loss (#2186, next's row 42f1a7e55).
+			for (let ofIndex = 0, ofList = kept; ofIndex < ofList.length; ofIndex++) {
+				const { entry, shadowed } = ofList[ofIndex];
+				if (shadowed !== null && shadowed !== undefined) entry.shadowedBy = shadowed;
+				else delete entry.shadowedBy;
+			}
+			if (SetMethods.has(moduleIDs, this.snapshotOwner(prior))) continue;
 			const keptEntries = setFrom(mapList(kept, ({ entry }) => entry));
 			const added = filterList(stack, (entry) => !SetMethods.has(keptEntries, entry));
 			for (let ofIndex = 0, ofList = kept; ofIndex < ofList.length; ofIndex++) {
