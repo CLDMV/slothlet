@@ -9017,7 +9017,10 @@ export class ApiManager extends ComponentBase {
 		// Settled before the tree is placed, so the placing asks ownership what each node stands on now (#2196).
 		if (ownershipBefore) ownership.restoreStacks(ownershipBefore, setFrom([moduleID]));
 		ownership?.settleMountPlacement?.(moduleID);
-		await this._restoreApiTree(freshMounted, oldEntry.endpoint, moduleID, oldEntry.collisionMode, {
+		// The tree is placed as a by-moduleID reload places it: forceReplace on, and the reload's own
+		// group is just this module. The options are the sixth argument — the fifth is forceReplace —
+		// so previousApi, previousKeys, ownershipBefore and placement reach the restore (#2196).
+		await this._restoreApiTree(freshMounted, oldEntry.endpoint, moduleID, oldEntry.collisionMode, true, {
 			previousApi: inlineAtRoot ? oldEntry.api : mounted(oldEntry.api),
 			previousKeys: oldEntry.builtKeys ?? null,
 			ownershipBefore,
@@ -10572,7 +10575,7 @@ export class ApiManager extends ComponentBase {
 	 * @returns {"held"|"shared"|"own"} The answer.
 	 * @private
 	 */
-	_rootKeyContribution(wrapper, key, moduleID, ownershipBefore, placement) {
+	_rootKeyContribution(wrapper, key, reloadGroup, ownershipBefore, placement) {
 		if (wrapper.____slothletInternal.userAssigned) return "own";
 		if (placement == null ? undefined : SetMethods.has(placement.held, key)) return "held";
 		if (this.#hostsForeignMount(key, placement)) return "shared";
@@ -10591,7 +10594,7 @@ export class ApiManager extends ComponentBase {
 				node = unpacked1[1];
 			if (SetMethods.has(seen, node)) continue;
 			SetMethods.add(seen, node);
-			if (!ArrayMethods.every(contributorsOf(path, node), (id) => id === moduleID)) return "shared";
+			if (!ArrayMethods.every(contributorsOf(path, node), (id) => SetMethods.has(reloadGroup, id))) return "shared";
 			for (let ofIndex = 0, ofList = Objects.keys(node); ofIndex < ofList.length; ofIndex++) {
 				const child = ofList[ofIndex];
 				const childNode = resolveWrapper(Objects.getOwnPropertyDescriptor(node, child).value);
@@ -10734,8 +10737,8 @@ export class ApiManager extends ComponentBase {
 				// level by level as a shared namespace one level down is, so the other modules' members stay (#525, #530);
 				// one another module replaced whole keeps that module's content.
 				const contribution =
-					existingAtKey && resolveWrapper(existingAtKey) !== null
-						? this._rootKeyContribution(resolveWrapper(existingAtKey), key, moduleID, ownershipBefore, placement)
+					forceReplace && existingAtKey && resolveWrapper(existingAtKey) !== null
+						? this._rootKeyContribution(resolveWrapper(existingAtKey), key, reloadGroup, ownershipBefore, placement)
 						: "own";
 				if (contribution === "held") continue;
 				if (contribution === "own" && forceReplace && existingAtKey && resolveWrapper(existingAtKey) !== null) {
@@ -11055,12 +11058,14 @@ export class ApiManager extends ComponentBase {
 				// contributed (#2138).
 				const customProps = this._collectCustomProperties(existing, freshApi, previousAtEndpoint);
 
-				// "replace" for the reload: what the module held before is cleared, what others hold is set aside
+				// "replace" for the reload: what the module held before is cleared, what others hold is set aside.
+				// forceReplace is off for the later modules of a layered reload — those keep their collision mode
+				// for the merge, exactly as next's reload does (#879, #904).
 				const wrapper = resolveWrapper(existing);
 				// wrapper is always truthy — resolveWrapper(existing) just returned non-null in the if-guard above.
 				const originalCollisionMode = wrapper ? wrapper.____slothletInternal.state.collisionMode : /* v8 ignore next */ null;
 
-				if (wrapper) {
+				if (forceReplace && wrapper) {
 					wrapper.____slothletInternal.state.collisionMode = "replace";
 					this.slothlet.debug("reload", {
 						key: "DEBUG_MODE_RESTORE_FORCING_REPLACE",
