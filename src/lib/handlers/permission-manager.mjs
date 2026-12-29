@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T14:26:22-08:00 (1798496782)
+ *	@Last modified time: 2026-12-28T20:55:21-08:00 (1798520121)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3173,10 +3173,12 @@ export class PermissionManager extends ComponentBase {
 		// Another module's node: whether a private member of its module sits beneath is the file's to answer, so the
 		// takeover waits for the load — eager refuses the takeover that reaches one, and answers as eager does after.
 		// A write whose path lies strictly beneath the node the scan stopped at is a member write, not a takeover of
-		// the node: when an allow covers the write and reaches beneath it, whatever the member turns out to hold the
-		// allow covers the write and every read it takes over, so the question the load would answer is settled by the
-		// rules now. A takeover of the node itself keeps the wait whatever the rules cover — the node's whole content
-		// is the file's to answer, and a write grant answers for the write, not for what the file holds (#2379).
+		// the node: when an allow covers the write and reaches beneath it, the allow answers for the write and every
+		// read it takes over, so the privacy wait can be skipped — the rules settle what they cover, and what no rule
+		// settles (a private member of the file's, which no allow reaches, #260) still comes from the load, since the
+		// write stays held to it either way. A takeover of the node itself keeps the wait whatever the rules cover —
+		// the node's whole content is the file's to answer, and a write grant answers for the write, not for what the
+		// file holds (#2379).
 		const memberShape = scan != null && scan.node != null && scan.node !== targetPath;
 		let coveredBeneath = false;
 		if (memberShape) {
@@ -3196,6 +3198,12 @@ export class PermissionManager extends ComponentBase {
 			const holderFolder = options?.holderFolder ?? null;
 			if (!this.mayReachPrivate(callerPath, targetPath, callerFilePath, holderFile, holderFolder, callerOwner)) return "await";
 		}
+		// The skip above answers the rules' question only; whether the member the write lands on turns out to hold a
+		// private member of its module is still the file's to answer (#260). The write is admitted here, and the node's
+		// own check answers it once the node has loaded — so the write must not land before that, whatever path brought
+		// it here: `"deferred"` holds it to the load the same way a queued change is, without refusing it. A write that
+		// takes no node over lands on the view it names (#625), so nothing of the file's is taken to hold for it.
+		if (takesOverNode && coveredBeneath) return "deferred";
 		return null;
 	}
 

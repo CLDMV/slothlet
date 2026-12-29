@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T18:35:29-08:00 (1798511729)
+ *	@Last modified time: 2026-12-28T20:55:20-08:00 (1798520120)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1239,13 +1239,15 @@ export class ApiManager extends ComponentBase {
 	 *   replace does, a member set through one does, and a freeze through a stand-in does not on its own ask: it lands
 	 *   on the view, #625 — the node's own traps answer the freeze's takeover when it reaches them, #2379), which
 	 *   decides whether an unloaded target waits for the load on the private member the file may hold beneath it (#2379).
-	 * @returns {void}
+	 * @returns {boolean} Whether the write was admitted but held to the load (`"deferred"`, #2379): the rules answered
+	 *   for it, and what the file holds beneath is still the load's to answer — the caller makes it as a queued change,
+	 *   whose replay runs the loaded node's own check, instead of landing on the node before it has loaded.
 	 * @throws {SlothletError} `PERMISSION_DENIED` when a write rule denies the write or the module would be refused a read
 	 *   of the member it changes, and `LOOSE_SET_NOT_OWNED` when the path is outside the caller's mount point.
 	 * @public
 	 */
 	assertOwnedWrite(parts, callerWrapper, inFlight = null, on = null, takesOverNode = true) {
-		if (!this.frameworkProtected()) return;
+		if (!this.frameworkProtected()) return false;
 		if (callerWrapper) {
 			const callerPath = String(callerWrapper.____slothletInternal?.apiPath ?? "");
 			const targetPath = ArrayMethods.join(parts, ".");
@@ -1256,11 +1258,11 @@ export class ApiManager extends ComponentBase {
 			}
 			// An allowing write rule grants the write, whatever the module owns — to a module that is still there.
 			if (decision === "grant" && !this.isRemovedCaller(callerWrapper))
-				return this.#assertWriteAccess(parts, callerWrapper, inFlight, on, takesOverNode);
+				return this.#assertWriteAccess(parts, callerWrapper, inFlight, on, takesOverNode) === "deferred";
 		}
 		if (!this.ownershipEnforced() || this.ownsPath(parts, callerWrapper, inFlight)) {
-			if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight, on, takesOverNode);
-			return;
+			if (callerWrapper) return this.#assertWriteAccess(parts, callerWrapper, inFlight, on, takesOverNode) === "deferred";
+			return false;
 		}
 		// The caller has a recorded mount point (or it would own the whole tree), so it has a module; its
 		// apiPath is always set alongside, and the `??` guards an inconsistent caller object.
@@ -1290,7 +1292,9 @@ export class ApiManager extends ComponentBase {
 	 * @param {boolean} [takesOverNode=true] - Whether the write takes the node at the path itself over (a delete or a
 	 *   replace does, a member set through one does, and a freeze does not: it lands on the view, #625), which decides
 	 *   whether an unloaded target waits for the load on the private member the file may hold beneath it (#2379).
-	 * @returns {void}
+	 * @returns {string|undefined} `"deferred"` when the write was admitted but held to the load (the member write a
+	 *   covering allow answers for, #2379): the rules answered for it, and what the file holds beneath is still the
+	 *   load's to answer. Undefined when nothing held it back.
 	 * @throws {SlothletError} `PERMISSION_DENIED` when the module would be refused a read of the target.
 	 * @private
 	 */
@@ -1387,8 +1391,9 @@ export class ApiManager extends ComponentBase {
 		// to what the ownership registry records beneath the node: a member written onto it at runtime takes its own
 		// refusal there, before the load included.
 		const unloaded = this.#unloadedWriteScan(parts, inFlight, callerFilePath);
+		let deferred = false;
 		if (unloaded !== null) {
-			this.#refuseUnloadedWrite(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode);
+			deferred = this.#refuseUnloadedWrite(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode) === "deferred";
 			this.#assertRecordedBeneath(targetPath, check, inFlight, new Set());
 		} else if (held) {
 			// A child of the node that has not loaded yet takes the same question the target does: the walk asks it for
@@ -1408,7 +1413,10 @@ export class ApiManager extends ComponentBase {
 					takesOverNode
 				);
 				if (answer == null) return;
-				if (answer.verdict === "rules") {
+				if (answer.verdict === "rules" || answer.verdict === "deferred") {
+					// A deferred child (a member write the ask admitted but held to the load) cannot come up in this walk —
+					// the child of a loaded node is scanned at its own path, so its ask is never a member write's. Taken as
+					// a refusal if it ever does: the parent write must not land over what the load has still to answer.
 					if (refused === null) refused = path;
 					return;
 				}
@@ -1418,6 +1426,7 @@ export class ApiManager extends ComponentBase {
 			if (refused !== null) this.#throwUnloadedWrite(refused, callerPath, { verdict: "rules", paths: [] });
 			if (paths.length > 0) this.#throwUnloadedWrite(targetPath, callerPath, { verdict: "await", paths });
 		}
+		return deferred ? "deferred" : undefined;
 	}
 
 	/**
@@ -1573,7 +1582,11 @@ export class ApiManager extends ComponentBase {
 	 */
 	#refuseUnloadedWrite(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode) {
 		const answer = this.#unloadedWriteAsk(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode);
-		if (answer == null) return;
+		// A write the ask admitted while holding it to the load (`"deferred"`, the member write a covering allow
+		// answers for, #2379) is not refused here: the caller queues it, and the loaded node's own check gives it
+		// eager's answer.
+		if (answer == null) return undefined;
+		if (answer.verdict === "deferred") return "deferred";
 		this.#throwUnloadedWrite(targetPath, callerPath, answer);
 	}
 

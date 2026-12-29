@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T14:26:24-08:00 (1798496784)
+ *	@Last modified time: 2026-12-28T20:55:23-08:00 (1798520123)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -780,16 +780,17 @@ function placingTrapOf(wrapper, trap, valueOf) {
  *
  * @param {object} wrapper - Wrapper receiving the change.
  * @param {string|symbol|null} prop - Member being written, or null for a change to the node itself.
- * @returns {void}
+ * @returns {boolean} Whether the write was admitted but held to the load (`"deferred"`, #2379): the caller makes it
+ *   as a queued change instead of landing it on the node before it has loaded.
  * @throws {SlothletError} `LOOSE_SET_NOT_OWNED` when the executing module does not own the path, and
  *   `LOOSE_SET_UNATTRIBUTED` when the live runtime cannot tell which call is executing.
  * @private
  */
 function assertOwnedWrite(wrapper, prop) {
-	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
+	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return false;
 	const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), Boolean);
 	if (typeof prop === "string") listPush(parts, prop);
-	assertOwnedWriteAt(wrapper, parts, null, wrapper);
+	return assertOwnedWriteAt(wrapper, parts, null, wrapper) === true;
 }
 
 /**
@@ -873,14 +874,15 @@ function enforceUnloadedCall(wrapper, targetPath, args) {
  *   replace does, and a member set through one does), which decides whether an unloaded target waits for the load on
  *   the private member the file may hold beneath it (#2379). The stand-in freeze's own ask takes none over — it lands
  *   on the view (#625) — and the node's own traps answer the takeover when the freeze reaches them.
- * @returns {void}
+ * @returns {boolean} Whether the write was admitted but held to the load (`"deferred"`, #2379 — see
+ *   {@link ApiManager#assertOwnedWrite}): the caller makes it as a queued change instead of landing it.
  * @throws {SlothletError} `LOOSE_SET_NOT_OWNED`, `LOOSE_SET_UNATTRIBUTED`, or `PERMISSION_DENIED`, as
  *   {@link assertOwnedWrite}.
  * @private
  */
 function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode = true) {
 	const slothlet = wrapper.____slothlet;
-	if (!slothlet.handlers.apiManager.writeChecked(parts)) return;
+	if (!slothlet.handlers.apiManager.writeChecked(parts)) return false;
 	// The executing call's identity, never the store's own caller field: under the live runtime that field
 	// names whichever call entered last, which is not who is running once calls overlap.
 	const identity = by !== null ? by.identity : slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
@@ -893,13 +895,14 @@ function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode 
 	if (!caller) {
 		// No module's call runs: a module's function the host runs writes by its own module's rules (#1979).
 		const writer = hostRunDefiner(slothlet, false, null, { write: true }, identity);
-		if (writer !== null) slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on);
-		return;
+		if (writer !== null) return slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on);
+		return false;
 	}
 	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597).
+	let deferred = false;
 	for (let ofIndex = 0, ofList = concatLists([caller], identityCeilings(identity)); ofIndex < ofList.length; ofIndex++) {
 		const writer = ofList[ofIndex];
-		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on, takesOverNode);
+		if (slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on, takesOverNode)) deferred = true;
 	}
 	// A function another module handed over to run, which runs none of that module's code (a bound built-in), makes the
 	// write for that module too, which has to be allowed it.
@@ -907,6 +910,7 @@ function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode 
 		const actor = ACTING_FOR[actIndex];
 		if (actor !== caller && actor.____slothlet === slothlet) assertReaderWrite(slothlet, actor, caller, parts);
 	}
+	return deferred;
 }
 
 /**
