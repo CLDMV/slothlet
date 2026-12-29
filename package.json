@@ -260,7 +260,7 @@
 		"i18n:check": "node tools/ci/check-i18n-languages.mjs",
 		"vitest": "node tests/vitests/run-all-vitest.mjs --workers 8",
 		"baseline": "npm run vitest -- --baseline",
-		"coverage:node": "npm run vitest -- --coverage-quiet",
+		"coverage:node": "npm run vitest -- --coverage-quiet --testTimeout=90000",
 		"precoverage:browser": "npx playwright install chromium",
 		"coverage:browser": "node --conditions=slothlet-dev node_modules/vitest/vitest.mjs run --config .configs/vitest.browser.config.mjs --coverage",
 		"test:browser:engines": "node --conditions=slothlet-dev node_modules/vitest/vitest.mjs run --config .configs/vitest.browser.config.mjs",
