@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:28-08:00 (1795869148)
+ *	@Last modified time: 2026-12-29T13:52:21-08:00 (1798581141)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A helper file's own function that a leaf hands out: whose code it is when it runs.
  *
@@ -158,7 +159,7 @@ describe.each(MATRIX)("Permissions > a helper's function a leaf hands out > $nam
 		});
 
 		afterAll(async () => {
-			await api?.shutdown();
+			await shutdownTestApi(api);
 		});
 
 		it.each(ROUTES)("$leaf, run by the host", async (route) => {
@@ -205,7 +206,7 @@ describe.each([
 		});
 
 		afterAll(async () => {
-			await api?.shutdown();
+			await shutdownTestApi(api);
 		});
 
 		it.each(ROUTES)("$leaf is not refused", async (route) => {

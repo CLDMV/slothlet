@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:17-08:00 (1795869077)
+ *	@Last modified time: 2026-12-29T13:50:31-08:00 (1798581031)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Integration tests for the `self` live-binding in browser mode.
  *
@@ -63,8 +64,7 @@ describe.each(getBrowserMatrixConfigs())("Browser Mode > self > $name", ({ confi
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("addViaSelf delegates to self.math.add (cross-leaf, advanced → math)", async () => {
@@ -113,8 +113,7 @@ describe.each(getBrowserMatrixConfigs({ hook: { enabled: true } }))("Browser Mod
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("self-routed call goes through the hook wrapper (math.add:before doubles arg0)", async () => {

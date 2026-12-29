@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:03-08:00 (1795869123)
+ *	@Last modified time: 2026-12-29T13:51:40-08:00 (1798581100)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview What a lifecycle subscriber returns is settled as the subscriber, as an event listener's is: a `then`
  * it carries (a getter, a thenable's method) is read and called once, inside the subscriber's own call, and no other
@@ -39,8 +40,7 @@ describe.each(getMatrixConfigs())("Lifecycle > a subscriber's result is settled 
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

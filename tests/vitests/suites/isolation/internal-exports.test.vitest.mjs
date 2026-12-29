@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:58-08:00 (1795869118)
+ *	@Last modified time: 2026-12-29T13:51:34-08:00 (1798581094)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Slothlet's internal exports answer slothlet's own files and the host only: code of a module that comes
  * to hold one (the host leaves it on `globalThis` or passes it in; in a browser, an import by its URL) is refused
@@ -120,7 +121,7 @@ describe.each(MATRIX)("Isolation > slothlet's internal exports answer slothlet a
 	}, 120000);
 
 	afterAll(async () => {
-		await api?.shutdown();
+		await shutdownTestApi(api);
 	});
 
 	it("refuses a module's every use of every export", () => {

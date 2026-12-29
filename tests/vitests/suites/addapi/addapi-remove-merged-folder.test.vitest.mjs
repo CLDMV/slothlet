@@ -13,6 +13,7 @@
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Removing a module whose folder merged under another module's function leaf keeps the
  * function (#596).
@@ -90,8 +91,7 @@ for (const { config, name } of getMatrixConfigs()) {
 		let api;
 
 		afterEach(async () => {
-			if (api?.shutdown) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

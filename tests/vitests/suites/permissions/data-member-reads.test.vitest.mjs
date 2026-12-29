@@ -38,6 +38,7 @@ import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const FIXTURE = path.resolve("api_tests/api_test_data_member_reads");
 
@@ -161,8 +162,7 @@ describe.each(getMatrixConfigs({}))("data member reads: a reader without a write
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:23-08:00 (1795869143)
+ *	@Last modified time: 2026-12-29T13:52:13-08:00 (1798581133)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #455 — resource-scoped condition gates. A rule's function condition receives the
  * call's arguments and the concrete target path as a second argument, `condition(ctx, { args, target })`,
@@ -40,8 +41,7 @@ describe.each(getMatrixConfigs())("Permissions > Condition callMeta (#455) > $na
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	// ── Direct call gate: args are threaded ──────────────────────────────────────

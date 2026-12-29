@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:48-08:00 (1795869168)
+ *	@Last modified time: 2026-12-29T13:52:45-08:00 (1798581165)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Version-dispatcher marker under the module-private host gate (#283).
  *
@@ -40,8 +41,7 @@ describe.each(["eager", "lazy"])("Permissions > version-dispatcher marker (#283)
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("version-dispatching a field that collides with an existing module composes without denying slothlet's own marker", async () => {

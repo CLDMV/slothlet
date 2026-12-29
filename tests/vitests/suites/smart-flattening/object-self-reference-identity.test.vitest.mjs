@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T17:43:09-08:00 (1795916589)
+ *	@Last modified time: 2026-12-29T13:53:09-08:00 (1798581189)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An object that refers to itself keeps its identity on the api, as a function that holds itself does
  * (#1061).
@@ -45,8 +46,7 @@ describe.each(getMatrixConfigs())("an object that refers to itself (#1061) > $na
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("api.thing.loop is api.thing", async () => {

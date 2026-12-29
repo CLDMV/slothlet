@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:06-08:00 (1795869186)
+ *	@Last modified time: 2026-12-29T13:53:12-08:00 (1798581192)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A self-named file's non-function default keeps working as itself beside its folder's
  * other files, and the module's own value is never written to (#585 review).
@@ -42,8 +43,7 @@ describe.each(getMatrixConfigs())("self-named value default beside sibling files
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		delete globalThis.__slothletSelfValueSiblings;
 	});
 

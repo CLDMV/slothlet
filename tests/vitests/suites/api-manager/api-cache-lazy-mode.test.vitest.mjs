@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:08-08:00 (1795869068)
+ *	@Last modified time: 2026-12-29T13:50:20-08:00 (1798581020)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Verifies that the API cache system correctly respects lazy mode.
  *
@@ -71,10 +72,7 @@ for (const { config, name } of lazyConfigs) {
 		});
 
 		afterEach(async () => {
-			if (api) {
-				await api.shutdown();
-				api = null;
-			}
+			api = await shutdownTestApi(api);
 		});
 
 		// ─── 1. Cache is created eagerly at startup ───

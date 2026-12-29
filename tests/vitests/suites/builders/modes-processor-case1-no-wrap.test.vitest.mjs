@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T00:00:00-08:00 (1795852800)
+ *	@Last modified time: 2026-12-29T13:50:34-08:00 (1798581034)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A folder whose same-named file exports one object of the folder's name (`case1obj/case1obj.mjs`,
  * `export const case1obj = {…}`) puts that object at the folder's slot when the level is populated directly in lazy
@@ -46,8 +47,7 @@ beforeEach(() => {
 
 afterEach(async () => {
 	restoreDebugOutput?.();
-	await api?.shutdown?.();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 describe("modes-processor: a single named object export of the folder's name, level populated directly", () => {

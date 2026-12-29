@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:14-08:00 (1795869194)
+ *	@Last modified time: 2026-12-29T13:53:23-08:00 (1798581203)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for unified-wrapper.mjs lazy in-flight apply trap (lines 2499-2629)
  * @module @cldmv/slothlet/tests/unified-wrapper/lazy-inflight
@@ -452,8 +453,7 @@ describe("unified-wrapper: in-flight, null contextManager, impl=function (line 2
 	let _api;
 
 	afterEach(async () => {
-		if (_api?.shutdown) await _api.shutdown();
-		_api = null;
+		_api = await shutdownTestApi(_api);
 	});
 
 	it("resolves via impl.apply when slothlet.contextManager is null during in-flight (line 2543)", async () => {
@@ -500,8 +500,7 @@ describe("unified-wrapper: in-flight, wrapper.contextManager set, impl={default:
 	let _api;
 
 	afterEach(async () => {
-		if (_api?.shutdown) await _api.shutdown();
-		_api = null;
+		_api = await shutdownTestApi(_api);
 	});
 
 	it("resolves via wrapper.contextManager.runInContext when impl has default function (line 2547)", async () => {

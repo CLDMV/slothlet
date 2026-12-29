@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:16-08:00 (1795869136)
+ *	@Last modified time: 2026-12-29T13:52:04-08:00 (1798581124)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An api that is a package of its own imports lib files, never a leaf file: its own package's, by any
  * specifier, or another api package's.
@@ -94,8 +95,7 @@ describe.each(MATRIX)("Permissions > an api package cannot import a leaf file > 
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	for (const entry of CASES) {

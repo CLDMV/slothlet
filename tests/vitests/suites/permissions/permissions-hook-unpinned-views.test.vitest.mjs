@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T03:46:48-08:00 (1796557608)
+ *	@Last modified time: 2026-12-29T13:52:22-08:00 (1798581142)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An unpinned module hook is still handed its registering module's views (#633 item 4).
  *
@@ -74,8 +75,7 @@ describe.each(getMatrixConfigs())("Permissions > unpinned module hook views (#63
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("hands an unpinned module hook handler its registering module's views (pin enforcement off via config)", async () => {

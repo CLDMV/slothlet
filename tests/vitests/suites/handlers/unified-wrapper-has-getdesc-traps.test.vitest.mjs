@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:46-08:00 (1795869106)
+ *	@Last modified time: 2026-12-29T13:51:21-08:00 (1798581081)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for the proxy hasTrap and getOwnPropertyDescriptorTrap
  * in unified-wrapper.mjs.
@@ -60,10 +61,7 @@ describe("hasTrap – eager mode", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("returns true for an existing top-level module property using `in`", async () => {
@@ -109,10 +107,7 @@ describe("hasTrap – lazy mode, unmaterialized wrapper", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("triggers ___materialize via `in` operator before first access (line 2736)", async () => {
@@ -139,10 +134,7 @@ describe("getOwnPropertyDescriptorTrap – eager mode", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("returns a descriptor for an existing own module property", async () => {
@@ -186,10 +178,7 @@ describe("getOwnPropertyDescriptorTrap – lazy mode, unmaterialized wrapper", (
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("triggers ___materialize via getOwnPropertyDescriptor before first access (line 2779)", async () => {
@@ -216,10 +205,7 @@ describe("ownKeys trap (Object.keys) – coverage", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("returns enumerable keys for an eager module proxy", async () => {
@@ -258,10 +244,7 @@ describe.each(["eager", "lazy"])("#446 — getOwnPropertyDescriptor on a non-con
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("does not throw the Proxy invariant and reports the virtual property as configurable", async () => {

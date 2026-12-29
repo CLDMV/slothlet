@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:25-08:00 (1795869145)
+ *	@Last modified time: 2026-12-29T13:52:16-08:00 (1798581136)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #726 — a `self.*` call is allowed only when both the code that defined the calling function (its
  * definer: the leaf whose source range holds it, or the file's module for code outside every export) and the caller
@@ -80,7 +81,7 @@ describe.each(MATRIX)("Permissions > definer and caller both allowed > $name (#7
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
+		await shutdownTestApi(api);
 	});
 
 	it("A: a closure bag made, run by supplier, is refused", () => expect(supplier.A).toBe(DENIED));
@@ -143,8 +144,7 @@ describe.each(MATRIX)("Permissions > definer rule > what is told from the stack 
 	let api = null;
 
 	afterEach(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

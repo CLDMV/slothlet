@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:11-08:00 (1795869071)
+ *	@Last modified time: 2026-12-29T13:50:24-08:00 (1798581024)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for hot-reload internals: _reloadByModuleID, _reloadByApiPath,
  * _findAffectedCaches, _restoreApiTree, and reloadApiComponent error paths.
@@ -51,8 +52,7 @@ describe("reloadApiComponent — error paths", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("throws INVALID_ARGUMENT when reload is called with a non-string non-identifier value", async () => {
@@ -74,8 +74,7 @@ describe.each(RELOAD_MATRIX)("_reloadByModuleID — $name", ({ config }) => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 50));
 	});
 
@@ -135,8 +134,7 @@ describe.each(RELOAD_MATRIX)("_reloadByApiPath — $name", ({ config }) => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 50));
 	});
 
@@ -213,8 +211,7 @@ describe.each(RELOAD_MATRIX)("_findAffectedCaches child resolution — $name", (
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 50));
 	});
 

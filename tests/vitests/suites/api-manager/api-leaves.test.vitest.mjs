@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:09-08:00 (1795869069)
+ *	@Last modified time: 2026-12-29T13:50:20-08:00 (1798581020)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `api.slothlet.api.leaves()` — enumerate the api leaves a module owns (#247).
  *
@@ -90,8 +91,7 @@ describe.each(["eager", "lazy"])("ApiManager > api.leaves (#247) > %s", (mode) =
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("lists the callable leaf paths for a moduleID returned by api.add", async () => {
@@ -185,8 +185,7 @@ describe("ApiManager > api.leaves resilience (#247)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("classifies as data rather than throwing when the ownership maps are inconsistent", async () => {
@@ -223,8 +222,7 @@ describe("ApiManager > api.leaves lazy completeness and host exemption (#247)", 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("enumerates a lazy base load completely without prior access", async () => {

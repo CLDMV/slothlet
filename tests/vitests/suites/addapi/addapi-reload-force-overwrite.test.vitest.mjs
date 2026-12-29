@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:07-08:00 (1795869067)
+ *	@Last modified time: 2026-12-29T13:50:17-08:00 (1798581017)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree, shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Scoped reload respects a forceOverwrite add's collision outcome (#530).
  *
@@ -83,9 +84,8 @@ for (const { config, name } of getMatrixConfigs()) {
 		let scratchDir = null;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
-			if (scratchDir) rmSync(scratchDir, { recursive: true, force: true });
+			api = await shutdownTestApi(api);
+			if (scratchDir) rmTree(scratchDir);
 			scratchDir = null;
 		});
 

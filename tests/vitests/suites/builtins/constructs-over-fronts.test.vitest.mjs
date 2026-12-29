@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:39:02-08:00 (1796103542)
+ *	@Last modified time: 2026-12-29T13:50:39-08:00 (1798581039)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Typed arrays, `DataView`s and `Date`s built over another module's value answer as plain JavaScript,
  * except that a caller who may not write the buffer gets a held, read-only, live view (D1).
@@ -86,8 +87,7 @@ describe.each(CONFIGS)("constructions over another module's value > $label", (co
 	});
 
 	afterAll(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(CONSTRUCT_ROWS.map((row) => [row.id, row]))("host on the node: %s", async (_id, row) => {

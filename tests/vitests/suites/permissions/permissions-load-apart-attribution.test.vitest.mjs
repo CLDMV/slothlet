@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T07:38:30-08:00 (1796744310)
+ *	@Last modified time: 2026-12-29T13:52:25-08:00 (1798581145)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A call's own attribution while a lazy load runs apart from it.
  *
@@ -88,8 +89,7 @@ describe.each([{ name: "live" }])("Permissions > Attribution While A Load Runs A
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a resumed call is resolved as its module while a load of its own instance is in flight", async () => {

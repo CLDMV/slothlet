@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:54-08:00 (1795869174)
+ *	@Last modified time: 2026-12-29T13:52:51-08:00 (1798581171)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Deleting a member of a function node removes it, as deleting a member of a function does.
  *
@@ -47,8 +48,7 @@ describe.each(configs)("deleting a member of a function node > $mode / $runtime"
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(["fnroot", "asyncroot"])("removes it, as from a function: %s", async (root) => {

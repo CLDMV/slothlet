@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:01-08:00 (1795869121)
+ *	@Last modified time: 2026-12-29T13:51:37-08:00 (1798581097)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The `slothlet.node(member).type` of a member read before its lazy folder loads, and kept, is the kind of
  * what the member reads as once the folder has loaded: "function" for a function, "namespace" for an object with members,
@@ -61,8 +62,7 @@ describe.each(configs)(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it.each(KEYS)("is the kind of what the member reads as: %s", async (key) => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:16-08:00 (1795869076)
+ *	@Last modified time: 2026-12-29T13:50:29-08:00 (1798581029)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Integration tests for the per-request context system in browser mode.
  *
@@ -69,8 +70,7 @@ describe.each(getBrowserMatrixConfigs())("Browser Mode > context > $name", ({ co
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("ambient context (config.context) is readable via context.get() and the live binding", async () => {

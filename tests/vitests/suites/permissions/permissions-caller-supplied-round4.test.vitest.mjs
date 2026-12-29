@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:21-08:00 (1795869141)
+ *	@Last modified time: 2026-12-29T13:52:12-08:00 (1798581132)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #597 — code a module creates runs as that module, whoever runs it: accessors and iterators nested on
  * its api objects, a Proxy it exports, generators it returns, and functions and iterators its functions return.
@@ -63,8 +64,7 @@ describe.each(getMatrixConfigs())("Permissions > caller-supplied code, fourth ro
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -208,8 +208,7 @@ describe.each(getMatrixConfigs())(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

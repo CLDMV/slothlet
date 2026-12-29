@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:32-08:00 (1795869152)
+ *	@Last modified time: 2026-12-29T13:52:25-08:00 (1798581145)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A node's rules decide a call of its leaf's own function however that function is reached.
  *
@@ -145,8 +146,7 @@ describe.each(getMatrixConfigs())("Permissions > a leaf's function reached any w
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a deny on the node refuses the node's function however the caller was handed it", async () => {

@@ -32,6 +32,7 @@
 import util from "node:util";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const BASE = new URL("../../../../api_tests/api_test_uwb_reader_copies", import.meta.url).pathname;
 
@@ -39,8 +40,7 @@ describe.each([["eager"], ["lazy"]])("descriptor copies a module takes (%s)", (m
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each([

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:22-08:00 (1795869142)
+ *	@Last modified time: 2026-12-29T13:52:12-08:00 (1798581132)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #597 — while a module a module added is being built, the host's own calls stay the host's: only code
  * of the instance's own is refused as no module's.
@@ -109,8 +110,7 @@ describe.each(getMatrixConfigs())("Permissions > caller-supplied code, seventh r
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -186,8 +186,7 @@ describe.each(getMatrixConfigs())("Permissions > host calls while a module's add
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -233,8 +232,7 @@ describe.each(getMatrixConfigs())("A promise a module's callback returns is left
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	const KINDS = ["native", "own", "subclass", "realm"];
@@ -272,8 +270,7 @@ describe.each(getMatrixConfigs({ runtime: "live" }))(
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("a callback's promise that never settles stops being followed when its instance shuts down", async () => {
@@ -318,8 +315,7 @@ describe.each(getMatrixConfigs({ runtime: "live", mode: "lazy" }))(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("callbacks the Proxy's traps left pending run through the reload without anything left uncaught", async () => {

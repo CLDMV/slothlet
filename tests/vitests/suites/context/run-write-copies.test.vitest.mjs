@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:56:00-08:00 (1796115360)
+ *	@Last modified time: 2026-12-29T13:51:06-08:00 (1798581066)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview What a full-isolation run changes through `self` or `api` stays in the run's copy: members set,
  * defined and deleted on plain objects and class instances, array writes (`[i] =`, `push`, `length =`),
@@ -135,8 +136,7 @@ describe.each(CONFIGS)("full-isolation run keeps its writes in its own copy — 
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

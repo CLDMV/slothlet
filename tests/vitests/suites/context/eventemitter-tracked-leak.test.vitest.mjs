@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:28-08:00 (1795869088)
+ *	@Last modified time: 2026-12-29T13:50:58-08:00 (1798581058)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Emitters that get a listener inside the api stay collectable (#611).
  *
@@ -123,8 +124,7 @@ describe.each(CONFIGS)("EventEmitter tracking does not retain emitters (#611) > 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("lets emitters created and listened to inside a module be collected", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:34-08:00 (1795869154)
+ *	@Last modified time: 2026-12-29T13:52:28-08:00 (1798581148)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `api.add` and `api.remove` from module code are writes; a module's rules for its subtree cover
  * what is mounted below it; removing a module by its path takes its rules with it; a rule's condition is read
@@ -64,8 +65,7 @@ describe.each(CONFIGS)("module mounts and rule reach (#625) — $mode / $runtime
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

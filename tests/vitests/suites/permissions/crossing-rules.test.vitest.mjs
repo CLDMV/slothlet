@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:14-08:00 (1795869134)
+ *	@Last modified time: 2026-12-29T13:52:00-08:00 (1798581120)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The rules deciding what one module's value reaches another module as, checked one rule at a time.
  *
@@ -106,8 +107,7 @@ describe.each(matrix)("crossing rules > $mode / $runtime / $attribution", ({ mod
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each([

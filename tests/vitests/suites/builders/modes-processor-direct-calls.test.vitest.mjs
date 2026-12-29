@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T00:00:00-08:00 (1795852800)
+ *	@Last modified time: 2026-12-29T13:50:34-08:00 (1798581034)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview ModesProcessor's build methods called directly with the arguments their defaults and guards cover.
  *
@@ -47,8 +48,7 @@ const MOUNT = path.resolve(process.cwd(), API_TEST_BASE, "api_test_modes_process
 let api = null;
 
 afterEach(async () => {
-	if (api?.shutdown) await api.shutdown();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 /**

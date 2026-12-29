@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T22:18:41-08:00 (1795933121)
+ *	@Last modified time: 2026-12-29T13:52:03-08:00 (1798581123)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `node.__proto__` gives every reader what `Object.getPrototypeOf(node)` gives it (#1019).
  *
@@ -110,8 +111,7 @@ describe.each(matrix)("node.__proto__ reads as Object.getPrototypeOf > $matrixNa
 	};
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("gives the host what Object.getPrototypeOf gives it, one and two links up", async () => {

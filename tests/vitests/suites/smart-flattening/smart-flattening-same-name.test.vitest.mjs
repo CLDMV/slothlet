@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:06-08:00 (1795869186)
+ *	@Last modified time: 2026-12-29T13:53:12-08:00 (1798581192)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Same-named files and folders compose the same api in eager and lazy mode (#583).
  *
@@ -122,8 +123,7 @@ describe.each(getMatrixConfigs())("same-named files and folders (#583) > $name",
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each(Object.entries(CASES))("case %s", (name, { shape, calls }) => {
@@ -155,8 +155,7 @@ describe.each(getMatrixConfigs())("self-named object vs sibling conflict (#583 r
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(Object.entries(SIBLING_CONFLICT))("collision.initial %s", async (initial, { a, keys }) => {
@@ -191,8 +190,7 @@ describe.each(getMatrixConfigs())("object default vs a same-named named export (
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

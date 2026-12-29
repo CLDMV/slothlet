@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:18-08:00 (1795869078)
+ *	@Last modified time: 2026-12-29T13:50:32-08:00 (1798581032)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for api_builder.mjs built-in namespace methods.
  *
@@ -56,10 +57,7 @@ describe("api_builder – hook namespace functions are always accessible", () =>
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("hook.on registers a hook with enabled hooks", async () => {
@@ -118,10 +116,7 @@ describe("api_builder – materialize namespace methods", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("api.slothlet.materialize.get() returns materialization stats (line 977)", async () => {
@@ -156,10 +151,7 @@ describe("api_builder – metadata.set and removeFor", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("metadata.set sets path metadata (line 835+)", async () => {
@@ -196,10 +188,7 @@ describe("api_builder – owner.get", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("api.slothlet.owner.get('math') returns ownership info (line 921)", async () => {
@@ -218,10 +207,7 @@ describe("api_builder – diagnostics namespace (diag.*)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("diagnostics.owner.get returns ownership info (lines 1039-1042)", async () => {
@@ -285,10 +271,7 @@ describe("api_builder – run() and scope() validation throws", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("run() with non-object contextData throws SCOPE_CONTEXT_INVALID (line 1156)", async () => {
@@ -347,10 +330,7 @@ describe("api_builder – _resolvePathOrModuleId by moduleID in addHistory", () 
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("reload() with a moduleID that matches addHistory entry (lines 47-48)", async () => {

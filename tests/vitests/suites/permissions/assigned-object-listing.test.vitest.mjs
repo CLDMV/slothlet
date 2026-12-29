@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:11-08:00 (1795869131)
+ *	@Last modified time: 2026-12-29T13:51:56-08:00 (1798581116)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An object the host assigns to an api node is listed to a module as an object member of the module's data
  * is: left out when the module may read nothing beneath it, on a namespace as on a function node (#826).
@@ -41,8 +42,7 @@ describe.each(configs)("an object the host assigns to a node, listed by a module
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:44-08:00 (1795869164)
+ *	@Last modified time: 2026-12-29T13:52:39-08:00 (1798581159)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview What a node a module kept answers that module does not depend on who read through it first.
  *
@@ -92,8 +93,7 @@ describe.each(matrix)("a kept node read first by someone else ($mode, $runtime, 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

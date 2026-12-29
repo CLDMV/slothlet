@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:05-08:00 (1795869185)
+ *	@Last modified time: 2026-12-29T13:53:11-08:00 (1798581191)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A named export conflicts with its default's member by one rule on every composition path.
  *
@@ -48,8 +49,7 @@ describe.each(getMatrixConfigs({}))("default member vs named export > Config: $n
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(["nonenum", "folder"])("%s: an own non-enumerable member is the default's; Object.prototype's toString is not", async (key) => {
@@ -82,8 +82,7 @@ describe.each(getMatrixConfigs({}))("a named export winning over a read-only mem
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(["replace", "merge-replace", "warn"])("under %s, replaces the default's non-configurable read-only member", async (initial) => {
@@ -112,8 +111,7 @@ describe.each(getMatrixConfigs({}))("an api-root function default's members vs i
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each([

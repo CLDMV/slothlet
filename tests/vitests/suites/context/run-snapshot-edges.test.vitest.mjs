@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:32-08:00 (1795869092)
+ *	@Last modified time: 2026-12-29T13:51:04-08:00 (1798581064)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Two edges of a run's snapshot: a method of a class with `#private` fields that the instance replaces
  * after the run started, and a plain function's default prototype (holding only `constructor` at the start) that the
@@ -173,8 +174,7 @@ describe.each(CONFIGS)("a run's snapshot edges — $mode / $runtime / permission
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

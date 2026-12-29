@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:17-08:00 (1795869077)
+ *	@Last modified time: 2026-12-29T13:50:32-08:00 (1798581032)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage tests for api-assignment.mjs collision detection with lazy wrappers.
  *
@@ -46,10 +47,7 @@ import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
 let api;
 
 afterEach(async () => {
-	if (api) {
-		await api.shutdown();
-		api = null;
-	}
+	api = await shutdownTestApi(api);
 });
 
 // ─── Merge collision: both lazy wrappers (lines 217-248) ─────────────────────

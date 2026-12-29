@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:22:06-08:00 (1796120526)
+ *	@Last modified time: 2026-12-29T13:50:40-08:00 (1798581040)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Only a Proxy made through the registry's `front` is ever answered for by a brand call.
  *
@@ -239,8 +240,7 @@ describe.each(
 	});
 
 	afterAll(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		if (wrap) {
 			setObjectToStringWrap(false);
 			expect(globalThis[REGISTRY].isWrapper(Object.prototype.toString)).toBe(false);
@@ -452,8 +452,7 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => PERMISSIONS.
 		});
 
 		afterAll(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("reaches the registry from module code", async () => {

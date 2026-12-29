@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:47-08:00 (1795869167)
+ *	@Last modified time: 2026-12-29T13:52:43-08:00 (1798581163)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Rules on `slothlet.context.run.self` decide `run.self()` and `scope({ self: true })` whatever level
  * suffix their target carries, and a rule target with a level suffix opens the framework's namespace to module code
@@ -83,8 +84,7 @@ describe.each([
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

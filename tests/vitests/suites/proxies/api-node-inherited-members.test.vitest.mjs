@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:50-08:00 (1795869170)
+ *	@Last modified time: 2026-12-29T13:52:47-08:00 (1798581167)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A member an api node's value inherits stays inherited (#913), and a module's `self` reports the
  * prototype the api root was given (#914), as the same reads of a plain object answer.
@@ -140,8 +141,7 @@ describe.each(matrix)("inherited members of api nodes > $mode / $runtime / $name
 	};
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(["obj", "inst"])("%s: a method read from its prototype is never made a member of the node's own (#913)", async (which) => {

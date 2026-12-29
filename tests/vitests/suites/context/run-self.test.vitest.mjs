@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:31-08:00 (1795869091)
+ *	@Last modified time: 2026-12-29T13:51:03-08:00 (1798581063)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `api.slothlet.context.run.self(contextData, fn, ...args)` and `scope({ …, self: true })` call `fn` with
  * the run's own view first: what module code's `self` resolves to inside that run. A change made through the view
@@ -151,8 +152,7 @@ describe.each([
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each([

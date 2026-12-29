@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:19-08:00 (1795869079)
+ *	@Last modified time: 2026-12-29T13:50:45-08:00 (1798581045)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for allowInitialOverwrite config option
  *
@@ -36,9 +37,7 @@ describe.each(MATRIX_CONFIGS)("allowInitialOverwrite - $name", ({ config }) => {
 	let api = null;
 
 	afterEach(async () => {
-		if (api?.shutdown) {
-			await api.shutdown();
-		}
+		await shutdownTestApi(api);
 	});
 
 	/**

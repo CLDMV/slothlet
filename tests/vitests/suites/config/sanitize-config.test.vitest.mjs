@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:21-08:00 (1795869081)
+ *	@Last modified time: 2026-12-29T13:50:47-08:00 (1798581047)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #814 — the `sanitize` config names files and folders while the api is built, not only in
  * `api.slothlet.sanitize()`. With `{ rules: { upper: ["*-ip"] } }`, `auto-ip.mjs` is `autoIP` and a folder
@@ -60,8 +61,7 @@ describe.each(["eager", "lazy"])("sanitize config names loaded files and folders
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a file and a folder are named by the sanitize config", async () => {

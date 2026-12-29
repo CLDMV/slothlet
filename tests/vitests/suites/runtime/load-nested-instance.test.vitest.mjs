@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:57-08:00 (1795869177)
+ *	@Last modified time: 2026-12-29T13:53:01-08:00 (1798581181)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A file that builds another slothlet instance while it loads can use what that instance hands out.
  *
@@ -39,8 +40,7 @@ describe.each(["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime
 		let api;
 
 		afterEach(async () => {
-			await api?.slothlet.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("runs what the inner instance handed out as that instance's code", async () => {

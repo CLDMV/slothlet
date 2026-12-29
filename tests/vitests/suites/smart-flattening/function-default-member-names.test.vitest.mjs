@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:03-08:00 (1795869183)
+ *	@Last modified time: 2026-12-29T13:53:08-08:00 (1798581188)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A function default's named exports called `name`, `length`, `prototype` or the function's own name are
  * members of its node, and the node lists its own keys in a function's order.
@@ -167,8 +168,7 @@ describe.each(getMatrixConfigs())("function default member names > $name", ({ co
 	}
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reads a named export called name or length as the member, as the module's namespace does", async () => {
@@ -285,8 +285,7 @@ describe.each(
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

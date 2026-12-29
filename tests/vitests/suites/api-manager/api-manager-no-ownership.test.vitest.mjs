@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:10-08:00 (1795869070)
+ *	@Last modified time: 2026-12-29T13:50:23-08:00 (1798581023)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for api-manager.mjs code paths that are only reachable when
  * `this.slothlet.handlers.ownership` is null.  Also covers `resolveFolderPath` and
@@ -50,8 +51,7 @@ describe("removeApiComponent — no ownership — apiPath branch (lines 1757-177
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("returns true and deletes path when ownership=null and dotted path exists (covers lines 1758-1769)", async () => {
@@ -119,8 +119,7 @@ describe("resolveFolderPath — input validation and path checks (lines 257-283)
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("throws FOLDER_INVALID when folderPath is null (line 259)", async () => {
@@ -175,8 +174,7 @@ describe("restoreApiPath — base/core moduleID branch (lines 979-1008)", () => 
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("hits the base/core rebuild branch when no history entry exists for moduleID 'base' (line 980)", async () => {

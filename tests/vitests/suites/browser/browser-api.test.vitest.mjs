@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:15-08:00 (1795869075)
+ *	@Last modified time: 2026-12-29T13:50:28-08:00 (1798581028)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Integration tests for browser-mode API tree construction.
  *
@@ -82,8 +83,7 @@ describe.each(getBrowserMatrixConfigs())("Browser Mode > API tree > $name", ({ c
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("mounts root-level modules from the manifest", async () => {

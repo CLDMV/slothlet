@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:33-08:00 (1795869093)
+ *	@Last modified time: 2026-12-29T13:51:05-08:00 (1798581065)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A run reads the instance as of its start in what the instance changes after: an accessor the instance
  * deletes (on the api's root, on a node, on an object a file exports), the order of the root's members, and the
@@ -76,8 +77,7 @@ describe.each(CONFIGS)(
 		let api;
 
 		afterEach(async () => {
-			await api?.slothlet.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

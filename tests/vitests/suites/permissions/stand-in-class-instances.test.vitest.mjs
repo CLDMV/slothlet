@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:04:32-08:00 (1796119472)
+ *	@Last modified time: 2026-12-29T13:52:44-08:00 (1798581164)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An instance kept on a node of a module's tree reads as the plain class instance it is, with the
  * permission system off and on (#1122).
@@ -109,8 +110,7 @@ const VAULT_TWIN = (() => {
 
 let api;
 afterEach(async () => {
-	await api?.shutdown?.();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 /**

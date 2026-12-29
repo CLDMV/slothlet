@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:13-08:00 (1795869073)
+ *	@Last modified time: 2026-12-29T13:50:26-08:00 (1798581026)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree, shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Synthetic / in-memory leaf support for `api.slothlet.api.add()` (#117).
  *
@@ -30,7 +31,7 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import net from "node:net";
 import slothlet from "@cldmv/slothlet";
@@ -43,9 +44,8 @@ describe.each([["eager"], ["lazy"]])("synthetic leaf via api.add (#117) — %s m
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
-		rmSync(DIR, { recursive: true, force: true });
+		api = await shutdownTestApi(api);
+		rmTree(DIR);
 	});
 
 	async function makeApi() {

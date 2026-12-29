@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:11-08:00 (1795869191)
+ *	@Last modified time: 2026-12-29T13:53:19-08:00 (1798581199)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An array a module hands another module as an argument, holding a prototype of the first module's class
  * (#667), reaches the second module as plain JS has it: the prototype in it is the one the second module reads at the
@@ -92,8 +93,7 @@ describe.each(CONFIGS)("an array carrying a module's prototype to another module
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reaches the other module as plain JS has it, and takes its writes", async () => {

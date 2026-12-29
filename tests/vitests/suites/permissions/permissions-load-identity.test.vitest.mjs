@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:33-08:00 (1795869153)
+ *	@Last modified time: 2026-12-29T13:52:26-08:00 (1798581146)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview What a file starts while it loads (a timer, a queue, an async resource, a snapshot of the async
  * context, a helper file's timer) carries the file's module as its caller when it runs later. It never counts as the
@@ -122,7 +123,7 @@ describe.each(MATRIX)("Permissions > what a file starts while it loads runs as i
 		});
 
 		afterAll(async () => {
-			await api?.shutdown();
+			await shutdownTestApi(api);
 		});
 
 		it.each(ROUTES)("%s, while the call that queued it waits", async (route) => {

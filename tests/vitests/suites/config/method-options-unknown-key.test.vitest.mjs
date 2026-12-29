@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:21-08:00 (1795869081)
+ *	@Last modified time: 2026-12-29T13:50:47-08:00 (1798581047)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The options object of every `api.slothlet.*` method (and `generate()` from `@cldmv/slothlet/typegen`) is
  * checked against the method's own schema: a key the method does not take, a v3 option name or a typo, is refused with
@@ -47,8 +48,7 @@ describe.each(["eager", "lazy"])("method options > unknown keys (%s)", (mode) =>
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	const boot = async (extra = {}) => {

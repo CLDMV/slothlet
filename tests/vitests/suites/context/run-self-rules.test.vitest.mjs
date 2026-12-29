@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:31-08:00 (1795869091)
+ *	@Last modified time: 2026-12-29T13:51:02-08:00 (1798581062)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Permission rules on `slothlet.context.run` and `slothlet.context.run.self` match as paths do: a rule on
  * `run` covers `run` and `run.self`, a rule on `run.self` applies to `run.self` calls only, and between two rules the
@@ -76,8 +77,7 @@ describe.each([
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

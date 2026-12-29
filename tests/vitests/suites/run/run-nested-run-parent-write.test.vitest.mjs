@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-03T11:37:34+00:00 (1796297854)
+ *	@Last modified time: 2026-12-29T13:52:59-08:00 (1798581179)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A run()'s module-code write stays out of the instance when a run() opens in it, on both runtimes.
  *
@@ -93,8 +94,7 @@ describe.each(CONFIGS)("a run()'s module write with a run() opened in it ($mode,
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T05:53:17-08:00 (1796046797)
+ *	@Last modified time: 2026-12-29T13:52:46-08:00 (1798581166)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The platform's cloning functions refuse a module's own Proxy read through the api, as they refuse it on
  * the module's own export (#1095).
@@ -63,8 +64,7 @@ const cloneOutcome = (value) => {
 
 let api;
 afterEach(async () => {
-	await api?.shutdown?.();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 describe.each(matrix)("structuredClone of a module's Proxy ($mode, $runtime, $name)", ({ mode, runtime, permissions }) => {

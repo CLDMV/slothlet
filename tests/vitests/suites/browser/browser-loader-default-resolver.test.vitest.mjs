@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:16-08:00 (1795869076)
+ *	@Last modified time: 2026-12-29T13:50:30-08:00 (1798581030)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for the `#loadModuleBrowser` default-resolver branches.
  *
@@ -46,8 +47,7 @@ describe("Browser loader > default resolver — URL base variants", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("accepts a file:// URL base that already ends with /", async () => {

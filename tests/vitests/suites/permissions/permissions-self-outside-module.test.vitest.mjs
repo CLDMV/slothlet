@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:41-08:00 (1795869161)
+ *	@Last modified time: 2026-12-29T13:52:35-08:00 (1798581155)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `self` belongs to an executing module, not to whoever imported the runtime.
  *
@@ -46,8 +47,7 @@ describe.each(getMatrixConfigs())("Permissions > self outside a module > $name",
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("refuses to read through while no module is executing", async () => {

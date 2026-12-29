@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:23-08:00 (1795869083)
+ *	@Last modified time: 2026-12-29T13:50:52-08:00 (1798581052)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Work a module leaves behind in a flow the host opened runs as that module once the flow has returned,
  * and still sees the flow's context, on both runtimes, eager and lazy.
@@ -104,8 +105,7 @@ describe.each(MATRIX)("work a module leaves in a finished flow runs as that modu
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	const compose = () => slothlet({ base: path.join(ROOT, "api"), runtime, mode, silent: true, permissions: PERMISSIONS });

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:42-08:00 (1795869102)
+ *	@Last modified time: 2026-12-29T13:51:16-08:00 (1798581076)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage tests for rarely-exercised debug/error paths in slothlet.mjs.
  *
@@ -49,10 +50,7 @@ describe("slothlet > debug.initialization mode covers component init logging (li
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("slothlet loads successfully with debug.initialization enabled", async () => {
@@ -98,10 +96,7 @@ describe("slothlet > reload() preservedInstanceID cleanup path (lines 347-348)",
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("calling api.slothlet.reload() triggers preservedInstanceID cleanup path", async () => {
@@ -135,10 +130,7 @@ describe("slothlet > reference config option assigns to boundApi (line 497)", ()
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("reference option merges into api (line 497: Object.assign(boundApi, reference))", async () => {
@@ -161,10 +153,7 @@ describe("slothlet > getDiagnostics and getOwnership (lines ~711)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("api.slothlet.diag is available when diagnostics:true", async () => {
@@ -193,10 +182,7 @@ describe("slothlet > CJS require cache clearing (line 592)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("reload of CJS modules exercises __clearRequireCache (line 590-592)", async () => {

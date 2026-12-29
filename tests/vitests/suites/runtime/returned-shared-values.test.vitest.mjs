@@ -38,6 +38,7 @@ import { createHash, createHmac, sign, webcrypto } from "node:crypto";
 import slothlet from "@cldmv/slothlet";
 import * as runtime from "@cldmv/slothlet/runtime";
 import { probeConditions } from "../../setup/probe-conditions.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const FIXTURE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_returned_packages");
 const API = path.join(FIXTURE, "api");
@@ -479,8 +480,7 @@ describe.each(CONFIGS)("objects with internal slots a module hands out (#597) â€
 	let api = null;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

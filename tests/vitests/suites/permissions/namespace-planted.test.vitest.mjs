@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:17-08:00 (1795869137)
+ *	@Last modified time: 2026-12-29T13:52:06-08:00 (1798581126)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The framework's namespace refuses module code it is reached by outside any call of the module's.
  *
@@ -48,8 +49,7 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => PERMISSIONS.
 
 		afterEach(async () => {
 			delete globalThis.__slothletPlantedChange;
-			await api?.slothlet.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("is refused when the host runs it later, and the host's own change still goes through", async () => {

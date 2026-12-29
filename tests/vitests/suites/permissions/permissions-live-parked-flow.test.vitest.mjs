@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:32-08:00 (1795869152)
+ *	@Last modified time: 2026-12-29T13:52:25-08:00 (1798581145)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A flow a module starts stays held to that module whoever awaits it later, in both runtimes.
  *
@@ -133,8 +134,7 @@ describe.each(MATRIX)(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 			delete globalThis.__parkedFlow;
 			delete globalThis.__parkedFlowGate;
 		});

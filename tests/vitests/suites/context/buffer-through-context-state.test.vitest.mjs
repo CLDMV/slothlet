@@ -27,6 +27,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const BASE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_buffer_context_state/api");
 
@@ -39,8 +40,7 @@ describe.each([
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("is the Buffer the caller passed, and Buffer methods work on it", async () => {

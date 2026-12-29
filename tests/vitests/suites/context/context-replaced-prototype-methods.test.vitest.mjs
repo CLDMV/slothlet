@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:27-08:00 (1795869087)
+ *	@Last modified time: 2026-12-29T13:50:56-08:00 (1798581056)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A module that replaces a method of a built-in prototype for the whole realm does not steer slothlet:
  * `Object.prototype.hasOwnProperty` made to deny a key cannot make a `protect`ed or `owners` context key writable, a
@@ -75,8 +76,7 @@ describe("Context > a replaced Object.prototype.hasOwnProperty", () => {
 	afterEach(async () => {
 		Object.prototype.hasOwnProperty = ORIGINAL_HAS_OWN;
 		Promise.prototype.then = ORIGINAL_THEN;
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each(CONFIGS)("$name", ({ config }) => {
@@ -134,8 +134,7 @@ describe("Async results > a replaced Promise.prototype.then", () => {
 
 	afterEach(async () => {
 		Promise.prototype.then = ORIGINAL_THEN;
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("leaves a plain-JS await of an async function's promise as it was", async () => {
@@ -175,8 +174,7 @@ describe.each(["constructor", "species"])("Async results > a replaced Promise %s
 
 	afterEach(async () => {
 		restoreSpecies();
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("leaves a plain-JS await of an async function's promise as it was", async () => {

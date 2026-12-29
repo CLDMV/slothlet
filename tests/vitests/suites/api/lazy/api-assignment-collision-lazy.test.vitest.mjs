@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:07-08:00 (1795869067)
+ *	@Last modified time: 2026-12-29T13:50:18-08:00 (1798581018)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../../setup/test-teardown.mjs";
 /**
  * @fileoverview Lazy-mode collision tests targeting uncovered paths in api-assignment.mjs.
  *
@@ -128,10 +129,7 @@ describe("api-assignment — lazy merge collision (initial load)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -174,10 +172,7 @@ describe("api-assignment — lazy replace collision (initial load)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -203,10 +198,7 @@ describe("api-assignment — lazy merge-replace collision (initial load)", () =>
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -231,10 +223,7 @@ describe("api-assignment — lazy api.add() collision", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -280,10 +269,7 @@ describe("api-assignment — lazy reload triggers syncWrapper (lines 133-134)", 
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -331,10 +317,7 @@ describe("api-assignment — eager api.add() recursive wrapper merge (lines 497-
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 

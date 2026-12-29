@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:45-08:00 (1795869105)
+ *	@Last modified time: 2026-12-29T13:51:19-08:00 (1798581079)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `api.slothlet.event.level(subscriberPath, event)` — the host-only query a
  * trusted boundary layer (e.g. `@cldmv/slothlet-vine`) uses to resolve a SUPPLIED subscriber
@@ -38,8 +39,7 @@ describe.each(getMatrixConfigs())("Events > resolveLevel (host-side level query)
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

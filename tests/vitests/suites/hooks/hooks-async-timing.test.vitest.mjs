@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:54-08:00 (1795869114)
+ *	@Last modified time: 2026-12-29T13:51:31-08:00 (1798581091)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Vitest tests for always hooks timing with async functions.
  * @module tests/vitests/suites/hooks/hooks-async-timing.test.vitest
@@ -49,10 +50,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks Async Timing
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		slothlet = null;
 	});
 

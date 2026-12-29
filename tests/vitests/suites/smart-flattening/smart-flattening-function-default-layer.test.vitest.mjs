@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:05-08:00 (1795869185)
+ *	@Last modified time: 2026-12-29T13:53:11-08:00 (1798581191)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A function default with named exports is the api node, and the module's own function is
  * never written to (#585 review).
@@ -47,8 +48,7 @@ describe.each(getMatrixConfigs())("function default with named exports > $name",
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		delete globalThis.__slothletFunctionDefaultLayer;
 	});
 

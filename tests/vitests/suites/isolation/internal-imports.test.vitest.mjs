@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:58-08:00 (1795869118)
+ *	@Last modified time: 2026-12-29T13:51:34-08:00 (1798581094)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Slothlet's own files are slothlet's: a module's files import slothlet by its main entry and its
  * runtime, and nothing else of it, however the import is spelled.
@@ -112,7 +113,7 @@ describe.each(MATRIX)("Isolation > slothlet's own files stay slothlet's > $name"
 	}, 120000);
 
 	afterAll(async () => {
-		await api?.shutdown();
+		await shutdownTestApi(api);
 	});
 
 	it("refuses a module's load of slothlet's own files and loads the main entry and the runtime", () => {

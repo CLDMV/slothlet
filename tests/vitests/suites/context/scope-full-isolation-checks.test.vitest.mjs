@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:34-08:00 (1795869094)
+ *	@Last modified time: 2026-12-29T13:51:07-08:00 (1798581067)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A full-isolation run's `self` (`run()` / `scope()` with the default `isolation: "full"`) is the run's own
  * api, read and written through the ordinary path. A write through it is refused exactly as the same write is refused
@@ -159,8 +160,7 @@ describe.each([
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		delete globalThis[LEAK];
 	});
 

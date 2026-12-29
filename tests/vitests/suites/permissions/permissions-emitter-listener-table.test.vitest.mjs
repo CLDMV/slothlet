@@ -13,6 +13,7 @@
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #700 — what an emitter node's `listeners()` and `rawListeners()` hand a module back: the table they
  * read holds the code of whoever registered each listener, so the answer is held to the rules as the node's other
@@ -48,8 +49,7 @@ describe.each(getMatrixConfigs())("Permissions > an emitter's listener table (#7
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

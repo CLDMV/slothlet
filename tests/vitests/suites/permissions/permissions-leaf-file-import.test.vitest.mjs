@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:31-08:00 (1795869151)
+ *	@Last modified time: 2026-12-29T13:52:24-08:00 (1798581144)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An api file that loads a sibling leaf's file is refused: module code imports lib files, never a leaf
  * file, so the sibling's `require("./keeper.cjs")` or `import "./keeper.mjs"` fails with MODULE_LEAF_IMPORT_REFUSED.
@@ -91,8 +92,7 @@ describe.each(getMatrixConfigs())("Permissions > a sibling's load of a leaf's fi
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("a keeper leaf nothing imports is itself", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:29-08:00 (1795869149)
+ *	@Last modified time: 2026-12-29T13:52:22-08:00 (1798581142)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Code a module handed out runs as its definer when the host runs it inside a `run()` or `scope()`
  * flow, as it does when the host runs it outside one.
@@ -46,8 +47,7 @@ describe.each(matrix)(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		describe.each([

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:54-08:00 (1795869114)
+ *	@Last modified time: 2026-12-29T13:51:30-08:00 (1798581090)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A synchronous around hook deriving a thenable from the thenable its `next()`
  * returned (#607).
@@ -233,8 +234,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("a sync around may return next().then(check) when next() returned a thenable", async () => {

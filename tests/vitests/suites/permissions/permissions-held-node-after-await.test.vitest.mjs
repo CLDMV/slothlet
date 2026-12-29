@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T09:48:46-08:00 (1795974526)
+ *	@Last modified time: 2026-12-29T13:52:21-08:00 (1798581141)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A node a module was handed, called by that module's code after a bare `await` with no call waiting for
  * it, is checked as that module's code on both runtimes. On the live runtime no frame below such code names a call,
@@ -46,8 +47,7 @@ for (const { runtime, mode } of CONFIGS) {
 		/** @type {any} */
 		let api = null;
 		afterEach(async () => {
-			await api?.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		const load = (rules) => slothlet({ base: BASE, runtime, mode, silent: true, permissions: { mode: "on", policy: "allow", rules } });

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:53-08:00 (1795869113)
+ *	@Last modified time: 2026-12-29T13:51:29-08:00 (1798581089)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `api.slothlet.hook` exists on every instance (#821). The `hook` option only sets whether hooks start
  * enabled; `api.slothlet.hook.enable()` turns them on at runtime, so the namespace can't depend on the starting state.
@@ -26,8 +27,7 @@ describe.each(["eager", "lazy"])("api.slothlet.hook is on every instance (#821) 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("is present when hooks are off", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T03:28:45-08:00 (1796729325)
+ *	@Last modified time: 2026-12-29T13:52:41-08:00 (1798581161)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Code compiled with vm under a file name that is not on disk in a module's folder, run while a call of
  * that module is suspended, is placed on no call (#631).
@@ -54,8 +55,7 @@ describe.each(getMatrixConfigs())(
 			let api;
 
 			afterEach(async () => {
-				if (api) await api.shutdown();
-				api = null;
+				api = await shutdownTestApi(api);
 			});
 
 			/**

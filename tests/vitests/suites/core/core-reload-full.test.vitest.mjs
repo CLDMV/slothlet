@@ -20,6 +20,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const configs = getMatrixConfigs();
 
@@ -54,10 +55,7 @@ for (const { config, name } of configs) {
 		}, 60000);
 
 		afterEach(async () => {
-			if (api) {
-				await api.shutdown();
-				api = null;
-			}
+			api = await shutdownTestApi(api);
 		});
 
 		it("should rebuild API object from disk and keep runtime writes", async () => {

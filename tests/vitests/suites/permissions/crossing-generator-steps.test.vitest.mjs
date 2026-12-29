@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:13-08:00 (1795869133)
+ *	@Last modified time: 2026-12-29T13:51:59-08:00 (1798581119)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A step of another module's generator reaches a module as a plain result, under either attribution, with
  * the value in it still held to the owner's rules (#758).
@@ -92,8 +93,7 @@ describe.each(matrix)("generator steps across modules > $mode / $runtime / $attr
 	};
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("hands each step of a generator over as a plain result, the instance in it still a view held to the owner's rules", async () => {

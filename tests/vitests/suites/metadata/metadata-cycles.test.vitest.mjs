@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:05-08:00 (1795869125)
+ *	@Last modified time: 2026-12-29T13:51:47-08:00 (1798581107)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Metadata refuses a circular reference through arrays exactly as it does through plain objects,
  * at every entry point: the `metadata` config option, `api.slothlet.api.add` metadata, and
@@ -58,8 +59,7 @@ describe("metadata cycles", () => {
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	const refused = (fn) => expect(fn).toThrow(expect.objectContaining({ code: "INVALID_ARGUMENT" }));

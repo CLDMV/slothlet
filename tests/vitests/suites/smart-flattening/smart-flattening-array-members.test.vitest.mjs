@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:05-08:00 (1795869185)
+ *	@Last modified time: 2026-12-29T13:53:11-08:00 (1798581191)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An exported array keeps every member it holds and each member's descriptor, as the
  * array itself does (#585 review).
@@ -43,8 +44,7 @@ describe.each(getMatrixConfigs({}))("array members > Config: $name", ({ config }
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("keeps an array default's extra member, getter and read-only element", async () => {

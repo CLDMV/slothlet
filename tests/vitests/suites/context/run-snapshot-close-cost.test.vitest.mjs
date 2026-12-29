@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:31-08:00 (1795869091)
+ *	@Last modified time: 2026-12-29T13:51:03-08:00 (1798581063)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Closing a `run()` costs what that run kept, not a pass over every object the instance keeps versions
  * of: with thousands of runs open and the instance handing out values in each one's window, closing them all, oldest
@@ -83,8 +84,7 @@ describe.each(CONFIGS)("closing many runs — $order / $runtime", ({ order, runt
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it(`closing ${RUNS} runs, each with values handed out in its window, costs what each run kept`, async () => {

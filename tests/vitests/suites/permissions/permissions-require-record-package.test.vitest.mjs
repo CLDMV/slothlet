@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:38-08:00 (1795869158)
+ *	@Last modified time: 2026-12-29T13:52:32-08:00 (1798581152)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Every CommonJS api file that requires a package is recorded as loading it, whichever required it first.
  *
@@ -97,7 +98,7 @@ describe.each(MATRIX)("Permissions > every CommonJS api file requiring a package
 		});
 
 		afterAll(async () => {
-			await api?.shutdown();
+			await shutdownTestApi(api);
 		});
 
 		it.each(COMMONJS_READS)("the package $name's own code read inside the call of $file", async ({ file, name }) => {
@@ -120,7 +121,7 @@ describe.each(MATRIX)("Permissions > every CommonJS api file requiring a package
 		});
 
 		afterAll(async () => {
-			await api?.shutdown();
+			await shutdownTestApi(api);
 		});
 
 		it.each(["first", "second"])("count-later's own code read inside the call of %s", async (file) => {
@@ -139,7 +140,7 @@ describe.each(MATRIX.filter((config) => config.attribution === "precise"))(
 		});
 
 		afterAll(async () => {
-			await api?.shutdown();
+			await shutdownTestApi(api);
 		});
 
 		it.each(["count-main/index.js", "count-exports/lib/entry.cjs", "count-later/index.js"])(

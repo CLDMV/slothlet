@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:39-08:00 (1795869159)
+ *	@Last modified time: 2026-12-29T13:52:34-08:00 (1798581154)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The api root function's own code runs as the api root's leaf, as a function node's code runs as its
  * node: its `self` reads are its own, whoever calls it.
@@ -101,8 +102,7 @@ describe.each(CONFIGS)("the api root function runs as the api root > $mode / $ru
 			}, 60000);
 
 			afterAll(async () => {
-				await api?.shutdown?.();
-				api = null;
+				api = await shutdownTestApi(api);
 			}, 60000);
 
 			it("the host calling the root: the root reads as itself", async () => {

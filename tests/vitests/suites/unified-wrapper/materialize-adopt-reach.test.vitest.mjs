@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T14:00:00-08:00 (1795903200)
+ *	@Last modified time: 2026-12-29T13:53:18-08:00 (1798581198)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Module shapes that reach the less common paths of unified-wrapper/materialize.mjs, each checked
  * against what plain JavaScript gives for the same module.
@@ -58,8 +59,7 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])("materialize: function memb
 	});
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		await rm(root, { recursive: true, force: true });
 	});
 
@@ -108,8 +108,7 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])("materialize: a root functi
 	});
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		await rm(root, { recursive: true, force: true });
 	});
 
@@ -133,8 +132,7 @@ describe("materialize: debug.wrapper on the string path", () => {
 	});
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		await rm(root, { recursive: true, force: true });
 	});
 

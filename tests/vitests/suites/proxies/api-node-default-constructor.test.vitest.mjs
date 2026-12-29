@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T04:04:09-08:00 (1796126649)
+ *	@Last modified time: 2026-12-29T13:52:47-08:00 (1798581167)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A node of a file whose default export is built-in data answers `constructor` as the value does (#1124):
  * a typed array's node reads `Uint8Array`, not `Object`, as its prototype already says; and `__proto__` answers the
@@ -110,8 +111,7 @@ describe.each(configs)(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it.each(VALUES)("through api and through self from another module: %s", async (key) => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:14-08:00 (1795869194)
+ *	@Last modified time: 2026-12-29T13:53:22-08:00 (1798581202)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Stand-ins taken before a lazy folder loads read what the folder holds while its load is finishing.
  *
@@ -76,8 +77,7 @@ describe.each([
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("stand-ins read the folder's members as plain JS does", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:46-08:00 (1795869166)
+ *	@Last modified time: 2026-12-29T13:52:42-08:00 (1798581162)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Calling through an underscore-named folder from another module.
  *
@@ -45,8 +46,7 @@ describe.each(configs)("Permissions > a call through an underscore-named folder 
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	// `ext` is added as a module of its own, so the base's `caller` module is another module to it.

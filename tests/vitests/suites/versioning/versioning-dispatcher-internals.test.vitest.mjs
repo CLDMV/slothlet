@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:16-08:00 (1795869196)
+ *	@Last modified time: 2026-12-29T13:53:25-08:00 (1798581205)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Dispatcher proxy internals — exercises all GET, apply, has, and ownKeys
  * trap cases that are not covered by the routing or basics test suites.
@@ -45,8 +46,7 @@ describe.each(getMatrixConfigs())("Versioning > Dispatcher Internals > $name", (
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	// ── Case 5 — Symbol.toStringTag ──────────────────────────────────────────

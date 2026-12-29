@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:37-08:00 (1795869157)
+ *	@Last modified time: 2026-12-29T13:52:31-08:00 (1798581151)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,6 +16,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const BASE = TEST_DIRS.API_TEST_PERMISSIONS;
 
@@ -39,8 +40,7 @@ describe.each(getMatrixConfigs())("Permissions > Read Gating > Enumeration > $na
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

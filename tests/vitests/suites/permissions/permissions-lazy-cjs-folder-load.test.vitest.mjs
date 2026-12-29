@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:31-08:00 (1795869151)
+ *	@Last modified time: 2026-12-29T13:52:24-08:00 (1798581144)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview What a CommonJS api file inside a folder starts at its top level runs as the file's module, in lazy mode
  * as in eager mode and as the same file at the api root (#777).
@@ -57,8 +58,7 @@ describe.each(MATRIX)("code a file's load started, in a folder > $mode / $runtim
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each(RULE_SETS)("$label", ({ rules, answer }) => {

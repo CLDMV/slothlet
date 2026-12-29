@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:24-08:00 (1795869084)
+ *	@Last modified time: 2026-12-29T13:50:53-08:00 (1798581053)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Live runtime: a module using what it kept, from a callback slothlet does not patch, after calling a
  * kept async function (#661).
@@ -40,8 +41,7 @@ describe.each([
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each([
@@ -131,8 +131,7 @@ describe("a module's node kept before its module loads, read from a timer (#661)
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("code the node's getter runs does not read as the kept node's reader", async () => {
@@ -164,8 +163,7 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("code the node runs to answer does not read as the kept node's reader", async () => {

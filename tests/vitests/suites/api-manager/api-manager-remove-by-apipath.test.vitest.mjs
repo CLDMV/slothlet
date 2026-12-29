@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:12-08:00 (1795869072)
+ *	@Last modified time: 2026-12-29T13:50:24-08:00 (1798581024)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for removeApiComponent with apiPath (not a moduleID string)
  * targeting the `if (apiPath && moduleID)` dispatch block in api-manager.mjs.
@@ -61,8 +62,7 @@ describe.each(EAGER_CONFIGS)("remove by api-path — delete action ($name)", ({ 
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -109,8 +109,7 @@ describe.each(EAGER_CONFIGS)("remove by api-path — restore action ($name)", ({
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 50));
 	});
 
@@ -155,8 +154,7 @@ describe.each(EAGER_CONFIGS)("remove by api-path — none action ($name)", ({ co
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -180,8 +178,7 @@ describe.each(EAGER_CONFIGS)("remove by api-path — metadata cleanup ($name)", 
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -205,8 +202,7 @@ describe.each(EAGER_CONFIGS)("remove by api-path — base module keys ($name)", 
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 

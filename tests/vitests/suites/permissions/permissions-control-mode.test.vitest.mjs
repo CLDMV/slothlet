@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:24-08:00 (1795869144)
+ *	@Last modified time: 2026-12-29T13:52:14-08:00 (1798581134)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `permissions.control.mode(value?)` and `permissions.control.gating.read(value?)`: read without an
  * argument, switch with one. "strict" is config-only, "disabled" can be left but not entered, and `seal()` locks
@@ -28,8 +29,7 @@ describe("permissions.control.mode / gating.read", () => {
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	const load = async (permissions) => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:11-08:00 (1795869071)
+ *	@Last modified time: 2026-12-29T13:50:23-08:00 (1798581023)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for _reloadByApiPath, _findAffectedCaches, and _restoreApiTree
  * nested-path branches in api-manager.mjs.
@@ -71,8 +72,7 @@ describe("_findAffectedCaches — base module reload", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -105,8 +105,7 @@ describe.each(EAGER_CONFIGS)("_findAffectedCaches — exact endpoint match ($nam
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -141,8 +140,7 @@ describe.each(EAGER_CONFIGS)("_findAffectedCaches — parent cache fallback ($na
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -175,8 +173,7 @@ describe.each(EAGER_CONFIGS)("_findAffectedCaches — child caches ($name)", ({ 
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -199,8 +196,7 @@ describe("_reloadByApiPath — invalid path validation", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -218,8 +214,7 @@ describe.each(EAGER_CONFIGS)("_reloadByApiPath — metadata option ($name)", ({ 
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -242,8 +237,7 @@ describe.each(EAGER_CONFIGS)("_restoreApiTree — nested endpoint path ($name)",
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -277,8 +271,7 @@ describe.each(EAGER_CONFIGS)("_restoreApiTree — custom property preservation (
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -307,8 +300,7 @@ describe.each(EAGER_CONFIGS)("_reloadByApiPath — multi-module sort and group (
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 

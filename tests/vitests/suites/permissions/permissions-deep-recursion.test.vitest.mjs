@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:24-08:00 (1795869144)
+ *	@Last modified time: 2026-12-29T13:52:15-08:00 (1798581135)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An access made from the bottom of a deep recursion is held to the code that started it: when the
  * frames nearest the access place nothing and the stack goes on, the live runtime reads the stack further out before
@@ -86,8 +87,7 @@ describe.each(matrix)(
 			let api;
 
 			afterEach(async () => {
-				await api?.shutdown?.();
-				api = null;
+				api = await shutdownTestApi(api);
 			});
 
 			/**

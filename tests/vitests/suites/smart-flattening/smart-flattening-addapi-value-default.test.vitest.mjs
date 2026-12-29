@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:04-08:00 (1795869184)
+ *	@Last modified time: 2026-12-29T13:53:10-08:00 (1798581190)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An `addapi` file composes as the file named after its level (#585 review).
  * @description
@@ -48,8 +49,7 @@ describe.each(getMatrixConfigs())("addapi default as the node > $name", ({ confi
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("calls a function default, with its named export and a sibling beside it", async () => {

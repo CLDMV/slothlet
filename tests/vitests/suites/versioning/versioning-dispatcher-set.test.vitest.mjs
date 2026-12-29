@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:16-08:00 (1795869196)
+ *	@Last modified time: 2026-12-29T13:53:26-08:00 (1798581206)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Dispatcher proxy set trap — regression tests for the missing `set`
  * trap on the version dispatcher proxy.
@@ -48,8 +49,7 @@ describe.each(getMatrixConfigs())("Versioning > Dispatcher set trap > $name", ({
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("plain assignment to a dispatcher path does not throw", async () => {

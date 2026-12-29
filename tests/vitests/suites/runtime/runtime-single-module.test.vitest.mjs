@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:59-08:00 (1795869179)
+ *	@Last modified time: 2026-12-29T13:53:03-08:00 (1798581183)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Slothlet's runtime is one module per process, whichever loader is asked for it (#760).
  *
@@ -62,7 +63,7 @@ describe.each(MODES)("Runtime > one copy per process > $name", ({ mode, runtime:
 		});
 
 		afterAll(async () => {
-			await api?.shutdown();
+			await shutdownTestApi(api);
 		});
 
 		it("a CommonJS api file's import() of the runtime gives the runtime of its instance", async () => {
@@ -115,7 +116,7 @@ describe.each(MODES)("Runtime > one copy per process > $name", ({ mode, runtime:
 			});
 
 			afterAll(async () => {
-				await api?.shutdown();
+				await shutdownTestApi(api);
 			});
 
 			it("the CommonJS api file's own read", async () => {

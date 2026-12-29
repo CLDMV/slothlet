@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:39-08:00 (1795869159)
+ *	@Last modified time: 2026-12-29T13:52:33-08:00 (1798581153)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Another module's async function that picks up after an `await` inside a waiting call is checked the
  * same way in both runtimes: it runs as its definer, with the call that runs it as its caller, and both have to be
@@ -84,8 +85,7 @@ describe.each(matrix)(
 			let api;
 
 			afterEach(async () => {
-				await api?.shutdown?.();
-				api = null;
+				api = await shutdownTestApi(api);
 			});
 
 			/**

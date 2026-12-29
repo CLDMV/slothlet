@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:15-08:00 (1795869195)
+ *	@Last modified time: 2026-12-29T13:53:23-08:00 (1798581203)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for suppressErrors sync/async paths in the apply trap
  * inside unified-wrapper.mjs.
@@ -87,8 +88,7 @@ describe("apply trap — sync throw with suppressErrors=true (no hooks)", () => 
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("returns undefined instead of throwing when a sync function throws and suppressErrors=true", async () => {
@@ -128,8 +128,7 @@ describe("apply trap — sync throw with suppressErrors=true (with hooks)", () =
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("executes error hooks and then returns undefined for sync throw with suppressErrors", async () => {
@@ -210,8 +209,7 @@ describe("apply trap — sync throw without suppressErrors (propagates)", () => 
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("throws normally when suppressErrors is NOT set and sync function throws", async () => {
@@ -246,8 +244,7 @@ describe("apply trap — async rejection with suppressErrors=true", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("returns undefined when async function rejects with suppressErrors=true (hooks enabled)", async () => {
@@ -286,8 +283,7 @@ describe("apply trap — async after-hook throws with suppressErrors=true", () =
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("returns undefined when after-hook throws during async resolution with suppressErrors=true", async () => {
@@ -322,8 +318,7 @@ describe("apply trap — wrapper called after shutdown throws", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("throws an error when a wrapper is called after shutdown", async () => {

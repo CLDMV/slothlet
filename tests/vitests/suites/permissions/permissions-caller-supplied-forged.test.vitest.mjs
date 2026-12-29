@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:21-08:00 (1795869141)
+ *	@Last modified time: 2026-12-29T13:52:11-08:00 (1798581131)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #597 — code placed on a leaf's caller is attribution only: the leaf stays its ceiling everywhere.
  *
@@ -60,8 +61,7 @@ describe.each(getMatrixConfigs())("Permissions > code placed on a caller keeps t
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

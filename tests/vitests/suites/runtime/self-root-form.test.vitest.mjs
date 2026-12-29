@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:01-08:00 (1795869181)
+ *	@Last modified time: 2026-12-29T13:53:07-08:00 (1798581187)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A module's `self` takes the form the host's `api` takes for the same instance (#803).
  *
@@ -166,8 +167,7 @@ describe.each(CONFIGS)("a module's self takes the api root's form > $mode / $run
 			}, 60000);
 
 			afterAll(async () => {
-				await api?.shutdown?.();
-				api = null;
+				api = await shutdownTestApi(api);
 			}, 60000);
 
 			it("self answers every operation as the host's api does, less what the module may not read", async () => {
@@ -204,8 +204,7 @@ describe.each(CONFIGS)("a module's self takes the api root's form > $mode / $run
 			}, 60000);
 
 			afterAll(async () => {
-				await api?.shutdown?.();
-				api = null;
+				api = await shutdownTestApi(api);
 			}, 60000);
 
 			it("every route calling or constructing the root is refused, as self.call() is; the form is the root's", async () => {
@@ -400,8 +399,7 @@ describe.each(CONFIGS)("self() runs the root as the api root > $mode / $runtime 
 		}, 60000);
 
 		afterAll(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		}, 60000);
 
 		it("self() answers as self.call() does", async () => {
@@ -499,8 +497,7 @@ describe.each(CONFIGS)("JSON.stringify(self) > $mode / $runtime / $attribution",
 		}, 60000);
 
 		afterAll(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		}, 60000);
 
 		it("gives the host's serialization less what the module is refused, and never throws for it", async () => {

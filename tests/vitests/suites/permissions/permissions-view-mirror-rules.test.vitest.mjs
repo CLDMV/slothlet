@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:44-08:00 (1795869164)
+ *	@Last modified time: 2026-12-29T13:52:39-08:00 (1798581159)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview What a node a module kept answers depends only on the rules in force when it reads, never on what
  * was read through it before: not on a rule added or removed after the view was first read, not on another module
@@ -91,8 +92,7 @@ describe.each(matrix)("a kept node's answers follow the rules alone ($mode, $run
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

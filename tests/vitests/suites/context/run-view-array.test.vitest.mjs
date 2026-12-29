@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T09:44:51-08:00 (1796060691)
+ *	@Last modified time: 2026-12-29T13:51:06-08:00 (1798581066)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An array held on a class's prototype is an array in a run (#1112).
  * @description
@@ -32,8 +33,7 @@ const matrix = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtim
 
 let api;
 afterEach(async () => {
-	await api?.shutdown?.();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 const mount = makeMounter(ROOT);

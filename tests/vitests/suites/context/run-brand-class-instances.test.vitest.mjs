@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T07:22:42-08:00 (1796138562)
+ *	@Last modified time: 2026-12-29T13:51:01-08:00 (1798581061)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Built-in methods on an instance a run constructs through its view of a class that extends a built-in
  * data type answer as on a plain instance (#981, #1111).
@@ -70,8 +71,7 @@ describe.each(CONFIGS)(
 		let api;
 
 		afterEach(async () => {
-			await api?.slothlet?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:32-08:00 (1795869092)
+ *	@Last modified time: 2026-12-29T13:51:04-08:00 (1798581064)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Snapshot consistency across the instance's own tree changes: a run open while the host calls
  * `api.slothlet.api.add()`, `remove()`, `reload(path)` or `restart()` keeps reading the tree and the values it started
@@ -109,8 +110,7 @@ describe.each(CONFIGS)(
 		let api;
 
 		afterEach(async () => {
-			await api?.slothlet.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

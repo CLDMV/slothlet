@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:06-08:00 (1795869126)
+ *	@Last modified time: 2026-12-29T13:51:49-08:00 (1798581109)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for runtime introspection APIs: self(), caller(), and get().
  *
@@ -43,9 +44,7 @@ describe.each(getMatrixConfigs())("Metadata Runtime Introspection > Config: '$na
 	});
 
 	afterEach(async () => {
-		if (api?.shutdown) {
-			await api.shutdown();
-		}
+		await shutdownTestApi(api);
 	});
 
 	// ─── caller() ──────────────────────────────────────────────────────────────

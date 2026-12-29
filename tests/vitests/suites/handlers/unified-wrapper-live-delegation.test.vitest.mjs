@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:46-08:00 (1795869106)
+ *	@Last modified time: 2026-12-29T13:51:22-08:00 (1798581082)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Regression coverage for #340 — wrap-on-set (`self.X = obj`) must delegate
  * live to the assigned object instead of eagerly cloning/snapshotting it, and must not
@@ -37,8 +38,7 @@ describe("UnifiedWrapper > wrap-on-set live delegation (#340)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("raw mutation of the assigned object is visible through the wrapper", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:56-08:00 (1795869116)
+ *	@Last modified time: 2026-12-29T13:51:32-08:00 (1798581092)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Any mix of sync/async targets and handlers composes correctly (#253, closes #251).
  *
@@ -76,8 +77,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks > transparen
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("before: async handler on a sync target transforms args (was refused)", async () => {
@@ -249,8 +249,7 @@ describe("Hooks > transparent dispatch guards and reversibility (#253/#251)", ()
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("guards a promoted return: unawaited value use throws a named error, await works", async () => {
@@ -669,8 +668,7 @@ describe("Hooks > transparent dispatch impl shapes (#253)", () => {
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("promotes a { default: fn } impl and calls through the context manager", async () => {

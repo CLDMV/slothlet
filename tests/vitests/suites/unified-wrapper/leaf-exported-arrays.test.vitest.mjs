@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:10-08:00 (1795869190)
+ *	@Last modified time: 2026-12-29T13:53:18-08:00 (1798581198)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A leaf's exported plain-data values are data, not part of the api tree to compose.
  * Nested arrays inside an exported object must survive composition as real Arrays — an array of
@@ -556,8 +557,7 @@ describe("A held array reference keeps writing to the array after an eager reloa
 	});
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		await rm(root, { recursive: true, force: true });
 	});
 
@@ -683,8 +683,7 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])("An array element's path fo
 	});
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		await rm(root, { recursive: true, force: true });
 	});
 
@@ -805,8 +804,7 @@ describe("Integrity operations on an array member match a plain array, before an
 	});
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		await rm(root, { recursive: true, force: true });
 	});
 
@@ -972,8 +970,7 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])(
 		});
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 			await rm(root, { recursive: true, force: true });
 		});
 
@@ -1178,8 +1175,7 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])("A named export called leng
 	});
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		await rm(root, { recursive: true, force: true });
 	});
 
@@ -1226,8 +1222,7 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])(
 		});
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 			await rm(root, { recursive: true, force: true });
 		});
 

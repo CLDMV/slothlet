@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T08:43:23-08:00 (1796057003)
+ *	@Last modified time: 2026-12-29T13:50:28-08:00 (1798581028)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A root function that holds itself as a member is the api, read through that member (#1060).
  * @description
@@ -40,8 +41,7 @@ const matrix = ["eager", "lazy"].flatMap((mode) =>
 
 let api;
 afterEach(async () => {
-	await api?.shutdown?.();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 describe.each(matrix)("a root function's member that is itself ($mode, $runtime, $name)", ({ mode, runtime, permissions }) => {

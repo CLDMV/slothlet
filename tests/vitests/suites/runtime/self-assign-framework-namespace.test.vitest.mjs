@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:59-08:00 (1795869179)
+ *	@Last modified time: 2026-12-29T13:53:04-08:00 (1798581184)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A module cannot change the framework namespace `self.slothlet` (#625).
  *
@@ -80,8 +81,7 @@ describe.each(CONFIGS)("module writes to the framework namespace (#625) — $mod
 		let api;
 
 		afterEach(async () => {
-			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**
@@ -296,8 +296,7 @@ describe.each(CONFIGS)("module writes to the framework namespace, permission sys
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

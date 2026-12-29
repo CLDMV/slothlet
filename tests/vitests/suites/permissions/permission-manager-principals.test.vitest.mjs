@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:17-08:00 (1795869137)
+ *	@Last modified time: 2026-12-29T13:52:06-08:00 (1798581126)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #459 — PermissionManager principal registry, driven directly. Covers the edges the
  * end-to-end suite cannot reach deterministically: key functions that throw or return thenables,
@@ -55,8 +56,7 @@ describe("PermissionManager > principals (#459)", () => {
 	let manager = null;
 
 	afterEach(async () => {
-		if (manager) await manager.shutdown();
-		manager = null;
+		manager = await shutdownTestApi(manager);
 	});
 
 	it("resolves, caches, and serves a principal to a requires rule", async () => {

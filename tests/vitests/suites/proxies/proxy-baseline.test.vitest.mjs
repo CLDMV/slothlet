@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:55-08:00 (1795869175)
+ *	@Last modified time: 2026-12-29T13:52:53-08:00 (1798581173)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * Baseline Test: Proxy Behavior Validation
  *
@@ -43,10 +44,7 @@ describe.each(getMatrixConfigs())("Proxy Baseline Behavior > Config: '$name'", (
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should have api.devices.lg proxy object", () => {
@@ -107,14 +105,8 @@ describe("Proxy Behavior Comparison: Lazy vs Eager", () => {
 	});
 
 	afterEach(async () => {
-		if (lazyApi) {
-			await lazyApi.shutdown();
-			lazyApi = null;
-		}
-		if (eagerApi) {
-			await eagerApi.shutdown();
-			eagerApi = null;
-		}
+		lazyApi = await shutdownTestApi(lazyApi);
+		eagerApi = await shutdownTestApi(eagerApi);
 	});
 
 	it("should have identical proxy existence in both modes", () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-07T04:51:25-08:00 (1796647885)
+ *	@Last modified time: 2026-12-29T13:52:05-08:00 (1798581125)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A leaf file stays refused to module code however the import names it, through a symlinked base, after a reload, and through CommonJS.
  *
@@ -114,8 +115,7 @@ describe.each(CONFIGS)("Permissions > a leaf file stays refused by every route >
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	for (const folder of ["query-static", "hash-static"]) {
@@ -243,8 +243,7 @@ describe.each(CONFIGS)("Permissions > a CommonJS leaf cannot read another leaf f
 	const TARGET_CJS = path.join(CASES, "reach-cjs", "target", "t.cjs");
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("refuses require() of another leaf file", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:36-08:00 (1795869096)
+ *	@Last modified time: 2026-12-29T13:51:09-08:00 (1798581069)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Public API tests for reference persistence and live bindings.
  *
@@ -52,10 +53,7 @@ for (const { config, name } of configs) {
 		});
 
 		afterEach(async () => {
-			if (api) {
-				await api.shutdown();
-				api = null;
-			}
+			api = await shutdownTestApi(api);
 		});
 
 		it("should keep captured root references live after api.add", async () => {

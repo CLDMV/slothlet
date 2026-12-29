@@ -39,6 +39,7 @@ import { fileURLToPath } from "node:url";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import plainRoot from "../../../../api_tests/api_test_root_function_members/root.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const BASE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_root_function_members");
 const DENIED = "threw:PERMISSION_DENIED";
@@ -107,8 +108,7 @@ describe.each(CONFIGS)("the api root function's own members > $mode / $runtime /
 		}, 60000);
 
 		afterAll(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		}, 60000);
 
 		it.each(Object.keys(PLAIN).map((key) => ({ key, answer: policy.root[key] })))("$key answers $answer", ({ key, answer }) => {

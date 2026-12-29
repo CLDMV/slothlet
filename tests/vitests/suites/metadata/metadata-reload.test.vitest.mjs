@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:06-08:00 (1795869126)
+ *	@Last modified time: 2026-12-29T13:51:48-08:00 (1798581108)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for metadata behavior with hot reload functionality.
  *
@@ -47,9 +48,7 @@ describe.each(getMatrixConfigs())("Metadata Hot Reload > Config: '$name'", ({ co
 	});
 
 	afterEach(async () => {
-		if (api?.shutdown) {
-			await api.shutdown();
-		}
+		await shutdownTestApi(api);
 	});
 
 	describe("api.slothlet.reload() - Full Reload", () => {
@@ -598,9 +597,7 @@ describe.each(getMatrixConfigs())("Metadata Hot Reload > Config: '$name'", ({ co
 		});
 
 		afterEach(async () => {
-			if (apiWithConfigMeta?.shutdown) {
-				await apiWithConfigMeta.shutdown();
-			}
+			await shutdownTestApi(apiWithConfigMeta);
 		});
 
 		it("config-level metadata survives reload (exercises importUserState merge branch)", async () => {

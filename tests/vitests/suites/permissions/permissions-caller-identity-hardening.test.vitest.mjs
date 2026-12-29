@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:20-08:00 (1795869140)
+ *	@Last modified time: 2026-12-29T13:52:11-08:00 (1798581131)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Two hardening properties of concurrent caller resolution that nothing else asserts.
  *
@@ -47,8 +48,7 @@ describe.each(getMatrixConfigs())("Permissions > Caller Identity Hardening > $na
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

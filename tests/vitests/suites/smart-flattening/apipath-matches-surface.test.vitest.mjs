@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:02-08:00 (1795869182)
+ *	@Last modified time: 2026-12-29T13:53:08-08:00 (1798581188)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,6 +17,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
 import path from "node:path";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const API_TEST = TEST_DIRS.API_TEST;
 const FLATTEN_ROOT = path.join(path.dirname(API_TEST), "smart_flatten");
@@ -78,8 +79,7 @@ describe.each(getMatrixConfigs())("Smart Flattening > apiPath matches surface > 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("base composition: every wrapper's apiPath is its surface position, at any depth", async () => {

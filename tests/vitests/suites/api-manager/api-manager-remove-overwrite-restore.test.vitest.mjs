@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:12-08:00 (1795869072)
+ *	@Last modified time: 2026-12-29T13:50:24-08:00 (1798581024)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Regression coverage (#531): removing a module that `forceOverwrite`-replaced part of another
  * module's mount must restore the overwritten module's FULL subtree, in lazy mode exactly as in eager mode.
@@ -73,8 +74,7 @@ describe.each(getMatrixConfigs())("remove() of a forceOverwrite module restores 
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("restores every overwritten leaf when the original leaves were never called", async () => {

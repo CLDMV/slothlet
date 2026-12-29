@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:54-08:00 (1795869114)
+ *	@Last modified time: 2026-12-29T13:51:30-08:00 (1798581090)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The `around` hook type (#496): pipeline shape, args/result transforms, short-circuit,
  * error flow, priority nesting, caller/entry context, `next()` misuse and hook management.
@@ -90,8 +91,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks > around (#4
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		current = null;
 	});
 
@@ -470,8 +470,7 @@ describe("Hooks > around (#496) > versioned registration", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("resolves through the version dispatcher and fires with the version in context", async () => {

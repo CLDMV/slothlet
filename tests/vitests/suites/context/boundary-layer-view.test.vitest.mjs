@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T11:55:52-08:00 (1796068552)
+ *	@Last modified time: 2026-12-29T13:50:49-08:00 (1798581049)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The shared layer registry's view of a patch reports what the patch wraps only once the patch is off.
  *
@@ -69,8 +70,7 @@ describe.each(["async", "live"])("the layer registry's view of a patch > %s", (r
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reports a layer that is on with nothing under it", async () => {

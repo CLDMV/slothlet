@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:55-08:00 (1795869175)
+ *	@Last modified time: 2026-12-29T13:52:53-08:00 (1798581173)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `Object.setPrototypeOf` on an api node changes what the node reports and inherits from, as on a plain
  * value, never a `true` that changes nothing (#802).
@@ -284,8 +285,7 @@ describe.each(matrix)("setPrototypeOf on an api node > $mode / $runtime / $name"
 	const setExtra = (prototype) => [api.extra, api.extra.tool, api.extra.tool.run].map((node) => Reflect.setPrototypeOf(node, prototype));
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(NODES)("$label takes, reports and inherits from a prototype as its plain twin does", async ({ node, plain, ownName, call }) => {

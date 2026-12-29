@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:27-08:00 (1795869087)
+ *	@Last modified time: 2026-12-29T13:50:56-08:00 (1798581056)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage tests for EventEmitter lifecycle patches in eventemitter-context.mjs.
  *
@@ -56,10 +57,7 @@ describe.each(BASIC_MATRIX)("EventEmitter Lifecycle Patches > Config: '$name'", 
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	// ─── .once() ──────────────────────────────────────────────────────────────

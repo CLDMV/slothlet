@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:00-08:00 (1795869180)
+ *	@Last modified time: 2026-12-29T13:53:05-08:00 (1798581185)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The runtime `self` set trap handles Symbol-keyed assignments.
  *
@@ -37,9 +38,7 @@ describe("self[symbol] = … (set-trap symbol fast-path)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) {
-			await api.slothlet.shutdown();
-		}
+		await shutdownTestApi(api);
 	});
 
 	for (const runtime of ["live", "async"]) {

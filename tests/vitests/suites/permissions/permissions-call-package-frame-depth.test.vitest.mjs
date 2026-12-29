@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:20-08:00 (1795869140)
+ *	@Last modified time: 2026-12-29T13:52:10-08:00 (1798581130)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Inside a call, an access made from more than 1024 frames of a package's or a host file's code is
  * refused, whatever node the code calls through: a node the module read and kept does not settle whose access it is.
@@ -98,8 +99,7 @@ describe.each(MATRIX)(
 			}, 60000);
 
 			afterAll(async () => {
-				await api?.shutdown?.();
-				api = null;
+				api = await shutdownTestApi(api);
 			}, 60000);
 
 			it.each([...OWN_ROUTES, ...BAG_ROUTES].map((route) => ({ route, answer: expected(route, attribution, set) })))(

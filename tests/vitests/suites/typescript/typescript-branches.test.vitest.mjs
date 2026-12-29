@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:07-08:00 (1795869187)
+ *	@Last modified time: 2026-12-29T13:53:14-08:00 (1798581194)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage tests for formatDiagnostics — no-file diagnostic message path (line 230).
  *
@@ -113,10 +114,7 @@ describe("loader.mjs L114 — fork message handler: else-if (msg.type === 'error
 	let api = null;
 
 	afterEach(async () => {
-		if (api) {
-			await api.slothlet.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("fork sends error message when output path is a file (not a dir), triggering else-if at L114", async () => {

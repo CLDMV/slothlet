@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:13-08:00 (1795869073)
+ *	@Last modified time: 2026-12-29T13:50:25-08:00 (1798581025)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview api.remove() accepts an optional second module id: remove(apiPath, id) removes only that module's node.
  *
@@ -41,8 +42,7 @@ describe.each(CONFIGS)("remove(apiPath, id) scoped removal — $name", ({ config
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("removes only the named module's node at a shared parent path", async () => {

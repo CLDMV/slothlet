@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:15-08:00 (1795869195)
+ *	@Last modified time: 2026-12-29T13:53:24-08:00 (1798581204)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree, shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A namespace member named like a function property (`name`, `length`) is reachable (#571).
  *
@@ -48,8 +49,7 @@ describe.each(getMatrixConfigs())("wrapper-answered names as namespace members (
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -175,8 +175,7 @@ describe("readApiMember / loadApiMember (#571)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reads a member, and nothing for a name the node only answers itself", async () => {
@@ -214,8 +213,7 @@ describe.each(getMatrixConfigs())("names that cannot be api members are refused 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -566,8 +564,7 @@ describe("UnifiedWrapper.___resetLazy carries the fresh folder's member names (#
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("replaces the member names along with the materializer", async () => {
@@ -587,9 +584,8 @@ describe.each(getMatrixConfigs())("a reload that adds a `name` / `length` member
 	let scratchDir;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
-		if (scratchDir) rmSync(scratchDir, { recursive: true, force: true });
+		api = await shutdownTestApi(api);
+		if (scratchDir) rmTree(scratchDir);
 		scratchDir = null;
 	});
 
@@ -623,8 +619,7 @@ describe.each(getMatrixConfigs())("a callable folder's `name` / `length` / `prot
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(["tool", "multi"])("%s: reaches each member and keeps the folder callable, loaded first or not", async (folder) => {

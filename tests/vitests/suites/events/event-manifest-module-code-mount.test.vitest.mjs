@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T23:02:17-08:00 (1796022137)
+ *	@Last modified time: 2026-12-29T13:51:19-08:00 (1798581079)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A manifest's event rules when module code mounts the module.
  *
@@ -40,8 +41,7 @@ describe.each(getMatrixConfigs())("Events > manifest event rules mounted by modu
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("applies the manifest's event rule once the host lets the mounting module manage rules beyond its subtree", async () => {

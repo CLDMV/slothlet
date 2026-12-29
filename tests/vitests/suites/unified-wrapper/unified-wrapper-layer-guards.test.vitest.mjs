@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:14-08:00 (1795869194)
+ *	@Last modified time: 2026-12-29T13:53:22-08:00 (1798581202)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The wrapper's class chain is built once, by slothlet: every way to build, extend, register or read it
  * again afterwards is refused, and so is a second set of what the wrapper fills in other files as it loads.
@@ -64,7 +65,7 @@ describe("unified-wrapper layers > the chain is built once", () => {
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
+		await shutdownTestApi(api);
 	});
 
 	it("refuses a second build of every layer", async () => {

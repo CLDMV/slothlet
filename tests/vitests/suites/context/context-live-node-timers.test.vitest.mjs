@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:25-08:00 (1795869085)
+ *	@Last modified time: 2026-12-29T13:50:53-08:00 (1798581053)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A callback scheduled through the functions `node:timers` exports runs in the `context.run()` flow it was
  * scheduled in, on both runtimes, as one scheduled through the global functions does.
@@ -103,8 +104,7 @@ describe.each(["live", "async"])("%s runtime: callbacks scheduled through node:t
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(CASES)("module code: %s", async (kind) => {

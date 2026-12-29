@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:55-08:00 (1795869115)
+ *	@Last modified time: 2026-12-29T13:51:31-08:00 (1798581091)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Vitest tests for comprehensive hook system scenarios.
  * @module tests/vitests/processed/hooks/hooks-comprehensive.test.vitest
@@ -57,10 +58,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks Comprehensiv
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		slothlet = null;
 	});
 

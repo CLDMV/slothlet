@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:10-08:00 (1795869130)
+ *	@Last modified time: 2026-12-29T13:51:54-08:00 (1798581114)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Comprehensive tests for module ownership tracking and API removal
  * Tests Rule 13: Auto-cleanup before reload to prevent orphan functions
@@ -127,10 +128,7 @@ describe.each(getMatrixConfigs())("Basic API Removal > Config: '$name'", ({ conf
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should remove API by path", async () => {
@@ -224,10 +222,7 @@ describe.each(getMatrixConfigs())("Module Ownership > Config: '$name'", ({ confi
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should remove API by moduleID", async () => {
@@ -339,10 +334,7 @@ describe.each(getMatrixConfigs())("Shared-mount removal reverts to the co-owner 
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("reverts a taken-over leaf to the previous module when the overriding module is removed", async () => {

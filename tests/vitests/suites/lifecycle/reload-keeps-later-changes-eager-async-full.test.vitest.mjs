@@ -32,6 +32,7 @@ import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const FIXTURES = path.resolve(TEST_DIRS.API_TEST_SELF_WRITE_REACH, "..");
 const BASE = path.join(FIXTURES, "api_test_run_host_writes_before_tree", "api");
@@ -49,8 +50,7 @@ describe.each(configs.filter(({ mode, runtime, isolation }) => mode === "eager" 
 		let api;
 
 		afterEach(async () => {
-			await api?.slothlet?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

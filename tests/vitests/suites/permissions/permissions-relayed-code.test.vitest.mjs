@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:37-08:00 (1795869157)
+ *	@Last modified time: 2026-12-29T13:52:31-08:00 (1798581151)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Returning a closure lends nothing: a code value a call was handed runs under the call that handed it
  * in as well, whoever defined it. A module denied a target does not reach it by passing a closure an allowed module
@@ -80,7 +81,7 @@ describe.each(MATRIX)("Permissions > a closure relayed through an allowed leaf >
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
+		await shutdownTestApi(api);
 	});
 
 	it.each([

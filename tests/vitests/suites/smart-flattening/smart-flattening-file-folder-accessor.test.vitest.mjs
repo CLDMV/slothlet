@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:05-08:00 (1795869185)
+ *	@Last modified time: 2026-12-29T13:53:11-08:00 (1798581191)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Getters on a file and a same-named folder stay live through their collision, and the
  * collision's winner answers a getter both sides define (#585 review).
@@ -38,8 +39,7 @@ describe.each(getMatrixConfigs())("file and folder collision with getters > $nam
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each([

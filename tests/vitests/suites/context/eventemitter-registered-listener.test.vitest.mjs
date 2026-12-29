@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:28-08:00 (1795869088)
+ *	@Last modified time: 2026-12-29T13:50:57-08:00 (1798581057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `listeners()`, `listenerCount(event, listener)` and the `newListener` / `removeListener` events report
  * the function the code registered, as they do without slothlet.
@@ -77,8 +78,7 @@ describe.each([
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("outside every run", () => {

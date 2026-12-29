@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:51-08:00 (1795869171)
+ *	@Last modified time: 2026-12-29T13:52:48-08:00 (1798581168)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An api node of a module's own data object follows what the module does to the object, and closing the
  * node or giving it a prototype reaches the object (#757).
@@ -187,8 +188,7 @@ describe.each(matrix)("api node of a module's own object > $mode / $runtime / $n
 	};
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe("a change the module makes to its object is seen through the node", () => {
@@ -268,8 +268,7 @@ describe.each(guarded)(
 		};
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it.each(HOW)("refuses %s to a module with no right to write, and leaves the module's object as it was", async (how) => {

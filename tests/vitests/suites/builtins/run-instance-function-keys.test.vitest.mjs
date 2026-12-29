@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:32:03-08:00 (1796142723)
+ *	@Last modified time: 2026-12-29T13:50:44-08:00 (1798581044)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A function passed to a keyed collection's `set`, `has`, `get`, `delete`, `add` or `getOrInsert` is a
  * key or a value, on an instance a run constructs through its view of a class extending `Map`, `Set`, `WeakMap` or
@@ -65,8 +66,7 @@ describe.each(CONFIGS)("function keys and values on a constructed instance ($mod
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

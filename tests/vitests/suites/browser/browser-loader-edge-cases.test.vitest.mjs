@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:16-08:00 (1795869076)
+ *	@Last modified time: 2026-12-29T13:50:30-08:00 (1798581030)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Edge-case coverage for loader.mjs browser-mode methods.
  *
@@ -54,8 +55,7 @@ describe.each(getBrowserMatrixConfigs())("Browser loader > invalid directory > $
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("api.add to a non-existent manifest path throws FOLDER_UNREADABLE", async () => {
@@ -96,8 +96,7 @@ describe("Browser loader > #manifestNodeToStructure filtering", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("filters out files with non-allowed extensions (.json, .md)", async () => {
@@ -163,8 +162,7 @@ describe("Browser loader > hidden / apiDepth honored in manifest mode (#423)", (
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("consumer `hidden` glob excludes a manifest folder", async () => {
@@ -215,8 +213,7 @@ describe("Browser loader > #manifestNodeToStructure gating branches (#423)", () 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("consumer `hidden` glob excludes a top-level manifest file", async () => {
@@ -312,8 +309,7 @@ describe("Browser loader > nested directory recursion", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("uses dir.name as fallback when dir.path is missing", async () => {
@@ -379,8 +375,7 @@ describe("Browser loader > #findManifestNode nested recursion", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("locates and mounts a nested manifest sub-directory via api.add", async () => {
@@ -429,8 +424,7 @@ describe("Browser loader > #scanDirectoryBrowser configBase normalization", () =
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("api.add with a relative-name dir (not starting with configBase) exercises line 485 false arm", async () => {
@@ -451,8 +445,7 @@ describe("Browser loader > #manifestNodeToStructure missing-field fallbacks", ()
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("treats a nested manifest child with no `files` key as having zero files (line 541 || [] arm)", async () => {

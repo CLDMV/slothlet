@@ -31,6 +31,7 @@ import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const FIXTURES = path.resolve(TEST_DIRS.API_TEST_SELF_WRITE_REACH, "..");
 const EXTRA = path.join(FIXTURES, "api_test_run_write_copies_extra", "api");
@@ -52,8 +53,7 @@ describe.each(lazyConfigs)("a reload keeps what the tree changed back > $name", 
 	let seq = 0;
 
 	afterEach(async () => {
-		await api?.slothlet?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	afterAll(() => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:23-08:00 (1795869143)
+ *	@Last modified time: 2026-12-29T13:52:13-08:00 (1798581133)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview H4 — construct/apply enforcement parity. `new proxy(args)` must be gated
  * by the permission manager exactly like a function call. A denied caller's inter-module
@@ -30,8 +31,7 @@ describe.each(getMatrixConfigs())("Permissions > Construct Parity > $name", ({ c
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("denied caller's inter-module `new` throws PERMISSION_DENIED", async () => {

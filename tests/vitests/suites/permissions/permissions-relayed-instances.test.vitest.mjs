@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:38-08:00 (1795869158)
+ *	@Last modified time: 2026-12-29T13:52:32-08:00 (1798581152)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An instance a leaf asks for itself, inside a call another module handed a callback: its methods and
  * getters, run on that instance by the leaf's own code, are held to the leaf alone under "precise". Every other way of
@@ -70,7 +71,7 @@ describe.each(MATRIX)("Permissions > an instance inside a call handed a callback
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
+		await shutdownTestApi(api);
 	});
 
 	it.each([

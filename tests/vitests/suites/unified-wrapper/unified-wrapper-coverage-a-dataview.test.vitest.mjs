@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:11-08:00 (1795869191)
+ *	@Last modified time: 2026-12-29T13:53:19-08:00 (1798581199)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview How another module sees a module's data objects (a `Map`, a typed array, a `DataView`) through `self`
  * when it may not change them: the view answers the language's own questions about the object as the object does —
@@ -40,8 +41,7 @@ describe.each(CONFIGS)("data object views through self — $mode / $runtime", ({
 
 	afterEach(async () => {
 		delete globalThis[Symbol.for(PROBE)];
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

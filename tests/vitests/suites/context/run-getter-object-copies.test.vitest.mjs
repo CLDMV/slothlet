@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T19:01:14-08:00 (1796266874)
+ *	@Last modified time: 2026-12-29T13:51:01-08:00 (1798581061)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A plain object a member getter answers is the run's own under full isolation (#1143): a write the run
  * makes to it, through `api` or through a module's `self`, stays in the run, the run reads its own write, its identity
@@ -50,8 +51,7 @@ describe.each(MODES)("a getter's plain object in a full-isolation run (%s)", (mo
 	describe.each(RUNTIMES)("%s runtime, permissions off", (runtime) => {
 		let api;
 		afterEach(async () => {
-			await api?.slothlet?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("a write through api stays in the run, and the instance keeps its own value", async () => {
@@ -101,8 +101,7 @@ describe.each(MODES)("a getter's plain object in a full-isolation run (%s)", (mo
 	describe.each(RUNTIMES)("%s runtime, permissions on", (runtime) => {
 		let api;
 		afterEach(async () => {
-			await api?.slothlet?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("a write through api stays in the run, and the instance keeps its own value", async () => {
@@ -132,8 +131,7 @@ describe.each(MODES)("a getter's plain object under isolation partial (%s)", (mo
 	describe.each(RUNTIMES)("%s runtime", (runtime) => {
 		let api;
 		afterEach(async () => {
-			await api?.slothlet?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("a write through api reaches the instance, as before", async () => {

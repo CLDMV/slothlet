@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:44-08:00 (1795869104)
+ *	@Last modified time: 2026-12-29T13:51:18-08:00 (1798581078)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview What a listener returns is settled as the listener. A listener's result can carry the
  * subscriber's code (a `then` getter, a thenable's `then`, a `catch` method); that code runs as the
@@ -41,8 +42,7 @@ describe.each(getMatrixConfigs())("Events > a listener's result is settled as th
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	const compose = () => slothlet({ ...config, base: BASE, permissions: PERMISSIONS });

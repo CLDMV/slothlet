@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:38-08:00 (1795869158)
+ *	@Last modified time: 2026-12-29T13:52:33-08:00 (1798581153)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Every api file that requires a CommonJS helper is recorded as loading it, whichever required it first.
  *
@@ -86,7 +87,7 @@ describe.each(MATRIX)("Permissions > every api file requiring a CommonJS helper 
 			});
 
 			afterAll(async () => {
-				await api?.shutdown();
+				await shutdownTestApi(api);
 			});
 
 			it.each(["one", "two"])("the helper's own function %s hands out inside data", async (file) => {
@@ -128,7 +129,7 @@ describe.each(MATRIX)("Permissions > every api file requiring a helper from a pl
 			});
 
 			afterAll(async () => {
-				await api?.shutdown();
+				await shutdownTestApi(api);
 			});
 
 			it.each(PLAIN_LOADERS)("the helper's own function read inside the call of %s", async (file) => {
@@ -148,7 +149,7 @@ describe.each(MATRIX.filter((config) => config.attribution === "precise"))(
 		});
 
 		afterAll(async () => {
-			await api?.shutdown();
+			await shutdownTestApi(api);
 		});
 
 		it("every require of it, the host's included, gets the one module", async () => {

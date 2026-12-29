@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:11-08:00 (1795869191)
+ *	@Last modified time: 2026-12-29T13:53:19-08:00 (1798581199)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Objects stored in the runtime `context` inside a run read as plain JS has them, whoever stored them: an
  * object the host passed to the run, the same object a module stores again under another key, an object a module
@@ -78,8 +79,7 @@ describe.each(CONFIGS)("objects stored in the context — $mode / $runtime / per
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reads what the host and each module stored as plain JS has it", async () => {

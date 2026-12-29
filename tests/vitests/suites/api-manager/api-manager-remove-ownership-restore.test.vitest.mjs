@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:12-08:00 (1795869072)
+ *	@Last modified time: 2026-12-29T13:50:25-08:00 (1798581025)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for removeApiComponent ownership-restore, restoreApiPath,
  * and moduleID-based remove paths in api-manager.mjs.
@@ -60,8 +61,7 @@ describe.each(EAGER_MATRIX)("remove by moduleID — delete action — $name", ({
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 50));
 	});
 
@@ -111,8 +111,7 @@ describe.each(EAGER_MATRIX)("remove by apiPath — delete action — $name", ({ 
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 50));
 	});
 
@@ -150,8 +149,7 @@ describe.each(EAGER_MATRIX)("ownership restore — $name", ({ config }) => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 50));
 	});
 
@@ -213,8 +211,7 @@ describe("removeApiComponent — invalid argument guard", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("throws when pathOrModuleId is null", async () => {
@@ -240,8 +237,7 @@ describe.each(EAGER_MATRIX)("remove-then-reload preserves API integrity — $nam
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 50));
 	});
 

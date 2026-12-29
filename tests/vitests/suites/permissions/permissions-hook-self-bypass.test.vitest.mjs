@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:29-08:00 (1795869149)
+ *	@Last modified time: 2026-12-29T13:52:21-08:00 (1798581141)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Same-file self-bypass for hooks (#995). A module hooking an exact path whose leaf slothlet
  * recorded in the module's own source file is allowed, as a call to that leaf is, at registration and when
@@ -63,8 +64,7 @@ describe.each(CONFIGS)("Permissions > hook self-bypass (#995) > $name", ({ confi
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	const boot = (rules = []) => slothlet({ ...config, base: DIR, hook: true, permissions: { mode, policy: "deny", rules } });

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:00-08:00 (1795869120)
+ *	@Last modified time: 2026-12-29T13:51:36-08:00 (1798581096)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #824 — in lazy mode the host's `util.inspect` of a folder that has not loaded yet shows
  * `[Function: sub]`, the form a module's view of it shows, not `Proxy([Function: sub])`.
@@ -42,8 +43,7 @@ describe.each(["async", "live"])("host util.inspect of an unloaded lazy folder (
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("shows the node as a function, not as a Proxy", async () => {

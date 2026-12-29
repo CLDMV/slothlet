@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:11:35-08:00 (1796152295)
+ *	@Last modified time: 2026-12-29T13:50:36-08:00 (1798581036)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Classifiers on another module's data answer as on the value itself, and answer an unloaded lazy node
  * from its stand-in.
@@ -87,8 +88,7 @@ describe.each(lazyConfigs)("classifiers on an unloaded lazy node > $label", (con
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(LAZY_ROWS.map((row) => [row.id, row]))(

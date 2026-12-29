@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:26-08:00 (1795869086)
+ *	@Last modified time: 2026-12-29T13:50:54-08:00 (1798581054)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A `run()` / `scope()` opened while another one waits takes the instance's own context, not the waiting one's.
  *
@@ -81,7 +82,7 @@ describe.each(CONFIGS)("live runtime > the parent of a run() > %s", (_name, perm
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
+		await shutdownTestApi(api);
 	});
 
 	/**

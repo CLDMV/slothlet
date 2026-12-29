@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:56-08:00 (1795869176)
+ *	@Last modified time: 2026-12-29T13:52:54-08:00 (1798581174)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * Test for reference object with read-only property assignment
  * Tests the fix for TypeError when reference object contains read-only properties like 'name'
@@ -31,10 +32,7 @@ describe.each(getMatrixConfigs())("Reference Readonly Properties > Config: '$nam
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should handle reference with 'name' property without TypeError", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:10-08:00 (1795869130)
+ *	@Last modified time: 2026-12-29T13:51:54-08:00 (1798581114)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage tests for OwnershipManager uncovered branches (lines 309-311, 325, 351).
  *
@@ -67,10 +68,7 @@ describe("OwnershipManager getDiagnostics — conflictedPaths filter/map via api
 	});
 
 	afterEach(async () => {
-		if (api?.shutdown) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("conflicts is defined in the ownership diagnostics", () => {
@@ -123,10 +121,7 @@ describe("OwnershipManager.getPathOwnership — returns null for unknown path vi
 	});
 
 	afterEach(async () => {
-		if (api?.shutdown) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("api.slothlet.owner.get returns null for an apiPath that was never registered (line 325)", () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:27-08:00 (1795869147)
+ *	@Last modified time: 2026-12-29T13:52:18-08:00 (1798581138)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A function node's own data member answers the same by every route back to its function as by a direct
  * read: `node.prototype.constructor`, a descriptor of it, a read with another receiver, an instance's `constructor`.
@@ -115,8 +116,7 @@ describe.each(CONFIGS)(
 			}, 60000);
 
 			afterAll(async () => {
-				await api?.shutdown?.();
-				api = null;
+				api = await shutdownTestApi(api);
 			}, 60000);
 
 			describe.each(NODES)("$label", (node) => {

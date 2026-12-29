@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:03-08:00 (1795869183)
+ *	@Last modified time: 2026-12-29T13:53:09-08:00 (1798581189)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A folder below the api root holding one file named like it, whose default export is a primitive,
  * loads and reads as that value: `zz/num/num.mjs` with `export default 42` gives `api.zz.num === 42`.
@@ -83,8 +84,7 @@ describe.each(configs)(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

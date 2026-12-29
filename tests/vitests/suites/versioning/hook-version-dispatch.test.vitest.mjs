@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:15-08:00 (1795869195)
+ *	@Last modified time: 2026-12-29T13:53:24-08:00 (1798581204)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Hook registration participates in api path versioning (#250).
  *
@@ -78,8 +79,7 @@ describe("Versioning > hook registration dispatch (#250)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("pins the gap: a literal logical pattern matches no versioned mount", async () => {

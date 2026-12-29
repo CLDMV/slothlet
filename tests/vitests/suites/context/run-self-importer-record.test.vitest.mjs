@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:30-08:00 (1795869090)
+ *	@Last modified time: 2026-12-29T13:51:02-08:00 (1798581062)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The view `run.self()` / `scope({ self: true })` hands a module's code is the `self` binding its own
  * file imported, as slothlet recorded it when the file was loaded, whatever another module's code does with the object
@@ -125,8 +126,7 @@ describe.each([
 	let id;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each([

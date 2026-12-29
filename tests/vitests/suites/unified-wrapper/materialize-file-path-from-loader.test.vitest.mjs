@@ -13,6 +13,7 @@
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A node's file path comes from the loader, never from what its module exports: a default-exported value
  * that carries a `____filePath` member doesn't change which file the node belongs to.
@@ -64,8 +65,7 @@ describe.each(["eager", "lazy"])("a module's export doesn't set its node's file 
 	});
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		await rm(root, { recursive: true, force: true });
 	});
 

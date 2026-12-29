@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:47-08:00 (1795869167)
+ *	@Last modified time: 2026-12-29T13:52:44-08:00 (1798581164)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview On a host with no AsyncLocalStorage (a browser), what a module kept uses nothing once its instance has
  * shut down, and a reload after the shutdown that fails leaves it so.
@@ -86,7 +87,7 @@ describe.each(COMBOS)(
 			if (gate) gate.stop = true;
 			await api?.slothlet.shutdown().catch(() => {});
 			api = undefined;
-			rmSync(copy, { recursive: true, force: true });
+			rmTree(copy);
 			await new Promise((resolve) => {
 				setTimeout(resolve, 5);
 			});

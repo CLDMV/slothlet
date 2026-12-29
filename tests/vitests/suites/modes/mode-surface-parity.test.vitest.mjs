@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:08-08:00 (1795869128)
+ *	@Last modified time: 2026-12-29T13:51:52-08:00 (1798581112)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree, shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Eager and lazy expose the same composed surface — load timing is the only difference.
  *
@@ -27,7 +28,7 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import slothlet from "@cldmv/slothlet";
 
@@ -72,9 +73,8 @@ describe("Modes > surface parity on a file+directory collision", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
-		rmSync(SCRATCH_ROOT, { recursive: true, force: true });
+		api = await shutdownTestApi(api);
+		rmTree(SCRATCH_ROOT);
 	});
 
 	it("eager composes every colliding member onto the callable", async () => {

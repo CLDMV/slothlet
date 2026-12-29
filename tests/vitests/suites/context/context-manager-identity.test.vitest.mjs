@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:26-08:00 (1795869086)
+ *	@Last modified time: 2026-12-29T13:50:55-08:00 (1798581055)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The runtime is told apart by what a context manager says it is, not by its class name: a minified bundle
  * without `keepNames` renames the classes, and a check on the name then matches neither runtime (#991).
@@ -40,8 +41,7 @@ describe.each([
 	afterEach(async () => {
 		if (ctor) Object.defineProperty(ctor, "name", { value: originalName, configurable: true });
 		ctor = null;
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("scope() and run() still work when the manager's class name is minified", async () => {

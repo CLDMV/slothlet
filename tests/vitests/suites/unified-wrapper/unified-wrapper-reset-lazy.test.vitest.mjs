@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:14-08:00 (1795869194)
+ *	@Last modified time: 2026-12-29T13:53:23-08:00 (1798581203)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests covering ___resetLazy() and related materialization paths
  * in unified-wrapper.mjs that are only triggered in lazy mode reload scenarios.
@@ -100,10 +101,7 @@ describe("unified-wrapper: ___resetLazy via lazy mode reload (lines 595-640)", (
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 50));
 	});
 
@@ -194,10 +192,7 @@ describe("unified-wrapper: ___invalidate via api.remove (lines 760-773)", () => 
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 50));
 	});
 
@@ -245,10 +240,7 @@ describe("unified-wrapper: concurrent materialization deduplication (lines 661-6
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 50));
 	});
 
@@ -292,10 +284,7 @@ describe("unified-wrapper: _extractFullImpl metadata paths (lines 457-468)", () 
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 50));
 	});
 

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:08-08:00 (1795869188)
+ *	@Last modified time: 2026-12-29T13:53:15-08:00 (1798581195)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview TypeScript Fast Mode Tests
  * Tests TypeScript file loading and transformation with esbuild
@@ -24,9 +25,7 @@ describe("TypeScript Fast Mode", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) {
-			await api.slothlet.shutdown();
-		}
+		await shutdownTestApi(api);
 	});
 
 	describe("Configuration", () => {

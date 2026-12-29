@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:31-08:00 (1795869151)
+ *	@Last modified time: 2026-12-29T13:52:24-08:00 (1798581144)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A write reaching a node a lazy module has not loaded yet is held to the ownership rule (#625).
  *
@@ -47,8 +48,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 
 		afterEach(async () => {
 			delete globalThis[Symbol.for(PROBE)];
-			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it.each([

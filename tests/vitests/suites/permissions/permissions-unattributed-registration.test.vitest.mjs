@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T00:00:00-08:00 (1796544000)
+ *	@Last modified time: 2026-12-29T13:52:39-08:00 (1798581159)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview What an api call and a registration made on an unattributable resume answer (#633).
  *
@@ -107,8 +108,7 @@ describe.each(PLATFORMS)(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 			hookOutcomes.length = 0;
 		});
 

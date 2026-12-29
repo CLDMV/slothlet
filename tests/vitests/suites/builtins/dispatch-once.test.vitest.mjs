@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-07T04:26:10-08:00 (1796646370)
+ *	@Last modified time: 2026-12-29T13:50:40-08:00 (1798581040)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A brand call on another module's node runs each underlying operation once, and the caller sees the
  * first error.
@@ -101,8 +102,7 @@ describe.each(matrix)("brand calls run each operation once > $mode / $runtime / 
 	});
 
 	afterAll(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	beforeEach(async () => {

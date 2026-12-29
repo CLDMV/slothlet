@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:17-08:00 (1795869137)
+ *	@Last modified time: 2026-12-29T13:52:06-08:00 (1798581126)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,16 +16,14 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { PermissionManager } from "#handlers/permission-manager";
 import { SlothletError } from "@cldmv/slothlet/errors";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 describe("PermissionManager > condition runtimeContext fallback", () => {
 	/** @type {PermissionManager|null} */
 	let manager = null;
 
 	afterEach(async () => {
-		if (manager) {
-			await manager.shutdown();
-			manager = null;
-		}
+		manager = await shutdownTestApi(manager);
 	});
 
 	it("evaluates conditional rule with both null and object runtime contexts", () => {
@@ -194,10 +192,7 @@ describe("PermissionManager > enforceHookAccess host caller", () => {
 	let manager = null;
 
 	afterEach(async () => {
-		if (manager) {
-			await manager.shutdown();
-			manager = null;
-		}
+		manager = await shutdownTestApi(manager);
 	});
 
 	it("allows a host caller (null owner) and emits no audit event", () => {

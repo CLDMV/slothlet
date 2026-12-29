@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:12-08:00 (1795869192)
+ *	@Last modified time: 2026-12-29T13:53:21-08:00 (1798581201)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Hooks a module registers through `self.slothlet.hook` work on the call's values as the hook docs say:
  * an `around` hook forwarding new arguments, changing the arguments in place before `next()`, awaiting an async
@@ -102,8 +103,7 @@ describe.each(CONFIGS)("hooks a module registers — $mode / $runtime / permissi
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

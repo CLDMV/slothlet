@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:09-08:00 (1795869189)
+ *	@Last modified time: 2026-12-29T13:53:17-08:00 (1798581197)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * A callable folder's `name` and `length` subfolders are members once the folder has loaded, in lazy mode
  * as in eager (#1018). Lazy mode took the node's own answer (`"tool"`, `0`) for a first-loaded primitive
@@ -67,8 +68,7 @@ describe.each(CONFIGS)("a callable folder's `name` and `length` members once it 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each([

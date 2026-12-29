@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T07:18:26-08:00 (1796051906)
+ *	@Last modified time: 2026-12-29T13:52:51-08:00 (1798581171)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A named function exported beside a built-in data default is an api node, as beside a plain object (#980).
  * @description
@@ -33,8 +34,7 @@ const matrix = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtim
 
 let api;
 afterEach(async () => {
-	await api?.shutdown?.();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 describe.each(matrix)("named functions beside a data default ($mode, $runtime)", ({ mode, runtime }) => {

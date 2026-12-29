@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:12-08:00 (1795869192)
+ *	@Last modified time: 2026-12-29T13:53:21-08:00 (1798581201)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `slothlet.node(target)` for the targets it is not an api node for, and for the ones it reaches by path:
  * an empty path, a path with an empty or non-string segment, a path that runs out of objects, a path that reaches plain
@@ -30,8 +31,7 @@ describe.each(getMatrixConfigs())("slothlet.node targets by path > $name", ({ co
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

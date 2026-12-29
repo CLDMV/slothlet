@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:00:00-08:00 (1796112000)
+ *	@Last modified time: 2026-12-29T13:51:56-08:00 (1798581116)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The `structuredClone`, `Function.prototype.toString` and `Promise.prototype.then` slothlet installs
  * carry nothing a module's file can read the language's function from, and slothlet takes nothing a replacement carries
@@ -72,8 +73,7 @@ describe.each(
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("gives the file nothing callable under any of the symbols, and slothlet still tells its own wrappers", async () => {

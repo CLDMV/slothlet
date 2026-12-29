@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:40-08:00 (1795869160)
+ *	@Last modified time: 2026-12-29T13:52:34-08:00 (1798581154)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A rule target in slothlet's own space (`slothlet.*`, `capability:*`) must name something that exists:
  * a pattern that matches no member of the fixed control tree, or a capability that is not built in, is refused with
@@ -61,8 +62,7 @@ describe("the fixed tree matches a live instance", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("every member a full instance has is listed, and nothing else", async () => {
@@ -90,8 +90,7 @@ describe.each(getMatrixConfigs())("Permissions > rule targets in slothlet's own 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("rules.add refuses a slothlet target that names nothing, and a capability that is not built in", async () => {

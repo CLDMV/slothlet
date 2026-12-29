@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:14-08:00 (1795869134)
+ *	@Last modified time: 2026-12-29T13:52:02-08:00 (1798581122)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Module code that enters the scope of a flow's own promise or tick job by itself keeps its own context.
  *
@@ -370,7 +371,7 @@ describe("Permissions > the install-time probe of promise jobs", () => {
 	});
 
 	afterAll(async () => {
-		await api?.slothlet.shutdown();
+		await shutdownTestApi(api);
 	});
 
 	it("answers whether Node leaves the second async hook out of a promise's job, as a hook of the test's own finds", async () => {

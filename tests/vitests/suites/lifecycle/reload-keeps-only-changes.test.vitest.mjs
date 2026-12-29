@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:05:55-08:00 (1796198755)
+ *	@Last modified time: 2026-12-29T13:51:43-08:00 (1798581103)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A reload keeps only a real change of a member's value or presence (#1132).
  *
@@ -75,8 +76,7 @@ describe.each(configs)("a reload keeps only real member changes > $name", ({ mod
 	});
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each(closings)("a $name before the reload", (closing) => {

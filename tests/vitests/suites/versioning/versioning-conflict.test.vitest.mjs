@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:16-08:00 (1795869196)
+ *	@Last modified time: 2026-12-29T13:53:25-08:00 (1798581205)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Version conflict — registering the same version tag twice
  * should throw VERSION_REGISTER_DUPLICATE. Also covers the empty-root guard
@@ -33,8 +34,7 @@ describe.each(getMatrixConfigs())("Versioning > Conflict > $name", ({ config }) 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("throws VERSION_REGISTER_DUPLICATE when registering same version twice", async () => {

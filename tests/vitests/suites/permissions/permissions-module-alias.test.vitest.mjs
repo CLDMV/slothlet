@@ -33,6 +33,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS, withSuppressedSlothletErrorOutput, apiPart } from "../../setup/vitest-helper.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const FIXTURE = TEST_DIRS.API_TEST_SELF_WRITE_REACH;
 const GUEST = apiPart(FIXTURE, "guest");
@@ -59,8 +60,7 @@ describe.each(CONFIGS)("aliases a module stores (#625) — $mode / $runtime", ({
 		const WRITE = refused ? "LOOSE_SET_NOT_OWNED" : "done";
 
 		afterEach(async () => {
-			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

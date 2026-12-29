@@ -32,6 +32,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { asyncContextManager, jobHookCount } from "#handlers/context-async";
 import { liveContextManager } from "#handlers/context-live";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "reload-failed-context");
 const FAIL = Symbol.for("slothlet.test.reload-failed-context.fail");
@@ -103,8 +104,7 @@ describe.each([
 	}
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("three reloads failing while loading, then a good one: one store again, and none after shutdown", async () => {

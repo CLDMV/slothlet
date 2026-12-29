@@ -33,6 +33,7 @@ import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 /**
  * Every instance id the process-wide context managers hold a store for: `diag.inspect()` describes one instance only
@@ -717,8 +718,7 @@ describe("api.slothlet.restart() (#504) > a held array reference", () => {
 	});
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		delete globalThis.__slothletRestartSparseItems;
 		await rm(root, { recursive: true, force: true });
 	});
@@ -758,8 +758,7 @@ describe.each(getMatrixConfigs({}))("api.slothlet.restart() (#504) > a held refe
 	});
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		await rm(root, { recursive: true, force: true });
 	});
 

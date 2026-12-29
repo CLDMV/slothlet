@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:48-08:00 (1795869168)
+ *	@Last modified time: 2026-12-29T13:52:44-08:00 (1798581164)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview What a module reads of another module through `self` shows and runs as the plain values do.
  *
@@ -69,8 +70,7 @@ describe.each(MATRIX)("another module's values shown through self > $mode / $nam
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("shows and runs them as the plain module's values", async () => {

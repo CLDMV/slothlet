@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:44-08:00 (1795869104)
+ *	@Last modified time: 2026-12-29T13:51:19-08:00 (1798581079)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The event pool follows the permission mode. Event levels are part of the permission system
  * (`permissions.events`, #407): while it is not on, no event rule is evaluated and every subscription is delivered at
@@ -95,8 +96,7 @@ describe.each(getMatrixConfigs())("Events > the event pool follows the permissio
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each(NOT_ON)("not on: $label", ({ permissions }) => {

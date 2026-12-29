@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:36-08:00 (1795869096)
+ *	@Last modified time: 2026-12-29T13:51:10-08:00 (1798581070)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for path-based reload with multiple contributing caches (Step 6).
  *
@@ -73,10 +74,7 @@ for (const { config, name } of configs) {
 			});
 
 			afterEach(async () => {
-				if (api) {
-					await api.shutdown();
-					api = null;
-				}
+				api = await shutdownTestApi(api);
 			});
 
 			it("should rebuild both caches when two modules share the same endpoint", async () => {
@@ -171,10 +169,7 @@ for (const { config, name } of configs) {
 			});
 
 			afterEach(async () => {
-				if (api) {
-					await api.shutdown();
-					api = null;
-				}
+				api = await shutdownTestApi(api);
 			});
 
 			it("should rebuild caches in add-history order", async () => {
@@ -236,10 +231,7 @@ for (const { config, name } of configs) {
 			});
 
 			afterEach(async () => {
-				if (api) {
-					await api.shutdown();
-					api = null;
-				}
+				api = await shutdownTestApi(api);
 			});
 
 			it("should rebuild all child caches when reloading parent path", async () => {
@@ -321,10 +313,7 @@ for (const { config, name } of configs) {
 			});
 
 			afterEach(async () => {
-				if (api) {
-					await api.shutdown();
-					api = null;
-				}
+				api = await shutdownTestApi(api);
 			});
 
 			it("should still work correctly with single module at endpoint", async () => {
@@ -419,10 +408,7 @@ for (const { config, name } of configs) {
 			});
 
 			afterEach(async () => {
-				if (api) {
-					await api.shutdown();
-					api = null;
-				}
+				api = await shutdownTestApi(api);
 			});
 
 			it("should merge keys from second module after reload", async () => {
@@ -510,10 +496,7 @@ for (const { config, name } of configs) {
 			});
 
 			afterEach(async () => {
-				if (api) {
-					await api.shutdown();
-					api = null;
-				}
+				api = await shutdownTestApi(api);
 			});
 
 			it("should maintain both moduleIDs in diagnostics after reload", async () => {
@@ -565,10 +548,7 @@ for (const { config, name } of configs) {
 			});
 
 			afterEach(async () => {
-				if (api) {
-					await api.shutdown();
-					api = null;
-				}
+				api = await shutdownTestApi(api);
 			});
 
 			it("should preserve custom properties through multi-cache path reload", async () => {

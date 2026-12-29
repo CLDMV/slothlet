@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:36-08:00 (1795869156)
+ *	@Last modified time: 2026-12-29T13:52:29-08:00 (1798581149)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A call through `self` down a chain of lazy nodes that have not loaded yet is checked against the member
  * the chain reaches, once it has loaded.
@@ -38,8 +39,7 @@ describe.each(["async", "live"])("Permissions > owner grant through an unloaded 
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	const build = async (permissions, { other = false } = {}) => {

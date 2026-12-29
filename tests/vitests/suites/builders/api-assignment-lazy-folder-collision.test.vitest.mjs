@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:17-08:00 (1795869077)
+ *	@Last modified time: 2026-12-29T13:50:32-08:00 (1798581032)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Unit tests for api-assignment.mjs: lazy+lazy wrapper collision branches.
  *
@@ -86,8 +87,7 @@ describe("api-assignment: both wrappers lazy+unmaterialized — collision lines 
 	let _api;
 
 	afterEach(async () => {
-		if (_api?.shutdown) await _api.shutdown();
-		_api = null;
+		_api = await shutdownTestApi(_api);
 	});
 
 	it("replace mode overwrites existing wrapper state.collisionMode from default 'merge' to 'replace' (line 219)", async () => {
@@ -213,8 +213,7 @@ describe("api-assignment: existing eager, value lazy — merge branch (lines 318
 	let _api;
 
 	afterEach(async () => {
-		if (_api?.shutdown) await _api.shutdown();
-		_api = null;
+		_api = await shutdownTestApi(_api);
 	});
 
 	it("value lazy wrapper gets collisionMode overwritten from 'merge' to 'replace' in replace mode (lines 340-348)", async () => {
@@ -309,8 +308,7 @@ describe("api-assignment: existing lazy, value eager — Case 1 merge (lines 318
 	let _api;
 
 	afterEach(async () => {
-		if (_api?.shutdown) await _api.shutdown();
-		_api = null;
+		_api = await shutdownTestApi(_api);
 	});
 
 	it("keeps the existing lazy wrapper and copies value's child keys into it (line 330)", async () => {
@@ -407,8 +405,7 @@ describe("api-assignment: both materialized wrappers in merge mode — adoptImpl
 	let _api;
 
 	afterEach(async () => {
-		if (_api?.shutdown) await _api.shutdown();
-		_api = null;
+		_api = await shutdownTestApi(_api);
 	});
 
 	it("calls ___adoptImplChildren when impl is set but childCount is zero (line 451)", async () => {
@@ -465,8 +462,7 @@ describe("api-assignment: existing=wrapper, value=plain — merge branch (lines 
 	let _api;
 
 	afterEach(async () => {
-		if (_api?.shutdown) await _api.shutdown();
-		_api = null;
+		_api = await shutdownTestApi(_api);
 	});
 
 	it("merges plain-object value into existing wrapper's impl (lines 531-535)", async () => {
@@ -531,8 +527,7 @@ describe("api-assignment: nested sub-wrapper recursive merge (lines 497-506)", (
 	let _api;
 
 	afterEach(async () => {
-		if (_api?.shutdown) await _api.shutdown();
-		_api = null;
+		_api = await shutdownTestApi(_api);
 	});
 
 	it("recursively merges nested sub-wrapper children when both have the same key as a wrapper (lines 497-506)", async () => {
@@ -599,8 +594,7 @@ describe("api-assignment: failing materializeFunc warning in Case 2 merge (line 
 	let _api;
 
 	afterEach(async () => {
-		if (_api?.shutdown) await _api.shutdown();
-		_api = null;
+		_api = await shutdownTestApi(_api);
 	});
 
 	it("SlothletWarning is raised when value lazy wrapper materializeFunc rejects (line 416)", async () => {
@@ -656,8 +650,7 @@ describe("api-assignment: lazy folder first, file second — getters through the
 	let _api;
 
 	afterEach(async () => {
-		if (_api?.shutdown) await _api.shutdown();
-		_api = null;
+		_api = await shutdownTestApi(_api);
 	});
 
 	/**

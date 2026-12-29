@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T13:01:43-08:00 (1796072503)
+ *	@Last modified time: 2026-12-29T13:52:14-08:00 (1798581134)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree, shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A member a module created at runtime, kept by a full reload, when the module that created it is gone
  * (#707, #888).
@@ -46,9 +47,8 @@ describe.each(CONFIGS)("a created member kept by a full reload, its creator gone
 	});
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
-		if (root) rmSync(root, { recursive: true, force: true });
+		api = await shutdownTestApi(api);
+		if (root) rmTree(root);
 		root = null;
 	});
 

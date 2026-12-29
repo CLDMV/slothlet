@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:17-08:00 (1795869137)
+ *	@Last modified time: 2026-12-29T13:52:05-08:00 (1798581125)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Module-private `_`/`__` exports (#260).
  *
@@ -43,8 +44,7 @@ describe.each(["eager", "lazy"])("Permissions > module-private exports (#260) > 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("allows the same module's files to reach privates through self", async () => {
@@ -227,8 +227,7 @@ describe("Permissions > reserved-name refusal is platform-symmetric (#260)", () 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("refuses a reserved-name file in a browser manifest too", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T00:46:14-08:00 (1796546774)
+ *	@Last modified time: 2026-12-29T13:50:51-08:00 (1798581051)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A class instance one module makes and hands to the class's own file comes back the same object (#1121).
  *
@@ -78,8 +79,7 @@ describe.each(getMatrixConfigs())("Context > class instance round-trip identity 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("an instance handed to the class's own file and returned as is comes back the same object", async () => {
@@ -109,8 +109,7 @@ describe.each(getMatrixConfigs())(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("an instance handed to the class's own file and returned as is comes back the same object under a grant", async () => {

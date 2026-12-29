@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:11:43-08:00 (1796152303)
+ *	@Last modified time: 2026-12-29T13:50:44-08:00 (1798581044)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A typed-array member that calls back (`forEach`, `reduce`, `map`), called by another module on the
  * owner's typed array read through `self`, hands its callback the array as the caller holds it, through the member path
@@ -86,8 +87,7 @@ describe.each(CONFIGS)("typed-array callbacks through self ($mode, $runtime, $la
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

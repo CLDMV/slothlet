@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:38-08:00 (1795869158)
+ *	@Last modified time: 2026-12-29T13:52:33-08:00 (1798581153)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A call that picks up again after an `await` and runs another module's function directly is checked
  * the same way in both runtimes and under both values of `permissions.attribution`: the function runs as its definer,
@@ -73,8 +74,7 @@ describe.each(matrix)(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		describe.each(RULE_SETS)("$label", ({ rules, expected, own }) => {

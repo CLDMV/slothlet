@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T09:14:49-08:00 (1796145289)
+ *	@Last modified time: 2026-12-29T13:50:44-08:00 (1798581044)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `getOrInsert` and `getOrInsertComputed` on another module's `Map` or `WeakMap`, and on the framework
  * namespace's, are writes: refused exactly where `set` is refused, with the same error, through the member path
@@ -117,8 +118,7 @@ describe.skipIf(!UPSERT)("upsert members are writes", () => {
 		});
 
 		afterAll(async () => {
-			await api?.slothlet?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("the host on the node: as on the plain values", async () => {

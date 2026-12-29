@@ -42,6 +42,7 @@ import { types } from "node:util";
 import { spawnSync } from "node:child_process";
 import slothlet from "@cldmv/slothlet";
 import { settle } from "../../setup/settle.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = path.resolve(HERE, "../../../../api_tests/api_test_definer_rule");
@@ -60,8 +61,7 @@ for (const mode of ["eager", "lazy"]) for (const runtime of ["async", "live"]) M
 
 let api = null;
 afterEach(async () => {
-	await api?.shutdown();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 /**

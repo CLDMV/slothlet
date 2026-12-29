@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:06-08:00 (1795869186)
+ *	@Last modified time: 2026-12-29T13:53:12-08:00 (1798581192)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A primitive default beside named exports keeps both, wherever the module sits.
  *
@@ -45,8 +46,7 @@ describe.each(getMatrixConfigs({}))("primitive defaults beside named exports > C
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a plain file keeps the primitive under default and its named export", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:13-08:00 (1795869073)
+ *	@Last modified time: 2026-12-29T13:50:26-08:00 (1798581026)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A synthetic (in-memory) add survives a full-instance reload().
  *
@@ -44,8 +45,7 @@ describe.each(CONFIGS)("synthetic add survives reload() — $name", ({ config })
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("keeps every add and remove across repeated reloads, not just the first", async () => {

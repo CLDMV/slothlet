@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:17-08:00 (1795869197)
+ *	@Last modified time: 2026-12-29T13:53:27-08:00 (1798581207)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Versioning routing — verify callers with version metadata route correctly.
  *
@@ -32,8 +33,7 @@ describe.each(getMatrixConfigs())("Versioning > Routing > $name", ({ config }) =
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("routes caller with v2 version metadata to v2 impl", async () => {

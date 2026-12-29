@@ -41,6 +41,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 // ─── line 2592: impl is function, no contextManager ─────────────────────────
 // api.math.add has impl = function; with contextManager=null the apply trap
@@ -54,10 +55,7 @@ describe("UnifiedWrapper > applyTrap > impl=fn, no contextManager (line 2592)", 
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("__type is 'function' confirming impl is a function (not just proxy target)", () => {
@@ -120,10 +118,7 @@ describe("UnifiedWrapper > applyTrap > impl={default:fn}, no contextManager (lin
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("__type reports 'function' when impl.default is a function", () => {
@@ -183,10 +178,7 @@ describe("UnifiedWrapper > applyTrap > impl=invalid, no contextManager (line 260
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("node().type stays 'function' for a callable node whose impl is swapped for a plain object", () => {
@@ -263,10 +255,7 @@ describe("UnifiedWrapper > applyTrap > permission runtimeContext fallback (line 
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("passes null runtimeContext to permissionManager when ctx.context is null", () => {
@@ -317,10 +306,7 @@ describe("UnifiedWrapper > hasTrap > prop in impl (line ~2763)", () => {
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("'add' in api.math returns true (prop in wrapper children)", async () => {
@@ -362,10 +348,7 @@ describe("UnifiedWrapper > hasTrap > prop in impl (not in children, line ~2763)"
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("Symbol.toStringTag 'in' check fires impl fallback path", async () => {
@@ -396,10 +379,7 @@ describe("UnifiedWrapper > ownKeysTrap > impl keys (lines ~2858-2869)", () => {
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("Object.keys(api.math) includes math function names", async () => {

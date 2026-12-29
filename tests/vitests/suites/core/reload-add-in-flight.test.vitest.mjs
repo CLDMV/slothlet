@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:37-08:00 (1795869097)
+ *	@Last modified time: 2026-12-29T13:51:11-08:00 (1798581071)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An `api.add()` that is still loading when a full `reload()` finishes stays mounted across later
  * reloads, as an add that resolved before or while the reload built does (docs/RELOAD.md).
@@ -65,8 +66,7 @@ describe.each(configs)("an add still loading when a full reload finishes > $runt
 
 	afterEach(async () => {
 		delete globalThis[GATE];
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("stays mounted across the reloads after it", async () => {

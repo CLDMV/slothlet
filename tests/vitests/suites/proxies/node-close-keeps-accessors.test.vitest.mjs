@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:54-08:00 (1795869174)
+ *	@Last modified time: 2026-12-29T13:52:52-08:00 (1798581172)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Closing an api node keeps its accessors, as closing an object does (#970).
  *
@@ -122,8 +123,7 @@ function closedAccessors(value, close) {
 describe("closing a node keeps its accessors (#970)", () => {
 	let api;
 	afterEach(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	for (const options of matrix) {

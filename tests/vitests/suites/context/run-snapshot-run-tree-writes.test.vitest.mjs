@@ -35,6 +35,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { gate } from "../../setup/gate.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-snapshot-run-tree-writes");
 const BASE = path.join(ROOT, "api");
@@ -42,6 +43,7 @@ const EXTRA = path.join(ROOT, "extra");
 
 const PROBE_SOURCE = `
 import { self } from "@cldmv/slothlet/runtime";
+
 export function read() {
 	return {
 		top: self.top?.a,
@@ -132,8 +134,7 @@ describe.each(CONFIGS)(
 		let api;
 
 		afterEach(async () => {
-			await api?.slothlet.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

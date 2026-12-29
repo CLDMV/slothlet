@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:10-08:00 (1795869190)
+ *	@Last modified time: 2026-12-29T13:53:17-08:00 (1798581197)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A function member that is the node's own function, or an ancestor's, is that node, as in plain JS.
  *
@@ -90,8 +91,7 @@ describe.each(["eager", "lazy"])("a function member that refers to its own node 
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(["fnsolo", "fnprop"])("%s: `me` is the node itself, read after the node has loaded", async (name) => {

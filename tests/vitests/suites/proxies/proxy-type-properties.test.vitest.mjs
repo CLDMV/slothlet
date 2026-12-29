@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:56-08:00 (1795869176)
+ *	@Last modified time: 2026-12-29T13:52:53-08:00 (1798581173)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage tests for proxy meta-property access in unified-wrapper.
  *
@@ -45,10 +46,7 @@ describe.each(getMatrixConfigs())("Proxy primitive defaults at the root > Config
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should read a numeric default export at the root as its value", async () => {
@@ -83,10 +81,7 @@ describe.each(getMatrixConfigs())("Proxy Symbol.toStringTag > Config: '$name'", 
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should return 'Function' for a function default export", async () => {
@@ -115,10 +110,7 @@ describe.each(getMatrixConfigs())("Proxy .name property > Config: '$name'", ({ c
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should return the API path segment as .name for a function wrapper", async () => {
@@ -146,10 +138,7 @@ describe.each(getMatrixConfigs())("Proxy .length property > Config: '$name'", ({
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should return actual function arity for a function default export", async () => {
@@ -178,10 +167,7 @@ describe.each(getMatrixConfigs())("Proxy set trap blocked keys > Config: '$name'
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("the node() report is frozen: a write to it throws and changes nothing", async () => {
@@ -224,10 +210,7 @@ describe.each(getMatrixConfigs())("Proxy delete trap blocked keys > Config: '$na
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("a delete on the node() report throws and the next report is unchanged", async () => {
@@ -260,10 +243,7 @@ describe("Proxy hasTrap — impl function property check (unified-wrapper.mjs li
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.slothlet.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("'length' in a function-impl wrapper reaches line 2751 and returns true", () => {
@@ -290,10 +270,7 @@ describe("Proxy getOwnPropertyDescriptorTrap — lazy materialize trigger (unifi
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.slothlet.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("Object.getOwnPropertyDescriptor on a lazy wrapper triggers ___materialize (line 2772)", async () => {
@@ -324,10 +301,7 @@ describe("Proxy deletePropertyTrap — impl object branch (unified-wrapper.mjs l
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.slothlet.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("deleting a prototype-chain prop from a namespace wrapper reaches line 3017 harmlessly", () => {
