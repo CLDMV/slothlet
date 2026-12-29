@@ -154,7 +154,7 @@ describe("the issues' examples", () => {
 		const file = path.join(root, "ns", "m.mjs");
 		writeFileSync(file, "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n");
 		writeFileSync(path.join(root, "ns", "other.mjs"), "export const o = 1;\n");
-		api = await slothlet({ base: root, mode: "eager", silent: true });
+		api = await slothlet({ base: root, mode: "eager", silent: true, api: { mutations: { freeze: true } } });
 		delete api.ns.m.c;
 		Object.defineProperty(api.ns.m, "nc", { value: 1, enumerable: true, configurable: false });
 		writeFileSync(file, "export const a = 10;\nexport const b = 20;\nexport const c = 30;\n");
