@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T06:36:43-08:00 (1796135803)
+ *	@Last modified time: 2026-12-25T23:56:26-08:00 (1798271786)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -663,6 +663,8 @@ function runtime_reveal(root) {
 			// Read as the clone algorithm reads a member, an accessor included.
 			copy[key] = walk(subject[key]);
 		}
+		// An index the array holds nothing at past its last element still counts.
+		if (isArray(subject)) copy.length = subject.length;
 		return copy;
 	};
 	const value = walk(root);

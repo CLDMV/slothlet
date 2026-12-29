@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T05:52:47-08:00 (1798465967)
+ *	@Last modified time: 2026-12-28T14:26:22-08:00 (1798496782)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -457,6 +457,66 @@ function runtime_endsInOneOf(pattern, names) {
 }
 
 /**
+ * The matchers of one write-pattern segment, kept per segment: {@link runtime_patternReachesAbove} walks a pattern's
+ * own segments against the target's, so it asks per segment — the folded whole-pattern matchers
+ * {@link FOLDED_MATCHERS} keeps answer a whole pattern at once and do not split that way.
+ * @type {Map<string, function(string): boolean>}
+ * @private
+ */
+const SEGMENT_MATCHERS = new Map();
+
+/**
+ * Whether one segment of a write pattern matches a path segment.
+ * @param {string} segment - The pattern's segment (`*`, `?`, `!(a|b)` and literals).
+ * @param {string} name - The path's segment.
+ * @returns {boolean} Whether it matches.
+ * @private
+ */
+function runtime_segmentMatches(segment, name) {
+	let matcher = MapMethods.get(SEGMENT_MATCHERS, segment);
+	if (!matcher) MapMethods.set(SEGMENT_MATCHERS, segment, (matcher = compilePattern(segment)));
+	return matcher(name);
+}
+
+/**
+ * Whether a pattern matches the path `target` or a proper ancestor of it (#667, #2418): one of its alternatives is
+ * consumed at or before the path ends, every segment of it matching on the way — a deny on an ancestor of the path
+ * refuses every read beneath that ancestor, so the reads of the path are refusable by it. A pattern that reaches
+ * deeper than the path answers no: nothing about the path's own read follows from a rule on a path beneath it, and
+ * a caller that asks the question of a subtree takes `runtime_patternReaches` beside this for those.
+ * @param {string} pattern - The write pattern, without `:write`.
+ * @param {string[]} target - The path's segments.
+ * @returns {boolean} Whether it does.
+ * @private
+ * @example
+ * runtime_patternReachesAbove("owner.cfg", ["owner", "cfg", "nested"]); // true
+ * runtime_patternReachesAbove("owner.cfg.nested.deep.y", ["owner", "cfg", "nested"]); // false
+ */
+function runtime_patternReachesAbove(pattern, target) {
+	if (StringMethods.startsWith(pattern, "!") && !StringMethods.startsWith(pattern, "!(")) return true;
+	for (let ofIndex = 0, ofList = expandBraces(pattern); ofIndex < ofList.length; ofIndex++) {
+		const alternative = ofList[ofIndex];
+		const segments = splitText(alternative, ".");
+		const seen = new Set();
+		const reaches = (i, j) => {
+			// The whole pattern matched: it names the path itself, or an ancestor of it.
+			if (i === segments.length) return true;
+			// The path ran out first: the pattern reaches beneath the path, not at or above it.
+			if (j === target.length) return false;
+			const key = i * (target.length + 1) + j;
+			// The same guard against re-walking a state `runtime_patternReaches` keeps.
+			/* v8 ignore if */
+			if (SetMethods.has(seen, key)) return false;
+			SetMethods.add(seen, key);
+			if (StringMethods.includes(segments[i], "**")) return reaches(i + 1, j) || reaches(i, j + 1);
+			return runtime_segmentMatches(segments[i], target[j]) && reaches(i + 1, j + 1);
+		};
+		if (reaches(0, 0)) return true;
+	}
+	return false;
+}
+
+/**
  * Whether a write pattern matches the path `target` and every path beneath it (#667): one of its alternatives ends in
  * `.**` (or is `**`), and what comes before matches the path or a path above it. It answers yes only when sure.
  * @param {string} pattern - The write pattern, without `:write`.
@@ -858,6 +918,14 @@ export class PermissionManager extends ComponentBase {
 	 * @private
 	 */
 	#readSubtreeCache = new Map();
+
+	/**
+	 * Whether any rule, for any caller, could refuse a read beneath a path ({@link PermissionManager#callerMatters}),
+	 * keyed by the path alone. Cleared on every rule change.
+	 * @type {Map<string, boolean>}
+	 * @private
+	 */
+	#readSubtreeCacheAny = new Map();
 
 	/**
 	 * The write rules naming each caller path ({@link writeRulesFor}), keyed by caller path. Cleared on every rule change.
@@ -2120,6 +2188,27 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
+	 * Silent query: whether a rule — not the default policy alone — refuses a caller the read of a path. The self
+	 * form's listing holds a node member the bare default policy refuses (it is traversal, listed with nothing of it
+	 * readable) and drops one a rule names: the decision's own event tells the two apart ("permission:default" is the
+	 * policy's, any other refusal a rule's or module privacy's). Read with the same resolved-decision cache
+	 * enforcement uses, so the two answers agree.
+	 *
+	 * @param {string|null} callerPath - The reading module's API path.
+	 * @param {string} targetPath - The target API path the read is decided at.
+	 * @param {object|null} [runtimeContext=null] - Per-request ALS context for condition evaluation.
+	 * @param {"read"|"call"} [operation="read"] - The operation asked about.
+	 * @returns {boolean} True when a rule, or module privacy, refuses it.
+	 * @example
+	 * pm.ruleRefusesRead("probe", "config"); // false under { policy: "deny" } with no rule
+	 * pm.ruleRefusesRead("probe", "slothlet"); // true under a deny rule on slothlet.**
+	 */
+	ruleRefusesRead(callerPath, targetPath, runtimeContext = null, operation = "read") {
+		const entry = this.#resolveAccess(callerPath, targetPath, null, null, runtimeContext, true, null, false, null, false, false, operation);
+		return !entry.allowed && entry.event !== "permission:default";
+	}
+
+	/**
 	 * Check whether a condition payload matches the provided runtime context.
 	 * Mirrors permission rule condition semantics used during enforcement.
 	 *
@@ -2265,7 +2354,9 @@ export class PermissionManager extends ComponentBase {
 		} finally {
 			this.#principalGrace = priorGrace;
 		}
-		if (result.event) {
+		// `report` is for a decision that is only one step of a read reported elsewhere: "none" sends nothing, "refusal"
+		// sends a refusal alone.
+		if (result.event && options?.report !== "none" && !(options?.report === "refusal" && result.allowed)) {
 			// The decision record may be the cached entry itself — spread rather than mutate it.
 			const via = Arrays.isArray(options?.via) ? copyList(options.via) : null;
 			this.#emitAuditEvent(result.event, via ? { ...result.payload, via } : result.payload);
@@ -2926,10 +3017,11 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether the call and read rules could refuse `callerPath` a call or read at `targetPath` or anywhere beneath it,
-	 * read from the rule set alone: a deny `policy`, or a deny or conditional rule for the caller whose target
-	 * pattern can reach the subtree. A value held as itself takes no check of its own, so a reader is handed one that
-	 * reaches a node's own members only when no read of them could be refused. Hook-target rules decide no read.
+	 * Whether the call and read rules could refuse `callerPath` a call or read at `targetPath`, on any ancestor of
+	 * it, or anywhere beneath it, read from the rule set alone: a deny `policy`, or a deny or conditional rule for
+	 * the caller whose target pattern can reach the subtree or one of its ancestors (a deny on the subtree's parent
+	 * refuses every read beneath it). A value held as itself takes no check of its own, so a reader is handed one
+	 * that reaches a node's own members only when no read of them could be refused. Hook-target rules decide no read.
 	 *
 	 * @param {string} callerPath - Api path of the module reading.
 	 * @param {string} targetPath - Api path of the subtree's root (`""` for the api root).
@@ -2938,6 +3030,7 @@ export class PermissionManager extends ComponentBase {
 	 * @returns {boolean} True when some read could be refused; false while the system is off.
 	 * @example
 	 * pm.readMayRefuseBeneath("reader.at", "zz"); // true under { caller: "reader.**", target: "zz.tag", effect: "deny" }
+	 * pm.readMayRefuseBeneath("reader.at", "zz.deep"); // also true under { target: "zz", effect: "deny" }
 	 */
 	readMayRefuseBeneath(callerPath, targetPath, names = null) {
 		if (!this.#enabled) return false;
@@ -2946,19 +3039,32 @@ export class PermissionManager extends ComponentBase {
 		const cached = MapMethods.get(this.#readSubtreeCache, cacheKey);
 		if (cached === false || (cached === true && names === null)) return cached;
 		const target = filterList(splitText(targetPath, "."), Boolean);
-		let refuses = false;
+		const refuses = this.#callRulesMayRefuseSubtree(target, callerPath, names);
+		if (names === null) MapMethods.set(this.#readSubtreeCache, cacheKey, refuses);
+		return refuses;
+	}
+
+	/**
+	 * The rule scan both subtree questions share: whether a deny or conditional call rule's target pattern reaches
+	 * `target`, or reaches a proper prefix of it — a rule set on an ancestor of the subtree (a deny on the subtree's
+	 * parent, say) refuses every read beneath that ancestor, so the subtree's reads are refusable even though the
+	 * pattern never reaches the subtree root itself — filtered to `callerPath` when it is given (null names every
+	 * caller).
+	 * @param {string[]} target - The subtree root's path segments.
+	 * @param {string|null} callerPath - The caller's api path to filter by, or null for any caller.
+	 * @returns {boolean} True when some such rule reaches the subtree or one of its ancestors.
+	 * @private
+	 */
+	#callRulesMayRefuseSubtree(target, callerPath, names = null) {
 		for (const entry of mapValues(this.#callRules)) {
 			if (entry.hookType != null || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
 			if (entry.effect !== "deny" && entry.condition == null && entry.requires == null) continue;
-			if (!this.#getCompiledPattern(entry.caller)(callerPath)) continue;
+			if (callerPath !== null && !this.#getCompiledPattern(entry.caller)(callerPath)) continue;
 			if (names !== null && !runtime_endsInOneOf(entry.pathPattern, names)) continue;
-			if (runtime_patternReaches(entry.pathPattern, target)) {
-				refuses = true;
-				break;
-			}
+			if (runtime_patternReaches(entry.pathPattern, target)) return true;
+			if (runtime_patternReachesAbove(entry.pathPattern, target)) return true;
 		}
-		if (names === null) MapMethods.set(this.#readSubtreeCache, cacheKey, refuses);
-		return refuses;
+		return false;
 	}
 
 	/**
@@ -5216,16 +5322,17 @@ export class PermissionManager extends ComponentBase {
 	 * // rules: deny reader.** → owner.config.nested, allow reader.** → owner.config.nested.public
 	 * pm.allowsBeneath("reader", "owner.config.nested", probe); // true
 	 */
-	allowsBeneath(callerPath, path, probePath) {
+	allowsBeneath(callerPath, path, probePath, operation = null) {
 		if (callerPath == null) return false;
-		const key = `${callerPath}::${path}`;
+		const key = `${operation ?? ""}::${callerPath}::${path}`;
 		let allows = MapMethods.get(this.#allowsBeneath, key);
 		if (allows !== undefined) return allows;
 		allows = false;
 		const segments = splitText(path, ".");
 		for (const entry of mapValues(this.#callRules)) {
 			if (entry.hookType != null || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
-			if (entry.effect !== "allow" || !this.#getCompiledPattern(entry.caller)(callerPath)) continue;
+			if (entry.effect !== "allow" || (operation === "call" && !entry.call)) continue;
+			if (!this.#getCompiledPattern(entry.caller)(callerPath)) continue;
 			if (this.#getCompiledPattern(entry.pathPattern)(probePath)) continue;
 			if (runtime_patternReaches(entry.pathPattern, segments, true)) {
 				allows = true;
@@ -5252,6 +5359,7 @@ export class PermissionManager extends ComponentBase {
 		MapMethods.clear(this.#writeCache);
 		MapMethods.clear(this.#subtreeCache);
 		MapMethods.clear(this.#readSubtreeCache);
+		MapMethods.clear(this.#readSubtreeCacheAny);
 		MapMethods.clear(this.#writeRulesForCache);
 		this.#verdictsMemoizable = null;
 		this.#ruleEpoch = nextEpoch();
@@ -5264,16 +5372,28 @@ export class PermissionManager extends ComponentBase {
 	 * allow for every module opens it under a deny policy). Not for a private or framework target, nor while the audit is
 	 * verbose (every decision is reported). Kept per path until the rules or the mode change.
 	 *
-	 * @param {string} targetPath - The called path.
-	 * @returns {boolean} True when a caller could be refused, or the answer is not known to be no.
+	 * Asked of a read (`read` given), the question covers the path, its ancestors and everything beneath it: whether a
+	 * deny `policy`, or a deny or conditional rule, could refuse a read there to `read.caller` (any caller when none
+	 * is named). A decision that is reported must be made even where nothing refuses: every read under a verbose audit,
+	 * and a module's read of its own file (`read.ownFile`), which is always reported. Module-private paths are always
+	 * decided. While the system is off nothing is.
+	 *
+	 * @param {string} targetPath - The called path, or the path read (`""` for the api root).
+	 * @param {{caller?: string|null, ownFile?: boolean}|null} [read=null] - Ask about a read rather than a call.
+	 * @returns {boolean} True when a caller could be refused or the decision is reported, or the answer is not known
+	 *   to be no.
 	 * @internal
 	 *
 	 * @example
 	 * // policy "allow", a deny for `guest.**` on `probe.vault`
 	 * pm.callerMatters("probe.vault"); // true
 	 * pm.callerMatters("probe.open"); // false
+	 * // { caller: "other.**", target: "zz.tag", effect: "deny" }
+	 * pm.callerMatters("zz", {}); // true
+	 * pm.callerMatters("zz", { caller: "reader" }); // false
 	 */
-	callerMatters(targetPath) {
+	callerMatters(targetPath, read = null) {
+		if (read !== null) return this.#readMatters(targetPath, read.caller ?? null, read.ownFile === true);
 		let matters = MapMethods.get(this.#callerMatters, targetPath);
 		if (matters !== undefined) return matters;
 		matters = this.#callerCanBeRefused(targetPath);
@@ -5281,6 +5401,42 @@ export class PermissionManager extends ComponentBase {
 		if (MapMethods.size(this.#callerMatters) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#callerMatters);
 		MapMethods.set(this.#callerMatters, targetPath, matters);
 		return matters;
+	}
+
+	/**
+	 * The answer {@link PermissionManager#callerMatters} gives for a read.
+	 * @param {string} targetPath - The path read.
+	 * @param {string|null} callerPath - The reader, or null for any caller.
+	 * @param {boolean} ownFile - The reader reads a value of its own file.
+	 * @returns {boolean} True when the read has to be decided.
+	 * @private
+	 */
+	#readMatters(targetPath, callerPath, ownFile) {
+		if (!this.#enabled) return false;
+		if (ownFile || this.#audit === "verbose" || runtime_isPrivateName(targetPath)) return true;
+		if (callerPath !== null) return this.readMayRefuseBeneath(callerPath, targetPath);
+		if (this.#defaultPolicy !== "allow") return true;
+		// A rule that refuses a path reaches the object holding it, so where none reaches the holder the path is settled
+		// by the holder's one answer: the many elements of an array cost a lookup each, not a walk over the rules each.
+		const cut = StringMethods.lastIndexOf(targetPath, ".");
+		if (cut !== -1 && !this.#anyCallerRuleReaches(StringMethods.slice(targetPath, 0, cut))) return false;
+		return this.#anyCallerRuleReaches(targetPath);
+	}
+
+	/**
+	 * Whether a deny or conditional call rule, for any caller, reaches `path`, an ancestor of it or anything beneath
+	 * it. Kept until the rules change.
+	 * @param {string} path - The api path.
+	 * @returns {boolean} True when some such rule does.
+	 * @private
+	 */
+	#anyCallerRuleReaches(path) {
+		const cached = MapMethods.get(this.#readSubtreeCacheAny, path);
+		if (cached !== undefined) return cached;
+		const refuses = this.#callRulesMayRefuseSubtree(filterList(splitText(path, "."), Boolean), null);
+		if (MapMethods.size(this.#readSubtreeCacheAny) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#readSubtreeCacheAny);
+		MapMethods.set(this.#readSubtreeCacheAny, path, refuses);
+		return refuses;
 	}
 
 	/**

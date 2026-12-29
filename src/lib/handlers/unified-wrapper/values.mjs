@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
+ *	@Last modified time: 2026-12-28T22:20:36-08:00 (1798525236)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,14 +16,13 @@
 /**
  * @fileoverview Values layer of the wrapper: value predicates (`is*`, `holds*`), data kinds and their readers, inherited and built-in lookups, the realm's intrinsics and inspect labels.
  *
- * Upward services (from layers above this one, reached through the method table): ANY_MEMBER_SEGMENT (membrane),
- *  CROSSINGS (membrane), CROSSING_ORIGINS (membrane), INBOUND_VIEWS (membrane), INSPECT_CUSTOM (membrane),
+ * Upward services (from layers above this one, reached through the method table): CROSSINGS (membrane), CROSSING_ORIGINS (membrane), INBOUND_VIEWS (membrane), INSPECT_CUSTOM (membrane),
  *  NODE_MEMBER (views), PROTOTYPE_HANDLE_READER (views), SELF_MEMBER_VIEWS (views), SELF_VIEW_NODES (views),
  *  STAND_IN_RECORDS (membrane), WAITING_CHAINS (nodes), asOneModule (membrane), capturedViewChildren (views),
  *  enforceCodeMember (rules), enforceRead (rules), functionOf (views), hasOwn (views), hasOwnMember (rules), memberHoldsCode (rules),
  *  memberPathOf (membrane), moduleKey (nodes), moduleObjectOf (nodes), holdsMemberAt (nodes), nodeAtPath (nodes), nodeWrapperOf (nodes),
  *  prototypeChain (nodes), prototypeHandleOf (nodes), readGateDecision (rules), readsNothingBeneath (rules),
- *  recordedPrototype (run), resolveEnforcedCaller (rules), sameLookup (nodes), searchBudget (membrane), searchDepth
+ *  recordedPrototype (run), resolveEnforcedCaller (rules), isResultView (membrane), resultViews (membrane), sameLookup (nodes), searchBudget (membrane), searchDepth
  *  (membrane), startPrototypes (run).
  * @module @cldmv/slothlet/handlers/unified-wrapper/values
  * @internal
@@ -137,7 +136,6 @@ import { internals as sharedValuesInternals } from "#handlers/shared-values";
 const { recordSharedExports } = sharedValuesInternals("lib/handlers/unified-wrapper/values");
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
-import { identityCeilings } from "#handlers/trusted-root";
 import { codeLabel, dataName, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
@@ -162,6 +160,10 @@ let trustedRootOwn,
 	sameLookup,
 	resolveEnforcedCaller,
 	readGateDecision,
+	resultViews,
+	isResultView,
+	viewRecord,
+	resultPreWalk,
 	enforceCodeMember,
 	enforceRead,
 	hostRunDefiner,
@@ -173,6 +175,7 @@ let trustedRootOwn,
 	searchBudget,
 	nodeAtPath,
 	holdsMemberAt,
+	moduleProxyMember,
 	prototypeHandleOf,
 	CROSSINGS,
 	CROSSING_ORIGINS,
@@ -181,8 +184,8 @@ let trustedRootOwn,
 	functionOf,
 	hasOwnMember,
 	prototypeChain,
-	ANY_MEMBER_SEGMENT,
 	readsNothingBeneath,
+	moduleProxyMemberOpen,
 	memberPathOf,
 	capturedViewChildren,
 	TYPE_STATES,
@@ -193,7 +196,9 @@ let trustedRootOwn,
 	liveReceiver,
 	runStoredViewFor,
 	runStoredAt,
-	runSelfDelegated;
+	runSelfDelegated,
+	frameworkViewTargets,
+	runViewReals;
 /** The proxy registry's accessors (see `Values.#proxyRegistry`), set when the class is defined. */
 let registeredWrapper, isRegisteredProxy, registerProxy;
 let isClassInstance;
@@ -1626,15 +1631,28 @@ function isAnswerDataMemberAt(slothlet, segments) {
 		// when read) is decided by what the object holds there, by its description: no code of the module's runs.
 		if (!passed || described !== undefined || index !== segments.length - 1) return false;
 		const impl = current.____slothletInternal.impl;
-		if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || util.types.isProxy(impl)) return false;
+		if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return false;
+		// A member of the module's own Proxy the answer fronts is the Proxy's own data, as a member of a node that
+		// fronts it is (the holder arm in isDataMemberAt): the exact deny on the member's path covers what it holds.
+		// A Proxy that is not the module's own is not looked into: what it holds is not known without running its
+		// traps, so the member there is not known to be data (#1994 own-path rule holds at the Proxy's own path alone).
+		if (util.types.isProxy(impl)) return moduleProxyMember(impl);
 		const held = Reflect.getOwnPropertyDescriptor(impl, prop);
 		return held !== undefined && "value" in held && held.value !== null && typeof held.value === "object" && !isTerminalData(held.value);
 	}
 	if (!passed || current === null) return false;
 	// Below a getter's answer every object is a member of an object the module answered, as a data member's are of the
-	// object it exports: what the node holds decides it, as it does for a data member's node.
+	// object it exports: what the node holds decides it, as it does for a data member's node. The answer that is the
+	// module's own Proxy is not: its path is the Proxy's own, and an exact deny on it covers the path alone, as one on
+	// a data member holding the Proxy does (#1994 own-path rule).
 	const internal = current.____slothletInternal;
-	return !internal.isCallable && internal.impl !== null && typeof internal.impl === "object" && !isTerminalData(internal.impl);
+	return (
+		!internal.isCallable &&
+		internal.impl !== null &&
+		typeof internal.impl === "object" &&
+		!isTerminalData(internal.impl) &&
+		!moduleProxyMember(internal.impl)
+	);
 }
 
 /** The empty table {@link isAnswerDataMemberAt} reads for a node no getter of which answered a node. @type {Map<string, object>} @private */
@@ -1710,7 +1728,14 @@ function isDataMemberAt(slothlet, apiPath, readOn = null) {
 		}
 	}
 	const node = nodeAtPath(slothlet, apiPath);
-	if (isDataMemberNode(node)) return true;
+	if (isDataMemberNode(node)) {
+		// A node standing for the module's own Proxy is the Proxy's own state, not data the holder covers (#1994
+		// own-path rule): an exact deny on its path covers the path alone, and what the Proxy answers beneath it is
+		// decided fresh, member by member. The Proxy is recognized past the wrapper the node's impl fronts (see
+		// {@link moduleProxyMember}).
+		if (moduleProxyMember(node.____slothletInternal.impl)) return false;
+		return true;
+	}
 	// An object a getter answers at the path is the data a node there would hold (#1469).
 	if (node === null && isAnswerDataMemberAt(slothlet, splitText(String(apiPath), "."))) return true;
 	if (node !== null) {
@@ -1718,6 +1743,17 @@ function isDataMemberAt(slothlet, apiPath, readOn = null) {
 		if (held.isCallable || held.impl === null || typeof held.impl !== "object" || isTerminalData(held.impl)) return false;
 	}
 	const segments = splitText(String(apiPath), ".");
+	// A member of a module's data that is the module's own Proxy is the module's own state, not data the holder
+	// covers: an exact deny on the Proxy's own path covers the path alone (#1994 own-path rule), and what the Proxy
+	// answers beneath it is decided fresh, member by member.
+	if (isModuleProxyMemberAt(slothlet, segments)) return false;
+	// A member of the module's own Proxy a node fronts is the Proxy's own data: an exact deny at its path covers what
+	// it holds, as any data member's does — the own-path rule holds at the Proxy's own path alone (#1994). The Proxy
+	// is recognized past the wrapper the node's impl fronts (see {@link moduleProxyMember}). The arm answers a member
+	// directly under a node that fronts the Proxy; a path deeper below one is left to the checks beside it, and a
+	// member the holder only inherits stays data like any inherited member is.
+	const holder = nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, segments.length - 1), "."));
+	if (holder !== null && moduleProxyMember(holder.____slothletInternal.impl)) return true;
 	for (let length = segments.length - 1; length >= 1; length--) {
 		const above = nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, length), "."));
 		if (above !== null && holdsAssignedData(above)) return true;
@@ -1742,6 +1778,41 @@ function isDataMemberBelow(readOn, rest) {
 		value = dataMemberOf(value, names[index]);
 	}
 	return value !== null && typeof value === "object" && !isTerminalData(value);
+}
+
+/**
+ * Whether the member of a module's data a path names is the module's own Proxy, found by descriptors with nothing of
+ * the value run: the node the member hangs on holds it by descriptor, and that member a module's own Proxy (see
+ * {@link isModuleProxy}). Only the member at the path itself is: a path beneath one names a member of the Proxy's
+ * own, decided fresh — the own-path rule holds at the Proxy's own path alone (#1994) — and is data, as the holder's
+ * arm in {@link isDataMemberAt} decides. The descriptor is asked of the node's own impl alone: a member the impl
+ * only inherits from its prototype chain is data, whatever it is. An answer a getter gave is not reached either:
+ * what it holds is not known without running the getter, so the own-path rule does not reach into one (#1469).
+ * @param {object} slothlet - The instance.
+ * @param {string[]} segments - The path's segments.
+ * @returns {boolean} Whether the member there is a module's own Proxy.
+ * @private
+ */
+function isModuleProxyMemberAt(slothlet, segments) {
+	const last = segments.length - 1;
+	for (let length = last; length >= 1; length--) {
+		const above = nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, length), "."));
+		if (above === null) continue;
+		const held = above.____slothletInternal;
+		if (held.impl === null || typeof held.impl !== "object" || isTerminalData(held.impl)) return false;
+		// A node whose impl is the module's own Proxy itself: the member there is the Proxy's own, and reading its
+		// descriptor would run the Proxy's trap — module code — inside a gate consult. Its members are decided fresh
+		// once the reader is handed them, so the answer is no: the member is data, as the holder arm in
+		// {@link isDataMemberAt} decides it (#1994).
+		if (moduleProxyMember(held.impl)) return false;
+		const described = Reflect.getOwnPropertyDescriptor(held.impl, segments[length]);
+		if (described === undefined || !("value" in described)) return false;
+		const member = described.value;
+		// Only the member at the path itself is the module's own Proxy state the holder's deny leaves alone: a path
+		// beneath a member an ancestor holds is data, whatever that member is (#1994 own-path rule).
+		return length === last && member !== null && typeof member === "object" && moduleProxyMember(member);
+	}
+	return false;
 }
 
 /**
@@ -2269,7 +2340,8 @@ function isSlothletValue(value) {
 		WeakSetMethods.has(trustedRootOwn.genuineWrappers, value) ||
 		isSlothletProxy(value) ||
 		runtime_isWrappedClassInstance(value) ||
-		WeakMapMethods.has(CROSSINGS, value)
+		WeakMapMethods.has(CROSSINGS, value) ||
+		isResultView(value)
 	);
 }
 
@@ -2296,6 +2368,10 @@ function isModuleStandIn(value) {
 function isModuleProxy(value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function") || !util.types.isProxy(value)) return false;
 	if (isSlothletValue(value) || isFrameworkInternal(value)) return false;
+	// A view the framework made of a member of its own namespace — a reader's view of one (see `frameworkViewOf`) or a
+	// run's own view of one or of a node (see `makeFrameworkView` and the run's views) — is slothlet's own membrane: its
+	// traps are the framework's checks, never a module's code, so it is no module's own Proxy however its target reads.
+	if (WeakMapMethods.has(frameworkViewTargets, value) || WeakMapMethods.has(runViewReals, value)) return false;
 	if (isCompositionLayer(value)) return isModuleProxy(layerUnderlying(value));
 	return true;
 }
@@ -2341,6 +2417,22 @@ function moduleProxyRoute(impl, prop, depth = 0) {
 		}
 		return isModuleProxy(at) || isModuleStandIn(at) ? at : null;
 	}
+}
+
+/**
+ * The record a walk's shape carries in `WALK_SHAPES`: the api path of the node the shape stands for, the keys the
+ * walk read as code, and what the shape stands for — a node whose impl is the module's own Proxy is answered by
+ * path, as the node handed out is (#1994), never as code the holder's call covers (#2418). The ONE construction of
+ * the entry: every place a walk marks a shape asks the same question of the same function, so no third maker can
+ * forget what the shape stands for.
+ * @param {string} path - The api path of the node the shape stands for.
+ * @param {Set<string>} code - The keys the walk read as code.
+ * @param {*} stands - What the shape stands for: a node's impl, or a value or view a walk went through.
+ * @returns {{path: string, code: Set<string>, proxy: boolean}} The entry.
+ * @private
+ */
+function moduleProxyShapeEntry(path, code, stands) {
+	return { path, code, proxy: moduleProxyMember(stands) };
 }
 
 /**
@@ -3018,10 +3110,35 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// The non-object/function arm guards a wrapper whose impl is a primitive. Every wrapper the read
 	// gate is consulted for is built over an object or a function — a primitive becomes a terminal value
 	// and is gated at its parent instead — so the arm exists for a shape this path is not handed.
-	/* v8 ignore next 2 */
+	// A module's own Proxy the impl is: its descriptor trap is module code, and the gate decides the Proxy's members by
+	// path — the wrapper's own descriptor answers, so the consult asks no descriptor of the Proxy itself (see
+	// isModuleProxyMemberAt).
 	const desc =
-		(impl && (typeof impl === "object" || typeof impl === "function") ? Objects.getOwnPropertyDescriptor(impl, prop) : undefined) ??
-		Objects.getOwnPropertyDescriptor(wrapper, prop);
+		(impl && (typeof impl === "object" || typeof impl === "function") && !moduleProxyMember(impl)
+			? Objects.getOwnPropertyDescriptor(impl, prop)
+			: undefined) ?? Objects.getOwnPropertyDescriptor(wrapper, prop);
+	// A member of a module's own Proxy is there where it can be read (see `moduleProxyMemberOpen`). A function is named
+	// whatever the rules say of it, and an object is described, as members of a plain object are.
+	if (typeof prop === "string" && moduleProxyMember(impl) && !Arrays.isArray(impl) && moduleProxyRoute(impl, prop) !== null) {
+		const described = Objects.getOwnPropertyDescriptor(impl, prop) ?? desc;
+		if (!described) return false;
+		const answered = "value" in described ? described.value : undefined;
+		if (typeof answered === "function" && !isPrivateFunctionMember(wrapper, prop, answered)) return false;
+		const decide = (at, operation) =>
+			readGateDecision(
+				wrapper,
+				at,
+				undefined,
+				kept,
+				access,
+				null,
+				operation,
+				operation === "call",
+				operation === "call" ? "none" : undefined
+			);
+		const nodePath = String(wrapper.____slothletInternal.apiPath ?? "");
+		return !moduleProxyMemberOpen(wrapper, memberPathOf(wrapper, prop), nodePath, decide, { answer: () => answered, described: !listing });
+	}
 	if (!desc) return false;
 	// A getter is listed only to a caller that may read its path (#747): what it answers is not known without running
 	// it, and a read of it is refused to a caller the rules deny, so `Object.keys` and a spread leave it out as
@@ -3035,10 +3152,26 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	if (listing && "value" in desc && typeof prop === "string") {
 		const member = unwrapLeafValue(desc.value);
 		if (member !== null && typeof member === "object" && !isTerminalData(member)) {
+			// A module's own Proxy is listed where it can be read: something beneath its path is readable and may be asked
+			// of it, as a result view decides the member. An exact deny, the holder's included, covers the path it names
+			// alone (#1994), so what the Proxy answers is decided fresh once the reader is handed it.
+			const proxyMember = moduleProxyMember(member);
+			if (proxyMember) {
+				const decide = (at, operation) =>
+					readGateDecision(
+						wrapper,
+						at,
+						undefined,
+						kept,
+						access,
+						null,
+						operation,
+						operation === "call",
+						operation === "call" ? "none" : undefined
+					);
+				return !moduleProxyMemberOpen(wrapper, targetPath, null, decide, { array: Arrays.isArray(member) });
+			}
 			if (readsNothingBeneath(wrapper, targetPath, undefined, kept, access, member)) return true;
-			// A module's own Proxy answers with the module's traps, so reading through it is a call of its node (#632): it
-			// is listed only to a caller that may call its path, as a getter is (a rule level with the read and not the
-			// call, such as `:write`, lists neither).
 			return answersWithModuleCode(member) && !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
 		}
 	}
@@ -3151,19 +3284,6 @@ function holdsWrapperRecord(value) {
 		if (isRevokedProxy(value)) return false;
 		throw error;
 	}
-}
-
-/**
- * Whether a value of a module's data serializes through a `toJSON` of its own (own or inherited), which
- * `JSON.stringify` calls in place of reading its members. Slothlet's own nodes and the language's own data (a `Date`)
- * are not: a node serializes through its own `toJSON`, and data is read as a value.
- * @param {*} value - A member's value.
- * @returns {boolean} True when the value's own code gives its serialized form.
- * @private
- */
-function serializesItself(value) {
-	if (value === null || typeof value !== "object" || isTerminalData(value) || resolveWrapper(value) !== null) return false;
-	return typeof value.toJSON === "function";
 }
 
 /**
@@ -4415,7 +4535,6 @@ function defineProxyInspect(wrapper, target) {
 }
 
 /** How many objects met again a snapshot walk that has met a ring finishes before it leaves the next for later. */
-const RING_BUDGET = 1000;
 
 /**
  * What a member past the cut answers where finishing it would run a module's code for whoever reads it.
@@ -4427,187 +4546,8 @@ const circular = () => {
 	throw new TypeError("Converting circular structure to JSON");
 };
 
-/**
- * One question asked of every reader of a walk: whether any of them is refused.
- * @param {Array<object|null>} told - The readers.
- * @returns {function(function((object|null)): boolean): boolean} Asks them.
- * @private
- */
-const refusedAny = (told) => (refuses) => ArrayMethods.some(told, refuses);
-
-/**
- * Count one more object member against the cut. Only a node's snapshot is cut, and only an object met again by another
- * path counts, never a first visit: a long list whose rows point back to it is finished whole. What a module's own
- * `toJSON` gives is walked in full.
- * @param {{snapshot: boolean, ringed: boolean, past: number, free: (boolean|undefined), walked: Set<object>,
- *   building: Map<object, object>}} walk - The walk.
- * @param {object} value - The member's value.
- * @returns {boolean} Whether the member is left for later: the walk has met a ring, has walked the object before and is
- *   past its budget.
- * @private
- */
-function pastRing(walk, value) {
-	if (!walk.snapshot || !walk.ringed || walk.free || !SetMethods.has(walk.walked, value) || MapMethods.has(walk.building, value))
-		return false;
-	return ++walk.past > RING_BUDGET;
-}
-
-/**
- * Put a member on a copy as an accessor that finishes it when it is read, and is a plain member from then on.
- * @param {object} out - The copy.
- * @param {PropertyKey} key - The member.
- * @param {function(): *} finish - Gives the member's value.
- * @returns {void}
- * @private
- */
-function deferMember(out, key, finish) {
-	const plain = (given) => ({ __proto__: null, value: given, writable: true, enumerable: true, configurable: true });
-	let held = null;
-	Objects.defineProperty(out, key, {
-		__proto__: null,
-		get() {
-			if (held !== null) return held.value;
-			held = { value: finish() };
-			Reflect.defineProperty(out, key, plain(held.value));
-			return held.value;
-		},
-		set(given) {
-			Objects.defineProperty(this, key, plain(given));
-		},
-		enumerable: true,
-		configurable: true
-	});
-}
-
-/**
- * The readers of members left for later: they also say which paths held data when the walk was made, so a deny naming
- * one of those objects still covers it after the module is gone.
- * @param {object} wrapper - The node being serialized.
- * @param {{told: Array<object|null>, path: string}} walk - The walk, of a node's snapshot.
- * @returns {Array<object|null>} The readers.
- * @private
- */
-function laterReaders(wrapper, { told, path }) {
-	const segments = splitText(path, ".");
-	const data = new Set();
-	for (let length = 1; length <= segments.length; length++) {
-		const at = ArrayMethods.join(copyList(segments, 0, length), ".");
-		if (isDataMemberAt(wrapper.____slothlet, at, wrapper)) SetMethods.add(data, at);
-	}
-	return mapList(told, (reader) => {
-		if (reader === null) return null;
-		const heldData = (at) => SetMethods.has(data, at) || StringMethods.startsWith(at, `${path}.`) || reader.heldData?.(at) === true;
-		return { ...reader, heldData };
-	});
-}
-
-/**
- * The function an object serializes itself with, or true when finding that out would run a module's code.
- * @param {object} value - The object.
- * @returns {Function|boolean} The function, true, or false when it has none.
- * @private
- */
-function serializerOf(value) {
-	for (let on = value; on !== null; on = Objects.getPrototypeOf(on)) {
-		if (util.types.isProxy(on)) return true;
-		const described = Objects.getOwnPropertyDescriptor(on, "toJSON");
-		if (described !== undefined) return "value" in described ? typeof described.value === "function" && described.value : true;
-	}
-	return false;
-}
-
-/**
- * One look at each object of the data, running none of its code.
- * @param {object} data - The data.
- * @param {boolean} snapshot - Whether it is a node's snapshot, whose arrays are read through the node.
- * @returns {{names: Set<string>|null, asks: boolean, decided: boolean}} The names of its keys (null when some can't be
- *   known), whether reading it runs a module's code, and whether the walk has to decide it whatever the rules say.
- * @private
- */
-function lookOver(data, snapshot) {
-	const names = new Set();
-	const found = { names, asks: false, decided: false };
-	const seen = new Set();
-	const pending = [data];
-	while (pending.length !== 0) {
-		const at = ArrayMethods.pop(pending);
-		if (SetMethods.has(seen, at)) continue;
-		SetMethods.add(seen, at);
-		const serializer = at === data && !util.types.isProxy(at) ? false : serializerOf(at);
-		if (serializer !== false) {
-			if (serializer === true) found.asks = true;
-			found.names = null;
-			continue;
-		}
-		if (snapshot && Arrays.isArray(at)) {
-			found.decided = true;
-			continue;
-		}
-		for (let index = 0, keys = Objects.keys(at); index < keys.length; index++) {
-			const key = keys[index];
-			const parts = StringMethods.includes(key, ".") ? splitText(key, ".") : [key];
-			for (let part = 0; part < parts.length; part++) SetMethods.add(names, parts[part]);
-			if (StringMethods.charCodeAt(parts[parts.length - 1], 0) === 95) found.decided = true;
-			const { value, get } = Objects.getOwnPropertyDescriptor(at, key);
-			if (get !== undefined) {
-				found.asks = true;
-				found.names = null;
-			} else if (value !== null && typeof value === "object" && !isTerminalData(value) && resolveWrapper(value) === null)
-				listPush(pending, value);
-		}
-	}
-	return found;
-}
-
-/**
- * Whether no rule can refuse one of the walk's readers anything beneath the path, whatever the data leads back to. It
- * also tells the walk whether it may leave members for later.
- * @param {object} wrapper - The node being serialized.
- * @param {object} data - What is about to be walked.
- * @param {object} walk - The walk (see {@link ___redactWalk}).
- * @returns {boolean} Whether the data can be handed over as it is.
- * @private
- */
-function nothingRefusedBeneath(wrapper, data, walk) {
-	const pm = wrapper.____slothlet.handlers.permissionManager;
-	const { names, asks, decided } = lookOver(data, walk.snapshot);
-	if (asks) walk.asks = true;
-	const reached = (reader) =>
-		reader !== null &&
-		(reader.unresolved === true ||
-			ArrayMethods.some(concatLists([reader.currentWrapper], identityCeilings(reader)), (caller) =>
-				pm.readMayRefuseBeneath(String(caller.____slothletInternal.apiPath ?? ""), walk.path, names)
-			));
-	if (walk.refused(reached)) return false;
-	if (asks) walk.free = true;
-	if (names === null || decided) return false;
-	// A deny on an object above covers what it holds, and a removed caller is refused everything.
-	const probe = `${walk.path}.${ANY_MEMBER_SEGMENT}`;
-	return !walk.refused((reader) => !readGateDecision(wrapper, probe, reader, walk.kept).allowed);
-}
-
 /** Whether {@link ValuesLayer} has built its class: it builds one, for the wrapper's chain. @type {boolean} */
 let built = false;
-
-/**
- * Whether the rules leave the reader nothing at a path that names no node (a member of what a module's `toJSON`
- * gave): the path is denied and nothing beneath it is allowed, as {@link readsNothingBeneath} answers for a
- * member of a node's data.
- * @param {object} wrapper - The node being serialized.
- * @param {string} targetPath - The member's api path.
- * @param {{currentWrapper: object, context: object}|undefined} callerOverride - The reader, when it is not the one
- *   reading now.
- * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
- * @returns {boolean} Whether the reader may read nothing there.
- * @private
- */
-function deniedWithNothingBeneath(wrapper, targetPath, callerOverride, kept) {
-	if (readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) return false;
-	const probePath = `${targetPath}.${ANY_MEMBER_SEGMENT}`;
-	const beneath = readGateDecision(wrapper, probePath, callerOverride, kept);
-	if (beneath.allowed) return false;
-	return !wrapper.____slothlet.handlers.permissionManager.allowsBeneath(beneath.caller, targetPath, probePath);
-}
 
 // What `util.inspect` shows for an accessor, as it shows one of a plain object: `[Getter]`, `[Setter]` or
 // `[Getter/Setter]`, without running it. Shared constants, one per form, built on the first ask — the inspect
@@ -4663,7 +4603,6 @@ export function ValuesLayer(Base) {
 					NODE_VALUE_OFS,
 					frontedDataMember,
 					dataReadOptions,
-					nothingRefusedBeneath,
 					circular,
 					answerNode,
 					ownObjectSite,
@@ -4691,10 +4630,7 @@ export function ValuesLayer(Base) {
 					WELL_KNOWN_SYMBOLS,
 					TYPED_ARRAY_BYTE_LENGTH,
 					TYPED_ARRAY_LENGTH,
-					serializesItself,
-					registerInspectHook,
-					asText,
-					textAnswer
+					registerInspectHook
 				});
 				Base.define("is", {
 					registeredProxy: isRegisteredProxy,
@@ -4725,6 +4661,8 @@ export function ValuesLayer(Base) {
 					moduleStandIn: isModuleStandIn,
 					moduleProxy: isModuleProxy,
 					moduleProxyRoute,
+					moduleProxyShapeEntry,
+					nodeAbove: (wrapper, value) => shownNodeFor(memberShownContext(wrapper), value),
 					builtinFunction: isBuiltinFunction,
 					slotObject: isSlotObject,
 					nativeIterator: isNativeIterator,
@@ -4782,6 +4720,8 @@ export function ValuesLayer(Base) {
 					runStoredViewFor = methods.run.runStoredViewFor;
 					runStoredAt = methods.run.runStoredAt;
 					runSelfDelegated = methods.run.runSelfDelegated;
+					frameworkViewTargets = methods.rules.FRAMEWORK_VIEW_TARGETS;
+					runViewReals = methods.run.runViewReals;
 					realClass = registered;
 					moduleKey = methods.module.key;
 					moduleObjectOf = methods.module.objectOf;
@@ -4799,7 +4739,12 @@ export function ValuesLayer(Base) {
 					hasOwnMember = methods.has.ownMember;
 					memberHoldsCode = methods.rules.memberHoldsCode;
 					readGateDecision = methods.read.gateDecision;
+					resultViews = methods.given.results;
+					isResultView = methods.given.isView;
+					viewRecord = methods.given.viewRecord;
+					resultPreWalk = methods.given.preWalk;
 					readsNothingBeneath = methods.rules.readsNothingBeneath;
+					moduleProxyMemberOpen = methods.read.moduleProxyMemberOpen;
 					capturedViewChildren = methods.captured.viewChildren;
 					hasOwn = methods.has.own;
 					NODE_MEMBER = methods.views.NODE_MEMBER;
@@ -4807,7 +4752,7 @@ export function ValuesLayer(Base) {
 					functionOf = methods.function.of;
 					SELF_MEMBER_VIEWS = methods.views.SELF_MEMBER_VIEWS;
 					SELF_VIEW_NODES = methods.views.SELF_VIEW_NODES;
-					ANY_MEMBER_SEGMENT = methods.membrane.ANY_MEMBER_SEGMENT;
+					moduleProxyMember = methods.membrane.isModuleProxyMember;
 					CROSSING_ORIGINS = methods.membrane.CROSSING_ORIGINS;
 					CROSSINGS = methods.membrane.CROSSINGS;
 					INBOUND_VIEWS = methods.membrane.INBOUND_VIEWS;
@@ -5030,195 +4975,29 @@ export function ValuesLayer(Base) {
 			}
 
 			/**
-			 * Stand-in for a value that serializes through its own `toJSON`, in a snapshot handed to `JSON.stringify`: its
-			 * `toJSON` runs the value's own, as `JSON.stringify` would, and leaves out of what that gives each member the reader
-			 * may not read at the value's path and the member's name (see {@link redactSerializedResult}).
-			 * @param {object} wrapper - Wrapper the snapshot was extracted from.
-			 * @param {object} value - The value.
-			 * @param {string} path - Api path the value is at.
-			 * @param {{currentWrapper: object, context: object}|undefined} callerOverride - The reader, when it is not the one
-			 *   reading now.
-			 * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
-			 * @returns {object} The stand-in.
-			 * @private
-			 */
-			___serializedHolder(value, path, walk) {
-				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
-				const wrapper = this;
-				const holder = Objects.create(null);
-				holder.toJSON = (key) => wrapper.___redactToJSONResult(Reflect.apply(value.toJSON, value, [key]), path, walk.readers, walk.kept);
-				return holder;
-			}
-
-			/**
-			 * What a module's own `toJSON` gave, with the members the reader may not read left out at `basePath` and each
-			 * member's name, as a node's own members are left out of its serialization (see {@link redactSerialized}):
-			 * an object member the rules leave the reader nothing of goes, arrays are read element by element at `<path>.<i>`,
-			 * and a value inside that serializes through a `toJSON` of its own is held to the same at its path. What the result
-			 * holds is never changed: an object or array that loses a member is copied (see {@link ___redactCopy}).
-			 * @param {object} wrapper - The node whose `toJSON` gave the result.
-			 * @param {*} data - What the `toJSON` gave.
-			 * @param {string} basePath - Api path the result stands for.
-			 * @param {object} walk - The walk this member is part of (see {@link ___redactWalk}).
-			 * @returns {*} `data`, or a copy of it with what the reader may not read left out.
-			 * @private
-			 *
-			 * @example
-			 * // rule: deny reader.** → owner.cfg.hidden; owner.cfg.toJSON() gives { pub: 1, hidden: "H" }
-			 * JSON.stringify(self.owner.cfg); // '{"pub":1}'
-			 */
-			___redactSerializedResult(data, basePath, walk) {
-				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
-				const wrapper = this;
-
-				if (!data || typeof data !== "object" || isTerminalData(data) || resolveWrapper(data) !== null) return data;
-				return wrapper.___redactCopy(data, walk, (key, value, own) => {
-					const targetPath = `${basePath}.${key}`;
-					if (isTerminalData(value)) {
-						if (!walk.refused((reader) => !readGateDecision(wrapper, targetPath, reader, walk.kept).allowed)) return;
-						delete own()[key];
-					} else if (value === null || typeof value !== "object" || resolveWrapper(value) !== null) {
-						// A function is left out by JSON.stringify, and a node serializes for its reader through its own toJSON.
-						return;
-					} else if (walk.refused((reader) => deniedWithNothingBeneath(wrapper, targetPath, reader, walk.kept))) {
-						delete own()[key];
-					} else if (serializesItself(value)) {
-						own()[key] = wrapper.___serializedHolder(value, targetPath, walk);
-					} else {
-						return wrapper.___redactMember(own, key, value, walk, (on) => wrapper.___redactSerializedResult(value, targetPath, on));
-					}
-					walk.redactions++;
-				});
-			}
-
-			/**
-			 * One object of a redaction walk, for a node's snapshot and a `toJSON` result alike: the object itself, or the copy
-			 * of it with what the reader may not read left out. The objects held are those on the current path only, so an
-			 * object held at two keys is decided at each, by that path's rules. An object is copied only when something beneath
-			 * it is redacted, or when it refers back to an object above it that is copied; otherwise it is handed over as it is,
-			 * private fields and identity with it. A member that refers back to an object on the path is that object's copy,
-			 * never the original, which still holds what the rules deny (#2050).
-			 * @param {object} data - The object or array.
-			 * @param {{building: Map<object, {depth: number, own: function(): object}>, redactions: number, low: number,
-			 *   walked: Set<object>}} walk - The objects on the current path, how many members the walk has redacted, the
-			 *   shallowest depth referred back to beneath the object being walked, and every object walked so far.
-			 * @param {function(string, *, function(): object): void} visit - Decides one member: it writes what changes to the
-			 *   copy (`own()`), and counts a redaction in `walk.redactions`.
-			 * @returns {object} `data`, or its copy.
-			 * @private
-			 */
-			___redactCopy(data, walk, visit) {
-				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
-
-				const onPath = MapMethods.get(walk.building, data);
-				if (onPath !== undefined) {
-					walk.ringed = true;
-					if (onPath.depth < walk.low) walk.low = onPath.depth;
-					return onPath.own();
-				}
-				SetMethods.add(walk.walked, data);
-				let copy = null;
-				// The copy keeps an array an array and an object's prototype, so a `toJSON` it inherits still serializes it.
-				const own = () =>
-					(copy ??= Arrays.isArray(data) ? Objects.assign([], data) : Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
-				const depth = walk.building.size;
-				const redactions = walk.redactions;
-				const lowAbove = walk.low;
-				walk.low = Infinity;
-				MapMethods.set(walk.building, data, { depth, own });
-				for (let ofIndex = 0, ofList = Objects.keys(data); ofIndex < ofList.length; ofIndex++) {
-					visit(ofList[ofIndex], data[ofList[ofIndex]], own);
-				}
-				MapMethods.delete(walk.building, data);
-				// Nothing redacted beneath and no reference to an object above: a copy made for a member that referred back to
-				// this object, or to one beneath it, is dropped with it.
-				const unchanged = walk.redactions === redactions && walk.low >= depth;
-				if (lowAbove < walk.low) walk.low = lowAbove;
-				return unchanged ? data : (copy ?? data);
-			}
-
-			/**
-			 * What a `toJSON` of a node's own gave, held for each reader in turn (see {@link redactSerializedResult}),
-			 * when the permission system gates reads.
+			 * What a `toJSON` of a node's own gave, handed out for each reader in turn as a view at the node's path (see
+			 * {@link resultViews}), when the permission system gates reads: a member the reader may not read is absent, and
+			 * nothing is copied.
 			 * @param {object} wrapper - The node's wrapper.
 			 * @param {*} result - What the `toJSON` gave.
 			 * @param {string} path - The node's api path.
 			 * @param {Array<{currentWrapper: object, context: object}|undefined>} readers - The readers (`undefined` for whoever is
 			 *   reading now).
 			 * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
-			 * @returns {*} The result with what the readers may not read left out.
+			 * @returns {*} The result, or its view.
 			 * @private
 			 */
 			___redactToJSONResult(result, path, readers, kept) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
-				const wrapper = this;
-				const pm = wrapper.____slothlet.handlers?.permissionManager;
-				if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return result;
-				if (!result || typeof result !== "object" || isTerminalData(result) || resolveWrapper(result) !== null) return result;
-				const walk = wrapper.___redactWalk(readers, kept, path, false);
-				return nothingRefusedBeneath(wrapper, result, walk) ? result : wrapper.___redactSerializedResult(result, path, walk);
-			}
-
-			/**
-			 * Start a redaction walk, with who is reading resolved once for all of it.
-			 * @param {Array<object|undefined>} readers - The readers (`undefined` for whoever is reading now).
-			 * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
-			 * @param {string} path - Api path of what is walked.
-			 * @param {boolean} snapshot - Whether it is a node's snapshot.
-			 * @param {boolean} [asks=false] - Whether building what is walked already ran a module's code.
-			 * @returns {object} The walk.
-			 * @private
-			 */
-			___redactWalk(readers, kept, path, snapshot, asks = false) {
-				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
-				const wrapper = this;
-				const told = mapList(readers, (reader) => {
-					if (reader !== undefined) return reader;
-					const { verdict, callerWrapper, identity, ctx } = resolveEnforcedCaller(wrapper, undefined, kept);
-					if (verdict === "enforce") return { currentWrapper: callerWrapper, ceiling: identity.ceiling, context: ctx.context ?? null };
-					return verdict === "deny" ? { unresolved: true } : null;
-				});
-				return {
-					building: new Map(),
-					redactions: 0,
-					low: Infinity,
-					ringed: false,
-					past: 0,
-					walked: new Set(),
-					readers,
-					told,
-					refused: refusedAny(told),
-					kept,
-					path,
-					snapshot,
-					asks
-				};
-			}
-
-			/**
-			 * Walk one object member of a redaction walk, or, in a snapshot far enough past a ring, leave an object walked
-			 * before for when it is read.
-			 * @param {function(): object} own - Gives the copy of the object holding it.
-			 * @param {string} key - The member.
-			 * @param {object} value - Its value.
-			 * @param {object} walk - The walk (see {@link ___redactWalk}).
-			 * @param {function(object): *} redact - Gives the member's value, redacted, for a walk.
-			 * @returns {void}
-			 * @private
-			 */
-			___redactMember(own, key, value, walk, redact) {
-				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
-				if (!pastRing(walk, value)) {
-					const redacted = redact(walk);
-					if (redacted !== value) own()[key] = redacted;
-					return;
-				}
-				walk.redactions++;
-				if (walk.asks) return deferMember(own(), key, circular);
-				const told = (walk.later ??= laterReaders(this, walk));
-				const above = mapEntriesToArray(walk.building);
-				const later = { ...walk, readers: told, told, refused: refusedAny(told), redactions: 0, low: Infinity, ringed: false, past: 0 };
-				deferMember(own(), key, () => redact({ ...later, building: mapFrom(above) }));
+				const viewed = resultViews(this, result, path, readers, kept);
+				// What the node's own `toJSON` gave is handed out: the getters of it run as the reader the view was
+				// made for (#2418). The getters the serialization runs run when it is made, decided for the reader it
+				// is made for, and a member met again in it answers the view already built for it when nothing can be
+				// refused (#2418). What is handed is the view: it decides member by member, for whoever reads it now.
+				const handedRecord = viewRecord(viewed);
+				if (handedRecord !== undefined) handedRecord.handed = true;
+				resultPreWalk(viewed);
+				return viewed;
 			}
 
 			/**
