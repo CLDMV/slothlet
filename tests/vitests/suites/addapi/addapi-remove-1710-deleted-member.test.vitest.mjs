@@ -399,21 +399,22 @@ for (const { name, mode, runtime, permissions, collision } of MATRIX) {
 			expect(api.pair?.second?.a).toBeUndefined();
 		});
 
-		it("reports no owner and no conflict for the member the host deleted", async () => {
+		it("keeps the records a host delete retired reported, the marker never showing", async () => {
 			api = await createInstance([], { diagnostics: true });
 
 			expect(await api.pair.second()).toBe("second");
+			const before = [...api.slothlet.diag.owner.get("pair.second")];
 			expect(delete api.pair.second).toBe(true);
 
-			// The absent marker is the framework's own record of the delete: it shows as nobody's — no owner,
-			// and no conflict with the entries the delete retired. The member added over it and removed again
-			// leaves it the same.
-			expect(api.slothlet.diag.owner.get("pair.second")).toBeNull();
+			// The records the delete retired stay reported (the host-delete contract, the #2281-era rows):
+			// the absent marker is the framework's own record of the delete, it shows as nobody's and never
+			// appears in the set. The member added over it and removed again leaves the records the same.
+			expect([...api.slothlet.diag.owner.get("pair.second")]).toEqual(before);
 
 			await api.slothlet.api.add("pair.second", () => "added", { id: "m1" });
 			await api.slothlet.api.remove("m1");
 
-			expect(api.slothlet.diag.owner.get("pair.second")).toBeNull();
+			expect([...api.slothlet.diag.owner.get("pair.second")]).toEqual(before);
 			expect(api.slothlet.diag.owner.list().conflicts.filter((conflict) => conflict.path.join(".") === "pair.second")).toEqual([]);
 		});
 
@@ -446,11 +447,12 @@ for (const { name, mode, runtime, permissions, collision } of MATRIX) {
 				api.pair.second = () => "host";
 			}
 
-			// Every round retires what the one before it stacked: the path's stack holds the tombstone and the
-			// live write-back, never one entry per round, and the delete of an already-absent member adds
-			// nothing (rule 4).
+			// Every round retires what the one before it stacked: the path's stack holds the base record the
+			// delete kept (the host-delete contract), the tombstone, and the live write-back's two records —
+			// the placement and its creation record — never one entry per round, and the delete of an
+			// already-absent member adds nothing (rule 4).
 			const stack = ownership.getPathHistory("pair.second");
-			expect(stack.length).toBeLessThanOrEqual(2);
+			expect(stack.length).toBeLessThanOrEqual(4);
 			expect(await api.pair.second()).toBe("host");
 
 			await api.slothlet.reload();
@@ -510,14 +512,16 @@ for (const { name, mode, runtime, permissions, collision } of MATRIX) {
 
 			// A delete the run makes through `api` is the host's own change to the instance: it reaches the
 			// instance and pushes the tombstone, exactly as a delete made outside a run does — the member is
-			// gone from the instance, and the diagnostics report nobody where the tombstone stands.
+			// gone from the instance, and the records the delete retired stay reported, the marker never
+			// showing in the set.
+			const before = [...api.slothlet.diag.owner.get("pair.second")];
 			await api.slothlet.context.run.self({}, () => {
 				expect(delete api.pair.second).toBe(true);
 				expect("second" in api.pair).toBe(false);
 			});
 
 			expect("second" in api.pair).toBe(false);
-			expect(api.slothlet.diag.owner.get("pair.second")).toBeNull();
+			expect([...api.slothlet.diag.owner.get("pair.second")]).toEqual(before);
 		});
 
 		// The no-delete contrast holds under the merge collision only: under merge the add over the
