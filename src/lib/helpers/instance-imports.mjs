@@ -2459,7 +2459,25 @@ function noteLeafFiles(instanceID, paths) {
 }
 
 /**
- * Whether a file is a leaf file of a live instance's api tree (see {@link LEAF_FILES}).
+ * Whether a slash path runs through a folder named `lib`. The lib rule is what the folder's name says wherever the
+ * folder sits, so a file of a `lib` folder is a lib file even when the folder is composed into an instance's api tree
+ * (#1578) — and module code imports lib files wherever they live. A file named `lib` itself is not one: only the
+ * path's folders count, never its last segment.
+ * @param {string} path - The slash path (a {@link packageKey}).
+ * @returns {boolean} True when a folder of the path is named `lib`.
+ * @private
+ */
+function inLibFolder(path) {
+	const segments = splitText(path, "/");
+	for (let index = 0; index < segments.length - 1; index++) if (segments[index] === "lib") return true;
+	return false;
+}
+
+/**
+ * Whether a file is a leaf file of a live instance's api tree (see {@link LEAF_FILES}). A file of a `lib` folder is
+ * not one, even when the folder sits inside the composed tree (see {@link inLibFolder}); a file of the api tree itself
+ * is, and stays a leaf-file import target by every route ({@link refuseLeafImport}, {@link refuseLeafEdge},
+ * {@link checkLeafImports}, {@link checkModuleImport}).
  * @param {string} ref - The file's URL, path or vite id.
  * @returns {boolean} True for a leaf file.
  * @private
@@ -2468,7 +2486,8 @@ function isLeafFile(ref) {
 	if (typeof ref !== "string" || MapMethods.size(LEAF_FILES) === 0) return false;
 	if (!StringMethods.startsWith(ref, "file:") && !StringMethods.startsWith(ref, "/") && RegExpMethods.exec(/^[A-Za-z]:[\\/]/, ref) === null)
 		return false;
-	return MapMethods.has(LEAF_FILES, packageKey(ref));
+	const key = packageKey(ref);
+	return MapMethods.has(LEAF_FILES, key) && !inLibFolder(key);
 }
 
 /**
