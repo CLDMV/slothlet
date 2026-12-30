@@ -150,6 +150,24 @@ function isLeafValue(value) {
 const HOST_ABSENT_MODULE = Symbol("host absent");
 
 /**
+ * The mark an ownership entry is identified by when a carried creation is placed beneath what the replaced
+ * tree's stack held (#1736): the entry's module over its source. A host-absent tombstone's module is the
+ * marker symbol (#1710), which reads as its description — one renderer answers the mark at both ends, where
+ * the marks are built from the replaced record and where they are matched against the fresh stack, so the
+ * tombstone the delete left is named the same way in both.
+ * @param {object} entry - The ownership entry.
+ * @returns {string} The mark.
+ * @public
+ *
+ * @example
+ * beneathMarkOf(entry); // "base_slothlet/loaded", or "host absent/core" for a tombstone
+ */
+export function beneathMarkOf(entry) {
+	const moduleID = typeof entry.moduleID === "symbol" ? entry.moduleID.description : entry.moduleID;
+	return `${moduleID}/${entry.source}`;
+}
+
+/**
  * Own enumerable string keys of `value` whose descriptor is a plain data property — an accessor is
  * skipped so indexing a module's exports never runs user getter code.
  * @param {object|Function} value - Value whose keys to list.
@@ -1086,7 +1104,7 @@ export class OwnershipManager extends ComponentBase {
 			if (Arrays.isArray(beneath) && beneath.length > 0) {
 				const below = setFrom(beneath);
 				for (let index = stack.length - 1; index >= 0; index -= 1) {
-					if (SetMethods.has(below, `${stack[index].moduleID}/${stack[index].source}`)) {
+					if (SetMethods.has(below, beneathMarkOf(stack[index]))) {
 						at = index + 1;
 						break;
 					}

@@ -105,7 +105,7 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { GENERATION_EPOCH, GENERATION_REPLACED, IN_BUILD } from "#helpers/flow-stores";
-import { CREATED_SOURCE } from "./ownership.mjs";
+import { CREATED_SOURCE, beneathMarkOf } from "./ownership.mjs";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -2723,7 +2723,7 @@ export class ApiManager extends ComponentBase {
 				}
 				// What the replaced tree's record showed BELOW the creation: the carried record goes above the topmost of
 				// those the reloaded stack holds, beneath everything above them (#1736).
-				const beneath = at > 0 ? mapList(copyList(history, 0, at), (below) => `${below.moduleID}/${below.source}`) : [];
+				const beneath = at > 0 ? mapList(copyList(history, 0, at), beneathMarkOf) : [];
 				const carried = ownership.register({
 					moduleID: entry.moduleID,
 					apiPath,
