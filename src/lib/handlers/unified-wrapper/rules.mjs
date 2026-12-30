@@ -278,6 +278,20 @@ function frameworkWrite(node, write) {
 }
 
 /**
+ * Whether a write to the node is one the framework is making now: inside the synchronous extent of one
+ * {@link frameworkWrite} on it. A build in flight does not open this for the whole of itself — the build's
+ * own writes each carry their window, and a write other code makes while the build is suspended (a module
+ * awaiting at its top level, the host in a job of its own) is checked as any write is (#1408).
+ * @param {object} node - The node written: a wrapper proxy or wrapper, or an instance's api root.
+ * @returns {boolean} Whether the framework's own write is open on it.
+ * @internal
+ */
+function frameworkWriteOpen(node) {
+	const wrapper = resolveWrapper(node) ?? (WeakSetMethods.has(ROOT_PROXIES, node) ? node : null);
+	return wrapper !== null && MapMethods.has(FRAMEWORK_WRITES, wrapper);
+}
+
+/**
  * Refuse an access a module makes through an api node it was handed once its instance has shut down: the node reads,
  * lists, describes and calls nothing for it then, whatever it was allowed while the instance ran. The host reading its
  * own `api` is no module's access and is not refused here.
@@ -725,12 +739,7 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		if (receiverIsForeign(wrapper, args[3])) return FunctionMethods.apply(trap, undefined, args);
 		const prop = args[1];
 		const slothlet = wrapper.____slothlet;
-		if (
-			typeof prop !== "string" ||
-			isFrameworkReservedKey(prop) ||
-			MapMethods.has(FRAMEWORK_WRITES, wrapper) ||
-			slothlet.____buildDepth > 0
-		)
+		if (typeof prop !== "string" || isFrameworkReservedKey(prop) || frameworkWriteOpen(wrapper))
 			return FunctionMethods.apply(trap, undefined, args);
 		const internal = wrapper.____slothletInternal;
 		const parts = filterList(splitText(String(internal.apiPath), "."), Boolean);
@@ -2659,7 +2668,7 @@ function selfFormReadable(wrapper, path, value, kept = null, access = null, seen
  * @internal
  */
 function assertRootChange(slothlet, prop) {
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	if (frameworkWriteOpen(slothlet.boundApi)) return;
 	assertOwnedWriteAt(rootGate(slothlet), typeof prop === "string" ? [prop] : []);
 	if (!SetMethods.has(SELF_FRAMEWORK_ROOTS, prop)) return;
 	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
@@ -3250,7 +3259,7 @@ function shellValue(wrapper, prop) {
  */
 function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 	if (!slothlet.handlers?.permissionManager?.isEnabled()) return;
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	if (frameworkWriteOpen(slothlet.boundApi)) return;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
 	if (resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value)) return;
 	// A definition the object cannot take: thrown as the language's `TypeError`, coded and translated.
@@ -3285,7 +3294,7 @@ function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 function refuseFixedAccessorDefinition(slothlet, prop, descriptor, holder) {
 	if (descriptor.get === undefined && descriptor.set === undefined) return;
 	if (!slothlet.handlers?.permissionManager?.isEnabled()) return;
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	if (frameworkWriteOpen(slothlet.boundApi)) return;
 	// A member the invariants already bind is the engine's to judge. Omitted `configurable` is `false` for a member that
 	// does not exist yet, and the held one for one that does.
 	const held = Reflect.getOwnPropertyDescriptor(holder, prop);
@@ -3742,6 +3751,7 @@ export function RulesLayer(Base) {
 				Base.define("rules", {
 					extractChainRead,
 					FRAMEWORK_WRITES,
+					frameworkWriteOpen,
 					ROOT_PROXIES,
 					refuseEndedAccess,
 					registerRunView,
