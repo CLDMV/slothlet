@@ -3889,10 +3889,29 @@ function enforceFrontUse(slothlet, place, write, onInstance = !place.current(), 
 		holderParts.length === 0
 			? rootGate(slothlet)
 			: asFrontPlace(slothlet, onInstance, () => {
-					const node = nodeAtPath(slothlet, holderParts);
-					if (node === undefined) return null;
+					// A key the running run borrows (#936): the walk starts at the view the run reads the key
+					// through (see `treeBorrow.start`), as a path read does. The run's tree holds the lender's
+					// plain value at a borrowed key, which no walk of the run's tree's raw objects holds a
+					// wrapper for; the view reads through the lender's own node, and that node decides.
+					let node = null;
+					let from = 0;
+					if (slothlet._borrowers !== 0) {
+						const borrowed = treeBorrow.start(slothlet, holderParts[0]);
+						if (borrowed !== undefined) {
+							node = borrowed;
+							from = 1;
+						}
+					}
+					if (node === null) node = nodeAtPath(slothlet, holderParts);
+					for (let index = from; index < holderParts.length && node !== null && node !== undefined; index++) {
+						node = node[holderParts[index]];
+					}
+					if (node === undefined || node === null) return null;
 					// The gate reads the wrapper's own internals, which its proxy hides: the wrapper behind it decides.
-					return resolveWrapper(node) ?? node;
+					// A view of a borrowed subtree reads through the node that answers it (see `runViewNode`), which is
+					// the node's proxy — resolved to the wrapper behind it, as the gate reads the wrapper directly.
+					const real = runViewNode(node) ?? node;
+					return resolveWrapper(real) ?? real;
 				});
 	if (holder === null || holder === undefined) {
 		// No tree holds a node at the holder path: decided with the root's gate on the full path, as the uncached
@@ -6078,7 +6097,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (snap !== null && !childLocal && member) {
 				const builtin = builtinBehind(value);
 				if (builtin !== null) {
-					const copy = builtinCopy(snap, builtin);
+					// A key the run borrows answers the lender's node live (see `borrowAnswersAsItself`), so its
+					// built-in copy holds the content the built-in has now (#936): a module's own change to it
+					// between the snapshot and the read is what the reader reads, as it is in a run that borrows
+					// nothing. What the run's tree owns reads as of the run's start, as before.
+					const copy = borrowedHere() ? currentBuiltinCopy(snap, builtin) : builtinCopy(snap, builtin);
 					// The host reads a built-in of a key the run borrows as a front over the run's copy, as it reads one of a tree the
 					// run owns: its changes reach the instance's object and the copy (#936).
 					if (host && typeof prop === "string" && hostOfBorrowed(prop))
