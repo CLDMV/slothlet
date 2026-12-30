@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T20:55:21-08:00 (1798520121)
+ *	@Last modified time: 2026-12-30T13:59:55-08:00 (1798667995)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2291,9 +2291,12 @@ export class PermissionManager extends ComponentBase {
 	 * @param {PermissionCallMeta|null} [callMeta=null] - Call/construct metadata (#455): `{ args, target }`
 	 *   from the invocation, forwarded to function conditions as their second argument. Null for reads,
 	 *   hooks, the internal control surface, and silent queries.
-	 * @param {{ principalGrace?: boolean, moduleCaller?: boolean, newMember?: boolean, heldMember?: boolean, operation?: "call"|"read", via?: ReadonlyArray<string> }|null} [options=null] - Enforcement options.
+	 * @param {{ principalGrace?: boolean, moduleCaller?: boolean, newMember?: boolean, heldMember?: boolean, operation?: "call"|"read", via?: ReadonlyArray<string>, noSelfBypass?: boolean }|null} [options=null] - Enforcement options.
 	 * @param {boolean} [options.principalGrace=false] - Accept a principal whose epoch is current even if its
 	 *   `ttl` has elapsed (#459). Set only by a promoted call re-enforcing right after its resolve.
+	 * @param {boolean} [options.noSelfBypass=false] - The self-call bypass is not taken: the check asks the
+	 *   rules whatever the caller's file is. Set for the every-module hold's modules (#1726), whose co-sign is
+	 *   asked by their rules where the bypass answers for code of a file calling its own.
 	 * @param {boolean} [options.moduleCaller=false] - The caller is a module even though no source file is
 	 *   known for it (#508). A module-private target is then denied outright instead of being judged by
 	 *   the `permissions.private.host` policy, which is what a null `callerFilePath` otherwise means.
@@ -2343,13 +2346,14 @@ export class PermissionManager extends ComponentBase {
 				callerFilePath,
 				targetFilePath,
 				runtimeContext,
-				true,
+				options?.noSelfBypass === true ? false : true,
 				callMeta,
 				options?.moduleCaller === true,
 				options?.dataMember ?? null,
 				options?.newMember === true,
 				options?.heldMember === true,
-				options?.operation === "read" ? "read" : "call"
+				options?.operation === "read" ? "read" : "call",
+				options?.noSelfBypass === true
 			);
 		} finally {
 			this.#principalGrace = priorGrace;
@@ -4539,6 +4543,8 @@ export class PermissionManager extends ComponentBase {
 	 *   {@link enforceAccess}).
 	 * @param {boolean} [heldMember=false] - The target is a member a value beneath a node holds (see {@link enforceAccess}).
 	 * @param {"call"|"read"} [operation="call"] - The operation decided: only the rules whose level covers it take part.
+	 * @param {boolean} [noSelfBypass=false] - The self-call bypass is not taken (#1726): the rules decide whatever
+	 *   the caller's file is, asked for the every-module hold's modules. Never cached — the bypassed verdict is.
 	 * @returns {{ allowed: boolean, event: string|null, payload: object|null, hasConditionalRules?: boolean }} Decision record.
 	 * @private
 	 */
@@ -4554,7 +4560,8 @@ export class PermissionManager extends ComponentBase {
 		dataMember = null,
 		newMember = false,
 		heldMember = false,
-		operation = "call"
+		operation = "call",
+		noSelfBypass = false
 	) {
 		// Global toggle: when off, everything is allowed (no event to emit).
 		// Exception: slothlet.permissions.control.** is always subject to rule evaluation while the system is off
@@ -4576,7 +4583,9 @@ export class PermissionManager extends ComponentBase {
 		if (privacy !== null) return privacy;
 
 		// Self-call bypass: same source file always allowed. A private target never gets here: privacy decided it.
-		if (callerFilePath && targetFilePath && callerFilePath === targetFilePath) {
+		// The every-module hold's modules (#1726) are asked without it: a module's node standing for the module is
+		// no code of the target's file, and its rules name it, so they decide where any module would be refused.
+		if (!noSelfBypass && callerFilePath && targetFilePath && callerFilePath === targetFilePath) {
 			return {
 				allowed: true,
 				event: "permission:self-bypass",
