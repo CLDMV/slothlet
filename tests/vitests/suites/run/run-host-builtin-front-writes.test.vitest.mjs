@@ -1,7 +1,7 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: tests/vitests/suites/run/run-host-builtin-front-eager-live.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/run/run-host-builtin-front-writes.test.vitest.mjs
  *	@Date: 2026-12-04T14:00:00-08:00 (1796421600)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
@@ -16,7 +16,7 @@
 /**
  * @fileoverview Writes through the run's view and module code's `self` in a run that has a tree of its own, where the
  * host reads a built-in through `api` as a front over the run's copy while the run's view and module code's `self`
- * keep writing the run's copy alone (#981), over the eager / async part of the matrix.
+ * keep writing the run's copy alone (#981), over the whole mode / runtime / permissions / isolation matrix.
  * @description
  * A file exports a `Map`, a `Set`, a `Date`, a `Uint8Array`, a `RegExp` and a `DataView`, and another a `Set` as its
  * default export. Once a run mounts a module with `api.slothlet.api.add()` (so the run has a tree of its own):
@@ -33,7 +33,7 @@
  * Fixture: `api_tests/api_test_run_host_builtin_front` (`lib/elements.mjs` holds the element writes; the method and
  * brand writes are `api_test_run_host_builtin_writes`'s), and `api_test_run_write_copies_extra` as the module the run
  * mounts.
- * @module tests/vitests/suites/run/run-host-builtin-front-eager-live
+ * @module tests/vitests/suites/run/run-host-builtin-front-writes
  */
 
 import path from "node:path";
@@ -88,7 +88,7 @@ function untouched(name) {
 
 const ELEMENTS = Object.keys(ELEMENT_WRITES);
 
-describe.each(CONFIGS.filter(({ mode, runtime }) => mode === "eager" && runtime === "live"))(
+describe.each(CONFIGS)(
 	"writes through the run's view and self in a run with a tree of its own ($mode, $runtime, $label, $isolation isolation)",
 	({ mode, runtime, options, isolation }) => {
 		const opened = [];
