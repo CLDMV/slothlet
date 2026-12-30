@@ -147,6 +147,11 @@ const enforceModuleReadGate = (wrapper, prop, resolvedValue, kept, access, extra
 let delegationDepth = 0;
 const DELEGATION_DEPTH_LIMIT = 64;
 
+/** The description-answer cache of the values layer, opened and closed around a descriptor trap's answer. @private */
+let redactionWalkBegin;
+/** The description-answer cache of the values layer, opened and closed around a descriptor trap's answer. @private */
+let redactionWalkEnd;
+
 /**
  * Delegate a change to the node the impl fronts (see the traps' delegation, #1394), refused past
  * the depth bound: a cycle of nodes holding one another cannot be answered.
@@ -1958,6 +1963,8 @@ export function TrapsLayer(Base) {
 					isPastFixedLength = methods.is.pastFixedLength;
 					isPosition = methods.is.position;
 					isReadRedacted = methods.is.readRedacted;
+					redactionWalkBegin = methods.is.readRedactedWalkBegin;
+					redactionWalkEnd = methods.is.readRedactedWalkEnd;
 					isUnchangingDefinition = methods.is.unchangingDefinition;
 					ownsPrototype = methods.values.ownsPrototype;
 					valueHoldsName = methods.values.valueHoldsName;
@@ -4371,7 +4378,7 @@ export function TrapsLayer(Base) {
 				 * @description
 				 * Provides descriptors for target (wrapper), impl properties, filtering internals.
 				 */
-				const getOwnPropertyDescriptorTrap = (target, prop, redact = true, access = null) => {
+				const getOwnPropertyDescriptorTrapAnswer = (target, prop, redact = true, access = null) => {
 					// The engine's check of a definition a view just made reads the node's fixed members ungated (#625).
 					const engineCheck = takeInvariantRead(wrapper, prop);
 					// A node a module kept, describing a member through this one, says who it reads for: taken first, before
@@ -4834,6 +4841,17 @@ export function TrapsLayer(Base) {
 					}
 
 					return undefined;
+				};
+				const getOwnPropertyDescriptorTrap = (target, prop, redact = true, access = null) => {
+					// One answer per description: while this answer's descriptor traps run, each (member, listing, kept
+					// reader) question answers once (see isReadRedacted) — the asks a fronted node's trap makes back
+					// would otherwise re-walk the whole chain below it, exponentially in the fronting depth (#1728).
+					redactionWalkBegin();
+					try {
+						return getOwnPropertyDescriptorTrapAnswer(target, prop, redact, access);
+					} finally {
+						redactionWalkEnd();
+					}
 				};
 
 				/**
