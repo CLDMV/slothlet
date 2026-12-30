@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T19:30:40-08:00 (1798255840)
+ *	@Last modified time: 2026-12-30T10:45:43-08:00 (1798656343)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -215,14 +215,6 @@ export const SILENT_BUILD = Symbol("slothlet.silentBuild");
  * @internal
  */
 export const IN_BUILD = Symbol("slothlet.inBuild");
-
-/**
- * The key of the instance's method that says whether the calling code is outside the builds of a full reload that is
- * under way: a change it makes is the host's, though a build is running.
- * @type {symbol}
- * @internal
- */
-export const HOST_IN_RELOAD = Symbol("slothlet.hostInReload");
 
 /**
  * The key of the instance's method that hands a copy build the URL the copied tree imported a file from, so the copy

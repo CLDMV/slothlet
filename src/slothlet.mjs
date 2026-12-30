@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T18:35:47-08:00 (1798511747)
+ *	@Last modified time: 2026-12-30T10:45:55-08:00 (1798656355)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -117,7 +117,6 @@ import {
 	RECORD_OPERATION,
 	SILENT_BUILD,
 	IN_BUILD,
-	HOST_IN_RELOAD,
 	TREE_WRITE,
 	untrackRunStores,
 	whenIdle,
@@ -4126,17 +4125,6 @@ class Slothlet {
 	[IN_BUILD]() {
 		const mark = currentBuildMark(this);
 		return mark !== undefined && mark !== null && typeof mark === "object" && mark.copyOf === this;
-	}
-
-	/**
-	 * [HOST_IN_RELOAD] - Whether a full reload is building its new copy and the calling code is not one of its builds.
-	 * @returns {boolean} True for such code.
-	 * @internal
-	 */
-	[HOST_IN_RELOAD]() {
-		return (
-			this.#reloadWindow !== null && !this.#reloadWindow.closed && markOf(this, BUILD_MARK) !== this.#reloadWindow.mark && !this[IN_BUILD]()
-		);
 	}
 
 	/**
