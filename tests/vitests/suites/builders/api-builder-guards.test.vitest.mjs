@@ -41,27 +41,13 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { getSlothlet } from "../../setup/instance-of.mjs";
+import { makeHookedApi as makeApi } from "../../setup/api-instance.mjs";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/**
- * Create a default eager API from the standard test directory.
- * @param {object} [extra={}] - Additional config options.
- * @returns {Promise<object>} Slothlet API proxy.
- */
-async function makeApi(extra = {}) {
-	return slothlet({
-		mode: "eager",
-		runtime: "async",
-		hook: { enabled: true },
-		base: TEST_DIRS.API_TEST,
-		...extra
-	});
-}
 
 /**
  * Create a default eager API with diagnostics enabled.
@@ -75,15 +61,6 @@ async function makeApiWithDiag() {
 		diagnostics: true,
 		base: TEST_DIRS.API_TEST
 	});
-}
-
-/**
- * Retrieve the raw slothlet instance from any wrapper in the API.
- * @param {object} api - Slothlet API proxy.
- * @returns {object} Internal slothlet instance.
- */
-function getSlothlet(api) {
-	return resolveWrapper(api.math).____slothlet;
 }
 
 // ---------------------------------------------------------------------------

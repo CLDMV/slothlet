@@ -28,20 +28,12 @@ import slothlet from "@cldmv/slothlet";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getMatrixConfigs, API_TEST_BASE } from "../../setup/vitest-helper.mjs";
+import { materialize } from "../../setup/flow.mjs";
 
 const FULL_MATRIX = getMatrixConfigs({});
 
 const _filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(_filename);
-
-/**
- * Helper function to trigger materialization in lazy mode
- */
-async function materialize(func, ...args) {
-	if (typeof func === "function") {
-		await func(...args);
-	}
-}
 
 describe.each(FULL_MATRIX)("Smart Flattening Case 3-4 - $name", ({ name: ___name, config }) => {
 	// ========================================================================

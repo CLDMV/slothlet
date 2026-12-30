@@ -35,24 +35,7 @@
 
 import { describe, it, expect } from "vitest";
 import { OwnershipManager } from "#handlers/ownership";
-import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
-
-/**
- * Minimal mock slothlet sufficient for OwnershipManager.
- *
- * @returns {object} Mock slothlet object.
- *
- * @example
- * const ownership = new OwnershipManager(makeMock());
- */
-function makeMock() {
-	return {
-		config: {},
-		debug: () => {},
-		SlothletError,
-		SlothletWarning
-	};
-}
+import { makeMock } from "../../setup/mock-maker.mjs";
 
 // ─── registerSubtree skip-props continue (line 372) ───────────────────────────
 

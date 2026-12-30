@@ -48,20 +48,8 @@ import { describe, it, expect, afterEach } from "vitest";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import slothlet from "@cldmv/slothlet";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
-
-/**
- * Extract the raw Slothlet instance from an API proxy via wrapper resolution.
- * @param {object} api - Slothlet API proxy.
- * @param {string} [prop="math"] - A top-level property carrying a wrapper.
- * @returns {object} Internal Slothlet instance.
- */
-function getSlInstance(api, prop = "math") {
-	const wrapper = resolveWrapper(api[prop]);
-	if (!wrapper) throw new Error(`resolveWrapper(api.${prop}) returned null`);
-	return wrapper.____slothlet;
-}
+import { instanceOf as getSlInstance } from "../../setup/instance-of.mjs";
 
 // ---------------------------------------------------------------------------
 // 1. Root endpoint reload — _restoreApiTree parts.length === 0 branch

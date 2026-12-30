@@ -27,6 +27,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { outcome } from "../../setup/outcome.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "restart-helper-code");
 const BASE = path.join(ROOT, "api");
@@ -70,19 +71,6 @@ afterAll(() => {
 afterEach(() => {
 	delete globalThis[STAMP];
 });
-
-/**
- * What a call answers: its value, or the code of the error it throws.
- * @param {Function} fn - The call.
- * @returns {Promise<*>} The value or the error code.
- */
-async function outcome(fn) {
-	try {
-		return await fn();
-	} catch (error) {
-		return error?.code ?? String(error?.message);
-	}
-}
 
 describe.each([["async"], ["live"]])("helper-file code handed out before a host restart() — %s runtime", (runtime) => {
 	describe.each([["eager"], ["lazy"]])("%s mode", (mode) => {

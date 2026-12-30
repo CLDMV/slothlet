@@ -31,6 +31,7 @@
 
 import { describe, it, expect, beforeAll } from "vitest";
 import { runChildren, COPIES_FIXTURE } from "../../setup/slothlet-copies.mjs";
+import { makeResultOf } from "../../setup/flow.mjs";
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime, name: `${mode} / ${runtime}` })));
 
@@ -44,16 +45,7 @@ beforeAll(async () => {
 	CONFIGS.forEach((config, i) => results.set(config.name, outcomes[i]));
 }, 300000);
 
-/**
- * The child's result for a config, or a failure that shows its output.
- * @param {string} name - The config's name.
- * @returns {object} The result.
- */
-function resultOf(name) {
-	const outcome = results.get(name);
-	if (!outcome?.result) throw new Error(`child produced no result (status ${outcome?.status}):\n${outcome?.stderr?.slice(-4000)}`);
-	return outcome.result;
-}
+const resultOf = makeResultOf(results);
 
 describe.each(CONFIGS)("brand state per realm > $name", ({ name }) => {
 	it("installs in a worker without touching the main thread", () => {

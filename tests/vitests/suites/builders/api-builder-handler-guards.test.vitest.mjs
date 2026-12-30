@@ -36,9 +36,10 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { DELIVERY_REASONS } from "#handlers/event-manager";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { getSlothlet } from "../../setup/instance-of.mjs";
+import { withoutMethod } from "../../setup/proxy-helper.mjs";
 
 /**
  * Create an eager API on the standard fixture.
@@ -47,31 +48,6 @@ import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
  */
 function makeApi(extra = {}) {
 	return slothlet({ mode: "eager", runtime: "async", base: TEST_DIRS.API_TEST, ...extra });
-}
-
-/**
- * The internal slothlet instance behind an api.
- * @param {object} api - Slothlet api.
- * @returns {object} The instance.
- */
-function getSlothlet(api) {
-	return resolveWrapper(api.math).____slothlet;
-}
-
-/**
- * A stand-in for a handler that behaves like it except that one method is missing.
- * @param {object} handler - The real handler.
- * @param {string} missing - The method the stand-in lacks.
- * @returns {object} The stand-in.
- */
-function withoutMethod(handler, missing) {
-	return new Proxy(handler, {
-		get(target, key) {
-			if (key === missing) return undefined;
-			const value = Reflect.get(target, key, target);
-			return typeof value === "function" ? value.bind(target) : value;
-		}
-	});
 }
 
 /**

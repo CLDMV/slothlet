@@ -43,6 +43,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import slothlet from "@cldmv/slothlet";
+import { settle } from "../../setup/settle.mjs";
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_helper_identity/api");
 const DENIED = "PERMISSION_DENIED";
@@ -139,19 +140,6 @@ async function handedOut(api, route) {
 	const [file, leaf] = route.leaf.split(".");
 	const got = await api[file][leaf]();
 	return typeof got === "function" ? got : got.run;
-}
-
-/**
- * Run a function, giving back what it returns or the code of the error it threw.
- * @param {Function} fn - The function.
- * @returns {Promise<*>} The outcome.
- */
-async function settle(fn) {
-	try {
-		return await fn();
-	} catch (error) {
-		return error?.code ?? String(error?.message ?? error);
-	}
 }
 
 describe.each(MATRIX)("Permissions > a helper's function a leaf hands out > $name", ({ attribution, mode, runtime }) => {

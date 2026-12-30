@@ -33,23 +33,15 @@
  */
 
 import path from "node:path";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { makeFileWriter } from "../../setup/file-writer.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "permissions-leaf-function-reached-any-way");
 
-/**
- * Write a fixture file under ROOT.
- * @param {string} file - Path relative to ROOT.
- * @param {string[]} lines - The file's lines.
- * @returns {void}
- */
-function write(file, lines) {
-	mkdirSync(path.dirname(path.join(ROOT, file)), { recursive: true });
-	writeFileSync(path.join(ROOT, file), lines.join("\n") + "\n");
-}
+const write = makeFileWriter(ROOT);
 
 /**
  * The source of a module that calls, through `self`, every route `carrier` hands the function out by, and takes a

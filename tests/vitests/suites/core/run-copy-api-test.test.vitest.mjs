@@ -24,6 +24,7 @@ import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { runCopyCounts } from "#helpers/flow-stores";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { idle } from "../../setup/idle.mjs";
 
 const STRING_DIR = path.join(TEST_DIRS.API_TEST, "string");
 
@@ -32,14 +33,6 @@ const STRING_DIR = path.join(TEST_DIRS.API_TEST, "string");
  * @type {{runs: number, held: number, readThrough: number}}
  */
 const BASELINE = { runs: 0, held: 0, readThrough: 0 };
-
-/**
- * Let a few macrotasks pass: a run's copy is torn down on one once the run's work has finished.
- * @returns {Promise<void>}
- */
-async function idle() {
-	for (let index = 0; index < 4; index++) await new Promise((resolve) => setImmediate(resolve));
-}
 
 /**
  * The values the test compares, read from an api tree.

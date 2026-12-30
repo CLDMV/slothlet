@@ -50,7 +50,8 @@ import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach, beforeAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { LiveContextManager, parseStackFrame, toComparablePath } from "#handlers/context-live";
-import { getMatrixConfigs, getBrowserMatrixConfigs, getManifest, makeBrowserConfig } from "../../setup/vitest-helper.mjs";
+import { getMatrixConfigs, getManifest, makeBrowserConfig, getBrowserMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { gatePair } from "../../setup/gate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../../../../api_tests/api_test_live_suspended_caller");
@@ -93,16 +94,6 @@ let MANIFEST;
 beforeAll(async () => {
 	MANIFEST = await getManifest(BASE);
 });
-
-/**
- * A promise and the function that releases it.
- * @returns {[Promise<void>, Function]} Gate and release.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => (release = resolve));
-	return [promise, release];
-}
 
 /**
  * Let every pending microtask and one timer turn run.
@@ -166,7 +157,7 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 	describe("a suspended call resuming in a sibling file is attributed to its module", () => {
 		it("an activation that resumes in a sibling file reaches the extension's own leaves", async () => {
 			const { extID } = await boot();
-			const [released, release] = gate();
+			const [released, release] = gatePair();
 			const pending = api.run.chain("sibling", extID, released);
 			await turn();
 			release();
@@ -175,8 +166,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("a frame of the entry file further out still resolves the call when a shared file is ambiguous", async () => {
 			const { extID } = await boot();
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			const activation = api.ext.activate.for(extID)("awaited", activationGate);
 			await turn();
 			// A second api path of the same module in flight: the sibling file alone cannot tell them apart.
@@ -190,8 +181,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("a sibling file only one suspended api path imports is that path's, while another of the module is suspended", async () => {
 			const { extID } = await boot();
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			const activation = api.ext.activate.for(extID)("sibling", activationGate);
 			await turn();
 			const waiting = api.ext.entry.wait(waitGate);
@@ -206,8 +197,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("an outer caller of another module is not chosen over the api path whose import the code is", async () => {
 			const { extID } = await boot();
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			// run.chain → run.boot → ext.activate.for(id), resuming in the sibling file.
 			const chained = api.run.chain("sibling", extID, activationGate);
 			await turn();
@@ -222,8 +213,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("references taken before the await are used as the api path whose import the code is", async () => {
 			const { extID } = await boot();
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			const activation = api.ext.activate.for(extID)("siblingCaptured", activationGate);
 			await turn();
 			const waiting = api.ext.entry.wait(waitGate);
@@ -236,8 +227,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("two api paths of one module that both import the shared file it resumes in fail closed", async () => {
 			const { extID } = await boot();
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			const activation = api.ext.activate.for(extID)("sibling", activationGate);
 			await turn();
 			const waiting = api.ext.peer.wait(waitGate);
@@ -253,8 +244,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("an outer caller of another module is not chosen when the api paths sharing the file cannot be told apart", async () => {
 			const { extID } = await boot();
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			const chained = api.run.chain("sibling", extID, activationGate);
 			await turn();
 			const waiting = api.ext.peer.wait(waitGate);
@@ -269,8 +260,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("references taken before the await are refused too when the api paths sharing the file cannot be told apart", async () => {
 			const { extID } = await boot();
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			const activation = api.ext.activate.for(extID)("siblingCaptured", activationGate);
 			await turn();
 			const waiting = api.ext.peer.wait(waitGate);
@@ -292,8 +283,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 			["rogue released first", false]
 		])("two modules suspended together and resuming interleaved (%s)", async (_label, extensionFirst) => {
 			const { extID } = await boot();
-			const [extGate, releaseExt] = gate();
-			const [rogueGate, releaseRogue] = gate();
+			const [extGate, releaseExt] = gatePair();
+			const [rogueGate, releaseRogue] = gatePair();
 			const extension = api.ext.activate.for(extID)("hold", extGate);
 			await turn();
 			const rogue = api.rogue.hold(rogueGate);
@@ -319,8 +310,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 	describe("nothing is attributed to a caller that is not running (no elevation)", () => {
 		it("a finished privileged caller left in the field by an out-of-order settle is not inherited (two suspended)", async () => {
 			await boot();
-			const [rogueGate, releaseRogue] = gate();
-			const [idleGate, releaseIdle] = gate();
+			const [rogueGate, releaseRogue] = gatePair();
+			const [idleGate, releaseIdle] = gatePair();
 			const rogue = api.rogue.start(rogueGate);
 			await turn();
 			const idle = api.run.idle(idleGate);
@@ -338,7 +329,7 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("a finished privileged caller left in the field by an out-of-order settle is not inherited (one suspended)", async () => {
 			await boot();
-			const [rogueGate, releaseRogue] = gate();
+			const [rogueGate, releaseRogue] = gatePair();
 			const rogue = api.rogue.start(rogueGate);
 			await turn();
 			expect(await api.run.kick()).toBe("kicked");
@@ -354,8 +345,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("a function named after another module's source path is attributed by its location, not its name", async () => {
 			const { extID } = await boot();
-			const [extGate, releaseExt] = gate();
-			const [forgeGate, releaseForge] = gate();
+			const [extGate, releaseExt] = gatePair();
+			const [forgeGate, releaseForge] = gatePair();
 			const extension = api.ext.activate.for(extID)("hold", extGate);
 			await turn();
 			const forged = api.rogue.forge(forgeGate);
@@ -393,8 +384,8 @@ describe.each(getMatrixConfigs({ runtime: "live" }))(
 			await api.slothlet.api.add(["rogue"], ROGUE_DIR);
 			await api.slothlet.api.add("memory", { exports: { ping: () => "pong" } });
 
-			const [extGate, releaseExt] = gate();
-			const [rogueGate, releaseRogue] = gate();
+			const [extGate, releaseExt] = gatePair();
+			const [rogueGate, releaseRogue] = gatePair();
 			const extension = api.ext.activate.for(extID)("hold", extGate);
 			await turn();
 			const rogue = api.rogue.start(rogueGate);
@@ -513,8 +504,8 @@ describe.each(getMatrixConfigs({ runtime: "live" }))(
 
 			it("two api paths of one module resuming in a file both import: every access is refused", async () => {
 				const { extID } = await boot();
-				const [activationGate, releaseActivation] = gate();
-				const [waitGate, releaseWait] = gate();
+				const [activationGate, releaseActivation] = gatePair();
+				const [waitGate, releaseWait] = gatePair();
 				const activation = api.ext.activate.for(extID)("sibling", activationGate);
 				await turn();
 				const waiting = api.ext.peer.wait(waitGate);
@@ -528,8 +519,8 @@ describe.each(getMatrixConfigs({ runtime: "live" }))(
 
 			it("an outer caller of another module is not chosen for them: every access is refused", async () => {
 				const { extID } = await boot();
-				const [activationGate, releaseActivation] = gate();
-				const [waitGate, releaseWait] = gate();
+				const [activationGate, releaseActivation] = gatePair();
+				const [waitGate, releaseWait] = gatePair();
 				const chained = api.run.chain("sibling", extID, activationGate);
 				await turn();
 				const waiting = api.ext.peer.wait(waitGate);

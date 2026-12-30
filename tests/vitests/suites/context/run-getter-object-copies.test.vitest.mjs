@@ -28,40 +28,15 @@
 
 import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
-import slothlet from "@cldmv/slothlet";
+import { inRun } from "../../setup/flow.mjs";
+import { makeLoader } from "../../setup/api-instance.mjs";
 
 const BASE = path.resolve("api_tests/api_test_run_getter_plain/api");
 
 const MODES = ["eager", "lazy"];
 const RUNTIMES = ["async", "live"];
 
-/**
- * Load the fixture, with the `holder` module reached so lazy mode has it loaded.
- * @param {string} mode - eager or lazy.
- * @param {string} runtime - async or live.
- * @param {boolean} [permissions=false] - Whether the permission system is on.
- * @returns {Promise<object>} The api.
- */
-async function load(mode, runtime, permissions = false) {
-	const api = await slothlet({
-		base: BASE,
-		mode,
-		runtime,
-		silent: true,
-		...(permissions ? { permissions: { mode: "on" } } : {})
-	});
-	await api.holder;
-	await api.probe;
-	return api;
-}
-
-/**
- * Run `fn` in a run with the default isolation (full).
- * @param {object} api - The api.
- * @param {Function} fn - The body.
- * @returns {Promise<*>} What it returned.
- */
-const inRun = (api, fn) => api.slothlet.context.run({}, fn);
+const load = makeLoader(BASE);
 
 /**
  * Run `fn` in a scope with `isolation: "partial"`.

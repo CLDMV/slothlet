@@ -37,25 +37,13 @@ import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { outcomeCode as outcome } from "../../setup/outcome.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.resolve(__dirname, "../../../../api_tests/api_test_permissions_owner");
 const BASE = `${FIXTURE}/base`;
 const EXT = `${FIXTURE}/ext`;
 const OTHER = `${FIXTURE}/other`;
-
-/**
- * Run `fn` and report its settled outcome: the resolved value, or the error code it rejected with.
- * @param {function(): *} fn - Call to make.
- * @returns {Promise<{ ok: boolean, value?: *, code?: string }>} Outcome.
- */
-async function outcome(fn) {
-	try {
-		return { ok: true, value: await fn() };
-	} catch (err) {
-		return { ok: false, code: err?.code };
-	}
-}
 
 describe.each(getMatrixConfigs())("Permissions > owner grant (#509) > $name", ({ config }) => {
 	let api;

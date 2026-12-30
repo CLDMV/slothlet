@@ -32,6 +32,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import slothlet from "@cldmv/slothlet";
 import { self } from "@cldmv/slothlet/runtime";
+import { settledEither as settled } from "../../setup/settle.mjs";
 
 const BASE = resolve("api_tests/api_test_private_scope");
 const EXT = resolve("api_tests/api_test_private_scope_ext");
@@ -50,19 +51,6 @@ const configs = ["eager", "lazy"].flatMap((mode) =>
  * @returns {Promise<object>} Its namespace.
  */
 const plain = (file) => import(pathToFileURL(file).href);
-
-/**
- * What a read gives, or the code it threw.
- * @param {function(): *} read - The read.
- * @returns {Promise<*>} The value, or `{ value: undefined, error }`.
- */
-const settled = async (read) => {
-	try {
-		return { value: await read(), error: null };
-	} catch (error) {
-		return { value: undefined, error: error?.code ?? String(error) };
-	}
-};
 
 describe.each(configs)("module-private members > $mode / $runtime / $attribution", ({ mode, runtime, attribution }) => {
 	let api;

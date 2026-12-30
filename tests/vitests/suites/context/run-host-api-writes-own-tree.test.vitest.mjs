@@ -39,6 +39,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
 import { makeValues, stateOf } from "../../../../api_tests/api_test_run_write_copies/lib/values.mjs";
+import { asHost } from "../../setup/eval-host.mjs";
 
 const BASE = path.resolve(TEST_DIRS.API_TEST_SELF_WRITE_REACH, "..", "api_test_run_host_api_writes", "api");
 const EXTRA = path.resolve(TEST_DIRS.API_TEST_SELF_WRITE_REACH, "..", "api_test_run_write_copies_extra", "api");
@@ -110,16 +111,6 @@ function plainAfter(write, read) {
 	const state = stateOf(data);
 	state.fnExtra = makeValues().fn.extra;
 	return { read: plain(read, data), state };
-}
-
-/**
- * Run `src` as the host's code with `api` in scope.
- * @param {object} api - The api.
- * @param {string} src - The expression.
- * @returns {*} Its value.
- */
-function asHost(api, src) {
-	return new Function("self", `return (${src});`)(api);
 }
 
 describe.each(CONFIGS)(

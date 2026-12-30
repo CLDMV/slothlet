@@ -40,6 +40,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import slothlet from "@cldmv/slothlet";
+import { gatePair } from "../../setup/gate.mjs";
 
 const API_TESTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests");
 const ROOT = path.join(API_TESTS, "api_test_unknown_caller", "api");
@@ -56,16 +57,6 @@ const MATRIX = [];
 for (const attribution of ["precise", "fast"])
 	for (const mode of ["eager", "lazy"])
 		for (const runtime of ["async", "live"]) MATRIX.push({ name: `${attribution} ${mode}/${runtime}`, attribution, mode, runtime });
-
-/**
- * A promise and the function that releases it.
- * @returns {[Promise<void>, Function]} Gate and release.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => (release = resolve));
-	return [promise, release];
-}
 
 /**
  * Let pending microtasks and a few timer turns run, so a lazy node's load settles.
@@ -108,8 +99,8 @@ describe.each(MATRIX)("Permissions > a caller that cannot be determined is refus
 	const run = async (scenario, chained) => {
 		await build();
 		const target = scenario === "handed" ? api.ext : undefined;
-		const [startGate, releaseStart] = gate();
-		const [peerGate, releasePeer] = gate();
+		const [startGate, releaseStart] = gatePair();
+		const [peerGate, releasePeer] = gatePair();
 		const started = chained ? api.run.chain(scenario, startGate, target) : api.ext.start(scenario, startGate, target);
 		await settle();
 		const waiting = api.ext.peer.wait(peerGate);

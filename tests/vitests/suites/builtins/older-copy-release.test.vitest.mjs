@@ -33,6 +33,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { makeOlderCopy, runChildren, COPIES_FIXTURE } from "../../setup/slothlet-copies.mjs";
+import { makeResultOf } from "../../setup/flow.mjs";
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) =>
 	["async", "live"].flatMap((runtime) =>
@@ -57,16 +58,7 @@ beforeAll(async () => {
 
 afterAll(() => older?.dispose());
 
-/**
- * The child's result for a config, or a failure that shows its output.
- * @param {string} name - The config's name.
- * @returns {object} The result.
- */
-function resultOf(name) {
-	const outcome = results.get(name);
-	if (!outcome?.result) throw new Error(`child produced no result (status ${outcome?.status}):\n${outcome?.stderr?.slice(-4000)}`);
-	return outcome.result;
-}
+const resultOf = makeResultOf(results);
 
 /**
  * The 3.x instance answered as plain JavaScript at a phase.

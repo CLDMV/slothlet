@@ -34,6 +34,7 @@ import vm from "node:vm";
 import slothlet from "@cldmv/slothlet";
 import { self } from "@cldmv/slothlet/runtime";
 import { getMatrixConfigs, TEST_DIRS, withSuppressedSlothletErrorOutput } from "../../setup/vitest-helper.mjs";
+import { attemptResult as attempt } from "../../setup/attempt.mjs";
 
 const DIR = TEST_DIRS.API_TEST_SUSPENDED_WALK_PLANTED;
 
@@ -45,19 +46,6 @@ const REFUSALS = ["PERMISSION_DENIED", "CONTEXT_NOT_ACTIVE_SELF"];
 
 /** A file name no file in the callee's folder holds. */
 const MADE_UP = path.join(DIR, "api", "admin", "planted.js");
-
-/**
- * Run a call that may refuse, and settle to its value or refusal code.
- * @param {function(): *} invoke - The call.
- * @returns {Promise<{ok: boolean, value?: *, code?: string}>} The outcome.
- */
-async function attempt(invoke) {
-	try {
-		return { ok: true, value: await invoke() };
-	} catch (error) {
-		return { ok: false, code: error?.code ?? String(error) };
-	}
-}
 
 describe.each(getMatrixConfigs())(
 	"Permissions > code under a made-up file name in a module's folder, run while its call is suspended > $name",

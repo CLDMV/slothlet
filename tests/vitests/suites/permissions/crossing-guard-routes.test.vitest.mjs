@@ -30,7 +30,7 @@
 
 import { describe, it, expect, afterEach } from "vitest";
 import { resolve, join } from "node:path";
-import slothlet from "@cldmv/slothlet";
+import { makeOwnerReaderMounter } from "../../setup/api-instance.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_crossing_guard");
 
@@ -47,19 +47,7 @@ const ALLOW_READER_WRITES = [
 /** The outcomes a write the reader may not make ends in. */
 const REFUSALS = new Set(["LOOSE_SET_NOT_OWNED", "PERMISSION_DENIED", "refused"]);
 
-/**
- * Build an instance with the owner and the reader mounted as modules of their own.
- * @param {object} options - Instance options.
- * @returns {Promise<object>} The api.
- */
-async function mount(options) {
-	const api = await slothlet({ base: join(FIXTURE, "host"), silent: true, ...options });
-	await api.slothlet.api.add("owner", join(FIXTURE, "owner"), { id: "owner" });
-	await api.slothlet.api.add("reader", join(FIXTURE, "reader"), { id: "reader" });
-	await api.owner;
-	await api.reader;
-	return api;
-}
+const mount = makeOwnerReaderMounter(FIXTURE);
 
 /**
  * Make the reader's writes by every route.

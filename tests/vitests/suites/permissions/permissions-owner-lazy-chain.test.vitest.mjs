@@ -30,21 +30,9 @@
 import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { outcomeCode as outcome } from "../../setup/outcome.mjs";
 
 const FIXTURE = path.resolve("api_tests/api_test_permissions_owner");
-
-/**
- * Run `fn` and report its settled outcome: the resolved value, or the error code it rejected with.
- * @param {function(): *} fn - Call to make.
- * @returns {Promise<{ ok: boolean, value?: *, code?: string }>} Outcome.
- */
-async function outcome(fn) {
-	try {
-		return { ok: true, value: await fn() };
-	} catch (err) {
-		return { ok: false, code: err?.code };
-	}
-}
 
 describe.each(["async", "live"])("Permissions > owner grant through an unloaded lazy chain > lazy / %s", (runtime) => {
 	let api;

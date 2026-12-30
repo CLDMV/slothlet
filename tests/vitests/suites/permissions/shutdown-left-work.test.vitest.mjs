@@ -29,6 +29,7 @@ import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { until } from "../../setup/flow.mjs";
 
 const ROOT = path.join(path.dirname(TEST_DIRS.API_TEST), "api_test_shutdown_left_work");
 
@@ -36,23 +37,6 @@ const COMBOS = [];
 for (const mode of ["eager", "lazy"])
 	for (const runtime of ["live", "async"])
 		for (const attribution of ["precise", "fast"]) COMBOS.push({ name: `${mode}/${runtime}/${attribution}`, mode, runtime, attribution });
-
-/**
- * Wait until `test` holds, up to `ms`.
- * @param {Function} test - The condition.
- * @param {number} [ms=2000] - The limit.
- * @returns {Promise<boolean>} Whether it held.
- */
-async function until(test, ms = 2000) {
-	const end = Date.now() + ms;
-	while (!test()) {
-		if (Date.now() > end) return false;
-		await new Promise((resolve) => {
-			setTimeout(resolve, 1);
-		});
-	}
-	return true;
-}
 
 /**
  * Assert an attempt was refused everything the module's own call was refused.

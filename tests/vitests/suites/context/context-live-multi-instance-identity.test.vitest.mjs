@@ -34,7 +34,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach, beforeAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { getMatrixConfigs, getBrowserMatrixConfigs, getManifest, makeBrowserConfig } from "../../setup/vitest-helper.mjs";
+import { getMatrixConfigs, getManifest, makeBrowserConfig, getBrowserMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { gatePair } from "../../setup/gate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../../../../api_tests/api_test_live_caller_identity");
@@ -52,16 +53,6 @@ beforeAll(async () => {
 	MANIFEST = await getManifest(ROOT);
 	SECOND_MANIFEST = await getManifest(SECOND);
 });
-
-/**
- * A promise and the function that releases it.
- * @returns {[Promise<void>, Function]} Gate and release.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => (release = resolve));
-	return [promise, release];
-}
 
 /**
  * Let every pending microtask and one timer turn run.
@@ -131,8 +122,8 @@ describe.each(PLATFORMS)(
 			await create(SECOND, SECOND_MANIFEST, "second"); // created first: the instance the field rests on
 			const api = await create(ROOT, MANIFEST, "main");
 			const seen = pinServiceCallbacks(api);
-			const [aGate, releaseA] = gate();
-			const [dGate, releaseD] = gate();
+			const [aGate, releaseA] = gatePair();
+			const [dGate, releaseD] = gatePair();
 			const a = api.a.slow(aGate); // settles first, restoring the field to the other instance
 			await turn();
 			const d = api.d.resume(dGate);
@@ -148,9 +139,9 @@ describe.each(PLATFORMS)(
 			const second = await create(SECOND, SECOND_MANIFEST, "second");
 			const api = await create(ROOT, MANIFEST, "main");
 			pinServiceCallbacks(api);
-			const [gGate, releaseG] = gate();
-			const [aGate, releaseA] = gate();
-			const [dGate, releaseD] = gate();
+			const [gGate, releaseG] = gatePair();
+			const [aGate, releaseA] = gatePair();
+			const [dGate, releaseD] = gatePair();
 			const held = second.g.hold(gGate);
 			await turn();
 			const a = api.a.slow(aGate);
@@ -172,8 +163,8 @@ describe.each(PLATFORMS)(
 			const other = await create(ROOT, MANIFEST, "other");
 			pinServiceCallbacks(first);
 			pinServiceCallbacks(other);
-			const [firstGate, releaseFirst] = gate();
-			const [otherGate, releaseOther] = gate();
+			const [firstGate, releaseFirst] = gatePair();
+			const [otherGate, releaseOther] = gatePair();
 			const fromFirst = first.d.resume(firstGate);
 			await turn();
 			const fromOther = other.d.resume(otherGate); // entered last: the field names `other`
@@ -187,8 +178,8 @@ describe.each(PLATFORMS)(
 		it("control: one instance on its own resolves the same way", async () => {
 			const api = await create(ROOT, MANIFEST, "main");
 			pinServiceCallbacks(api);
-			const [aGate, releaseA] = gate();
-			const [dGate, releaseD] = gate();
+			const [aGate, releaseA] = gatePair();
+			const [dGate, releaseD] = gatePair();
 			const a = api.a.slow(aGate);
 			await turn();
 			const d = api.d.resume(dGate);

@@ -36,25 +36,7 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, vi } from "vitest";
 import { Lifecycle } from "#handlers/lifecycle";
-import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
-
-/**
- * Build a minimal mock slothlet for Lifecycle construction.
- *
- * @returns {object} Minimal mock.
- *
- * @example
- * const mock = makeMock();
- * const lc = new Lifecycle(mock);
- */
-function makeMock() {
-	return {
-		config: {},
-		debug: () => {},
-		SlothletError,
-		SlothletWarning
-	};
-}
+import { makeMock } from "../../setup/mock-maker.mjs";
 
 // ─── subscribe — unsubscribe closure with deleted event (line 69 false branch) ─
 

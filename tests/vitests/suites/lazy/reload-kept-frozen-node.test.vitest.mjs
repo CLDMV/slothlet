@@ -25,6 +25,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { attemptKind as attempt } from "../../setup/attempt.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "reload-kept-frozen-node");
 const BASE = path.join(ROOT, "api");
@@ -54,19 +55,6 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 });
-
-/**
- * Run an async step and report its outcome.
- * @param {function(): Promise<*>} step - The step.
- * @returns {Promise<*>} What it answered, or the error's constructor name.
- */
-async function attempt(step) {
-	try {
-		return await step();
-	} catch (error) {
-		return error?.constructor?.name ?? String(error);
-	}
-}
 
 const CONFIGS = [
 	{ mode: "lazy", runtime: "async", name: "lazy async" },

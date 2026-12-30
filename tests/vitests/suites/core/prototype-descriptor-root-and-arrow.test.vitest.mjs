@@ -31,6 +31,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { strictDelete } from "../../setup/object-describe.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "prototype-descriptor-root-and-arrow");
 const ROOT_BASE = path.join(ROOT, "root");
@@ -53,15 +54,6 @@ const permissionAxes = [
 const shape = (o) => {
 	const held = Object.getOwnPropertyDescriptor(o, "prototype");
 	return held && { writable: held.writable, enumerable: held.enumerable, configurable: held.configurable, hasValue: "value" in held };
-};
-
-const strictDelete = (o) => {
-	"use strict";
-	try {
-		return delete o.prototype;
-	} catch (error) {
-		return error.constructor.name;
-	}
 };
 
 const strictSet = (o) => {

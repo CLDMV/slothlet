@@ -25,20 +25,10 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdir, writeFile, rm } from "node:fs/promises";
-import { join, resolve, dirname } from "node:path";
+import { rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
-
-/**
- * Write a fixture module, creating parent dirs.
- * @param {string} filePath - Absolute file path.
- * @param {string} code - Module source.
- * @returns {Promise<void>}
- */
-async function writeModule(filePath, code) {
-	await mkdir(dirname(filePath), { recursive: true });
-	await writeFile(filePath, code);
-}
+import { writeModule } from "../../setup/write-module.mjs";
 
 /**
  * Unique fixture dir under the project tmp folder.

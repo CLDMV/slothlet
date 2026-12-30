@@ -37,6 +37,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
 import slothletInstance from "@cldmv/slothlet";
 import { withSuppressedSlothletErrorOutput } from "../../setup/vitest-helper.mjs";
+import { outcomeChange as outcome } from "../../setup/outcome.mjs";
 
 const FIXTURE = path.resolve("api_tests/api_test_lazy_folder_changes");
 const ORDER_FIXTURE = path.resolve("api_tests/api_test_lazy_folder_order");
@@ -49,20 +50,6 @@ const ORDER_FIXTURE = path.resolve("api_tests/api_test_lazy_folder_order");
  */
 const slothlet = (config) =>
 	slothletInstance(config?.permissions ? { ...config, permissions: { caller: { provenance: false }, ...config.permissions } } : config);
-
-/**
- * Run a change and report its outcome.
- * @param {function(): *} change - The change.
- * @returns {string} `"done"`, or the code (or error name) it was refused with.
- */
-function outcome(change) {
-	try {
-		change();
-		return "done";
-	} catch (error) {
-		return error?.code ?? error?.name ?? String(error);
-	}
-}
 
 /**
  * A descriptor as the tests compare it: accessor functions as the text of their type.

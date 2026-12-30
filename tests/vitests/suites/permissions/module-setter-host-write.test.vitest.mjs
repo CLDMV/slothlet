@@ -35,6 +35,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { codeOfMessage as codeOf } from "../../setup/attempt.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "module-setter-host-write");
 const BASE = path.join(ROOT, "api");
@@ -98,20 +99,6 @@ beforeAll(() => {
 	writeFileSync(path.join(OTHER, "other.mjs"), "export function ping() {\n\treturn 1;\n}\n");
 });
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
-
-/**
- * What a write gave, or the code it threw.
- * @param {function(): *} fn - The write.
- * @returns {string} `"ok"`, or the code of what it threw.
- */
-function codeOf(fn) {
-	try {
-		fn();
-		return "ok";
-	} catch (error) {
-		return error?.code ?? error?.message;
-	}
-}
 
 /** The setters of a plain object, which write the api node: the title, the write, and what the setter changes. */
 const NODE_SHAPES = [

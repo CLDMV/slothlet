@@ -38,6 +38,8 @@ import { createRequire } from "node:module";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { makeApi } from "../../setup/api-instance.mjs";
+import { getSlothlet as getEngine } from "../../setup/instance-of.mjs";
 
 /** Shared require instance for inspecting require.cache in this ESM test file */
 const _require = createRequire(import.meta.url);
@@ -45,34 +47,6 @@ const _require = createRequire(import.meta.url);
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/**
- * Load a standard eager API from the main test directory.
- * @param {object} [extra={}] - Additional config overrides.
- * @returns {Promise<object>} Slothlet API proxy.
- * @example
- * const api = await makeApi({ hook: { enabled: true } });
- */
-async function makeApi(extra = {}) {
-	return slothlet({
-		mode: "eager",
-		runtime: "async",
-		base: TEST_DIRS.API_TEST,
-		...extra
-	});
-}
-
-/**
- * Retrieve the raw Slothlet engine instance from any wrapper in an API proxy.
- * @param {object} api - Slothlet API proxy returned by slothlet().
- * @returns {object} Internal Slothlet engine instance.
- * @example
- * const engine = getEngine(api);
- * engine.isLoaded; // true
- */
-function getEngine(api) {
-	return resolveWrapper(api.math).____slothlet;
-}
 
 // ---------------------------------------------------------------------------
 // Shared state

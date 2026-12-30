@@ -43,17 +43,9 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { self, context, instance } from "@cldmv/slothlet/runtime";
 import { liveRuntime } from "#factories/context";
 import { withSuppressedSlothletErrorOutput } from "../../setup/vitest-helper.mjs";
+import { resetLiveRuntimeState } from "../../setup/live-runtime.mjs";
 
 // ─── Live runtime helpers ─────────────────────────────────────────────────────
-
-/**
- * Reset all live runtime state for test isolation.
- * @returns {void}
- */
-function resetLiveRuntimeState() {
-	liveRuntime.instances.clear();
-	liveRuntime.currentInstanceID = null;
-}
 
 /**
  * Create and activate a live runtime store with a pre-populated self/context.

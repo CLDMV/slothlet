@@ -43,6 +43,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import slothlet from "@cldmv/slothlet";
+import { asHost } from "../../setup/eval-host.mjs";
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_live_load_ambiguous/api");
 const SECRET = "SECRET";
@@ -57,16 +58,6 @@ const COLD_WRITES = {
 };
 // The plain-JS twin of the file's own values after the write: the expected answers.
 const COLD_TWIN = { n: 2, nested: { a: 2 } };
-
-/**
- * Run `src` as the host's code with `api` in scope.
- * @param {object} api - The api.
- * @param {string} src - The expression.
- * @returns {*} Its value.
- */
-function asHost(api, src) {
-	return new Function("self", `return (${src});`)(api);
-}
 
 /**
  * Read a member path off an object.

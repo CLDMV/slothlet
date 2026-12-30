@@ -30,24 +30,7 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect } from "vitest";
 import { OwnershipManager } from "#handlers/ownership";
-import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
-
-/**
- * Build a minimal mock slothlet for OwnershipManager construction.
- *
- * @returns {object} Minimal mock.
- *
- * @example
- * const o = new OwnershipManager(makeMock());
- */
-function makeMock() {
-	return {
-		config: {},
-		debug: () => {},
-		SlothletError,
-		SlothletWarning
-	};
-}
+import { makeMock } from "../../setup/mock-maker.mjs";
 
 // ─── getCurrentValue — owner is null (line 247 true branch) ──────────────────
 

@@ -36,8 +36,8 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { instanceOf as getSlInstance } from "../../setup/instance-of.mjs";
 
 let api;
 
@@ -47,23 +47,6 @@ afterEach(async () => {
 		api = null;
 	}
 });
-
-/**
- * Retrieve the raw internal Slothlet instance from a slothlet API proxy.
- *
- * @param {object} apiProxy - Live slothlet API proxy.
- * @param {string} [prop="math"] - A property that has a unified wrapper.
- * @returns {object} Internal Slothlet instance.
- *
- * @example
- * const sl = getSlInstance(api);
- * sl.handlers.hookManager.executeErrorHooks(...);
- */
-function getSlInstance(apiProxy, prop = "math") {
-	const wrapper = resolveWrapper(apiProxy[prop]);
-	if (!wrapper) throw new Error(`resolveWrapper(api.${prop}) returned null`);
-	return wrapper.____slothlet;
-}
 
 // ─── list({ id, enabled }) — mismatched enabled (line 321 third branch) ──────
 

@@ -31,6 +31,7 @@ import { describe, it, expect, afterEach, beforeAll, afterAll } from "vitest";
 import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import slothlet from "@cldmv/slothlet";
+import { answerCodeNameThrew as answer } from "../../setup/attempt.mjs";
 
 const FIXTURE = path.resolve("api_tests/api_test_root_placement");
 const FUNCTION_ROOT = path.join(process.cwd(), "tmp", "root-placement-assigned-then-fixed", "root");
@@ -47,19 +48,6 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(path.dirname(FUNCTION_ROOT), { recursive: true, force: true });
 });
-
-/**
- * Run a change, answering what it returned or the code of what it threw.
- * @param {function(): *} change - The change.
- * @returns {*} Its answer.
- */
-function answer(change) {
-	try {
-		return change();
-	} catch (error) {
-		return error?.code ?? error?.name ?? "threw";
-	}
-}
 
 /** The roots each row runs on: the base to load, and the plain twin of its root. */
 const ROOTS = {

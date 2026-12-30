@@ -31,6 +31,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { shape as keyShape } from "../../setup/object-describe.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "callable-node-open-descriptors");
 const BASE = path.join(ROOT, "api");
@@ -66,19 +67,6 @@ const closers = {
 	seal: (o) => Object.seal(o),
 	freeze: (o) => Object.freeze(o)
 };
-
-const keyShape = (o) => ({
-	keys: Reflect.ownKeys(o).map(String),
-	descriptors: Object.fromEntries(
-		Reflect.ownKeys(o).map((key) => {
-			const held = Object.getOwnPropertyDescriptor(o, key);
-			return [String(key), { writable: held.writable, enumerable: held.enumerable, configurable: held.configurable }];
-		})
-	),
-	extensible: Object.isExtensible(o),
-	sealed: Object.isSealed(o),
-	frozen: Object.isFrozen(o)
-});
 
 const members = ["added", "extra"];
 const fixed = (o, MEMBER) => {

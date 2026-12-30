@@ -32,6 +32,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
+import { settle } from "../../setup/settle.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests");
 
@@ -61,19 +62,6 @@ async function boot(config, permissions, extra) {
 	await api.slothlet.api.add("guest", path.join(ROOT, "api_test_2281_handed_plant_guest/api"), { id: "guest" });
 	return api;
 }
-
-/**
- * Call code from the host, reporting a refusal by its code.
- * @param {Function} fn - The code.
- * @returns {Promise<*>} What it returned, or the code of what it threw.
- */
-const settle = async (fn) => {
-	try {
-		return await fn();
-	} catch (e) {
-		return e?.code ?? String(e?.message ?? e);
-	}
-};
 
 /**
  * The base module's id, as the owner records carry it.

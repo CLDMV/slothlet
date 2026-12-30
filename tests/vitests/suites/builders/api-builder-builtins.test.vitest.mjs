@@ -34,21 +34,7 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
-
-/**
- * Create an API with hooks enabled (default).
- * @param {object} [extra] - Extra config options.
- * @returns {Promise<object>} API proxy.
- */
-async function makeApi(extra = {}) {
-	return slothlet({
-		mode: "eager",
-		runtime: "async",
-		hook: { enabled: true },
-		base: TEST_DIRS.API_TEST,
-		...extra
-	});
-}
+import { makeHookedApi as makeApi } from "../../setup/api-instance.mjs";
 
 /**
  * Create an API with hooks DISABLED.

@@ -21,12 +21,8 @@
 process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
-import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
-
-async function createApiInstance(baseConfig, overrides = {}) {
-	return slothlet({ ...baseConfig, ...overrides });
-}
+import { createApiInstance } from "../../setup/api-instance.mjs";
 
 const BASE_DIRS = [
 	{ label: "api-test", base: TEST_DIRS.API_TEST },

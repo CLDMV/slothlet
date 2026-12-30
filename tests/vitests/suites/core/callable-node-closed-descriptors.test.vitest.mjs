@@ -32,6 +32,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { shape } from "../../setup/object-describe.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "callable-node-closed-descriptors");
 const BASE = path.join(ROOT, "api");
@@ -62,19 +63,6 @@ const closers = {
 		Object.preventExtensions(o);
 	}
 };
-
-const shape = (o) => ({
-	keys: Reflect.ownKeys(o).map(String),
-	descriptors: Object.fromEntries(
-		Reflect.ownKeys(o).map((key) => {
-			const held = Object.getOwnPropertyDescriptor(o, key);
-			return [String(key), { writable: held.writable, enumerable: held.enumerable, configurable: held.configurable }];
-		})
-	),
-	frozen: Object.isFrozen(o),
-	sealed: Object.isSealed(o),
-	extensible: Object.isExtensible(o)
-});
 
 const twinOf = (kind) => {
 	const twin =

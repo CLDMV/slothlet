@@ -39,6 +39,7 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { makeLazyApi } from "../../setup/api-instance.mjs";
 
 /**
  * Build an eager-mode API for has/getOwnPropertyDescriptor trap tests.
@@ -47,19 +48,6 @@ import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
 async function makeEagerApi() {
 	return slothlet({
 		mode: "eager",
-		runtime: "async",
-		hook: { enabled: true },
-		base: TEST_DIRS.API_TEST
-	});
-}
-
-/**
- * Build a lazy-mode API for unmaterialized proxy trap tests.
- * @returns {Promise<object>} Loaded slothlet API.
- */
-async function makeLazyApi() {
-	return slothlet({
-		mode: "lazy",
 		runtime: "async",
 		hook: { enabled: true },
 		base: TEST_DIRS.API_TEST

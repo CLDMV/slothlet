@@ -36,6 +36,8 @@ import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { chain } from "../../setup/attempt.mjs";
+import { makeOutcomeWithRefusal } from "../../setup/outcome.mjs";
 
 const FIXTURE = path.resolve(process.cwd(), "api_tests/api_test_leaf_import_refused");
 const CASES = path.join(FIXTURE, "api", "cases");
@@ -97,36 +99,13 @@ const AT_CALL = [
 ];
 
 /**
- * Every error in a chain of causes.
- * @param {*} error - What was thrown.
- * @returns {Array<*>} The error and its causes.
- */
-function chain(error) {
-	const list = [];
-	for (let at = error; at && list.length < 10; at = at.cause) list.push(at);
-	return list;
-}
-
-/**
  * The refusal in a chain of causes, or null.
  * @param {*} error - What was thrown.
  * @returns {*} The refusal.
  */
 const refusalOf = (error) => chain(error).find((e) => e?.code === REFUSED) ?? null;
 
-/**
- * The outcome of a call: its value, or the refusal it threw, or the code of what else it threw.
- * @param {function(): *} fn - The call.
- * @returns {Promise<{value?: *, refused?: *, code?: string}>} The outcome.
- */
-async function outcome(fn) {
-	try {
-		return { value: await fn() };
-	} catch (error) {
-		const refused = refusalOf(error);
-		return refused ? { refused, top: error.code } : { code: error?.code ?? String(error?.message ?? error) };
-	}
-}
+const outcome = makeOutcomeWithRefusal(refusalOf);
 
 /**
  * The slothlet options for a configuration and a base folder.

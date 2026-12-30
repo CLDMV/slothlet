@@ -24,6 +24,7 @@ import { describe, it, expect } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { retiringRunCount, runCopyCounts } from "#helpers/flow-stores";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { idle } from "../../setup/idle.mjs";
 
 /**
  * How many runs each loop makes.
@@ -42,14 +43,6 @@ const BOUND = 512;
  * @type {{runs: number, held: number, readThrough: number}}
  */
 const BASELINE = { runs: 0, held: 0, readThrough: 0 };
-
-/**
- * Let a few macrotasks pass.
- * @returns {Promise<void>}
- */
-async function idle() {
-	for (let index = 0; index < 4; index++) await new Promise((resolve) => setImmediate(resolve));
-}
 
 describe.each([["async"], ["live"]])("back-to-back awaited runs keep a bounded number of finished copies — %s runtime", (runtime) => {
 	describe.each([["eager"], ["lazy"]])("%s mode", (mode) => {

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T03:21:00-08:00 (1798024860)
+ *	@Last modified time: 2026-12-29T14:06:01-08:00 (1798581961)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -50,6 +50,7 @@ import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { idle } from "./idle.mjs";
 
 /**
  * The fixture's folder, and its api folder: set by {@link describeReloadHeldCode} for the file that calls it.
@@ -59,14 +60,6 @@ let ROOT;
 /** @type {string} */
 let BASE;
 const STAMP = Symbol.for("slothlet.test.reload-held-code.stamp");
-
-/**
- * Let a few macrotasks pass.
- * @returns {Promise<void>}
- */
-async function idle() {
-	for (let index = 0; index < 4; index++) await new Promise((resolve) => setImmediate(resolve));
-}
 
 /**
  * Make a function that later runs code the way `kind` says.

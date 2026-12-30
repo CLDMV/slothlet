@@ -33,6 +33,7 @@ import util from "node:util";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { strictDelete } from "../../setup/object-describe.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "prototype-descriptor-root-kinds-and-reload");
 const configs = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
@@ -99,14 +100,6 @@ const asClassNode = (answer) =>
 		: answer !== null && typeof answer === "object"
 			? Object.fromEntries(Object.entries(answer).map(([key, value]) => [key, asClassNode(value)]))
 			: answer;
-const strictDelete = (o) => {
-	"use strict";
-	try {
-		return delete o.prototype;
-	} catch (error) {
-		return error.constructor.name;
-	}
-};
 const operations = {
 	describe: (o) => ({ shape: shape(o) }),
 	delete: (o) => ({ delete: Reflect.deleteProperty(o, "prototype"), after: shape(o) }),

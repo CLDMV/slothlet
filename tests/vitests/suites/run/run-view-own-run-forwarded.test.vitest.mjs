@@ -30,6 +30,7 @@
 import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { gate } from "../../setup/gate.mjs";
 
 const BASE = path.resolve("api_tests/api_test_run_view_r4/api");
 const OLD_BASE = path.resolve("api_tests/api_test_run_view_calls/api");
@@ -159,18 +160,6 @@ function twinEnv(names) {
 			}
 		}
 	};
-}
-
-/**
- * A promise settled from outside.
- * @returns {{promise: Promise<void>, resolve: function(): void}} The latch.
- */
-function latch() {
-	let resolve;
-	const promise = new Promise((done) => {
-		resolve = done;
-	});
-	return { promise, resolve };
 }
 
 /**
@@ -342,9 +331,9 @@ describe.each(CONFIGS)("a nested view's writes, and a view used by any run ($mod
 
 	it("H2: one run using a sibling run's view gets the sibling's run, both directions", async () => {
 		const sibling = async (env) => {
-			const aReady = latch();
-			const bReady = latch();
-			const aDone = latch();
+			const aReady = gate();
+			const bReady = gate();
+			const aDone = gate();
 			let aView;
 			let bView;
 			const a = env.open(
@@ -353,10 +342,10 @@ describe.each(CONFIGS)("a nested view's writes, and a view used by any run ($mod
 				async (view) => {
 					view.data.obj.x = 55;
 					aView = view;
-					aReady.resolve();
+					aReady.release();
 					await bReady.promise;
 					const out = [view.data.useView(bView), bView.data.who(), bView.data.readX(), bView.data.obj.x];
-					aDone.resolve();
+					aDone.release();
 					return out;
 				},
 				true
@@ -368,7 +357,7 @@ describe.each(CONFIGS)("a nested view's writes, and a view used by any run ($mod
 					await aReady.promise;
 					view.data.obj.x = 33;
 					bView = view;
-					bReady.resolve();
+					bReady.release();
 					const out = [view.data.useView(aView), aView.data.who(), aView.data.readX(), aView.data.obj.x];
 					await aDone.promise;
 					return out;

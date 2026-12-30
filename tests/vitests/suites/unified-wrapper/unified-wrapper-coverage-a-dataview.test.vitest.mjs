@@ -25,6 +25,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import slothletInstance from "@cldmv/slothlet";
 import { TEST_DIRS, withSuppressedSlothletErrorOutput, apiPart } from "../../setup/vitest-helper.mjs";
+import { outcomeChange as attempt } from "../../setup/outcome.mjs";
 
 const FIXTURE = TEST_DIRS.API_TEST_SELF_WRITE_REACH;
 const PROBE = "slothlet.test.uwa.dataview.probe";
@@ -33,20 +34,6 @@ const CONFIGS = [
 	{ mode: "eager", runtime: "async" },
 	{ mode: "lazy", runtime: "live" }
 ];
-
-/**
- * Run a change and report its outcome.
- * @param {function(): *} change - The change.
- * @returns {string} `"done"`, or the error code (or name) it was refused with.
- */
-function attempt(change) {
-	try {
-		change();
-		return "done";
-	} catch (error) {
-		return error?.code ?? error?.name ?? String(error);
-	}
-}
 
 describe.each(CONFIGS)("data object views through self — $mode / $runtime", ({ mode, runtime }) => {
 	let api;

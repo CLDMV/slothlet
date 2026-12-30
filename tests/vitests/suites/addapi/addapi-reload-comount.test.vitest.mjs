@@ -47,6 +47,8 @@ import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { atPlugins as at } from "../../setup/path-walk.mjs";
+import { writeLeaf } from "../../setup/write-module.mjs";
 
 // Instance creation plus two adds can exceed the default hook/test timeout on a loaded machine.
 vi.setConfig({ hookTimeout: 60000, testTimeout: 60000 });
@@ -78,21 +80,6 @@ const OTHER_LEAVES = {
 	"tools.kit.tape": "other:tape",
 	"tools.kit.box.nail": "other:nail"
 };
-
-/**
- * Resolve a dotted path under `api.plugins`.
- * @param {object} api - Slothlet API proxy.
- * @param {string} dotted - Path relative to `api.plugins`.
- * @returns {*} The value at that path, or undefined.
- */
-function at(api, dotted) {
-	let cur = api.plugins;
-	for (const part of dotted.split(".")) {
-		if (cur === undefined || cur === null) return undefined;
-		cur = cur[part];
-	}
-	return cur;
-}
 
 /**
  * Assert every listed leaf is callable under `api.plugins` and returns its expected value.
@@ -149,17 +136,6 @@ function copyFixtures(scratchDir) {
 	cpSync(EXT_DIR, extDir, { recursive: true });
 	cpSync(OTHER_DIR, otherDir, { recursive: true });
 	return { extDir, otherDir };
-}
-
-/**
- * Write a single-function leaf module.
- * @param {string} file - File to write.
- * @param {string} name - Exported function name.
- * @param {string} value - Value the function returns.
- * @returns {void}
- */
-function writeLeaf(file, name, value) {
-	writeFileSync(file, `export function ${name}() {\n\treturn "${value}";\n}\n`);
 }
 
 for (const { config, name } of getMatrixConfigs()) {

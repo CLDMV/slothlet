@@ -32,6 +32,8 @@ import { describe, it, expect, afterEach, beforeAll, afterAll } from "vitest";
 import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import slothlet from "@cldmv/slothlet";
+import { answerCodeNameThrew as answer } from "../../setup/attempt.mjs";
+import { functionTwin } from "../../setup/object-describe.mjs";
 
 const FUNCTION_ROOT = path.join(process.cwd(), "tmp", "root-placement-function-fixed-members", "root");
 
@@ -59,38 +61,6 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(path.dirname(FUNCTION_ROOT), { recursive: true, force: true });
 });
-
-/**
- * A plain function shaped as the function root's: its own non-enumerable `toString`.
- * @returns {Function} The twin.
- */
-function functionTwin() {
-	const twin = function root() {
-		return "root";
-	};
-	Object.defineProperty(twin, "toString", {
-		value: function toString() {
-			return "custom";
-		},
-		writable: true,
-		enumerable: false,
-		configurable: true
-	});
-	return twin;
-}
-
-/**
- * Run a change, answering what it returned or the code of what it threw.
- * @param {function(): *} change - The change.
- * @returns {*} Its answer.
- */
-function answer(change) {
-	try {
-		return change();
-	} catch (error) {
-		return error?.code ?? error?.name ?? "threw";
-	}
-}
 
 describe.each(MATRIX)("a function root's fixed members — $mode / $runtime / permissions $permissions", ({ mode, runtime, permissions }) => {
 	let api;

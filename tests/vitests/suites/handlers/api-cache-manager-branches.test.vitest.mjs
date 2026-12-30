@@ -30,26 +30,10 @@
  * @module tests/vitests/suites/handlers/api-cache-manager-branches.test.vitest
  */
 
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { ApiCacheManager } from "#handlers/api-cache-manager";
-import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
-
-/**
- * Minimal mock slothlet satisfying ApiCacheManager's ComponentBase requirements.
- *
- * @returns {object} Mock slothlet instance.
- *
- * @example
- * const cm = new ApiCacheManager(makeMock());
- */
-function makeMock() {
-	return {
-		config: {},
-		debug: vi.fn(),
-		SlothletError,
-		SlothletWarning
-	};
-}
+import { SlothletError } from "@cldmv/slothlet/errors";
+import { makeMockSpied as makeMock } from "../../setup/mock-maker.mjs";
 
 /**
  * Build a valid minimal cache entry acceptable to ApiCacheManager.set().

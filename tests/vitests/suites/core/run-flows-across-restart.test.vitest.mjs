@@ -27,6 +27,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { runCopyCounts } from "#helpers/flow-stores";
+import { gate } from "../../setup/gate.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-flows-across-restart");
 const BASE = path.join(ROOT, "api");
@@ -125,18 +126,6 @@ async function outcome(fn) {
 	} catch (error) {
 		return `ERR:${error?.code ?? error?.name}`;
 	}
-}
-
-/**
- * A promise with its resolve function.
- * @returns {{promise: Promise<*>, release: Function}} The gate.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => {
-		release = resolve;
-	});
-	return { promise, release };
 }
 
 /**

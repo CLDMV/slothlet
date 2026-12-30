@@ -36,6 +36,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import slothlet from "@cldmv/slothlet";
+import { readsOf } from "../../setup/flow.mjs";
 
 const BASE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_view_mirror_rules");
 
@@ -68,26 +69,6 @@ const READS = {
 	below: (node, key) => node[key].k,
 	belowDescribed: (node, key) => Object.getOwnPropertyDescriptor(node, key).value.k,
 	json: (node) => JSON.parse(JSON.stringify(node))
-};
-
-/**
- * The reads made of a node: its value member and its object member, every way.
- * @param {string} name - The node.
- * @returns {Array<[string, (string|number)?]>} The reads.
- */
-const readsOf = (name) => {
-	const [value, object] = name.endsWith("Arr") ? [0, 1] : ["hid", "obj"];
-	return [
-		["extensible"],
-		["keys"],
-		["names"],
-		["has", value],
-		["get", value],
-		["describe", value],
-		["below", object],
-		["belowDescribed", object],
-		["json"]
-	];
 };
 
 /**

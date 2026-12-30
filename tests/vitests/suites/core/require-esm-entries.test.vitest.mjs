@@ -31,23 +31,9 @@ import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { conditionFlags } from "../../setup/probe-conditions.mjs";
 
 const DIR = TEST_DIRS.API_TEST_REQUIRE_ESM;
-
-/**
- * The export conditions this process resolves with, for the child process to use the same ones.
- * @returns {string[]} The `--conditions` flags.
- */
-function conditionFlags() {
-	const flags = [];
-	const argv = process.execArgv;
-	for (let index = 0; index < argv.length; index++) {
-		const arg = argv[index];
-		if (arg.startsWith("--conditions=") || arg.startsWith("-C=")) flags.push(arg);
-		else if ((arg === "--conditions" || arg === "-C") && index + 1 < argv.length) flags.push(arg, argv[++index]);
-	}
-	return flags;
-}
 
 describe("require(esm) of packages that import slothlet (#1034)", () => {
 	const results = JSON.parse(

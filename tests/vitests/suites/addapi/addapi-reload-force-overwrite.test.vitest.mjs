@@ -35,11 +35,12 @@
 process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { cpSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, rmSync } from "node:fs";
 import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { writeLeaf } from "../../setup/write-module.mjs";
 
 // Instance creation plus two adds can exceed the default hook/test timeout on a loaded machine.
 vi.setConfig({ hookTimeout: 60000, testTimeout: 60000 });
@@ -49,17 +50,6 @@ const LAUNCHER_DIR = path.join(API_TESTS_ROOT, "api_test_reload_force_launcher")
 const SHADOW_DIR = path.join(API_TESTS_ROOT, "api_test_reload_force_shadow");
 const REVERT_A_DIR = path.join(API_TESTS_ROOT, "api_test_reload_revert_a");
 const REVERT_B_DIR = path.join(API_TESTS_ROOT, "api_test_reload_revert_b");
-
-/**
- * Write a single-function leaf module.
- * @param {string} file - File to write.
- * @param {string} name - Exported function name.
- * @param {string} value - Value the function returns.
- * @returns {void}
- */
-function writeLeaf(file, name, value) {
-	writeFileSync(file, `export function ${name}() {\n\treturn "${value}";\n}\n`);
-}
 
 /**
  * Create an instance with every mutation enabled.

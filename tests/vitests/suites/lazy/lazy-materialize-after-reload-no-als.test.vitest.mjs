@@ -29,6 +29,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { settlesWithin } from "../../setup/flow.mjs";
 
 vi.mock("#helpers/platform", async (importOriginal) => ({ ...(await importOriginal()), AsyncLocalStorage: null }));
 
@@ -60,21 +61,6 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 });
-
-/**
- * Whether a promise settles within a time limit.
- * @param {Promise<*>} promise - The promise.
- * @param {number} ms - The limit.
- * @returns {Promise<string>} "resolved", "rejected" or "pending".
- */
-const settlesWithin = (promise, ms) =>
-	Promise.race([
-		promise.then(
-			() => "resolved",
-			() => "rejected"
-		),
-		new Promise((resolve) => setTimeout(() => resolve("pending"), ms))
-	]);
 
 describe("materialization counts after a full reload with no AsyncLocalStorage > lazy / live", () => {
 	let api;

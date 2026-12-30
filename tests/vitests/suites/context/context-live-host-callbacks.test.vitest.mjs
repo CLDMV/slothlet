@@ -36,7 +36,8 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach, beforeAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { getMatrixConfigs, getBrowserMatrixConfigs, getManifest, makeBrowserConfig } from "../../setup/vitest-helper.mjs";
+import { getMatrixConfigs, getManifest, makeBrowserConfig, getBrowserMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { gatePair } from "../../setup/gate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../../../../api_tests/api_test_live_caller_identity");
@@ -54,16 +55,6 @@ beforeAll(async () => {
 	MANIFEST = await getManifest(ROOT);
 	SECOND_MANIFEST = await getManifest(SECOND);
 });
-
-/**
- * A promise and the function that releases it.
- * @returns {[Promise<void>, Function]} Gate and release.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => (release = resolve));
-	return [promise, release];
-}
 
 /**
  * Let every pending microtask and one timer turn run.
@@ -108,8 +99,8 @@ describe.each(PLATFORMS)("Live runtime > a host-registered callback runs as the 
 	 * @returns {Promise<Function>} Releases the suspended call and waits for it.
 	 */
 	async function suspendPane(api) {
-		const [held, release] = gate();
-		const [entered, markEntered] = gate();
+		const [held, release] = gatePair();
+		const [entered, markEntered] = gatePair();
 		const pending = api.pane.hold(held, markEntered);
 		await entered;
 		await turn();
@@ -125,7 +116,7 @@ describe.each(PLATFORMS)("Live runtime > a host-registered callback runs as the 
 	 * @returns {Promise<Function>} Releases the suspended call and waits for it.
 	 */
 	async function suspendG(api) {
-		const [held, release] = gate();
+		const [held, release] = gatePair();
 		const pending = api.g.hold(held);
 		await turn();
 		return async () => {
@@ -246,7 +237,7 @@ describe.each(PLATFORMS)("Live runtime > a host-registered callback runs as the 
 
 	it("control: the suspended call itself still resolves as its own caller after a host callback has run", async () => {
 		const api = await create(ROOT, MANIFEST);
-		const [gateB, releaseB] = gate();
+		const [gateB, releaseB] = gatePair();
 		const pending = api.b.render(gateB);
 		await turn();
 		const hostTimer = fromHostTimer(async () => {

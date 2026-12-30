@@ -33,6 +33,8 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, afterAll, vi } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { gate } from "../../setup/gate.mjs";
+import { pastStamp } from "../../setup/flow.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "permissions-reload-concurrent-late-repeat");
 const API = path.join(ROOT, "api");
@@ -40,28 +42,6 @@ const REFUSED = "ERR:PERMISSION_CAPABILITY_REFUSED";
 
 const code = (error) => `ERR:${error?.cause?.code ?? error?.code ?? error?.name}`;
 const call = (fn) => Promise.resolve().then(fn).catch(code);
-
-/**
- * A promise and the function that settles it.
- * @returns {{promise: Promise<*>, open: function(*): void}} The gate.
- */
-function gate() {
-	let open;
-	const promise = new Promise((resolve) => {
-		open = resolve;
-	});
-	return { promise, open };
-}
-
-/**
- * Returns once the clock reads past a reload stamp, so a reload started now takes a stamp of its own.
- * @param {string} url - A URL the loader imports, with its reload stamp.
- * @returns {void}
- */
-function pastStamp(url) {
-	const stamp = Number(new URL(url).searchParams.get("_reload"));
-	while (Date.now() <= stamp);
-}
 
 /**
  * An importer for the `loader.import` option that, once armed, runs the order the file describes.
@@ -79,12 +59,12 @@ function lateImporter() {
 		const index = count++;
 		seen.imports.push(url);
 		if (index === 0) {
-			firstAsked.open(url);
+			firstAsked.release(url);
 			await secondAsked.promise;
 			return import(url);
 		}
 		if (index === 1) {
-			secondAsked.open();
+			secondAsked.release();
 			await firstSettled.promise;
 			vi.resetModules();
 			seen.late = await import(seen.imports[0]).then(() => "loaded", code);
@@ -117,7 +97,7 @@ describe("a late compile under an earlier load's name is refused and leaves the 
 			expect(await call(() => api.d1.d2.leaf.f())).toBe("leaf");
 			racing.arm();
 			const first = call(() => api.slothlet.api.reload("d1.d2"));
-			first.then(() => racing.firstSettled.open());
+			first.then(() => racing.firstSettled.release());
 			pastStamp(await racing.firstAsked.promise);
 			const second = call(() => api.slothlet.api.reload("d1.d2"));
 			const answers = await Promise.all([first, second]);

@@ -41,6 +41,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import slothlet from "@cldmv/slothlet";
 import { commonJSWrapperSource, propagateInstanceQuery } from "#helpers/instance-imports";
+import { settle } from "../../setup/settle.mjs";
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_helper_copies/api");
 const DENIED = "PERMISSION_DENIED";
@@ -59,19 +60,6 @@ const OPTIONS = [
 /** The api files loading each helper. */
 const ESM_IMPORTERS = ["one", "two"];
 const CJS_IMPORTERS = ["one", "two", "three", "four"];
-
-/**
- * Run a function, giving back what it returns or the code of the error it threw.
- * @param {Function} fn - The function.
- * @returns {Promise<*>} The outcome.
- */
-async function settle(fn) {
-	try {
-		return await fn();
-	} catch (error) {
-		return error?.code ?? String(error?.message ?? error);
-	}
-}
 
 describe.each(MODES)("Config > helpers > module state > $name", ({ mode, runtime }) => {
 	describe.each(OPTIONS)("$label", ({ helpers, perModule }) => {

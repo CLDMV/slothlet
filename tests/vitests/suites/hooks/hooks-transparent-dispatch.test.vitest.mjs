@@ -41,6 +41,7 @@
 import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { makeBooter } from "../../setup/api-instance.mjs";
 
 // Minimal boot base; targets are mounted inline per test.
 const BASE = new URL("../../../../api_tests/api_test_underscore", import.meta.url).pathname;
@@ -69,16 +70,7 @@ const TARGETS = {
 	}
 };
 
-/**
- * Boots an api with hooks enabled over the shared base and mounts the matrix targets.
- * @param {object} config - Matrix configuration for this run.
- * @returns {Promise<object>} The bound api.
- */
-async function boot(config) {
-	const api = await slothlet({ ...config, base: BASE, hook: { enabled: true } });
-	await api.slothlet.api.add("svc", TARGETS);
-	return api;
-}
+const boot = makeBooter(BASE, TARGETS);
 
 describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks > transparent dispatch (#253) > $name", ({ config }) => {
 	let api;

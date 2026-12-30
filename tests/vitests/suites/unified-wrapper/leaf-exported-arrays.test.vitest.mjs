@@ -24,10 +24,11 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { util as platformUtil } from "#helpers/platform";
-import { mkdir, writeFile, rm } from "node:fs/promises";
-import { join, resolve, dirname } from "node:path";
+import { rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
+import { writeModule } from "../../setup/write-module.mjs";
 
 /** Unique fixture root under the project tmp folder. @param {string} tag @returns {string} */
 function makeRoot(tag) {
@@ -35,10 +36,6 @@ function makeRoot(tag) {
 }
 
 /** Write a fixture module, creating parent dirs. @param {string} filePath @param {string} code @returns {Promise<void>} */
-async function writeModule(filePath, code) {
-	await mkdir(dirname(filePath), { recursive: true });
-	await writeFile(filePath, code);
-}
 
 const WIDGET = `
 export const name = "widget";

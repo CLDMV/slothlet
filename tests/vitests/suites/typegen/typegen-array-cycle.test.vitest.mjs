@@ -31,11 +31,11 @@
 import path from "node:path";
 import { rm, writeFile } from "node:fs/promises";
 import { describe, it, expect, afterAll, vi } from "vitest";
-import ts from "typescript";
 import slothlet from "@cldmv/slothlet";
 import { generate } from "@cldmv/slothlet/typegen";
 import { generateTypes as generateFromInstance } from "#processors/type-generator";
 import { makeTestTmpDir } from "../../setup/test-fixtures-tmp.mjs";
+import { compile } from "../../setup/ts-compile.mjs";
 
 const FIXTURE = path.resolve("api_tests/api_test_typegen_array_cycle");
 
@@ -48,37 +48,6 @@ afterAll(async () => {
 // Each compile builds a full TypeScript program over slothlet's own declarations with lib checking on
 // (the generated file is itself a .d.mts, so skipLibCheck would skip exactly what is under test).
 vi.setConfig({ testTimeout: 120000, hookTimeout: 120000 });
-
-/**
- * Compile files and return every diagnostic outside `node_modules`, formatted.
- * @param {string[]} files - Root files of the program.
- * @param {"nodenext"|"bundler"} resolution - Module resolution strategy.
- * @returns {string[]} Formatted diagnostics (empty = the program type-checks).
- */
-function compile(files, resolution) {
-	const nodeNext = resolution === "nodenext";
-	const program = ts.createProgram(files, {
-		noEmit: true,
-		strict: true,
-		allowJs: true,
-		skipLibCheck: false,
-		target: ts.ScriptTarget.ES2022,
-		module: nodeNext ? ts.ModuleKind.NodeNext : ts.ModuleKind.ESNext,
-		moduleResolution: nodeNext ? ts.ModuleResolutionKind.NodeNext : ts.ModuleResolutionKind.Bundler,
-		// Resolve @cldmv/slothlet(/runtime) to this checkout's own declarations (types/src/…).
-		customConditions: ["slothlet-dev"],
-		types: ["node"]
-	});
-	return ts
-		.getPreEmitDiagnostics(program)
-		.filter((d) => !d.file || !d.file.fileName.includes(`${path.sep}node_modules${path.sep}`))
-		.map((d) => {
-			const text = ts.flattenDiagnosticMessageText(d.messageText, "\n");
-			if (!d.file || d.start === undefined) return text;
-			const { line } = d.file.getLineAndCharacterOfPosition(d.start);
-			return `${path.basename(d.file.fileName)}:${line + 1} ${text}`;
-		});
-}
 
 describe("typegen > an array that contains itself (#1169)", () => {
 	it("produces the declaration on the source scan, with the cycle member covered by its reference", async () => {

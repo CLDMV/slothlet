@@ -38,6 +38,7 @@ import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { makeValues, makeFx, stateOf, takeDown, SYM_KEY } from "../../../../api_tests/api_test_1823_deleted_setter/lib/values.mjs";
+import { changedAfterOpenOn } from "../../setup/flow.mjs";
 
 const FIXTURE = path.resolve("api_tests/api_test_1823_deleted_setter");
 
@@ -691,30 +692,6 @@ describe.each(CONFIGS)("a write in a partial-isolation run is decided as a write
 		});
 	});
 });
-
-/**
- * Open a full-isolation run on the api, make the change from outside it once the run is open, and let the run's code go
- * on.
- * @param {object} api - The api.
- * @param {function(object): *} body - The run's code, handed the run's view.
- * @param {function(): *} change - The change made from outside, after the run opened.
- * @returns {Promise<*>} What the code answered.
- */
-async function changedAfterOpenOn(api, body, change) {
-	let opened;
-	let release;
-	const open = new Promise((resolve) => (opened = resolve));
-	const go = new Promise((resolve) => (release = resolve));
-	const running = api.slothlet.context.run.self({}, async (view) => {
-		opened();
-		await go;
-		return body(view);
-	});
-	await open;
-	await change();
-	release();
-	return running;
-}
 
 /**
  * The twin of the exported function's members, with the teardown applied or not, and what a write to one answers.

@@ -33,22 +33,13 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { AsyncResource } from "node:async_hooks";
 import path from "node:path";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import slothlet from "@cldmv/slothlet";
+import { makeFileWriter } from "../../setup/file-writer.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "async-host-made-resource-run");
 
-/**
- * Write a fixture file, creating its folder.
- * @param {string} file - Path below the fixture root.
- * @param {string[]} lines - File contents, one line each.
- * @returns {void}
- */
-function write(file, lines) {
-	const target = path.join(ROOT, file);
-	mkdirSync(path.dirname(target), { recursive: true });
-	writeFileSync(target, lines.join("\n") + "\n");
-}
+const write = makeFileWriter(ROOT);
 
 /**
  * The source of a module's leaves that read a resource from inside a run of its own, after an `await`, in a timer, and with

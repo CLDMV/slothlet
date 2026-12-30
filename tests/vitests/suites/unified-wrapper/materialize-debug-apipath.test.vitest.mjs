@@ -26,9 +26,10 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdir, writeFile, rm } from "node:fs/promises";
-import { join, resolve, dirname } from "node:path";
+import { rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { writeModule } from "../../setup/write-module.mjs";
 
 /** Unique fixture root under the project tmp folder. @returns {string} */
 function makeRoot() {
@@ -36,10 +37,6 @@ function makeRoot() {
 }
 
 /** Write a fixture file, creating parent dirs. @param {string} filePath @param {string} code @returns {Promise<void>} */
-async function writeModule(filePath, code) {
-	await mkdir(dirname(filePath), { recursive: true });
-	await writeFile(filePath, code);
-}
 
 describe("materialize: debug.wrapper lines name the node's api path", () => {
 	let root;

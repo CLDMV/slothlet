@@ -24,6 +24,8 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { attemptKind as attempt } from "../../setup/attempt.mjs";
+import { settlesWithinBool as settlesWithin } from "../../setup/flow.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "reload-kept-node-count-remove-mount");
 const BASE = path.join(ROOT, "api");
@@ -65,35 +67,6 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 });
-
-/**
- * Run an async step and report its outcome.
- * @param {function(): Promise<*>} step - The step.
- * @returns {Promise<*>} What it answered, or the error's constructor name.
- */
-async function attempt(step) {
-	try {
-		return await step();
-	} catch (error) {
-		return error?.constructor?.name ?? String(error);
-	}
-}
-
-/**
- * Whether a promise settles within a time.
- * @param {Promise<*>} promise - The promise.
- * @param {number} ms - The time.
- * @returns {Promise<boolean>} True when it settled in time.
- */
-async function settlesWithin(promise, ms) {
-	let timer;
-	const timeout = new Promise((resolve) => {
-		timer = setTimeout(() => resolve(false), ms);
-	});
-	const settled = await Promise.race([promise.then(() => true), timeout]);
-	clearTimeout(timer);
-	return settled;
-}
 
 const CONFIGS = [
 	{ mode: "eager", runtime: "async", name: "eager async" },

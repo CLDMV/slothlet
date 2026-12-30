@@ -43,6 +43,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import slothlet from "@cldmv/slothlet";
+import { settle } from "../../setup/settle.mjs";
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_definer_rule");
 const DENIED = "PERMISSION_DENIED";
@@ -56,19 +57,6 @@ const MATRIX = [];
 for (const attribution of ["precise", "fast"])
 	for (const mode of ["eager", "lazy"])
 		for (const runtime of ["async", "live"]) MATRIX.push({ name: `${attribution} ${mode}/${runtime}`, attribution, mode, runtime });
-
-/**
- * Run code from the host, reporting a refusal by its code.
- * @param {Function} fn - The code.
- * @returns {Promise<*>} What it returned, or the code of what it threw.
- */
-const settle = async (fn) => {
-	try {
-		return await fn();
-	} catch (e) {
-		return e?.code ?? String(e?.message ?? e);
-	}
-};
 
 describe.each(MATRIX)("Permissions > definer and caller both allowed > $name (#726)", ({ attribution, mode, runtime }) => {
 	let api;

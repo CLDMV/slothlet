@@ -47,18 +47,7 @@ import { mkdir, writeFile, rm } from "node:fs/promises";
 import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
-
-/**
- * A fresh instance base: one module giving the api a `ns.data` object node, so a delete of the hook through a
- * member the tree holds has a home beside the root write.
- * @param {string} dir - The base directory to write.
- * @returns {Promise<string>} The base path.
- */
-async function writeBase(dir) {
-	await mkdir(path.join(dir, "ns"), { recursive: true });
-	await writeFile(path.join(dir, "ns", "data.mjs"), "export default {\n\tkeep: 1\n};\n", "utf8");
-	return dir;
-}
+import { writeBase } from "../../setup/write-module.mjs";
 
 describe.each(getMatrixConfigs({}))("a member whose own inspect hook was deleted (#1342) > $name", ({ mode, runtime }) => {
 	/** @type {string|undefined} The instance base this test wrote. */

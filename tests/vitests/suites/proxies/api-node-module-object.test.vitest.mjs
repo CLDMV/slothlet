@@ -31,6 +31,8 @@ import { describe, it, expect, afterEach } from "vitest";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import slothlet from "@cldmv/slothlet";
+import { described } from "../../setup/object-describe.mjs";
+import { answerThrewName as answer } from "../../setup/attempt.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_api_node_module_object");
 
@@ -51,33 +53,6 @@ let twins = 0;
  * @returns {Promise<object>} Its namespace.
  */
 const twin = () => import(`${pathToFileURL(join(FIXTURE, "host", "state.mjs")).href}?plain-twin-${++twins}`);
-
-/**
- * Run a check, answering what it returned or how it threw.
- * @param {function(): *} check - The check.
- * @returns {*} Its answer, or `{ threw }` naming the error.
- */
-function answer(check) {
-	try {
-		return check();
-	} catch (error) {
-		return { threw: error?.name ?? String(error) };
-	}
-}
-
-/**
- * A member's description, its value left out where it is an object (a node on one side, the object on the other).
- * @param {object} object - The object or node.
- * @param {string} key - The member's key.
- * @returns {object|undefined} The description.
- */
-const described = (object, key) => {
-	const descriptor = Object.getOwnPropertyDescriptor(object, key);
-	if (!descriptor) return descriptor;
-	if ("value" in descriptor && descriptor.value !== null && typeof descriptor.value === "object") delete descriptor.value;
-	for (const half of ["get", "set"]) if (half in descriptor) descriptor[half] = typeof descriptor[half];
-	return descriptor;
-};
 
 /** Changes the module makes to its own object, each answered by reads through `m`. */
 const MODULE_CHANGES = {

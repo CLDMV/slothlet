@@ -27,23 +27,14 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import path from "node:path";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { AsyncResource } from "node:async_hooks";
 import slothlet from "@cldmv/slothlet";
+import { makeFileWriter } from "../../setup/file-writer.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "async-permissions-switched-on");
 
-/**
- * Write a fixture file, creating its folder.
- * @param {string} file - Path below the fixture root.
- * @param {string[]} lines - File contents, one line each.
- * @returns {void}
- */
-function write(file, lines) {
-	const target = path.join(ROOT, file);
-	mkdirSync(path.dirname(target), { recursive: true });
-	writeFileSync(target, lines.join("\n") + "\n");
-}
+const write = makeFileWriter(ROOT);
 
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });

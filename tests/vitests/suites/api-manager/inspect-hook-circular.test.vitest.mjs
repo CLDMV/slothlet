@@ -24,6 +24,7 @@ import path from "node:path";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { outcomeOkOrThrew as outcome } from "../../setup/outcome.mjs";
 
 const C = Symbol.for("nodejs.util.inspect.custom");
 
@@ -84,19 +85,6 @@ const ASKS = {
 };
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime, name: `${mode} ${runtime}` })));
-
-/**
- * An ask's outcome.
- * @param {function(): string} ask - The ask.
- * @returns {{ok: string}|{threw: string}} The outcome.
- */
-function outcome(ask) {
-	try {
-		return { ok: ask() };
-	} catch (error) {
-		return { threw: error?.constructor?.name ?? String(error) };
-	}
-}
 
 describe.each(CONFIGS)("a hook that returns this on a node that refers to itself (#1395) > $name", ({ mode, runtime }) => {
 	let base;

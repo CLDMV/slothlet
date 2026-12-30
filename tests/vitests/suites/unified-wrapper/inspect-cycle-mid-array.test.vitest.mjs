@@ -46,11 +46,10 @@
 process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import util from "node:util";
-import v8 from "node:v8";
-import vm from "node:vm";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { makeGcCollect } from "../../setup/flow.mjs";
 
 const CONFIGS = [
 	{ mode: "eager", runtime: "async" },
@@ -62,19 +61,7 @@ const CONFIGS = [
 const rawSetImmediate = globalThis.setImmediate;
 const rawSetTimeout = globalThis.setTimeout;
 
-/**
- * Let the work queued now run, then collect garbage several times.
- * @returns {Promise<void>}
- */
-async function collect() {
-	v8.setFlagsFromString("--expose-gc");
-	const gc = globalThis.gc ?? vm.runInNewContext("gc");
-	for (let round = 0; round < 8; round++) {
-		for (let step = 0; step < 3; step++) await new Promise((resolve) => rawSetImmediate(resolve));
-		gc();
-		await new Promise((resolve) => rawSetTimeout(resolve, 10));
-	}
-}
+const collect = makeGcCollect(rawSetImmediate, rawSetTimeout);
 
 const DEPTHS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, Infinity, null];
 

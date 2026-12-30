@@ -26,28 +26,9 @@
 process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
-import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
-
-/**
- * Create a slothlet API instance for a given configuration.
- * @param {object} baseConfig - Base configuration from the matrix.
- * @param {object} [overrides] - Additional overrides for the slothlet config.
- * @returns {Promise<object>} Initialized slothlet API instance.
- */
-async function createApiInstance(baseConfig, overrides = {}) {
-	return slothlet({ ...baseConfig, ...overrides });
-}
-
-/**
- * Resolve the math add function for the current API based on the source directory.
- * @param {object} api - Slothlet API instance.
- * @param {string} dir - API directory used during initialization.
- * @returns {Function|undefined} Math add function.
- */
-function getMathAdd(api, dir) {
-	return dir === TEST_DIRS.API_TEST_MIXED ? api.mathEsm?.add : api.math?.add;
-}
+import { createApiInstance } from "../../setup/api-instance.mjs";
+import { getMathAdd } from "../../setup/instance-of.mjs";
 
 const BASE_DIRS = [
 	{ label: "api-test", base: TEST_DIRS.API_TEST },

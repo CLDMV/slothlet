@@ -29,6 +29,7 @@ import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { makeNativeRestorer } from "../../setup/child-env.mjs";
 
 const FIXTURE = path.join(TEST_DIRS.API_TEST, "..", "api_test_builtin_brand_enroll");
 const REGISTRY = Symbol.for("cldmv.slothlet.builtins");
@@ -65,10 +66,7 @@ function reset() {
 }
 
 /** Put the natives back whatever a case left. */
-function restoreNatives() {
-	globalThis.Date = NATIVE_DATE;
-	NATIVE_DATE.prototype.constructor = NATIVE_CONSTRUCTOR;
-}
+const restoreNatives = makeNativeRestorer(NATIVE_DATE, NATIVE_CONSTRUCTOR);
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
 

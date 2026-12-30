@@ -35,6 +35,7 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { createApiInstance as makeApi } from "../../setup/api-instance.mjs";
 
 /**
  * Full eager matrix — this file is registered in SOLO_RUN_PATTERNS in run-all-vitest.mjs
@@ -42,16 +43,6 @@ import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
  * coverage-temp JSON when heap usage is high.
  */
 const RELOAD_MATRIX = getMatrixConfigs({ mode: "eager" }).map(({ name, config }) => ({ name, config }));
-
-/**
- * Create a slothlet instance with the given matrix config and optional overrides.
- * @param {object} baseConfig - Matrix config entry.
- * @param {object} [overrides] - Extra config overrides.
- * @returns {Promise<object>} Ready slothlet API instance.
- */
-async function makeApi(baseConfig, overrides = {}) {
-	return slothlet({ ...baseConfig, ...overrides });
-}
 
 // ---------------------------------------------------------------------------
 // 1. reloadApiComponent error paths

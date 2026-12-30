@@ -44,6 +44,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
+import { childEnv } from "../../setup/child-env.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const CONFIG = path.join(ROOT, "api_tests", "api_test_host_owner_code", "lib", "vitest", "vitest.config.mjs");
@@ -57,17 +58,6 @@ const HOST_ANSWERS = {
 	hostLeaf: { ok: true, value: "echo:x" }
 };
 const REFUSED = Object.fromEntries(CALLS.map((call) => [call, { ok: false, code: "PERMISSION_DENIED", caller: null }]));
-
-/**
- * The environment for the fixture's vitest: this worker's, without the variables that tell a process it is already a
- * vitest worker.
- * @returns {Record<string, string>} The environment.
- */
-function childEnv() {
-	const env = { ...process.env };
-	for (const key of Object.keys(env)) if (key.startsWith("VITEST") || key === "TINYPOOL_WORKER_ID") delete env[key];
-	return env;
-}
 
 describe("Permissions > a host like rummage's under vitest, with only server.deps.inline (#714)", () => {
 	const result = spawnSync(process.execPath, ["--conditions=slothlet-dev", VITEST, "run", "--config", CONFIG], {

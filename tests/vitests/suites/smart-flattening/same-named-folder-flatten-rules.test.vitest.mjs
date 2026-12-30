@@ -36,6 +36,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { walk } from "../../setup/path-walk.mjs";
 
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../fixtures/folder-collapse-rules");
 
@@ -127,44 +128,6 @@ const CASES = {
 
 /** Root keys that are slothlet's own, not a fixture's node. */
 const OWN_ROOT_KEYS = new Set(["slothlet", "shutdown", "destroy", "initialize"]);
-
-/**
- * Walk a node and everything under it: one entry per node, `path` for a namespace and `path -> marker` for a
- * function (a node whose call returns a string). Also collects every node whose recorded path is not its path.
- * @param {*} node - Where the walk starts.
- * @param {string[]} keys - The path of `node`.
- * @param {boolean} lazy - Whether to load each node before reading it.
- * @param {{tree: string[], drift: string[]}} out - What the walk found.
- * @param {number} depth - How deep the walk is.
- * @returns {Promise<void>}
- */
-async function walk(node, keys, lazy, out, depth) {
-	if (lazy) {
-		try {
-			await node;
-		} catch {
-			// A node that fails to load is reported as a namespace with nothing under it.
-		}
-	}
-	let marker = null;
-	if (typeof node === "function") {
-		try {
-			const result = await node();
-			if (typeof result === "string") marker = result;
-		} catch {
-			// A namespace node is not callable.
-		}
-	}
-	const at = keys.join(".");
-	out.tree.push(marker === null ? at : `${at} -> ${marker}`);
-	const recorded = out.api.slothlet.node(node)?.path?.join(".");
-	if (recorded !== at) out.drift.push(`${at} records ${recorded}`);
-	if (depth > 8) return;
-	for (const key of Object.keys(node)) {
-		if (key.startsWith("__")) continue;
-		await walk(node[key], [...keys, key], lazy, out, depth + 1);
-	}
-}
 
 /**
  * Load a case and walk what it placed.

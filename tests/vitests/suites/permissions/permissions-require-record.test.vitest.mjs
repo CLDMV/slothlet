@@ -42,6 +42,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import slothlet from "@cldmv/slothlet";
+import { settle } from "../../setup/settle.mjs";
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_helper_copies/api");
 const PLAIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_plain_require/api");
@@ -66,19 +67,6 @@ const RULE_SETS = [
 		expected: DENIED
 	}))
 ];
-
-/**
- * Run a function, giving back what it returns or the code of the error it threw.
- * @param {Function} fn - The function.
- * @returns {Promise<*>} The outcome.
- */
-async function settle(fn) {
-	try {
-		return await fn();
-	} catch (error) {
-		return error?.code ?? String(error?.message ?? error);
-	}
-}
 
 describe.each(MATRIX)("Permissions > every api file requiring a CommonJS helper > $name", ({ attribution, mode, runtime }) => {
 	describe.each(["instance", "module"])('helpers: "%s"', (helpers) => {

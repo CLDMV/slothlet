@@ -25,23 +25,9 @@
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { settles } from "../../setup/flow.mjs";
 
 const BASE = TEST_DIRS.API_TEST;
-
-/**
- * Wait (bounded) for an instance's background loading to finish.
- * @param {object} api - Slothlet api.
- * @returns {Promise<boolean>} True when everything loaded within the bound.
- */
-function settles(api) {
-	let timer;
-	return Promise.race([
-		api.slothlet.materialize.wait().then(() => true),
-		new Promise((resolve) => {
-			timer = setTimeout(() => resolve(false), 10000);
-		})
-	]).finally(() => clearTimeout(timer));
-}
 
 /**
  * A host clock whose `set` only queues the work, so the test decides when slothlet's deferred work runs.

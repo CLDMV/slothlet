@@ -32,25 +32,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { attemptCodeName as attempt } from "../../setup/attempt.mjs";
 
 const BASE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_fast_no_provenance");
 
 const matrix = ["eager", "lazy"].flatMap((mode) =>
 	["async", "live"].flatMap((runtime) => ["precise", "fast"].map((attribution) => ({ mode, runtime, attribution })))
 );
-
-/**
- * Run code and report a refusal by its code.
- * @param {function(): *} run - The code.
- * @returns {Promise<*>} What it returned, or the code of the error it threw.
- */
-async function attempt(run) {
-	try {
-		return await run();
-	} catch (error) {
-		return error.code ?? error.name;
-	}
-}
 
 describe.each(matrix)(
 	"handed-out code the host runs inside a flow it opened > $mode / $runtime / $attribution",

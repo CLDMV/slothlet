@@ -35,6 +35,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { join, resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { heldAccountOn, heldVaultOn } from "../../../../api_tests/api_test_run_class_view/maker/m.mjs";
+import { comparedHeld as compared } from "../../setup/flow.mjs";
 
 const ROOT = resolve("api_tests/api_test_run_class_view");
 const MAKER = join(ROOT, "maker");
@@ -105,20 +106,6 @@ const VAULT_TWIN = (() => {
 	const twin = plainTwin();
 	return heldVaultOn(new twin.Vault(), twin);
 })();
-
-/**
- * What is compared: in the async runtime the answer to handing the instance to its class's own file and back is left
- * out (#1121).
- * @param {object} seen - What was read.
- * @param {string} runtime - The runtime.
- * @returns {object} What is compared.
- */
-const compared = (seen, runtime) => {
-	if (seen === null || typeof seen !== "object") return seen;
-	const rest = { ...seen };
-	if (runtime === "async") delete rest.backIsSame;
-	return rest;
-};
 
 let api;
 afterEach(async () => {

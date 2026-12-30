@@ -34,6 +34,8 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, afterAll, vi } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { gate } from "../../setup/gate.mjs";
+import { pastStamp } from "../../setup/flow.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "permissions-reload-concurrent-recompile");
 const API = path.join(ROOT, "api");
@@ -45,28 +47,6 @@ for (const runtime of ["live", "async"]) {
 
 const code = (error) => `ERR:${error?.cause?.code ?? error?.code ?? error?.name}`;
 const call = (fn) => Promise.resolve().then(fn).catch(code);
-
-/**
- * A promise and the function that settles it.
- * @returns {{promise: Promise<void>, open: function(): void}} The gate.
- */
-function gate() {
-	let open;
-	const promise = new Promise((resolve) => {
-		open = resolve;
-	});
-	return { promise, open };
-}
-
-/**
- * Returns once the clock reads past a reload stamp, so a reload started now takes a stamp of its own.
- * @param {string} url - A URL the loader imports, with its reload stamp.
- * @returns {void}
- */
-function pastStamp(url) {
-	const stamp = Number(new URL(url).searchParams.get("_reload"));
-	while (Date.now() <= stamp);
-}
 
 /**
  * An importer for the `loader.import` option that, once armed, holds the first import until the second import has
@@ -86,16 +66,16 @@ function racingImporter() {
 		const index = count++;
 		imports.push(url);
 		if (index === 0) {
-			firstAsked.open(url);
+			firstAsked.release(url);
 			await secondAsked.promise;
 			const module = await import(url);
 			vi.resetModules();
 			await import(url);
-			firstRecompiled.open();
+			firstRecompiled.release();
 			return module;
 		}
 		if (index === 1) {
-			secondAsked.open();
+			secondAsked.release();
 			await firstRecompiled.promise;
 			return import(url);
 		}

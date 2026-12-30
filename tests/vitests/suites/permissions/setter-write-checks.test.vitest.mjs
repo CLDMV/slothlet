@@ -29,6 +29,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { answerCodeName as answer } from "../../setup/attempt.mjs";
 
 const BASE = resolve("api_tests/api_test_setter_write_checks/api");
 const OWN_TREE = resolve("api_tests/api_test_setter_write_checks/api/friend");
@@ -77,19 +78,6 @@ const PLACES = [
 		ownTree: true
 	}
 ];
-
-/**
- * What a write answers: its error's code, or `accepted`.
- * @param {function(): Promise<string>} fn - The write.
- * @returns {Promise<string>} The answer.
- */
-async function answer(fn) {
-	try {
-		return await fn();
-	} catch (error) {
-		return error?.code ?? error?.name ?? String(error);
-	}
-}
 
 const instances = [];
 afterEach(async () => {

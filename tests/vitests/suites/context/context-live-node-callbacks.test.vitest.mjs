@@ -29,7 +29,7 @@
  */
 
 import path from "node:path";
-import fs, { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, rmSync } from "node:fs";
 import { stat as namedStat } from "node:fs";
 import dns from "node:dns";
 import crypto from "node:crypto";
@@ -38,21 +38,12 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { makeFileWriter } from "../../setup/file-writer.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "context-live-node-callbacks");
 const require = createRequire(import.meta.url);
 
-/**
- * Write a fixture file, creating its folder.
- * @param {string} file - Path below the fixture root.
- * @param {string[]} lines - File contents, one line each.
- * @returns {void}
- */
-function write(file, lines) {
-	const target = path.join(ROOT, file);
-	mkdirSync(path.dirname(target), { recursive: true });
-	writeFileSync(target, lines.join("\n") + "\n");
-}
+const write = makeFileWriter(ROOT);
 
 /**
  * One starter per covered API: `(env, done)` makes the call with a callback that ends in `done()`. `env` carries a

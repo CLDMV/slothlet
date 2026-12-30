@@ -35,6 +35,8 @@ import { inspect } from "node:util";
 import slothlet from "@cldmv/slothlet";
 import { isFunctionSourcePatch, isFunctionSourcePatched } from "#helpers/function-source-context";
 import { functionSource } from "#helpers/intrinsics";
+import { described } from "../../setup/object-describe.mjs";
+import { answerThrewName as answer } from "../../setup/attempt.mjs";
 
 /** `Function.prototype.toString` as the language provides it: taken before any instance is built. */
 const nativeToString = Function.prototype.toString;
@@ -101,19 +103,6 @@ async function build(options) {
 	];
 	for (const node of loaded) await node;
 	return api;
-}
-
-/**
- * Run a check, answering what it returned or how it threw.
- * @param {function(): *} check - The check.
- * @returns {*} Its answer, or `{ threw }` naming the error.
- */
-function answer(check) {
-	try {
-		return check();
-	} catch (error) {
-		return { threw: error?.name ?? String(error) };
-	}
 }
 
 /** Writes made through `m`, each answered by the module's own read of its object and by a read through `m`. */
@@ -185,20 +174,6 @@ const WRITES = {
 		m.config[KEY] = 2;
 		return [described(m.config, KEY), m.config[KEY]];
 	}
-};
-
-/**
- * A data member's description, its value left out where it is an object (a node on one side, the object on the other).
- * @param {object} object - The object or node.
- * @param {string} key - The member's key.
- * @returns {object|undefined} The description.
- */
-const described = (object, key) => {
-	const descriptor = Object.getOwnPropertyDescriptor(object, key);
-	if (!descriptor) return descriptor;
-	if ("value" in descriptor && descriptor.value !== null && typeof descriptor.value === "object") delete descriptor.value;
-	for (const half of ["get", "set"]) if (half in descriptor) descriptor[half] = typeof descriptor[half];
-	return descriptor;
 };
 
 /** How `m` describes the members of its exports. */

@@ -30,6 +30,7 @@ import { describe, it, expect, afterEach, beforeAll, afterAll } from "vitest";
 import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import slothlet from "@cldmv/slothlet";
+import { functionTwin } from "../../setup/object-describe.mjs";
 
 const FIXTURE = path.resolve("api_tests/api_test_root_placement");
 const FUNCTION_ROOT = path.join(process.cwd(), "tmp", "root-placement-announce-edges", "root");
@@ -58,25 +59,6 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(path.dirname(FUNCTION_ROOT), { recursive: true, force: true });
 });
-
-/**
- * A plain function shaped as the function root's: its own non-enumerable `toString`.
- * @returns {Function} The twin.
- */
-function functionTwin() {
-	const twin = function root() {
-		return "root";
-	};
-	Object.defineProperty(twin, "toString", {
-		value: function toString() {
-			return "custom";
-		},
-		writable: true,
-		enumerable: false,
-		configurable: true
-	});
-	return twin;
-}
 
 describe.each(MATRIX)("root member event edges — $mode / $runtime / permissions $permissions", ({ mode, runtime, permissions }) => {
 	let api;

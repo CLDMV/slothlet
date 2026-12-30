@@ -35,28 +35,9 @@
  * @module tests/vitests/suites/processors/flatten-branches.test.vitest
  */
 
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { Flatten } from "#processors/flatten";
-import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
-
-/**
- * Minimal mock slothlet satisfying Flatten's ComponentBase requirements.
- * `shouldAttachNamedExport` and `buildCategoryDecisions` do not access
- * `this.slothlet.*` directly, so a bare-minimum mock is sufficient.
- *
- * @returns {object} Mock slothlet instance.
- *
- * @example
- * const flatten = new Flatten(makeMock());
- */
-function makeMock() {
-	return {
-		config: {},
-		debug: vi.fn(),
-		SlothletError,
-		SlothletWarning
-	};
-}
+import { makeMockSpied as makeMock } from "../../setup/mock-maker.mjs";
 
 /**
  * Simple async identity translator used as the `t` param for `buildCategoryDecisions`.

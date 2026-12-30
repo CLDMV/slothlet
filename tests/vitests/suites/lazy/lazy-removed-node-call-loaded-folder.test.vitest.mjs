@@ -28,6 +28,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { answeredErr as answered } from "../../setup/attempt.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "lazy-removed-node-call-loaded-folder");
 
@@ -47,19 +48,6 @@ afterAll(() => {
 });
 
 const configs = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime, name: `${mode} / ${runtime}` })));
-
-/**
- * What a call answered, or `ERR:<code|name>` when it threw.
- * @param {function(): Promise<*>|*} call - The call.
- * @returns {Promise<*>} What it answered.
- */
-async function answered(call) {
-	try {
-		return await call();
-	} catch (error) {
-		return "ERR:" + (error?.code ?? error?.constructor?.name ?? String(error));
-	}
-}
 
 describe.each(configs)("a delete stays made after the folders load again (#1528) $name", ({ mode, runtime }) => {
 	it("refuses what the module made (delete d1.d2, loaded true, then reload d1)", async () => {

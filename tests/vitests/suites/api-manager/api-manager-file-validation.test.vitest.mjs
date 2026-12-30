@@ -30,8 +30,8 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 import path from "path";
 import { fileURLToPath } from "url";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS, suppressSlothletDebugOutput, withSuppressedSlothletErrorOutput } from "../../setup/vitest-helper.mjs";
+import { createApiInstance } from "../../setup/api-instance.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -46,16 +46,6 @@ afterEach(() => {
 	restoreDebugOutput?.();
 	restoreDebugOutput = undefined;
 });
-
-/**
- * Create a slothlet API instance for a given configuration.
- * @param {object} baseConfig - Base configuration from the matrix.
- * @param {object} [overrides] - Additional overrides for the slothlet config.
- * @returns {Promise<object>} Initialized slothlet API instance.
- */
-async function createApiInstance(baseConfig, overrides = {}) {
-	return slothlet({ ...baseConfig, ...overrides });
-}
 
 describe.each(getMatrixConfigs())("API Manager File Validation > Config: '$name'", ({ config }) => {
 	let api;

@@ -49,21 +49,13 @@ import { fileURLToPath } from "url";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS, suppressSlothletDebugOutput } from "../../setup/vitest-helper.mjs";
+import { makeApi } from "../../setup/api-instance.mjs";
 
 // Some tests in this suite enable config.debug.api=true for branch coverage.
 // Suppress the resulting console noise — we don't assert on emitted debug lines.
 suppressSlothletDebugOutput();
 
 const ____dirname = path.dirname(fileURLToPath(import.meta.url));
-
-/**
- * Create a basic eager slothlet instance loaded from API_TEST.
- * @param {object} [extra] - Extra config overrides.
- * @returns {Promise<object>} Loaded API proxy.
- */
-async function makeApi(extra = {}) {
-	return slothlet({ mode: "eager", runtime: "async", base: TEST_DIRS.API_TEST, ...extra });
-}
 
 // ---------------------------------------------------------------------------
 // 1. resolvePath — null / non-existent paths  (lines 215, 230-234)

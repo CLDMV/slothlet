@@ -30,8 +30,8 @@
 import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
-import slothlet from "@cldmv/slothlet";
 import { self } from "@cldmv/slothlet/runtime";
+import { makePermsApi } from "../../setup/api-instance.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "scope-full-isolation-namespace");
 const BASE = path.join(ROOT, "api");
@@ -94,20 +94,7 @@ for (const runtime of ["async", "live"]) {
 	}
 }
 
-/**
- * Build an instance for a configuration.
- * @param {{runtime: string, mode: string, permissions: string}} config - The configuration.
- * @returns {Promise<object>} The api.
- */
-function make({ runtime, mode, permissions }) {
-	const perms =
-		permissions === "omitted"
-			? {}
-			: permissions === "disabled"
-				? { permissions: { mode: "disabled" } }
-				: { permissions: { mode: permissions, policy: "allow", rules: [] } };
-	return slothlet({ base: BASE, runtime, mode, silent: true, ...perms });
-}
+const make = makePermsApi(BASE);
 
 /**
  * The full-isolation flows.

@@ -31,25 +31,10 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { conditionFlags } from "../../setup/probe-conditions.mjs";
 
 /** The repository root, where `#helpers/*` resolves from. */
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
-
-/**
- * The export conditions this process resolves with, for a child process to use the same ones (`src/` in an ordinary
- * run, `dist/` in a run against the build).
- * @returns {string[]} The `--conditions` flags.
- */
-function conditionFlags() {
-	const flags = [];
-	const argv = process.execArgv;
-	for (let index = 0; index < argv.length; index++) {
-		const arg = argv[index];
-		if (arg.startsWith("--conditions=") || arg.startsWith("-C=")) flags.push(arg);
-		else if ((arg === "--conditions" || arg === "-C") && index + 1 < argv.length) flags.push(arg, argv[++index]);
-	}
-	return flags;
-}
 
 /**
  * Load a fresh `helpers/permission-baseline` with some of what `helpers/intrinsics` exports replaced.

@@ -28,6 +28,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, afterEach, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { settledValue as settled } from "../../setup/settle.mjs";
 
 const FIXTURE = TEST_DIRS.API_TEST_LAZY_UNLOADED_WRITE;
 const RELAY = Symbol.for("slothlet.test.i653.relay");
@@ -62,20 +63,6 @@ function writeHeld(version, fail = false) {
 	writeFileSync(path.join(HELD_ROOT, "mnt", "r", "plain.mjs"), "export function plain() {\n\treturn 1;\n}\n");
 	mkdirSync(path.join(HELD_ROOT, "mnt", "o"), { recursive: true });
 	writeFileSync(path.join(HELD_ROOT, "mnt", "o", "x.mjs"), `export function x() {\n\treturn "${version}";\n}\n`);
-}
-
-/**
- * Report what awaiting a value gives: `"ok"` or the code it rejected with.
- * @param {*} value - What to await.
- * @returns {Promise<string>} The outcome.
- */
-async function settled(value) {
-	try {
-		await value;
-		return "ok";
-	} catch (error) {
-		return error?.code ?? error?.name ?? String(error);
-	}
 }
 
 /**

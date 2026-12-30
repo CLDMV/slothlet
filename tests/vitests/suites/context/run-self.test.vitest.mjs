@@ -29,25 +29,20 @@
  * through a view it is handed; `more/more.mjs` is a folder a run adds.
  */
 import path from "node:path";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { runCopyCounts } from "#helpers/flow-stores";
+import { makeBareFileWriter } from "../../setup/file-writer.mjs";
+import { idle } from "../../setup/idle.mjs";
+import { codeOf } from "../../setup/attempt.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-self");
 const BASE = path.join(ROOT, "api");
 const MORE = path.join(ROOT, "more");
 const MOD = path.join(ROOT, "mod");
 
-/**
- * Write a fixture file.
- * @param {string} file - Path under ROOT.
- * @param {string[]} lines - Its lines.
- * @returns {void}
- */
-function write(file, lines) {
-	writeFileSync(path.join(ROOT, file), lines.join("\n") + "\n");
-}
+const write = makeBareFileWriter(ROOT);
 
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
@@ -100,28 +95,6 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 });
-
-/**
- * The error code `fn` throws or rejects with, or "ok".
- * @param {Function} fn - The code.
- * @returns {Promise<string>} The code.
- */
-async function codeOf(fn) {
-	try {
-		await fn();
-		return "ok";
-	} catch (error) {
-		return error.code;
-	}
-}
-
-/**
- * Let a few macrotasks pass: a run's copy is torn down on one once the run's work has finished.
- * @returns {Promise<void>}
- */
-async function idle() {
-	for (let index = 0; index < 4; index++) await new Promise((resolve) => setImmediate(resolve));
-}
 
 /**
  * Make every change the spec names through a view: an assignment at the top and below a node, a definition, a

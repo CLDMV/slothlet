@@ -25,11 +25,12 @@
  */
 
 import path from "node:path";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { self } from "@cldmv/slothlet/runtime";
+import { makeFileWriter } from "../../setup/file-writer.mjs";
 
 globalThis[Symbol.for("slothlet.test.evidenceSelf")] = self;
 
@@ -42,17 +43,7 @@ const RULES = {
 	rules: ["rogue", "adminExt", "relay", "rcjs", "relayPkg"].map((module) => ({ caller: `${module}.**`, target: "c.**", effect: "deny" }))
 };
 
-/**
- * Write a fixture file, creating its folder.
- * @param {string} file - Path below the fixture root.
- * @param {string[]} lines - File contents, one line each.
- * @returns {void}
- */
-function write(file, lines) {
-	const target = path.join(ROOT, file);
-	mkdirSync(path.dirname(target), { recursive: true });
-	writeFileSync(target, lines.join("\n") + "\n");
-}
+const write = makeFileWriter(ROOT);
 
 // A function that calls the guarded module from a callback slothlet does not patch.
 const VIA_UNPATCHED = [

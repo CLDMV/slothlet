@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:04-08:00 (1795869064)
+ *	@Last modified time: 2026-12-29T14:05:57-08:00 (1798581957)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -36,6 +36,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { resolve, join } from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { inheritedNames } from "./object-describe.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_api_root_integrity");
 
@@ -109,18 +110,6 @@ async function build(root, options) {
  * @returns {string[]} The names.
  */
 const listed = (node) => Reflect.ownKeys(node).filter((key) => NAMES.includes(key) && key !== "zz" && key !== "w");
-
-/**
- * The names `for…in` lists that the value does not hold itself.
- * @param {object|Function} value - The value.
- * @returns {string[]} The inherited names.
- */
-function inheritedNames(value) {
-	const own = Object.keys(value);
-	const names = [];
-	for (const name in value) if (!own.includes(name)) names.push(name);
-	return names;
-}
 
 /**
  * Give a function a prototype, then none, then its first one back, answering what each step shows.

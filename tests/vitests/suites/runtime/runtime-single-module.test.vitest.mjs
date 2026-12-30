@@ -40,6 +40,7 @@ import * as runtime from "@cldmv/slothlet/runtime";
 import * as asyncRuntime from "@cldmv/slothlet/runtime/async";
 import * as liveRuntime from "@cldmv/slothlet/runtime/live";
 import { registerOwnModule } from "#helpers/instance-imports";
+import { settle } from "../../setup/settle.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = path.resolve(HERE, "../../../../api_tests/api_test_runtime_single/api");
@@ -51,19 +52,6 @@ const nativeImport = createRequire(import.meta.url)(path.join(HERE, "fixtures/na
 const MODES = [];
 for (const mode of ["eager", "lazy"])
 	for (const runtimeName of ["async", "live"]) MODES.push({ name: `${mode}/${runtimeName}`, mode, runtime: runtimeName });
-
-/**
- * Run a function, giving back what it returns or the code of the error it threw.
- * @param {Function} fn - The function.
- * @returns {Promise<*>} The outcome.
- */
-async function settle(fn) {
-	try {
-		return await fn();
-	} catch (error) {
-		return error?.code ?? String(error?.message ?? error);
-	}
-}
 
 describe.each(MODES)("Runtime > one copy per process > $name", ({ mode, runtime: runtimeName }) => {
 	describe("with no permissions configured", () => {

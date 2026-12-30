@@ -38,6 +38,7 @@ import path from "node:path";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { makeFileWriter } from "../../setup/file-writer.mjs";
 
 const CHECKOUT = process.cwd();
 const ROOT = path.join(CHECKOUT, "tmp", "two-copies-runtime-import");
@@ -46,17 +47,7 @@ const SECOND = path.join(ROOT, "second", "node_modules", "@cldmv", "slothlet");
 const LOOKALIKE = path.join(ROOT, "lookalike", "node_modules", "@cldmv", "slothlet");
 const SECOND_HOST = path.join(ROOT, "second");
 
-/**
- * Write a fixture file, creating its folder.
- * @param {string} file - Path below the fixture root.
- * @param {string[]} lines - File contents, one line each.
- * @returns {void}
- */
-function write(file, lines) {
-	const target = path.join(ROOT, file);
-	mkdirSync(path.dirname(target), { recursive: true });
-	writeFileSync(target, lines.join("\n") + "\n");
-}
+const write = makeFileWriter(ROOT);
 
 /**
  * The lines of a mounted file: it may greet through the runtime, and it tries importing a file it names.

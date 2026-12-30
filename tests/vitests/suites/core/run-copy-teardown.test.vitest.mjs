@@ -30,6 +30,8 @@ import { stat } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { runCopyCounts } from "#helpers/flow-stores";
+import { gate } from "../../setup/gate.mjs";
+import { idle } from "../../setup/idle.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-copy-teardown");
 const BASE = path.join(ROOT, "api");
@@ -56,26 +58,6 @@ afterAll(() => {
 afterEach(() => {
 	delete globalThis[STAMP];
 });
-
-/**
- * A promise with its resolve function.
- * @returns {{promise: Promise<*>, release: Function}} The gate.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => {
-		release = resolve;
-	});
-	return { promise, release };
-}
-
-/**
- * Let a few macrotasks pass: teardown runs on one once the work that finished a run has.
- * @returns {Promise<void>}
- */
-async function idle() {
-	for (let index = 0; index < 4; index++) await new Promise((resolve) => setImmediate(resolve));
-}
 
 /**
  * What the counts look like with no run live and no copy held.

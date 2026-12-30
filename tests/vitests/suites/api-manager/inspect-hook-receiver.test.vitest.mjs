@@ -33,6 +33,7 @@ import path from "node:path";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { outcomeOkOrThrew as outcome } from "../../setup/outcome.mjs";
 
 const C = Symbol.for("nodejs.util.inspect.custom");
 const { EventEmitter } = await import("node:events");
@@ -312,19 +313,6 @@ function countText(name) {
 			? `{ a: 1, [C]() { globalThis.__inspectHookRuns = (globalThis.__inspectHookRuns ?? 0) + 1; return "A" + this.a; } }`
 			: `new (class Pub { constructor() { this.a = 1; } [C]() { globalThis.__inspectHookRuns = (globalThis.__inspectHookRuns ?? 0) + 1; return "Pub" + this.a; } })()`;
 	return `const C = Symbol.for("nodejs.util.inspect.custom");\nexport default ${value};\n`;
-}
-
-/**
- * Run an ask and report what it gave, or what it threw.
- * @param {function(): *} ask - The ask.
- * @returns {{ok: *}|{threw: string}} The outcome.
- */
-function outcome(ask) {
-	try {
-		return { ok: ask() };
-	} catch (error) {
-		return { threw: error?.constructor?.name ?? String(error) };
-	}
 }
 
 /**

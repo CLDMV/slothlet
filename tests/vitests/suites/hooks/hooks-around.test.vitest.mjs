@@ -28,6 +28,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { outcomeResult as outcome } from "../../setup/outcome.mjs";
 
 // Minimal boot base; targets are mounted inline per test.
 const BASE = new URL("../../../../api_tests/api_test_underscore", import.meta.url).pathname;
@@ -83,19 +84,6 @@ async function boot(config, hook = {}) {
 	await api.slothlet.api.add("svc", TARGETS);
 	current = api;
 	return api;
-}
-
-/**
- * Captures a synchronous or asynchronous failure of a call.
- * @param {function(): *} fn - Thunk making the call.
- * @returns {Promise<{ok: boolean, value?: *, error?: *}>} Outcome.
- */
-async function outcome(fn) {
-	try {
-		return { ok: true, value: await fn() };
-	} catch (error) {
-		return { ok: false, error };
-	}
 }
 
 describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks > around (#496) > $name", ({ config }) => {

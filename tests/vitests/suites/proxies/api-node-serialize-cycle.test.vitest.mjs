@@ -40,6 +40,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import slothlet from "@cldmv/slothlet";
+import { answerThrewCode as answer } from "../../setup/attempt.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_serialize_cycle");
 
@@ -81,19 +82,6 @@ const ALL_EXPORTS = ["cfg", "inst", "cached", "cycled", "ring", "boxedValue", "h
  * @returns {Promise<object>} The owner file's exports.
  */
 const twin = (tag) => import(`${pathToFileURL(join(FIXTURE, "owner", "owner.mjs")).href}?cycle-twin-${tag}`);
-
-/**
- * Run a check, answering what it returned, or the name of what it threw.
- * @param {function(): *} check - The check.
- * @returns {*} Its answer, or `{ threw }`.
- */
-function answer(check) {
-	try {
-		return check();
-	} catch (error) {
-		return { threw: error?.code ?? error?.name ?? "threw" };
-	}
-}
 
 /**
  * Plain JavaScript's `JSON.stringify` of a value.

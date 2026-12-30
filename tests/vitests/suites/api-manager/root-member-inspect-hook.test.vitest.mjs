@@ -25,22 +25,11 @@
 
 import util from "node:util";
 import path from "node:path";
-import { mkdir, writeFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
-
-/**
- * A fresh instance base: one module giving the api a `ns.data` object node, so the working shape —
- * the same object written into a loaded node's data — has a home beside the root write.
- * @param {string} dir - The base directory to write.
- * @returns {Promise<string>} The base path.
- */
-async function writeBase(dir) {
-	await mkdir(path.join(dir, "ns"), { recursive: true });
-	await writeFile(path.join(dir, "ns", "data.mjs"), "export default {\n\tkeep: 1\n};\n", "utf8");
-	return dir;
-}
+import { writeBase } from "../../setup/write-module.mjs";
 
 describe.each(getMatrixConfigs({}))("a member written onto the api root (#1285) > $name", ({ mode, runtime }) => {
 	/** @type {string|undefined} The instance base this test wrote. */

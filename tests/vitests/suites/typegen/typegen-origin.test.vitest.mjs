@@ -27,12 +27,12 @@
 import { describe, it, expect, afterAll, vi } from "vitest";
 import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import ts from "typescript";
 import slothlet from "@cldmv/slothlet";
 import { generate } from "@cldmv/slothlet/typegen";
 import { generateTypes as generateFromInstance } from "#processors/type-generator";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { makeTestTmpDir } from "../../setup/test-fixtures-tmp.mjs";
+import { compile } from "../../setup/ts-compile.mjs";
 
 // Each compile builds a full TypeScript program over slothlet's own declarations with lib checking on
 // (the generated file is itself a .d.mts, so skipLibCheck would skip exactly what is under test).
@@ -54,37 +54,6 @@ async function freshTempDir() {
 	const root = await makeTestTmpDir("typegen-origin");
 	tempRoots.push(root);
 	return root;
-}
-
-/**
- * Compile files and return every diagnostic outside `node_modules`, formatted.
- * @param {string[]} files - Root files of the program.
- * @param {"nodenext"|"bundler"} resolution - Module resolution strategy.
- * @returns {string[]} Formatted diagnostics (empty = the program type-checks).
- */
-function compile(files, resolution) {
-	const nodeNext = resolution === "nodenext";
-	const program = ts.createProgram(files, {
-		noEmit: true,
-		strict: true,
-		allowJs: true,
-		skipLibCheck: false,
-		target: ts.ScriptTarget.ES2022,
-		module: nodeNext ? ts.ModuleKind.NodeNext : ts.ModuleKind.ESNext,
-		moduleResolution: nodeNext ? ts.ModuleResolutionKind.NodeNext : ts.ModuleResolutionKind.Bundler,
-		// Resolve @cldmv/slothlet(/runtime) to this checkout's own declarations (types/src/…).
-		customConditions: ["slothlet-dev"],
-		types: ["node"]
-	});
-	return ts
-		.getPreEmitDiagnostics(program)
-		.filter((d) => !d.file || !d.file.fileName.includes(`${path.sep}node_modules${path.sep}`))
-		.map((d) => {
-			const text = ts.flattenDiagnosticMessageText(d.messageText, "\n");
-			if (!d.file || d.start === undefined) return text;
-			const { line } = d.file.getLineAndCharacterOfPosition(d.start);
-			return `${path.basename(d.file.fileName)}:${line + 1} ${text}`;
-		});
 }
 
 /** A TypeScript probe exercising every leaf shape of the mixed fixture through `self` and `slothlet()`. */

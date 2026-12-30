@@ -31,6 +31,10 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { gate } from "../../setup/gate.mjs";
+import { outcome } from "../../setup/outcome.mjs";
+import { secretAnswers as answers } from "../../setup/flow.mjs";
+import { makeHoldReload } from "../../setup/flow.mjs";
 
 vi.mock("#helpers/platform", async (importOriginal) => ({ ...(await importOriginal()), AsyncLocalStorage: null }));
 
@@ -88,67 +92,7 @@ afterEach(() => {
 	delete globalThis[HOLD];
 });
 
-/**
- * A promise with its resolve function.
- * @returns {{promise: Promise<*>, release: Function}} The gate.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => {
-		release = resolve;
-	});
-	return { promise, release };
-}
-
-/**
- * What a call answers: its value, or the code of the error it throws.
- * @param {Function} fn - The call.
- * @returns {Promise<*>} The value or the error code.
- */
-async function outcome(fn) {
-	try {
-		return await fn();
-	} catch (error) {
-		return error?.code ?? String(error?.message);
-	}
-}
-
-/**
- * The answers the permission system gives: the host calling `b.secret()`, module `a` calling it through `self`
- * synchronously and after an `await`, and `a` calling its own `a.inner()`.
- * @param {object} api - The instance's api.
- * @returns {Promise<object>} The answers.
- */
-async function answers(api) {
-	return {
-		host: await outcome(() => api.b.secret()),
-		sync: await outcome(() => api.a.secretVia()),
-		async: await outcome(() => api.a.secretLater()),
-		own: await outcome(() => api.a.innerVia())
-	};
-}
-
-/**
- * Start a reload and hold it while it loads `slow/slow.mjs`, so the new copy is half built.
- * @param {object} api - The instance's api.
- * @returns {Promise<{reloading: Promise<*>, release: Function}>} The reload under way and the function that lets it go on.
- */
-async function holdReload(api) {
-	const entered = gate();
-	const held = gate();
-	globalThis[HOLD] = { entered: entered.release, promise: held.promise };
-	const reloading = api.slothlet.reload();
-	// Let the reload go on if an assertion fails, so shutdown does not wait on it forever.
-	reloading.catch(() => {});
-	await entered.promise;
-	return {
-		reloading,
-		release() {
-			delete globalThis[HOLD];
-			held.release();
-		}
-	};
-}
+const holdReload = makeHoldReload(HOLD);
 
 describe("calls while a reload builds its new copy — no AsyncLocalStorage", () => {
 	/**

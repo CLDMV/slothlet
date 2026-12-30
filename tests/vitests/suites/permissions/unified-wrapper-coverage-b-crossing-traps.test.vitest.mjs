@@ -32,24 +32,12 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest";
-import { join, resolve } from "node:path";
-import slothlet from "@cldmv/slothlet";
+import { resolve } from "node:path";
+import { makeOwnerReaderMounter } from "../../setup/api-instance.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_uwb_crossing");
 
-/**
- * Build an instance with the owner and the reader mounted as modules of their own.
- * @param {object} options - Instance options.
- * @returns {Promise<object>} The api.
- */
-async function mount(options) {
-	const api = await slothlet({ base: join(FIXTURE, "host"), silent: true, ...options });
-	await api.slothlet.api.add("owner", join(FIXTURE, "owner"), { id: "owner" });
-	await api.slothlet.api.add("reader", join(FIXTURE, "reader"), { id: "reader" });
-	await api.owner;
-	await api.reader;
-	return api;
-}
+const mount = makeOwnerReaderMounter(FIXTURE);
 
 const MATRIX = ["eager", "lazy"].flatMap((mode) => [
 	{ mode, name: "permissions on", permissions: { policy: "allow" }, on: true },

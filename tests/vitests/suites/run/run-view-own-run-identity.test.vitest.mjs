@@ -32,6 +32,7 @@ import path from "node:path";
 import { AsyncResource } from "node:async_hooks";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { gate } from "../../setup/gate.mjs";
 
 const BASE = path.resolve("api_tests/api_test_run_view_r4b/api");
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
@@ -64,18 +65,6 @@ const EXPECTED = {
 	adopted: LATER("enter")
 };
 const rule = { caller: "agentb.**", target: "target.**", effect: "deny" };
-
-/**
- * A promise settled from outside.
- * @returns {{promise: Promise<void>, resolve: function(): void}} The latch.
- */
-function latch() {
-	let resolve;
-	const promise = new Promise((done) => {
-		resolve = done;
-	});
-	return { promise, resolve };
-}
 
 /**
  * Reduce an answer to what a denial or a caller attribution says.
@@ -157,18 +146,18 @@ describe.each(CONFIGS)("a view's caller stays who it was ($mode, $runtime)", ({ 
 
 	it("a module leaf in a sibling run using a run's view", async () => {
 		const api = await make();
-		const aReady = latch();
-		const bDone = latch();
+		const aReady = gate();
+		const bDone = gate();
 		let aView;
 		const a = inRun(api, "A", async (view) => {
 			aView = view;
-			aReady.resolve();
+			aReady.release();
 			await bDone.promise;
 		});
 		const b = (async () => {
 			await aReady.promise;
 			const out = await inRun(api, "B", (viewB) => both(async (leaf) => viewB[leaf].call(aView)));
-			bDone.resolve();
+			bDone.release();
 			return out;
 		})();
 		const [, answers] = await Promise.all([a, b]);
