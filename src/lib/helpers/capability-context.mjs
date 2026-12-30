@@ -53,6 +53,7 @@
 import { openLayer, closeLayer, holdsValue, markLayer } from "#helpers/boundary-patch-layers";
 import {
 	ArrayMethods,
+	copyList,
 	decodeURIComponent,
 	FunctionMethods,
 	listPush,
@@ -106,6 +107,72 @@ const { setCapabilityCheck, instanceClaimed, moduleCodeName } = instanceImportsI
 const CHECKS = new Map();
 
 /**
+ * The callers a guarded built-in's hand-off runs as, while a bound one a module's code made is being called (#1954):
+ * the caller each instance's check computed as the code binding it ran, by instance, set only around the invocation.
+ * Null outside one. Keyed weakly: the hand-off's bound call a module's code retains must not pin the instances the
+ * bind read the callers of — only the instances' own callers (their wrappers) ride on their being alive.
+ * @type {WeakMap<object, object>|null}
+ * @private
+ */
+let HANDED_CALLERS = null;
+
+/**
+ * The caller a call the instance's permission system judges is made by, read from the stack: the code running it, as
+ * the identity machinery, the frames and the instance's own writers on the stack tell it (see {@link assertCapability},
+ * whose caller this is). Null when no module's code is running it — the host's call.
+ * @param {object} slothlet - The instance.
+ * @returns {object|null} The caller, or null for the host's.
+ * @private
+ */
+function runtime_callerOf(slothlet, identity) {
+	const contextManager = slothlet?.contextManager;
+	let caller = null;
+	if (identity?.currentWrapper) caller = identity.currentWrapper;
+	// Calls the live runtime cannot tell apart are in flight: code that is no file of the instance's (the host's, a
+	// package's, Node's own) is still not a module's; anything else could be any of them, and is refused.
+	else if (identity?.unresolved && !identity.unaccounted) {
+		const writers = runtime_codeWritersOnStack(slothlet);
+		caller = writers === null || writers.length > 1 ? UNATTRIBUTED_READER : writers.length ? writers[0] : null;
+	} else {
+		const definer = frameDefiner(contextManager?.runningInstanceID?.() ?? null);
+		if (definer?.wrapper) caller = definer.wrapper.____slothlet === slothlet ? definer.wrapper : null;
+		else if (definer?.unplaced || definer?.leaves) caller = UNATTRIBUTED_READER;
+		// Code of a file of the instance's no node stands for yet (a file's top level as it first loads) or no leaf
+		// accounts for is the instance's, never the host's.
+		else if (runtime_codeWritersOnStack(slothlet) === null) caller = UNATTRIBUTED_READER;
+	}
+	return caller;
+}
+
+/**
+ * The caller each instance whose capability check is up would judge the code binding a guarded built-in by, read now
+ * (#1954): the binding module's caller for its own instance, and null for every other's — that instance is not the
+ * binding one, and its check is never handed the hand-off. Null when no instance's code is binding (the host's).
+ * @returns {WeakMap<object, object>|null} The callers, by instance, or null.
+ * @private
+ */
+function runtime_handoffCallers() {
+	if (MapMethods.size(CHECKS) === 0) return null;
+	let callers = null;
+	for (const check of mapValues(CHECKS)) {
+		const ref = WeakMapMethods.get(CHECK_INSTANCES, check);
+		// The instance rides its check only as a WeakRef (see CHECK_INSTANCES): a collected one is gone, and a collected
+		// instance's code cannot be the code binding anything.
+		if (ref === undefined) continue;
+		const of = WeakRefMethods.deref(ref);
+		if (of === undefined) continue;
+		const identity = of.contextManager?.getCallerIdentity?.(of.instanceID);
+		const caller = runtime_callerOf(of, identity);
+		// A caller the machinery could not place, or a module's own, is what the hand-off runs as. The host's (null) is
+		// not: that instance is not the binding one.
+		if (caller === null) continue;
+		if (callers === null) callers = new WeakMap();
+		WeakMapMethods.set(callers, of, caller);
+	}
+	return callers;
+}
+
+/**
  * Ask every instance whether the code running may use a capability.
  * @param {string} name - The capability.
  * @param {string} route - What the code used.
@@ -149,6 +216,17 @@ export function checkCapability(name, route, importer = null, filename = null, r
  * @private
  */
 const CHECK_OWNERS = new WeakMap();
+
+/**
+ * The instance each check registered through the `code-capabilities` patch judges for (see
+ * {@link holdCapabilityCheck}), held as a WeakRef: what a hand-off's bind asks the callers of (see
+ * {@link runtime_handoffCallers}). The check is the process's ({@link CHECKS} holds it strongly), so the instance
+ * must not be reachable strongly from here — the same contract {@link holdCapabilityCheck}'s own closure keeps — or
+ * an instance dropped without shutting down is pinned for as long as its check stands and is never collected.
+ * @type {WeakMap<Function, WeakRef<object>>}
+ * @private
+ */
+const CHECK_INSTANCES = new WeakMap();
 
 /**
  * Each instance's token in {@link CHECK_OWNERS}.
@@ -557,6 +635,28 @@ function runtime_guarded(target, layer, check, constructorOfFunctions = false) {
 		construct(fn, args, newTarget) {
 			const given = layer.active ? check(args) : undefined;
 			return Reflect.construct(fn, given ?? args, newTarget === proxy ? fn : newTarget);
+		},
+		get(fn, key, receiver) {
+			if (!layer.active || key !== "bind") return Reflect.get(fn, key, receiver);
+			const bind = Reflect.get(fn, key, fn);
+			if (typeof bind !== "function") return bind;
+			return function bindOfGuarded() {
+				// The code binding the guarded built-in hands it away (#1954): what it makes runs later with no module
+				// code on the stack, and is judged as the binding module's own call, refused as that call would be. The
+				// host's binds are handed back as they are.
+				const callers = runtime_handoffCallers();
+				const bound = Reflect.apply(bind, receiver, copyList(arguments));
+				if (callers === null) return bound;
+				return function handedCall() {
+					const saved = HANDED_CALLERS;
+					HANDED_CALLERS = callers;
+					try {
+						return Reflect.apply(bound, this, copyList(arguments));
+					} finally {
+						HANDED_CALLERS = saved;
+					}
+				};
+			};
 		}
 	};
 	if (constructorOfFunctions)
@@ -897,6 +997,7 @@ function holdCapabilityCheck(holder, instance) {
 		WeakMapMethods.set(OWNER_TOKENS, instance, token);
 	}
 	WeakMapMethods.set(CHECK_OWNERS, check, token);
+	WeakMapMethods.set(CHECK_INSTANCES, check, new WeakRef(instance));
 	registerCapabilityCheck(holder, check);
 }
 
@@ -1156,6 +1257,7 @@ function assertNamedLoads(slothlet, permissionManager, name, route, filename) {
  * @example
  * assertCapability(slothlet, "code", "new Function");
  */
+
 function assertCapability(slothlet, name, route, moduleFile = null, filename = null, runnerCompile = false, inspect = null) {
 	const permissionManager = slothlet?.handlers?.permissionManager;
 	if (!permissionManager?.isEnabled?.()) return;
@@ -1176,21 +1278,14 @@ function assertCapability(slothlet, name, route, moduleFile = null, filename = n
 	// code is.
 	if (!unverifiedRunnerCompile && !runnerHelperCompile) assertNamedLoads(slothlet, permissionManager, name, route, filename);
 	const contextManager = slothlet.contextManager;
-	let caller = null;
 	const identity = contextManager?.getCallerIdentity?.(slothlet.instanceID);
-	if (identity?.currentWrapper) caller = identity.currentWrapper;
-	// Calls the live runtime cannot tell apart are in flight: code that is no file of the instance's (the host's, a
-	// package's, Node's own) is still not a module's; anything else could be any of them, and is refused.
-	else if (identity?.unresolved && !identity.unaccounted) {
-		const writers = runtime_codeWritersOnStack(slothlet);
-		caller = writers === null || writers.length > 1 ? UNATTRIBUTED_READER : writers.length ? writers[0] : null;
-	} else {
-		const definer = frameDefiner(contextManager?.runningInstanceID?.() ?? null);
-		if (definer?.wrapper) caller = definer.wrapper.____slothlet === slothlet ? definer.wrapper : null;
-		else if (definer?.unplaced || definer?.leaves) caller = UNATTRIBUTED_READER;
-		// Code of a file of the instance's no node stands for yet (a file's top level as it first loads) or no leaf
-		// accounts for is the instance's, never the host's.
-		else if (runtime_codeWritersOnStack(slothlet) === null) caller = UNATTRIBUTED_READER;
+	let caller = runtime_callerOf(slothlet, identity);
+	// A guarded built-in a module's code bound and handed away runs later with no module code on the stack (#1954): the
+	// call is the binding module's own, judged as its direct call would be. Only a hand-off's own invocation carries the
+	// callers, and only for the instances whose code bound it.
+	if (caller === null && HANDED_CALLERS !== null) {
+		const handed = WeakMapMethods.get(HANDED_CALLERS, slothlet);
+		if (handed !== undefined) caller = handed;
 	}
 	// A file of the instance's linking an import: its own code, whatever the stack says (nothing of the file's runs yet).
 	if (caller === null && moduleFile !== null) caller = UNATTRIBUTED_READER;
