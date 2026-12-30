@@ -8873,7 +8873,12 @@ export class ApiManager extends ComponentBase {
 					// What was recorded below the creation has nothing to stand on either.
 					if (lostHere) this.slothlet.handlers.ownership.removeSubtree(path);
 					listPush(pathsToDelete, path);
-				} else if (!spotGone && currentOwner && currentOwner.moduleID !== moduleIDKey && this.slothlet.handlers.ownership?.isHostAbsent?.(path) !== true) {
+				} else if (
+					!spotGone &&
+					currentOwner &&
+					currentOwner.moduleID !== moduleIDKey &&
+					this.slothlet.handlers.ownership?.isHostAbsent?.(path) !== true
+				) {
 					// Has different owner → rollback to current owner — and what it records is still live: a host
 					// delete standing over the path retired it (#1710), and the path stays absent (its tree member is
 					// already gone, or goes with the deletions below) instead of restoring to the delete. The
