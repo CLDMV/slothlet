@@ -973,6 +973,17 @@ function pendingRunOpeningDescriptor(node, prop, member) {
 }
 
 /**
+ * Forwards to the Run layer's `runningRecord`: this file hands it out (see {@link internals}) before the chain
+ * may exist.
+ * @param {object} slothlet - The instance.
+ * @returns {object|null} The record of the run the code running now is in, or null outside any run.
+ * @internal
+ */
+function runningRecord(slothlet) {
+	return M.run.runningRecord(slothlet);
+}
+
+/**
  * Forwards to the Run layer's `runWriteRefused`: this file hands it out (see {@link internals}) before the chain
  * may exist.
  * @returns {boolean} Whether the write is refused.
@@ -1200,6 +1211,24 @@ function treeWrites(root, rootOnly) {
  */
 function keepTreeWrites(root, writes) {
 	return M.root.keepTreeWrites(root, writes);
+}
+
+/**
+ * Forwards to the Root layer's `noteRootRuntimeDelete`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function noteRootRuntimeDelete(api, prop) {
+	return M.root.noteRootRuntimeDelete(api, prop);
+}
+
+/**
+ * Forwards to the Traps layer's `noteRuntimeChange`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function noteRuntimeChange(wrapper, prop, built) {
+	return M.traps.noteRuntimeChange(wrapper, prop, built);
 }
 
 /**
@@ -2507,6 +2536,8 @@ export function internals(consumer) {
 				dataReadOptions,
 				isTerminalData,
 				frameworkWrite,
+				noteRuntimeChange,
+				noteRootRuntimeDelete,
 				asBookRead,
 				nodeBehind,
 				selfModuleCeilings,
@@ -2514,6 +2545,7 @@ export function internals(consumer) {
 				takeRunWrite,
 				pendingRunWriteRecord,
 				pendingRunOpeningDescriptor,
+				runningRecord,
 				runWriteRefused,
 				runCreatedOwner,
 				asFrameworkOp,

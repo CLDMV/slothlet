@@ -3983,7 +3983,7 @@ class Slothlet {
 		}
 		for (let ofIndex = 0; ofIndex < history.length; ofIndex++) {
 			const operation = history[ofIndex];
-			if (operation.type === "add" || operation.type === "remove") {
+			if (operation.type === "add" || operation.type === "remove" || operation.type === "delete") {
 				countTreeCopy(this, 1);
 				await this.#replayOperation(operation);
 			}
@@ -4512,29 +4512,57 @@ class Slothlet {
 		let operationHistory;
 		if (carried === null) {
 			operationHistory = [];
-			// oldApiState is always the old api manager's state, whose history is always an array; `?? []` is never taken.
-			/* v8 ignore next */
-			const recorded = () => oldApiState?.operationHistory ?? [];
-			while (operationHistory.length < recorded().length) {
-				const operation = recorded()[operationHistory.length];
-				listPush(operationHistory, operation);
-				await this.#replayOperation(operation);
-			}
 		} else {
 			operationHistory = carried.history;
-			for (let ofIndex = 0, ofList = operationHistory; ofIndex < ofList.length; ofIndex++) {
-				const operation = ofList[ofIndex];
-				if (operation.type === "add" || operation.type === "remove") await this.#replayOperation(operation);
-			}
 		}
-
-		// The fresh api manager load() built starts with no history, and the replay above records nothing
-		// into it, so the saved history is carried over as it was: without it the next reload would have
-		// nothing to replay, and every add() and remove() would be lost from the second reload on.
+		// The saved history is on the new manager's state before the first replayed operation runs: a replayed
+		// operation reads the history it stands in (a replayed remove scans it for the adds that mounted over
+		// deleted spots — see removeApiComponent), and the fresh load built an empty one. The replay records
+		// nothing (every replayed call passes recordHistory:false), and the window branch's array is filled as
+		// the loop reads, so a replayed remove sees exactly the operations recorded before it, as the live
+		// remove did (#1711). After the loops the same array stands as the carried history, so the next reload
+		// has it to replay.
 		// load() always registers apiManager, whose state always exists; the false arm is unreachable.
 		/* v8 ignore else */
 		if (this.handlers.apiManager?.state) {
 			this.handlers.apiManager.state.operationHistory = operationHistory;
+		}
+		if (carried === null) {
+			// oldApiState is always the old api manager's state, whose history is always an array; `?? []` is never taken.
+			/* v8 ignore next */
+			const recorded = () => oldApiState?.operationHistory ?? [];
+			// A recorded delete whose member the rebuild does not hold is spent (#1711): the file dropped the
+			// member, so nothing keeps the deletion holding and the record goes — a later version of the file
+			// that has the member again brings it back. It replays nothing and is not carried.
+			let readAt = 0;
+			while (readAt < recorded().length) {
+				const operation = recorded()[readAt++];
+				if (operation.type === "delete" && (await this.handlers.apiManager.spentDeleteReplay(operation.apiPath))) continue;
+				listPush(operationHistory, operation);
+				await this.#replayOperation(operation);
+			}
+		} else {
+			// A recorded delete whose member the rebuild does not hold is spent (#1711): the file dropped the
+			// member, so nothing keeps the deletion holding and the record goes — a later version of the file
+			// that has the member again brings it back. It replays nothing and is not carried.
+			for (let ofIndex = 0; ofIndex < operationHistory.length;) {
+				const operation = operationHistory[ofIndex];
+				if (operation.type === "delete" && (await this.handlers.apiManager.spentDeleteReplay(operation.apiPath))) {
+					listSplice(operationHistory, ofIndex, 1);
+					continue;
+				}
+				if (operation.type === "add" || operation.type === "remove" || operation.type === "delete") await this.#replayOperation(operation);
+				ofIndex++;
+			}
+		}
+
+		// The history the replay above kept stands on the new manager's state already (see the assignment
+		// before the loops): without it the next reload would have nothing to replay, and every add() and
+		// remove() would be lost from the second reload on. The add history is the old manager's, copied:
+		// the replay records nothing, so what stands is what was carried.
+		// load() always registers apiManager, whose state always exists; the false arm is unreachable.
+		/* v8 ignore else */
+		if (this.handlers.apiManager?.state) {
 			// The old api manager's state always holds an addHistory array; the `: []` arm is never taken.
 			/* v8 ignore next */
 			this.handlers.apiManager.state.addHistory = oldApiState?.addHistory ? copyList(oldApiState.addHistory) : [];
@@ -4719,6 +4747,7 @@ class Slothlet {
 	}
 
 	/**
+	/**
 	 * Replay one recorded operation onto the new copy's components (see {@link Slothlet#reloadOnto}).
 	 * @param {object} operation - The recorded operation.
 	 * @returns {Promise<void>}
@@ -4726,6 +4755,10 @@ class Slothlet {
 	 */
 	async #replayOperation(operation) {
 		if (operation.type === "add") {
+			// A delete that took a module's member off stands in the history before this add (see the api manager's
+			// `retireDeleted`), and its own replay has taken the rebuilt member off, so the add mounts where the
+			// delete left the spot empty and stands on its own, as the same steps give without the reload (#1711,
+			// #1851).
 			// Where the add took a member code had written or deleted, the rebuild's member is off before it runs (#1733).
 			await this.handlers.apiManager.takeOffForReplay(operation.emptyAt);
 			await this.handlers.apiManager.addApiComponent({
@@ -4740,6 +4773,12 @@ class Slothlet {
 				options: { ...(operation.options || {}), recordHistory: false },
 				versionConfig: operation.versionConfig || null
 			});
+		} else if (operation.type === "delete") {
+			// The replayed delete takes the member off the way the host's own delete left it — the node retired,
+			// the path's ownership entries kept, the delete noted (#1711, #1851). A delete of an ancestor takes
+			// the whole rebuilt subtree under it with it, so nothing beside a mount that went in later comes
+			// back either.
+			await this.handlers.apiManager.deletePathForReplay(operation.apiPath);
 		} else if (operation.type === "remove") {
 			// Route the replayed remove through the full removeApiComponent path so
 			// it performs the SAME cleanup a live remove does — api + boundApi tree,
