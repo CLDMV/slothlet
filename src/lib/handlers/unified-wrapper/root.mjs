@@ -1713,6 +1713,31 @@ function mirrorClosedSelfTarget(slothlet, target, prop, shell) {
 }
 
 /**
+ * The descriptor of an accessor the api root inherits at `prop`, holding the half `kind` names: the first own
+ * descriptor on the chain `from` starts that holds such a half, `undefined` when none does. The walk stops at the
+ * language's own prototypes (a function's and `Object.prototype`), whose members no reader's rules name — a member
+ * the root inherits from a prototype the host gave it is what this answers for.
+ * @param {object|Function|null} from - The prototype the read runs down (the root's own, or the one it was given).
+ * @param {string|symbol} prop - The member's key.
+ * @param {"get"|"set"} [kind="get"] - The half the descriptor must hold.
+ * @returns {PropertyDescriptor|undefined} The accessor's descriptor, or `undefined`.
+ * @private
+ *
+ * @example
+ * Object.setPrototypeOf(api, { get x() { return 1; } });
+ * inheritedAccessor(Reflect.getPrototypeOf(api), "x"); // the descriptor of `x`
+ */
+function inheritedAccessor(from, prop, kind = "get") {
+	let proto = from;
+	while (proto !== null && proto !== Objects.prototype && proto !== Functions.prototype) {
+		const described = Objects.getOwnPropertyDescriptor(proto, prop);
+		if (described !== undefined && typeof (kind === "get" ? described.get : described.set) === "function") return described;
+		proto = Reflect.getPrototypeOf(proto);
+	}
+	return undefined;
+}
+
+/**
  * The one decision on a half of an accessor the api root holds at `prop`, the half `kind` names: who is asking, whether
  * a gate checks that half at all, and what it answers. The getter runs when the read is answered, so the read half is
  * decided before it does (#1484), as a data member's read is decided at its name. The setter stands for a write, held
@@ -1743,7 +1768,12 @@ function rootHalfDecision(slothlet, prop, described, kind = "get", reader = null
 	// (the system off or disabled checks neither, and a write-only gate checks a setter while the reads run ungated,
 	// #1921).
 	if (!(kind === "get" ? readsGated(slothlet) : slothlet.handlers?.apiManager?.writeChecked(parts))) return null;
-	if (described === undefined) described = Objects.getOwnPropertyDescriptor(slothlet.api, prop);
+	if (described === undefined) {
+		described = Objects.getOwnPropertyDescriptor(slothlet.api, prop);
+		// An accessor the root inherits is decided before its getter runs (#1662), as one it holds is (#1484): the
+		// descriptor is read off the chain the read runs down, past the member the root holds itself.
+		if (!described) described = inheritedAccessor(Reflect.getPrototypeOf(slothlet.api), prop, kind);
+	}
 	if (!described || "value" in described) return null;
 	// The decision is made when the accessor holds the half it is asked for, a getter or a setter (#1921): a
 	// setter-only accessor is decided as any other, so a reader the gate refuses is refused its setter too.
@@ -2180,6 +2210,11 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					if (rootInherits(prop)) {
 						const from = rootRecord().prototype;
 						if (from === null) return rootMemberRead(slothlet, prop, undefined);
+						// The accessor the member inherits runs its getter when the read is answered, so the reader's rules
+						// are checked before it does (#1662), as an accessor the root holds itself is (#1484). The decision
+						// reads the chain the getter runs down, `from`'s.
+						const decision = rootHalfDecision(slothlet, prop, inheritedAccessor(from, prop), "get");
+						if (decision?.allowed === false) refuseRootAccessor(slothlet, prop, decision);
 						return rootInheritedRead(slothlet, rootViews, from, prop, Reflect.get(from, prop, slothlet.boundApi));
 					}
 					if (!isCallable && rootGiven() && !Objects.hasOwn(slothlet.api, prop)) {
