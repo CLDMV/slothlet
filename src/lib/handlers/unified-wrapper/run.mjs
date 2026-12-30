@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T22:20:35-08:00 (1798525235)
+ *	@Last modified time: 2026-12-30T13:03:20-08:00 (1798664600)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -983,6 +983,15 @@ function runWriteSinceClosed(node, prop, op, payload, sink) {
 	if (op === "define") return sink({ op, descriptor: payload });
 	if (op === "prototype") return sink({ op, prototype: payload });
 	if (op === "close") return sink({ op });
+	// A removal the run keeps answers the accessor's own gate first, as the trap handoff does for an open node
+	// (#1624): the getter's rules refuse the delete outside a run, and a node the instance closed after the run
+	// started cannot answer the delete through its trap, whose handoff the close bypasses (#1641). A member the run
+	// holds as data of its own view is skipped: its accessor answers nothing for it (#1624).
+	const held = Objects.getOwnPropertyDescriptor(wrapper, prop);
+	if (!runKeptMemberWrite(wrapper.____slothlet, wrapper.____slothletInternal.apiPath, prop, held)) {
+		// The read alone is for the getter's gate: its answer is discarded (#1391).
+		if (held !== undefined && !("value" in held)) void wrapper[prop];
+	}
 	return sink({ op: "delete" });
 }
 
