@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T06:45:22-08:00 (1797950722)
+ *	@Last modified time: 2026-12-30T14:49:51-08:00 (1798670991)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -42,10 +42,16 @@ const indexPath = join(folder, "index.mjs");
  */
 function declarationFiles() {
 	if (!existsSync(folder)) return [];
+	// In file-name order as the names read without their extension: `promise.mjs` sorts before `promise-hooks.mjs`
+	// with the extension (the `.` beats the `-`), after it without, and the index's order is the names' order.
 	return readdirSync(folder, { withFileTypes: true })
 		.filter((entry) => entry.isFile() && entry.name.endsWith(".mjs") && entry.name !== "index.mjs")
 		.map((entry) => entry.name)
-		.sort();
+		.sort((a, b) => {
+			const baseOf = (name) => name.slice(0, -".mjs".length);
+			const [baseA, baseB] = [baseOf(a), baseOf(b)];
+			return baseA < baseB ? -1 : baseA > baseB ? 1 : 0;
+		});
 }
 
 /**

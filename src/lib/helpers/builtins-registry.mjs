@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T02:28:00-08:00 (1797762480)
+ *	@Last modified time: 2026-12-30T14:44:15-08:00 (1798670655)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -451,7 +451,9 @@ export const TIER2_KEYS = (() => {
 	add("globalThis", ["MutationObserver", "ResizeObserver", "IntersectionObserver", "PerformanceObserver", "ReportingObserver"]);
 	// async-resource
 	add("node:async_hooks.AsyncLocalStorage", ["snapshot", "bind"]);
-	add("node:async_hooks", ["AsyncResource"]);
+	add("node:async_hooks", ["AsyncResource", "createHook"]);
+	// promise-hooks
+	add("node:v8.promiseHooks", ["onInit", "onBefore", "onAfter", "onSettled", "createHook"]);
 	// node-callbacks, async-callback-serving
 	add("node:fs", [
 		"access",

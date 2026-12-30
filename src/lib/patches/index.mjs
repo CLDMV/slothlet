@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T06:40:01-08:00 (1797950401)
+ *	@Last modified time: 2026-12-30T14:44:28-08:00 (1798670668)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,7 +37,8 @@ import p9 from "./handled-promises.mjs";
 import p10 from "./node-callbacks.mjs";
 import p11 from "./observers.mjs";
 import p12 from "./promise.mjs";
-import p13 from "./scheduler.mjs";
+import p13 from "./promise-hooks.mjs";
+import p14 from "./scheduler.mjs";
 
 checkFrameworkScript();
 
@@ -46,6 +47,6 @@ checkFrameworkScript();
  * @type {ReadonlyArray<object>}
  * @internal
  */
-const declarations = Objects.freeze([p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13]);
+const declarations = Objects.freeze([p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14]);
 
 export default declarations;
