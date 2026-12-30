@@ -605,10 +605,8 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.refreshOrigin("base", "math.add", { filePath, exportPath: ["add"] });
 	 */
 	refreshOrigin(moduleID, apiPath, origin) {
-		const entry =
-			MapMethods.get(this.pathToModule, apiPath) == null
-				? undefined
-				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID);
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		const entry = stack === undefined ? undefined : this.#currentEntryOfModule(stack, moduleID);
 		if (!entry || !origin?.exportPath) return;
 		if (origin.filePath) entry.filePath = origin.filePath;
 		entry.exportPath = origin.exportPath;
@@ -1824,8 +1822,24 @@ export class OwnershipManager extends ComponentBase {
 	refreshEntryImpl(moduleID, apiPath, impl) {
 		if (impl === undefined) return;
 		const stack = MapMethods.get(this.pathToModule, apiPath);
-		const entry = stack === undefined ? undefined : ArrayMethods.find(stack, (candidate) => candidate.moduleID === moduleID);
+		if (stack === undefined) return;
+		const entry = this.#currentEntryOfModule(stack, moduleID);
 		if (entry !== undefined) entry.impl = impl;
+	}
+
+	/**
+	 * The entry of `moduleID`'s that is live at the path: the last one on the stack. A module whose entry a
+	 * host delete retired below a tombstone registers fresh above it (#1710), so its live entry is the newest
+	 * one — the same answer removePath's removal targets read; an earlier match would update a retired
+	 * entry and leave the live one stale, and a restore would then put back what the retired entry held.
+	 * @param {Array<object>} stack - The path's ownership stack.
+	 * @param {string} moduleID - The module whose entry is asked for.
+	 * @returns {object|undefined} The entry, or undefined when the module has none at the path.
+	 * @private
+	 */
+	#currentEntryOfModule(stack, moduleID) {
+		const index = ArrayMethods.findLastIndex(stack, (candidate) => candidate.moduleID === moduleID);
+		return index === -1 ? undefined : stack[index];
 	}
 
 	/**
@@ -2243,10 +2257,8 @@ export class OwnershipManager extends ComponentBase {
 	snapshotModuleEntries(moduleID) {
 		const snapshot = new Map();
 		for (const path of setValues(MapMethods.get(this.moduleToPath, moduleID))) {
-			const entry =
-				MapMethods.get(this.pathToModule, path) == null
-					? /* v8 ignore next */ undefined
-					: ArrayMethods.find(MapMethods.get(this.pathToModule, path), (candidate) => candidate.moduleID === moduleID);
+			const stack = MapMethods.get(this.pathToModule, path);
+			const entry = stack === undefined ? /* v8 ignore next */ undefined : this.#currentEntryOfModule(stack, moduleID);
 			// `entry` is always found here: a path present in moduleToPath[moduleID] always has a matching
 			// pathToModule entry, because register(), removePath() and unregister() update both maps in
 			// lockstep. The `!entry` arm is a defensive floor against a map desync no public path produces
@@ -2281,10 +2293,8 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.restoreEntry("same-mod", "thing", snapshot.get("thing"));
 	 */
 	restoreEntry(moduleID, apiPath, snapshot) {
-		const entry =
-			MapMethods.get(this.pathToModule, apiPath) == null
-				? undefined
-				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID);
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		const entry = stack === undefined ? undefined : this.#currentEntryOfModule(stack, moduleID);
 		if (!entry) return;
 		entry.value = snapshot.value;
 		entry.impl = snapshot.impl;
@@ -2332,10 +2342,8 @@ export class OwnershipManager extends ComponentBase {
 	 * }
 	 */
 	snapshotPathEntry(apiPath, moduleID) {
-		const entry =
-			MapMethods.get(this.pathToModule, apiPath) == null
-				? undefined
-				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID);
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		const entry = stack === undefined ? undefined : this.#currentEntryOfModule(stack, moduleID);
 		if (!entry) return undefined;
 		return {
 			value: entry.value,
