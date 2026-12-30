@@ -99,7 +99,10 @@ describe.each(CONFIGS)("a queued access on an unloaded stand-in is decided by it
 		expect(seen.dmapSet).toBe("LOOSE_SET_NOT_OWNED");
 		// Nothing landed while the nodes were unloaded, and nothing lands when they load.
 		expect(api.data.re.lastIndex).toBe(0);
-		expect([...api.data.dmap]).toEqual([["x", 1]]);
+		expect([...api.data.dmap]).toEqual([
+			["x", 1],
+			["o", { n: 2 }]
+		]);
 	});
 
 	it("a write deny on one node refuses its queued brand writes; every other queued write answers as after load", async () => {
@@ -120,7 +123,10 @@ describe.each(CONFIGS)("a queued access on an unloaded stand-in is decided by it
 		expect(seen.reLastIndex).toBe("LOOSE_SET_NOT_OWNED");
 		expect(seen.dmapSet).toBe("PERMISSION_DENIED");
 		expect(api.data.re.lastIndex).toBe(0);
-		expect([...api.data.dmap]).toEqual([["x", 1]]);
+		expect([...api.data.dmap]).toEqual([
+			["x", 1],
+			["o", { n: 2 }]
+		]);
 	});
 
 	it("the host calling the function itself queues writes that land", async () => {
@@ -134,6 +140,7 @@ describe.each(CONFIGS)("a queued access on an unloaded stand-in is decided by it
 		expect(api.data.re.lastIndex).toBe(3);
 		expect([...api.data.dmap]).toEqual([
 			["x", 1],
+			["o", { n: 2 }],
 			["z", 9]
 		]);
 	});
@@ -153,6 +160,9 @@ describe.each(CONFIGS)("a queued access on an unloaded stand-in is decided by it
 		expect(seen.plain).toBe("LOOSE_SET_NOT_OWNED");
 		expect(seen.mapSet).toBe("LOOSE_SET_NOT_OWNED");
 		expect(api.data.re.lastIndex).toBe(0);
-		expect([...api.data.dmap]).toEqual([["x", 1]]);
+		expect([...api.data.dmap]).toEqual([
+			["x", 1],
+			["o", { n: 2 }]
+		]);
 	});
 });
