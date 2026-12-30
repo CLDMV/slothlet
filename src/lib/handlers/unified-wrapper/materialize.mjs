@@ -1093,6 +1093,25 @@ function refuseCarriedWrite(node, key, operation = "set", cause = undefined, bel
 }
 
 /**
+ * The module a member of an assigned object is built for when it is read. Such a node builds its members on their first
+ * read, long after they were written, and the module the node itself was built for may have nothing at the path by then:
+ * the ownership stack says whose the member is, or whose the object is that holds it.
+ * @param {object} wrapper - The node holding the member.
+ * @param {string|symbol} key - The member.
+ * @returns {string|null} The module, or null for any other node and where nothing is on record.
+ * @private
+ *
+ * @example
+ * standingModule(made, "v"); // "K", which wrote `v`, though `made` was built for "C"
+ */
+function standingModule(wrapper, key) {
+	const { deferChildAdopt, apiPath, unindexed } = wrapper.____slothletInternal;
+	const ownership = wrapper.____slothlet.handlers?.ownership;
+	if (deferChildAdopt !== true || unindexed === true || typeof key !== "string" || !apiPath || !ownership) return null;
+	return (ownership.getCurrentOwner(`${apiPath}.${key}`) ?? ownership.getCurrentOwner(apiPath))?.moduleID ?? null;
+}
+
+/**
  * The value a write puts in place, as the caller handed it: an object or function assigned through a node is held as a
  * node over the caller's own value (wrap-on-set, #329), and a write replayed through a node lands that value, as the
  * first write did.
@@ -2570,13 +2589,12 @@ export function MaterializeLayer(Base) {
 					this.____slothletInternal.runPrototype = undefined;
 				}
 
-				const priorAdoptOwner = this.____slothletInternal.adoptOwner;
-				if (attributeChildren && moduleID) this.____slothletInternal.adoptOwner = moduleID;
-				try {
-					this.___applyNewImpl(newImpl, forceReuseChildren, reload);
-				} finally {
-					this.____slothletInternal.adoptOwner = priorAdoptOwner;
-				}
+				// The nodes the new impl builds register to the module it belongs to, through the same placing helper
+				// every write uses (ApiManager#placeAs, #1736) — not a hand-rolled adoptOwner pair beside it.
+				const apiManager = this.____slothlet.handlers?.apiManager ?? null;
+				if (attributeChildren && moduleID && apiManager !== null)
+					apiManager.placeAs(this, moduleID, () => this.___applyNewImpl(newImpl, forceReuseChildren, reload));
+				else this.___applyNewImpl(newImpl, forceReuseChildren, reload);
 
 				// Emit impl:changed event for lifecycle management
 				if (newImpl && this.____slothlet.handlers?.lifecycle) {
@@ -4802,9 +4820,18 @@ export function MaterializeLayer(Base) {
 				// code used the child VALUE's own moduleID whenever it carried its own metadata, which
 				// attributed re-mounted base leaves to base_slothlet and made api.remove() roll them back
 				// instead of deleting them (impl:removed never fired).
+				const standing = this.____slothletInternal.adoptOwner ? null : standingModule(this, key);
+				// A member nobody has on record (the host wrote it, or a removal is taking it off) on a node that is another
+				// module's by now: reading it records nothing.
+				const unrecorded =
+					standing !== null &&
+					standing !== parentMetadata?.baseModuleID &&
+					this.____slothlet.handlers.ownership.getCurrentOwner(`${this.____slothletInternal.apiPath}.${key}`) === null;
 				if (this.____slothletInternal.adoptOwner) {
 					// An in-flight ___setImpl named the module these children belong to (#525).
 					childModuleId = this.____slothletInternal.adoptOwner;
+				} else if (standing !== null) {
+					childModuleId = standing;
 				} else if (parentMetadata?.baseModuleID) {
 					// The raw base id, stored verbatim — read directly rather than recovered from the composite
 					// metadata tag. The composite joins the id and apiPath with the reserved MODULE_ID_SEPARATOR
@@ -4887,7 +4914,12 @@ export function MaterializeLayer(Base) {
 						__position: position,
 						// A node standing for what a getter answered is not indexed at its file, nor is any node below it (see
 						// answerNode in values).
-						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0
+						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0,
+						// Whether the set building this child creates the member it places: the construction event carries
+						// it, so the ownership subscriber registers nothing beside the set path's own created record —
+						// one write, one record (#1736). Set by placeAs around a creating write, and by the run's own
+						// set sink when no own member stands at the key.
+						recordsCreation: this.____slothletInternal.createsMember === true || unrecorded
 					});
 				} finally {
 					if (trackCycle) {

@@ -1871,6 +1871,28 @@ const INSTANCE_FORWARDERS = new WeakSet();
 const LIVE_FORWARDERS = new WeakSet();
 
 /**
+ * Hand a set a full-isolation run keeps to the run's record. A member the node itself doesn't hold is the run's alone,
+ * created by this set or by an earlier one of the run: the wrap is told so, and its construction event records nothing
+ * on the instance (#1736). Cleared with the wrap, as `placeAs` clears its own.
+ * @param {object} wrapper - The node written.
+ * @param {string|symbol} prop - The member.
+ * @param {*} value - The value written.
+ * @param {Function} runSink - Takes the change for the run (see `takeRunWrite`).
+ * @returns {boolean} Whether the run kept the write.
+ * @private
+ */
+function keepRunSet(wrapper, prop, value, runSink) {
+	const internal = wrapper.____slothletInternal;
+	const prior = internal.createsMember === true;
+	if (Objects.getOwnPropertyDescriptor(wrapper, prop) === undefined) internal.createsMember = true;
+	try {
+		return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
+	} finally {
+		internal.createsMember = prior || undefined;
+	}
+}
+
+/**
  * Build this layer of the wrapper class over `Base`, once (see `unified-wrapper.mjs`).
  * @param {Function} Base - The class below this layer.
  * @returns {Function} The layer's class.
@@ -5318,7 +5340,7 @@ export function TrapsLayer(Base) {
 							if (recordWritable === true && pendingRunWrite.recordData === true) {
 								const runModuleObject = moduleObjectOf(wrapper, prop);
 								if (runModuleObject !== null && !hasOwn(runModuleObject, prop) && !Reflect.isExtensible(runModuleObject)) return false;
-								return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
+								return keepRunSet(wrapper, prop, value, runSink);
 							}
 							if (recordWritable !== true && !reportsWritable(wrapper, prop)) return false;
 						}
@@ -5381,7 +5403,7 @@ export function TrapsLayer(Base) {
 						if (runSink !== null) {
 							const runModuleObject = moduleObjectOf(wrapper, prop);
 							if (runModuleObject !== null && !hasOwn(runModuleObject, prop) && !Reflect.isExtensible(runModuleObject)) return false;
-							return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
+							return keepRunSet(wrapper, prop, value, runSink);
 						}
 						const isObjectOrFunctionValue = value !== null && (typeof value === "object" || typeof value === "function");
 
@@ -5811,8 +5833,12 @@ export function TrapsLayer(Base) {
 							if (wrapper.____slothletInternal.readOnlyKeys) SetMethods.delete(wrapper.____slothletInternal.readOnlyKeys, prop);
 						}
 						if (removed && hasOwn(wrapper, prop)) {
-							const childWrapper = wrapper[prop];
-							const childWrapperRaw = resolveWrapper(childWrapper);
+							// An accessor is removed as the member alone: what its getter answers is another member's
+							// node, never read into a child here, so the read below runs for nothing an accessor holds
+							// and its answer is never invalidated with the member (#1736).
+							const held = Objects.getOwnPropertyDescriptor(wrapper, prop);
+							const childWrapper = held !== undefined && (held.get !== undefined || held.set !== undefined) ? undefined : wrapper[prop];
+							const childWrapperRaw = childWrapper === undefined ? null : resolveWrapper(childWrapper);
 							if (childWrapperRaw && !(Arrays.isArray(wrapper.____slothletInternal.impl) && isPosition(prop))) {
 								retireMember(childWrapperRaw, prop);
 							}
@@ -5873,9 +5899,17 @@ export function TrapsLayer(Base) {
 					// The member the wrapper holds as an accessor answers its getter when read, and the read is made
 					// with the caller's access (see `runAccessor`): a delete the write rules allow can still be refused
 					// by the accessor's own gate. It is resolved before anything is removed, so a refused delete leaves
-					// the member in place (#1391).
+					// the member in place (#1391). What the getter answers is another member's node, never a child of
+					// this one: the removal of the member alone leaves it whole, so an accessor's read is never
+					// invalidated with the member (#1736).
 					const isOwnMember = !isInternal && hasOwn(wrapper, prop);
 					const childWrapper = isOwnMember ? wrapper[prop] : undefined;
+					const accessorMember =
+						isOwnMember &&
+						(() => {
+							const held = Objects.getOwnPropertyDescriptor(wrapper, prop);
+							return held !== undefined && (held.get !== undefined || held.set !== undefined);
+						})();
 					// A node built from a copy of a module's own object deletes the member from that object too, as deleting it
 					// from the object does (#746); a member the object holds non-configurably stays, and so does the node's.
 					// The framework's own removals (a mount taken off the node) change only the node.
@@ -5927,7 +5961,7 @@ export function TrapsLayer(Base) {
 						: SetMethods.delete(wrapper.____slothletInternal.userAssignedKeys, prop);
 					if (wrapper.____slothletInternal.readOnlyKeys) SetMethods.delete(wrapper.____slothletInternal.readOnlyKeys, prop);
 					if (isOwnMember) {
-						const childWrapperRaw = resolveWrapper(childWrapper);
+						const childWrapperRaw = accessorMember ? null : resolveWrapper(childWrapper);
 						// An array's element wrapper is only a cache of the element (#602): an array method deleting
 						// an index (`pop`, `shift`, `splice`) may have moved that element to another index, so the
 						// cache is dropped without invalidating the element's wrapper.

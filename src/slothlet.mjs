@@ -1450,17 +1450,25 @@ class Slothlet {
 				if (typeof implValue === "function" && implValue.____slothletRoutineStack === true) {
 					return;
 				}
-				const createdEntry = ownership.register({
-					moduleID: data.moduleID,
-					apiPath: data.apiPath,
-					value: recordedValue(data, implValue),
-					source: data.source,
-					filePath: data.filePath,
-					// Where the value sits in its file's module namespace (#484), resolved by the wrapper.
-					exportPath: data.exportPath ?? null,
-					memberExportPaths: data.memberExportPaths ?? null,
-					collisionMode: collisionMode
-				});
+				// A set that creates the member records that one creation itself (the created record the set path makes,
+				// replay included) — the construction event registers nothing beside it: one write, one record (#1736).
+				// A write over what stands (recordsCreation false) registers here as before: the construction entry is
+				// what names the writer over another module's member, and what puts the replaced member back when the
+				// writer is removed. The event itself still fires and still announces the member either way.
+				let createdEntry = null;
+				if (data.recordsCreation !== true) {
+					createdEntry = ownership.register({
+						moduleID: data.moduleID,
+						apiPath: data.apiPath,
+						value: recordedValue(data, implValue),
+						source: data.source,
+						filePath: data.filePath,
+						// Where the value sits in its file's module namespace (#484), resolved by the wrapper.
+						exportPath: data.exportPath ?? null,
+						memberExportPaths: data.memberExportPaths ?? null,
+						collisionMode: collisionMode
+					});
+				}
 				// What the value holds as accessors is the module's too, recorded beside it (#2132).
 				if (createdEntry !== null)
 					recordAccessorMembers(ownership, data.moduleID, data.apiPath, accessorImpl, collisionMode, data.source, data.filePath);
@@ -1470,8 +1478,13 @@ class Slothlet {
 				// never fires publicly (fixing "impl:created announces a leaf that merge then discards").
 				// The public payload carries the wrapped callable + metadata, never the raw impl.
 				// A member the root's placement announces itself (a node module code puts back at the top of the api after a
-				// delete, #1717) is not announced again here.
-				if (data.announced !== true && ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID) {
+				// delete, #1717) is not announced again here. A creation the set path records itself is announced from
+				// the construction event: the set path's record lands after the write, so the registry does not name
+				// the creator yet at this moment (#1736).
+				if (
+					data.announced !== true &&
+					(data.recordsCreation === true || ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID)
+				) {
 					// Fire-and-forget: keeps this handler synchronous (see the note above) — emit() isolates
 					// its own handler errors and never rejects, so no unhandled rejection can escape.
 					void this.handlers.lifecycle.emit(
@@ -4561,8 +4574,17 @@ class Slothlet {
 			if (now === undefined || seen === undefined || !Objects.is(now.value, seen.value) || now.get !== seen.get || now.set !== seen.set)
 				MapMethods.delete(runtimeWrites.nodes, key);
 		}
+		// A member a module created at runtime whose parent the reloaded tree lacks (the module that held the parent is
+		// gone) builds the parent, as an add builds one, so the write that keeps the member lands on it (#1736).
+		// The record of what modules created decides what comes back; the kept-write list is built from it, and a
+		// creation the kept writes no longer carry (the next reload) is put back from the record, off the old tree.
+		const keptWritePaths = this.#runtimeWritePaths(runtimeWrites);
+		const recordPaths = oldHandlers.ownership?.createdPaths?.() ?? [];
+		const putPaths = setToArray(setFrom(concatLists(keptWritePaths, recordPaths)));
+		this.handlers.apiManager?.buildCreatedParents?.(oldHandlers.ownership, this.api, putPaths, keptWritePaths);
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
-		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
+		this.handlers.apiManager?.putCreatedBack?.(oldHandlers.ownership, replacedApi, this.api, putPaths, keptWritePaths);
+		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, putPaths);
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
 		//    reload ran come along.
