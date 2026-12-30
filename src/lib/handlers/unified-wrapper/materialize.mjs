@@ -156,7 +156,9 @@ let trustedRootOwn,
 	checkpointNodeBuiltins,
 	checkpointNodePrototypes,
 	isWrapper,
-	noteInstanceSource;
+	noteInstanceSource,
+	walkShapes,
+	moduleProxyShapeEntry;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -1509,6 +1511,8 @@ export function MaterializeLayer(Base) {
 					checkpointNodeBuiltins = methods.checkpoint.nodeBuiltins;
 					checkpointNodePrototypes = methods.checkpoint.nodePrototypes;
 					isWrapper = methods.brand.isWrapper;
+					walkShapes = methods.given.walkShapes;
+					moduleProxyShapeEntry = methods.is.moduleProxyShapeEntry;
 				});
 			}
 
@@ -1915,7 +1919,24 @@ export function MaterializeLayer(Base) {
 						const held = Objects.getOwnPropertyDescriptor(holder, key);
 						if ("value" in held && holder === wrapper) {
 							const child = resolveWrapper(held.value);
-							hold(key, child ? UnifiedWrapper._extractFullImpl(child, readMember, null, members, building) : held.value, held);
+							if (child) {
+								const rebuilt = UnifiedWrapper._extractFullImpl(child, readMember, null, members, building);
+								// The data the child node stands for is the node's own, at the node's own path: the view over it
+								// decides its members there, as a direct read of them through the node does (#1952). Without the
+								// shape, the view decides them at the path the node was reached through, where a rule on the
+								// node's own members answers nothing. A function node's rebuild is the function itself, which
+								// JSON leaves out whole; a primitive rebuild is the value itself — neither stands over data
+								// for a view to decide, and a shape on a function hands it out viewed instead of as its method.
+								if (rebuilt !== null && typeof rebuilt === "object")
+									WeakMapMethods.set(
+										walkShapes,
+										rebuilt,
+										moduleProxyShapeEntry(String(child.____slothletInternal.apiPath ?? ""), setFrom([]), child.____slothletInternal.impl)
+									);
+								hold(key, rebuilt, held);
+								return;
+							}
+							hold(key, held.value, held);
 							return;
 						}
 						if ("value" in held) {
