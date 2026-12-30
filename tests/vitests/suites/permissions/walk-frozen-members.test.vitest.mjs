@@ -128,6 +128,10 @@ describe.each(matrix)("denied frozen values in a reader's forms ($mode, $runtime
 				}
 			});
 			expect([...found]).toEqual([]);
-		}
+		},
+		// These rows walk and serialize every denied frozen value at each run depth: the CI runner takes
+		// them past the global 30s wall under full-shard load (the pod runs them in ~3s), so they carry an
+		// explicit per-row timeout instead of the global one (user sign-off, 2026-12-29).
+		120000
 	);
 });
