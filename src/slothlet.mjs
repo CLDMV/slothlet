@@ -4512,6 +4512,22 @@ class Slothlet {
 		let operationHistory;
 		if (carried === null) {
 			operationHistory = [];
+		} else {
+			operationHistory = carried.history;
+		}
+		// The saved history is on the new manager's state before the first replayed operation runs: a replayed
+		// operation reads the history it stands in (a replayed remove scans it for the adds that mounted over
+		// deleted spots — see removeApiComponent), and the fresh load built an empty one. The replay records
+		// nothing (every replayed call passes recordHistory:false), and the window branch's array is filled as
+		// the loop reads, so a replayed remove sees exactly the operations recorded before it, as the live
+		// remove did (#1711). After the loops the same array stands as the carried history, so the next reload
+		// has it to replay.
+		// load() always registers apiManager, whose state always exists; the false arm is unreachable.
+		/* v8 ignore else */
+		if (this.handlers.apiManager?.state) {
+			this.handlers.apiManager.state.operationHistory = operationHistory;
+		}
+		if (carried === null) {
 			// oldApiState is always the old api manager's state, whose history is always an array; `?? []` is never taken.
 			/* v8 ignore next */
 			const recorded = () => oldApiState?.operationHistory ?? [];
@@ -4526,7 +4542,6 @@ class Slothlet {
 				await this.#replayOperation(operation);
 			}
 		} else {
-			operationHistory = carried.history;
 			// A recorded delete whose member the rebuild does not hold is spent (#1711): the file dropped the
 			// member, so nothing keeps the deletion holding and the record goes — a later version of the file
 			// that has the member again brings it back. It replays nothing and is not carried.
@@ -4541,13 +4556,13 @@ class Slothlet {
 			}
 		}
 
-		// The fresh api manager load() built starts with no history, and the replay above records nothing
-		// into it, so the saved history is carried over as it was: without it the next reload would have
-		// nothing to replay, and every add() and remove() would be lost from the second reload on.
+		// The history the replay above kept stands on the new manager's state already (see the assignment
+		// before the loops): without it the next reload would have nothing to replay, and every add() and
+		// remove() would be lost from the second reload on. The add history is the old manager's, copied:
+		// the replay records nothing, so what stands is what was carried.
 		// load() always registers apiManager, whose state always exists; the false arm is unreachable.
 		/* v8 ignore else */
 		if (this.handlers.apiManager?.state) {
-			this.handlers.apiManager.state.operationHistory = operationHistory;
 			// The old api manager's state always holds an addHistory array; the `: []` arm is never taken.
 			/* v8 ignore next */
 			this.handlers.apiManager.state.addHistory = oldApiState?.addHistory ? copyList(oldApiState.addHistory) : [];
@@ -4732,6 +4747,7 @@ class Slothlet {
 	}
 
 	/**
+	/**
 	 * Replay one recorded operation onto the new copy's components (see {@link Slothlet#reloadOnto}).
 	 * @param {object} operation - The recorded operation.
 	 * @returns {Promise<void>}
@@ -4740,9 +4756,9 @@ class Slothlet {
 	async #replayOperation(operation) {
 		if (operation.type === "add") {
 			// A delete that took a module's member off stands in the history before this add (see the api manager's
-			// `retireDeleted`), and its own replay has already taken the rebuilt member off, so the add mounts where
-			// the delete left the spot empty and stands on its own, as the same steps give without the reload
-			// (#1711, #1851).
+			// `retireDeleted`), and its own replay has taken the rebuilt member off, so the add mounts where the
+			// delete left the spot empty and stands on its own, as the same steps give without the reload (#1711,
+			// #1851).
 			// Where the add took a member code had written or deleted, the rebuild's member is off before it runs (#1733).
 			await this.handlers.apiManager.takeOffForReplay(operation.emptyAt);
 			await this.handlers.apiManager.addApiComponent({

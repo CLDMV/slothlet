@@ -3436,6 +3436,11 @@ export class ApiManager extends ComponentBase {
 		// guard, but nothing here previously stopped the wrapper itself from finishing (#372/
 		// #373 review, suppressed finding).
 		wrapper.____slothletInternal.invalid = true;
+		// A wrapper retired while it still counts toward materialization never loads (its own invalid guard
+		// sees to that), so it leaves the count here: the discard is what a delete by code fires through the
+		// wrapper's own invalidation, and a node a removal took while its load ran is retired by this path,
+		// which no other step passes through (#1711). The children retired below fire their own.
+		wrapper.___trackLazyLoad("discard");
 		// The removed node and every node under it are gone: code they made, a function handed out among it, has
 		// no standing left (#625), as a removed module's has none.
 		this.#markRemovedSubtree(wrapper);
@@ -3666,7 +3671,10 @@ export class ApiManager extends ComponentBase {
 	 * A delete that takes a module's own member off records one operation at its place in the order (#1711): a reload
 	 * replays it the way it replays a remove, so the member stays off across one — a full reload replays the delete
 	 * before anything that mounted where the delete left empty, and a reload by path rebuilds the module that still
-	 * provides the member, which the replay does not stand against (#1851).
+	 * provides the member, which the replay does not stand against (#1851). The record stands only where the api
+	 * path names the deleted member and nothing else: a member whose key holds a dot — or that sits under one —
+	 * shares its api path's spelling with the nested member that spelling also names, so such a delete records
+	 * nothing and keeps the base behavior (see the guard at the record below).
 	 *
 	 * @param {object} wrapper - The deleted node's wrapper.
 	 * @param {string} atPath - The api path the member was deleted from.
@@ -3685,7 +3693,23 @@ export class ApiManager extends ComponentBase {
 		// history as the module's own delete of a member does. A delete a run makes stands in the run's own record,
 		// not here (#1528): the reload that follows brings the member back, and the run's record is what keeps its
 		// change for the run — the history replaying the delete would take the rebuilt member off again.
+		// The record names the member by its api path, and a path is read back by walking its segments from the
+		// root. A member whose key holds a dot — or that sits under one — shares its api path's spelling with the
+		// nested member that spelling also names: the host deleted api.mod["x.y"] (or api.mod["a.b"].z), and the
+		// walk of "mod.x.y" (or "mod.a.b.z") lands on the live plain member instead. Recording the delete would
+		// have the replay take that member off, which is not what was deleted (#1733) — so the record stands down
+		// when the walk lands on a live member the delete did not take. The walk runs while the shells still hold
+		// the member being deleted (it is taken off them after this), so the plain delete walks into its own node
+		// and records; a walk that finds nothing records too. The walk reads the shells' own members by descriptor
+		// (see `#rawNodeAtPath`) and never the impl: a module's own object still holds the member a shell delete
+		// took off, and finding it there would suppress every record. A delete whose path names a live member other
+		// than its own keeps the base behavior: no record, and the add replaying over the spot takes the rebuilt
+		// member off through its own record (see `takeOffForReplay`), which names the member by segments and reads a
+		// dotted key back as one.
+		const walk = splitText(String(atPath), ".");
+		const walked = walk.length > 0 ? this.#rawNodeAtPath(walk) : null;
 		if (
+			(walked === null || walked === wrapper) &&
 			wrapper.____slothletInternal.moduleID != null &&
 			wrapper.____slothletInternal.userAssigned !== true &&
 			unifiedWrapperOwn.runningRecord(this.slothlet) === null
