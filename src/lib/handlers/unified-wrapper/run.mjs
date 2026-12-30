@@ -157,6 +157,10 @@ let trustedRootOwn,
 	holdsDataKind,
 	assertOwnedWrite,
 	assertOwnedWriteAt,
+	runHeldHalf,
+	shellHalves,
+	contentHalves,
+	recordedHalves,
 	refuseFixedAccessorDefinition,
 	enforceCallAtPath,
 	nodeWrapperOf,
@@ -498,13 +502,14 @@ function runKeptMemberWrite(slothlet, apiPath, prop, held) {
 /**
  * Run one half of an accessor {@link viewAccessor} found, as the module the node belongs to, on `receiver`.
  * @param {{wrapper: object}} accessor - The accessor.
+ * @param {string|symbol} prop - The member's key the half was found at.
  * @param {Function} half - Its getter or setter.
  * @param {*} receiver - The `this` it runs with.
  * @param {Array<*>} args - Its arguments.
  * @returns {*} What it returned.
  * @internal
  */
-function runViewAccessor(accessor, half, receiver, args, attribute = true) {
+function runViewAccessor(accessor, prop, half, receiver, args, attribute = true) {
 	const slothlet = accessor.wrapper.____slothlet;
 	// An accessor of an instance of a class that declares `#private` fields runs on the instance itself, where they are,
 	// as a method called on the run's view does (see callOnRunView); the instance it answers is the view.
@@ -512,11 +517,8 @@ function runViewAccessor(accessor, half, receiver, args, attribute = true) {
 	const thisArg = instance === null ? receiver : instance;
 	// An accessor is code of its own, not the view reading through a node (#936), and the code in it makes its own decision on
 	// any view it touches (#1277).
-	const answer = asUserCode(slothlet, () =>
-		slothlet._borrowers !== 0
-			? treeBorrow.outside(() => accessor.wrapper.___runAccessor(half, thisArg, args, attribute))
-			: accessor.wrapper.___runAccessor(half, thisArg, args, attribute)
-	);
+	const run = () => runHeldHalf(accessor.wrapper, prop, half, thisArg, args, attribute);
+	const answer = asUserCode(slothlet, () => (slothlet._borrowers !== 0 ? treeBorrow.outside(run) : run()));
 	return instance === null ? answer : privateCallResult(answer, instance, receiver);
 }
 
@@ -5513,7 +5515,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (!SetMethods.has(held, mine[index])) Reflect.deleteProperty(shell, mine[index]);
 				for (let index = 0; index < keys.length; index++) {
 					const described = Reflect.getOwnPropertyDescriptor(other, keys[index]);
-					if (described !== undefined) Reflect.defineProperty(shell, keys[index], { __proto__: null, ...described });
+					if (described === undefined) continue;
+					Reflect.defineProperty(shell, keys[index], shellHalves(nodeWrapperOf(real), keys[index], { __proto__: null, ...described }));
 				}
 				if (Reflect.isExtensible(shell)) Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(other));
 				Reflect.preventExtensions(shell);
@@ -5539,7 +5542,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (described === undefined) continue;
 					const given = { __proto__: null, ...described };
 					if ("value" in given) given.value = forkedHandOut(keys[index], given.value);
-					Reflect.defineProperty(shell, keys[index], given);
+					Reflect.defineProperty(shell, keys[index], shellHalves(nodeWrapperOf(real), keys[index], given));
 				}
 				if (Reflect.isExtensible(shell)) {
 					Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
@@ -5572,13 +5575,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const held = MapMethods.get(version.members, prop);
 				if (held === undefined) return undefined;
 				if (held.accessor !== undefined)
-					return {
+					return contentHalves(nodeWrapperOf(real), {
 						__proto__: null,
 						get: held.accessor.get,
 						set: held.accessor.set,
 						enumerable: held.accessor.enumerable,
 						configurable: held.accessor.configurable !== false
-					};
+					});
 				if (held.live) return handed(Reflect.getOwnPropertyDescriptor(real, prop));
 				return {
 					__proto__: null,
@@ -5595,7 +5598,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (wrapper === null) return handed(Reflect.getOwnPropertyDescriptor(real, prop));
 			const object = moduleObjectOf(wrapper, prop);
 			if (object !== null) {
-				return handed(Reflect.getOwnPropertyDescriptor(object, prop));
+				return handed(contentHalves(wrapper, Reflect.getOwnPropertyDescriptor(object, prop)));
 			}
 			const impl = wrapper.____slothletInternal.impl;
 			if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return undefined;
@@ -5604,7 +5607,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// A node that holds its members as children of its own (a folder's) keeps them on the node, which answers
 			// for the attributes its closing gave them.
 			const held = Reflect.getOwnPropertyDescriptor(layerUnderlying(impl), prop);
-			const given = handed(held === undefined ? Reflect.getOwnPropertyDescriptor(real, prop) : held);
+			const given = handed(held === undefined ? Reflect.getOwnPropertyDescriptor(real, prop) : contentHalves(wrapper, held));
 			// A member the host closed on the node itself (a callable node's length, name, prototype, a member of its
 			// own) is fixed there, though the content under it was never closed: it takes the attributes the node holds
 			// it with and keeps the value the content gives.
@@ -5659,7 +5662,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				for (let index = 0; index < keys.length; index++) {
 					const held = memberForShell(keys[index]);
 					if (held !== undefined) {
-						Reflect.defineProperty(shell, keys[index], held);
+						Reflect.defineProperty(shell, keys[index], shellHalves(nodeWrapperOf(real), keys[index], held));
 						continue;
 					}
 					// A member neither the content's sources nor the run's answer is none of the value's when it is the
@@ -5667,7 +5670,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// does not (#1166).
 					if (!runHeld(keys[index]) && (keys[index] === INSPECT_KEY || isFrameworkReservedKey(keys[index]))) continue;
 					const described = Reflect.getOwnPropertyDescriptor(view, keys[index]);
-					if (described !== undefined) Reflect.defineProperty(shell, keys[index], described);
+					if (described !== undefined) Reflect.defineProperty(shell, keys[index], shellHalves(nodeWrapperOf(real), keys[index], described));
 				}
 				Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
 			} finally {
@@ -6397,7 +6400,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							const getter = recorded.get;
 							if (typeof getter !== "function") return undefined;
 							return gate
-								? runViewAccessor({ wrapper: gate }, getter, receiver, [])
+								? runViewAccessor({ wrapper: gate }, prop, getter, receiver, [])
 								: treeBorrow.outside(Reflect.apply, getter, receiver, []);
 						}
 						gateShadow(prop, undefined);
@@ -6485,7 +6488,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// handback wrapped stands for the receiver the getter ran on (see privateCallResult) — its own context
 				// wrapper, when the read was made through an outer run's view with the instance as the receiver — and
 				// the reader holds that receiver already, so it answers as the receiver whoever's view read it.
-				const got = runViewAccessor(accessor, accessor.get, receiver, []);
+				const got = runViewAccessor(accessor, prop, accessor.get, receiver, []);
 				if (got === receiver || privateCallResult(got, receiver, receiver) === receiver) return receiver;
 				return getterAnswer(gate, prop, got);
 			}
@@ -6537,7 +6540,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						gate,
 						prop,
 						gate
-							? runViewAccessor({ wrapper: gate }, getter, receiver, [])
+							? runViewAccessor({ wrapper: gate }, prop, getter, receiver, [])
 							: slothlet._borrowers !== 0
 								? treeBorrow.outside(Reflect.apply, getter, receiver, [])
 								: Reflect.apply(getter, receiver, [])
@@ -6639,7 +6642,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const described = layer === undefined || layer.descriptor === null ? undefined : { __proto__: null, ...layer.descriptor };
 			if (described === undefined) return;
 			if ("value" in described) described.value = readMember(prop, view);
-			Reflect.defineProperty(shell, prop, shellHeld(prop, described));
+			Reflect.defineProperty(shell, prop, shellHeld(prop, shellHalves(nodeWrapperOf(real), prop, described)));
 		};
 		/**
 		 * The member as the view shows it, before a definition changes it (undefined when it shows none, or cannot say).
@@ -7682,10 +7685,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const runSetter = (prop, set, receiver, value, accessor = null) => {
 			mayCallSetter(prop, value);
 			const gate = real === undefined || atInstanceRoot ? null : nodeWrapperOf(instanceNodeOf(real));
-			if (gate !== null) runViewAccessor(accessor ?? { wrapper: gate }, set, receiver, [value]);
+			if (gate !== null) runViewAccessor(accessor ?? { wrapper: gate }, prop, set, receiver, [value]);
 			else {
 				const instance = privateCallReceiverOf(receiver);
-				asUserCode(slothlet, () => Reflect.apply(set, instance === null ? receiver : instance, [value]));
+				asUserCode(slothlet, () => Reflect.apply(unwrapSelfView(set), instance === null ? receiver : instance, [value]));
 			}
 		};
 		/**
@@ -7982,7 +7985,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									// (#1192) — the shell's own accessor would run for whoever read it, ungated.
 									const gate = nodeWrapperOf(real);
 									if (gate) enforceRead(gate, prop, undefined);
-									return handOut(prop, getterCopy(prop, runViewAccessor({ wrapper: gate }, held.get, receiver, [])), local);
+									return handOut(prop, getterCopy(prop, runViewAccessor({ wrapper: gate }, prop, held.get, receiver, [])), local);
 								}
 								return Reflect.get(shell, prop, receiver);
 							}
@@ -8142,9 +8145,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								(descriptor.configurable === false ||
 									(delegatedRunSink === null && !("configurable" in descriptor) && before !== undefined && before.configurable === false));
 							const made = change("define", prop, descriptor);
+							// A member the run fixes names one function for everyone, whichever halves the definition named: the
+							// record holds it as a closed member's is held (see shellHalves, #1470).
+							const layer = made && fixing ? own(prop) : undefined;
+							if (layer !== undefined && layer.descriptor?.configurable === false)
+								layer.descriptor = shellHalves(nodeWrapperOf(real), prop, layer.descriptor);
 							// A definition that fixes the member (`configurable: false`) is on the shell too, the target the proxy's
 							// invariants are checked against: the view reports a fixed member only when its target holds it (#936).
-							if (made && fixing) fixOnShell(prop, descriptor, before);
+							if (made && fixing) fixOnShell(prop, descriptor, shellHalves(nodeWrapperOf(real), prop, before));
 							return made;
 						},
 						deleteProperty(_t, prop) {
@@ -8299,7 +8307,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									// beneath as the root's description decides them.
 									const decided = rootAccessor(prop, recorded)
 										? readerDescriptor(slothlet, prop, recorded, entry.pin === "beneath")
-										: recorded;
+										: recordedHalves(nodeWrapperOf(real), prop, recorded);
 									const described = { __proto__: null, ...decided, configurable: true };
 									if ("value" in described) described.value = readMember(prop, view);
 									return described;
@@ -8368,12 +8376,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									(keys[index] === INSPECT_KEY || isFrameworkReservedKey(keys[index]))
 								)
 									continue;
-								if (described)
-									Reflect.defineProperty(
-										shell,
-										keys[index],
-										shellHeld(keys[index], held ?? { __proto__: null, ...described, configurable: true })
-									);
+								if (described) {
+									const given = held ?? { __proto__: null, ...described, configurable: true };
+									Reflect.defineProperty(shell, keys[index], shellHeld(keys[index], shellHalves(nodeWrapperOf(real), keys[index], given)));
+								}
 							}
 							Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
 							dropInspectKey();
@@ -9709,6 +9715,10 @@ export function RunLayer(Base) {
 					resolveWrapper = methods.uw.resolveWrapper;
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					viewAccessor = methods.nodes.viewAccessor;
+					runHeldHalf = methods.materialize.runHeldHalf;
+					contentHalves = methods.materialize.contentHalves;
+					recordedHalves = methods.materialize.recordedHalves;
+					shellHalves = methods.materialize.shellHalves;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					behindMemberView = methods.views.behindMemberView;
 					FRAMEWORK_SERIALIZERS = methods.views.FRAMEWORK_SERIALIZERS;
